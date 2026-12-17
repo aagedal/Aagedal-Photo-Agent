@@ -137,7 +137,7 @@ final class BrowserAutoRefreshCoordinator {
     /// every pane whose folder lived on that volume (or all panes when the volume is unknown).
     func volumeDidUnmount(_ volumeURL: URL?) {
         let volume = volumeURL?.standardizedFileURL.pathComponents
-        for pane in panes.panes {
+        for pane in panes.panes where !pane.hasDeferredFolderLoad {
             guard let folderURL = pane.currentFolderURL else { continue }
             if let volume, !folderURL.standardizedFileURL.pathComponents.starts(with: volume) {
                 continue
@@ -248,7 +248,7 @@ final class BrowserAutoRefreshCoordinator {
     }
 
     private func panesToMonitor() -> [BrowserViewModel] {
-        panes.panes
+        panes.panes.filter { !$0.hasDeferredFolderLoad }
     }
 
     private func filesystemDidChange(

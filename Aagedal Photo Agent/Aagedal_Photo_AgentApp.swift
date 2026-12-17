@@ -614,6 +614,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @MainActor
     func applicationWillTerminate(_ notification: Notification) {
+        BrowserPaneSessionStore.shared.flushPendingSave()
         AppStartupWorkCoordinator.shared.cancel()
         AutomationNativeInvocationController.shared.stop()
     }

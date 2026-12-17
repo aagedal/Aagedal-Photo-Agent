@@ -86,6 +86,7 @@
 		AB5300000000000000000002 /* RedactAnonymizerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB5300000000000000000001 /* RedactAnonymizerTests.swift */; };
 		AB5400000000000000000002 /* BrowserPaneTreeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB5400000000000000000001 /* BrowserPaneTreeTests.swift */; };
 		AB5500000000000000000002 /* BrowserPanesModelTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB5500000000000000000001 /* BrowserPanesModelTests.swift */; };
+		AB9800000000000000000002 /* BrowserPaneSessionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB9800000000000000000001 /* BrowserPaneSessionTests.swift */; };
 		AB2400000000000000000002 /* DevelopInteractionBehaviorTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB2400000000000000000001 /* DevelopInteractionBehaviorTests.swift */; };
 		AB2500000000000000000002 /* DevelopTemplateTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB2500000000000000000001 /* DevelopTemplateTests.swift */; };
 		CA1600000000000000000006 /* AutomationNativeFaceScanReviewInvocationServiceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA1600000000000000000005 /* AutomationNativeFaceScanReviewInvocationServiceTests.swift */; };
@@ -400,6 +401,7 @@
 		AB5300000000000000000001 /* RedactAnonymizerTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = RedactAnonymizerTests.swift; sourceTree = "<group>"; };
 		AB5400000000000000000001 /* BrowserPaneTreeTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = BrowserPaneTreeTests.swift; sourceTree = "<group>"; };
 		AB5500000000000000000001 /* BrowserPanesModelTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = BrowserPanesModelTests.swift; sourceTree = "<group>"; };
+		AB9800000000000000000001 /* BrowserPaneSessionTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = BrowserPaneSessionTests.swift; sourceTree = "<group>"; };
 		AB2400000000000000000001 /* DevelopInteractionBehaviorTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = DevelopInteractionBehaviorTests.swift; sourceTree = "<group>"; };
 		AB2500000000000000000001 /* DevelopTemplateTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = DevelopTemplateTests.swift; sourceTree = "<group>"; };
 		CA1600000000000000000005 /* AutomationNativeFaceScanReviewInvocationServiceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AutomationNativeFaceScanReviewInvocationServiceTests.swift; sourceTree = "<group>"; };
@@ -765,6 +767,7 @@
 				AB5300000000000000000001 /* RedactAnonymizerTests.swift */,
 				AB5400000000000000000001 /* BrowserPaneTreeTests.swift */,
 				AB5500000000000000000001 /* BrowserPanesModelTests.swift */,
+				AB9800000000000000000001 /* BrowserPaneSessionTests.swift */,
 				AB2400000000000000000001 /* DevelopInteractionBehaviorTests.swift */,
 				AB2500000000000000000001 /* DevelopTemplateTests.swift */,
 				AB2600000000000000000001 /* ActivityHistoryTests.swift */,
@@ -1277,6 +1280,7 @@
 				AB5300000000000000000002 /* RedactAnonymizerTests.swift in Sources */,
 				AB5400000000000000000002 /* BrowserPaneTreeTests.swift in Sources */,
 				AB5500000000000000000002 /* BrowserPanesModelTests.swift in Sources */,
+				AB9800000000000000000002 /* BrowserPaneSessionTests.swift in Sources */,
 				AB2400000000000000000002 /* DevelopInteractionBehaviorTests.swift in Sources */,
 				AB2500000000000000000002 /* DevelopTemplateTests.swift in Sources */,
 				AB2600000000000000000002 /* ActivityHistoryTests.swift in Sources */,

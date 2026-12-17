@@ -5,7 +5,7 @@ typealias BrowserPaneID = ObjectIdentifier
 
 /// Direction of a split: `.horizontal` lays children out side by side,
 /// `.vertical` stacks them top to bottom.
-enum BrowserPaneAxis: Equatable {
+nonisolated enum BrowserPaneAxis: String, Codable, Equatable, Sendable {
     case horizontal
     case vertical
 }
@@ -73,7 +73,7 @@ struct BrowserPaneTree: Equatable {
     }
 
     init(root: BrowserPaneNode) {
-        self.root = root
+        self.root = Self.normalized(root)
     }
 
     // MARK: Queries

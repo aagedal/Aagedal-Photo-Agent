@@ -17,8 +17,8 @@ final class BrowserPanesModel {
     /// Every open pane. `panes[0]` is the primary pane: it owns the sidebar's folder-tree
     /// state, so it can be moved anywhere but never closed.
     private(set) var panes: [BrowserViewModel]
-    /// Where each pane sits. Always launches as a single pane — a saved layout would point
-    /// its other panes at folders we haven't reloaded yet.
+    /// Where each pane sits. Restored from `BrowserPaneSessionStore` at launch when a saved
+    /// layout exists, or starts as a single pane otherwise.
     private(set) var tree: BrowserPaneTree
     private(set) var activePaneID: BrowserPaneID
     /// Summaries of `tree` for views outside the grid (sidebar, toolbar). Stored and only
@@ -29,6 +29,18 @@ final class BrowserPanesModel {
 
     private let sharedThumbnailService: ThumbnailService
     private let sharedFullScreenImageCache: FullScreenImageCache
+
+    private enum SessionRestorePhase {
+        case idle
+        case pending(UUID)
+        case active
+    }
+
+    /// Stable persisted UUID per live pane so repeated snapshots compare equal without churn.
+    @ObservationIgnored private var persistedPaneIDs: [BrowserPaneID: UUID] = [:]
+    @ObservationIgnored private var sessionStore: BrowserPaneSessionStore?
+    @ObservationIgnored private var sessionRestorePhase: SessionRestorePhase = .idle
+    @ObservationIgnored private var isRestoringSession = false
 
     /// Run on every newly created pane so callers can wire cross-cutting hooks
     /// (e.g. face deletion) without this model knowing about them.
@@ -41,6 +53,7 @@ final class BrowserPanesModel {
         self.sharedThumbnailService = thumbnailService
         self.sharedFullScreenImageCache = fullScreenImageCache
         let primaryID = BrowserPaneID(primary)
+        self.persistedPaneIDs = [primaryID: UUID()]
         self.tree = BrowserPaneTree(single: primaryID)
         self.activePaneID = primaryID
         self.visiblePaneIDs = [primaryID]
@@ -50,6 +63,9 @@ final class BrowserPanesModel {
         primary.paneDraggingImages = { [weak self] in self?.paneDraggingImages }
         primary.folderOperationErrorReporter = { [weak self, weak primary] message in
             (self?.active ?? primary)?.errorMessage = message
+        }
+        primary.onCurrentFolderChanged = { [weak self] _ in
+            self?.notifySessionChanged(debounced: false)
         }
     }
 
@@ -85,6 +101,15 @@ final class BrowserPanesModel {
         if visible != visiblePaneIDs { visiblePaneIDs = visible }
         let count = tree.groups.count
         if count != groupCount { groupCount = count }
+        if !isRestoringSession {
+            loadDeferredVisiblePanes()
+        }
+    }
+
+    private func loadDeferredVisiblePanes() {
+        for pane in visiblePanes {
+            pane.loadDeferredFolderIfNeeded()
+        }
     }
 
     /// The pane every single consumer (sidebar, metadata, faces, edit) follows.
@@ -130,9 +155,23 @@ final class BrowserPanesModel {
 
     /// Focus a pane (and bring it to the front of its tab group).
     func activate(_ id: BrowserPaneID) {
-        guard pane(withID: id) != nil else { return }
-        if tree.group(containing: id)?.selectedPaneID != id { updateTree { $0.select(id) } }
-        if activePaneID != id { activePaneID = id }
+        guard setActivePane(id) else { return }
+        notifySessionChanged(debounced: false)
+    }
+
+    @discardableResult
+    private func setActivePane(_ id: BrowserPaneID) -> Bool {
+        guard pane(withID: id) != nil else { return false }
+        var changed = false
+        if tree.group(containing: id)?.selectedPaneID != id {
+            updateTree { $0.select(id) }
+            changed = true
+        }
+        if activePaneID != id {
+            activePaneID = id
+            changed = true
+        }
+        return changed
     }
 
     /// Focus the next (`offset` 1) or previous (-1) pane in reading order — every tab of
@@ -151,7 +190,7 @@ final class BrowserPanesModel {
     // MARK: Creating and closing panes
 
     /// Make a new empty pane sharing the heavy services. Not yet placed in the tree.
-    private func makePane() -> BrowserViewModel? {
+    private func makePane(persistedID: UUID = UUID()) -> BrowserViewModel? {
         guard canAddPane else { return nil }
         let pane = BrowserViewModel(
             thumbnailService: sharedThumbnailService,
@@ -162,7 +201,11 @@ final class BrowserPanesModel {
             guard let pane else { return }
             (self?.paneShowingErrors(for: pane) ?? pane).errorMessage = message
         }
+        pane.onCurrentFolderChanged = { [weak self] _ in
+            self?.notifySessionChanged(debounced: false)
+        }
         panes.append(pane)
+        persistedPaneIDs[BrowserPaneID(pane)] = persistedID
         return pane
     }
 
@@ -173,7 +216,8 @@ final class BrowserPanesModel {
               let pane = makePane() else { return nil }
         let id = BrowserPaneID(pane)
         updateTree { $0.addTab(id, toGroup: target) }
-        activate(id)
+        setActivePane(id)
+        notifySessionChanged(debounced: false)
         return pane
     }
 
@@ -184,14 +228,23 @@ final class BrowserPanesModel {
               let pane = makePane() else { return nil }
         let id = BrowserPaneID(pane)
         updateTree { $0.split(id, besideGroup: target, edge: edge) }
-        activate(id)
+        setActivePane(id)
+        notifySessionChanged(debounced: false)
         return pane
     }
 
     /// Close a pane (never the primary). Focus moves to whatever its group now shows,
     /// or to the first visible pane when the whole group went away.
     func close(_ id: BrowserPaneID) {
-        guard !isPrimary(id), let index = panes.firstIndex(where: { BrowserPaneID($0) == id }) else { return }
+        guard removePane(id) else { return }
+        notifySessionChanged(debounced: false)
+    }
+
+    @discardableResult
+    private func removePane(_ id: BrowserPaneID) -> Bool {
+        guard !isPrimary(id), let index = panes.firstIndex(where: { BrowserPaneID($0) == id }) else {
+            return false
+        }
         let replacement = tree.group(containing: id).flatMap { group -> BrowserPaneID? in
             guard group.paneIDs.count > 1, let tab = group.paneIDs.firstIndex(of: id) else { return nil }
             var remaining = group.paneIDs
@@ -200,36 +253,251 @@ final class BrowserPanesModel {
         }
         updateTree { $0.remove(id) }
         panes.remove(at: index)
+        persistedPaneIDs.removeValue(forKey: id)
         if activePaneID == id {
-            activate(replacement ?? visiblePaneIDs.first ?? BrowserPaneID(panes[0]))
+            setActivePane(replacement ?? visiblePaneIDs.first ?? BrowserPaneID(panes[0]))
         }
+        return true
     }
 
     /// Back to the classic single browser: close every pane except the primary (which owns
     /// the sidebar's folder-tree state). Callers that want to keep showing a non-primary
     /// pane's folder load it into the primary afterwards.
     func closeAllButPrimary() {
+        var changed = false
         for pane in panes.dropFirst() {
-            close(BrowserPaneID(pane))
+            if removePane(BrowserPaneID(pane)) { changed = true }
         }
-        activate(BrowserPaneID(panes[0]))
+        if setActivePane(BrowserPaneID(panes[0])) { changed = true }
+        if changed { notifySessionChanged(debounced: false) }
     }
 
     /// Gather every pane into one tab group.
     func mergeAllIntoTabs() {
+        let before = tree
         let selected = activePaneID
         updateTree { $0.mergeAllIntoTabs(selected: selected) }
+        if tree != before { notifySessionChanged(debounced: false) }
     }
 
     // MARK: Drag and drop / resizing
 
     /// Move a pane's tab onto a group edge (split) or into its tab bar.
     func move(_ id: BrowserPaneID, toGroup groupID: UUID, edge: BrowserPaneDropEdge, tabIndex: Int? = nil) {
-        updateTree { _ = $0.move(id, toGroup: groupID, edge: edge, tabIndex: tabIndex) }
-        activate(id)
+        var moved = false
+        updateTree { moved = $0.move(id, toGroup: groupID, edge: edge, tabIndex: tabIndex) }
+        let activated = setActivePane(id)
+        if moved || activated { notifySessionChanged(debounced: false) }
     }
 
     func setFractions(_ fractions: [Double], forSplit splitID: UUID) {
+        let before = tree
         updateTree { $0.setFractions(fractions, forSplit: splitID) }
+        if tree != before { notifySessionChanged(debounced: true) }
+    }
+
+    // MARK: Session persistence
+
+    /// True while this window is still in its clean initial single-empty-pane state,
+    /// before any user folder open or layout edit has happened.
+    var isPristineForSessionRestore: Bool {
+        panes.count == 1 && primary.currentFolderURL == nil
+    }
+
+    /// Binds a persistence store and holds automatic saves until `restoreSavedSession()`
+    /// completes (or the user edits the layout/opens a folder first).
+    func attachSessionStore(_ store: BrowserPaneSessionStore) {
+        sessionStore = store
+        sessionRestorePhase = .pending(UUID())
+    }
+
+    /// Resolves and restores the saved tab/split layout and open folders from the attached
+    /// store. Returns the restored active pane's folder URL (if any) so the scene can
+    /// reveal it in the sidebar once favorites finish loading.
+    @discardableResult
+    func restoreSavedSession() async -> URL? {
+        guard case .pending(let requestID) = sessionRestorePhase,
+              let store = sessionStore,
+              isPristineForSessionRestore else {
+            return nil
+        }
+
+        let resolution = await store.resolveForRestore(requestID: requestID)
+        guard !Task.isCancelled,
+              case .pending(let currentID) = sessionRestorePhase,
+              currentID == requestID,
+              isPristineForSessionRestore else {
+            return nil
+        }
+
+        guard let resolution else {
+            sessionRestorePhase = .active
+            return nil
+        }
+
+        let activeFolder = applyRestoredSession(resolution.snapshot)
+        sessionRestorePhase = .active
+        // Persist refreshed bookmarks only when every saved folder was still available,
+        // so launching while an external drive is unplugged never wipes its remembered tabs.
+        if resolution.didRefreshBookmarks && !resolution.hadUnavailableFolders {
+            store.save(captureSessionSnapshot(), debounced: false)
+        }
+        return activeFolder
+    }
+
+    func flushPendingSessionSave() {
+        sessionStore?.flushPendingSave()
+    }
+
+    /// Captures the current tab/split tree, active pane, primary pane, and each pane's
+    /// open folder URL as a serializable snapshot.
+    func captureSessionSnapshot() -> BrowserPaneSessionSnapshot {
+        let readingOrder = tree.paneIDs
+        let paneRecords: [BrowserPaneSessionSnapshot.Pane] = readingOrder.compactMap { liveID in
+            guard let pane = pane(withID: liveID) else { return nil }
+            let url = pane.currentFolderURL.map(BrowserPaneSessionSnapshot.normalizedFolderURL)
+            return .init(id: persistedID(for: liveID), folderURL: url, bookmarkData: nil)
+        }
+
+        func convert(_ node: BrowserPaneNode) -> BrowserPaneSessionSnapshot.Node {
+            switch node {
+            case .group(let group):
+                return .group(.init(
+                    id: group.id,
+                    paneIDs: group.paneIDs.map(persistedID(for:)),
+                    selectedPaneID: persistedID(for: group.selectedPaneID)
+                ))
+            case .split(let split):
+                return .split(.init(
+                    id: split.id,
+                    axis: split.axis,
+                    children: split.children.map(convert),
+                    fractions: split.fractions
+                ))
+            }
+        }
+
+        return BrowserPaneSessionSnapshot(
+            panes: paneRecords,
+            primaryPaneID: persistedID(for: BrowserPaneID(panes[0])),
+            activePaneID: persistedID(for: activePaneID),
+            root: convert(tree.root)
+        )
+    }
+
+    /// Rebuilds the live panes and layout tree from a sanitized snapshot, loading visible
+    /// panes immediately (active pane first) and deferring hidden tabs until first shown.
+    @discardableResult
+    func applyRestoredSession(_ snapshot: BrowserPaneSessionSnapshot) -> URL? {
+        guard let sanitized = snapshot.sanitized(maxPaneCount: Self.maximumPaneCount) else {
+            return nil
+        }
+
+        isRestoringSession = true
+        defer { isRestoringSession = false }
+
+        let primaryPane = panes[0]
+        let primaryLiveID = BrowserPaneID(primaryPane)
+        panes = [primaryPane]
+        persistedPaneIDs = [primaryLiveID: sanitized.primaryPaneID]
+
+        var liveIDByPersistedID: [UUID: BrowserPaneID] = [sanitized.primaryPaneID: primaryLiveID]
+        var folderByLiveID: [BrowserPaneID: URL] = [:]
+
+        for spec in sanitized.panes {
+            let liveID: BrowserPaneID
+            if spec.id == sanitized.primaryPaneID {
+                liveID = primaryLiveID
+            } else if let created = makePane(persistedID: spec.id) {
+                liveID = BrowserPaneID(created)
+                liveIDByPersistedID[spec.id] = liveID
+            } else {
+                continue
+            }
+            if let folderURL = spec.folderURL {
+                folderByLiveID[liveID] = folderURL
+            }
+        }
+
+        func rebuild(_ node: BrowserPaneSessionSnapshot.Node) -> BrowserPaneNode? {
+            switch node {
+            case .group(let group):
+                let mappedIDs = group.paneIDs.compactMap { liveIDByPersistedID[$0] }
+                guard !mappedIDs.isEmpty else { return nil }
+                let selected = liveIDByPersistedID[group.selectedPaneID]
+                return .group(BrowserPaneGroup(id: group.id, paneIDs: mappedIDs, selectedPaneID: selected))
+            case .split(let split):
+                var children: [BrowserPaneNode] = []
+                var fractions: [Double] = []
+                for (child, fraction) in zip(split.children, split.fractions) {
+                    if let rebuilt = rebuild(child) {
+                        children.append(rebuilt)
+                        fractions.append(fraction)
+                    }
+                }
+                guard !children.isEmpty else { return nil }
+                if children.count == 1 { return children[0] }
+                return .split(BrowserPaneSplit(
+                    id: split.id,
+                    axis: split.axis,
+                    children: children,
+                    fractions: fractions
+                ))
+            }
+        }
+
+        guard let rebuiltRoot = rebuild(sanitized.root) else { return nil }
+        let restoredActiveID = liveIDByPersistedID[sanitized.activePaneID] ?? primaryLiveID
+
+        updateTree { tree in
+            tree = BrowserPaneTree(root: rebuiltRoot)
+            tree.select(restoredActiveID)
+        }
+        activePaneID = restoredActiveID
+
+        // Load visible panes immediately (active pane first so it gets I/O priority),
+        // and prepare hidden background tabs for lazy load when first brought forward.
+        let visibleSet = Set(visiblePaneIDs)
+        var visibleLoadOrder: [BrowserPaneID] = []
+        if visibleSet.contains(restoredActiveID) {
+            visibleLoadOrder.append(restoredActiveID)
+        }
+        for liveID in visiblePaneIDs where liveID != restoredActiveID {
+            visibleLoadOrder.append(liveID)
+        }
+
+        for liveID in visibleLoadOrder {
+            guard let url = folderByLiveID[liveID], let pane = pane(withID: liveID) else { continue }
+            pane.loadFolder(url: url, revealInSidebar: false, trackInRecentFolders: false)
+        }
+
+        for liveID in tree.paneIDs where !visibleSet.contains(liveID) {
+            guard let url = folderByLiveID[liveID], let pane = pane(withID: liveID) else { continue }
+            pane.prepareDeferredRestoredFolder(url: url)
+        }
+
+        return folderByLiveID[restoredActiveID]
+    }
+
+    private func persistedID(for id: BrowserPaneID) -> UUID {
+        if let existing = persistedPaneIDs[id] { return existing }
+        let fresh = UUID()
+        persistedPaneIDs[id] = fresh
+        return fresh
+    }
+
+    private func notifySessionChanged(debounced: Bool) {
+        guard !isRestoringSession, let store = sessionStore else { return }
+        switch sessionRestorePhase {
+        case .idle:
+            return
+        case .pending:
+            // User opened a folder or arranged tabs before async restore finished;
+            // keep their action and let the stale restore bail out.
+            sessionRestorePhase = .active
+        case .active:
+            break
+        }
+        store.save(captureSessionSnapshot(), debounced: debounced)
     }
 }

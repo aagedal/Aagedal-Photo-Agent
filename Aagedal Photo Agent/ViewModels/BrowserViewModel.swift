@@ -118,8 +118,22 @@ final class BrowserViewModel {
     /// While Compare is open, the Browser selection mirrors Compare's focused photo even when
     /// it no longer passes the filter (set by the window as it enters/leaves Compare).
     @ObservationIgnored var keepsSelectionThroughFilterChanges = false
-    var currentFolderURL: URL?
+    var currentFolderURL: URL? {
+        didSet {
+            if oldValue?.standardizedFileURL != currentFolderURL?.standardizedFileURL {
+                onCurrentFolderChanged?(currentFolderURL)
+            }
+        }
+    }
     var currentFolderName: String?
+    /// Fired whenever `currentFolderURL` changes to a different standardized path so
+    /// `BrowserPanesModel` can persist the updated open-folder session.
+    @ObservationIgnored var onCurrentFolderChanged: ((URL?) -> Void)?
+    /// Folder assigned to a restored background tab whose scan is deferred until the tab
+    /// first becomes visible. Keeps startup I/O focused on on-screen panes while showing
+    /// the tab's real title and preserving it if the app quits before the tab is clicked.
+    private(set) var deferredRestoredFolderURL: URL?
+    var hasDeferredFolderLoad: Bool { deferredRestoredFolderURL != nil }
     var isLoading = false
     var isFullScreen = false {
         didSet { syncFullScreenImage() }
@@ -268,7 +282,7 @@ final class BrowserViewModel {
         didSet {
             AppDefaults.store.set(fileVisibility.rawValue, forKey: UserDefaultsKeys.browserFileVisibility)
             AppDefaults.store.set(fileVisibility.legacyShowAllFiles, forKey: UserDefaultsKeys.showAllFiles)
-            if let url = currentFolderURL { loadFolder(url: url) }
+            if let url = currentFolderURL, !hasDeferredFolderLoad { loadFolder(url: url) }
         }
     }
 
@@ -1189,9 +1203,30 @@ final class BrowserViewModel {
         manualOrder.removeAll()
     }
 
-    func loadFolder(url: URL, revealInSidebar: Bool = true) {
+    /// Records a restored folder for a hidden background tab without scanning it yet.
+    /// The tab immediately shows its folder name/tooltip and loads on first visibility.
+    func prepareDeferredRestoredFolder(url: URL) {
+        cancelCurrentFolderWork()
+        deferredRestoredFolderURL = url
+        currentFolderURL = url
+        currentFolderName = url.lastPathComponent
+        isLoading = false
+        clearCurrentFolderState()
+    }
+
+    /// Starts loading a deferred restored folder once the pane becomes visible on screen.
+    @discardableResult
+    func loadDeferredFolderIfNeeded() -> Bool {
+        guard let url = deferredRestoredFolderURL else { return false }
+        deferredRestoredFolderURL = nil
+        loadFolder(url: url, revealInSidebar: false, trackInRecentFolders: false)
+        return true
+    }
+
+    func loadFolder(url: URL, revealInSidebar: Bool = true, trackInRecentFolders: Bool = true) {
         AppStartupSignposts.shared.firstFolderLoadStarted()
         cancelCurrentFolderWork()
+        deferredRestoredFolderURL = nil
 
         saveCurrentFilterState()
 
@@ -1218,7 +1253,9 @@ final class BrowserViewModel {
             do {
                 // Security-scoped bookmark creation may synchronously contact a file
                 // provider. Keep it ahead of the scan, but behind its serialized actor.
-                await RecentFoldersStore.shared.track(url)
+                if trackInRecentFolders {
+                    await RecentFoldersStore.shared.track(url)
+                }
                 try Task.checkCancellation()
                 // Phase 1: Scan folder and show grid immediately
                 let scanResult = try await fileSystemService.scanFolderWithStatus(at: url, includeAllFiles: fileVisibility == .all, includeMedia: fileVisibility == .media)
@@ -3359,6 +3396,8 @@ final class BrowserViewModel {
 
     // MARK: - Favorite Folders
 
+    var hasLoadedFavorites: Bool { favoritesDidLoad }
+
     func loadFavorites() async {
         if favoritesDidLoad { return }
         if let favoriteLoadTask {
@@ -3771,15 +3810,21 @@ final class BrowserViewModel {
     /// parent).
     func followRelocatedFolder(from oldURL: URL, to newURL: URL?) {
         guard let current = currentFolderURL, isShowingFolder(atOrBelow: oldURL) else { return }
+        let targetURL: URL
         if let newURL {
             let relativeSuffix = current.standardizedFileURL.path
                 .dropFirst(oldURL.standardizedFileURL.path.count)
-            loadFolder(url: relativeSuffix.isEmpty
+            targetURL = relativeSuffix.isEmpty
                 ? newURL
-                : URL(fileURLWithPath: newURL.standardizedFileURL.path + relativeSuffix, isDirectory: true))
-            return
+                : URL(fileURLWithPath: newURL.standardizedFileURL.path + relativeSuffix, isDirectory: true)
+        } else {
+            targetURL = oldURL.deletingLastPathComponent()
         }
-        loadFolder(url: oldURL.deletingLastPathComponent())
+        if hasDeferredFolderLoad {
+            prepareDeferredRestoredFolder(url: targetURL)
+        } else {
+            loadFolder(url: targetURL)
+        }
     }
 
     var showRenameSubfolderAlert = false
@@ -4063,7 +4108,7 @@ final class BrowserViewModel {
             || candidatePath.hasPrefix(ancestorPath.hasSuffix("/") ? ancestorPath : ancestorPath + "/")
     }
 
-    private func isAtOrBelowFavorite(_ url: URL) -> Bool {
+    func isAtOrBelowFavorite(_ url: URL) -> Bool {
         favoriteFolders.contains { isFolder(url, atOrBelow: $0.url) }
     }
 
