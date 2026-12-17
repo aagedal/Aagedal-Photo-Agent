@@ -521,6 +521,9 @@ struct ContentView: View {
     /// Names of the lists that read empty when the prompt fired, frozen at that
     /// moment so the alert and sheet describe exactly what was flagged.
     @State private var listRecoveryAffectedNames: [String] = []
+    /// Restored active folder waiting for favorites to load before deciding whether
+    /// to expand the sidebar's Locations tree to it.
+    @State private var restoredActiveFolderAwaitingSidebarReveal: URL?
 
     init(settingsViewModel: SettingsViewModel, commandRouter: AppCommandRouter,
          faceRecognition: FaceRecognitionViewModel, history: ActivityHistoryStore) {
@@ -555,6 +558,9 @@ struct ContentView: View {
         }
         configureWithPanes(browser)
         panesModel.configurePane = configureWithPanes
+        if !uiTestLaunchConfiguration.isEnabled {
+            panesModel.attachSessionStore(BrowserPaneSessionStore.shared)
+        }
         _panes = State(initialValue: panesModel)
         _metadataViewModel = State(initialValue: MetadataViewModel(readService: browser.metadataReadService, writeEngine: browser.writeEngine))
         _faceRecognitionViewModel = State(initialValue: faceRecognition)
@@ -1404,6 +1410,25 @@ struct ContentView: View {
                 await sidebarViewModel.loadFavorites()
                 guard !Task.isCancelled else { return }
                 sidebarViewModel.loadFavoriteTopLevelSubfolders()
+                if let folder = restoredActiveFolderAwaitingSidebarReveal {
+                    restoredActiveFolderAwaitingSidebarReveal = nil
+                    if panes.active.currentFolderURL?.standardizedFileURL == folder.standardizedFileURL,
+                       !sidebarViewModel.isAtOrBelowFavorite(folder) {
+                        sidebarViewModel.revealFolderInSidebar(folder, locations: sidebarLocations)
+                    }
+                }
+            }
+            .task {
+                guard !uiTestLaunchConfiguration.isEnabled else { return }
+                guard let activeFolder = await panes.restoreSavedSession() else { return }
+                guard !Task.isCancelled else { return }
+                if sidebarViewModel.hasLoadedFavorites {
+                    if !sidebarViewModel.isAtOrBelowFavorite(activeFolder) {
+                        sidebarViewModel.revealFolderInSidebar(activeFolder, locations: sidebarLocations)
+                    }
+                } else {
+                    restoredActiveFolderAwaitingSidebarReveal = activeFolder
+                }
             }
             .onAppear {
                 templateViewModel.loadTemplates()
@@ -1838,6 +1863,7 @@ struct ContentView: View {
     /// (it holds only the models, never this dismantled view), so an edit that could not be kept
     /// at close is retried at quit and reaches the quit prompt even after the window reopens.
     private func handleMainWindowWillClose() {
+        panes.flushPendingSessionSave()
         let caption = CaptionWorkspaceFlushCoordinator.shared
         if caption.hasRegisteredHandler {
             do { try caption.enqueueFlushAll() }
@@ -5654,6 +5680,10 @@ struct AutoRefreshModifier: ViewModifier {
                 coordinator.synchronizeMonitors()
             }
             .onChange(of: panes.activePaneID) {
+                coordinator.synchronizeMonitors()
+                coordinator.refreshNewlyVisiblePanes()
+            }
+            .onChange(of: panes.visiblePaneIDs) {
                 coordinator.synchronizeMonitors()
                 coordinator.refreshNewlyVisiblePanes()
             }
