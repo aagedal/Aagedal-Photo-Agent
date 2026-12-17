@@ -955,9 +955,7 @@ private struct ComparisonImagePane: View {
     @Environment(\.displayScale) private var displayScale
     @State private var dragStart: ViewportState?
     @State private var magnifyStart: ViewportState?
-    @State private var pointerLocation: CGPoint?
-    @State private var latestGeometry: ComparisonPaneGeometry?
-    @State private var latestViewport: ViewportState?
+    @State private var inputBox = ComparisonPaneInputBox()
     @State private var scrollEventMonitor: Any?
     @State private var inputWindow = WorkspaceEventWindowReference()
 
@@ -991,8 +989,8 @@ private struct ComparisonImagePane: View {
             .simultaneousGesture(magnifyGesture(geometry: paneGeometry))
             .onContinuousHover(coordinateSpace: .local) { phase in
                 switch phase {
-                case let .active(location): pointerLocation = location
-                case .ended: pointerLocation = nil
+                case let .active(location): inputBox.pointerLocation = location
+                case .ended: inputBox.pointerLocation = nil
                 }
             }
             .overlay(alignment: .topLeading) { badge }
@@ -1002,34 +1000,35 @@ private struct ComparisonImagePane: View {
                     .allowsHitTesting(false)
             }
             .onAppear {
-                latestGeometry = paneGeometry
-                latestViewport = viewport
+                inputBox.latestGeometry = paneGeometry
+                inputBox.latestViewport = viewport
                 onGeometryChange(paneGeometry)
                 installScrollEventMonitor()
             }
             .onDisappear { removeScrollEventMonitor() }
             .background(WorkspaceEventWindowReader(reference: inputWindow))
             .onChange(of: proxy.size) { _, _ in
-                latestGeometry = paneGeometry
+                inputBox.latestGeometry = paneGeometry
                 onGeometryChange(paneGeometry)
             }
             .onChange(of: displayScale) { _, _ in
-                latestGeometry = paneGeometry
+                inputBox.latestGeometry = paneGeometry
                 onGeometryChange(paneGeometry)
             }
             .onChange(of: paneGeometry.displayedPixelSize) { _, _ in
-                latestGeometry = paneGeometry
+                inputBox.latestGeometry = paneGeometry
                 onGeometryChange(paneGeometry)
             }
             .onChange(of: viewport) { _, newViewport in
-                latestViewport = newViewport
+                inputBox.latestViewport = newViewport
             }
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(
             "Image \(pane == .left ? "A" : "B"), \(source.filename), \(source.representationLabel)"
         )
-        .accessibilityAddTraits(isFocused ? .isSelected : [])
+        .accessibilityAddTraits(isFocused ? [.isButton, .isSelected] : .isButton)
+        .accessibilityAction { onFocus() }
     }
 
     private var badge: some View {
@@ -1107,10 +1106,12 @@ private struct ComparisonImagePane: View {
 
     private func installScrollEventMonitor() {
         guard scrollEventMonitor == nil else { return }
+        let box = inputBox
         scrollEventMonitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { event in
-            guard inputWindow.ownsEvent(in: event.window), let pointerLocation,
-                  let geometry = latestGeometry,
-                  let viewport = latestViewport else { return event }
+            guard inputWindow.ownsEvent(in: event.window),
+                  let pointerLocation = box.pointerLocation,
+                  let geometry = box.latestGeometry,
+                  let viewport = box.latestViewport else { return event }
             guard event.phase != [] || event.momentumPhase == [] else { return event }
             let delta = event.scrollingDeltaY
             guard abs(delta) > 0.01 else { return event }
@@ -1154,10 +1155,7 @@ private struct WipeComparisonPane: View {
     @Environment(\.displayScale) private var displayScale
     @State private var dragStart: ViewportState?
     @State private var magnifyStart: ViewportState?
-    @State private var pointerLocation: CGPoint?
-    @State private var latestGeometries: [ComparisonPane: ComparisonPaneGeometry] = [:]
-    @State private var latestViewports: [ComparisonPane: ViewportState] = [:]
-    @State private var latestFocusedPane: ComparisonPane = .left
+    @State private var inputBox = ComparisonOverlayInputBox()
     @State private var scrollEventMonitor: Any?
     @State private var inputWindow = WorkspaceEventWindowReference()
 
@@ -1248,17 +1246,25 @@ private struct WipeComparisonPane: View {
             )
             .onContinuousHover(coordinateSpace: .local) { phase in
                 switch phase {
-                case let .active(location): pointerLocation = location
-                case .ended: pointerLocation = nil
+                case let .active(location): inputBox.pointerLocation = location
+                case .ended: inputBox.pointerLocation = nil
                 }
             }
             .overlay(alignment: .topLeading) {
                 sourceBadge(pane: .left, source: leftSource)
                     .onTapGesture { onFocus(.left) }
+                    .accessibilityElement(children: .combine)
+                    .accessibilityLabel("Focus Image A, \(leftSource.filename)")
+                    .accessibilityAddTraits(focusedPane == .left ? [.isButton, .isSelected] : .isButton)
+                    .accessibilityAction { onFocus(.left) }
             }
             .overlay(alignment: .topTrailing) {
                 sourceBadge(pane: .right, source: rightSource)
                     .onTapGesture { onFocus(.right) }
+                    .accessibilityElement(children: .combine)
+                    .accessibilityLabel("Focus Image B, \(rightSource.filename)")
+                    .accessibilityAddTraits(focusedPane == .right ? [.isButton, .isSelected] : .isButton)
+                    .accessibilityAction { onFocus(.right) }
             }
             .overlay {
                 RoundedRectangle(cornerRadius: 2)
@@ -1267,8 +1273,8 @@ private struct WipeComparisonPane: View {
             }
             .onAppear {
                 updateGeometries(left: leftGeometry, right: rightGeometry)
-                latestViewports = [.left: leftViewport, .right: rightViewport]
-                latestFocusedPane = focusedPane
+                inputBox.latestViewports = [.left: leftViewport, .right: rightViewport]
+                inputBox.latestFocusedPane = focusedPane
                 installScrollEventMonitor()
             }
             .onDisappear { removeScrollEventMonitor() }
@@ -1286,13 +1292,13 @@ private struct WipeComparisonPane: View {
                 updateGeometries(left: leftGeometry, right: rightGeometry)
             }
             .onChange(of: leftViewport) { _, newViewport in
-                latestViewports[.left] = newViewport
+                inputBox.latestViewports[.left] = newViewport
             }
             .onChange(of: rightViewport) { _, newViewport in
-                latestViewports[.right] = newViewport
+                inputBox.latestViewports[.right] = newViewport
             }
             .onChange(of: focusedPane) { _, newPane in
-                latestFocusedPane = newPane
+                inputBox.latestFocusedPane = newPane
             }
         }
         .accessibilityElement(children: .contain)
@@ -1322,7 +1328,7 @@ private struct WipeComparisonPane: View {
         left: ComparisonPaneGeometry,
         right: ComparisonPaneGeometry
     ) {
-        latestGeometries = [.left: left, .right: right]
+        inputBox.latestGeometries = [.left: left, .right: right]
         onGeometryChange(.left, left)
         onGeometryChange(.right, right)
     }
@@ -1388,10 +1394,12 @@ private struct WipeComparisonPane: View {
 
     private func installScrollEventMonitor() {
         guard scrollEventMonitor == nil else { return }
+        let box = inputBox
         scrollEventMonitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { event in
-            guard inputWindow.ownsEvent(in: event.window), let pointerLocation,
-                  let geometry = latestGeometries[latestFocusedPane],
-                  let viewport = latestViewports[latestFocusedPane] else { return event }
+            guard inputWindow.ownsEvent(in: event.window),
+                  let pointerLocation = box.pointerLocation,
+                  let geometry = box.latestGeometries[box.latestFocusedPane],
+                  let viewport = box.latestViewports[box.latestFocusedPane] else { return event }
             guard event.phase != [] || event.momentumPhase == [] else { return event }
             let delta = event.scrollingDeltaY
             guard abs(delta) > 0.01 else { return event }
@@ -1402,7 +1410,7 @@ private struct WipeComparisonPane: View {
                     anchoredAt: pointerLocation,
                     geometry: geometry
                 ),
-                latestFocusedPane
+                box.latestFocusedPane
             )
             return nil
         }
@@ -1413,6 +1421,23 @@ private struct WipeComparisonPane: View {
         NSEvent.removeMonitor(scrollEventMonitor)
         self.scrollEventMonitor = nil
     }
+}
+
+/// Non-observable box holding pointer and viewport state read only by AppKit scroll monitors,
+/// preventing 60–120 Hz `.onContinuousHover` updates from triggering SwiftUI `body` re-renders.
+@MainActor
+private final class ComparisonPaneInputBox {
+    var pointerLocation: CGPoint?
+    var latestGeometry: ComparisonPaneGeometry?
+    var latestViewport: ViewportState?
+}
+
+@MainActor
+private final class ComparisonOverlayInputBox {
+    var pointerLocation: CGPoint?
+    var latestGeometries: [ComparisonPane: ComparisonPaneGeometry] = [:]
+    var latestViewports: [ComparisonPane: ViewportState] = [:]
+    var latestFocusedPane: ComparisonPane = .left
 }
 
 private struct ComparisonImageLayer: View {

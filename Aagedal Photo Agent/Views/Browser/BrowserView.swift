@@ -258,11 +258,15 @@ struct BrowserView: View {
                             Image(systemName: "square.grid.3x3")
                                 .font(.caption2)
                                 .foregroundStyle(.secondary)
+                                .accessibilityHidden(true)
                             Slider(value: $viewModel.thumbnailScale, in: 0.5...2.0, step: 0.1)
                                 .frame(width: 120)
+                                .accessibilityLabel("Thumbnail size")
+                                .accessibilityValue("\(Int((viewModel.thumbnailScale * 100).rounded())) percent")
                             Image(systemName: "square.grid.2x2")
                                 .font(.caption2)
                                 .foregroundStyle(.secondary)
+                                .accessibilityHidden(true)
                         }
                         .padding(.horizontal, 8)
                         .padding(.vertical, 4)
@@ -361,59 +365,7 @@ struct BrowserView: View {
     }
 
     private var filterMenu: some View {
-        Menu {
-            Picker("Show", selection: $viewModel.fileVisibility) {
-                ForEach(BrowserFileVisibility.allCases, id: \.self) { mode in Text(mode.title).tag(mode) }
-            }
-            Divider()
-            Picker("Person Shown", selection: $viewModel.personShownFilter) {
-                ForEach(BrowserViewModel.PersonShownFilter.allCases, id: \.self) { filter in
-                    Text(filter.displayName).tag(filter)
-                }
-            }
-
-            Picker("Edited", selection: $viewModel.editedFilter) {
-                ForEach(BrowserViewModel.EditedFilter.allCases, id: \.self) { filter in
-                    Text(filter.displayName).tag(filter)
-                }
-            }
-
-            Picker("Required Metadata", selection: $viewModel.requiredMetadataFilter) {
-                ForEach(BrowserViewModel.RequiredMetadataFilter.allCases, id: \.self) { filter in
-                    Text(filter.displayName).tag(filter)
-                }
-            }
-
-            Menu("Missing Field") {
-                ForEach(MetadataFieldID.userSelectable, id: \.self) { field in
-                    Toggle(field.displayName, isOn: Binding(
-                        get: { viewModel.missingFieldFilters.contains(field) },
-                        set: { isOn in
-                            if isOn { viewModel.missingFieldFilters.insert(field) }
-                            else { viewModel.missingFieldFilters.remove(field) }
-                        }
-                    ))
-                }
-            }
-
-            Divider()
-
-            Button("Clear Filters") {
-                viewModel.clearFilters()
-            }
-            .disabled(!viewModel.isFilteringActive)
-        } label: {
-            Label(
-                "Filters",
-                systemImage: viewModel.isFilteringActive
-                    ? "line.3.horizontal.decrease.circle.fill"
-                    : "line.3.horizontal.decrease.circle"
-            )
-        }
-        .help("Filter images")
-        // Stays enabled for an open folder with nothing visible: "Show" is how a
-        // videos-only folder reveals its files.
-        .disabled(viewModel.currentFolderURL == nil)
+        BrowserFilterMenu(viewModel: viewModel, includesFileVisibility: true)
     }
 
     private var searchField: some View {
@@ -500,5 +452,73 @@ struct BrowserSortOrderMenu: View {
         .accessibilityValue(viewModel.similarityScanProgress.map {
             "Similarity, \($0.completed) of \($0.total) photos scanned"
         } ?? viewModel.sortOrder.rawValue)
+    }
+}
+
+/// Shared filter menu reused by Browser, Metadata Review, and Develop so active filters
+/// (including Required Metadata and Missing Field) stay visible and editable everywhere.
+struct BrowserFilterMenu: View {
+    @Bindable var viewModel: BrowserViewModel
+    let includesFileVisibility: Bool
+
+    var body: some View {
+        Menu {
+            if includesFileVisibility {
+                Picker("Show", selection: $viewModel.fileVisibility) {
+                    ForEach(BrowserFileVisibility.allCases, id: \.self) { mode in
+                        Text(mode.title).tag(mode)
+                    }
+                }
+                Divider()
+            }
+
+            Picker("Person Shown", selection: $viewModel.personShownFilter) {
+                ForEach(BrowserViewModel.PersonShownFilter.allCases, id: \.self) { filter in
+                    Text(filter.displayName).tag(filter)
+                }
+            }
+
+            Picker("Edited", selection: $viewModel.editedFilter) {
+                ForEach(BrowserViewModel.EditedFilter.allCases, id: \.self) { filter in
+                    Text(filter.displayName).tag(filter)
+                }
+            }
+
+            Picker("Required Metadata", selection: $viewModel.requiredMetadataFilter) {
+                ForEach(BrowserViewModel.RequiredMetadataFilter.allCases, id: \.self) { filter in
+                    Text(filter.displayName).tag(filter)
+                }
+            }
+
+            Menu("Missing Field") {
+                ForEach(MetadataFieldID.userSelectable, id: \.self) { field in
+                    Toggle(field.displayName, isOn: Binding(
+                        get: { viewModel.missingFieldFilters.contains(field) },
+                        set: { isOn in
+                            if isOn { viewModel.missingFieldFilters.insert(field) }
+                            else { viewModel.missingFieldFilters.remove(field) }
+                        }
+                    ))
+                }
+            }
+
+            Divider()
+
+            Button("Clear Filters") {
+                viewModel.clearFilters()
+            }
+            .disabled(!viewModel.isFilteringActive)
+        } label: {
+            Label(
+                "Filters",
+                systemImage: viewModel.isFilteringActive
+                    ? "line.3.horizontal.decrease.circle.fill"
+                    : "line.3.horizontal.decrease.circle"
+            )
+        }
+        .help("Filter images")
+        // In Browser mode, stays enabled for an open folder with nothing visible so "Show"
+        // can reveal videos or other files in a photos-empty folder.
+        .disabled(includesFileVisibility ? (viewModel.currentFolderURL == nil) : !viewModel.hasImages)
     }
 }

@@ -205,7 +205,11 @@ struct SettingsView: View {
             case .metadata: ["Multi-Select Behavior", "Visible and required fields", "Write Behavior", "Simple", "Professional", "Custom", "Standard Images", "RAW Images", "XMP sidecars", "C2PA-Protected Images", "Variable Processing", "Initials", "Reverse Geocoding", "Place-name language", "Work offline", "Metadata Fields", "Headline minimum length", "Description minimum length", "Reset Layout to Defaults"] + MetadataFieldID.userSelectable.map(\.displayName)
             case .keywordLists: ["Approved Keywords", "Structured Keyword Lists", "IPTC Media Topics", "Automatically update IPTC Media Topics", "IPTC language", "My Keywords", "When typing a non-approved keyword", "Import / Export", "Restore from Backup", "Backup"]
             case .quickLists: ["Quick Lists", "Metadata autocomplete", "Import / Export"]
-            case .faceRecognition: ["AuraFace Model", "Download model", "Detection", "Scan Mode", "Fast", "Thorough", "Min Detection Confidence", "Min Face Size", "Sports Tagging", "Folder Face Data", "Auto-delete face data"]
+            case .faceRecognition:
+                (AuraFaceComponentManager.shared.source == .bundled
+                    ? ["AuraFace Model"]
+                    : ["AuraFace Model", "Download model"])
+                    + ["Detection", "Scan Mode", "Fast", "Thorough", "Min Detection Confidence", "Min Face Size", "Sports Tagging", "Folder Face Data", "Auto-delete face data"]
             case .knownPeople: ["Known People Database", "People Library", "Auto-match Min Confidence", "Structured Person Shown", "Add category names as keywords", "Import / Export", "Clear Database", "Future Face Model Upgrades", "Keep reusable face crops", "Data Management", "Stored size", "Privacy"]
             case .teams: ["Sports Tagging", "Team roster", "Players", "Jersey numbers", "Team colors", "Import / Export"]
             case .locations: ["Export Location", "Save Exported Files", "Sub-folder Name", "RAW Archive Location", "Save RAW Archives", "Main Ingest Folder", "Separate Archive Root"]
@@ -874,6 +878,8 @@ struct SettingsView: View {
                             .monospacedDigit()
                     }
                     Slider(value: $settingsViewModel.faceMinConfidence, in: 0.5...0.95, step: 0.01)
+                        .accessibilityLabel("Min Detection Confidence")
+                        .accessibilityValue(String(format: "%.2f", settingsViewModel.faceMinConfidence))
                     Text("Higher values filter out uncertain detections")
                         .font(.caption)
                         .foregroundStyle(.secondary)
@@ -891,6 +897,8 @@ struct SettingsView: View {
                         get: { Double(settingsViewModel.faceMinFaceSize) },
                         set: { settingsViewModel.faceMinFaceSize = Int($0) }
                     ), in: 30...150, step: 5)
+                    .accessibilityLabel("Min Face Size")
+                    .accessibilityValue("\(settingsViewModel.faceMinFaceSize) pixels")
                     Text("Faces smaller than this will be ignored")
                         .font(.caption)
                         .foregroundStyle(.secondary)
@@ -972,6 +980,8 @@ struct SettingsView: View {
                         // A candidate must already be closer than knownPeopleMatchThreshold
                         // (0.68), so every match scores above 0.32; lower values did nothing.
                         Slider(value: $settingsViewModel.knownPeopleMinConfidence, in: 0.32...0.65, step: 0.01)
+                            .accessibilityLabel("Auto-match Min Confidence")
+                            .accessibilityValue(String(format: "%.2f", settingsViewModel.knownPeopleMinConfidence))
                         Text("Lower values match more often; higher values reduce false matches.")
                             .font(.caption)
                             .foregroundStyle(.secondary)
@@ -1393,6 +1403,8 @@ struct SettingsView: View {
                             in: AdvancedExportConfiguration.minimumQuality...1,
                             step: 0.01
                         )
+                        .accessibilityLabel("SDR Export Quality")
+                        .accessibilityValue("\(Int(settingsViewModel.exportQualitySDR * 100)) percent")
                         HStack {
                             Text("Smaller file")
                                 .font(.caption)
@@ -1445,6 +1457,8 @@ struct SettingsView: View {
                             in: AdvancedExportConfiguration.minimumQuality...1,
                             step: 0.01
                         )
+                        .accessibilityLabel("HDR Export Quality")
+                        .accessibilityValue("\(Int(settingsViewModel.exportQualityHDR * 100)) percent")
                         HStack {
                             Text("Smaller file")
                                 .font(.caption)

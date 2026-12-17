@@ -1798,10 +1798,10 @@ struct EditWorkspaceView: View {
             .onContinuousHover { phase in
                 switch phase {
                 case .active:
-                    isCursorOverPreview = true
+                    if !isCursorOverPreview { isCursorOverPreview = true }
                     if isSpaceHandToolActive { NSCursor.openHand.set() }
                 case .ended:
-                    isCursorOverPreview = false
+                    if isCursorOverPreview { isCursorOverPreview = false }
                     if isSpaceHandToolActive { NSCursor.arrow.set() }
                 }
             }
@@ -6621,7 +6621,7 @@ struct EditWorkspaceView: View {
         VStack(spacing: 3) {
             ZStack {
                 Group {
-                    if let img = sourceImage {
+                    if let img = previewSession.layerCardThumbnail ?? sourceImage {
                         Image(nsImage: img)
                             .resizable()
                             .aspectRatio(contentMode: .fill)

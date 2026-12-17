@@ -3747,12 +3747,16 @@ private struct AnalysisCalibrationEditor: View {
         .accessibilityLabel("Measurement calibration editor")
     }
 
-    private var knownLength: Double? {
+    private static let decimalNumberFormatter: NumberFormatter = {
         let formatter = NumberFormatter()
         formatter.numberStyle = .decimal
         formatter.locale = .current
+        return formatter
+    }()
+
+    private var knownLength: Double? {
         let trimmed = lengthText.trimmingCharacters(in: .whitespacesAndNewlines)
-        let parsed = formatter.number(from: trimmed)?.doubleValue
+        let parsed = Self.decimalNumberFormatter.number(from: trimmed)?.doubleValue
             ?? Double(trimmed.replacingOccurrences(of: ",", with: "."))
         guard let parsed, parsed.isFinite, parsed > 0 else { return nil }
         return parsed

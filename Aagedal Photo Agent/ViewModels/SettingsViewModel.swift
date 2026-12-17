@@ -1,5 +1,11 @@
 import AppKit
 import Foundation
+import os
+
+nonisolated private let settingsVMLog = Logger(
+    subsystem: "com.aagedal.photo-agent",
+    category: "SettingsViewModel"
+)
 
 nonisolated struct DetectedEditor: Identifiable, Hashable, Sendable {
     let name: String
@@ -667,6 +673,7 @@ final class SettingsViewModel {
     }
 
     var quickListVersion: Int = 0
+    var quickListErrorMessage: String?
     @ObservationIgnored private var quickListCache: [QuickListType: [String]] = [:]
     @ObservationIgnored private var availableQuickLists: Set<QuickListType> = []
     @ObservationIgnored private var quickListURLs: [QuickListType: URL] = [:]
@@ -1325,6 +1332,7 @@ final class SettingsViewModel {
         let sanitized = sanitizeQuickListValues(values)
         guard !sanitized.isEmpty else { return false }
         do {
+            quickListErrorMessage = nil
             let result = try await quickListPersistence.appendEntries(
                 sanitized,
                 to: try await managedQuickListURL(for: type),
@@ -1341,6 +1349,8 @@ final class SettingsViewModel {
                 return false
             }
         } catch {
+            quickListErrorMessage = error.localizedDescription
+            settingsVMLog.error("Failed to append to quick list \(type.rawValue, privacy: .public): \(error.localizedDescription, privacy: .private)")
             return false
         }
     }
@@ -1349,6 +1359,7 @@ final class SettingsViewModel {
     @discardableResult
     func replaceQuickList(_ entries: [String], for type: QuickListType) async -> Bool {
         do {
+            quickListErrorMessage = nil
             let result = try await quickListPersistence.saveEntries(
                 entries,
                 to: try await managedQuickListURL(for: type),
@@ -1366,6 +1377,8 @@ final class SettingsViewModel {
             publishQuickListCommit(mutationCommit, type: type)
             return true
         } catch {
+            quickListErrorMessage = error.localizedDescription
+            settingsVMLog.error("Failed to replace quick list \(type.rawValue, privacy: .public): \(error.localizedDescription, privacy: .private)")
             return false
         }
     }
@@ -1373,6 +1386,7 @@ final class SettingsViewModel {
     func clearQuickList(_ type: QuickListType) async {
         let requestID = UUID()
         do {
+            quickListErrorMessage = nil
             let destinationURL = try await managedQuickListURL(for: type)
             let result = try await quickListPersistence.deleteQuickList(
                 at: destinationURL,
@@ -1393,6 +1407,8 @@ final class SettingsViewModel {
                 break
             }
         } catch {
+            quickListErrorMessage = error.localizedDescription
+            settingsVMLog.error("Failed to clear quick list \(type.rawValue, privacy: .public): \(error.localizedDescription, privacy: .private)")
             return
         }
     }
@@ -1435,6 +1451,7 @@ final class SettingsViewModel {
             do {
                 root = try await store.resolveRootURL()
             } catch {
+                settingsVMLog.error("Failed to resolve quick list root URL: \(error.localizedDescription, privacy: .private)")
                 return
             }
             guard let self, !Task.isCancelled,
