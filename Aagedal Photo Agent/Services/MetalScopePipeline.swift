@@ -74,60 +74,48 @@ final class MetalScopePipeline: @unchecked Sendable {
 
     /// Reference size the layout constants were designed for.
     private static nonisolated let refSize: Float = 720
+    /// Upper bound on vertical sample rows per frame (matching CPU `ScopeRenderService.maxSampleRows`)
+    /// so ultra-tall stitched panoramas cannot dispatch millions of threads at 120 Hz.
+    private static nonisolated let maxSampleRows: UInt32 = 2048
 
     nonisolated init?(device: MTLDevice, commandQueue: MTLCommandQueue) {
         self.device = device
         self.commandQueue = commandQueue
 
-        guard let library = device.makeDefaultLibrary() else {
-            scopePipelineLog.error("MetalScopePipeline: no default Metal library")
-            return nil
-        }
-
-        // Compute pipeline states
-        guard let wfAccum = library.makeFunction(name: "waveformAccumulate"),
-              let parAccum = library.makeFunction(name: "paradeAccumulate"),
-              let vsAccum = library.makeFunction(name: "vectorscopeAccumulate"),
-              let chromAccum = library.makeFunction(name: "chromaticityAccumulate"),
-              let wfRender = library.makeFunction(name: "waveformRender"),
-              let parRender = library.makeFunction(name: "paradeRender"),
-              let vsRender = library.makeFunction(name: "vectorscopeRender"),
-              let chromRender = library.makeFunction(name: "chromaticityRender"),
-              let findMax = library.makeFunction(name: "scopeFindMaxCount"),
-              let blitVert = library.makeFunction(name: "scopeBlitVertex"),
-              let blitFrag = library.makeFunction(name: "scopeBlitFragment")
+        let cache = MetalPipelineStateCache.shared
+        guard let wfAccum = cache.computePipelineState(device: device, functionName: "waveformAccumulate"),
+              let parAccum = cache.computePipelineState(device: device, functionName: "paradeAccumulate"),
+              let vsAccum = cache.computePipelineState(device: device, functionName: "vectorscopeAccumulate"),
+              let chromAccum = cache.computePipelineState(device: device, functionName: "chromaticityAccumulate"),
+              let wfRender = cache.computePipelineState(device: device, functionName: "waveformRender"),
+              let parRender = cache.computePipelineState(device: device, functionName: "paradeRender"),
+              let vsRender = cache.computePipelineState(device: device, functionName: "vectorscopeRender"),
+              let chromRender = cache.computePipelineState(device: device, functionName: "chromaticityRender"),
+              let findMax = cache.computePipelineState(device: device, functionName: "scopeFindMaxCount"),
+              let blitState = cache.renderPipelineState(
+                  device: device,
+                  vertexName: "scopeBlitVertex",
+                  fragmentName: "scopeBlitFragment",
+                  pixelFormat: .bgra8Unorm
+              )
         else {
-            scopePipelineLog.error("MetalScopePipeline: missing shader functions")
+            scopePipelineLog.error("MetalScopePipeline: failed to resolve cached pipeline states")
             return nil
         }
 
-        do {
-            self.waveformAccumulateState = try device.makeComputePipelineState(function: wfAccum)
-            self.paradeAccumulateState = try device.makeComputePipelineState(function: parAccum)
-            self.vectorscopeAccumulateState = try device.makeComputePipelineState(function: vsAccum)
-            self.chromaticityAccumulateState = try device.makeComputePipelineState(function: chromAccum)
-            self.waveformRenderState = try device.makeComputePipelineState(function: wfRender)
-            self.paradeRenderState = try device.makeComputePipelineState(function: parRender)
-            self.vectorscopeRenderState = try device.makeComputePipelineState(function: vsRender)
-            self.chromaticityRenderState = try device.makeComputePipelineState(function: chromRender)
-            self.findMaxCountState = try device.makeComputePipelineState(function: findMax)
-        } catch {
-            scopePipelineLog.error("MetalScopePipeline: compute pipeline error: \(error)")
-            return nil
-        }
+        self.waveformAccumulateState = wfAccum
+        self.paradeAccumulateState = parAccum
+        self.vectorscopeAccumulateState = vsAccum
+        self.chromaticityAccumulateState = chromAccum
+        self.waveformRenderState = wfRender
+        self.paradeRenderState = parRender
+        self.vectorscopeRenderState = vsRender
+        self.chromaticityRenderState = chromRender
+        self.findMaxCountState = findMax
+        self.blitPipelineState = blitState
 
-        let blitDesc = MTLRenderPipelineDescriptor()
-        blitDesc.vertexFunction = blitVert
-        blitDesc.fragmentFunction = blitFrag
-        blitDesc.colorAttachments[0].pixelFormat = .bgra8Unorm
-        do {
-            self.blitPipelineState = try device.makeRenderPipelineState(descriptor: blitDesc)
-        } catch {
-            scopePipelineLog.error("MetalScopePipeline: blit pipeline error: \(error)")
-            return nil
-        }
-
-        // Allocate buffers — sized for worst case (vectorscope: 720×720 × 4 sections)
+        // Allocate buffers — sized for worst case (vectorscope: 720×720 × 4 sections).
+        // `binBuffer` and `maxCountBuffer` are only ever touched by GPU encoders.
         let maxBinBytes = outputSize * outputSize * 4 * MemoryLayout<UInt32>.size
         let boundaryRadii = ScopeRenderService.spectralBoundaryRadii
         let boundaryBuffer = boundaryRadii.withUnsafeBufferPointer { values -> MTLBuffer? in
@@ -139,8 +127,8 @@ final class MetalScopePipeline: @unchecked Sendable {
             )
         }
         let orderCapacity = max(16, MetalEditPipeline.maxOrderEntries)
-        guard let binBuf = device.makeBuffer(length: maxBinBytes, options: .storageModeShared),
-              let maxBuf = device.makeBuffer(length: MemoryLayout<UInt32>.size, options: .storageModeShared),
+        guard let binBuf = device.makeBuffer(length: maxBinBytes, options: .storageModePrivate),
+              let maxBuf = device.makeBuffer(length: MemoryLayout<UInt32>.size, options: .storageModePrivate),
               let emptyMask = device.makeBuffer(length: MemoryLayout<MaskParams>.stride, options: .storageModeShared),
               let emptyHSL = device.makeBuffer(length: MemoryLayout<HSLParams>.stride, options: .storageModeShared),
               let emptyOrder = device.makeBuffer(length: MemoryLayout<UInt32>.stride * orderCapacity, options: .storageModeShared),
@@ -159,7 +147,7 @@ final class MetalScopePipeline: @unchecked Sendable {
         self.emptyOrderBuffer = emptyOrder
         self.spectralBoundaryBuffer = boundaryBuffer
 
-        // Output texture
+        // Output texture (GPU-only: written by compute render pass, sampled by blit fragment pass).
         let texDesc = MTLTextureDescriptor.texture2DDescriptor(
             pixelFormat: .rgba8Unorm,
             width: outputSize,
@@ -167,7 +155,7 @@ final class MetalScopePipeline: @unchecked Sendable {
             mipmapped: false
         )
         texDesc.usage = [.shaderRead, .shaderWrite]
-        texDesc.storageMode = .shared
+        texDesc.storageMode = .private
         guard let outTex = device.makeTexture(descriptor: texDesc) else {
             scopePipelineLog.error("MetalScopePipeline: output texture creation failed")
             return nil
@@ -225,7 +213,7 @@ final class MetalScopePipeline: @unchecked Sendable {
         case .waveform:
             params.dataWidth = dataWidth
             params.sampleWidth = dataWidth
-            params.sampleHeight = UInt32(max(Float(dataWidth) * srcAspect, 1))
+            params.sampleHeight = min(UInt32(max(Float(dataWidth) * srcAspect, 1)), Self.maxSampleRows)
             return encodeWaveform(commandBuffer: commandBuffer, params: params,
                                  sourceTexture: sourceTexture, editParamsBuffer: editParamsBuffer,
                                  lutTexture: lutTexture, colorLUTTexture: colorLUTTexture,
@@ -243,7 +231,7 @@ final class MetalScopePipeline: @unchecked Sendable {
             params.channelGap = gap
             params.channelCount = channelCount
             params.sampleWidth = channelW
-            params.sampleHeight = UInt32(max(Float(channelW) * srcAspect, 1))
+            params.sampleHeight = min(UInt32(max(Float(channelW) * srcAspect, 1)), Self.maxSampleRows)
             return encodeParade(commandBuffer: commandBuffer, params: params,
                                sourceTexture: sourceTexture, editParamsBuffer: editParamsBuffer,
                                lutTexture: lutTexture, colorLUTTexture: colorLUTTexture,
@@ -254,7 +242,7 @@ final class MetalScopePipeline: @unchecked Sendable {
         case .vectorscope:
             let workSize = UInt32(min(min(outW, outH), 360))
             params.sampleWidth = workSize
-            params.sampleHeight = UInt32(max(Float(workSize) * srcAspect, 1))
+            params.sampleHeight = min(UInt32(max(Float(workSize) * srcAspect, 1)), Self.maxSampleRows)
             return encodeVectorscope(commandBuffer: commandBuffer, params: params,
                                     sourceTexture: sourceTexture, editParamsBuffer: editParamsBuffer,
                                     lutTexture: lutTexture, colorLUTTexture: colorLUTTexture,
@@ -265,7 +253,7 @@ final class MetalScopePipeline: @unchecked Sendable {
         case .chromaticity:
             let workSize = UInt32(min(min(outW, outH), 360))
             params.sampleWidth = workSize
-            params.sampleHeight = UInt32(max(Float(workSize) * srcAspect, 1))
+            params.sampleHeight = min(UInt32(max(Float(workSize) * srcAspect, 1)), Self.maxSampleRows)
             params.clipMode = clipMode ? 1 : 0
             params.targetGamut = targetGamut
             params.displayGamut = displayGamut
@@ -275,6 +263,20 @@ final class MetalScopePipeline: @unchecked Sendable {
                                      maskBuffer: maskBuffer,
                                      hslBuffer: hslBuffer, orderBuffer: orderBuffer,
                                      drawable: drawable, drawableSize: drawableSize)
+        }
+    }
+
+    /// Snapshots small shared uniform buffers inline (`setBytes`, <= 4096 B) so 120 Hz Develop
+    /// slider writes never race an in-flight scope compute pass.
+    private nonisolated static func bindUniformBuffer(
+        _ buffer: MTLBuffer,
+        index: Int,
+        on encoder: MTLComputeCommandEncoder
+    ) {
+        if buffer.storageMode == .shared, buffer.length <= 4096 {
+            encoder.setBytes(buffer.contents(), length: buffer.length, index: index)
+        } else {
+            encoder.setBuffer(buffer, offset: 0, index: index)
         }
     }
 
@@ -313,11 +315,11 @@ final class MetalScopePipeline: @unchecked Sendable {
         accum.setTexture(lutTexture, index: 1)
         accum.setTexture(colorLUTTexture, index: 2)
         accum.setBuffer(binBuffer, offset: 0, index: 0)
-        accum.setBuffer(editParamsBuffer, offset: 0, index: 1)
+        Self.bindUniformBuffer(editParamsBuffer, index: 1, on: accum)
         accum.setBytes(&scopeParams, length: MemoryLayout<ScopeParams>.stride, index: 2)
-        accum.setBuffer(maskBuffer ?? emptyMaskBuffer, offset: 0, index: 3)
-        accum.setBuffer(hslBuffer ?? emptyHSLBuffer, offset: 0, index: 4)
-        accum.setBuffer(orderBuffer ?? emptyOrderBuffer, offset: 0, index: 5)
+        Self.bindUniformBuffer(maskBuffer ?? emptyMaskBuffer, index: 3, on: accum)
+        Self.bindUniformBuffer(hslBuffer ?? emptyHSLBuffer, index: 4, on: accum)
+        Self.bindUniformBuffer(orderBuffer ?? emptyOrderBuffer, index: 5, on: accum)
         let accumGrid = MTLSize(width: Int(params.sampleWidth), height: Int(params.sampleHeight), depth: 1)
         let accumTG = MTLSize(width: 16, height: 16, depth: 1)
         accum.dispatchThreads(accumGrid, threadsPerThreadgroup: accumTG)
@@ -374,11 +376,11 @@ final class MetalScopePipeline: @unchecked Sendable {
         accum.setTexture(lutTexture, index: 1)
         accum.setTexture(colorLUTTexture, index: 2)
         accum.setBuffer(binBuffer, offset: 0, index: 0)
-        accum.setBuffer(editParamsBuffer, offset: 0, index: 1)
+        Self.bindUniformBuffer(editParamsBuffer, index: 1, on: accum)
         accum.setBytes(&scopeParams, length: MemoryLayout<ScopeParams>.stride, index: 2)
-        accum.setBuffer(maskBuffer ?? emptyMaskBuffer, offset: 0, index: 3)
-        accum.setBuffer(hslBuffer ?? emptyHSLBuffer, offset: 0, index: 4)
-        accum.setBuffer(orderBuffer ?? emptyOrderBuffer, offset: 0, index: 5)
+        Self.bindUniformBuffer(maskBuffer ?? emptyMaskBuffer, index: 3, on: accum)
+        Self.bindUniformBuffer(hslBuffer ?? emptyHSLBuffer, index: 4, on: accum)
+        Self.bindUniformBuffer(orderBuffer ?? emptyOrderBuffer, index: 5, on: accum)
         let accumGrid = MTLSize(width: Int(params.channelWidth), height: Int(params.sampleHeight), depth: 1)
         accum.dispatchThreads(accumGrid, threadsPerThreadgroup: MTLSize(width: 16, height: 16, depth: 1))
         accum.endEncoding()
@@ -433,11 +435,11 @@ final class MetalScopePipeline: @unchecked Sendable {
         accum.setTexture(lutTexture, index: 1)
         accum.setTexture(colorLUTTexture, index: 2)
         accum.setBuffer(binBuffer, offset: 0, index: 0)
-        accum.setBuffer(editParamsBuffer, offset: 0, index: 1)
+        Self.bindUniformBuffer(editParamsBuffer, index: 1, on: accum)
         accum.setBytes(&scopeParams, length: MemoryLayout<ScopeParams>.stride, index: 2)
-        accum.setBuffer(maskBuffer ?? emptyMaskBuffer, offset: 0, index: 3)
-        accum.setBuffer(hslBuffer ?? emptyHSLBuffer, offset: 0, index: 4)
-        accum.setBuffer(orderBuffer ?? emptyOrderBuffer, offset: 0, index: 5)
+        Self.bindUniformBuffer(maskBuffer ?? emptyMaskBuffer, index: 3, on: accum)
+        Self.bindUniformBuffer(hslBuffer ?? emptyHSLBuffer, index: 4, on: accum)
+        Self.bindUniformBuffer(orderBuffer ?? emptyOrderBuffer, index: 5, on: accum)
         let accumGrid = MTLSize(width: Int(params.sampleWidth), height: Int(params.sampleHeight), depth: 1)
         accum.dispatchThreads(accumGrid, threadsPerThreadgroup: MTLSize(width: 16, height: 16, depth: 1))
         accum.endEncoding()
@@ -492,11 +494,11 @@ final class MetalScopePipeline: @unchecked Sendable {
         accum.setTexture(lutTexture, index: 1)
         accum.setTexture(colorLUTTexture, index: 2)
         accum.setBuffer(binBuffer, offset: 0, index: 0)
-        accum.setBuffer(editParamsBuffer, offset: 0, index: 1)
+        Self.bindUniformBuffer(editParamsBuffer, index: 1, on: accum)
         accum.setBytes(&scopeParams, length: MemoryLayout<ScopeParams>.stride, index: 2)
-        accum.setBuffer(maskBuffer ?? emptyMaskBuffer, offset: 0, index: 3)
-        accum.setBuffer(hslBuffer ?? emptyHSLBuffer, offset: 0, index: 4)
-        accum.setBuffer(orderBuffer ?? emptyOrderBuffer, offset: 0, index: 5)
+        Self.bindUniformBuffer(maskBuffer ?? emptyMaskBuffer, index: 3, on: accum)
+        Self.bindUniformBuffer(hslBuffer ?? emptyHSLBuffer, index: 4, on: accum)
+        Self.bindUniformBuffer(orderBuffer ?? emptyOrderBuffer, index: 5, on: accum)
         accum.setBuffer(spectralBoundaryBuffer, offset: 0, index: 6)
         let accumGrid = MTLSize(width: Int(params.sampleWidth), height: Int(params.sampleHeight), depth: 1)
         accum.dispatchThreads(accumGrid, threadsPerThreadgroup: MTLSize(width: 16, height: 16, depth: 1))

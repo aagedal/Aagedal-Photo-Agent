@@ -211,6 +211,8 @@ struct CleanFeedRenderView: NSViewRepresentable {
     }
 
     static func dismantleNSView(_ view: MTKView, coordinator: Coordinator) {
+        view.isPaused = true
+        view.delegate = nil
         coordinator.mtkView = nil
     }
 

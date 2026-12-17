@@ -1304,14 +1304,50 @@ struct LazyCleanFeedPipelineTests {
         #expect(factoryCalls.first == 1)
     }
 
-    @Test("the production factory builds a live pipeline only on demand")
+    @Test("the production factory builds a live pipeline only on demand and does not dilute Develop speculative budget")
     func productionFactoryBuildsOnDemand() {
         let controller = CleanFeedController()
         #expect(controller.feedPipeline == nil)
         let pipeline = controller.ensureFeedPipeline()
-        if MTLCreateSystemDefaultDevice() != nil {
+        if let device = MTLCreateSystemDefaultDevice(),
+           let queue = device.makeCommandQueue() {
             #expect(pipeline != nil)
             #expect(controller.feedPipeline === pipeline)
+            // Verify non-precaching Clean Feed pipeline does not halve Develop's speculative share.
+            let coordinator = ImageMemoryCoordinator(
+                availableMemory: { 8 * 1_024 * 1_024 * 1_024 },
+                observesSystemPressure: false
+            )
+            let recordedLimit = IntegerRecorder()
+            let editorReg = coordinator.register(
+                kind: .developSpeculative,
+                cancelSpeculativeWork: {},
+                applyLimit: { recordedLimit.setFirst($0) },
+                evict: {}
+            )
+            let initialShare = recordedLimit.first
+            #expect(initialShare > 0)
+            let cleanFeedLike = MetalLivePreviewPipeline(
+                device: device,
+                commandQueue: queue,
+                imageMemoryCoordinator: coordinator,
+                enablesSpeculativePrecache: false
+            )
+            #expect(cleanFeedLike != nil)
+            #expect(recordedLimit.first == initialShare)
+            withExtendedLifetime((editorReg, cleanFeedLike)) {}
+
+            // Verify shared pipeline state cache returns the identical compiled object on repeat lookup.
+            let first = MetalPipelineStateCache.shared.computePipelineState(
+                device: device,
+                functionName: "editAdjustments"
+            )
+            let second = MetalPipelineStateCache.shared.computePipelineState(
+                device: device,
+                functionName: "editAdjustments"
+            )
+            #expect(first != nil)
+            #expect(first === second)
         }
     }
 }

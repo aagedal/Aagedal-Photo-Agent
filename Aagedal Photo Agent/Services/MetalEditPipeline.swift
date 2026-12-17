@@ -3,6 +3,98 @@ import CoreImage
 import Metal
 import MetalKit
 import os
+
+/// Process-wide cache of compiled Metal pipeline states and default libraries, keyed by
+/// `MTLDevice.registryID`. Reusing compiled states across live Develop, Clean Feed, offscreen
+/// export, and scope pipeline instances eliminates repeated shader compilation hitches and
+/// prevents Metal's on-disk LMDB shader binary cache from thrashing (`MDB_MAP_FULL`).
+nonisolated final class MetalPipelineStateCache: @unchecked Sendable {
+    static let shared = MetalPipelineStateCache()
+
+    private struct ComputeKey: Hashable {
+        let registryID: UInt64
+        let functionName: String
+    }
+
+    private struct RenderKey: Hashable {
+        let registryID: UInt64
+        let vertexName: String
+        let fragmentName: String
+        let pixelFormat: UInt
+    }
+
+    private let lock = NSLock()
+    private var libraries: [UInt64: MTLLibrary] = [:]
+    private var computeStates: [ComputeKey: MTLComputePipelineState] = [:]
+    private var renderStates: [RenderKey: MTLRenderPipelineState] = [:]
+
+    func defaultLibrary(for device: MTLDevice) -> MTLLibrary? {
+        let id = device.registryID
+        if let cached = lock.withLock({ libraries[id] }) {
+            return cached
+        }
+        guard let library = device.makeDefaultLibrary() else { return nil }
+        return lock.withLock {
+            if let existing = libraries[id] { return existing }
+            libraries[id] = library
+            return library
+        }
+    }
+
+    func computePipelineState(
+        device: MTLDevice,
+        functionName: String
+    ) -> MTLComputePipelineState? {
+        let key = ComputeKey(registryID: device.registryID, functionName: functionName)
+        if let cached = lock.withLock({ computeStates[key] }) {
+            return cached
+        }
+        guard let library = defaultLibrary(for: device),
+              let function = library.makeFunction(name: functionName),
+              let state = try? device.makeComputePipelineState(function: function) else {
+            return nil
+        }
+        return lock.withLock {
+            if let existing = computeStates[key] { return existing }
+            computeStates[key] = state
+            return state
+        }
+    }
+
+    func renderPipelineState(
+        device: MTLDevice,
+        vertexName: String,
+        fragmentName: String,
+        pixelFormat: MTLPixelFormat
+    ) -> MTLRenderPipelineState? {
+        let key = RenderKey(
+            registryID: device.registryID,
+            vertexName: vertexName,
+            fragmentName: fragmentName,
+            pixelFormat: pixelFormat.rawValue
+        )
+        if let cached = lock.withLock({ renderStates[key] }) {
+            return cached
+        }
+        guard let library = defaultLibrary(for: device),
+              let vertexFunc = library.makeFunction(name: vertexName),
+              let fragmentFunc = library.makeFunction(name: fragmentName) else {
+            return nil
+        }
+        let descriptor = MTLRenderPipelineDescriptor()
+        descriptor.vertexFunction = vertexFunc
+        descriptor.fragmentFunction = fragmentFunc
+        descriptor.colorAttachments[0].pixelFormat = pixelFormat
+        guard let state = try? device.makeRenderPipelineState(descriptor: descriptor) else {
+            return nil
+        }
+        return lock.withLock {
+            if let existing = renderStates[key] { return existing }
+            renderStates[key] = state
+            return state
+        }
+    }
+}
 import QuartzCore
 import simd
 import Synchronization
@@ -698,6 +790,7 @@ final class MetalEditPipeline: @unchecked Sendable {
         private let lock = NSLock()
         private let cache = NSCache<NSURL, MTLTextureWrapper>()
         private var memoryRegistration: ImageMemoryCoordinator.Registration?
+        private var criticalPressureRegistration: ImageMemoryCoordinator.Registration?
 
         init(countLimit: Int) {
             cache.countLimit = countLimit
@@ -707,6 +800,13 @@ final class MetalEditPipeline: @unchecked Sendable {
             lock.withLock {
                 precondition(memoryRegistration == nil, "Image-memory registration may only be installed once")
                 memoryRegistration = registration
+            }
+        }
+
+        func installCriticalPressureRegistration(_ registration: ImageMemoryCoordinator.Registration) {
+            lock.withLock {
+                precondition(criticalPressureRegistration == nil, "Critical pressure registration may only be installed once")
+                criticalPressureRegistration = registration
             }
         }
 
@@ -1538,7 +1638,8 @@ final class MetalEditPipeline: @unchecked Sendable {
         init(label: String) {
             let ownerQueue = DispatchSerialQueue(
                 label: label,
-                qos: .userInitiated
+                qos: .userInitiated,
+                autoreleaseFrequency: .workItem
             )
             queue = ownerQueue
             worker = MetalOffscreenRenderWorker(renderQueue: ownerQueue)
@@ -1688,14 +1789,16 @@ final class MetalEditPipeline: @unchecked Sendable {
     nonisolated fileprivate convenience init?(
         device: MTLDevice,
         commandQueue: MTLCommandQueue,
-        imageMemoryCoordinator: ImageMemoryCoordinator = .shared
+        imageMemoryCoordinator: ImageMemoryCoordinator = .shared,
+        enablesSpeculativePrecache: Bool = true
     ) {
         precondition(Thread.isMainThread, "Live MetalEditPipeline instances must be created on the main thread")
         self.init(
             device: device,
             commandQueue: commandQueue,
             stateExecutor: .mainThread,
-            imageMemoryCoordinator: imageMemoryCoordinator
+            imageMemoryCoordinator: imageMemoryCoordinator,
+            enablesSpeculativePrecache: enablesSpeculativePrecache
         )
     }
 
@@ -1703,69 +1806,69 @@ final class MetalEditPipeline: @unchecked Sendable {
         device: MTLDevice,
         commandQueue: MTLCommandQueue,
         stateExecutor: StateExecutor,
-        imageMemoryCoordinator: ImageMemoryCoordinator = .shared
+        imageMemoryCoordinator: ImageMemoryCoordinator = .shared,
+        enablesSpeculativePrecache: Bool = true
     ) {
         self.device = device
         self.commandQueue = commandQueue
-        self.sourceUploadQueue = device.makeCommandQueue() ?? commandQueue
-        self.precacheQueue = device.makeCommandQueue() ?? commandQueue
+        let isLiveMain: Bool
+        if case .mainThread = stateExecutor { isLiveMain = true } else { isLiveMain = false }
+        // Only live foreground engines upload/precache sources asynchronously; offscreen and
+        // Clean Feed pipelines share `commandQueue` instead of allocating idle queues.
+        self.sourceUploadQueue = isLiveMain ? (device.makeCommandQueue() ?? commandQueue) : commandQueue
+        self.precacheQueue = (isLiveMain && enablesSpeculativePrecache)
+            ? (device.makeCommandQueue() ?? commandQueue)
+            : commandQueue
         self.stateExecutor = stateExecutor
         self.imageMemoryCoordinator = imageMemoryCoordinator
 
-        guard let library = device.makeDefaultLibrary(),
-              let function = library.makeFunction(name: "editAdjustments") else {
+        guard let editState = MetalPipelineStateCache.shared.computePipelineState(
+            device: device,
+            functionName: "editAdjustments"
+        ) else {
             return nil
         }
+        self.pipelineState = editState
 
-        do {
-            self.pipelineState = try device.makeComputePipelineState(function: function)
-        } catch {
-            return nil
-        }
         let redactStates = RedactKernel.allCases.compactMap { kernel in
-            library.makeFunction(name: kernel.functionName).flatMap {
-                try? device.makeComputePipelineState(function: $0)
-            }
+            MetalPipelineStateCache.shared.computePipelineState(
+                device: device,
+                functionName: kernel.functionName
+            )
         }
         self.redactPipelineStates = redactStates.count == RedactKernel.allCases.count ? redactStates : []
 
         // Overlay pipeline (optional — graceful degradation if shader missing)
-        if let overlayFunc = library.makeFunction(name: "maskOverlay") {
-            self.overlayPipelineState = try? device.makeComputePipelineState(function: overlayFunc)
-        } else {
-            self.overlayPipelineState = nil
-        }
+        self.overlayPipelineState = MetalPipelineStateCache.shared.computePipelineState(
+            device: device,
+            functionName: "maskOverlay"
+        )
         self.overlayParamsBufferHandle = StableMetalHandle(resource: device.makeBuffer(
             length: MemoryLayout<MaskOverlayParams>.stride,
             options: .storageModeShared
         ))
 
         // Brush-mask rasterization pipelines (optional — graceful degradation if missing).
-        if let stampFunc = library.makeFunction(name: "stampBrush") {
-            self.stampBrushPipelineState = try? device.makeComputePipelineState(function: stampFunc)
-        } else {
-            self.stampBrushPipelineState = nil
-        }
-        if let clearFunc = library.makeFunction(name: "clearBrushAlpha") {
-            self.clearBrushAlphaPipelineState = try? device.makeComputePipelineState(function: clearFunc)
-        } else {
-            self.clearBrushAlphaPipelineState = nil
-        }
-        if let clearRegionFunc = library.makeFunction(name: "clearBrushRegion") {
-            self.clearBrushRegionPipelineState = try? device.makeComputePipelineState(function: clearRegionFunc)
-        } else {
-            self.clearBrushRegionPipelineState = nil
-        }
-        if let compositeFunc = library.makeFunction(name: "compositeBrushStroke") {
-            self.compositeBrushPipelineState = try? device.makeComputePipelineState(function: compositeFunc)
-        } else {
-            self.compositeBrushPipelineState = nil
-        }
-        if let blitFunc = library.makeFunction(name: "blitRasterMask") {
-            self.blitRasterMaskPipelineState = try? device.makeComputePipelineState(function: blitFunc)
-        } else {
-            self.blitRasterMaskPipelineState = nil
-        }
+        self.stampBrushPipelineState = MetalPipelineStateCache.shared.computePipelineState(
+            device: device,
+            functionName: "stampBrush"
+        )
+        self.clearBrushAlphaPipelineState = MetalPipelineStateCache.shared.computePipelineState(
+            device: device,
+            functionName: "clearBrushAlpha"
+        )
+        self.clearBrushRegionPipelineState = MetalPipelineStateCache.shared.computePipelineState(
+            device: device,
+            functionName: "clearBrushRegion"
+        )
+        self.compositeBrushPipelineState = MetalPipelineStateCache.shared.computePipelineState(
+            device: device,
+            functionName: "compositeBrushStroke"
+        )
+        self.blitRasterMaskPipelineState = MetalPipelineStateCache.shared.computePipelineState(
+            device: device,
+            functionName: "blitRasterMask"
+        )
 
         var ciOptions: [CIContextOption: Any] = [
             .workingFormat: CIFormat.RGBAh,
@@ -1884,24 +1987,37 @@ final class MetalEditPipeline: @unchecked Sendable {
         for slot in 0..<Self.maxMasks {
             uploadIdentityColorLUT(slot: slot)
         }
-        // Only live engines precache adjacent images (`precacheTexture` is exposed solely through
-        // `MetalLivePreviewPipeline`). Registering the export engine would halve the editor's
-        // speculative share for a cache it never fills.
+        // Only live foreground engines that actually precache adjacent images should claim a
+        // `.developSpeculative` budget share; Clean Feed and offscreen engines never fill it.
         if case .offscreenRenderQueue = stateExecutor { return }
         let cacheState = speculativeTextureCacheState
-        let registration = imageMemoryCoordinator.register(
-            kind: .developSpeculative,
-            cancelSpeculativeWork: { [weak self] in
-                self?.speculativePrecacheGate.cancelAndSuppress()
-            },
-            applyLimit: { [weak cacheState] limit in
-                cacheState?.setTotalCostLimit(limit)
-            },
-            evict: { [weak cacheState] in
-                cacheState?.removeAll()
+        if enablesSpeculativePrecache {
+            let registration = imageMemoryCoordinator.register(
+                kind: .developSpeculative,
+                cancelSpeculativeWork: { [weak self] in
+                    self?.speculativePrecacheGate.cancelAndSuppress()
+                },
+                applyLimit: { [weak cacheState] limit in
+                    cacheState?.setTotalCostLimit(limit)
+                },
+                evict: { [weak cacheState] in
+                    cacheState?.removeAll()
+                }
+            )
+            cacheState.installMemoryRegistration(registration)
+        }
+        // Flush Core Image intermediates and cached watermark arrays on live engines under
+        // critical memory pressure (matching OffscreenRendererExecutor).
+        let criticalRegistration = imageMemoryCoordinator.registerPressureEviction(
+            level: .critical
+        ) { [weak self] in
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.clearCoreImageCaches()
+                self.releaseCachedWatermarkTexture()
             }
-        )
-        cacheState.installMemoryRegistration(registration)
+        }
+        cacheState.installCriticalPressureRegistration(criticalRegistration)
     }
 
     /// Enforces the executor contract that makes this type's remaining unchecked mutable
@@ -2749,9 +2865,18 @@ final class MetalEditPipeline: @unchecked Sendable {
     /// the cached wrapper below on geometry/resolution changes only. Waits for the GPU, so the
     /// returned texture can be read back directly.
     @discardableResult
-    nonisolated func rebuildMaskAlpha(_ sources: [MaskAlphaSource], size: MTLSize) -> MTLTexture? {
+    nonisolated func rebuildMaskAlpha(
+        _ sources: [MaskAlphaSource],
+        size: MTLSize,
+        waitForCompletion: Bool = true
+    ) -> MTLTexture? {
         preconditionOnStateExecutor()
-        return encodeMaskAlpha(sources, size: size, onlyAILayers: nil)
+        return encodeMaskAlpha(
+            sources,
+            size: size,
+            onlyAILayers: nil,
+            waitForCompletion: waitForCompletion
+        )
     }
 
     /// Shared body of the full rebuild and the AI-refinement fast path. With `onlyAILayers`, the
@@ -2762,7 +2887,8 @@ final class MetalEditPipeline: @unchecked Sendable {
     nonisolated private func encodeMaskAlpha(
         _ sources: [MaskAlphaSource],
         size: MTLSize,
-        onlyAILayers: Set<Int>?
+        onlyAILayers: Set<Int>?,
+        waitForCompletion: Bool = true
     ) -> MTLTexture? {
         guard let stampState = stampBrushPipelineState,
               let clearState = clearBrushAlphaPipelineState,
@@ -2909,7 +3035,9 @@ final class MetalEditPipeline: @unchecked Sendable {
 
         encoder.endEncoding()
         commandBuffer.commit()
-        commandBuffer.waitUntilCompleted()
+        if waitForCompletion {
+            commandBuffer.waitUntilCompleted()
+        }
         updateBrushRasterState {
             $0.alphaTexture = tex
             $0.envelopeScratch = scratch
@@ -3119,7 +3247,7 @@ final class MetalEditPipeline: @unchecked Sendable {
                 return
             }
         }
-        rebuildMaskAlpha(sources, size: size)
+        rebuildMaskAlpha(sources, size: size, waitForCompletion: false)
         updateBrushRasterState {
             $0.lastBuiltSources = sources
             $0.lastBuiltSize = size
@@ -3388,17 +3516,35 @@ final class MetalEditPipeline: @unchecked Sendable {
         encoder.setTexture(watermarkTexture ?? emptyWatermarkTextureHandle.resource, index: 4)
         encoder.setTexture(colorLUTTextureHandle.resource, index: 5)
         encoder.setBytes(&passParams, length: MemoryLayout<EditParams>.stride, index: 0)
+        // Snapshot small uniform buffers inline via `setBytes` (Metal limit: 4096 B) so 120 Hz
+        // slider updates on `.storageModeShared` buffers never race in-flight GPU frames.
         if let maskBuffer = maskBufferHandle.resource {
-            encoder.setBuffer(maskBuffer, offset: 0, index: 1)
+            if maskBuffer.length <= 4096 {
+                encoder.setBytes(maskBuffer.contents(), length: maskBuffer.length, index: 1)
+            } else {
+                encoder.setBuffer(maskBuffer, offset: 0, index: 1)
+            }
         }
         if let hslBuffer = hslBufferHandle.resource {
-            encoder.setBuffer(hslBuffer, offset: 0, index: 2)
+            if hslBuffer.length <= 4096 {
+                encoder.setBytes(hslBuffer.contents(), length: hslBuffer.length, index: 2)
+            } else {
+                encoder.setBuffer(hslBuffer, offset: 0, index: 2)
+            }
         }
         if let orderBuffer = orderBufferHandle.resource {
-            encoder.setBuffer(orderBuffer, offset: 0, index: 3)
+            if orderBuffer.length <= 4096 {
+                encoder.setBytes(orderBuffer.contents(), length: orderBuffer.length, index: 3)
+            } else {
+                encoder.setBuffer(orderBuffer, offset: 0, index: 3)
+            }
         }
         if let watermarkParamsBuffer = watermarkParamsBufferHandle.resource {
-            encoder.setBuffer(watermarkParamsBuffer, offset: 0, index: 4)
+            if watermarkParamsBuffer.length <= 4096 {
+                encoder.setBytes(watermarkParamsBuffer.contents(), length: watermarkParamsBuffer.length, index: 4)
+            } else {
+                encoder.setBuffer(watermarkParamsBuffer, offset: 0, index: 4)
+            }
         }
         encoder.dispatchThreads(
             MTLSize(
@@ -4522,10 +4668,15 @@ final class MetalEditPipeline: @unchecked Sendable {
 
         // Serialized by `offscreenRenderQueue` (this function only runs there), so the shared
         // pipeline's mutable state (LUT, params, WB cache) is never touched concurrently.
+        return autoreleasepool {
+        let needsMipmaps = (settings.clarity2012 ?? 0) != 0
+            || (settings.filmEmulation?.hasSpatialEffects ?? false)
+            || settings.hasActiveRedaction
 
-        // 1. Upload source CIImage to Metal texture
+        // 1. Upload source CIImage to Metal texture (skipping mipmap allocation/generation
+        //    unless Clarity, spatial film effects, or Anonymizer/Redact need them).
         let srcDesc = MTLTextureDescriptor.texture2DDescriptor(
-            pixelFormat: .rgba16Float, width: width, height: height, mipmapped: true
+            pixelFormat: .rgba16Float, width: width, height: height, mipmapped: needsMipmaps
         )
         srcDesc.usage = [.shaderRead, .shaderWrite]
         srcDesc.storageMode = .private
@@ -4552,15 +4703,13 @@ final class MetalEditPipeline: @unchecked Sendable {
             metalPipelineLog.error("renderOffscreen: CIImage upload failed: \(error)")
             return nil
         }
-        uploadCmdBuf.commit()
-        uploadCmdBuf.waitUntilCompleted()
-        guard uploadCmdBuf.status == .completed else {
-            metalPipelineLog.error("renderOffscreen: source upload command buffer failed (status: \(uploadCmdBuf.status.rawValue))")
-            return nil
+        if needsMipmaps, let blit = uploadCmdBuf.makeBlitCommandEncoder() {
+            blit.generateMipmaps(for: srcTexture)
+            blit.endEncoding()
         }
-        // Export must mosaic/blur at the same fidelity as the live preview — the Anonymizer
-        // kernel fetches an explicit mip level, so this texture needs a full mip chain too.
-        Self.generateMipmaps(for: srcTexture, commandQueue: renderQueue)
+        // Commit without an intermediate CPU stall: downstream mask/compute work runs on the
+        // same serial `renderQueue`, and we wait once on `computeCmdBuf` below.
+        uploadCmdBuf.commit()
 
         // 2. Propagate as-shot WB reference (and reset to neutral defaults when absent so
         //    this reused offscreen singleton never leaks a previous RAW's WB onto later photos).
@@ -4589,7 +4738,8 @@ final class MetalEditPipeline: @unchecked Sendable {
             }
         pipeline.rebuildMaskAlpha(
             Array(alphaSourcesForExport),
-            size: MTLSize(width: width, height: height, depth: 1)
+            size: MTLSize(width: width, height: height, depth: 1),
+            waitForCompletion: false
         )
 
         // Same reasoning for watermark layers: `updateParams` (just above) had no persistent
@@ -4654,8 +4804,8 @@ final class MetalEditPipeline: @unchecked Sendable {
         ) else { return nil }
         computeCmdBuf.commit()
         computeCmdBuf.waitUntilCompleted()
-        guard computeCmdBuf.status == .completed else {
-            metalPipelineLog.error("renderOffscreen: compute command buffer failed (status: \(computeCmdBuf.status.rawValue))")
+        guard uploadCmdBuf.status == .completed, computeCmdBuf.status == .completed else {
+            metalPipelineLog.error("renderOffscreen: GPU command buffer failed (upload: \(uploadCmdBuf.status.rawValue), compute: \(computeCmdBuf.status.rawValue))")
             return nil
         }
 
@@ -4665,6 +4815,7 @@ final class MetalEditPipeline: @unchecked Sendable {
             .colorSpace: Self.colorSpace
         ]) else { return nil }
         return result.oriented(.downMirrored)
+        }
     }
 
     /// Returns true if settings have no visual adjustments (all filters would be identity).
@@ -4710,12 +4861,14 @@ final class MetalLivePreviewPipeline {
     init?(
         device: MTLDevice,
         commandQueue: MTLCommandQueue,
-        imageMemoryCoordinator: ImageMemoryCoordinator = .shared
+        imageMemoryCoordinator: ImageMemoryCoordinator = .shared,
+        enablesSpeculativePrecache: Bool = true
     ) {
         guard let engine = MetalEditPipeline(
             device: device,
             commandQueue: commandQueue,
-            imageMemoryCoordinator: imageMemoryCoordinator
+            imageMemoryCoordinator: imageMemoryCoordinator,
+            enablesSpeculativePrecache: enablesSpeculativePrecache
         ) else { return nil }
         self.engine = engine
     }

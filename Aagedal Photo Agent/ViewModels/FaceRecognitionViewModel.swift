@@ -170,15 +170,22 @@ final class FaceRecognitionViewModel {
         return activeLens == .sports && !confirmedPlayerCards.isEmpty
     }
 
-    // Keep compressed crops for the displayed folder so an evicted decoded image can be
-    // recreated when its card scrolls back into view.
-    @ObservationIgnored private var thumbnailDataByFaceID: [UUID: Data] = [:]
+    // Keep bounded compressed crops for the displayed folder so an evicted decoded image can be
+    // recreated quickly when its card scrolls back into view without pinning hundreds of MB on
+    // huge event folders; entries evicted past the budget reload from disk on demand.
+    @ObservationIgnored nonisolated(unsafe) private let thumbnailDataCache: NSCache<NSUUID, NSData> = {
+        let cache = NSCache<NSUUID, NSData>()
+        cache.totalCostLimit = 32 * 1024 * 1024
+        return cache
+    }()
     // Thumbnail cache: faceID -> decoded NSImage (evictable, not observed)
     @ObservationIgnored nonisolated(unsafe) private let thumbnailCache: NSCache<NSUUID, FaceThumbnailCacheEntry> = {
         let cache = NSCache<NSUUID, FaceThumbnailCacheEntry>()
         cache.countLimit = 500
         return cache
     }()
+    @ObservationIgnored private var mergeSuggestionsTask: Task<Void, Never>?
+    @ObservationIgnored private var mergeSuggestionsGeneration: UInt64 = 0
 
     // Merge suggestions for similar groups
     var mergeSuggestions: [MergeSuggestion] = []
@@ -348,6 +355,9 @@ final class FaceRecognitionViewModel {
     /// Replace the merge suggestions with clothing-assisted ones (combined face+clothing
     /// distance between existing groups). Runs off-main; suggestions land asynchronously.
     func updateClothingMergeSuggestions() {
+        mergeSuggestionsTask?.cancel()
+        mergeSuggestionsGeneration &+= 1
+        let generation = mergeSuggestionsGeneration
         guard let data = faceData else {
             mergeSuggestions = []
             return
@@ -355,10 +365,16 @@ final class FaceRecognitionViewModel {
         let groups = data.groups
         let faces = data.faces
         let folderURL = data.folderURL
+        let expectedRevision = faceDataRevision
         let service = lensService
-        Task(priority: .userInitiated) { [weak self] in
+        mergeSuggestionsTask = Task(priority: .userInitiated) { [weak self] in
             let suggestions = await service.clothingAssistedMergeSuggestions(groups: groups, faces: faces)
-            guard let self, self.faceData?.folderURL == folderURL, self.activeLens == .redCarpet else { return }
+            guard !Task.isCancelled,
+                  let self,
+                  self.mergeSuggestionsGeneration == generation,
+                  self.faceDataRevision == expectedRevision,
+                  self.faceData?.folderURL == folderURL,
+                  self.activeLens == .redCarpet else { return }
             self.mergeSuggestions = suggestions
         }
     }
@@ -708,6 +724,7 @@ final class FaceRecognitionViewModel {
         lensPrewarmTask?.cancel()
         faceDataLoadTask?.cancel()
         matchRosterLoadTask?.cancel()
+        mergeSuggestionsTask?.cancel()
     }
 
     // MARK: - Cache Management
@@ -829,12 +846,14 @@ final class FaceRecognitionViewModel {
         matchRoster = nil
         lensPrewarmTask?.cancel()
         faceDataLoadTask?.cancel()
+        mergeSuggestionsTask?.cancel()
+        mergeSuggestionsGeneration &+= 1
         faceDataLoadRequestID = UUID()
         displayedFolderURL = nil
         faceData = nil
         scanComplete = false
         thumbnailCache.removeAllObjects()
-        thumbnailDataByFaceID.removeAll()
+        thumbnailDataCache.removeAllObjects()
     }
 
     func loadFaceData(for folderURL: URL, cleanupPolicy: FaceCleanupPolicy) {
@@ -855,8 +874,10 @@ final class FaceRecognitionViewModel {
         if !isSameFolder {
             faceData = nil
             scanComplete = false
+            mergeSuggestionsTask?.cancel()
+            mergeSuggestionsGeneration &+= 1
             thumbnailCache.removeAllObjects()
-            thumbnailDataByFaceID.removeAll()
+            thumbnailDataCache.removeAllObjects()
         }
 
         let pendingPersistence = faceDataPersistenceTask
@@ -991,7 +1012,7 @@ final class FaceRecognitionViewModel {
                       self.displayedFolderURL == folderURL.standardizedFileURL {
                 self.faceData = nil
                 self.thumbnailCache.removeAllObjects()
-                self.thumbnailDataByFaceID.removeAll()
+                self.thumbnailDataCache.removeAllObjects()
                 self.scanComplete = false
             }
         }
@@ -1001,12 +1022,28 @@ final class FaceRecognitionViewModel {
 
     private func installThumbnails(_ thumbnailData: [UUID: Data]) {
         thumbnailCache.removeAllObjects()
-        thumbnailDataByFaceID = thumbnailData
+        thumbnailDataCache.removeAllObjects()
         for (faceID, data) in thumbnailData {
+            thumbnailDataCache.setObject(data as NSData, forKey: faceID as NSUUID, cost: data.count)
             if let image = NSImage(data: data) {
                 thumbnailCache.setObject(FaceThumbnailCacheEntry(image: image, data: data), forKey: faceID as NSUUID)
             }
         }
+    }
+
+    private func cachedOrDiskThumbnailData(for faceID: UUID) -> Data? {
+        if let cached = thumbnailDataCache.object(forKey: faceID as NSUUID) {
+            return cached as Data
+        }
+        if let entry = thumbnailCache.object(forKey: faceID as NSUUID) {
+            return entry.data
+        }
+        guard let folderURL = faceData?.folderURL ?? displayedFolderURL,
+              let data = FaceDataStorageService().loadThumbnail(for: faceID, folderURL: folderURL) else {
+            return nil
+        }
+        thumbnailDataCache.setObject(data as NSData, forKey: faceID as NSUUID, cost: data.count)
+        return data
     }
 
     /// True only when the active background scan belongs to the folder represented by the face bar.
@@ -1224,8 +1261,10 @@ final class FaceRecognitionViewModel {
                 if self.displayedFolderURL == folderURL.standardizedFileURL {
                     self.faceData = nil
                     self.thumbnailCache.removeAllObjects()
-                    self.thumbnailDataByFaceID.removeAll()
+                    self.thumbnailDataCache.removeAllObjects()
                     self.scanComplete = false
+                    self.mergeSuggestionsTask?.cancel()
+                    self.mergeSuggestionsGeneration &+= 1
                     self.mergeSuggestions = []
                 }
                 initialSnapshot = nil
@@ -1391,7 +1430,7 @@ final class FaceRecognitionViewModel {
                 do { try effectAuthority?(folderURL) } catch { return }
                 guard self.displayedFolderURL == folderURL.standardizedFileURL,
                       let image = NSImage(data: data) else { return }
-                self.thumbnailDataByFaceID[faceID] = data
+                self.thumbnailDataCache.setObject(data as NSData, forKey: faceID as NSUUID, cost: data.count)
                 self.thumbnailCache.setObject(FaceThumbnailCacheEntry(image: image, data: data), forKey: faceID as NSUUID)
             }
 
@@ -2213,9 +2252,9 @@ final class FaceRecognitionViewModel {
         let expectedRevision = faceDataRevision
         let expectedFolder = displayedFolderURL
         let sourceThumbnails = Dictionary(uniqueKeysWithValues: faces.enumerated().compactMap { index, face in
-            thumbnailDataByFaceID[face.id].map { (embeddings[index].id, $0) }
+            cachedOrDiskThumbnailData(for: face.id).map { (embeddings[index].id, $0) }
         })
-        let representativeData = thumbnailDataByFaceID[group.representativeFaceID]
+        let representativeData = cachedOrDiskThumbnailData(for: group.representativeFaceID)
         let prepared = try await KnownPeopleAdditionThumbnailService.shared.prepare(
             embeddingSources: sourceThumbnails, representativeSource: representativeData
         )
@@ -2311,6 +2350,9 @@ final class FaceRecognitionViewModel {
     /// × faces²) cosine work, so it runs off-main (it fires at the end of every scan and on
     /// lens switch); suggestions land asynchronously on the MainActor.
     func updateMergeSuggestions() {
+        mergeSuggestionsTask?.cancel()
+        mergeSuggestionsGeneration &+= 1
+        let generation = mergeSuggestionsGeneration
         guard let data = faceData else {
             mergeSuggestions = []
             return
@@ -2319,10 +2361,11 @@ final class FaceRecognitionViewModel {
         let groups = data.groups
         let faces = data.faces
         let folderURL = data.folderURL
+        let expectedRevision = faceDataRevision
         let threshold = detectionConfig.clusteringThreshold
         let service = detectionService
         let cache = mergeFeaturePrintCache
-        Task.detached(priority: .userInitiated) { [weak self] in
+        mergeSuggestionsTask = Task.detached(priority: .userInitiated) { [weak self] in
             let suggestions = service.computeMergeSuggestions(
                 groups: groups,
                 faces: faces,
@@ -2330,9 +2373,14 @@ final class FaceRecognitionViewModel {
                 cache: cache
             )
             await MainActor.run {
-                // Drop the result if the folder changed or the user switched away from the
-                // Face lens while the computation was in flight.
-                guard let self, self.faceData?.folderURL == folderURL, self.activeLens == .face else { return }
+                // Drop the result if a newer request started, face data mutated, the folder
+                // changed, or the user switched away from the Face lens while in flight.
+                guard !Task.isCancelled,
+                      let self,
+                      self.mergeSuggestionsGeneration == generation,
+                      self.faceDataRevision == expectedRevision,
+                      self.faceData?.folderURL == folderURL,
+                      self.activeLens == .face else { return }
                 self.mergeSuggestions = suggestions
             }
         }
@@ -4170,7 +4218,7 @@ final class FaceRecognitionViewModel {
         if let cached = thumbnailCache.object(forKey: faceID as NSUUID) {
             return cached.image
         }
-        guard let data = thumbnailDataByFaceID[faceID], let image = NSImage(data: data) else { return nil }
+        guard let data = cachedOrDiskThumbnailData(for: faceID), let image = NSImage(data: data) else { return nil }
         thumbnailCache.setObject(FaceThumbnailCacheEntry(image: image, data: data), forKey: faceID as NSUUID)
         return image
     }
