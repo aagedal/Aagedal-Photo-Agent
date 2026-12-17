@@ -154,12 +154,12 @@ nonisolated struct ToneCurveGenerator: Sendable {
         guard let s = settings else { return true }
         let hasExposureAdjustment = s.exposure2012.map { abs($0) >= 0.0001 } ?? false
         return !hasExposureAdjustment
-            && s.contrast2012 == nil
-            && s.highlights2012 == nil
-            && s.shadows2012 == nil
-            && s.whites2012 == nil
-            && s.blacks2012 == nil
-            && s.toneCurve == nil
+            && (s.contrast2012 ?? 0) == 0
+            && (s.highlights2012 ?? 0) == 0
+            && (s.shadows2012 ?? 0) == 0
+            && (s.whites2012 ?? 0) == 0
+            && (s.blacks2012 ?? 0) == 0
+            && (s.toneCurve?.isEmpty ?? true)
     }
 
     /// Final display transform for scene-referred sources edited in SDR mode.

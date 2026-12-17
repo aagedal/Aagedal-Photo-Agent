@@ -261,13 +261,27 @@ actor TemplateICloudRoutingService: TemplateICloudRouting {
 
         let local = access.localRoot()
         defer { local.release() }
-        guard let cloud = access.cloudRootURL() else {
+        let resolvedCloud = access.cloudRootURL()
+        if enabled, resolvedCloud == nil {
             signposter.endInterval("Reconcile", interval, "result=unavailable")
             return .unavailable(requestID: requestID, enabled: enabled)
         }
         guard !Task.isCancelled else {
             signposter.endInterval("Reconcile", interval, "result=cancelled stage=before-commit")
             return .cancelledBeforeCommit(requestID: requestID, enabled: enabled)
+        }
+        guard let cloud = resolvedCloud else {
+            let commit = TemplateICloudRoutingCommit(
+                requestID: requestID,
+                enabled: false,
+                localRootURL: local.url,
+                cloudRootURL: local.url,
+                sourceURL: local.url,
+                destinationURL: local.url,
+                cancellationRequestedAfterCommit: false
+            )
+            signposter.endInterval("Reconcile", interval, "result=committed cancelled=false")
+            return .committed(commit)
         }
 
         let source = enabled ? local.url : cloud
@@ -370,13 +384,27 @@ actor LibraryICloudRoutingService: LibraryICloudRouting {
         }
 
         let local = access.localRootURL()
-        guard let cloud = access.cloudRootURL() else {
+        let resolvedCloud = access.cloudRootURL()
+        if enabled, resolvedCloud == nil {
             signposter.endInterval("Reconcile", interval, "result=unavailable")
             return .unavailable(requestID: requestID, enabled: enabled)
         }
         guard !Task.isCancelled else {
             signposter.endInterval("Reconcile", interval, "result=cancelled stage=before-commit")
             return .cancelledBeforeCommit(requestID: requestID, enabled: enabled)
+        }
+        guard let cloud = resolvedCloud else {
+            let commit = LibraryICloudRoutingCommit(
+                requestID: requestID,
+                enabled: false,
+                localRootURL: local,
+                cloudRootURL: local,
+                sourceURL: local,
+                destinationURL: local,
+                cancellationRequestedAfterCommit: false
+            )
+            signposter.endInterval("Reconcile", interval, "result=committed cancelled=false")
+            return .committed(commit)
         }
 
         let source = enabled ? local : cloud
@@ -480,13 +508,27 @@ actor KnownPeopleICloudRoutingService: KnownPeopleICloudRouting {
         }
 
         let local = access.localRootURL()
-        guard let cloud = access.cloudRootURL() else {
+        let resolvedCloud = access.cloudRootURL()
+        if enabled, resolvedCloud == nil {
             signposter.endInterval("Reconcile", interval, "result=unavailable")
             return .unavailable(requestID: requestID, enabled: enabled)
         }
         guard !Task.isCancelled else {
             signposter.endInterval("Reconcile", interval, "result=cancelled stage=before-commit")
             return .cancelledBeforeCommit(requestID: requestID, enabled: enabled)
+        }
+        guard let cloud = resolvedCloud else {
+            let commit = KnownPeopleICloudRoutingCommit(
+                requestID: requestID,
+                enabled: false,
+                localRootURL: local,
+                cloudRootURL: local,
+                sourceURL: local,
+                destinationURL: local,
+                cancellationRequestedAfterCommit: false
+            )
+            signposter.endInterval("Reconcile", interval, "result=committed cancelled=false")
+            return .committed(commit)
         }
 
         let activeCloud = try await KnownPeopleCloudGenerationPublisher.shared

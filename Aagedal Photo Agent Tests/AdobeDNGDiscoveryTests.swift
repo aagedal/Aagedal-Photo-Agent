@@ -104,6 +104,21 @@ struct AdobeDNGDiscoveryTests {
         #expect(store.hasChecked)
         #expect(store.executableURL == nil)
     }
+
+    @Test("Verified DNG executable lookup rejects unsigned application bundles")
+    func verifiedExecutableRejectsUnsignedBundle() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("apa-unsigned-dng-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let appURL = root.appendingPathComponent("Adobe DNG Converter.app", isDirectory: true)
+        let execURL = appURL.appendingPathComponent("Contents/MacOS/Adobe DNG Converter")
+        try FileManager.default.createDirectory(at: execURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("#!/bin/sh\n".utf8).write(to: execURL)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: execURL.path)
+
+        #expect(AdobeDNGConverterService.executableURL(in: appURL) == execURL)
+        #expect(AdobeDNGConverterService.verifiedExecutableURL(in: appURL) == nil)
+    }
 }
 
 private nonisolated final class DNGDiscoveryGate: @unchecked Sendable {

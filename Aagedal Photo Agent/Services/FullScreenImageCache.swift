@@ -178,6 +178,7 @@ final class FullScreenImageCache: @unchecked Sendable {
 
     nonisolated(unsafe) private var prefetchTasks: [PrefetchKey: PrefetchRequest] = [:]
     nonisolated(unsafe) private var prefetchPreparationTasks: [PrefetchKey: PrefetchRequest] = [:]
+    nonisolated(unsafe) private var warmEditedTasks: [UUID: Task<Void, Never>] = [:]
     nonisolated(unsafe) private var prefetchNavigationID: UUID?
     nonisolated(unsafe) private var revokedPrefetchURLs: Set<URL> = []
     /// When true, `startPrefetch` is a no-op and in-flight prefetch is cancelled. Set while the
@@ -721,20 +722,39 @@ final class FullScreenImageCache: @unchecked Sendable {
         // batch paste to hundreds of photos, rendering them all (a full decode + GPU render each)
         // would evict all but the last few and occupy the shared render queue for minutes.
         let warmTargets = Array(targets.prefix(Self.editedCacheCountLimit))
+        let taskID = UUID()
+        let suppressed = lock.withLock { _prefetchSuppressed }
+        guard !suppressed else { return }
 
-        Task.detached(priority: .utility) { [weak self] in
+        let task = Task.detached(priority: .utility) { [weak self] in
+            defer {
+                if let self {
+                    self.lock.withLock { _ = self.warmEditedTasks.removeValue(forKey: taskID) }
+                }
+            }
             guard let self else { return }
             for url in warmTargets {
                 guard !Task.isCancelled else { break }
+                let isSuppressed = self.lock.withLock { self._prefetchSuppressed }
+                guard !isSuppressed else { break }
                 guard let settings = settingsForURL(url) else { continue }
                 let orientation = orientationForURL(url)
                 guard let image = await Self.decodedEditedPreview(
                     for: url, settings: settings, orientation: orientation, screenMaxPx: screenMaxPx
                 ) else { continue }
                 guard !Task.isCancelled else { break }
+                let stillSuppressed = self.lock.withLock { self._prefetchSuppressed }
+                guard !stillSuppressed else { break }
                 let renderToken = Self.renderToken(settings: settings, isEdited: true)
                 self.store(image, for: url, orientation: orientation, renderToken: renderToken, isEdited: true)
                 cacheLogger.info("Warmed edited preview on exit: \(url.lastPathComponent) (\(image.width)x\(image.height))")
+            }
+        }
+        lock.withLock {
+            if _prefetchSuppressed {
+                task.cancel()
+            } else {
+                warmEditedTasks[taskID] = task
             }
         }
     }
@@ -748,9 +768,12 @@ final class FullScreenImageCache: @unchecked Sendable {
     }
 
     nonisolated private func removeAllPrefetchTasksLocked() -> [Task<Void, Never>] {
-        let tasks = prefetchTasks.values.map(\.task) + prefetchPreparationTasks.values.map(\.task)
+        let tasks = prefetchTasks.values.map(\.task)
+            + prefetchPreparationTasks.values.map(\.task)
+            + Array(warmEditedTasks.values)
         prefetchTasks.removeAll()
         prefetchPreparationTasks.removeAll()
+        warmEditedTasks.removeAll()
         prefetchNavigationID = nil
         revokedPrefetchURLs.removeAll()
         return tasks
@@ -1185,18 +1208,22 @@ final class FullScreenImageCache: @unchecked Sendable {
         let requestSize = CGSize(width: pointExtent, height: pointExtent)
         return await withTaskGroup(of: CGImage?.self) { group in
             group.addTask {
-                let request = QLThumbnailGenerator.Request(
+                nonisolated(unsafe) let request = QLThumbnailGenerator.Request(
                     fileAt: url,
                     size: requestSize,
                     scale: clampedScale,
                     representationTypes: .thumbnail
                 )
-                do {
-                    let representation = try await QLThumbnailGenerator.shared.generateBestRepresentation(for: request)
-                    return representation.cgImage
-                } catch {
-                    cacheLogger.debug("QL preview fallback failed for \(url.lastPathComponent, privacy: .private): \(error.localizedDescription, privacy: .private)")
-                    return nil
+                return await withTaskCancellationHandler {
+                    do {
+                        let representation = try await QLThumbnailGenerator.shared.generateBestRepresentation(for: request)
+                        return representation.cgImage
+                    } catch {
+                        cacheLogger.debug("QL preview fallback failed for \(url.lastPathComponent, privacy: .private): \(error.localizedDescription, privacy: .private)")
+                        return nil
+                    }
+                } onCancel: {
+                    QLThumbnailGenerator.shared.cancel(request)
                 }
             }
             group.addTask {

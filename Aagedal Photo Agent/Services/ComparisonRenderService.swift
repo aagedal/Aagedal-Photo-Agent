@@ -300,11 +300,9 @@ actor ComparisonRenderService {
             throw ComparisonRenderError.decodeFailed(imageFile.filename)
         }
 
-        guard let image = CameraRawApproximation.ciContext.createCGImage(
+        guard let image = CameraRawApproximation.createDisplayCGImage(
             output,
-            from: output.extent,
-            format: .RGBAh,
-            colorSpace: CameraRawApproximation.workingColorSpace
+            from: output.extent
         ) else {
             throw ComparisonRenderError.decodeFailed(imageFile.filename)
         }

@@ -169,7 +169,8 @@ struct MetadataPanel: View {
     @State private var keywordSuggestionMemo = SuggestionCandidateMemo()
     @State private var isShowingVariableReference = false
     @State private var variableInsertTarget: VariableInsertTarget = .description
-    @State private var fieldSelections: [String: NSRange] = [:]
+    /// Reference box so per-keystroke caret tracking never invalidates `MetadataPanel.body`.
+    @State private var fieldSelections = MetadataFieldSelectionBox<String>()
     @State private var showExtendedDescription = false
     @State private var showingHistoryPopover = false
     @State private var showingC2PAWarning = false
@@ -1434,7 +1435,8 @@ struct MetadataPanel: View {
         .onReceive(NotificationCenter.default.publisher(for: NSTextView.didChangeSelectionNotification)) { notification in
             guard !isShowingVariableReference, !isShowingDescriptionVariables,
                   let key = focusedField,
-                  let editor = notification.object as? NSTextView else {
+                  let editor = notification.object as? NSTextView,
+                  editor.window === NSApp.keyWindow else {
                 return
             }
             fieldSelections[key] = editor.selectedRange()
@@ -3938,47 +3940,15 @@ struct BatchEditBanner: View {
     }
 }
 
-struct ReadOnlyField: View {
-    let label: String
-    let value: String?
+/// Unobserved storage for text-view caret ranges used imperatively when inserting variables.
+/// Keeping this out of SwiftUI `@State` value storage avoids re-evaluating large editor panels
+/// on every keystroke or cursor move.
+final class MetadataFieldSelectionBox<Key: Hashable> {
+    private var selections: [Key: NSRange] = [:]
 
-    var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(label)
-                .font(.caption)
-                .foregroundStyle(.secondary)
-            Text(value ?? "—")
-                .font(.body)
-                .foregroundStyle(value == nil ? .secondary : .primary)
-        }
-    }
-}
-
-struct ReadOnlyKeywords: View {
-    let label: String
-    let keywords: [String]
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(label)
-                .font(.caption)
-                .foregroundStyle(.secondary)
-            if keywords.isEmpty {
-                Text("—")
-                    .font(.body)
-                    .foregroundStyle(.secondary)
-            } else {
-                FlowLayout(spacing: 4) {
-                    ForEach(keywords, id: \.self) { keyword in
-                        Text(keyword)
-                            .font(.caption)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2)
-                            .background(.secondary.opacity(0.2), in: Capsule())
-                    }
-                }
-            }
-        }
+    subscript(key: Key) -> NSRange? {
+        get { selections[key] }
+        set { selections[key] = newValue }
     }
 }
 

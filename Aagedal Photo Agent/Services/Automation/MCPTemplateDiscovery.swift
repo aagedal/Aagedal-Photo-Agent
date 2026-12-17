@@ -137,6 +137,8 @@ nonisolated enum MCPDevelopTemplatePreview {
         }
     }
 
+    private static let probeCIContext = CIContext(options: [.cacheIntermediates: false])
+
     /// Resolve source-specific settings using the same RAW configuration as Develop.
     /// ImageIO's bounded thumbnail proves raster decodability; no destination URL is opened.
     static func resolveDecoderState(data: Data, url: URL) throws -> DecoderState {
@@ -174,7 +176,7 @@ nonisolated enum MCPDevelopTemplatePreview {
             let scale = min(1, 64 / max(extent.width, extent.height))
             let thumbnail = decoded.image.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
             try Task.checkCancellation()
-            guard CIContext(options: [.cacheIntermediates: false]).createCGImage(thumbnail,
+            guard Self.probeCIContext.createCGImage(thumbnail,
                 from: thumbnail.extent, format: .RGBAh, colorSpace: CGColorSpace(name: CGColorSpace.extendedLinearSRGB)) != nil else {
                 throw Failure.decoderUnavailable
             }

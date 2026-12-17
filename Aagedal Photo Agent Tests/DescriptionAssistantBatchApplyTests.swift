@@ -1,4 +1,6 @@
+import CoreGraphics
 import Foundation
+import ImageIO
 import Testing
 @testable import Aagedal_Photo_Agent
 
@@ -63,5 +65,46 @@ struct DescriptionAssistantBatchApplyTests {
         #expect(try !model.queueReviewedDescription(proposal, text: "Reviewed suggestion"))
         #expect(model.metadataReviewText(for: .description, imageURL: photo) == "Newer user description")
         #expect(await queue.pendingCountWhenIdle() == 1)
+    }
+
+    @Test("DescriptionAssistantImageInput renders active Anonymizer redactions instead of raw pixels")
+    func imageInputRendersActiveRedaction() throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("apa-desc-redact-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let photo = dir.appendingPathComponent("bright.png")
+        let cs = try #require(CGColorSpace(name: CGColorSpace.sRGB))
+        let ctx = try #require(CGContext(
+            data: nil, width: 32, height: 32, bitsPerComponent: 8, bytesPerRow: 32 * 4,
+            space: cs, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ))
+        ctx.setFillColor(red: 0.9, green: 0.2, blue: 0.2, alpha: 1.0)
+        ctx.fill(CGRect(x: 0, y: 0, width: 32, height: 32))
+        let cg = try #require(ctx.makeImage())
+        let dest = try #require(CGImageDestinationCreateWithURL(photo as CFURL, "public.png" as CFString, 1, nil))
+        CGImageDestinationAddImage(dest, cg, nil)
+        #expect(CGImageDestinationFinalize(dest))
+
+        var blackOut = CameraRawSettings()
+        blackOut.anonymizer = AnonymizerSettings(amount: nil, blackOut: true)
+        let immutableBlackOut = blackOut
+        let access = ExportSavedRedactionAccess { _ in
+            SavedDevelopState(persisted: immutableBlackOut, sidecar: immutableBlackOut)
+        }
+
+        let loaded = try DescriptionAssistantImageInput.load(
+            photo,
+            sidecarOrientation: { _ in nil },
+            savedDevelopAccess: access
+        )
+        var pixel = [UInt8](repeating: 255, count: 4)
+        let sampleCtx = try #require(CGContext(
+            data: &pixel, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
+            space: cs, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ))
+        sampleCtx.draw(loaded, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+        #expect(pixel[0] < 10 && pixel[1] < 10 && pixel[2] < 10)
     }
 }

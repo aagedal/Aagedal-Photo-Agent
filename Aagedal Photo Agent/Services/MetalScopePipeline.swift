@@ -56,6 +56,9 @@ final class MetalScopePipeline: @unchecked Sendable {
     // Buffers
     nonisolated(unsafe) private let binBuffer: MTLBuffer
     nonisolated(unsafe) private let maxCountBuffer: MTLBuffer
+    /// Zero-filled mask params buffer used when the edit pipeline passes no mask buffer,
+    /// so compute buffer index 3 is always bound.
+    nonisolated(unsafe) private let emptyMaskBuffer: MTLBuffer
     /// Zero-filled HSL params buffer used when the edit pipeline has no HSL buffer.
     nonisolated(unsafe) private let emptyHSLBuffer: MTLBuffer
     /// Fallback layer-order buffer (all global-sentinel) bound when the edit pipeline passes
@@ -135,19 +138,23 @@ final class MetalScopePipeline: @unchecked Sendable {
                 options: .storageModeShared
             )
         }
+        let orderCapacity = max(16, MetalEditPipeline.maxOrderEntries)
         guard let binBuf = device.makeBuffer(length: maxBinBytes, options: .storageModeShared),
               let maxBuf = device.makeBuffer(length: MemoryLayout<UInt32>.size, options: .storageModeShared),
+              let emptyMask = device.makeBuffer(length: MemoryLayout<MaskParams>.stride, options: .storageModeShared),
               let emptyHSL = device.makeBuffer(length: MemoryLayout<HSLParams>.stride, options: .storageModeShared),
-              let emptyOrder = device.makeBuffer(length: MemoryLayout<UInt32>.size * 16, options: .storageModeShared),
+              let emptyOrder = device.makeBuffer(length: MemoryLayout<UInt32>.stride * orderCapacity, options: .storageModeShared),
               let boundaryBuffer
         else {
             scopePipelineLog.error("MetalScopePipeline: buffer allocation failed")
             return nil
         }
+        memset(emptyMask.contents(), 0, MemoryLayout<MaskParams>.stride)
         memset(emptyHSL.contents(), 0, MemoryLayout<HSLParams>.stride)
-        memset(emptyOrder.contents(), 0xFF, MemoryLayout<UInt32>.size * 16)  // all global-sentinel
+        memset(emptyOrder.contents(), 0xFF, MemoryLayout<UInt32>.stride * orderCapacity)  // all global-sentinel
         self.binBuffer = binBuf
         self.maxCountBuffer = maxBuf
+        self.emptyMaskBuffer = emptyMask
         self.emptyHSLBuffer = emptyHSL
         self.emptyOrderBuffer = emptyOrder
         self.spectralBoundaryBuffer = boundaryBuffer
@@ -308,9 +315,7 @@ final class MetalScopePipeline: @unchecked Sendable {
         accum.setBuffer(binBuffer, offset: 0, index: 0)
         accum.setBuffer(editParamsBuffer, offset: 0, index: 1)
         accum.setBytes(&scopeParams, length: MemoryLayout<ScopeParams>.stride, index: 2)
-        if let maskBuf = maskBuffer {
-            accum.setBuffer(maskBuf, offset: 0, index: 3)
-        }
+        accum.setBuffer(maskBuffer ?? emptyMaskBuffer, offset: 0, index: 3)
         accum.setBuffer(hslBuffer ?? emptyHSLBuffer, offset: 0, index: 4)
         accum.setBuffer(orderBuffer ?? emptyOrderBuffer, offset: 0, index: 5)
         let accumGrid = MTLSize(width: Int(params.sampleWidth), height: Int(params.sampleHeight), depth: 1)
@@ -371,9 +376,7 @@ final class MetalScopePipeline: @unchecked Sendable {
         accum.setBuffer(binBuffer, offset: 0, index: 0)
         accum.setBuffer(editParamsBuffer, offset: 0, index: 1)
         accum.setBytes(&scopeParams, length: MemoryLayout<ScopeParams>.stride, index: 2)
-        if let maskBuf = maskBuffer {
-            accum.setBuffer(maskBuf, offset: 0, index: 3)
-        }
+        accum.setBuffer(maskBuffer ?? emptyMaskBuffer, offset: 0, index: 3)
         accum.setBuffer(hslBuffer ?? emptyHSLBuffer, offset: 0, index: 4)
         accum.setBuffer(orderBuffer ?? emptyOrderBuffer, offset: 0, index: 5)
         let accumGrid = MTLSize(width: Int(params.channelWidth), height: Int(params.sampleHeight), depth: 1)
@@ -432,9 +435,7 @@ final class MetalScopePipeline: @unchecked Sendable {
         accum.setBuffer(binBuffer, offset: 0, index: 0)
         accum.setBuffer(editParamsBuffer, offset: 0, index: 1)
         accum.setBytes(&scopeParams, length: MemoryLayout<ScopeParams>.stride, index: 2)
-        if let maskBuf = maskBuffer {
-            accum.setBuffer(maskBuf, offset: 0, index: 3)
-        }
+        accum.setBuffer(maskBuffer ?? emptyMaskBuffer, offset: 0, index: 3)
         accum.setBuffer(hslBuffer ?? emptyHSLBuffer, offset: 0, index: 4)
         accum.setBuffer(orderBuffer ?? emptyOrderBuffer, offset: 0, index: 5)
         let accumGrid = MTLSize(width: Int(params.sampleWidth), height: Int(params.sampleHeight), depth: 1)
@@ -493,9 +494,7 @@ final class MetalScopePipeline: @unchecked Sendable {
         accum.setBuffer(binBuffer, offset: 0, index: 0)
         accum.setBuffer(editParamsBuffer, offset: 0, index: 1)
         accum.setBytes(&scopeParams, length: MemoryLayout<ScopeParams>.stride, index: 2)
-        if let maskBuf = maskBuffer {
-            accum.setBuffer(maskBuf, offset: 0, index: 3)
-        }
+        accum.setBuffer(maskBuffer ?? emptyMaskBuffer, offset: 0, index: 3)
         accum.setBuffer(hslBuffer ?? emptyHSLBuffer, offset: 0, index: 4)
         accum.setBuffer(orderBuffer ?? emptyOrderBuffer, offset: 0, index: 5)
         accum.setBuffer(spectralBoundaryBuffer, offset: 0, index: 6)

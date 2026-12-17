@@ -360,6 +360,8 @@ struct EditWorkspaceView: View {
     /// Shown when "Add Watermark" is tapped but the Watermark library (Settings ▸ Watermarks)
     /// has no PNGs imported yet.
     @State private var showWatermarkLibraryEmptyAlert = false
+    /// Pending confirmation before permanently removing a Develop save-failure backup.
+    @State private var pendingBackupToDelete: (backup: URL, imageURL: URL)?
     /// Owns image-scoped LUT importer presentation, security-scope lifetime, async request
     /// cancellation, error publication, and the parsed persistence intent returned to this view.
     @State private var colorLUTImport = DevelopColorLUTImportCoordinator()
@@ -1199,6 +1201,77 @@ struct EditWorkspaceView: View {
             deleteVersion: deleteDevelopVersion,
             promoteVersion: promoteDevelopVersion
         ))
+        .alert(
+            "Delete Develop Backup?",
+            isPresented: Binding(
+                get: { pendingBackupToDelete != nil },
+                set: { if !$0 { pendingBackupToDelete = nil } }
+            ),
+            presenting: pendingBackupToDelete
+        ) { target in
+            Button("Cancel", role: .cancel) {
+                pendingBackupToDelete = nil
+            }
+            Button("Delete Backup", role: .destructive) {
+                metadataViewModel.deletePrimaryDevelopBackup(target.backup, for: target.imageURL)
+                pendingBackupToDelete = nil
+                refreshRestorableDevelopBackup()
+            }
+        } message: { _ in
+            Text("This permanently removes the saved Develop backup file and cannot be undone.")
+        }
+        .alert("No Watermarks in Library", isPresented: $showWatermarkLibraryEmptyAlert) {
+            if let openSettingsDestination {
+                Button("Open Watermark Settings") { openSettingsDestination(.watermarks) }
+                Button("Cancel", role: .cancel) {}
+            } else {
+                Button("OK") {}
+            }
+        } message: {
+            Text("Import a PNG watermark or create a text watermark first, in Settings \u{2192} Watermarks.")
+        }
+        .alert(
+            "AI Mask",
+            isPresented: Binding(
+                get: { aiMaskError != nil },
+                set: { if !$0 { aiMaskError = nil } }
+            )
+        ) {
+            Button("OK") { aiMaskError = nil }
+        } message: {
+            Text(aiMaskError ?? "The mask could not be generated.")
+        }
+        .alert(
+            "Color Transform",
+            isPresented: Binding(
+                get: { colorLUTImport.errorMessage != nil },
+                set: { if !$0 { colorLUTImport.dismissError() } }
+            )
+        ) {
+            Button("OK") { colorLUTImport.dismissError() }
+        } message: {
+            Text(colorLUTImport.errorMessage ?? "The color transform could not be loaded.")
+        }
+        .alert("Rename Layer", isPresented: layerRenamePresented) {
+            TextField("Layer name", text: layerNameDraftBinding)
+            Button("Cancel", role: .cancel) {
+                cancelLayerRename()
+            }
+            Button("Rename") {
+                commitLayerRename()
+            }
+            .keyboardShortcut(.defaultAction)
+            .disabled(layerSession.nameDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        } message: {
+            Text("Enter a name for this develop layer.")
+        }
+        .fileImporter(
+            isPresented: colorLUTImporterPresented,
+            allowedContentTypes: [UTType(filenameExtension: "cube") ?? .data],
+            allowsMultipleSelection: false
+        ) { result in
+            importColorLUT(result)
+        }
     }
 
     @ViewBuilder
@@ -2270,8 +2343,7 @@ struct EditWorkspaceView: View {
                     .help(backup.path)
                     .accessibilityIdentifier("develop.primary.showRestorableBackup")
                 Button("Delete Backup", role: .destructive) {
-                    metadataViewModel.deletePrimaryDevelopBackup(backup, for: url)
-                    refreshRestorableDevelopBackup()
+                    pendingBackupToDelete = (backup, url)
                 }
                 .accessibilityIdentifier("develop.primary.deleteBackup")
             }
@@ -6474,58 +6546,6 @@ struct EditWorkspaceView: View {
             }
         }
         .frame(width: 86, height: 56)
-        .alert("No Watermarks in Library", isPresented: $showWatermarkLibraryEmptyAlert) {
-            if let openSettingsDestination {
-                Button("Open Watermark Settings") { openSettingsDestination(.watermarks) }
-                Button("Cancel", role: .cancel) {}
-            } else {
-                Button("OK") {}
-            }
-        } message: {
-            Text("Import a PNG watermark or create a text watermark first, in Settings \u{2192} Watermarks.")
-        }
-        .alert(
-            "AI Mask",
-            isPresented: Binding(
-                get: { aiMaskError != nil },
-                set: { if !$0 { aiMaskError = nil } }
-            )
-        ) {
-            Button("OK") { aiMaskError = nil }
-        } message: {
-            Text(aiMaskError ?? "The mask could not be generated.")
-        }
-        .alert(
-            "Color Transform",
-            isPresented: Binding(
-                get: { colorLUTImport.errorMessage != nil },
-                set: { if !$0 { colorLUTImport.dismissError() } }
-            )
-        ) {
-            Button("OK") { colorLUTImport.dismissError() }
-        } message: {
-            Text(colorLUTImport.errorMessage ?? "The color transform could not be loaded.")
-        }
-        .alert("Rename Layer", isPresented: layerRenamePresented) {
-            TextField("Layer name", text: layerNameDraftBinding)
-            Button("Cancel", role: .cancel) {
-                cancelLayerRename()
-            }
-            Button("Rename") {
-                commitLayerRename()
-            }
-            .keyboardShortcut(.defaultAction)
-            .disabled(layerSession.nameDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-        } message: {
-            Text("Enter a name for this develop layer.")
-        }
-        .fileImporter(
-            isPresented: colorLUTImporterPresented,
-            allowedContentTypes: [UTType(filenameExtension: "cube") ?? .data],
-            allowsMultipleSelection: false
-        ) { result in
-            importColorLUT(result)
-        }
     }
 
     /// Six launchers occupy a compact 3×2 slot. Every launcher uses the same dashed-square

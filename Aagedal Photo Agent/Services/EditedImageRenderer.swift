@@ -403,6 +403,7 @@ nonisolated enum EditedImageRenderer {
                 configuration: configuration,
                 outputFilenameSuffix: outputFilenameSuffix,
                 collisionPolicy: collisionPolicy,
+                renderRedacts: cameraRaw?.hasActiveRedaction == true,
                 reservationOwner: owner
             )
         }
@@ -470,6 +471,7 @@ nonisolated enum EditedImageRenderer {
                 sourceURL: sourceURL,
                 outputFolder: outputFolder,
                 configuration: configuration,
+                renderRedacts: cameraRaw?.hasActiveRedaction == true,
                 reservationOwner: owner
             )
         }
@@ -618,6 +620,7 @@ nonisolated enum EditedImageRenderer {
         configuration: AdvancedExportConfiguration? = nil,
         outputFilenameSuffix: String = "",
         collisionPolicy: OutputCollisionPolicy = .replaceExisting,
+        renderRedacts: Bool = false,
         reservationOwner: ExportOutputReservationOwner
     ) async throws -> URL {
         let format = configuration?.sdrFormat
@@ -644,7 +647,8 @@ nonisolated enum EditedImageRenderer {
                 destURL: destURL,
                 colorSpace: colorSpace,
                 quality: quality,
-                ctx: ctx
+                ctx: ctx,
+                renderRedacts: renderRedacts
             )
 
         case .png:
@@ -718,7 +722,8 @@ nonisolated enum EditedImageRenderer {
         destURL: URL,
         colorSpace: CGColorSpace,
         quality: Double,
-        ctx: CIContext
+        ctx: CIContext,
+        renderRedacts: Bool = false
     ) throws {
         guard let cgImage = ctx.createCGImage(ciImage, from: ciImage.extent, format: .RGBA8, colorSpace: colorSpace) else {
             throw RenderError.encodeFailed
@@ -731,18 +736,27 @@ nonisolated enum EditedImageRenderer {
         ]
         if let source = CGImageSourceCreateWithURL(sourceURL as CFURL, nil),
            let sourceProps = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any] {
-            let metadataKeys: [CFString] = [
+            var metadataKeys: [CFString] = [
                 kCGImagePropertyExifDictionary,
                 kCGImagePropertyTIFFDictionary,
                 kCGImagePropertyIPTCDictionary,
                 kCGImagePropertyGPSDictionary,
-                kCGImagePropertyExifAuxDictionary,
-                kCGImagePropertyMakerAppleDictionary
+                kCGImagePropertyExifAuxDictionary
             ]
+            if !renderRedacts {
+                metadataKeys.append(kCGImagePropertyMakerAppleDictionary)
+            }
             for key in metadataKeys {
                 if let value = sourceProps[key] {
                     properties[key] = value
                 }
+            }
+            // Strip vendor MakerNote before initial write when redacting so an unredacted
+            // embedded preview cannot survive even if the downstream metadata copier fails.
+            if renderRedacts,
+               var exif = properties[kCGImagePropertyExifDictionary] as? [CFString: Any] {
+                exif.removeValue(forKey: kCGImagePropertyExifMakerNote)
+                properties[kCGImagePropertyExifDictionary] = exif
             }
             // The rendered pixels are upright; a copied TIFF Orientation must not
             // contradict the top-level value above.
@@ -1053,7 +1067,8 @@ nonisolated enum EditedImageRenderer {
                 input: tempPNG.path,
                 output: destURL.path,
                 quality: quality,
-                isHDR: true
+                isHDR: true,
+                gamut: gamut
             )
         } else {
             let tempTIFF = tempDir.appendingPathComponent(UUID().uuidString).appendingPathExtension("tiff")
@@ -1068,7 +1083,8 @@ nonisolated enum EditedImageRenderer {
                 input: tempTIFF.path,
                 output: destURL.path,
                 quality: quality,
-                isHDR: false
+                isHDR: false,
+                gamut: gamut
             )
         }
     }
@@ -1386,7 +1402,8 @@ nonisolated enum EditedImageRenderer {
             destURL: destinationURL,
             colorSpace: colorSpace,
             quality: quality,
-            ctx: CameraRawApproximation.ciContext
+            ctx: CameraRawApproximation.ciContext,
+            renderRedacts: sdrSettings?.hasActiveRedaction == true
         )
         if let metadataCopier {
             do {
@@ -1591,7 +1608,8 @@ nonisolated enum EditedImageRenderer {
                 destURL: destURL,
                 colorSpace: colorSpace,
                 quality: quality,
-                ctx: ctx
+                ctx: ctx,
+                renderRedacts: cameraRaw?.hasActiveRedaction == true
             )
 
         case .png:

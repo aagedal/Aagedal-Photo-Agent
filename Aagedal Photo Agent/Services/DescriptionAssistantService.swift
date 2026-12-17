@@ -412,9 +412,12 @@ nonisolated enum DescriptionAssistantImageInput {
 
     /// The thumbnail bakes in the file's embedded tag; a rotation that lives only in the
     /// sidecar (RAW culling) is applied on top so the model sees the photo as the user does.
+    /// When the photo carries an active Anonymizer redaction, those redactions are rendered
+    /// before any pixels are returned (failing closed if redaction rendering fails).
     static func load(
         _ url: URL,
-        sidecarOrientation: @Sendable (URL) -> Int? = ThumbnailSourceAccess.system.sidecarOrientation
+        sidecarOrientation: @Sendable (URL) -> Int? = ThumbnailSourceAccess.system.sidecarOrientation,
+        savedDevelopAccess: ExportSavedRedactionAccess = .system
     ) throws -> CGImage {
         let accessing = url.startAccessingSecurityScopedResource()
         defer { if accessing { url.stopAccessingSecurityScopedResource() } }
@@ -438,6 +441,25 @@ nonisolated enum DescriptionAssistantImageInput {
         )
         guard let upright = orientation.orientImage(image) else {
             throw DescriptionAssistantError.imageUnavailable
+        }
+
+        let saved = savedDevelopAccess.load(url)
+        if saved.embeddedReadFailed, saved.sidecar?.hasActiveRedaction == true {
+            throw DescriptionAssistantError.imageUnavailable
+        }
+        if let settings = saved.persisted, settings.hasActiveRedaction {
+            guard let redactedCI = MetalEditPipeline.renderOffscreen(
+                source: CIImage(cgImage: upright),
+                settings: settings,
+                exifOrientation: orientation.displayOrientation
+            ),
+            let redactedCG = CameraRawApproximation.createDisplayCGImage(
+                redactedCI,
+                from: redactedCI.extent
+            ) else {
+                throw DescriptionAssistantError.imageUnavailable
+            }
+            return redactedCG
         }
         return upright
     }

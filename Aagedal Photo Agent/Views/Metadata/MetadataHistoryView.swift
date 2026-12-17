@@ -6,6 +6,7 @@ struct MetadataHistoryView: View {
     var onRestoreOriginal: (() -> Void)?
     var onClearHistory: (() -> Void)?
     var canRestoreOriginal: Bool = true
+    @State private var showClearHistoryConfirmation = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -15,7 +16,7 @@ struct MetadataHistoryView: View {
                 Spacer()
                 if !history.isEmpty, let onClearHistory {
                     Button {
-                        onClearHistory()
+                        showClearHistoryConfirmation = true
                     } label: {
                         Image(systemName: "trash")
                             .font(.caption)
@@ -23,6 +24,14 @@ struct MetadataHistoryView: View {
                     .buttonStyle(.plain)
                     .help("Clear history")
                     .accessibilityLabel("Clear history")
+                    .alert("Clear Editing History?", isPresented: $showClearHistoryConfirmation) {
+                        Button("Cancel", role: .cancel) {}
+                        Button("Clear History", role: .destructive) {
+                            onClearHistory()
+                        }
+                    } message: {
+                        Text("This permanently clears the saved metadata editing history for this photo.")
+                    }
                 }
             }
 

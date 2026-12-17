@@ -222,6 +222,8 @@ private class FullScreenWindow: NSWindow {
         let flags = event.modifierFlags
         let hasCmd = flags.contains(.command)
         let hasOption = flags.contains(.option)
+        let hasControl = flags.contains(.control)
+        let keyChar = event.charactersIgnoringModifiers?.lowercased()
 
         // Escape or Space → dismiss
         if keyCode == 53 || keyCode == 49 {
@@ -229,78 +231,8 @@ private class FullScreenWindow: NSWindow {
             return
         }
 
-        // H key (keyCode 4) → toggle UI visibility
-        if keyCode == 4 && !hasCmd && !hasOption && !event.isARepeat {
-            onToggleUI?()
-            return
-        }
-
-        if isVideoActive?() == true {
-            // K (40) → play/pause, M (46) → mute, J/L (38/37) → seek ±5s, ,/. (43/47) → step frame
-            if !hasCmd && !hasOption {
-                switch keyCode {
-                case 40 where !event.isARepeat:
-                    onToggleVideoPlayPause?()
-                    return
-                case 46 where !event.isARepeat:
-                    onToggleVideoMute?()
-                    return
-                case 38:
-                    onSeekVideo?(-5)
-                    return
-                case 37:
-                    onSeekVideo?(5)
-                    return
-                case 43:
-                    onStepVideoFrame?(-1)
-                    return
-                case 47:
-                    onStepVideoFrame?(1)
-                    return
-                default:
-                    break
-                }
-            }
-        } else {
-            // C → transition to Compare. Modified C remains available to system commands.
-            if keyCode == 8 && !hasCmd && !hasOption && !event.isARepeat,
-               let onOpenComparison {
-                onOpenComparison()
-                return
-            }
-
-            // Z key (keyCode 6) → toggle zoom towards cursor
-            if keyCode == 6 && !hasCmd && !hasOption && !event.isARepeat {
-                let mouseLoc = NSEvent.mouseLocation
-                // Convert screen coordinates to window coordinates (top-left origin)
-                let windowLoc = CGPoint(
-                    x: mouseLoc.x - frame.origin.x,
-                    y: frame.height - (mouseLoc.y - frame.origin.y)
-                )
-                onToggleZoom?(windowLoc)
-                return
-            }
-
-            // Option+S (keyCode 1) → toggle scaling filter.
-            // Bare S is reserved for "select" cull shortcut below.
-            if keyCode == 1 && !hasCmd && hasOption && !event.isARepeat {
-                onToggleScaling?()
-                return
-            }
-
-            // F key (keyCode 3) → toggle face rectangles
-            if keyCode == 3 && !hasCmd && !hasOption && !event.isARepeat {
-                onToggleFaceRectangles?()
-                return
-            }
-
-            // E key (keyCode 14) → toggle edit rendering
-            if keyCode == 14 && !hasCmd && !hasOption && !event.isARepeat {
-                onToggleEditRendering?()
-                return
-            }
-        }
-
+        // Resolve user-configured culling shortcuts first (matching EditWorkspaceView)
+        // so custom profile bindings take precedence over contextual full-screen hotkeys.
         let inputState = keyboardTextInputState(in: self)
         if let chord = KeyboardShortcutChord(event: event),
            let action = KeyboardShortcutRouter.resolve(
@@ -318,6 +250,79 @@ private class FullScreenWindow: NSWindow {
             case let .colorLabel(index): onSetLabel?(index)
             }
             return
+        }
+
+        // Match contextual letter hotkeys by character (layout-independent across QWERTY/AZERTY/QWERTZ/Dvorak).
+        // H → toggle UI visibility
+        if keyChar == "h" && !hasCmd && !hasOption && !hasControl && !event.isARepeat {
+            onToggleUI?()
+            return
+        }
+
+        if isVideoActive?() == true {
+            // K → play/pause, M → mute, J/L → seek ±5s, ,/. → step frame
+            if !hasCmd && !hasOption && !hasControl {
+                switch keyChar {
+                case "k" where !event.isARepeat:
+                    onToggleVideoPlayPause?()
+                    return
+                case "m" where !event.isARepeat:
+                    onToggleVideoMute?()
+                    return
+                case "j":
+                    onSeekVideo?(-5)
+                    return
+                case "l":
+                    onSeekVideo?(5)
+                    return
+                case ",":
+                    onStepVideoFrame?(-1)
+                    return
+                case ".":
+                    onStepVideoFrame?(1)
+                    return
+                default:
+                    break
+                }
+            }
+        } else {
+            // C → transition to Compare. Modified C remains available to system commands.
+            if keyChar == "c" && !hasCmd && !hasOption && !hasControl && !event.isARepeat,
+               let onOpenComparison {
+                onOpenComparison()
+                return
+            }
+
+            // Z → toggle zoom towards cursor
+            if keyChar == "z" && !hasCmd && !hasOption && !hasControl && !event.isARepeat {
+                let mouseLoc = NSEvent.mouseLocation
+                // Convert screen coordinates to window coordinates (top-left origin)
+                let windowLoc = CGPoint(
+                    x: mouseLoc.x - frame.origin.x,
+                    y: frame.height - (mouseLoc.y - frame.origin.y)
+                )
+                onToggleZoom?(windowLoc)
+                return
+            }
+
+            // Option+S → toggle scaling filter.
+            // Bare S is reserved for "select" cull shortcut above.
+            if keyChar == "s" && !hasCmd && hasOption && !hasControl && !event.isARepeat {
+                onToggleScaling?()
+                return
+            }
+
+            // F → toggle face rectangles
+            if keyChar == "f" && !hasCmd && !hasOption && !hasControl && !event.isARepeat {
+                onToggleFaceRectangles?()
+                return
+            }
+
+            // E → toggle edit rendering
+            if keyChar == "e" && !hasCmd && !hasOption && !hasControl && !event.isARepeat {
+                onToggleEditRendering?()
+                return
+            }
         }
 
         super.keyDown(with: event)
@@ -2384,6 +2389,9 @@ struct FullScreenPresenter: ViewModifier {
                 } else {
                     closeFullScreen()
                 }
+            }
+            .onDisappear {
+                closeFullScreen()
             }
     }
 

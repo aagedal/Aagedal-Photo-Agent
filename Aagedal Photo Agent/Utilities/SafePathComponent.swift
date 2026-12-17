@@ -39,19 +39,46 @@ nonisolated enum SafePathComponent {
     }
 
     /// `URL.resolvingSymlinksInPath()` stops short when the final item does not yet
-    /// exist. Resolve the nearest existing ancestor first, then restore the missing
-    /// suffix so an existing symlinked directory cannot hide an out-of-root target.
+    /// exist, and `FileManager.fileExists(atPath:)` uses `stat()` which returns `false`
+    /// for dangling symlinks. Use `lstat()` to locate the deepest existing entry
+    /// (including dangling symlinks), resolve symlink chains manually, and re-append
+    /// any remaining non-existent suffix so neither live nor dangling symlinks can
+    /// hide an out-of-root target.
     static func resolvingExistingSymlinks(in url: URL) -> URL {
-        var existingAncestor = url.standardizedFileURL
-        var missingComponents: [String] = []
-        while !FileManager.default.fileExists(atPath: existingAncestor.path),
-              existingAncestor.pathComponents.count > 1 {
-            missingComponents.insert(existingAncestor.lastPathComponent, at: 0)
-            existingAncestor.deleteLastPathComponent()
+        var current = url.standardizedFileURL
+        for _ in 0..<40 {
+            var existingAncestor = current
+            var missingComponents: [String] = []
+            var statBuf = stat()
+            while Darwin.lstat(existingAncestor.path, &statBuf) != 0,
+                  existingAncestor.pathComponents.count > 1 {
+                missingComponents.insert(existingAncestor.lastPathComponent, at: 0)
+                existingAncestor.deleteLastPathComponent()
+            }
+
+            if Darwin.lstat(existingAncestor.path, &statBuf) == 0,
+               (statBuf.st_mode & S_IFMT) == S_IFLNK,
+               let target = try? FileManager.default.destinationOfSymbolicLink(atPath: existingAncestor.path) {
+                let resolvedTarget: URL
+                if target.hasPrefix("/") {
+                    resolvedTarget = URL(fileURLWithPath: target).standardizedFileURL
+                } else {
+                    resolvedTarget = existingAncestor
+                        .deletingLastPathComponent()
+                        .appendingPathComponent(target)
+                        .standardizedFileURL
+                }
+                current = missingComponents.reduce(resolvedTarget) {
+                    $0.appendingPathComponent($1)
+                }.standardizedFileURL
+                continue
+            }
+
+            return missingComponents.reduce(existingAncestor.resolvingSymlinksInPath()) {
+                $0.appendingPathComponent($1)
+            }.standardizedFileURL
         }
-        return missingComponents.reduce(existingAncestor.resolvingSymlinksInPath()) {
-            $0.appendingPathComponent($1)
-        }.standardizedFileURL
+        return current.resolvingSymlinksInPath().standardizedFileURL
     }
 }
 

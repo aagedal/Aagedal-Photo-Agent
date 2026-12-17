@@ -2477,4 +2477,32 @@ struct MCPIPTCPatchPublicationRequirementsTests {
                 plans: fixture.plans, facade: fixture.facade, now: binding.expiresAt)
         }
     }
+
+    @Test("Private app storage denylist rejects alternate casing on case-insensitive volumes")
+    func caseInsensitivePrivateAppStorageRejected() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("mcp-case-\(UUID().uuidString)", isDirectory: true)
+            .resolvingSymlinksInPath()
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let suite = "com.aagedal.photo-agent.tests.mcp-case.\(UUID().uuidString)"
+        defer { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
+        let store = MCPAuthorizationStore(preferencesSuiteName: suite)
+        let photosRoot = root.appendingPathComponent("photos", isDirectory: true)
+        try FileManager.default.createDirectory(at: photosRoot, withIntermediateDirectories: true)
+        try store.setEnabled(true)
+        _ = try store.addRoot(photosRoot)
+
+        for privateName in [".face_data", ".photo_versions", ".photo_analysis", ".photo_metadata"] {
+            let dir = photosRoot.appendingPathComponent(privateName, isDirectory: true)
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            let uppercasedPath = photosRoot.appendingPathComponent(privateName.uppercased()).path
+            if FileManager.default.fileExists(atPath: uppercasedPath) {
+                #expect(throws: MCPAuthorizationError.privateAppStorage) {
+                    _ = try store.authorizeExistingPath(uppercasedPath)
+                }
+            }
+        }
+    }
 }

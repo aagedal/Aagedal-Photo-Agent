@@ -1407,7 +1407,7 @@ final class MetalEditPipeline: @unchecked Sendable {
     /// also the texture array's slice cap — fewer if several layers share one asset).
     nonisolated private static let maxWatermarks = DevelopLayerLimits.maxEnabledWatermarks
     /// Max layer-order entries: every mask, every watermark layer, plus the single global node.
-    nonisolated private static let maxOrderEntries = maxMasks + maxWatermarks + 1
+    nonisolated static let maxOrderEntries = maxMasks + maxWatermarks + 1
     /// Order-buffer entry meaning "run the global adjustment block here".
     nonisolated private static let globalOrderSentinel =
         EditRenderPassPlanner.globalOrderSentinel
@@ -1994,6 +1994,7 @@ final class MetalEditPipeline: @unchecked Sendable {
 
         commandBuffer.commit()
         commandBuffer.waitUntilCompleted()
+        guard commandBuffer.status == .completed else { return nil }
         Self.generateMipmaps(for: texture, commandQueue: sourceUploadQueue)
         return texture
     }
@@ -3250,18 +3251,19 @@ final class MetalEditPipeline: @unchecked Sendable {
         for (slice, entry) in decoded.enumerated() {
             let w = entry.image.width, h = entry.image.height
             guard let context = CGContext(
-                data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
+                data: nil, width: maxW, height: maxH, bitsPerComponent: 8, bytesPerRow: maxW * 4,
                 space: rgbColorSpace, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
             ) else { continue }
-            // No extra flip: `context.draw` already writes the image right-side-up into the
-            // raw buffer (row 0 = the image's own top row), matching Metal's texture v=0 —
-            // confirmed empirically after an earlier version of this code added an (incorrect)
-            // flip here and rendered every watermark upside down.
-            context.draw(entry.image, in: CGRect(x: 0, y: 0, width: w, height: h))
+            // Render into the full (maxW, maxH) slice so every layer fills normalized [0, 1] UV
+            // without exposing uninitialized texels when layers have different pixel sizes.
+            // Preserve the asset's true aspect ratio in `mapping` so `halfExtent` stays exact.
+            // No extra flip: `context.draw` already writes row 0 = top row, matching Metal v=0.
+            context.interpolationQuality = .high
+            context.draw(entry.image, in: CGRect(x: 0, y: 0, width: maxW, height: maxH))
             guard let pixelData = context.data else { continue }
             tex.replace(
-                region: MTLRegionMake2D(0, 0, w, h), mipmapLevel: 0, slice: slice,
-                withBytes: pixelData, bytesPerRow: w * 4, bytesPerImage: w * h * 4
+                region: MTLRegionMake2D(0, 0, maxW, maxH), mipmapLevel: 0, slice: slice,
+                withBytes: pixelData, bytesPerRow: maxW * 4, bytesPerImage: maxW * maxH * 4
             )
             mapping[entry.id] = (slice, Double(w) / Double(h))
         }
@@ -4283,6 +4285,7 @@ final class MetalEditPipeline: @unchecked Sendable {
         guard !Task.isCancelled, speculativePrecacheGate.isValid(precachePermit) else { return }
         commandBuffer.commit()
         commandBuffer.waitUntilCompleted()
+        guard commandBuffer.status == .completed else { return }
         guard !Task.isCancelled, speculativePrecacheGate.isValid(precachePermit) else { return }
         // Pre-cached textures get promoted to sourceTexture on navigation (applyCachedTexture),
         // so they need mips too — the Anonymizer effect can't tell a promoted texture apart
@@ -4493,8 +4496,8 @@ final class MetalEditPipeline: @unchecked Sendable {
         guard width > 0, height > 0 else { return nil }
         let outputCrop: CameraRawCrop?
         if cropToOutput {
-            guard let crop = settings.crop, crop.isEffectiveCrop else { return nil }
-            outputCrop = crop
+            guard let sensorCrop = settings.crop, sensorCrop.isEffectiveCrop else { return nil }
+            outputCrop = sensorCrop.transformedForDisplay(orientation: exifOrientation)
         } else {
             outputCrop = nil
         }
@@ -4551,18 +4554,18 @@ final class MetalEditPipeline: @unchecked Sendable {
         }
         uploadCmdBuf.commit()
         uploadCmdBuf.waitUntilCompleted()
+        guard uploadCmdBuf.status == .completed else {
+            metalPipelineLog.error("renderOffscreen: source upload command buffer failed (status: \(uploadCmdBuf.status.rawValue))")
+            return nil
+        }
         // Export must mosaic/blur at the same fidelity as the live preview — the Anonymizer
         // kernel fetches an explicit mip level, so this texture needs a full mip chain too.
         Self.generateMipmaps(for: srcTexture, commandQueue: renderQueue)
 
-        // 2. Propagate as-shot WB reference so the ephemeral pipeline computes
-        //    the same white balance matrix as the live edit preview.
-        if let asTemp = settings.asShotNeutralTemperature {
-            pipeline.asShotTemperature = asTemp
-        }
-        if let asTint = settings.asShotNeutralTint {
-            pipeline.asShotTint = asTint
-        }
+        // 2. Propagate as-shot WB reference (and reset to neutral defaults when absent so
+        //    this reused offscreen singleton never leaks a previous RAW's WB onto later photos).
+        pipeline.asShotTemperature = settings.asShotNeutralTemperature ?? 6500.0
+        pipeline.asShotTint = settings.asShotNeutralTint ?? 0.0
 
         // 3. Generate LUT and set parameters. This engine outlives the render: a cropped
         // render leaves its crop viewport (center, straighten rotation, crop extent) behind, and
@@ -4651,6 +4654,10 @@ final class MetalEditPipeline: @unchecked Sendable {
         ) else { return nil }
         computeCmdBuf.commit()
         computeCmdBuf.waitUntilCompleted()
+        guard computeCmdBuf.status == .completed else {
+            metalPipelineLog.error("renderOffscreen: compute command buffer failed (status: \(computeCmdBuf.status.rawValue))")
+            return nil
+        }
 
         // 5. Create CIImage from output texture
         // CIImage(mtlTexture:) produces a vertically flipped image — correct with orientation
@@ -4673,8 +4680,8 @@ final class MetalEditPipeline: @unchecked Sendable {
         let noWB = settings.whiteBalance == "As Shot"
             || (settings.temperature == nil && settings.incrementalTemperature == nil
                 && settings.tint == nil && settings.incrementalTint == nil)
-        let noMasks = settings.localAdjustments?.isEmpty ?? true
-        let noWatermarks = settings.watermarkLayers?.isEmpty ?? true
+        let noMasks = !(settings.localAdjustments?.contains(where: \.enabled) ?? false)
+        let noWatermarks = !(settings.watermarkLayers?.contains(where: \.enabled) ?? false)
         let noHSL = settings.hslAdjustments?.isEmpty ?? true
         let noAnonymizer = settings.anonymizer?.isEmpty ?? true
         let noFilmEmulation = settings.filmEmulation?.isEmpty ?? true

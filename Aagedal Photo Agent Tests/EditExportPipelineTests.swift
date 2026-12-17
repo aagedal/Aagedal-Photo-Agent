@@ -1970,6 +1970,31 @@ struct RAWArchiveTests {
         #expect(!args.contains("-pix_fmt"))
     }
 
+    @Test("JPEG XL arguments signal gamut color primaries and transfer when gamut is provided")
+    func jxlSignalsColorPrimariesAndTransfer() {
+        let sdrP3 = FFmpegService.jxlArguments(
+            input: "/tmp/input.tiff",
+            output: "/tmp/output.jxl",
+            quality: 0.92,
+            isHDR: false,
+            gamut: .displayP3
+        )
+        #expect(sdrP3.contains("-color_primaries"))
+        #expect(sdrP3.contains("smpte432"))
+        #expect(sdrP3.contains("-color_trc"))
+        #expect(sdrP3.contains("iec61966-2-1"))
+
+        let hdrRec2020 = FFmpegService.jxlArguments(
+            input: "/tmp/input.png",
+            output: "/tmp/output.jxl",
+            quality: 0.92,
+            isHDR: true,
+            gamut: .rec2020
+        )
+        #expect(hdrRec2020.contains("bt2020"))
+        #expect(hdrRec2020.contains("arib-std-b67"))
+    }
+
     @Test("conversion output avoids overwriting an existing JPEG XL")
     func uniqueDestination() throws {
         let directory = FileManager.default.temporaryDirectory
@@ -6769,6 +6794,36 @@ struct RedactionFailClosedTests {
         SwiftExifWriteEngine.stripSourceBlobsForRendition(&metadata, renderRedacts: true)
         #expect(metadata.exif?.exifIFD?.hasEntry(for: 0x927C) == false)
         #expect(metadata.exif?.exifIFD?.hasEntry(for: 0x829A) == true)
+    }
+
+    @Test("Redacted rendered metadata omits Anonymizer mask coordinates and global Anonymizer parameters")
+    func redactedExportOmitsAnonymizerGeometry() async throws {
+        let dir = try makeFolder("redacted-xmp-strip")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let source = dir.appendingPathComponent("source.jpg")
+        let dest = dir.appendingPathComponent("export.jpg")
+        try imageData(.jpeg).write(to: source)
+        try imageData(.jpeg).write(to: dest)
+
+        var redacted = CameraRawSettings()
+        redacted.exposure2012 = 0.5
+        redacted.anonymizer = AnonymizerSettings(amount: 60, blackOut: nil)
+        redacted.localAdjustments = [faceMask()]
+        try embedDevelop(redacted, into: source)
+
+        try await SwiftExifWriteEngine().copyMetadataToRenderedFile(
+            from: source,
+            to: dest,
+            bakedCameraRaw: redacted
+        )
+        let destMeta = try SwiftMediaMetadata.readMetadata(from: dest)
+        let exported = iptcMetadataFromDict(destMeta.asMetadataDict(fileURL: dest))
+        #expect(exported.cameraRaw?.hasActiveRedaction != true)
+        #expect(exported.cameraRaw?.anonymizer == nil)
+        #expect(exported.cameraRaw?.localAdjustments?.isEmpty ?? true)
+        for property in AnonymizerXMP.propertyNames {
+            #expect(destMeta.xmp?.value(namespace: "http://ns.aagedal.photo/1.0/", property: property) == nil)
+        }
     }
 
     // MARK: Follow-ups — sidecar authority, Develop Save, placeholder caching, unreadable embed

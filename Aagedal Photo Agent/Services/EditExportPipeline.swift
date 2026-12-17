@@ -661,14 +661,14 @@ enum EditExportPipeline {
             // A DNG is still a camera RAW, not a rendered output. Do not run the
             // rendered-metadata copier or sidecar overlay; the converter preserves
             // camera metadata and the DNG service carries the source XMP sidecar.
-            let renderedURL = try await Task.detached(priority: .userInitiated) {
+            let renderedURL = try await Self.runDetachedCancellable(priority: .userInitiated) {
                 try await AdobeDNGConverterService.convert(
                     sourceURL: sourceURL,
                     destinationFolder: outputFolder,
                     compression: compression,
                     executableURL: executableURL
                 )
-            }.value
+            }
             _ = try await finalizationService.finalize(ExportArtifactFinalizationRequest(
                 requestID: UUID(),
                 sourceURL: sourceURL,
@@ -716,7 +716,7 @@ enum EditExportPipeline {
             // Export renders use their own offscreen engine so grid thumbnails and previews
             // don't queue behind a batch of full-resolution renders.
             let forceGPUFailure = GPURenderFaultInjection.forceFailure
-            let renderedURL = try await Task.detached(priority: .userInitiated) {
+            let renderedURL = try await Self.runDetachedCancellable(priority: .userInitiated) {
                 try await OffscreenRenderLane.$current.withValue(.export) {
                     try await GPURenderFaultInjection.$forceFailure.withValue(forceGPUFailure) {
                         switch kind {
@@ -754,7 +754,7 @@ enum EditExportPipeline {
                         }
                     }
                 }
-            }.value
+            }
             renderReturned = true
 
             var overlayFailed = false
@@ -805,6 +805,22 @@ enum EditExportPipeline {
                 await reservationOwner.discardOnFailure()
             }
             throw error
+        }
+    }
+
+    /// Runs a detached operation off the caller's actor while propagating Swift task cancellation
+    /// into the detached task so cancelled exports/renders stop promptly.
+    private nonisolated static func runDetachedCancellable<T: Sendable>(
+        priority: TaskPriority,
+        operation: @escaping @Sendable () async throws -> T
+    ) async throws -> T {
+        let task = Task.detached(priority: priority) {
+            try await operation()
+        }
+        return try await withTaskCancellationHandler {
+            try await task.value
+        } onCancel: {
+            task.cancel()
         }
     }
 

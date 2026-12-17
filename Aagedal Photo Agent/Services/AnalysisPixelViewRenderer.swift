@@ -77,17 +77,12 @@ nonisolated enum AnalysisPixelViewRenderer {
         let outputColorSpace = source.colorSpace
             ?? CGColorSpace(name: CGColorSpace.sRGB)
             ?? linearWorkingColorSpace
-        let context = CIContext(options: [
-            .workingColorSpace: linearWorkingColorSpace,
-            .outputColorSpace: outputColorSpace,
-            .cacheIntermediates: false
-        ])
         // Keep HDR/16-bit preview headroom for channel and luminance inspection. An RGBA8
         // destination clamps extended-linear values above reference white, which can hide the
         // very highlight detail these views are intended to expose. Ordinary 8-bit SDR sources
         // retain the smaller display-ready representation.
         let renderFormat: CIFormat = source.bitsPerComponent > 8 ? .RGBAh : .RGBA8
-        guard let rendered = context.createCGImage(
+        guard let rendered = linearContext.createCGImage(
             output,
             from: input.extent,
             format: renderFormat,
@@ -156,12 +151,7 @@ nonisolated enum AnalysisPixelViewRenderer {
         linearWorkingColorSpace: CGColorSpace
     ) -> CGImage? {
         guard let outputColorSpace else { return nil }
-        let context = CIContext(options: [
-            .workingColorSpace: linearWorkingColorSpace,
-            .outputColorSpace: outputColorSpace,
-            .cacheIntermediates: false
-        ])
-        let rendered = context.createCGImage(
+        let rendered = linearContext.createCGImage(
             image,
             from: extent,
             format: .RGBA8,
@@ -215,12 +205,7 @@ nonisolated enum AnalysisPixelViewRenderer {
                 "inputBiasVector": CIVector(x: 0, y: 0, z: 0, w: 1)
             ]
         )
-        let context = CIContext(options: [
-            .workingColorSpace: linearWorkingColorSpace,
-            .outputColorSpace: outputColorSpace,
-            .cacheIntermediates: false
-        ])
-        let rendered = context.createCGImage(
+        let rendered = linearContext.createCGImage(
             amplified,
             from: extent,
             format: .RGBA8,
@@ -248,12 +233,7 @@ nonisolated enum AnalysisPixelViewRenderer {
             color: CIColor(cgColor: matteCGColor)
         ).cropped(to: input.extent)
         let flattened = input.composited(over: matte)
-        let context = CIContext(options: [
-            .workingColorSpace: linearWorkingColorSpace,
-            .outputColorSpace: outputColorSpace,
-            .cacheIntermediates: false
-        ])
-        return context.createCGImage(
+        return linearContext.createCGImage(
             flattened,
             from: input.extent,
             format: .RGBA8,
@@ -291,6 +271,21 @@ nonisolated enum AnalysisPixelViewRenderer {
             [kCGImageSourceShouldCacheImmediately: true] as CFDictionary
         )
     }
+
+    /// Shared linear-working Core Image context reused by channel, SDR, and compression-residual
+    /// renders so repeated renders never churn Metal binary cache handles.
+    private static let linearContext: CIContext = {
+        let linearSpace = CGColorSpace(name: CGColorSpace.extendedLinearSRGB)
+            ?? CGColorSpaceCreateDeviceRGB()
+        let options: [CIContextOption: Any] = [
+            .workingColorSpace: linearSpace,
+            .cacheIntermediates: false
+        ]
+        if let device = MTLCreateSystemDefaultDevice() {
+            return CIContext(mtlDevice: device, options: options)
+        }
+        return CIContext(options: options)
+    }()
 
     /// Shared Metal-backed Core Image context avoids rebuilding CPU luminance buffers
     /// for each slider update. Core Image can fall back when Metal is unavailable.

@@ -142,13 +142,29 @@ class BridgeTests(unittest.TestCase):
             self.assertEqual(len(list(Path(temporary).iterdir())), 1)
 
     def test_wheel_traversal_native_code_and_links_are_rejected(self):
-        for filename, mode in (("../escape.py", 0), ("native.so", 0), ("link", 0o120777 << 16)):
+        for filename, mode in (
+            ("../escape.py", 0),
+            ("native.so", 0),
+            ("NATIVE.SO", 0),
+            ("lib.DYLIB", 0),
+            ("dir\\escape.py", 0),
+            ("link", 0o120777 << 16),
+        ):
             with tempfile.TemporaryDirectory() as temporary:
                 wheel = Path(temporary) / "test.whl"
                 with zipfile.ZipFile(wheel, "w") as archive:
                     entry = zipfile.ZipInfo(filename)
                     entry.external_attr = mode
                     archive.writestr(entry, "data")
+                with self.assertRaises(ValueError):
+                    bridge.extract_wheel(wheel, Path(temporary) / "packages")
+
+    def test_wheel_oversized_extraction_is_rejected(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            wheel = Path(temporary) / "big.whl"
+            with zipfile.ZipFile(wheel, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+                archive.writestr("package/big.py", "a" * 2048)
+            with patch.object(bridge, "MAX_WHEEL_BYTES", 512):
                 with self.assertRaises(ValueError):
                     bridge.extract_wheel(wheel, Path(temporary) / "packages")
 

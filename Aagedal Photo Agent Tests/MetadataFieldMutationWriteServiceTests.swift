@@ -667,4 +667,44 @@ extension MetadataFieldMutationWriteServiceTests {
         if afterPossibleWrite { #expect(try await read(image).rating == 4) }
         else { #expect(try Data(contentsOf: image) == before) }
     }
+
+    @Test("addRemoveListValues preserves XMP-only keywords/creators and clears XMP when emptied")
+    func addRemoveListValuesPreservesAndClearsXMPOnlyLists() async throws {
+        let (folder, image, _) = try await fixture()
+        defer { try? FileManager.default.removeItem(at: folder) }
+
+        // Seed XMP-only dc:subject and dc:creator with empty IPTC-IIM (matches Lightroom / non-IIM files).
+        var metadata = try SwiftMediaMetadata.readMetadata(from: image)
+        metadata.iptc.removeAll(for: .keywords)
+        metadata.iptc.bylines = []
+        var xmp = metadata.xmp ?? XMPData()
+        xmp.setValue(.array(["existing-xmp-kw"]), namespace: XMPNamespace.dc, property: "subject")
+        xmp.setValue(.array(["XMP Photographer"]), namespace: XMPNamespace.dc, property: "creator")
+        metadata.xmp = xmp
+        _ = try metadata.write(to: image)
+
+        let engine = SwiftExifWriteEngine()
+        try await engine.addRemoveListValues(
+            add: [.subject: ["added-kw"], .creator: ["Second Creator"]],
+            remove: [:],
+            to: [image]
+        )
+        let afterAdd = try await read(image)
+        #expect(afterAdd.keywords.contains("existing-xmp-kw"))
+        #expect(afterAdd.keywords.contains("added-kw"))
+        #expect(afterAdd.creators == ["XMP Photographer", "Second Creator"])
+
+        // Removing all values must also clear dc:subject / dc:creator so they do not resurrect.
+        try await engine.addRemoveListValues(
+            add: [:],
+            remove: [
+                .subject: ["existing-xmp-kw", "added-kw"],
+                .creator: ["XMP Photographer", "Second Creator"]
+            ],
+            to: [image]
+        )
+        let afterRemove = try await read(image)
+        #expect(afterRemove.keywords.isEmpty)
+        #expect(afterRemove.creators.isEmpty)
+    }
 }
