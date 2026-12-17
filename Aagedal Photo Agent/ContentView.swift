@@ -597,21 +597,24 @@ struct ContentView: View {
                 _ = await settingsViewModel.refreshC2PACertificateStatus(requestID: UUID())
                 if MainViewMode.isDeadlineAvailable {
                     await deadlineProfileLibrary.loadIfNeeded()
+                    await deadlineRenameRecipeLibrary.loadIfNeeded()
                 }
-                await deadlineRenameRecipeLibrary.loadIfNeeded()
                 await deliveryReceiptLibrary.reload()
                 await deliveryWorkflowActivity.reload()
                 await runUITestWorkflowIfRequested()
             }
             .task(id: deadlineLiveCaptureRevision) {
-                guard let request = makeDeadlineLiveCaptureRequest() else {
+                guard MainViewMode.isDeadlineAvailable,
+                      let request = makeDeadlineLiveCaptureRequest() else {
                     await deadlineLiveSnapshot.clear()
                     return
                 }
                 await deadlineLiveSnapshot.refresh(request)
             }
             .onReceive(NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification).receive(on: DispatchQueue.main)) { _ in
-                deadlineLiveSnapshot.refreshValidationPreferences()
+                if MainViewMode.isDeadlineAvailable {
+                    deadlineLiveSnapshot.refreshValidationPreferences()
+                }
                 // Settings ▸ Metadata Fields can change what "Incomplete" means while a pane
                 // is filtered by it.
                 for pane in panes.panes { pane.metadataRequirementsMayHaveChanged() }

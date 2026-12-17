@@ -97,9 +97,11 @@ struct AnalysisOpenStreetMapView: NSViewRepresentable {
                 if var candidates = reusable[key], let existing = candidates.popLast() {
                     reusable[key] = candidates
                     annotation = existing
-                } else {
-                    annotation = makeAnnotation(for: key)
+                } else if let created = makeAnnotation(for: key) {
+                    annotation = created
                     added.append(annotation)
+                } else {
+                    continue
                 }
                 installed[key, default: []].append(annotation)
             }
@@ -269,17 +271,19 @@ struct AnalysisOpenStreetMapView: NSViewRepresentable {
             }
         }
 
-        private func makeAnnotation(for key: AnalysisOSMEvidenceKey) -> AnalysisOSMPointAnnotation {
+        private func makeAnnotation(for key: AnalysisOSMEvidenceKey) -> AnalysisOSMPointAnnotation? {
             switch key.shape {
             case .point(let color, let usesSmallSymbol):
+                guard let first = key.coordinates.first else { return nil }
                 return AnalysisOSMPointAnnotation(
-                    coordinate: key.coordinates[0].clLocationCoordinate,
+                    coordinate: first.clLocationCoordinate,
                     title: key.title,
                     color: color.nsColor(dimmed: key.isDimmed),
                     annotationID: key.annotationID,
                     usesSmallSymbol: usesSmallSymbol
                 )
             case .polygonHandle(let color):
+                guard !key.coordinates.isEmpty else { return nil }
                 // The handle sits on MapKit's representative point of the drawn polygon.
                 var mapCoordinates = key.coordinates.map(\.clLocationCoordinate)
                 let polygon = MKPolygon(coordinates: &mapCoordinates, count: mapCoordinates.count)
@@ -291,7 +295,7 @@ struct AnalysisOpenStreetMapView: NSViewRepresentable {
                     usesSmallSymbol: true
                 )
             case .polyline, .solarRay, .polygon:
-                preconditionFailure("Overlay evidence is not an annotation")
+                return nil
             }
         }
 

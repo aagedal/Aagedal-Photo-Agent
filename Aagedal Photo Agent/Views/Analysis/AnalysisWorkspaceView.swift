@@ -4217,8 +4217,13 @@ private struct AnalysisSourceThumbnail: View {
     private let loupeDisplaySize: CGFloat = 198
 
     var body: some View {
-        // A plain (unobserved) reference: updating it here re-renders nothing.
-        let _ = pointer.hitTestAnnotation = { [self] point in annotationID(atViewportPoint: point) }
+        // A plain (unobserved) reference: updating closures here re-renders nothing and
+        // ensures long-lived AppKit event monitors always read current view props/state.
+        let _ = {
+            pointer.hitTestAnnotation = { [self] point in annotationID(atViewportPoint: point) }
+            pointer.handleScrollEvent = { [self] event in handleScrollEvent(event) }
+            pointer.handleKeyEvent = { [self] event in handleKeyEvent(event) }
+        }()
         GeometryReader { geometry in
             ZStack {
                 ZStack {
@@ -4977,31 +4982,36 @@ private struct AnalysisSourceThumbnail: View {
         )
     }
 
+    private func handleScrollEvent(_ event: NSEvent) -> NSEvent? {
+        guard eventWindow.ownsEvent(in: event.window) else {
+            resetTransientInput()
+            return event
+        }
+        guard let pointerLocationInViewport = pointer.location,
+              viewportSize.width > 0,
+              viewportSize.height > 0 else {
+            return event
+        }
+        // Ignore trackpad momentum so zoom stops when the user's fingers stop,
+        // while still supporting ordinary mouse-wheel events without phases.
+        guard event.phase != [] || event.momentumPhase == [] else { return event }
+        let delta = event.scrollingDeltaY
+        guard abs(delta) > 0.01 else { return event }
+
+        let zoomFactor = max(0.1, 1 + delta * 0.005)
+        setZoom(
+            zoomScale * zoomFactor,
+            anchoredAt: pointerLocationInViewport,
+            in: viewportSize
+        )
+        return nil
+    }
+
     private func installScrollEventMonitor() {
         guard scrollEventMonitor == nil else { return }
+        let livePointer = pointer
         scrollEventMonitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { event in
-            guard eventWindow.ownsEvent(in: event.window) else {
-                resetTransientInput()
-                return event
-            }
-            guard let pointerLocationInViewport = pointer.location,
-                  viewportSize.width > 0,
-                  viewportSize.height > 0 else {
-                return event
-            }
-            // Ignore trackpad momentum so zoom stops when the user's fingers stop,
-            // while still supporting ordinary mouse-wheel events without phases.
-            guard event.phase != [] || event.momentumPhase == [] else { return event }
-            let delta = event.scrollingDeltaY
-            guard abs(delta) > 0.01 else { return event }
-
-            let zoomFactor = max(0.1, 1 + delta * 0.005)
-            setZoom(
-                zoomScale * zoomFactor,
-                anchoredAt: pointerLocationInViewport,
-                in: viewportSize
-            )
-            return nil
+            livePointer.handleScrollEvent?(event) ?? event
         }
     }
 
@@ -5013,9 +5023,9 @@ private struct AnalysisSourceThumbnail: View {
 
     private func installKeyEventMonitor() {
         guard keyEventMonitor == nil else { return }
-        keyEventMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp]) {
-            event in
-            handleKeyEvent(event)
+        let livePointer = pointer
+        keyEventMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp]) { event in
+            livePointer.handleKeyEvent?(event) ?? event
         }
     }
 
@@ -5716,9 +5726,11 @@ private final class AnalysisSourcePreviewCache {
 /// The pointer position inside the source viewport, for the scroll and key monitors.
 private final class AnalysisPointerLocation {
     var location: CGPoint?
-    /// Refreshed on every render so the long-lived right-click monitor hit-tests the current
-    /// annotations and transforms, not the ones captured when it was installed.
+    /// Refreshed on every render so long-lived monitors read the current annotations,
+    /// read-only state, and comparison layout rather than the initial `onAppear` copy.
     var hitTestAnnotation: ((CGPoint) -> UUID?)?
+    var handleScrollEvent: ((NSEvent) -> NSEvent?)?
+    var handleKeyEvent: ((NSEvent) -> NSEvent?)?
     /// The annotation under the pointer when the context menu was opened; the menu's
     /// actions act on it rather than on whatever happened to be selected.
     var contextMenuAnnotationID: UUID?

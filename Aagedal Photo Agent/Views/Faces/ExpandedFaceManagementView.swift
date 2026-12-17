@@ -78,6 +78,7 @@ struct ExpandedFaceManagementView: View {
     var onOpenFullScreen: ((URL, UUID?) -> Void)?
     @State private var groupToDelete: FaceGroup?
     @State private var showDeleteGroupAlert = false
+    @State private var showDeleteAllFaceDataAlert = false
     @State private var showingNameListFilePicker = false
     @State private var nameFromTeamSheetGroup: NamedGroupTarget?
     @State private var nameListImportMessage: String?
@@ -193,6 +194,18 @@ struct ExpandedFaceManagementView: View {
         }
         .sheet(item: $nameFromTeamSheetGroup) { target in
             NameFromTeamSheetView(viewModel: viewModel, groupID: target.id)
+        }
+        .alert(
+            "Delete All Face Data?",
+            isPresented: $showDeleteAllFaceDataAlert
+        ) {
+            Button("Cancel", role: .cancel) {}
+            Button("Delete Face Data", role: .destructive) {
+                guard let folderURL else { return }
+                viewModel.deleteFaceData(for: folderURL)
+            }
+        } message: {
+            Text("This permanently removes all detected faces, group names, and jersey scans for this folder. Photos are not deleted.")
         }
         .alert(
             "Delete Group & Photos",
@@ -334,8 +347,7 @@ struct ExpandedFaceManagementView: View {
                 }
                 .disabled(viewModel.isScanning)
                 Button("Delete Face Data", role: .destructive) {
-                    guard let folderURL else { return }
-                    viewModel.deleteFaceData(for: folderURL)
+                    showDeleteAllFaceDataAlert = true
                 }
             } label: {
                 Label("More", systemImage: "ellipsis.circle")
@@ -1390,14 +1402,26 @@ struct ExpressionLensView: View {
 struct SelectionInfoView: View {
     @Bindable var selectionState: FaceSelectionState
     let viewModel: FaceRecognitionViewModel
+    @State private var showDeleteSelectedFacesAlert = false
 
     var body: some View {
         if !selectionState.selectedFaceIDs.isEmpty {
             Button(role: .destructive) {
-                viewModel.deleteFaces(selectionState.selectedFaceIDs)
-                selectionState.selectedFaceIDs.removeAll()
+                showDeleteSelectedFacesAlert = true
             } label: {
                 Label("Delete \(selectionState.selectedFaceIDs.count)", systemImage: "trash")
+            }
+            .alert(
+                "Delete \(selectionState.selectedFaceIDs.count) Face\(selectionState.selectedFaceIDs.count == 1 ? "" : "s")?",
+                isPresented: $showDeleteSelectedFacesAlert
+            ) {
+                Button("Cancel", role: .cancel) {}
+                Button("Delete", role: .destructive) {
+                    viewModel.deleteFaces(selectionState.selectedFaceIDs)
+                    selectionState.selectedFaceIDs.removeAll()
+                }
+            } message: {
+                Text("This permanently removes the selected face detections from this folder's face data. Photos are not deleted.")
             }
 
             Text("\(selectionState.selectedFaceIDs.count) face\(selectionState.selectedFaceIDs.count == 1 ? "" : "s") selected")

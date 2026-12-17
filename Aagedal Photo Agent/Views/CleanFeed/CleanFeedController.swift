@@ -180,6 +180,7 @@ final class CleanFeedController {
 
     /// Redraw / continuous-render hooks, registered by the render view's coordinator.
     let hooks = CleanFeedHooks()
+    @ObservationIgnored private nonisolated(unsafe) var screenObserver: (any NSObjectProtocol)?
 
     init(
         makeFeedPipeline: @escaping @MainActor () -> MetalLivePreviewPipeline? = {
@@ -194,12 +195,18 @@ final class CleanFeedController {
         loadComparisonLayout()
         refreshDisplays()
 
-        NotificationCenter.default.addObserver(
+        screenObserver = NotificationCenter.default.addObserver(
             forName: NSApplication.didChangeScreenParametersNotification,
             object: nil,
             queue: .main
-        ) { _ in
-            Task { @MainActor in CleanFeedController.shared.refreshDisplays() }
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in self?.refreshDisplays() }
+        }
+    }
+
+    deinit {
+        if let screenObserver {
+            NotificationCenter.default.removeObserver(screenObserver)
         }
     }
 

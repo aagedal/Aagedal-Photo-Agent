@@ -6,7 +6,7 @@ struct TemplateEditorView: View {
 
     @State private var isShowingVariableReference = false
     @State private var activeFieldID: UUID?
-    @State private var fieldSelections: [UUID: NSRange] = [:]
+    @State private var fieldSelections = MetadataFieldSelectionBox<UUID>()
     @FocusState private var focusedTemplateValueFieldID: UUID?
     @FocusState private var isTemplateNameFocused: Bool
     @AccessibilityFocusState private var isSaveErrorFocused: Bool
@@ -225,7 +225,8 @@ struct TemplateEditorView: View {
         .onReceive(NotificationCenter.default.publisher(for: NSTextView.didChangeSelectionNotification)) { notification in
             guard let activeFieldID,
                   focusedTemplateValueFieldID == activeFieldID,
-                  let editor = notification.object as? NSTextView else {
+                  let editor = notification.object as? NSTextView,
+                  editor.window === NSApp.keyWindow else {
                 return
             }
             fieldSelections[activeFieldID] = editor.selectedRange()
