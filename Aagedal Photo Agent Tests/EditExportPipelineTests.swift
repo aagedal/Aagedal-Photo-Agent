@@ -6796,6 +6796,36 @@ struct RedactionFailClosedTests {
         #expect(metadata.exif?.exifIFD?.hasEntry(for: 0x829A) == true)
     }
 
+    @Test("Redacted rendered metadata omits Anonymizer mask coordinates and global Anonymizer parameters")
+    func redactedExportOmitsAnonymizerGeometry() async throws {
+        let dir = try makeFolder("redacted-xmp-strip")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let source = dir.appendingPathComponent("source.jpg")
+        let dest = dir.appendingPathComponent("export.jpg")
+        try imageData(.jpeg).write(to: source)
+        try imageData(.jpeg).write(to: dest)
+
+        var redacted = CameraRawSettings()
+        redacted.exposure2012 = 0.5
+        redacted.anonymizer = AnonymizerSettings(amount: 60, blackOut: nil)
+        redacted.localAdjustments = [faceMask()]
+        try embedDevelop(redacted, into: source)
+
+        try await SwiftExifWriteEngine().copyMetadataToRenderedFile(
+            from: source,
+            to: dest,
+            bakedCameraRaw: redacted
+        )
+        let destMeta = try SwiftMediaMetadata.readMetadata(from: dest)
+        let exported = iptcMetadataFromDict(destMeta.asMetadataDict(fileURL: dest))
+        #expect(exported.cameraRaw?.hasActiveRedaction != true)
+        #expect(exported.cameraRaw?.anonymizer == nil)
+        #expect(exported.cameraRaw?.localAdjustments?.isEmpty ?? true)
+        for property in AnonymizerXMP.propertyNames {
+            #expect(destMeta.xmp?.value(namespace: "http://ns.aagedal.photo/1.0/", property: property) == nil)
+        }
+    }
+
     // MARK: Follow-ups — sidecar authority, Develop Save, placeholder caching, unreadable embed
 
     private func embedDevelop(_ settings: CameraRawSettings, into jpeg: URL) throws {

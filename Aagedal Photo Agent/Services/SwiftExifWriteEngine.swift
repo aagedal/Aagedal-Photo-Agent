@@ -780,6 +780,9 @@ nonisolated final class SwiftExifWriteEngine: MetadataWriteEngine, MetadataField
             for item in regionXMPProperties {
                 xmp.removeValue(namespace: item.namespace, property: item.property)
             }
+            for property in AnonymizerXMP.propertyNames {
+                xmp.removeValue(namespace: aaphotoNamespace, property: property)
+            }
         }
         metadata.xmp = xmp
     }
@@ -1556,18 +1559,38 @@ nonisolated final class SwiftExifWriteEngine: MetadataWriteEngine, MetadataField
         sourceURL: URL,
         into metadata: inout ImageMetadata
     ) {
-        let fields = settings.developWriteFields(imageAspect: { ImagePixelAspect.aspect(at: sourceURL) })
+        // When the render redacts, omit global and mask Anonymizer entries so the exported
+        // XMP never publishes exact blurred face coordinates or redaction parameters.
+        var record = settings
+        if settings.hasActiveRedaction {
+            record.anonymizer = nil
+            if let masks = record.localAdjustments {
+                let nonRedacting = masks.filter { !($0.enabled && $0.anonymizer?.isEmpty == false) }
+                let keptIDs = Set(nonRedacting.map(\.id))
+                record.localAdjustments = nonRedacting.isEmpty ? nil : nonRedacting
+                if let order = record.layerOrder {
+                    let filteredOrder = order.filter { ref in
+                        if case .mask(let id) = ref { return keptIDs.contains(id) }
+                        return true
+                    }
+                    record.layerOrder = filteredOrder.isEmpty ? nil : filteredOrder
+                }
+            }
+        }
+        guard !record.isEmpty else { return }
+
+        let fields = record.developWriteFields(imageAspect: { ImagePixelAspect.aspect(at: sourceURL) })
         for (key, value) in fields {
             applyField(key: key, value: value, metadata: &metadata)
         }
-        if let tc = settings.toneCurve, !tc.isEmpty {
+        if let tc = record.toneCurve, !tc.isEmpty {
             applyToneCurves(tc, metadata: &metadata)
         }
-        if settings.localAdjustments?.isEmpty == false || settings.watermarkLayers?.isEmpty == false {
-            applyLayerChain(masks: settings.localAdjustments ?? [], watermarks: settings.watermarkLayers ?? [],
-                            layerOrder: settings.layerOrder, metadata: &metadata)
+        if record.localAdjustments?.isEmpty == false || record.watermarkLayers?.isEmpty == false {
+            applyLayerChain(masks: record.localAdjustments ?? [], watermarks: record.watermarkLayers ?? [],
+                            layerOrder: record.layerOrder, metadata: &metadata)
         }
-        if let hsl = settings.hslAdjustments, !hsl.isEmpty {
+        if let hsl = record.hslAdjustments, !hsl.isEmpty {
             applyHSL(hsl, metadata: &metadata)
         }
         if metadata.xmp == nil { metadata.xmp = XMPData() }
@@ -1590,18 +1613,38 @@ nonisolated final class SwiftExifWriteEngine: MetadataWriteEngine, MetadataField
 
     // MARK: - List Operations
 
+    private static func mergedIPTCAndXMPList(iptc: [String], xmp: [String]) -> [String] {
+        var result = iptc
+        for value in xmp where !result.contains(value) {
+            result.append(value)
+        }
+        return result
+    }
+
     private func applyListRemove(key: MetadataFieldKey, values: [String], metadata: inout ImageMetadata) {
         switch key {
         case .creator:
-            var existing = metadata.iptc.bylines
+            var existing = Self.mergedIPTCAndXMPList(
+                iptc: metadata.iptc.bylines,
+                xmp: metadata.xmp?.arrayValue(namespace: XMPNamespace.dc, property: "creator") ?? []
+            )
             existing.removeAll { values.contains($0) }
             metadata.iptc.bylines = existing
+            if existing.isEmpty {
+                metadata.xmp?.removeValue(namespace: XMPNamespace.dc, property: "creator")
+            }
 
         case .subject:
-            var existing = metadata.iptc.keywords
+            var existing = Self.mergedIPTCAndXMPList(
+                iptc: metadata.iptc.keywords,
+                xmp: metadata.xmp?.arrayValue(namespace: XMPNamespace.dc, property: "subject") ?? []
+            )
             existing.removeAll { values.contains($0) }
             metadata.iptc.removeAll(for: .keywords)
             metadata.iptc.keywords = existing
+            if existing.isEmpty {
+                metadata.xmp?.removeValue(namespace: XMPNamespace.dc, property: "subject")
+            }
 
         case .personInImage:
             if let xmpPersons = metadata.xmp?.personInImage {
@@ -1649,14 +1692,20 @@ nonisolated final class SwiftExifWriteEngine: MetadataWriteEngine, MetadataField
     private func applyListAdd(key: MetadataFieldKey, values: [String], metadata: inout ImageMetadata) {
         switch key {
         case .creator:
-            var existing = metadata.iptc.bylines
+            var existing = Self.mergedIPTCAndXMPList(
+                iptc: metadata.iptc.bylines,
+                xmp: metadata.xmp?.arrayValue(namespace: XMPNamespace.dc, property: "creator") ?? []
+            )
             for value in IPTCMetadata.normalizedCreators(values) where !existing.contains(value) {
                 existing.append(value)
             }
             metadata.iptc.bylines = existing
 
         case .subject:
-            var existing = metadata.iptc.keywords
+            var existing = Self.mergedIPTCAndXMPList(
+                iptc: metadata.iptc.keywords,
+                xmp: metadata.xmp?.arrayValue(namespace: XMPNamespace.dc, property: "subject") ?? []
+            )
             for value in values {
                 existing.removeAll { $0 == value }
                 existing.append(value)

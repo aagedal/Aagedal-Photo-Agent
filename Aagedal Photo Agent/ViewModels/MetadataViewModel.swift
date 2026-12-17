@@ -522,6 +522,7 @@ final class MetadataViewModel {
     @ObservationIgnored private let variableResolver: @MainActor @Sendable (VariableMetadataResolutionInput) async throws -> IPTCMetadata
     @ObservationIgnored private let voiceMemoTranscriptContextLoader: @Sendable (URL) async throws -> VoiceMemoTranscriptVariableContext
     @ObservationIgnored private var geocodingTask: Task<Void, Never>?
+    @ObservationIgnored private var geocodingRequestID: UInt64 = 0
     @ObservationIgnored private var batchMetadataByURL: [URL: IPTCMetadata] = [:]
 
     init(
@@ -1181,6 +1182,7 @@ final class MetadataViewModel {
         common.genres = allMetadata[0].genres.filter { commonGenreIDs.contains($0.termIdentifier) }
         common.creators = listSummary.selection(for: .creator).common
         common.locationsShown = listSummary.locationsShown.common
+        common.imageSuppliers = listSummary.imageSuppliers.common
 
         for (field, differingName) in [
             (MetadataFieldID.keywords, "keywords"),
@@ -1197,6 +1199,9 @@ final class MetadataViewModel {
         }
         if !listSummary.locationsShown.partial.isEmpty {
             differing.insert("locationsShown")
+        }
+        if !listSummary.imageSuppliers.partial.isEmpty {
+            differing.insert("imageSuppliers")
         }
         self.batchPartialKeywords = listSummary.selection(for: .keywords).partial
         self.batchPartialPersonShown = listSummary.selection(for: .personShown).partial
@@ -2478,6 +2483,7 @@ final class MetadataViewModel {
         let prevEditing = previousEditingMetadata
         let explicitBatchMutations = batchFieldMutations
         let explicitLocationsShownMutation = batchLocationsShownMutation
+        let explicitImageSupplierMutation = batchImageSupplierMutation
         let resolvedBatchSnapshot = batchMetadataByURL
         let draftMutation = isBatch
             ? (mutation: capturedBatchMutation(), overridesSuppliers: batchImageSupplierMutation != .untouched)
@@ -2657,6 +2663,7 @@ final class MetadataViewModel {
                         || Set(edited.locationsShown) != Set(original?.locationsShown ?? [])
                         || Set(edited.mediaTopics) != Set(original?.mediaTopics ?? [])
                         || Set(edited.genres) != Set(original?.genres ?? [])
+                        || edited.imageSuppliers != (original?.imageSuppliers ?? [])
                 )
                 if !embedURLs.isEmpty, !fields.isEmpty || structuredEditorialChanged {
                     let structuredData = StructuredWriteData(
@@ -2718,7 +2725,7 @@ final class MetadataViewModel {
                     }
                 }
 
-                if isBatch, explicitLocationsShownMutation != .untouched {
+                if isBatch, explicitLocationsShownMutation != .untouched || explicitImageSupplierMutation != .untouched {
                     for url in writableEmbedURLs() {
                         let base: IPTCMetadata
                         if let resolved = resolvedBatchSnapshot[url] {
@@ -2729,6 +2736,7 @@ final class MetadataViewModel {
                         let updated = try Self.applyingBatchListMutations(
                             [:],
                             locationsShown: explicitLocationsShownMutation,
+                            imageSuppliers: explicitImageSupplierMutation,
                             to: base
                         )
                         do {
@@ -2862,6 +2870,9 @@ final class MetadataViewModel {
                         self.clearSavedBatchFieldMutations(explicitBatchMutations)
                         if self.batchLocationsShownMutation == explicitLocationsShownMutation {
                             self.batchLocationsShownMutation = .untouched
+                        }
+                        if self.batchImageSupplierMutation == explicitImageSupplierMutation {
+                            self.batchImageSupplierMutation = .untouched
                         }
                         self.batchCommonMetadata = edited
                         self.reconcileBatchPartials(afterSaving: edited)
@@ -5294,68 +5305,140 @@ final class MetadataViewModel {
             return
         }
 
+        geocodingRequestID &+= 1
+        let requestID = geocodingRequestID
+        let loadID = metadataLoadRequestID
+        let selectionSnapshot = Set(selectedURLs)
+
         isReverseGeocoding = true
         geocodingError = nil
 
         geocodingTask?.cancel()
         geocodingTask = Task { @MainActor in
+            defer {
+                if self.geocodingRequestID == requestID {
+                    self.isReverseGeocoding = false
+                }
+            }
             do {
                 let result = try await geocodingService.reverseGeocode(latitude: lat, longitude: lon)
+                guard !Task.isCancelled,
+                      self.geocodingRequestID == requestID,
+                      self.metadataLoadRequestID == loadID,
+                      Set(self.selectedURLs) == selectionSnapshot else {
+                    return
+                }
                 if let city = result.city { editingMetadata.city = city }
                 if let country = result.country { editingMetadata.country = country }
                 hasChanges = true
+            } catch is CancellationError {
+                return
             } catch {
+                guard self.geocodingRequestID == requestID else { return }
                 geocodingError = error.localizedDescription
             }
-            isReverseGeocoding = false
         }
     }
 
-    /// Reverse geocodes GPS coordinates for all selected images and writes City/Country directly to each file.
+    /// Reverse geocodes GPS coordinates for all selected images and writes City/Country respecting
+    /// the active write mode, C2PA protection, and sidecar/pending-draft boundaries.
     func reverseGeocodeSelectedImages() {
-        guard !selectedURLs.isEmpty else { return }
+        let targetURLs = selectedURLs
+        guard !targetURLs.isEmpty else { return }
+
+        geocodingRequestID &+= 1
+        let requestID = geocodingRequestID
+        let c2paSnapshot = selectedC2PAURLs
+        let writeFolderURL = currentFolderURL
+        let selectionSnapshot = Set(targetURLs)
 
         isReverseGeocoding = true
         geocodingError = nil
-        geocodingProgress = "0/\(selectedURLs.count)"
+        geocodingProgress = "0/\(targetURLs.count)"
 
         geocodingTask?.cancel()
         geocodingTask = Task { @MainActor in
+            defer {
+                if self.geocodingRequestID == requestID {
+                    self.isReverseGeocoding = false
+                    self.geocodingProgress = ""
+                }
+            }
+
             var processed = 0
             var skipped = 0
             var geocoded = 0
             var failed = 0
 
-            for url in selectedURLs {
-                if Task.isCancelled { break }
+            for url in targetURLs {
+                if Task.isCancelled || self.geocodingRequestID != requestID { break }
                 do {
                     let meta = try await readService.readFullMetadata(url: url)
                     guard let lat = meta.latitude, let lon = meta.longitude else {
                         skipped += 1
                         processed += 1
-                        geocodingProgress = "\(processed)/\(selectedURLs.count)"
+                        if self.geocodingRequestID == requestID {
+                            geocodingProgress = "\(processed)/\(targetURLs.count)"
+                        }
                         continue
                     }
 
                     let result = try await geocodingService.reverseGeocode(latitude: lat, longitude: lon)
+                    try Task.checkCancellation()
 
-                    var fields: [MetadataFieldKey: String] = [:]
-                    if let city = result.city { fields[.city] = city }
-                    if let country = result.country { fields[.country] = country }
+                    if result.city != nil || result.country != nil {
+                        let isRaw = SupportedImageFormats.isRaw(url: url)
+                        let mode = MetadataWriteMode.current(
+                            forC2PA: c2paSnapshot.contains(url),
+                            isRaw: isRaw
+                        )
+                        var update = IPTCMetadata()
+                        update.city = result.city
+                        update.country = result.country
 
-                    if !fields.isEmpty {
-                        if SupportedImageFormats.isRaw(url: url) {
-                            var update = IPTCMetadata()
-                            update.city = result.city
-                            update.country = result.country
-                            _ = try await descriptiveWriteBoundary.write(
+                        if mode == .historyOnly, let writeFolderURL {
+                            var fallback = meta
+                            fallback.cameraRaw = nil
+                            _ = try await self.sidecarService.updateMetadataSerialized(
+                                for: url,
+                                in: writeFolderURL,
+                                fallback: fallback,
+                                pendingChanges: true,
+                                timestamp: Date()
+                            ) { draft in
+                                if let city = result.city { draft.city = city }
+                                if let country = result.country { draft.country = country }
+                            }
+                        } else {
+                            let written = try await descriptiveWriteBoundary.write(
                                 metadata: update,
                                 for: url,
-                                requestedMode: .writeToFile,
+                                requestedMode: mode,
                                 semantics: .merge
                             )
-                        } else {
-                            try await writeEngine.writeFields(fields, to: [url])
+                            if written.target == .embedded {
+                                _ = await self.mirrorEmbeddedStateToExistingSidecars(for: [url])
+                            }
+                            if let writeFolderURL {
+                                let pendingNames = Set(
+                                    await self.sidecarService.imagesWithPendingChanges(in: writeFolderURL)
+                                        .map(\.lastPathComponent)
+                                )
+                                if pendingNames.contains(url.lastPathComponent) {
+                                    var fallback = meta
+                                    fallback.cameraRaw = nil
+                                    _ = try? await self.sidecarService.updateMetadataSerialized(
+                                        for: url,
+                                        in: writeFolderURL,
+                                        fallback: fallback,
+                                        pendingChanges: true,
+                                        timestamp: Date()
+                                    ) { draft in
+                                        if let city = result.city { draft.city = city }
+                                        if let country = result.country { draft.country = country }
+                                    }
+                                }
+                            }
                         }
                         geocoded += 1
                     }
@@ -5364,23 +5447,34 @@ final class MetadataViewModel {
                     if geocodingService.usesNetwork {
                         try await Task.sleep(for: .milliseconds(500))
                     }
+                } catch is CancellationError {
+                    break
                 } catch {
                     failed += 1
                     logger.warning("Reverse geocoding failed for \(url.lastPathComponent, privacy: .private(mask: .hash)): \(error.localizedDescription, privacy: .private)")
                 }
 
                 processed += 1
-                geocodingProgress = "\(processed)/\(selectedURLs.count)"
+                if self.geocodingRequestID == requestID {
+                    geocodingProgress = "\(processed)/\(targetURLs.count)"
+                }
             }
 
+            guard self.geocodingRequestID == requestID else { return }
             var notes: [String] = []
             if geocoded > 0 { notes.append("\(geocoded) geocoded") }
             if skipped > 0 { notes.append("\(skipped) skipped (no GPS)") }
             if failed > 0 { notes.append("\(failed) failed") }
             geocodingError = notes.isEmpty ? nil : notes.joined(separator: ", ")
 
-            isReverseGeocoding = false
-            geocodingProgress = ""
+            if geocoded > 0, Set(self.selectedURLs) == selectionSnapshot, let folderURL = self.currentFolderURL {
+                let images = targetURLs.map { url -> ImageFile in
+                    var image = ImageFile(url: url)
+                    image.hasC2PA = c2paSnapshot.contains(url)
+                    return image
+                }
+                self.loadMetadata(for: images, folderURL: folderURL)
+            }
         }
     }
 
@@ -6254,6 +6348,7 @@ final class MetadataViewModel {
         if editingMetadata.webStatementOfRights != original.webStatementOfRights { names.append("Web Statement of Rights") }
         if editingMetadata.digitalImageGUID != original.digitalImageGUID { names.append("Digital Image GUID") }
         if editingMetadata.imageSupplierImageID != original.imageSupplierImageID { names.append("Image Supplier Image ID") }
+        if editingMetadata.imageSuppliers != original.imageSuppliers { names.append("Image Supplier") }
         if editingMetadata.jobId != original.jobId { names.append("Job ID") }
         if editingMetadata.creators != original.creators { names.append("Creator") }
         if editingMetadata.creatorJobTitle != original.creatorJobTitle { names.append("Creator Job Title") }
