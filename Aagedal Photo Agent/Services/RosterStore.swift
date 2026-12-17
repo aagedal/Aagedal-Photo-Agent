@@ -27,6 +27,7 @@ nonisolated struct RosterLibrarySnapshot: Sendable {
 
 nonisolated enum RosterLibraryLoadResult: Sendable {
     case loaded(RosterLibrarySnapshot)
+    case failed(requestID: UUID)
     case cancelledBeforeAccess(requestID: UUID)
     case cancelledAfterPrefix(
         requestID: UUID,
@@ -156,12 +157,7 @@ actor RosterLibraryPersistenceService {
             try access.ensureDirectory(directory)
         } catch {
             rosterLog.error("Failed to prepare Teams library: \(error.localizedDescription, privacy: .private)")
-            return .loaded(RosterLibrarySnapshot(
-                requestID: requestID,
-                teams: [],
-                inspectedEntryCount: 0,
-                cleanupCommitURLs: []
-            ))
+            return .failed(requestID: requestID)
         }
         guard !Task.isCancelled else {
             return .cancelledAfterPrefix(
@@ -177,12 +173,7 @@ actor RosterLibraryPersistenceService {
                 .sorted { $0.lastPathComponent < $1.lastPathComponent }
         } catch {
             rosterLog.error("Failed to enumerate Teams library: \(error.localizedDescription, privacy: .private)")
-            return .loaded(RosterLibrarySnapshot(
-                requestID: requestID,
-                teams: [],
-                inspectedEntryCount: 0,
-                cleanupCommitURLs: []
-            ))
+            return .failed(requestID: requestID)
         }
 
         var inspected = 0
@@ -580,7 +571,7 @@ final class RosterStore {
                 snapshot.cleanupCommitURLs.forEach(self.stampLocalWrite)
             case .cancelledAfterPrefix(_, _, let cleanupCommitURLs):
                 cleanupCommitURLs.forEach(self.stampLocalWrite)
-            case .cancelledBeforeAccess:
+            case .cancelledBeforeAccess, .failed:
                 break
             }
             guard self.loadRequestID == requestID else { return }
@@ -590,7 +581,7 @@ final class RosterStore {
                 self.teams = snapshot.teams
                 self.didLoad = true
                 NotificationCenter.default.post(name: .teamsLibraryDidChange, object: nil)
-            case .cancelledBeforeAccess, .cancelledAfterPrefix, .loaded:
+            case .cancelledBeforeAccess, .cancelledAfterPrefix, .failed, .loaded:
                 break
             }
         }

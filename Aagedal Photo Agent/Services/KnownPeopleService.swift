@@ -1497,18 +1497,38 @@ final class KnownPeopleService {
         guard !Self.isReservedDestination(knownPeopleDirectory) else {
             return KnownPeopleDatabase()
         }
-        migrateLegacyDatabaseIfNeeded()
+        let migratedLegacy = migrateLegacyDatabaseIfNeeded(notify: false)
         migrateEmbeddingVersionIfNeeded()
 
-        let entries = (try? CloudCoordinatedIO.contentsOfDirectory(at: peopleDirectory)) ?? []
+        let entries: [URL]
+        if CloudCoordinatedIO.itemExists(at: peopleDirectory) {
+            do {
+                entries = try CloudCoordinatedIO.contentsOfDirectory(at: peopleDirectory)
+            } catch {
+                if isNoSuchFileError(error) {
+                    entries = []
+                } else {
+                    knownPeopleLog.error("Failed to enumerate Known People directory: \(error.localizedDescription, privacy: .private)")
+                    // Do not cache an empty database on transient I/O or coordinator errors.
+                    return KnownPeopleDatabase()
+                }
+            }
+        } else {
+            entries = []
+        }
 
         // Collect tombstones first so suppressed people are skipped on assembly.
         // GC expired markers in the same pass.
         let tombstoned = collectTombstones(in: entries)
 
+        var resolvedAnyConflict = false
         var people: [KnownPerson] = []
         for url in entries where url.pathExtension == "json" {
-            guard let person = loadPersonFile(at: url) else { continue }
+            guard let person = loadPersonFile(
+                at: url,
+                notifyOnConflictWrite: false,
+                didWriteConflictResolution: &resolvedAnyConflict
+            ) else { continue }
 
             if tombstoned.contains(person.id) {
                 // A peer re-synced a person we deleted. Honor the delete and
@@ -1524,14 +1544,42 @@ final class KnownPeopleService {
             lastModified: people.map(\.updatedAt).max() ?? Date()
         )
         database = loaded
+        if migratedLegacy || resolvedAnyConflict {
+            NotificationCenter.default.post(name: .knownPeopleDatabaseDidChange, object: nil)
+        }
         return loaded
+    }
+
+    private func isNoSuchFileError(_ error: Error) -> Bool {
+        let nsError = error as NSError
+        if nsError.domain == NSCocoaErrorDomain, nsError.code == NSFileReadNoSuchFileError {
+            return true
+        }
+        if nsError.domain == NSPOSIXErrorDomain, nsError.code == Int(ENOENT) {
+            return true
+        }
+        return false
     }
 
     /// Reads and decodes one person file, resolving any iCloud conflict versions
     /// first. Corrupt files are backed up and skipped (rather than aborting the
     /// whole load), mirroring `TemplateStorageService.loadAll`.
     private func loadPersonFile(at url: URL) -> KnownPerson? {
-        if let resolved = resolveConflicts(at: url) {
+        var resolvedConflict = false
+        return loadPersonFile(
+            at: url,
+            notifyOnConflictWrite: true,
+            didWriteConflictResolution: &resolvedConflict
+        )
+    }
+
+    private func loadPersonFile(
+        at url: URL,
+        notifyOnConflictWrite: Bool,
+        didWriteConflictResolution: inout Bool
+    ) -> KnownPerson? {
+        if let resolved = resolveConflicts(at: url, notify: notifyOnConflictWrite) {
+            didWriteConflictResolution = true
             return resolved
         }
         do {
@@ -1549,21 +1597,33 @@ final class KnownPeopleService {
     }
 
     private func backupCorruptFile(at url: URL) {
+        guard let corrupt = try? CloudCoordinatedIO.readData(at: url) else { return }
+        let directory = url.deletingLastPathComponent()
+        let backupPrefix = "\(url.lastPathComponent).corrupt."
+        if let siblings = try? FileManager.default.contentsOfDirectory(
+            at: directory,
+            includingPropertiesForKeys: nil,
+            options: []
+        ) {
+            for sibling in siblings where sibling.lastPathComponent.hasPrefix(backupPrefix) {
+                if let existing = try? Data(contentsOf: sibling), existing == corrupt {
+                    return
+                }
+            }
+        }
         let timestamp = ISO8601DateFormatter().string(from: Date())
             .replacingOccurrences(of: ":", with: "-")
-        let backupURL = url.deletingLastPathComponent()
-            .appendingPathComponent("\(url.lastPathComponent).corrupt.\(timestamp)")
-        if let corrupt = try? CloudCoordinatedIO.readData(at: url) {
-            try? CloudCoordinatedIO.writeData(corrupt, to: backupURL)
-            knownPeopleLog.warning("Backed up corrupted file to \(backupURL.lastPathComponent, privacy: .private(mask: .hash))")
-        }
+        let backupURL = directory
+            .appendingPathComponent("\(backupPrefix)\(timestamp)")
+        try? CloudCoordinatedIO.writeData(corrupt, to: backupURL)
+        knownPeopleLog.warning("Backed up corrupted file to \(backupURL.lastPathComponent, privacy: .private(mask: .hash))")
     }
 
     // MARK: - Write
 
     /// Persists ordinary synchronous CRUD and publishes self-write/change evidence.
     /// Worker-owned archive and thumbnail transactions publish their durable results separately.
-    private func writePerson(_ person: KnownPerson) throws {
+    private func writePerson(_ person: KnownPerson, notify: Bool = true) throws {
         try requireLocalWriteAdmission(to: personFileURL(for: person.id))
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
@@ -1572,7 +1632,9 @@ final class KnownPeopleService {
         try CloudCoordinatedIO.writeData(data, to: url)
         stampLocalWrite(url)
         invalidatePeerDatabases(at: knownPeopleDirectory)
-        NotificationCenter.default.post(name: .knownPeopleDatabaseDidChange, object: nil)
+        if notify {
+            NotificationCenter.default.post(name: .knownPeopleDatabaseDidChange, object: nil)
+        }
     }
 
     /// Load → mutate one person → write that one file → update cache. Replaces
@@ -1651,7 +1713,11 @@ final class KnownPeopleService {
     /// Returns the durable merged person, or nil if there were no conflicts or any
     /// input/write failed (the caller then decodes the durable current file).
     /// No-op on local stores, which never have conflict versions.
-    func resolveConflicts(at url: URL, access injectedAccess: KnownPeopleConflictAccess? = nil) -> KnownPerson? {
+    func resolveConflicts(
+        at url: URL,
+        access injectedAccess: KnownPeopleConflictAccess? = nil,
+        notify: Bool = true
+    ) -> KnownPerson? {
         let access = injectedAccess ?? KnownPeopleConflictAccess(
             versions: { url in
                 (NSFileVersion.unresolvedConflictVersionsOfItem(at: url) ?? []).map { version in
@@ -1663,7 +1729,7 @@ final class KnownPeopleService {
             },
             readCurrent: { try CloudCoordinatedIO.readData(at: $0) },
             readVersion: { try Data(contentsOf: $0) },
-            writePerson: { try self.writePerson($0) }
+            writePerson: { try self.writePerson($0, notify: notify) }
         )
         let conflicts = access.versions(url)
         guard !conflicts.isEmpty,
@@ -1766,21 +1832,26 @@ final class KnownPeopleService {
     /// retires `database.json`. The file-existence guard is more robust than a
     /// UserDefaults version stamp here, because the legacy file can live in
     /// either the local or the iCloud root depending on the sync toggle.
-    func migrateLegacyDatabaseIfNeeded() {
-        guard Self.importCommitRoot != knownPeopleDirectory.standardizedFileURL else { return }
+    @discardableResult
+    func migrateLegacyDatabaseIfNeeded(notify: Bool = true) -> Bool {
+        guard Self.importCommitRoot != knownPeopleDirectory.standardizedFileURL else { return false }
         let legacyURL = legacyDatabaseFileURL
-        guard CloudCoordinatedIO.itemExists(at: legacyURL) else { return }
+        guard CloudCoordinatedIO.itemExists(at: legacyURL) else { return false }
 
         do {
             let data = try CloudCoordinatedIO.readData(at: legacyURL)
             let legacy = try JSONDecoder().decode(KnownPeopleDatabase.self, from: data)
+            var wroteAny = false
             for person in legacy.people where !CloudCoordinatedIO.itemExists(at: personFileURL(for: person.id)) {
-                try writePerson(person)
+                try writePerson(person, notify: notify)
+                wroteAny = true
             }
             try CloudCoordinatedIO.removeItem(at: legacyURL)
             knownPeopleLog.info("Migrated \(legacy.people.count, privacy: .public) people from legacy database.json to per-person files")
+            return wroteAny
         } catch {
             knownPeopleLog.error("Legacy database migration failed: \(error.localizedDescription, privacy: .private)")
+            return false
         }
     }
 
@@ -2866,8 +2937,22 @@ final class KnownPeopleService {
             return
         }
 
-        let hasExisting = ((try? CloudCoordinatedIO.contentsOfDirectory(at: peopleDirectory)) ?? [])
-            .contains { $0.pathExtension == "json" }
+        let existingEntries: [URL]
+        if CloudCoordinatedIO.itemExists(at: peopleDirectory) {
+            do {
+                existingEntries = try CloudCoordinatedIO.contentsOfDirectory(at: peopleDirectory)
+            } catch {
+                if isNoSuchFileError(error) {
+                    existingEntries = []
+                } else {
+                    knownPeopleLog.error("Known People embedding migration deferred because people directory could not be enumerated: \(error.localizedDescription, privacy: .private)")
+                    return
+                }
+            }
+        } else {
+            existingEntries = []
+        }
+        let hasExisting = existingEntries.contains { $0.pathExtension == "json" }
 
         if hasExisting {
             let io = Self.embeddingMigrationIO
@@ -3836,7 +3921,7 @@ final class KnownPeopleService {
         // An unmigrated legacy store, or a pending embedding-version reset, only shows its real
         // counts after the full load runs its one-time preparation; take that path once.
         let storedVersion = AppDefaults.store.object(forKey: UserDefaultsKeys.knownPeopleEmbeddingVersion) as? Int
-        let legacyURL = root.appendingPathComponent("known_people.json")
+        let legacyURL = root.appendingPathComponent("database.json")
         if FileManager.default.fileExists(atPath: legacyURL.path)
             || storedVersion != FaceRecognitionDefaults.embeddingVersion {
             return getStatistics()

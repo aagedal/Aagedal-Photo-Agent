@@ -380,6 +380,25 @@ struct RosterLibraryPersistenceServiceTests {
         #expect(!ownerSource.contains("NSFileVersion."))
     }
 
+    @Test("directory enumeration failure returns .failed instead of caching an empty library")
+    func enumerationFailureReturnsFailed() async {
+        let access = RosterLibraryFileAccess(
+            ensureDirectory: { _ in },
+            contentsOfDirectory: { _ in throw CocoaError(.fileReadNoPermission) },
+            readData: { _ in throw CocoaError(.fileReadUnknown) },
+            writeData: { _, _ in },
+            removeItem: { _ in }
+        )
+        let service = RosterLibraryPersistenceService(access: access)
+        let requestID = UUID()
+        let result = await service.load(from: root, requestID: requestID)
+        guard case .failed(let returnedID) = result else {
+            Issue.record("Expected .failed on enumeration error, got \(result)")
+            return
+        }
+        #expect(returnedID == requestID)
+    }
+
     private func contextCheck(_ queue: DispatchSerialQueue) -> @Sendable () -> Void {
         let expectedRoot = root
         return {

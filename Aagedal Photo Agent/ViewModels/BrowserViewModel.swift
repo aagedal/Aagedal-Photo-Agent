@@ -4859,6 +4859,10 @@ final class BrowserViewModel {
 
             let moved = result.movedSourceURLs
             if !moved.isEmpty {
+                let relocationPairs = moved.map { sourceURL in
+                    (from: sourceURL, to: destinationFolder.appendingPathComponent(sourceURL.lastPathComponent))
+                }
+                await Self.recordImportLedgerRelocations(relocationPairs)
                 images.removeAll { moved.contains($0.url) }
                 manualOrder.removeAll { moved.contains($0) }
                 reindexAfterInventoryChange()
@@ -4949,6 +4953,10 @@ final class BrowserViewModel {
                 )
 
                 if !result.movedSourceURLs.isEmpty {
+                    let relocationPairs = result.movedSourceURLs.map { sourceURL in
+                        (from: sourceURL, to: destinationFolder.appendingPathComponent(sourceURL.lastPathComponent))
+                    }
+                    await Self.recordImportLedgerRelocations(relocationPairs)
                     images.removeAll { result.movedSourceURLs.contains($0.url) }
                     manualOrder.removeAll { result.movedSourceURLs.contains($0) }
                     reindexAfterInventoryChange()
@@ -4974,6 +4982,12 @@ final class BrowserViewModel {
     }
 
     // MARK: - Metadata helpers
+
+    @concurrent
+    nonisolated private static func recordImportLedgerRelocations(_ pairs: [(from: URL, to: URL)]) async {
+        guard !pairs.isEmpty else { return }
+        ImportLedger.recordRelocations(pairs)
+    }
 
     private func reportMoveCancellation(moved: Int, requested: Int) {
         reportFolderOperationError("Move cancelled: \(moved) of \(requested) photo(s) moved; the rest stayed in place.")

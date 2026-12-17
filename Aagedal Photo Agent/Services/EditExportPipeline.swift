@@ -11,6 +11,7 @@ private let exportPipelineLog = Logger(
 /// surfaced in the batch result. Shared by every export/publish call site.
 actor MetadataFailureTracker: Sendable {
     private(set) var metadataCopyFailures: [String] = []
+    private(set) var metadataCopyFailureReasons: [String: String] = [:]
     private(set) var sidecarOverlayFailures: [String] = []
     /// Files exported from the embedded image (not the `.xmp` sidecar) because the sidecar
     /// looked stale — the image file was modified more recently and the two disagreed.
@@ -20,7 +21,12 @@ actor MetadataFailureTracker: Sendable {
     /// library image was deleted or hasn't synced to this Mac. A warning, not a failure: the
     /// file was still exported, just without that watermark.
     private(set) var missingWatermarkWarnings: [String] = []
-    func recordCopyFailure(_ filename: String) { metadataCopyFailures.append(filename) }
+    func recordCopyFailure(_ filename: String, reason: String? = nil) {
+        metadataCopyFailures.append(filename)
+        if let reason, !reason.isEmpty {
+            metadataCopyFailureReasons[filename] = reason
+        }
+    }
     func recordOverlayFailure(_ filename: String) { sidecarOverlayFailures.append(filename) }
     func recordStaleSidecar(_ filename: String) { staleSidecarWarnings.append(filename) }
     func recordMissingWatermark(_ filename: String) { missingWatermarkWarnings.append(filename) }
@@ -706,9 +712,12 @@ enum EditExportPipeline {
                 do {
                     try await writeEngine.copyMetadataToRenderedFile(
                         from: src, to: dst, bakedCameraRaw: metadataCameraRaw)
+                } catch is CancellationError {
+                    throw CancellationError()
                 } catch {
-                    await failureTracker.recordCopyFailure(src.lastPathComponent)
-                    await itemFailures.recordCopyFailure(src.lastPathComponent)
+                    let reason = error.localizedDescription
+                    await failureTracker.recordCopyFailure(src.lastPathComponent, reason: reason)
+                    await itemFailures.recordCopyFailure(src.lastPathComponent, reason: reason)
                 }
             }
 

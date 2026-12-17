@@ -113,6 +113,7 @@ nonisolated struct WatermarkLibrarySnapshot: Sendable {
 
 nonisolated enum WatermarkLibraryLoadResult: Sendable {
     case loaded(WatermarkLibrarySnapshot)
+    case failed(requestID: UUID)
     case cancelledBeforeAccess(requestID: UUID)
     case cancelledAfterPrefix(
         requestID: UUID,
@@ -257,13 +258,7 @@ actor WatermarkLibraryPersistenceService {
             try access.ensureDirectory(itemsDirectory)
         } catch {
             watermarkLog.error("Failed to prepare Watermark library: \(error.localizedDescription, privacy: .private)")
-            return .loaded(WatermarkLibrarySnapshot(
-                requestID: requestID,
-                assets: [],
-                imageDataByAssetID: [:],
-                inspectedEntryCount: 0,
-                cleanupCommitURLs: []
-            ))
+            return .failed(requestID: requestID)
         }
         guard !Task.isCancelled else {
             return .cancelledAfterPrefix(
@@ -279,13 +274,7 @@ actor WatermarkLibraryPersistenceService {
                 .sorted { $0.lastPathComponent < $1.lastPathComponent }
         } catch {
             watermarkLog.error("Failed to enumerate Watermark library: \(error.localizedDescription, privacy: .private)")
-            return .loaded(WatermarkLibrarySnapshot(
-                requestID: requestID,
-                assets: [],
-                imageDataByAssetID: [:],
-                inspectedEntryCount: 0,
-                cleanupCommitURLs: []
-            ))
+            return .failed(requestID: requestID)
         }
 
         var inspected = 0
@@ -730,7 +719,7 @@ final class WatermarkStore {
                 snapshot.cleanupCommitURLs.forEach(self.stampLocalWrite)
             case .cancelledAfterPrefix(_, _, let cleanupCommitURLs):
                 cleanupCommitURLs.forEach(self.stampLocalWrite)
-            case .cancelledBeforeAccess:
+            case .cancelledBeforeAccess, .failed:
                 break
             }
             guard self.loadRequestID == requestID else { return }
@@ -741,7 +730,7 @@ final class WatermarkStore {
                 self.imageDataByAssetID = snapshot.imageDataByAssetID
                 self.didLoad = true
                 self.postLibraryDidChange()
-            case .cancelledBeforeAccess, .cancelledAfterPrefix, .loaded:
+            case .cancelledBeforeAccess, .cancelledAfterPrefix, .failed, .loaded:
                 break
             }
         }

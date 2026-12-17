@@ -1,5 +1,6 @@
 import AppKit
 import CoreImage
+import Darwin
 import ImageIO
 import UniformTypeIdentifiers
 import os
@@ -410,10 +411,13 @@ nonisolated enum EditedImageRenderer {
         if let metadataCopier {
             do {
                 try await metadataCopier(sourceURL, destURL)
+            } catch is CancellationError {
+                throw CancellationError()
             } catch {
                 editedRendererLog.error(
                     "metadataCopier failed for \(sourceURL.lastPathComponent, privacy: .private(mask: .hash)) → \(destURL.lastPathComponent, privacy: .private(mask: .hash)): \(error.localizedDescription, privacy: .private)"
                 )
+                throw error
             }
         }
         return destURL
@@ -767,12 +771,14 @@ nonisolated enum EditedImageRenderer {
             }
         }
 
-        guard let dest = CGImageDestinationCreateWithURL(destURL as CFURL, "public.jpeg" as CFString, 1, nil) else {
-            throw RenderError.encodeFailed
-        }
-        CGImageDestinationAddImage(dest, cgImage, properties as CFDictionary)
-        guard CGImageDestinationFinalize(dest) else {
-            throw RenderError.encodeFailed
+        try writeAtomically(to: destURL) { stagedURL in
+            guard let dest = CGImageDestinationCreateWithURL(stagedURL as CFURL, "public.jpeg" as CFString, 1, nil) else {
+                throw RenderError.encodeFailed
+            }
+            CGImageDestinationAddImage(dest, cgImage, properties as CFDictionary)
+            guard CGImageDestinationFinalize(dest) else {
+                throw RenderError.encodeFailed
+            }
         }
     }
 
@@ -907,30 +913,32 @@ nonisolated enum EditedImageRenderer {
             measuredHeadroom,
             renderedHDR
         ) ?? renderedHDR
-        guard let destination = CGImageDestinationCreateWithURL(
-            destURL as CFURL,
-            UTType.jpeg.identifier as CFString,
-            1,
-            nil
-        ) else {
-            throw RenderError.encodeFailed
-        }
+        try writeAtomically(to: destURL) { stagedURL in
+            guard let destination = CGImageDestinationCreateWithURL(
+                stagedURL as CFURL,
+                UTType.jpeg.identifier as CFString,
+                1,
+                nil
+            ) else {
+                throw RenderError.encodeFailed
+            }
 
-        let properties: [CFString: Any] = [
-            kCGImageDestinationLossyCompressionQuality: quality,
-            kCGImagePropertyOrientation: 1,
-            kCGImageDestinationEncodeRequest: kCGImageDestinationEncodeToISOGainmap,
-            kCGImageDestinationEncodeRequestOptions: [
-                kCGImageDestinationEncodeBaseIsSDR: false
+            let properties: [CFString: Any] = [
+                kCGImageDestinationLossyCompressionQuality: quality,
+                kCGImagePropertyOrientation: 1,
+                kCGImageDestinationEncodeRequest: kCGImageDestinationEncodeToISOGainmap,
+                kCGImageDestinationEncodeRequestOptions: [
+                    kCGImageDestinationEncodeBaseIsSDR: false
+                ]
             ]
-        ]
-        CGImageDestinationAddImage(
-            destination,
-            headroomTaggedCG,
-            properties as CFDictionary
-        )
-        guard CGImageDestinationFinalize(destination) else {
-            throw RenderError.encodeFailed
+            CGImageDestinationAddImage(
+                destination,
+                headroomTaggedCG,
+                properties as CFDictionary
+            )
+            guard CGImageDestinationFinalize(destination) else {
+                throw RenderError.encodeFailed
+            }
         }
     }
 
@@ -957,12 +965,6 @@ nonisolated enum EditedImageRenderer {
                   from: extent,
                   format: isHDR ? .RGBAh : .RGBA8,
                   colorSpace: colorSpace
-              ),
-              let destination = CGImageDestinationCreateWithURL(
-                  destURL as CFURL,
-                  "public.avif" as CFString,
-                  1,
-                  nil
               ) else {
             throw RenderError.encodeFailed
         }
@@ -972,9 +974,19 @@ nonisolated enum EditedImageRenderer {
             // The render pipeline has already applied the source orientation.
             kCGImagePropertyOrientation: 1
         ]
-        CGImageDestinationAddImage(destination, cgImage, properties as CFDictionary)
-        guard CGImageDestinationFinalize(destination) else {
-            throw RenderError.encodeFailed
+        try writeAtomically(to: destURL) { stagedURL in
+            guard let destination = CGImageDestinationCreateWithURL(
+                stagedURL as CFURL,
+                "public.avif" as CFString,
+                1,
+                nil
+            ) else {
+                throw RenderError.encodeFailed
+            }
+            CGImageDestinationAddImage(destination, cgImage, properties as CFDictionary)
+            guard CGImageDestinationFinalize(destination) else {
+                throw RenderError.encodeFailed
+            }
         }
     }
 
@@ -1005,13 +1017,15 @@ nonisolated enum EditedImageRenderer {
                 throw RenderError.encodeFailed
             }
             try pngData.write(to: tempPNG, options: .atomic)
-            try await FFmpegService.encodeAVIF(
-                input: tempPNG.path,
-                output: destURL.path,
-                quality: quality,
-                isHDR: true,
-                gamut: gamut
-            )
+            try await writeAtomicallyAsync(to: destURL) { stagedURL in
+                try await FFmpegService.encodeAVIF(
+                    input: tempPNG.path,
+                    output: stagedURL.path,
+                    quality: quality,
+                    isHDR: true,
+                    gamut: gamut
+                )
+            }
         } else {
             let tempTIFF = tempDir
                 .appendingPathComponent(UUID().uuidString)
@@ -1030,13 +1044,15 @@ nonisolated enum EditedImageRenderer {
                 throw RenderError.encodeFailed
             }
             try writeTIFF(cgImage: cgImage, to: tempTIFF)
-            try await FFmpegService.encodeAVIF(
-                input: tempTIFF.path,
-                output: destURL.path,
-                quality: quality,
-                isHDR: false,
-                gamut: gamut
-            )
+            try await writeAtomicallyAsync(to: destURL) { stagedURL in
+                try await FFmpegService.encodeAVIF(
+                    input: tempTIFF.path,
+                    output: stagedURL.path,
+                    quality: quality,
+                    isHDR: false,
+                    gamut: gamut
+                )
+            }
         }
     }
 
@@ -1063,13 +1079,15 @@ nonisolated enum EditedImageRenderer {
                 throw RenderError.encodeFailed
             }
             try pngData.write(to: tempPNG, options: .atomic)
-            try await FFmpegService.encodeJXL(
-                input: tempPNG.path,
-                output: destURL.path,
-                quality: quality,
-                isHDR: true,
-                gamut: gamut
-            )
+            try await writeAtomicallyAsync(to: destURL) { stagedURL in
+                try await FFmpegService.encodeJXL(
+                    input: tempPNG.path,
+                    output: stagedURL.path,
+                    quality: quality,
+                    isHDR: true,
+                    gamut: gamut
+                )
+            }
         } else {
             let tempTIFF = tempDir.appendingPathComponent(UUID().uuidString).appendingPathExtension("tiff")
             defer { try? FileManager.default.removeItem(at: tempTIFF) }
@@ -1079,13 +1097,15 @@ nonisolated enum EditedImageRenderer {
                 throw RenderError.encodeFailed
             }
             try writeTIFF(cgImage: cgImage, to: tempTIFF)
-            try await FFmpegService.encodeJXL(
-                input: tempTIFF.path,
-                output: destURL.path,
-                quality: quality,
-                isHDR: false,
-                gamut: gamut
-            )
+            try await writeAtomicallyAsync(to: destURL) { stagedURL in
+                try await FFmpegService.encodeJXL(
+                    input: tempTIFF.path,
+                    output: stagedURL.path,
+                    quality: quality,
+                    isHDR: false,
+                    gamut: gamut
+                )
+            }
         }
     }
 
@@ -1112,13 +1132,15 @@ nonisolated enum EditedImageRenderer {
             throw RenderError.encodeFailed
         }
         try pngData.write(to: tempPNG, options: .atomic)
-        try await FFmpegService.encodeJXL(
-            input: tempPNG.path,
-            output: destURL.path,
-            quality: quality,
-            isHDR: true,
-            force16Bit: true
-        )
+        try await writeAtomicallyAsync(to: destURL) { stagedURL in
+            try await FFmpegService.encodeJXL(
+                input: tempPNG.path,
+                output: stagedURL.path,
+                quality: quality,
+                isHDR: true,
+                force16Bit: true
+            )
+        }
     }
 
     // MARK: - TIFF Writer
@@ -1138,10 +1160,6 @@ nonisolated enum EditedImageRenderer {
             compression = TIFFCompression(rawValue: compressionRaw) ?? .lzw
         }
 
-        guard let dest = CGImageDestinationCreateWithURL(url as CFURL, UTType.tiff.identifier as CFString, 1, nil) else {
-            throw RenderError.encodeFailed
-        }
-
         var properties: [CFString: Any] = [:]
         var tiffProperties: [CFString: Any] = [:]
 
@@ -1156,10 +1174,51 @@ nonisolated enum EditedImageRenderer {
 
         properties[kCGImagePropertyTIFFDictionary] = tiffProperties
 
-        CGImageDestinationAddImage(dest, cgImage, properties as CFDictionary)
-        guard CGImageDestinationFinalize(dest) else {
-            throw RenderError.encodeFailed
+        try writeAtomically(to: url) { stagedURL in
+            guard let dest = CGImageDestinationCreateWithURL(stagedURL as CFURL, UTType.tiff.identifier as CFString, 1, nil) else {
+                throw RenderError.encodeFailed
+            }
+            CGImageDestinationAddImage(dest, cgImage, properties as CFDictionary)
+            guard CGImageDestinationFinalize(dest) else {
+                throw RenderError.encodeFailed
+            }
         }
+    }
+
+    // MARK: - Atomic Staging
+
+    private static func makeStagingURL(for destURL: URL) -> URL {
+        let ext = destURL.pathExtension
+        let stem = ".\(destURL.deletingPathExtension().lastPathComponent).\(UUID().uuidString.prefix(8)).tmp"
+        let base = destURL.deletingLastPathComponent().appendingPathComponent(stem)
+        return ext.isEmpty ? base : base.appendingPathExtension(ext)
+    }
+
+    private static func promoteStagedFile(_ stagedURL: URL, to destURL: URL) throws {
+        if Darwin.rename(stagedURL.path, destURL.path) != 0 {
+            throw NSError(
+                domain: NSPOSIXErrorDomain,
+                code: Int(errno),
+                userInfo: [NSFilePathErrorKey: destURL.path]
+            )
+        }
+    }
+
+    private static func writeAtomically(to destURL: URL, _ write: (URL) throws -> Void) throws {
+        let stagedURL = makeStagingURL(for: destURL)
+        defer { try? FileManager.default.removeItem(at: stagedURL) }
+        try write(stagedURL)
+        try promoteStagedFile(stagedURL, to: destURL)
+    }
+
+    private static func writeAtomicallyAsync(
+        to destURL: URL,
+        _ write: (URL) async throws -> Void
+    ) async throws {
+        let stagedURL = makeStagingURL(for: destURL)
+        defer { try? FileManager.default.removeItem(at: stagedURL) }
+        try await write(stagedURL)
+        try promoteStagedFile(stagedURL, to: destURL)
     }
 
     // MARK: - Output Folder Naming
@@ -1408,10 +1467,13 @@ nonisolated enum EditedImageRenderer {
         if let metadataCopier {
             do {
                 try await metadataCopier(sourceURL, destinationURL)
+            } catch is CancellationError {
+                throw CancellationError()
             } catch {
                 editedRendererLog.error(
                     "metadataCopier failed for \(sourceURL.lastPathComponent, privacy: .private(mask: .hash)) → \(destinationURL.lastPathComponent, privacy: .private(mask: .hash)): \(error.localizedDescription, privacy: .private)"
                 )
+                throw error
             }
         }
         return destinationURL
@@ -1479,10 +1541,13 @@ nonisolated enum EditedImageRenderer {
         if let metadataCopier {
             do {
                 try await metadataCopier(sourceURL, destinationURL)
+            } catch is CancellationError {
+                throw CancellationError()
             } catch {
                 editedRendererLog.error(
                     "metadataCopier failed for \(sourceURL.lastPathComponent, privacy: .private(mask: .hash)) → \(destinationURL.lastPathComponent, privacy: .private(mask: .hash)): \(error.localizedDescription, privacy: .private)"
                 )
+                throw error
             }
         }
         return destinationURL
@@ -1533,10 +1598,13 @@ nonisolated enum EditedImageRenderer {
         if let metadataCopier {
             do {
                 try await metadataCopier(sourceURL, destinationURL)
+            } catch is CancellationError {
+                throw CancellationError()
             } catch {
                 editedRendererLog.error(
                     "metadataCopier failed for \(sourceURL.lastPathComponent, privacy: .private(mask: .hash)) → \(destinationURL.lastPathComponent, privacy: .private(mask: .hash)): \(error.localizedDescription, privacy: .private)"
                 )
+                throw error
             }
         }
         return destinationURL
@@ -1622,10 +1690,13 @@ nonisolated enum EditedImageRenderer {
         if let metadataCopier {
             do {
                 try await metadataCopier(sourceURL, destURL)
+            } catch is CancellationError {
+                throw CancellationError()
             } catch {
                 editedRendererLog.error(
                     "metadataCopier failed for \(sourceURL.lastPathComponent, privacy: .private(mask: .hash)) → \(destURL.lastPathComponent, privacy: .private(mask: .hash)): \(error.localizedDescription, privacy: .private)"
                 )
+                throw error
             }
         }
         return destURL

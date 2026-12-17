@@ -6019,13 +6019,16 @@ final class MetadataViewModel {
             writeMetadata()
             // The batch write folds its change into each pending draft; writing those drafts
             // completes them, matching the single-photo Write (which writes and clears its draft).
+            // Chain onto `writeTask` so `waitForPendingWrites()` (quit flush, folder switch,
+            // export) awaits the follow-up pending-draft write as well.
             guard hadPendingDrafts, let folderURL else { return }
             let batchWrite = writeTask
-            Task { @MainActor in
+            writeTask = Task { @MainActor in
                 await batchWrite?.value
                 guard saveError == nil, currentFolderURL == folderURL else { return }
                 // The caller confirmed the C2PA warning before an explicit Write.
                 writeAllPendingChanges(in: folderURL, images: [], skipC2PA: false, limitedTo: urls)
+                await batchProcessTask?.value
             }
             return
         }

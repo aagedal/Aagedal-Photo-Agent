@@ -104,11 +104,9 @@ struct XMPSidecarService: Sendable {
         guard FileManager.default.fileExists(atPath: url.path) else { return }
 
         guard let metadata = loadSidecar(for: imageURL) else {
-            do {
-                try FileManager.default.removeItem(at: url)
-            } catch {
-                xmpLog.warning("Failed to remove unreadable XMP sidecar for \(imageURL.lastPathComponent, privacy: .private(mask: .hash)): \(error.localizedDescription, privacy: .private)")
-            }
+            // Do not delete an existing sidecar that failed to parse: it may contain Develop
+            // edits or third-party XMP namespaces from another tool.
+            xmpLog.warning("Preserving unreadable XMP sidecar for \(imageURL.lastPathComponent, privacy: .private(mask: .hash)) during IPTC strip")
             return
         }
 
@@ -218,7 +216,14 @@ struct XMPSidecarService: Sendable {
         let url = sidecarURL(for: imageURL)
         // Merge into the existing sidecar so unknown third-party XMP (namespaces / properties we
         // don't model) is preserved by design — XMPData round-trips every property it parsed.
-        var xmp = (try? XMPSidecar.read(from: url)) ?? XMPData()
+        // Fail closed if an existing sidecar cannot be read or parsed rather than overwriting it
+        // with an empty XMP document.
+        var xmp: XMPData
+        if FileManager.default.fileExists(atPath: url.path) {
+            xmp = try XMPSidecar.read(from: url)
+        } else {
+            xmp = XMPData()
+        }
         XMPDataBuilder.applyDescriptive(metadata, into: &xmp)
         if let localizedTitles = metadata.localizedTitles {
             if localizedTitles.isEmpty, writesLocalizedTitleClearTombstone {
@@ -581,7 +586,8 @@ struct XMPSidecarService: Sendable {
             throw StemSidecarDevelopOwnedByRawError(imageURL: imageURL, rawURL: rawURL)
         }
         try await MetadataIOCoordinator.shared.withLock(MetadataIOKey.key(for: imageURL)) { @MetadataSidecarFilesystemActor in
-            _ = try await self.updateXMPTransaction(for: imageURL) { xmp in
+            let isReset = (settings == nil || settings?.isEmpty == true)
+            _ = try await self.updateXMPTransaction(for: imageURL, onlyIfExisting: isReset) { xmp in
                 if let settings, !settings.isEmpty {
                     XMPDataBuilder.applyCameraRaw(
                         settings,
@@ -632,7 +638,12 @@ struct XMPSidecarService: Sendable {
         }
         let url = sidecarURL(for: imageURL)
         if let settings, !settings.isEmpty {
-            var xmp = (try? XMPSidecar.read(from: url)) ?? XMPData()
+            var xmp: XMPData
+            if FileManager.default.fileExists(atPath: url.path) {
+                xmp = try XMPSidecar.read(from: url)
+            } else {
+                xmp = XMPData()
+            }
             XMPDataBuilder.applyCameraRaw(
                 settings,
                 imageAspect: imageAspectIfCropAngled(for: imageURL, crop: settings.crop),
@@ -646,7 +657,7 @@ struct XMPSidecarService: Sendable {
             xmp.creatorTool = SwiftExifWriteEngine.creatorTool
             try writeXMP(xmp, to: url)
         } else if FileManager.default.fileExists(atPath: url.path) {
-            var xmp = (try? XMPSidecar.read(from: url)) ?? XMPData()
+            var xmp = try XMPSidecar.read(from: url)
             XMPDataBuilder.removeCRSBlock(&xmp)
             try writeXMP(xmp, to: url)
         }
