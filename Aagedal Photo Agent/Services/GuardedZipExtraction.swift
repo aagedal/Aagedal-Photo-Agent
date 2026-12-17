@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 
 /// Unzips a user-picked archive with `ditto` without letting a hostile archive ("zip bomb") fill
@@ -141,11 +142,16 @@ nonisolated enum GuardedZipExtraction {
             throw ExtractionError.notAZipArchive
         }
         let eocdOffset = tailStart + UInt64(eocdIndex)
+        let commentLength = UInt64(tail.uint16(at: eocdIndex + 20))
+        guard eocdOffset + 22 + commentLength == fileSize else {
+            throw ExtractionError.notAZipArchive
+        }
         var entryCount = UInt64(tail.uint16(at: eocdIndex + 10))
         var directorySize = UInt64(tail.uint32(at: eocdIndex + 12))
+        var directoryOffset = UInt64(tail.uint32(at: eocdIndex + 16))
         var directoryEnd = eocdOffset
 
-        if entryCount == 0xFFFF || directorySize == 0xFFFF_FFFF || tail.uint32(at: eocdIndex + 16) == 0xFFFF_FFFF {
+        if entryCount == 0xFFFF || directorySize == 0xFFFF_FFFF || directoryOffset == 0xFFFF_FFFF {
             // Zip64: a 20-byte locator sits right before the classic record.
             guard eocdOffset >= 20 else { throw ExtractionError.notAZipArchive }
             let locator = try read(handle, offset: eocdOffset - 20, count: 20)
@@ -158,6 +164,7 @@ nonisolated enum GuardedZipExtraction {
             guard record.uint32(at: 0) == 0x0606_4B50 else { throw ExtractionError.notAZipArchive }
             entryCount = record.uint64(at: 32)
             directorySize = record.uint64(at: 40)
+            directoryOffset = record.uint64(at: 48)
             directoryEnd = zip64Offset
         }
 
@@ -165,12 +172,16 @@ nonisolated enum GuardedZipExtraction {
             throw ExtractionError.tooManyEntries(limit: limits.maxEntries)
         }
         // A central directory record is at least 46 bytes and at most 46 + 3 × 65,535.
+        // Require the declared central directory offset + size to align with directoryEnd so
+        // preflight and `/usr/bin/ditto` cannot disagree on which directory table is read.
         guard directorySize <= directoryEnd,
+              directoryOffset <= directoryEnd - directorySize,
+              directoryOffset + directorySize == directoryEnd,
               directorySize <= min(entryCount * (46 + 3 * 65_535), 256 * 1_048_576),
               directorySize >= entryCount * 46 else {
             throw ExtractionError.notAZipArchive
         }
-        let directory = try read(handle, offset: directoryEnd - directorySize, count: Int(directorySize))
+        let directory = try read(handle, offset: directoryOffset, count: Int(directorySize))
 
         var total: Int64 = 0
         var cursor = 0
@@ -180,11 +191,13 @@ nonisolated enum GuardedZipExtraction {
             }
             let versionMadeBy = directory.uint16(at: cursor + 4)
             let creatorOS = versionMadeBy >> 8
+            let compressed32 = directory.uint32(at: cursor + 20)
             let uncompressed32 = directory.uint32(at: cursor + 24)
             let nameLength = Int(directory.uint16(at: cursor + 28))
             let extraLength = Int(directory.uint16(at: cursor + 30))
             let commentLength = Int(directory.uint16(at: cursor + 32))
             let externalAttributes = directory.uint32(at: cursor + 38)
+            let localOffset32 = directory.uint32(at: cursor + 42)
             let nameStart = cursor + 46
             let extraStart = nameStart + nameLength
             let next = extraStart + extraLength + commentLength
@@ -198,15 +211,49 @@ nonisolated enum GuardedZipExtraction {
                 throw ExtractionError.unsafeEntry
             }
 
-            var uncompressed = UInt64(uncompressed32)
+            let zip64Fields = zip64ExtraFields(
+                in: directory,
+                extraStart: extraStart,
+                extraLength: extraLength,
+                needsUncompressed: uncompressed32 == 0xFFFF_FFFF,
+                needsCompressed: compressed32 == 0xFFFF_FFFF,
+                needsLocalOffset: localOffset32 == 0xFFFF_FFFF
+            )
+            let uncompressed: UInt64
             if uncompressed32 == 0xFFFF_FFFF {
-                guard let value = zip64UncompressedSize(
-                    in: directory, extraStart: extraStart, extraLength: extraLength
-                ) else {
+                guard let value = zip64Fields?.uncompressed else {
                     throw ExtractionError.notAZipArchive
                 }
                 uncompressed = value
+            } else {
+                uncompressed = UInt64(uncompressed32)
             }
+            let localOffset: UInt64
+            if localOffset32 == 0xFFFF_FFFF {
+                guard let value = zip64Fields?.localOffset else {
+                    throw ExtractionError.notAZipArchive
+                }
+                localOffset = value
+            } else {
+                localOffset = UInt64(localOffset32)
+            }
+
+            // Cross-check the Local File Header against the Central Directory so a crafted
+            // archive cannot present benign CD names while directing `ditto` at malicious LFH names.
+            guard localOffset <= directoryOffset,
+                  directoryOffset - localOffset >= 30 + UInt64(nameLength) else {
+                throw ExtractionError.notAZipArchive
+            }
+            let localHeader = try read(handle, offset: localOffset, count: 30)
+            guard localHeader.uint32(at: 0) == 0x0403_4B50,
+                  Int(localHeader.uint16(at: 26)) == nameLength else {
+                throw ExtractionError.notAZipArchive
+            }
+            let localName = try read(handle, offset: localOffset + 30, count: nameLength)
+            guard localName == Data(nameSlice) else {
+                throw ExtractionError.unsafeEntry
+            }
+
             guard uncompressed <= UInt64(limits.maxTotalBytes) else {
                 throw ExtractionError.tooLarge(limit: limits.maxTotalBytes)
             }
@@ -216,6 +263,7 @@ nonisolated enum GuardedZipExtraction {
             }
             cursor = next
         }
+        guard cursor == directory.count else { throw ExtractionError.notAZipArchive }
         return Summary(entryCount: Int(entryCount), declaredUncompressedBytes: total)
     }
 
@@ -237,15 +285,11 @@ nonisolated enum GuardedZipExtraction {
     }
 
     private static func isSafeEntryAttributes(creatorOS: UInt16, externalAttributes: UInt32) -> Bool {
+        _ = creatorOS
         let unixFileType = (externalAttributes >> 16) & 0o170000
-        // Reject symbolic links regardless of creator OS tag.
-        if unixFileType == 0o120000 {
-            return false
-        }
-        // For Unix (3) and macOS/OSX (19) entries carrying a POSIX file type, allow only
-        // regular files (0o100000) and directories (0o040000).
-        if (creatorOS == 3 || creatorOS == 19),
-           unixFileType != 0,
+        // Reject symbolic links and any special POSIX file type (FIFOs, sockets, devices)
+        // regardless of creatorOS tag. Allow only unspecified (0), regular files, and directories.
+        if unixFileType != 0,
            unixFileType != 0o100000,
            unixFileType != 0o040000 {
             return false
@@ -253,16 +297,45 @@ nonisolated enum GuardedZipExtraction {
         return true
     }
 
-    private static func zip64UncompressedSize(in data: Data, extraStart: Int, extraLength: Int) -> UInt64? {
+    private struct Zip64Fields {
+        var uncompressed: UInt64?
+        var localOffset: UInt64?
+    }
+
+    private static func zip64ExtraFields(
+        in data: Data,
+        extraStart: Int,
+        extraLength: Int,
+        needsUncompressed: Bool,
+        needsCompressed: Bool,
+        needsLocalOffset: Bool
+    ) -> Zip64Fields? {
+        guard needsUncompressed || needsCompressed || needsLocalOffset else { return Zip64Fields() }
         var cursor = extraStart
         let end = extraStart + extraLength
         while cursor + 4 <= end {
             let id = data.uint16(at: cursor)
             let size = Int(data.uint16(at: cursor + 2))
             guard cursor + 4 + size <= end else { return nil }
-            // In the Zip64 field the uncompressed size comes first when it is present.
-            if id == 0x0001, size >= 8 {
-                return data.uint64(at: cursor + 4)
+            if id == 0x0001 {
+                var fieldOffset = cursor + 4
+                let fieldEnd = fieldOffset + size
+                var fields = Zip64Fields()
+                if needsUncompressed {
+                    guard fieldOffset + 8 <= fieldEnd else { return nil }
+                    fields.uncompressed = data.uint64(at: fieldOffset)
+                    fieldOffset += 8
+                }
+                if needsCompressed {
+                    guard fieldOffset + 8 <= fieldEnd else { return nil }
+                    fieldOffset += 8
+                }
+                if needsLocalOffset {
+                    guard fieldOffset + 8 <= fieldEnd else { return nil }
+                    fields.localOffset = data.uint64(at: fieldOffset)
+                    fieldOffset += 8
+                }
+                return fields
             }
             cursor += 4 + size
         }
@@ -305,9 +378,15 @@ nonisolated enum GuardedZipExtraction {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/ditto")
         process.arguments = arguments
+        process.standardInput = FileHandle.nullDevice
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
         let exited = DispatchSemaphore(value: 0)
         process.terminationHandler = { _ in exited.signal() }
         try process.run()
+        let pid = process.processIdentifier
+        ActiveSubprocessRegistry.shared.register(process)
+        defer { ActiveSubprocessRegistry.shared.unregister(process) }
 
         var stopReason: (any Error)?
         // Cancellation is checked every poll; the tree walk, whose cost grows with the number
@@ -331,7 +410,10 @@ nonisolated enum GuardedZipExtraction {
             }
             if stopReason != nil {
                 process.terminate()
-                exited.wait()
+                if exited.wait(timeout: .now() + .seconds(2)) == .timedOut, pid > 0 {
+                    _ = Darwin.kill(pid, SIGKILL)
+                    _ = exited.wait(timeout: .now() + .seconds(2))
+                }
                 break
             }
         }
@@ -348,7 +430,7 @@ nonisolated enum GuardedZipExtraction {
     private static func violation(in directory: URL, byteCap: Int64, entryCap: Int) -> ExtractionError? {
         guard let enumerator = FileManager.default.enumerator(
             at: directory,
-            includingPropertiesForKeys: [.fileSizeKey, .isRegularFileKey],
+            includingPropertiesForKeys: [.fileSizeKey, .isRegularFileKey, .isDirectoryKey, .isSymbolicLinkKey],
             options: [],
             errorHandler: { _, _ in true }
         ) else { return nil }
@@ -357,8 +439,18 @@ nonisolated enum GuardedZipExtraction {
         for case let url as URL in enumerator {
             entries += 1
             if entries > entryCap { return .tooManyEntries(limit: entryCap) }
-            let values = try? url.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey])
-            guard values?.isRegularFile == true, let size = values?.fileSize else { continue }
+            let values = try? url.resourceValues(
+                forKeys: [.fileSizeKey, .isRegularFileKey, .isDirectoryKey, .isSymbolicLinkKey]
+            )
+            if values?.isSymbolicLink == true {
+                return .unsafeEntry
+            }
+            if values?.isDirectory == true {
+                continue
+            }
+            guard values?.isRegularFile == true, let size = values?.fileSize else {
+                return .unsafeEntry
+            }
             bytes += Int64(size)
             if bytes > byteCap { return .tooLarge(limit: byteCap) }
         }

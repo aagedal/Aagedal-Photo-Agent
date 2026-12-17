@@ -120,7 +120,7 @@ def extract_wheel(wheel, destination):
                 raise ValueError("Unsafe package archive")
             if unix_type not in (0, 0o100000, 0o040000):
                 raise ValueError("Unsafe package archive")
-            if path.suffix.lower() in (".so", ".dylib"):
+            if path.suffix.lower() in (".so", ".dylib", ".pth"):
                 raise ValueError("Downloader updates must contain pure Python packages")
             total_bytes += entry.file_size
             if total_bytes > MAX_WHEEL_BYTES:
@@ -135,7 +135,13 @@ def extract_wheel(wheel, destination):
                 target.mkdir(parents=True, exist_ok=True)
                 continue
             target.parent.mkdir(parents=True, exist_ok=True)
-            with archive.open(entry, "r") as source, open(target, "wb") as sink:
+            # Exclusive create prevents a transitive dependency wheel from silently overwriting
+            # files already extracted by gallery-dl or yt-dlp.
+            try:
+                sink = open(target, "xb")
+            except FileExistsError:
+                raise ValueError("Conflicting file in package archive")
+            with archive.open(entry, "r") as source, sink:
                 while True:
                     chunk = source.read(65_536)
                     if not chunk:
@@ -277,10 +283,16 @@ def download(request):
             record = media_record(url, metadata, self.position)
             if record["id"] not in expected:
                 return
-            metadata = dict(metadata, num=record["position"])
+            extension = str(metadata.get("extension") or "")
+            if not re.fullmatch(r"[A-Za-z0-9]{1,10}", extension):
+                raise ValueError("Unsupported media file extension")
+            metadata = dict(metadata, num=record["position"], extension=extension)
             super().handle_url(url, metadata)
-            path = Path(self.pathfmt.realpath).resolve()
-            if path.parent != destination.resolve() or not path.is_file() or path.is_symlink():
+            raw_path = Path(self.pathfmt.realpath)
+            if raw_path.is_symlink():
+                raise ValueError("Media download failed")
+            path = raw_path.resolve()
+            if path.parent != destination.resolve() or not path.is_file():
                 raise ValueError("Media download failed")
             self.files.append({"item": record, "filename": path.name})
 

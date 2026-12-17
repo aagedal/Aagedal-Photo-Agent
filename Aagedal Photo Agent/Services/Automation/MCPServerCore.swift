@@ -509,6 +509,9 @@ nonisolated struct MCPAuthorizationStore: Sendable {
     func authorizeExistingPath(_ path: String) throws -> MCPAuthorizedTarget {
         let configuration = try load()
         guard configuration.isEnabled else { throw MCPAuthorizationError.disabled }
+        guard !path.contains("\0"), path.utf8.count <= 4096 else {
+            throw MCPAuthorizationError.traversal
+        }
         guard path.hasPrefix("/") else { throw MCPAuthorizationError.relativePath }
         guard !path.split(separator: "/", omittingEmptySubsequences: false).contains("..") else {
             throw MCPAuthorizationError.traversal

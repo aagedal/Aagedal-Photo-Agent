@@ -500,8 +500,9 @@ extension FTPService {
               let data = content.data(using: .utf8) else {
             throw DeliveryBoundaryError.credentialUnavailable
         }
-        let descriptor = open(url.path, O_WRONLY | O_CREAT | O_EXCL, mode_t(0o600))
+        let descriptor = open(url.path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, mode_t(0o600))
         guard descriptor >= 0 else { throw DeliveryBoundaryError.processLaunchFailed }
+        TempCredentialFileRegistry.shared.register(url)
         let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
         do {
             try handle.write(contentsOf: data)
@@ -510,6 +511,7 @@ extension FTPService {
         } catch {
             try? handle.close()
             try? FileManager.default.removeItem(at: url)
+            TempCredentialFileRegistry.shared.unregister(url)
             throw DeliveryBoundaryError.processLaunchFailed
         }
     }

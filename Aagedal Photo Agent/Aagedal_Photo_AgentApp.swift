@@ -617,6 +617,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         BrowserPaneSessionStore.shared.flushPendingSave()
         AppStartupWorkCoordinator.shared.cancel()
         AutomationNativeInvocationController.shared.stop()
+        ActiveSubprocessRegistry.shared.terminateAllOnShutdown()
+        TempCredentialFileRegistry.shared.cleanupAllOnShutdown()
     }
 
     @MainActor

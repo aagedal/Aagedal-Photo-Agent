@@ -233,7 +233,10 @@ nonisolated enum AutomationNativeInvocationChannel {
                     try owner.validate(anchor)
                     let current = Session(descriptor: descriptor, anchor: anchor, witness: witness, owner: owner)
                     session = current
+                    // The accept loop solely owns closing `current.descriptor` on exit; `stop()`
+                    // only calls `shutdown`, eliminating any fd-close/reuse race with `poll`.
                     workers.async { [weak self] in
+                        defer { Darwin.close(current.descriptor) }
                         while let self {
                             guard self.acceptOne(current) else { return }
                         }
@@ -251,7 +254,6 @@ nonisolated enum AutomationNativeInvocationChannel {
                 guard let current = session else { return }
                 session = nil
                 Darwin.shutdown(current.descriptor, SHUT_RDWR)
-                Darwin.close(current.descriptor)
                 // Workers own their descriptors until they unwind; shutdown wakes
                 // blocked IO without closing a subsequently reused descriptor.
                 for descriptor in current.connections { Darwin.shutdown(descriptor, SHUT_RDWR) }

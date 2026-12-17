@@ -1,4 +1,5 @@
 import Foundation
+import Security
 import os
 
 nonisolated private let trustListLogger = Logger(subsystem: "com.aagedal.photo-agent", category: "C2PATrustList")
@@ -170,16 +171,17 @@ actor C2PATrustListService {
         }
     }
 
+    private static let maximumDownloadBytes = 5_000_000
+
     private func downloadAndReplace(
         from sourceURL: URL,
         at destinationURL: URL,
         validator: @Sendable (Data) -> Bool
     ) async throws {
-        let (data, response) = try await URLSession.shared.data(from: sourceURL)
-        guard let response = response as? HTTPURLResponse,
-              (200..<300).contains(response.statusCode) else {
-            throw C2PATrustListError.invalidServerResponse
-        }
+        let data = try await Self.boundedHTTPSDownload(
+            from: sourceURL,
+            maximumBytes: Self.maximumDownloadBytes
+        )
         guard validator(data) else {
             throw C2PATrustListError.invalidTrustData
         }
@@ -200,14 +202,57 @@ actor C2PATrustListService {
         }
     }
 
-    /// A small sanity check before replacing the cached security policy. c2patool
-    /// performs full certificate parsing; this prevents saving an HTML error page
-    /// or an unexpectedly large response as a trust-anchor file.
+    private static func boundedHTTPSDownload(from url: URL, maximumBytes: Int) async throws -> Data {
+        let config = URLSessionConfiguration.ephemeral
+        config.waitsForConnectivity = false
+        config.timeoutIntervalForRequest = 30
+        config.timeoutIntervalForResource = 60
+        let delegate = HTTPSRedirectPolicyDelegate()
+        let session = URLSession(configuration: config, delegate: delegate, delegateQueue: nil)
+        defer { session.finishTasksAndInvalidate() }
+
+        let (bytes, response) = try await session.bytes(from: url)
+        guard let http = response as? HTTPURLResponse,
+              (200..<300).contains(http.statusCode),
+              http.url?.scheme?.lowercased() == "https" else {
+            throw C2PATrustListError.invalidServerResponse
+        }
+        if http.expectedContentLength > Int64(maximumBytes) {
+            throw C2PATrustListError.invalidTrustData
+        }
+        var data = Data()
+        for try await byte in bytes {
+            if data.count >= maximumBytes {
+                throw C2PATrustListError.invalidTrustData
+            }
+            data.append(byte)
+        }
+        return data
+    }
+
+    /// Validates that the downloaded trust-anchor PEM parses into at least one real X.509
+    /// certificate via Security.framework and contains no corrupt certificate blocks.
     nonisolated static func isValidTrustAnchorPEM(_ data: Data) -> Bool {
-        guard data.count >= 128, data.count <= 5_000_000,
+        guard data.count >= 128, data.count <= maximumDownloadBytes,
               let text = String(data: data, encoding: .utf8) else { return false }
-        return text.contains("-----BEGIN CERTIFICATE-----")
-            && text.contains("-----END CERTIFICATE-----")
+        let beginMarker = "-----BEGIN CERTIFICATE-----"
+        let endMarker = "-----END CERTIFICATE-----"
+        var searchRange = text.startIndex..<text.endIndex
+        var validCount = 0
+        while let begin = text.range(of: beginMarker, range: searchRange) {
+            guard let end = text.range(of: endMarker, range: begin.upperBound..<text.endIndex) else {
+                return false
+            }
+            let base64 = text[begin.upperBound..<end.lowerBound]
+                .filter { !$0.isWhitespace }
+            guard let der = Data(base64Encoded: base64),
+                  SecCertificateCreateWithData(nil, der as CFData) != nil else {
+                return false
+            }
+            validCount += 1
+            searchRange = end.upperBound..<text.endIndex
+        }
+        return validCount > 0
     }
 
     nonisolated static func isValidInterimAllowedList(_ data: Data) -> Bool {
@@ -235,6 +280,23 @@ private enum C2PATrustListError: LocalizedError {
             return "The official C2PA trust-list server returned an invalid response."
         case .invalidTrustData:
             return "The downloaded C2PA trust list had an unsupported format."
+        }
+    }
+}
+
+/// Refuses HTTP downgrades on redirects during trust-list downloads.
+nonisolated private final class HTTPSRedirectPolicyDelegate: NSObject, URLSessionTaskDelegate, Sendable {
+    func urlSession(
+        _ session: URLSession,
+        task: URLSessionTask,
+        willPerformHTTPRedirection response: HTTPURLResponse,
+        newRequest request: URLRequest,
+        completionHandler: @escaping (URLRequest?) -> Void
+    ) {
+        if request.url?.scheme?.lowercased() == "https" {
+            completionHandler(request)
+        } else {
+            completionHandler(nil)
         }
     }
 }

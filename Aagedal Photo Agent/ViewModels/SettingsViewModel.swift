@@ -1350,7 +1350,7 @@ final class SettingsViewModel {
             }
         } catch {
             quickListErrorMessage = error.localizedDescription
-            settingsVMLog.error("Failed to append to quick list \(type.rawValue, privacy: .public): \(error.localizedDescription, privacy: .private)")
+            settingsVMLog.error("Failed to append to quick list \(type.rawValue, privacy: .private): \(error.localizedDescription, privacy: .private)")
             return false
         }
     }
@@ -1378,7 +1378,7 @@ final class SettingsViewModel {
             return true
         } catch {
             quickListErrorMessage = error.localizedDescription
-            settingsVMLog.error("Failed to replace quick list \(type.rawValue, privacy: .public): \(error.localizedDescription, privacy: .private)")
+            settingsVMLog.error("Failed to replace quick list \(type.rawValue, privacy: .private): \(error.localizedDescription, privacy: .private)")
             return false
         }
     }
@@ -1408,7 +1408,7 @@ final class SettingsViewModel {
             }
         } catch {
             quickListErrorMessage = error.localizedDescription
-            settingsVMLog.error("Failed to clear quick list \(type.rawValue, privacy: .public): \(error.localizedDescription, privacy: .private)")
+            settingsVMLog.error("Failed to clear quick list \(type.rawValue, privacy: .private): \(error.localizedDescription, privacy: .private)")
             return
         }
     }
