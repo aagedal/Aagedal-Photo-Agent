@@ -1,5 +1,6 @@
 import Testing
 import AppKit
+import AVFoundation
 import Foundation
 import CoreGraphics
 import CoreImage
@@ -1044,6 +1045,107 @@ struct FullScreenImageCacheTests {
         #expect(cache.cachedImage(for: secondURL, orientation: 3, renderToken: "second", isEdited: true) != nil)
         #expect(cache.cachedDisplayPreview(for: secondURL, orientation: 3, renderToken: "second", isEdited: true) != nil)
     }
+
+    @Test("PSD and PSB files are view-only viewable images that decode without inheriting sibling XMP")
+    func psdAndPsbDecodeAndIgnoreSiblingXMP() async throws {
+        func makeMinimalPhotoshopData(width: UInt32, height: UInt32, version: UInt16) -> Data {
+            var data = Data()
+            func appendBE16(_ v: UInt16) { var be = v.bigEndian; data.append(Data(bytes: &be, count: 2)) }
+            func appendBE32(_ v: UInt32) { var be = v.bigEndian; data.append(Data(bytes: &be, count: 4)) }
+            func appendBE64(_ v: UInt64) { var be = v.bigEndian; data.append(Data(bytes: &be, count: 8)) }
+
+            data.append(contentsOf: "8BPS".utf8)
+            appendBE16(version)
+            data.append(Data(count: 6))
+            appendBE16(3)
+            appendBE32(height)
+            appendBE32(width)
+            appendBE16(8)
+            appendBE16(3)
+            appendBE32(0)
+            appendBE32(0)
+            if version == 2 { appendBE64(0) } else { appendBE32(0) }
+            appendBE16(0)
+            let count = Int(width * height)
+            data.append(Data(repeating: 200, count: count))
+            data.append(Data(repeating: 120, count: count))
+            data.append(Data(repeating: 60, count: count))
+            return data
+        }
+
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let psdURL = dir.appendingPathComponent("composite.psd")
+        let psbURL = dir.appendingPathComponent("large.psb")
+        let videoURL = dir.appendingPathComponent("clip.mov")
+        let sidecarURL = dir.appendingPathComponent("composite.xmp")
+
+        try makeMinimalPhotoshopData(width: 240, height: 160, version: 1).write(to: psdURL)
+        try makeMinimalPhotoshopData(width: 180, height: 120, version: 2).write(to: psbURL)
+        try Data().write(to: videoURL)
+        let xmp = """
+        <x:xmpmeta xmlns:x="adobe:ns:meta/">
+          <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+            <rdf:Description xmlns:tiff="http://ns.adobe.com/tiff/1.0/"
+                             xmlns:crs="http://ns.adobe.com/camera-raw-settings/1.0/"
+                             tiff:Orientation="6"
+                             crs:Exposure2012="+1.50"/>
+          </rdf:RDF>
+        </x:xmpmeta>
+        """
+        try Data(xmp.utf8).write(to: sidecarURL)
+
+        #expect(!SupportedImageFormats.isSupported(url: psdURL))
+        #expect(SupportedImageFormats.isViewOnlyImage(url: psdURL))
+        #expect(SupportedImageFormats.isViewableImage(url: psdURL))
+        #expect(!SupportedImageFormats.isSupported(url: psbURL))
+        #expect(SupportedImageFormats.isViewOnlyImage(url: psbURL))
+        #expect(SupportedImageFormats.isViewableImage(url: psbURL))
+        #expect(!SupportedImageFormats.isViewableImage(url: videoURL))
+
+        // Presentation facts read PSD dimensions without picking up sibling XMP edits/rotation.
+        let factsResult = await FullScreenImagePresentationFactsService().load(
+            imageURL: psdURL,
+            requestID: UUID()
+        )
+        guard case .loaded(let facts) = factsResult else {
+            Issue.record("Expected presentation facts to load for PSD")
+            return
+        }
+        #expect(facts.pixelWidth == 240)
+        #expect(facts.pixelHeight == 160)
+        #expect(facts.sidecarCameraRaw == nil)
+        #expect(facts.sidecarOrientation == nil)
+
+        // Downsampled and full-res decodes succeed for both PSD and PSB.
+        let downsampledPSD = try #require(FullScreenImageCache.loadDownsampledWithOrientation(from: psdURL, maxPixelSize: 120))
+        #expect(downsampledPSD.image.width == 120)
+        #expect(downsampledPSD.image.height == 80)
+
+        let fullPSB = try #require(FullScreenImageCache.loadFullResolutionWithOrientation(from: psbURL))
+        #expect(fullPSB.image.width == 180)
+        #expect(fullPSB.image.height == 120)
+
+        // Prefetch skips videos and caches PSD in the unedited slot even when edited mode is active.
+        let cache = FullScreenImageCache()
+        let placeholder = URL(fileURLWithPath: "/tmp/placeholder-\(UUID().uuidString).jpg")
+        cache.startPrefetch(
+            currentIndex: 0,
+            images: [placeholder, videoURL, psdURL],
+            direction: .forward,
+            screenMaxPx: 256,
+            isEdited: true,
+            orientationForURL: { _ in 1 }
+        )
+
+        #expect(await cache.awaitPrefetchedImage(for: videoURL, orientation: 1, isEdited: false) == nil)
+        let prefetchedPSD = await cache.awaitPrefetchedImage(for: psdURL, orientation: 1, isEdited: false)
+        #expect(prefetchedPSD?.width == 240)
+        #expect(prefetchedPSD?.height == 160)
+        #expect(cache.cachedImage(for: psdURL, orientation: 1, renderToken: "none", isEdited: true) == nil)
+    }
 }
 
 @Suite("ThumbnailDecodeGate")
@@ -1091,5 +1193,126 @@ struct ThumbnailDecodeGateTests {
         let livePermit = await liveWaiter.value
         #expect(livePermit)
         await gate.release()
+    }
+}
+
+@Suite("Full-screen video playback")
+struct FullScreenVideoPlaybackTests {
+    @Test("Time formatter formats sub-minute, minute, hour, and invalid durations")
+    func timeFormatter() {
+        #expect(FullScreenVideoTimeFormatter.format(-5) == "0:00")
+        #expect(FullScreenVideoTimeFormatter.format(.nan) == "0:00")
+        #expect(FullScreenVideoTimeFormatter.format(.infinity) == "0:00")
+        #expect(FullScreenVideoTimeFormatter.format(0) == "0:00")
+        #expect(FullScreenVideoTimeFormatter.format(9.8) == "0:09")
+        #expect(FullScreenVideoTimeFormatter.format(65.2) == "1:05")
+        #expect(FullScreenVideoTimeFormatter.format(3_661) == "1:01:01")
+    }
+
+    @Test("AVFoundation controller loads, plays, pauses, mutes, seeks, and stops a valid video")
+    @MainActor
+    func controllerLoadsAndControlsVideo() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let videoURL = dir.appendingPathComponent("clip.mov")
+        try await Self.writeMinimalVideo(to: videoURL)
+
+        let controller = FullScreenVideoPlaybackController()
+        controller.load(url: videoURL)
+
+        // Wait for async AVURLAsset inspection to complete.
+        for _ in 0..<100 where controller.isLoading {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+
+        #expect(!controller.isLoading)
+        #expect(controller.loadErrorMessage == nil)
+        #expect(controller.loadedURL == videoURL)
+        #expect(controller.duration > 0.4)
+        #expect(controller.isPlaying)
+
+        controller.togglePlayPause()
+        #expect(!controller.isPlaying)
+
+        controller.toggleMute()
+        #expect(controller.isMuted)
+        #expect(controller.player.isMuted)
+
+        controller.seek(by: 0.2)
+        #expect(controller.position >= 0.19)
+
+        controller.stop()
+        #expect(controller.loadedURL == nil)
+        #expect(!controller.isPlaying)
+        #expect(controller.duration == 0)
+        #expect(controller.player.currentItem == nil)
+    }
+
+    @Test("AVFoundation controller surfaces a clean error for unplayable video files")
+    @MainActor
+    func controllerReportsUnplayableVideo() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let corruptURL = dir.appendingPathComponent("broken.mov")
+        try Data("not a valid movie".utf8).write(to: corruptURL)
+
+        let controller = FullScreenVideoPlaybackController()
+        controller.load(url: corruptURL)
+
+        for _ in 0..<100 where controller.isLoading {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+
+        #expect(!controller.isLoading)
+        #expect(!controller.isPlaying)
+        #expect(controller.duration == 0)
+        #expect(controller.loadErrorMessage != nil)
+        controller.stop()
+    }
+
+    private static func writeMinimalVideo(to url: URL) async throws {
+        let writer = try AVAssetWriter(outputURL: url, fileType: .mov)
+        let settings: [String: Any] = [
+            AVVideoCodecKey: AVVideoCodecType.h264,
+            AVVideoWidthKey: 64,
+            AVVideoHeightKey: 64,
+        ]
+        let input = AVAssetWriterInput(mediaType: .video, outputSettings: settings)
+        let adaptor = AVAssetWriterInputPixelBufferAdaptor(
+            assetWriterInput: input,
+            sourcePixelBufferAttributes: [
+                kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
+                kCVPixelBufferWidthKey as String: 64,
+                kCVPixelBufferHeightKey as String: 64,
+            ]
+        )
+        writer.add(input)
+        writer.startWriting()
+        writer.startSession(atSourceTime: .zero)
+
+        let pool = try #require(adaptor.pixelBufferPool)
+        for frame in 0..<15 {
+            while !input.isReadyForMoreMediaData {
+                try await Task.sleep(for: .milliseconds(5))
+            }
+            var buffer: CVPixelBuffer?
+            CVPixelBufferPoolCreatePixelBuffer(nil, pool, &buffer)
+            let pixelBuffer = try #require(buffer)
+            CVPixelBufferLockBaseAddress(pixelBuffer, [])
+            if let base = CVPixelBufferGetBaseAddress(pixelBuffer) {
+                memset(base, Int32((frame * 17) % 255), CVPixelBufferGetBytesPerRow(pixelBuffer) * 64)
+            }
+            CVPixelBufferUnlockBaseAddress(pixelBuffer, [])
+            adaptor.append(pixelBuffer, withPresentationTime: CMTime(value: CMTimeValue(frame), timescale: 30))
+        }
+        input.markAsFinished()
+        await writer.finishWriting()
+        if writer.status == .failed, let error = writer.error {
+            throw error
+        }
     }
 }

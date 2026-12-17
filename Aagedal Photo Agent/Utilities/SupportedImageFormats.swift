@@ -41,8 +41,25 @@ enum SupportedImageFormats {
         "jpg", "jpeg",
     ]
 
+    /// View-only image documents (e.g. Photoshop files) that macOS ImageIO can decode for
+    /// browsing and full-screen viewing, without admitting them to photo-editing, metadata-write,
+    /// export, or automation pipelines.
+    nonisolated static let viewOnlyImageExtensions: Set<String> = [
+        "psd", "psb",
+    ]
+
     nonisolated static func isSupported(url: URL) -> Bool {
         fileExtensions.contains(url.pathExtension.lowercased())
+    }
+
+    nonisolated static func isViewOnlyImage(url: URL) -> Bool {
+        viewOnlyImageExtensions.contains(url.pathExtension.lowercased())
+    }
+
+    /// True for every image format the app can display in Full Screen and Clean Feed
+    /// (supported editable photos plus view-only image documents such as PSD/PSB).
+    nonisolated static func isViewableImage(url: URL) -> Bool {
+        isSupported(url: url) || isViewOnlyImage(url: url)
     }
 
     nonisolated static func isRaw(url: URL) -> Bool {

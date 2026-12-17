@@ -282,6 +282,7 @@ final class ThumbnailService {
         // before, so a rotation written meanwhile is still picked up: sidecar orientation wins.
         await decodeGate.release()
         guard !Task.isCancelled, let decoded else { return nil }
+        guard SupportedImageFormats.isSupported(url: url) else { return decoded }
         guard await orientationGate.acquire() else { return nil }
         let oriented = Task.isCancelled
             ? nil : await ThumbnailImageRenderWorker().orientedToSidecar(decoded, fileURL: url)

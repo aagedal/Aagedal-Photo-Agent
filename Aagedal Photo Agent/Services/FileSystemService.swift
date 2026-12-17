@@ -213,7 +213,7 @@ actor FileSystemService {
         try await scanFolderWithStatus(at: url, includeAllFiles: includeAllFiles).files
     }
 
-    func scanFolderWithStatus(at url: URL, includeAllFiles: Bool = false, includeVideos: Bool = false) async throws -> FolderScanResult {
+    func scanFolderWithStatus(at url: URL, includeAllFiles: Bool = false, includeMedia: Bool = false) async throws -> FolderScanResult {
         try Task.checkCancellation()
         let interval = signposter.beginInterval("FolderScan", id: signposter.makeSignpostID())
 
@@ -257,7 +257,7 @@ actor FileSystemService {
                 // Reject unsupported entries before asking a file provider for availability or
                 // resource values. Large mixed folders should not probe/download unrelated files.
                 guard includeAllFiles || SupportedImageFormats.isSupported(url: item)
-                    || (includeVideos && BrowserFileVisibility.isVideo(item)) else { continue }
+                    || (includeMedia && BrowserFileVisibility.isAdditionalMedia(item)) else { continue }
                 guard (try? item.resourceValues(forKeys: [.isRegularFileKey]))?.isRegularFile == true else { continue }
                 if locallyAvailableForEnumeration(item) {
                     files.append(ImageFile(url: item, sidecarListing: sidecarListing))

@@ -19,4 +19,9 @@ nonisolated enum BrowserFileVisibility: String, CaseIterable, Sendable {
     static func isVideo(_ url: URL) -> Bool {
         UTType(filenameExtension: url.pathExtension)?.conforms(to: .movie) == true
     }
+    /// Non-photo media shown in "All media files" alongside supported photos (videos and
+    /// view-only image documents such as PSD/PSB).
+    static func isAdditionalMedia(_ url: URL) -> Bool {
+        isVideo(url) || SupportedImageFormats.isViewOnlyImage(url: url)
+    }
 }
