@@ -458,18 +458,22 @@ final class ThumbnailService {
         let size = thumbnailSize
         return await withTaskGroup(of: NSImage?.self) { group in
             group.addTask {
-                let request = QLThumbnailGenerator.Request(
+                nonisolated(unsafe) let request = QLThumbnailGenerator.Request(
                     fileAt: url,
                     size: size,
                     scale: 2.0,
                     representationTypes: .thumbnail
                 )
-                do {
-                    let thumbnail = try await QLThumbnailGenerator.shared.generateBestRepresentation(for: request)
-                    return thumbnail.nsImage
-                } catch {
-                    thumbnailLogger.debug("QLThumbnail failed for \(url.lastPathComponent, privacy: .private(mask: .hash)): \(error.localizedDescription, privacy: .private)")
-                    return nil
+                return await withTaskCancellationHandler {
+                    do {
+                        let thumbnail = try await QLThumbnailGenerator.shared.generateBestRepresentation(for: request)
+                        return thumbnail.nsImage
+                    } catch {
+                        thumbnailLogger.debug("QLThumbnail failed for \(url.lastPathComponent, privacy: .private(mask: .hash)): \(error.localizedDescription, privacy: .private)")
+                        return nil
+                    }
+                } onCancel: {
+                    QLThumbnailGenerator.shared.cancel(request)
                 }
             }
             group.addTask {

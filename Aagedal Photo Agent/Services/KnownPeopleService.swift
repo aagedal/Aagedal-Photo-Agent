@@ -3090,7 +3090,6 @@ final class KnownPeopleService {
         maxResults: Int
     ) -> [KnownPersonMatch] {
         var matches: [KnownPersonMatch] = []
-        var bestOverallDistance: Float = .infinity
 
         for person in database.people {
             var bestDistance: Float = .infinity
@@ -3115,15 +3114,6 @@ final class KnownPeopleService {
                     confidence: confidence,
                     matchedEmbeddingID: embeddingID
                 ))
-
-                if bestDistance < bestOverallDistance {
-                    bestOverallDistance = bestDistance
-                }
-
-                // Early termination: near-perfect match found and we have enough results
-                if bestOverallDistance < 0.05 && matches.count >= maxResults {
-                    break
-                }
             }
         }
 
@@ -3827,9 +3817,10 @@ final class KnownPeopleService {
     /// still owns those, and decoding every embedding is what made the cold read slow).
     func personNamesForSuggestions() async -> [String] {
         if let database { return database.people.map(\.name) }
-        let root = knownPeopleDirectory
-        guard !Self.isReservedDestination(root) else { return [] }
-        return await Self.readPersonSummaries(in: peopleDirectory, tombstoneRetention: Self.tombstoneRetention)
+        guard let root = try? await resolveDirectoryInBackground(),
+              !Self.isReservedDestination(root) else { return [] }
+        let peopleDir = root.appendingPathComponent("people", isDirectory: true)
+        return await Self.readPersonSummaries(in: peopleDir, tombstoneRetention: Self.tombstoneRetention)
             .map(\.name)
     }
 
@@ -3840,16 +3831,18 @@ final class KnownPeopleService {
         if let database {
             return (database.people.count, database.people.reduce(0) { $0 + $1.embeddings.count })
         }
-        let root = knownPeopleDirectory
-        guard !Self.isReservedDestination(root) else { return (0, 0) }
+        guard let root = try? await resolveDirectoryInBackground(),
+              !Self.isReservedDestination(root) else { return (0, 0) }
         // An unmigrated legacy store, or a pending embedding-version reset, only shows its real
         // counts after the full load runs its one-time preparation; take that path once.
         let storedVersion = AppDefaults.store.object(forKey: UserDefaultsKeys.knownPeopleEmbeddingVersion) as? Int
-        if FileManager.default.fileExists(atPath: legacyDatabaseFileURL.path)
+        let legacyURL = root.appendingPathComponent("known_people.json")
+        if FileManager.default.fileExists(atPath: legacyURL.path)
             || storedVersion != FaceRecognitionDefaults.embeddingVersion {
             return getStatistics()
         }
-        let people = await Self.readPersonSummaries(in: peopleDirectory, tombstoneRetention: Self.tombstoneRetention)
+        let peopleDir = root.appendingPathComponent("people", isDirectory: true)
+        let people = await Self.readPersonSummaries(in: peopleDir, tombstoneRetention: Self.tombstoneRetention)
         return (people.count, people.reduce(0) { $0 + $1.embeddingCount })
     }
 
@@ -3911,10 +3904,17 @@ final class KnownPeopleNameSuggestions {
     private(set) var names: [String] = []
     @ObservationIgnored private let service: KnownPeopleService
     @ObservationIgnored private var refreshTask: Task<Void, Never>?
-    @ObservationIgnored private var observer: (any NSObjectProtocol)?
+    @ObservationIgnored private nonisolated(unsafe) var observer: (any NSObjectProtocol)?
 
     init(service: KnownPeopleService = .shared) {
         self.service = service
+    }
+
+    deinit {
+        refreshTask?.cancel()
+        if let observer {
+            NotificationCenter.default.removeObserver(observer)
+        }
     }
 
     /// Cached names; the first read starts the warm-up and change subscription.

@@ -458,6 +458,64 @@ struct ICloudSyncCoordinatorTests {
         #expect(probe.merges.isEmpty)
     }
 
+    @Test("turning templates, libraries, and known-people sync off remains available without iCloud")
+    func otherCategoriesDisableWithoutCloud() async throws {
+        let local = URL(fileURLWithPath: "/virtual/local")
+
+        let templateID = UUID()
+        let templateService = TemplateICloudRoutingService(access: TemplateICloudRoutingFileAccess(
+            localRoot: { TemplateICloudLocalRoot(url: local, release: {}) },
+            cloudRootURL: { nil },
+            merge: { _, _ in Issue.record("Disable without cloud must not attempt merge") }
+        ))
+        let templateResult = try await templateService.reconcile(enabled: false, requestID: templateID)
+        #expect(templateResult == .committed(TemplateICloudRoutingCommit(
+            requestID: templateID,
+            enabled: false,
+            localRootURL: local,
+            cloudRootURL: local,
+            sourceURL: local,
+            destinationURL: local,
+            cancellationRequestedAfterCommit: false
+        )))
+
+        let libraryID = UUID()
+        let libraryService = LibraryICloudRoutingService(access: LibraryICloudRoutingFileAccess(
+            localRootURL: { local },
+            cloudRootURL: { nil },
+            ensureDirectory: { _ in },
+            merge: { _, _ in Issue.record("Disable without cloud must not attempt merge") }
+        ))
+        let libraryResult = try await libraryService.reconcile(enabled: false, requestID: libraryID)
+        #expect(libraryResult == .committed(LibraryICloudRoutingCommit(
+            requestID: libraryID,
+            enabled: false,
+            localRootURL: local,
+            cloudRootURL: local,
+            sourceURL: local,
+            destinationURL: local,
+            cancellationRequestedAfterCommit: false
+        )))
+
+        let peopleID = UUID()
+        let peopleService = KnownPeopleICloudRoutingService(access: KnownPeopleICloudRoutingFileAccess(
+            localRootURL: { local },
+            cloudRootURL: { nil },
+            ensureDirectory: { _ in },
+            merge: { _, _ in Issue.record("Disable without cloud must not attempt merge") }
+        ))
+        let peopleResult = try await peopleService.reconcile(enabled: false, requestID: peopleID)
+        #expect(peopleResult == .committed(KnownPeopleICloudRoutingCommit(
+            requestID: peopleID,
+            enabled: false,
+            localRootURL: local,
+            cloudRootURL: local,
+            sourceURL: local,
+            destinationURL: local,
+            cancellationRequestedAfterCommit: false
+        )))
+    }
+
     @Test("keyword-list routing returns durable evidence when cancellation arrives during merge")
     func keywordListRoutingDurableCancellation() async throws {
         let local = URL(fileURLWithPath: "/virtual/local")

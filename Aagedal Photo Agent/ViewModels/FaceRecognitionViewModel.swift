@@ -713,14 +713,12 @@ final class FaceRecognitionViewModel {
     // MARK: - Cache Management
 
     private func invalidateCaches() {
-        // Clear stale group-level state that references old group IDs
-        knownPersonMatchByGroup.removeAll()
-        mergeSuggestions.removeAll()
-        knownPersonSuggestions.removeAll()
-        lastKnownPeopleCheckResult = nil
-
         // Rebuild sorted groups
         guard let groups = faceData?.groups else {
+            knownPersonMatchByGroup.removeAll()
+            mergeSuggestions.removeAll()
+            knownPersonSuggestions.removeAll()
+            lastKnownPeopleCheckResult = nil
             sortedGroups = []
             namedGroups = []
             unnamedGroups = []
@@ -729,6 +727,26 @@ final class FaceRecognitionViewModel {
             groupLookup = [:]
             facesByImageURL = [:]
             return
+        }
+
+        // Clear all suggestion/match state when switching folders; for in-folder edits,
+        // prune only stale group IDs so accepting one suggestion or applying auto-matches
+        // does not wipe remaining suggestions or tracked match badges.
+        if faceData?.folderURL != previousFaceDataSnapshot?.folderURL {
+            knownPersonMatchByGroup.removeAll()
+            mergeSuggestions.removeAll()
+            knownPersonSuggestions.removeAll()
+            lastKnownPeopleCheckResult = nil
+        } else {
+            let validGroupIDs = Set(groups.map(\.id))
+            let unnamedGroupIDs = Set(groups.filter { ($0.name ?? "").isEmpty }.map(\.id))
+            knownPersonMatchByGroup = knownPersonMatchByGroup.filter { validGroupIDs.contains($0.key) }
+            knownPersonSuggestions.removeAll { !unnamedGroupIDs.contains($0.groupID) }
+            mergeSuggestions.removeAll {
+                !validGroupIDs.contains($0.group1ID)
+                    || !validGroupIDs.contains($0.group2ID)
+                    || $0.group1ID == $0.group2ID
+            }
         }
 
         // Live sharpness filter: only groups with at least one visible face appear in the display
@@ -2044,6 +2062,8 @@ final class FaceRecognitionViewModel {
         var newSuggestions: [KnownPersonSuggestion] = []
         var lastAutoMatchedGroupID: UUID?
 
+        var autoMatchedRenames: [(groupID: UUID, name: String, personID: UUID, confidence: Float)] = []
+
         for group in groupsToCheck {
             guard let matches = allMatches[group.id], let best = matches.first else {
                 noMatchCount += 1
@@ -2063,8 +2083,12 @@ final class FaceRecognitionViewModel {
             }
 
             if passesAutoMatch {
-                nameGroup(group.id, name: best.match.person.name, knownPersonID: best.match.person.id)
-                knownPersonMatchByGroup[group.id] = (personID: best.match.person.id, confidence: best.match.confidence)
+                autoMatchedRenames.append((
+                    groupID: group.id,
+                    name: best.match.person.name,
+                    personID: best.match.person.id,
+                    confidence: best.match.confidence
+                ))
                 lastAutoMatchedGroupID = group.id
                 autoMatchCount += 1
             } else if best.match.confidence >= suggestionMinConfidence {
@@ -2081,6 +2105,18 @@ final class FaceRecognitionViewModel {
             } else {
                 noMatchCount += 1
             }
+        }
+
+        if !autoMatchedRenames.isEmpty, var updated = faceData {
+            let groupIndex = groupIndexMap(from: updated)
+            for match in autoMatchedRenames {
+                if let idx = groupIndex[match.groupID] {
+                    updated.groups[idx].name = match.name
+                    updated.groups[idx].knownPersonID = match.personID
+                }
+                knownPersonMatchByGroup[match.groupID] = (personID: match.personID, confidence: match.confidence)
+            }
+            commitFaceEdit(updated)
         }
 
         knownPersonSuggestions = newSuggestions

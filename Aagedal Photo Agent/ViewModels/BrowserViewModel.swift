@@ -410,6 +410,8 @@ final class BrowserViewModel {
     /// Reset All Edits writes run to completion even when the folder changes: cancelling one
     /// halfway would leave some photos reset on disk and others not, with nothing reported.
     @ObservationIgnored private var resetEditsTask: Task<Void, Never>?
+    /// Destructive IPTC removal runs serialized and is never cancelled by folder navigation.
+    @ObservationIgnored private var removeIPTCTask: Task<Void, Never>?
     @ObservationIgnored private var removeIPTCPreflightTask: Task<Void, Never>?
     @ObservationIgnored private var removeIPTCPreflightRequestID: UUID?
     @ObservationIgnored private var pendingStatusRefreshTask: Task<Void, Never>?
@@ -2286,9 +2288,14 @@ final class BrowserViewModel {
                     }
                     if let xmpOrientation = xmpMeta.exifOrientation {
                         updated[index].exifOrientation = xmpOrientation
-                        // Recompute crop region with corrected orientation
-                        updated[index].cropRegion = cropRegion(
-                            in: dict, exifOrientation: xmpOrientation)
+                        // Recompute crop region with corrected orientation, preserving sidecar CRS
+                        // crops (authoritative for RAW and sidecar-edited files).
+                        if let crs = updated[index].cameraRawSettings {
+                            applySidecarCropState(to: &updated[index], cameraRaw: crs)
+                        } else {
+                            updated[index].cropRegion = cropRegion(
+                                in: dict, exifOrientation: xmpOrientation)
+                        }
                     }
                 }
                 if hasActiveOrientationMutation(for: sourceURL) { updated[index].exifOrientation = previousOrientation }
@@ -2319,6 +2326,8 @@ final class BrowserViewModel {
                         : descriptive.merged(preferring: xmpMeta)
                 }
                 updated[index].metadata = descriptive
+                updated[index].personShown = descriptive.personShown
+                updated[index].keywords = descriptive.keywords
 
                 applyPendingSidecarOverrides(
                     to: &updated,
@@ -3230,12 +3239,24 @@ final class BrowserViewModel {
             if sidecar.metadata.label != snapshot.label {
                 array[index].colorLabel = ColorLabel.fromMetadataLabel(sidecar.metadata.label)
             }
+            if sidecar.metadata.personShown != snapshot.personShown {
+                array[index].personShown = sidecar.metadata.personShown
+            }
+            if sidecar.metadata.keywords != snapshot.keywords {
+                array[index].keywords = sidecar.metadata.keywords
+            }
             // cameraRaw is sourced from XMP only, not from JSON sidecar
         } else {
             if let ratingValue = sidecar.metadata.rating {
                 array[index].starRating = StarRating(rawValue: ratingValue) ?? .none
             }
             array[index].colorLabel = ColorLabel.fromMetadataLabel(sidecar.metadata.label)
+            if !sidecar.metadata.personShown.isEmpty {
+                array[index].personShown = sidecar.metadata.personShown
+            }
+            if !sidecar.metadata.keywords.isEmpty {
+                array[index].keywords = sidecar.metadata.keywords
+            }
         }
     }
 
@@ -5460,8 +5481,9 @@ final class BrowserViewModel {
         guard let folderURL = currentFolderURL else { return }
         let urls = removeIPTCSelectedURLs
 
-        batchReadTask?.cancel()
-        batchReadTask = Task {
+        let priorTask = removeIPTCTask
+        removeIPTCTask = Task {
+            await priorTask?.value
             guard await removeIPTCFromImageFiles(urls, folderURL: folderURL) else { return }
             onComplete?()
         }
@@ -5471,8 +5493,9 @@ final class BrowserViewModel {
         guard prepareMetadataReviewBeforeMutation({ self.removeIPTCFromXMPSidecars(onComplete: onComplete) }) else { return }
         let urls = removeIPTCSelectedURLs
 
-        batchReadTask?.cancel()
-        batchReadTask = Task {
+        let priorTask = removeIPTCTask
+        removeIPTCTask = Task {
+            await priorTask?.value
             for url in urls {
                 do {
                     try await xmpSidecarService.stripIPTCFromSidecarSerialized(for: url)
@@ -5490,8 +5513,9 @@ final class BrowserViewModel {
         guard let folderURL = currentFolderURL else { return }
         let urls = removeIPTCSelectedURLs
 
-        batchReadTask?.cancel()
-        batchReadTask = Task {
+        let priorTask = removeIPTCTask
+        removeIPTCTask = Task {
+            await priorTask?.value
             for url in urls {
                 do {
                     try await xmpSidecarService.stripIPTCFromSidecarSerialized(for: url)
@@ -5516,16 +5540,25 @@ final class BrowserViewModel {
         var draftsKept: [URL] = []
         var draftError: Error?
         for url in urls {
-            guard let index = urlToImageIndex[url] else { continue }
-            images[index].starRating = .none
-            images[index].colorLabel = .none
-            images[index].metadata = nil
-            images[index].personShown = []
             do {
-                try sidecarService.deleteSidecar(for: url, in: folderURL)
-                images[index].hasPendingMetadataChanges = false
-                images[index].pendingFieldNames = []
+                try await sidecarService.deleteSidecarSerialized(for: url, in: folderURL)
+                if let index = urlToImageIndex[url] {
+                    images[index].starRating = .none
+                    images[index].colorLabel = .none
+                    images[index].metadata = nil
+                    images[index].personShown = []
+                    images[index].keywords = []
+                    images[index].hasPendingMetadataChanges = false
+                    images[index].pendingFieldNames = []
+                }
             } catch {
+                if let index = urlToImageIndex[url] {
+                    images[index].starRating = .none
+                    images[index].colorLabel = .none
+                    images[index].metadata = nil
+                    images[index].personShown = []
+                    images[index].keywords = []
+                }
                 // The pending draft is still on disk and comes back on reload: keep showing it.
                 draftsKept.append(url)
                 draftError = draftError ?? error
