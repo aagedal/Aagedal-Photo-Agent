@@ -459,6 +459,7 @@ struct GlobalDetailAdjustmentTests {
         let displayCrop = CameraRawCrop(top: 0.0, left: 0.0, bottom: 0.5, right: 1.0, angle: 0, hasCrop: true)
         let sensorCrop = displayCrop.transformedForSensor(orientation: 6)
         var settings = CameraRawSettings()
+        settings.exposure2012 = 0.01
         settings.crop = sensorCrop
 
         let cropped = try #require(MetalEditPipeline.renderOffscreenCropped(
@@ -466,17 +467,15 @@ struct GlobalDetailAdjustmentTests {
         ))
         #expect(Int(cropped.extent.width.rounded()) == 20)
         #expect(Int(cropped.extent.height.rounded()) == 20)
-        let cg = try #require(CameraRawApproximation.ciContext.createCGImage(
-            cropped, from: CGRect(x: 10, y: 10, width: 1, height: 1),
-            format: .RGBAf, colorSpace: Self.cs
-        ))
         var rgba = [Float](repeating: 0, count: 4)
-        let ctx = try #require(CGContext(
-            data: &rgba, width: 1, height: 1, bitsPerComponent: 32, bytesPerRow: 16,
-            space: Self.cs,
-            bitmapInfo: CGBitmapInfo.floatComponents.rawValue | CGImageAlphaInfo.premultipliedLast.rawValue
-        ))
-        ctx.draw(cg, in: CGRect(x: 0, y: 0, width: 1, height: 1))
-        #expect(rgba[0] > 0.6 && rgba[2] < 0.25)
+        Self.ctx.render(
+            cropped,
+            toBitmap: &rgba,
+            rowBytes: 4 * MemoryLayout<Float>.size,
+            bounds: CGRect(x: cropped.extent.minX + 10, y: cropped.extent.minY + 10, width: 1, height: 1),
+            format: .RGBAf,
+            colorSpace: Self.cs
+        )
+        #expect(rgba[0] > 0.6 && rgba[2] < 0.25, "expected red top half, got rgba=\(rgba)")
     }
 }

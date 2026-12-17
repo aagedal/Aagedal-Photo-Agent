@@ -264,7 +264,7 @@ struct DevelopCropSessionCoordinatorTests {
         #expect(source.contains("if showCropControls {\n                cancelCropControls()"))
         #expect(source.contains("whiteBalanceSession.deactivatePicker()\n                return nil"))
         #expect(source.contains("maskInteraction.stopBrushPainting()\n                syncMaskOverlayTarget()\n                return nil"))
-        #expect(source.contains("guard !workspaceInput.isOverlayPresented,"))
+        #expect(source.contains("!workspaceInput.isOverlayPresented && keyboardWindow.admitsInput(in: window)"))
         // Embedded crop import is an undoable, version-aware Develop mutation.
         #expect(!source.contains("metadataViewModel.importEmbeddedCrop()"))
         #expect(source.contains("metadataViewModel.embeddedCropForImport"))
