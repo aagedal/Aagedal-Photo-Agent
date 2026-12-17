@@ -431,22 +431,22 @@ struct FileSystemOfflineAvailabilityTests {
 
 @Suite("Serialized file system service")
 struct SerializedFileSystemServiceTests {
-    @Test("media visibility includes videos without admitting unrelated files")
+    @Test("media visibility includes videos and Photoshop documents without admitting unrelated files")
     func mediaVisibility() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
-        for name in ["photo.jpg", "clip.MOV", "clip.mp4", "notes.txt", "memo.wav"] {
+        for name in ["photo.jpg", "layered.psd", "retouch.PSD", "giant.psb", "clip.MOV", "clip.mp4", "notes.txt", "memo.wav"] {
             try Data().write(to: directory.appendingPathComponent(name))
         }
         try FileManager.default.createDirectory(at: directory.appendingPathComponent("folder.mov"), withIntermediateDirectories: false)
         let service = FileSystemService()
         let photos = try await service.scanFolderWithStatus(at: directory)
-        let media = try await service.scanFolderWithStatus(at: directory, includeVideos: true)
+        let media = try await service.scanFolderWithStatus(at: directory, includeMedia: true)
         let all = try await service.scanFolderWithStatus(at: directory, includeAllFiles: true)
         #expect(Set(photos.files.map(\.filename)) == ["photo.jpg"])
-        #expect(Set(media.files.map(\.filename)) == ["photo.jpg", "clip.MOV", "clip.mp4"])
-        #expect(Set(all.files.map(\.filename)) == ["photo.jpg", "clip.MOV", "clip.mp4", "notes.txt"])
+        #expect(Set(media.files.map(\.filename)) == ["photo.jpg", "layered.psd", "retouch.PSD", "giant.psb", "clip.MOV", "clip.mp4"])
+        #expect(Set(all.files.map(\.filename)) == ["photo.jpg", "layered.psd", "retouch.PSD", "giant.psb", "clip.MOV", "clip.mp4", "notes.txt"])
     }
 
     @Test("folder mutations return immutable committed results")

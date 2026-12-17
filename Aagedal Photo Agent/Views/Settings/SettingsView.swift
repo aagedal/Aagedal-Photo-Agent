@@ -549,7 +549,7 @@ struct SettingsView: View {
                 Picker("Show", selection: $settingsViewModel.fileVisibility) {
                     ForEach(BrowserFileVisibility.allCases, id: \.self) { mode in Text(mode.title).tag(mode) }
                 }
-                Text("Media includes photos and videos. Other files appear with their system icon.")
+                Text("Media includes photos, Photoshop documents (PSD/PSB), and videos. Other files appear with their system icon.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }

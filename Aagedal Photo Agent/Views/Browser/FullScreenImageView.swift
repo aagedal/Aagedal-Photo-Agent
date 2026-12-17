@@ -78,6 +78,11 @@ fileprivate class ZoomController {
     var toggleFaceRectanglesAction: (() -> Void)?
     var toggleEditRenderingAction: (() -> Void)?
     var openComparisonAction: (() -> Void)?
+    var isVideoActive: (() -> Bool)?
+    var toggleVideoPlayPauseAction: (() -> Void)?
+    var toggleVideoMuteAction: (() -> Void)?
+    var stepVideoFrameAction: ((Int) -> Void)?
+    var seekVideoAction: ((Double) -> Void)?
 
     func toggleZoom(at location: CGPoint) {
         toggleZoomAction?(location)
@@ -105,6 +110,22 @@ fileprivate class ZoomController {
 
     func openComparison() {
         openComparisonAction?()
+    }
+
+    func toggleVideoPlayPause() {
+        toggleVideoPlayPauseAction?()
+    }
+
+    func toggleVideoMute() {
+        toggleVideoMuteAction?()
+    }
+
+    func stepVideoFrame(_ count: Int) {
+        stepVideoFrameAction?(count)
+    }
+
+    func seekVideo(by seconds: Double) {
+        seekVideoAction?(seconds)
     }
 }
 
@@ -187,6 +208,11 @@ private class FullScreenWindow: NSWindow {
     var onToggleScaling: (() -> Void)?
     var onToggleFaceRectangles: (() -> Void)?
     var onToggleEditRendering: (() -> Void)?
+    var isVideoActive: (() -> Bool)?
+    var onToggleVideoPlayPause: (() -> Void)?
+    var onToggleVideoMute: (() -> Void)?
+    var onStepVideoFrame: ((Int) -> Void)?
+    var onSeekVideo: ((Double) -> Void)?
 
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { true }
@@ -203,48 +229,76 @@ private class FullScreenWindow: NSWindow {
             return
         }
 
-        // C → transition to Compare. Modified C remains available to system commands.
-        if keyCode == 8 && !hasCmd && !hasOption && !event.isARepeat,
-           let onOpenComparison {
-            onOpenComparison()
-            return
-        }
-
-        // Z key (keyCode 6) → toggle zoom towards cursor
-        if keyCode == 6 && !hasCmd && !hasOption && !event.isARepeat {
-            let mouseLoc = NSEvent.mouseLocation
-            // Convert screen coordinates to window coordinates (top-left origin)
-            let windowLoc = CGPoint(
-                x: mouseLoc.x - frame.origin.x,
-                y: frame.height - (mouseLoc.y - frame.origin.y)
-            )
-            onToggleZoom?(windowLoc)
-            return
-        }
-
         // H key (keyCode 4) → toggle UI visibility
         if keyCode == 4 && !hasCmd && !hasOption && !event.isARepeat {
             onToggleUI?()
             return
         }
 
-        // Option+S (keyCode 1) → toggle scaling filter.
-        // Bare S is reserved for "select" cull shortcut below.
-        if keyCode == 1 && !hasCmd && hasOption && !event.isARepeat {
-            onToggleScaling?()
-            return
-        }
+        if isVideoActive?() == true {
+            // K (40) → play/pause, M (46) → mute, J/L (38/37) → seek ±5s, ,/. (43/47) → step frame
+            if !hasCmd && !hasOption {
+                switch keyCode {
+                case 40 where !event.isARepeat:
+                    onToggleVideoPlayPause?()
+                    return
+                case 46 where !event.isARepeat:
+                    onToggleVideoMute?()
+                    return
+                case 38:
+                    onSeekVideo?(-5)
+                    return
+                case 37:
+                    onSeekVideo?(5)
+                    return
+                case 43:
+                    onStepVideoFrame?(-1)
+                    return
+                case 47:
+                    onStepVideoFrame?(1)
+                    return
+                default:
+                    break
+                }
+            }
+        } else {
+            // C → transition to Compare. Modified C remains available to system commands.
+            if keyCode == 8 && !hasCmd && !hasOption && !event.isARepeat,
+               let onOpenComparison {
+                onOpenComparison()
+                return
+            }
 
-        // F key (keyCode 3) → toggle face rectangles
-        if keyCode == 3 && !hasCmd && !hasOption && !event.isARepeat {
-            onToggleFaceRectangles?()
-            return
-        }
+            // Z key (keyCode 6) → toggle zoom towards cursor
+            if keyCode == 6 && !hasCmd && !hasOption && !event.isARepeat {
+                let mouseLoc = NSEvent.mouseLocation
+                // Convert screen coordinates to window coordinates (top-left origin)
+                let windowLoc = CGPoint(
+                    x: mouseLoc.x - frame.origin.x,
+                    y: frame.height - (mouseLoc.y - frame.origin.y)
+                )
+                onToggleZoom?(windowLoc)
+                return
+            }
 
-        // E key (keyCode 14) → toggle edit rendering
-        if keyCode == 14 && !hasCmd && !hasOption && !event.isARepeat {
-            onToggleEditRendering?()
-            return
+            // Option+S (keyCode 1) → toggle scaling filter.
+            // Bare S is reserved for "select" cull shortcut below.
+            if keyCode == 1 && !hasCmd && hasOption && !event.isARepeat {
+                onToggleScaling?()
+                return
+            }
+
+            // F key (keyCode 3) → toggle face rectangles
+            if keyCode == 3 && !hasCmd && !hasOption && !event.isARepeat {
+                onToggleFaceRectangles?()
+                return
+            }
+
+            // E key (keyCode 14) → toggle edit rendering
+            if keyCode == 14 && !hasCmd && !hasOption && !event.isARepeat {
+                onToggleEditRendering?()
+                return
+            }
         }
 
         let inputState = keyboardTextInputState(in: self)
@@ -270,6 +324,7 @@ private class FullScreenWindow: NSWindow {
     }
 
     override func scrollWheel(with event: NSEvent) {
+        guard isVideoActive?() != true else { return }
         // Use scroll wheel for zooming (deltaY), anchored at mouse position
         let delta = event.scrollingDeltaY
         if abs(delta) > 0.01 {
@@ -310,6 +365,7 @@ struct FullScreenImageView: View {
 
     @State private var currentImage: LoadedImage?
     @State private var originalCGImage: CGImage?
+    @State private var videoController = FullScreenVideoPlaybackController()
     @State private var isLoading = false
     /// True while the zoom-triggered full-resolution decode is in flight. Drives
     /// the "Loading hires…" overlay, which is shown only while zoomed — the
@@ -404,6 +460,10 @@ struct FullScreenImageView: View {
     /// Narrow read: edits to other rows of `images` don't re-evaluate the viewer.
     private var currentImageFile: ImageFile? {
         viewModel.fullScreenImage
+    }
+
+    private var isCurrentVideo: Bool {
+        currentImageFile.map { BrowserFileVisibility.isVideo($0.url) } ?? false
     }
 
     private var isHDR: Bool {
@@ -528,7 +588,14 @@ struct FullScreenImageView: View {
             ZStack {
                 Color.black
 
-                if let currentImage {
+                if isCurrentVideo {
+                    VideoStillPlayerSurface(player: videoController.player)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .contentShape(Rectangle())
+                        .onTapGesture {
+                            videoController.togglePlayPause()
+                        }
+                } else if let currentImage {
                     HDRImageView(
                         cgImage: currentImage.cgImage,
                         isHDR: isHDR,
@@ -566,10 +633,17 @@ struct FullScreenImageView: View {
                 }
 
                 if !hideOverlays {
-                    // Cold load only: while there's nothing on screen yet. Once any
-                    // preview is up, background quality upgrades (retina Phase 2)
-                    // happen silently — no overlay.
-                    if loadFailure == nil, let url = currentImageFile?.url, displayedImageURL != url {
+                    if isCurrentVideo {
+                        if videoController.isLoading {
+                            loadingOverlay(text: "Loading video\u{2026}", guidance: nil)
+                        } else if let errorMessage = videoController.loadErrorMessage,
+                                  let url = currentImageFile?.url {
+                            videoLoadFailureOverlay(message: errorMessage, url: url)
+                        }
+                    } else if loadFailure == nil, let url = currentImageFile?.url, displayedImageURL != url {
+                        // Cold load only: while there's nothing on screen yet. Once any
+                        // preview is up, background quality upgrades (retina Phase 2)
+                        // happen silently — no overlay.
                         loadingOverlay(
                             text: "Loading\u{2026}",
                             guidance: highResolutionLoadingGuidance
@@ -584,7 +658,7 @@ struct FullScreenImageView: View {
                         )
                     }
 
-                    if let loadFailure {
+                    if !isCurrentVideo, let loadFailure {
                         loadFailureOverlay(loadFailure)
                     }
 
@@ -687,40 +761,48 @@ struct FullScreenImageView: View {
                             .padding(.bottom, 20)
                         }
 
-                        // Bottom-center: filename + indicators
+                        // Bottom-center: video transport bar or image filename + indicators
                         VStack {
                             Spacer()
-                            VStack(spacing: 4) {
-                                HStack(spacing: 12) {
-                                    Text(file.filename)
-                                        .font(.caption)
-                                        .foregroundStyle(.white)
+                            if isCurrentVideo {
+                                FullScreenVideoTransportBar(
+                                    controller: videoController,
+                                    filename: file.filename
+                                )
+                                .padding(.bottom, 16)
+                            } else {
+                                VStack(spacing: 4) {
+                                    HStack(spacing: 12) {
+                                        Text(file.filename)
+                                            .font(.caption)
+                                            .foregroundStyle(.white)
 
-                                    if isZoomedTo100 {
-                                        Text("1:1")
-                                            .font(.caption)
-                                            .foregroundStyle(.white.opacity(0.7))
-                                    } else if abs(zoomScale - 1.0) > 0.01 {
-                                        Text("\(Int(zoomScale * 100))%")
-                                            .font(.caption)
-                                            .foregroundStyle(.white.opacity(0.7))
+                                        if isZoomedTo100 {
+                                            Text("1:1")
+                                                .font(.caption)
+                                                .foregroundStyle(.white.opacity(0.7))
+                                        } else if abs(zoomScale - 1.0) > 0.01 {
+                                            Text("\(Int(zoomScale * 100))%")
+                                                .font(.caption)
+                                                .foregroundStyle(.white.opacity(0.7))
+                                        }
+
+                                        if showFaceRectangles {
+                                            Text("Faces")
+                                                .font(.caption)
+                                                .foregroundStyle(.white.opacity(0.7))
+                                        }
                                     }
 
-                                    if showFaceRectangles {
-                                        Text("Faces")
-                                            .font(.caption)
-                                            .foregroundStyle(.white.opacity(0.7))
-                                    }
+                                    Text("Scaling: \(scaling.useNearestNeighbor ? "Nearest Neighbour" : "Bilinear")")
+                                        .font(.caption2)
+                                        .foregroundStyle(.white.opacity(0.7))
                                 }
-
-                                Text("Scaling: \(scaling.useNearestNeighbor ? "Nearest Neighbour" : "Bilinear")")
-                                    .font(.caption2)
-                                    .foregroundStyle(.white.opacity(0.7))
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 6)
+                                .background(.black.opacity(0.6), in: RoundedRectangle(cornerRadius: 14))
+                                .padding(.bottom, 16)
                             }
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 6)
-                            .background(.black.opacity(0.6), in: RoundedRectangle(cornerRadius: 14))
-                            .padding(.bottom, 16)
                         }
                     }
                 }
@@ -760,6 +842,22 @@ struct FullScreenImageView: View {
             zoomController?.openComparisonAction = { [self] in
                 onRequestComparison(renderEdits)
             }
+            zoomController?.isVideoActive = { [weak viewModel] in
+                guard let url = viewModel?.fullScreenImage?.url else { return false }
+                return BrowserFileVisibility.isVideo(url)
+            }
+            zoomController?.toggleVideoPlayPauseAction = { [videoController] in
+                videoController.togglePlayPause()
+            }
+            zoomController?.toggleVideoMuteAction = { [videoController] in
+                videoController.toggleMute()
+            }
+            zoomController?.stepVideoFrameAction = { [videoController] count in
+                videoController.stepFrame(count)
+            }
+            zoomController?.seekVideoAction = { [videoController] delta in
+                videoController.seek(by: delta)
+            }
         }
         .onDisappear {
             renderGeneration += 1
@@ -767,6 +865,7 @@ struct FullScreenImageView: View {
             phase05Task?.cancel()
             fullResTask?.cancel()
             settingsReloadTask?.cancel()
+            videoController.stop()
             imageCache.cancelAllPrefetch()
         }
         // Opened on a multi-selection, the arrows step through the selected photos only and
@@ -1106,19 +1205,27 @@ struct FullScreenImageView: View {
                     .help("Collapse")
                     .accessibilityLabel("Collapse shortcuts")
                 }
-                if file.hasDevelopEdits || file.hasCropEdits {
-                    shortcutRow(
-                        "E",
-                        renderEdits ? "Turn off edits (faster high-res)" : "Show edits"
-                    )
+                if BrowserFileVisibility.isVideo(file.url) {
+                    shortcutRow("K", videoController.isPlaying ? "Pause" : "Play")
+                    shortcutRow("J / L", "Seek \u{00B1}5 seconds")
+                    shortcutRow(", / .", "Step frame")
+                    shortcutRow("M", videoController.isMuted ? "Unmute" : "Mute")
+                    shortcutRow("H", "Hide interface")
+                } else {
+                    if file.hasDevelopEdits || file.hasCropEdits {
+                        shortcutRow(
+                            "E",
+                            renderEdits ? "Turn off edits (faster high-res)" : "Show edits"
+                        )
+                    }
+                    if canOpenComparison {
+                        shortcutRow("C", "Compare with another image")
+                    }
+                    shortcutRow("H", "Hide interface")
+                    shortcutRow("Z", "Toggle 1:1 at cursor")
+                    shortcutRow("F", "Toggle face boxes")
+                    shortcutRow("\u{2325}S", "Toggle scaling filter")
                 }
-                if canOpenComparison {
-                    shortcutRow("C", "Compare with another image")
-                }
-                shortcutRow("H", "Hide interface")
-                shortcutRow("Z", "Toggle 1:1 at cursor")
-                shortcutRow("F", "Toggle face boxes")
-                shortcutRow("\u{2325}S", "Toggle scaling filter")
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 10)
@@ -1208,6 +1315,31 @@ struct FullScreenImageView: View {
         .accessibilityLabel("Image load failed")
     }
 
+    @ViewBuilder
+    private func videoLoadFailureOverlay(message: String, url: URL) -> some View {
+        VStack(spacing: 10) {
+            Image(systemName: "film")
+                .font(.largeTitle)
+                .foregroundStyle(.white.opacity(0.7))
+            Text(message)
+                .font(.callout.weight(.medium))
+                .foregroundStyle(.white)
+            HStack(spacing: 8) {
+                Button("Open in Default App") {
+                    NSWorkspace.shared.open(url)
+                }
+                Button("Reveal in Finder") {
+                    NSWorkspace.shared.activateFileViewerSelecting([url])
+                }
+            }
+            .buttonStyle(.bordered)
+        }
+        .padding(16)
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 12))
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Video playback unavailable")
+    }
+
     private func loadImage() async {
         let filename = currentImageFile?.url.lastPathComponent ?? "nil"
         imageLogger.info("loadImage called for \(filename)")
@@ -1233,6 +1365,7 @@ struct FullScreenImageView: View {
         phase05Task = nil
 
         guard let url = currentImageFile?.url else {
+            videoController.stop()
             presentationFactsRequestID = nil
             currentImage = nil
             displayedImageURL = nil
@@ -1242,6 +1375,20 @@ struct FullScreenImageView: View {
             return
         }
         loadFailure = nil
+
+        if BrowserFileVisibility.isVideo(url) {
+            presentationFactsRequestID = nil
+            currentImage = nil
+            originalCGImage = nil
+            displayedImageURL = url
+            sourcePixelSize = nil
+            isLoading = false
+            videoController.load(url: url)
+            triggerPrefetch(for: url)
+            return
+        }
+
+        videoController.stop()
         // Record the image + settings we're decoding so onChange(cameraRawSettings) can
         // tell an in-place edit from a navigation (handled by .task(id:)).
         lastDecodedURL = url
@@ -1260,8 +1407,8 @@ struct FullScreenImageView: View {
             }
         }
 
-        // Non-image files: show system icon and return
-        guard SupportedImageFormats.isSupported(url: url) else {
+        // Non-viewable files (videos, documents, etc.): show system icon and return
+        guard SupportedImageFormats.isViewableImage(url: url) else {
             let icon = NSWorkspace.shared.icon(forFile: url.path)
             if let cgIcon = icon.cgImage(forProposedRect: nil, context: nil, hints: nil) {
                 currentImage = makeLoadedImage(from: cgIcon)
@@ -1272,9 +1419,10 @@ struct FullScreenImageView: View {
             return
         }
 
-        let isEdited = renderEdits
-        let isNativeHDR = currentImageFile?.isNativeHDR == true
-        let modelCameraRaw = renderEdits ? currentImageFile?.cameraRawSettings : nil
+        let isSupportedPhoto = SupportedImageFormats.isSupported(url: url)
+        let isEdited = isSupportedPhoto && renderEdits
+        let isNativeHDR = isSupportedPhoto && currentImageFile?.isNativeHDR == true
+        let modelCameraRaw = isEdited ? currentImageFile?.cameraRawSettings : nil
         let presentationFactsRequestID = UUID()
         self.presentationFactsRequestID = presentationFactsRequestID
         let presentationFactsResult = await FullScreenImagePresentationFactsService.shared.load(
@@ -1287,7 +1435,7 @@ struct FullScreenImageView: View {
               !Task.isCancelled else { return }
         guard case .loaded(let presentationFacts) = presentationFactsResult else { return }
 
-        let sidecarCameraRaw = renderEdits && modelCameraRaw == nil
+        let sidecarCameraRaw = isEdited && modelCameraRaw == nil
             ? presentationFacts.sidecarCameraRaw
             : nil
         let cameraRaw = Self.hdrNormalized(modelCameraRaw ?? sidecarCameraRaw, isNativeHDR: isNativeHDR)
@@ -1296,9 +1444,9 @@ struct FullScreenImageView: View {
         let maskCount = cameraRaw?.localAdjustments?.count ?? 0
         let enabledMaskCount = cameraRaw?.localAdjustments?.filter(\.enabled).count ?? 0
         imageLogger.info("\(filename): renderEdits=\(renderEdits), cameraRaw=\(cameraRaw != nil), nativeHDR=\(isNativeHDR), masks=\(maskCount) (enabled=\(enabledMaskCount)), exp=\(cameraRaw?.exposure2012 ?? 0)")
-        let imageOrientation = presentationFacts.sidecarOrientation
-            ?? currentImageFile?.exifOrientation
-            ?? 1
+        let imageOrientation = isSupportedPhoto
+            ? (presentationFacts.sidecarOrientation ?? currentImageFile?.exifOrientation ?? 1)
+            : (presentationFacts.fileOrientation ?? 1)
 
         // Read source pixel dimensions (cheap metadata-only, no pixel decode)
         let fileOrientation: Int
@@ -1436,7 +1584,17 @@ struct FullScreenImageView: View {
             }
             guard !Task.isCancelled else { return }
             if image == nil {
-                guard let result = await FullScreenImageCache.loadDownsampledOffPoolWithOrientation(from: url, maxPixelSize: sourceDecodeMaxPx) else {
+                if let result = await FullScreenImageCache.loadDownsampledOffPoolWithOrientation(from: url, maxPixelSize: sourceDecodeMaxPx) {
+                    guard !Task.isCancelled else { return }
+                    let loaded = Self.applyCameraRaw(to: result.image, settings: cameraRaw, exifOrientation: imageOrientation, fileOrientation: result.orientation)
+                    image = loaded
+                } else if !isSupportedPhoto,
+                          let qlPreview = await FullScreenImageCache.loadQuickLookPreview(
+                            for: url, maxPixelSize: screenMaxPx, scale: screenScale
+                          ) {
+                    guard !Task.isCancelled else { return }
+                    image = qlPreview
+                } else {
                     imageLogger.error("\(filename, privacy: .private): Phase 2 failed — could not decode image")
                     await MainActor.run {
                         if expectedGeneration == renderGeneration,
@@ -1450,9 +1608,6 @@ struct FullScreenImageView: View {
                     }
                     return
                 }
-                guard !Task.isCancelled else { return }
-                let loaded = Self.applyCameraRaw(to: result.image, settings: cameraRaw, exifOrientation: imageOrientation, fileOrientation: result.orientation)
-                image = loaded
             }
             if isRAW {
                 image = await FullScreenImageCache.resolvedRAWPreviewAsync(
@@ -1517,7 +1672,10 @@ struct FullScreenImageView: View {
         }
 
         // A cached quick preview already fills this role; avoid rendering it twice.
-        guard displayPreview == nil else { return }
+        // View-only documents (e.g. PSD/PSB) have no RAW/HDR/edit split, so Phase 2 is
+        // already a single downsampled decode — skip Phase 0.5 to avoid decoding large
+        // Photoshop files twice concurrently.
+        guard displayPreview == nil, isSupportedPhoto else { return }
 
         // Phase 0.5: Screen-sized ImageIO preview, independent of speculative/HDR work.
         // Stored so it can be cancelled when the user toggles edit mode or navigates,
@@ -1581,7 +1739,8 @@ struct FullScreenImageView: View {
     /// the retina-resolution Phase 2 image runs out of detail.
     private func loadFullResIfNeeded() {
         guard !isFullResLoaded else { return }
-        guard let url = currentImageFile?.url else { return }
+        guard let url = currentImageFile?.url,
+              SupportedImageFormats.isViewableImage(url: url) else { return }
         guard fullResTask == nil else { return }
 
         // Only needed when source has more pixels than the retina-resolution Phase 2 load.
@@ -1596,10 +1755,11 @@ struct FullScreenImageView: View {
         guard zoomScale > 1.0 else { return }
 
         let filename = url.lastPathComponent
-        let isNativeHDR = currentImageFile?.isNativeHDR == true
-        let modelCameraRaw = renderEdits ? currentImageFile?.cameraRawSettings : nil
+        let isSupportedPhoto = SupportedImageFormats.isSupported(url: url)
+        let isNativeHDR = isSupportedPhoto && currentImageFile?.isNativeHDR == true
+        let modelCameraRaw = isSupportedPhoto && renderEdits ? currentImageFile?.cameraRawSettings : nil
         let fallbackOrientation = currentImageFile?.exifOrientation ?? 1
-        let readsSidecarCameraRaw = renderEdits && modelCameraRaw == nil
+        let readsSidecarCameraRaw = isSupportedPhoto && renderEdits && modelCameraRaw == nil
         let isRAWFile = SupportedImageFormats.isRaw(url: url)
         let expectedGeneration = renderGeneration
         let requestID = UUID()
@@ -1629,7 +1789,9 @@ struct FullScreenImageView: View {
                 isNativeHDR: isNativeHDR
             )
             let needsHDRFullRes = cameraRaw != nil || isNativeHDR
-            let orientation = facts.sidecarOrientation ?? fallbackOrientation
+            let orientation = isSupportedPhoto
+                ? (facts.sidecarOrientation ?? fallbackOrientation)
+                : (facts.fileOrientation ?? 1)
             let fullStart = CFAbsoluteTimeGetCurrent()
             var image: CGImage?
             if !Task.isCancelled, needsHDRFullRes {
@@ -2275,6 +2437,21 @@ struct FullScreenPresenter: ViewModifier {
         }
         window.onToggleEditRendering = { [weak controller] in
             controller?.toggleEditRendering()
+        }
+        window.isVideoActive = { [weak controller] in
+            controller?.isVideoActive?() ?? false
+        }
+        window.onToggleVideoPlayPause = { [weak controller] in
+            controller?.toggleVideoPlayPause()
+        }
+        window.onToggleVideoMute = { [weak controller] in
+            controller?.toggleVideoMute()
+        }
+        window.onStepVideoFrame = { [weak controller] count in
+            controller?.stepVideoFrame(count)
+        }
+        window.onSeekVideo = { [weak controller] delta in
+            controller?.seekVideo(by: delta)
         }
 
         let hostingView = NSHostingView(

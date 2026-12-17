@@ -937,12 +937,15 @@ final class BrowserViewModel {
         // Starting another retina render here doubles work on every navigation.
         guard !isFullScreen, selectedImageIDs.count == 1,
               let url = selectedImageIDs.first,
+              SupportedImageFormats.isViewableImage(url: url),
               let index = urlToImageIndex[url] else { return }
         // Full screen opens with edits rendered unless "show originals" is on —
         // pre-cache into the matching slot (an edited render must NEVER land in
-        // the unedited slot, or stale edits shadow the original).
-        let isEdited = !showOriginalThumbnails
-        let showsOriginal = showOriginalThumbnails
+        // the unedited slot, or stale edits shadow the original). View-only formats
+        // (e.g. PSD/PSB) always view their unedited composite image.
+        let isSupportedPhoto = SupportedImageFormats.isSupported(url: url)
+        let isEdited = isSupportedPhoto && !showOriginalThumbnails
+        let showsOriginal = !isSupportedPhoto || showOriginalThumbnails
         let imageFile = images[index]
         let screenScale = NSScreen.main?.backingScaleFactor ?? 2.0
         let screenLogicalPx = max(NSScreen.main?.frame.width ?? 3840,
@@ -970,8 +973,13 @@ final class BrowserViewModel {
                   facts.requestID == requestID,
                   facts.imageURL == url else { return }
 
-            let orientation = imageFile.pendingFieldNames.contains("Orientation")
-                ? imageFile.exifOrientation : (facts.sidecarOrientation ?? imageFile.exifOrientation)
+            let orientation: Int
+            if isSupportedPhoto {
+                orientation = imageFile.pendingFieldNames.contains("Orientation")
+                    ? imageFile.exifOrientation : (facts.sidecarOrientation ?? imageFile.exifOrientation)
+            } else {
+                orientation = facts.fileOrientation ?? 1
+            }
             let cameraRaw = showsOriginal
                 ? nil
                 : (imageFile.cameraRawSettings ?? facts.sidecarCameraRaw)
@@ -1213,7 +1221,7 @@ final class BrowserViewModel {
                 await RecentFoldersStore.shared.track(url)
                 try Task.checkCancellation()
                 // Phase 1: Scan folder and show grid immediately
-                let scanResult = try await fileSystemService.scanFolderWithStatus(at: url, includeAllFiles: fileVisibility == .all, includeVideos: fileVisibility == .media)
+                let scanResult = try await fileSystemService.scanFolderWithStatus(at: url, includeAllFiles: fileVisibility == .all, includeMedia: fileVisibility == .media)
                 var files = scanResult.files
                 guard !Task.isCancelled, self.currentFolderURL == url else { return }
                 self.iCloudDownloadNotice = scanResult.hasDeferredICloudItems
@@ -1427,7 +1435,7 @@ final class BrowserViewModel {
             guard self.canPublishRefresh(requestID, in: folderURL) else { return }
             let scanResult: FileSystemService.FolderScanResult
             do {
-                scanResult = try await fileSystemService.scanFolderWithStatus(at: folderURL, includeAllFiles: fileVisibility == .all, includeVideos: fileVisibility == .media)
+                scanResult = try await fileSystemService.scanFolderWithStatus(at: folderURL, includeAllFiles: fileVisibility == .all, includeMedia: fileVisibility == .media)
             } catch {
                 // A failed scan is usually transient, but an ejected card, unmounted share or
                 // deleted folder never recovers; show that instead of a silently stale grid.

@@ -1,5 +1,6 @@
 import AppKit
 import CoreImage
+import QuickLookThumbnailing
 import os.log
 
 nonisolated private let cacheLogger = Logger(subsystem: "com.aagedal.photo-agent", category: "FullScreenCache")
@@ -45,6 +46,16 @@ nonisolated struct FullScreenImagePresentationFactsAccess: Sendable {
         let pixelWidth = (properties?[kCGImagePropertyPixelWidth] as? NSNumber)?.intValue
         let pixelHeight = (properties?[kCGImagePropertyPixelHeight] as? NSNumber)?.intValue
         let fileOrientation = (properties?[kCGImagePropertyOrientation] as? NSNumber)?.intValue
+
+        guard SupportedImageFormats.isSupported(url: imageURL) else {
+            return Snapshot(
+                sidecarCameraRaw: nil,
+                sidecarOrientation: nil,
+                fileOrientation: fileOrientation,
+                pixelWidth: pixelWidth,
+                pixelHeight: pixelHeight
+            )
+        }
 
         let sidecarService = XMPSidecarService()
         let sidecarMetadata = sidecarService.sidecarDataIfExists(for: imageURL).flatMap { data in
@@ -125,6 +136,12 @@ actor FullScreenPrefetchPreparationService {
     private let read: Read
 
     init(read: @escaping Read = { url, suppliedSettings, requestedOrientation, isEdited in
+        guard SupportedImageFormats.isSupported(url: url) else {
+            let orientation = FullScreenImageCache.fileEXIFOrientation(at: url)
+            return Snapshot(settings: nil,
+                            cacheOrientation: requestedOrientation == nil ? nil : orientation,
+                            decodeOrientation: orientation)
+        }
         let settings = suppliedSettings
             ?? (isEdited ? XMPSidecarService().loadDevelopSettings(for: url) : nil)
         let orientation = FullScreenImageCache.displayOrientation(for: url, fallback: requestedOrientation ?? 1)
@@ -535,16 +552,19 @@ final class FullScreenImageCache: @unchecked Sendable {
         for task in tasksToCancel { task.cancel() }
 
         for url in orderedTargetURLs {
+            guard SupportedImageFormats.isViewableImage(url: url) else { continue }
             // Caller-provided closures are immutable in-memory lookups. Filesystem
             // fallbacks and sidecar orientation correction belong to preparation.
-            let settings = settingsForURL?(url)
+            let isSupportedPhoto = SupportedImageFormats.isSupported(url: url)
+            let effectiveIsEdited = isEdited && isSupportedPhoto
+            let settings = effectiveIsEdited ? settingsForURL?(url) : nil
             let requestedOrientation = orientationForURL?(url)
-            let renderToken = Self.renderToken(settings: settings, isEdited: isEdited)
+            let renderToken = Self.renderToken(settings: settings, isEdited: effectiveIsEdited)
             let preparationKey = PrefetchKey(
                 url: url,
                 orientation: requestedOrientation,
                 renderToken: renderToken,
-                isEdited: isEdited
+                isEdited: effectiveIsEdited
             )
 
             lock.withLock {
@@ -557,7 +577,7 @@ final class FullScreenImageCache: @unchecked Sendable {
                     defer { self.removePrefetchPreparationTask(for: preparationKey, requestID: requestID) }
                     guard !Task.isCancelled else { return }
                     guard let prepared = await self.prefetchPreparationService.prepare(
-                        url: url, settings: settings, orientation: requestedOrientation, isEdited: isEdited
+                        url: url, settings: settings, orientation: requestedOrientation, isEdited: effectiveIsEdited
                     ), !Task.isCancelled else { return }
                     self.registerPreparedPrefetch(prepared, for: preparationKey,
                                                   requestID: requestID, screenMaxPx: screenMaxPx)
@@ -1150,6 +1170,49 @@ final class FullScreenImageCache: @unchecked Sendable {
         worker: FullScreenImageDecodeWorker = FullScreenImageDecodeWorker()
     ) async -> (image: CGImage, orientation: Int)? {
         await worker.loadRaster(from: url, maxPixelSize: maxPixelSize)
+    }
+
+    /// QuickLook fallback for view-only image documents (e.g. PSD/PSB files saved without
+    /// ImageIO-decodable composite data when an installed QuickLook generator can still render them).
+    /// Requests `.thumbnail` only so macOS never substitutes a generic file icon.
+    nonisolated static func loadQuickLookPreview(
+        for url: URL,
+        maxPixelSize: CGFloat,
+        scale: CGFloat = 2.0
+    ) async -> CGImage? {
+        let clampedScale = max(scale, 1.0)
+        let pointExtent = max(maxPixelSize / clampedScale, 256)
+        let requestSize = CGSize(width: pointExtent, height: pointExtent)
+        return await withTaskGroup(of: CGImage?.self) { group in
+            group.addTask {
+                let request = QLThumbnailGenerator.Request(
+                    fileAt: url,
+                    size: requestSize,
+                    scale: clampedScale,
+                    representationTypes: .thumbnail
+                )
+                do {
+                    let representation = try await QLThumbnailGenerator.shared.generateBestRepresentation(for: request)
+                    return representation.cgImage
+                } catch {
+                    cacheLogger.debug("QL preview fallback failed for \(url.lastPathComponent, privacy: .private): \(error.localizedDescription, privacy: .private)")
+                    return nil
+                }
+            }
+            group.addTask {
+                do {
+                    try await Task.sleep(for: .seconds(4))
+                } catch {
+                    return nil
+                }
+                guard !Task.isCancelled else { return nil }
+                cacheLogger.warning("QL preview fallback timed out for \(url.lastPathComponent, privacy: .private)")
+                return nil
+            }
+            let first = await group.next() ?? nil
+            group.cancelAll()
+            return first
+        }
     }
 
     nonisolated static func loadDownsampled(from url: URL, maxPixelSize: CGFloat) -> CGImage? {
