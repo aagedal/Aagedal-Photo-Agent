@@ -15,6 +15,31 @@ struct C2PASigningImportTests {
         #expect(C2PASigningConfigurationService.pemBlock(in: reversed, header: "PRIVATE KEY") == nil)
     }
 
+    @Test("PEM import extracts full certificate chain and never writes private keys to the cert file")
+    func pemImportExtractsOnlyCertificateBlocks() async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("c2pa-pem-strip-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let cert1 = "-----BEGIN CERTIFICATE-----\nCERT1\n-----END CERTIFICATE-----"
+        let cert2 = "-----BEGIN CERTIFICATE-----\nCERT2\n-----END CERTIFICATE-----"
+        let encryptedKey = "-----BEGIN ENCRYPTED PRIVATE KEY-----\nSECRET\n-----END ENCRYPTED PRIVATE KEY-----"
+        let combined = "\(cert1)\n\(cert2)\n\(encryptedKey)\n"
+        let sourceURL = root.appendingPathComponent("combined.pem")
+        try Data(combined.utf8).write(to: sourceURL)
+
+        let persistence = TestPersistence(certificateURL: root.appendingPathComponent("signing_cert.pem"), failure: nil)
+        let service = C2PASigningConfigurationService(persistence: persistence)
+        _ = try await service.importCertificate(from: sourceURL, password: "", requestID: UUID())
+
+        let written = String(decoding: try #require(persistence.certificateData), as: UTF8.self)
+        #expect(written.contains("CERT1"))
+        #expect(written.contains("CERT2"))
+        #expect(!written.contains("PRIVATE KEY"))
+        #expect(!written.contains("SECRET"))
+    }
+
     @Test("Test signer manifest omits the user certificate")
     func testSignerManifestOmitsCertificate() throws {
         let data = try C2PASigningService.buildManifestJSON(

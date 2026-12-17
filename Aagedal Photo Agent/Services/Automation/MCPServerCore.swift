@@ -621,9 +621,12 @@ nonisolated struct MCPAuthorizationStore: Sendable {
     }
 
     private static func isPrivateAppComponent(_ component: String) -> Bool {
+        let normalized = component
+            .precomposedStringWithCanonicalMapping
+            .lowercased(with: Locale(identifier: "en_US_POSIX"))
         let exact: Set<String> = [".photo_metadata", ".face_data", ".photo_analysis", ".photo_versions"]
         let prefixes = [".aagedal-photo-agent", ".copy-metadata-", ".relocate-", ".caption-recovery-"]
-        return exact.contains(component) || prefixes.contains(where: component.hasPrefix)
+        return exact.contains(normalized) || prefixes.contains(where: normalized.hasPrefix)
     }
 }
 

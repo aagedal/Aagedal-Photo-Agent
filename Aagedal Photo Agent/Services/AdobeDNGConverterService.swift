@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import Security
 
 nonisolated enum AdobeDNGCompression: Sendable {
     case lossless
@@ -29,6 +30,9 @@ nonisolated enum AdobeDNGConverterError: LocalizedError {
 
 nonisolated enum AdobeDNGConverterService {
     static let bundleIdentifier = "com.adobe.DNGConverter"
+    static let adobeTeamIdentifier = "JQ525L2MZD"
+    static let codeSigningRequirement =
+        "anchor apple generic and identifier \"\(bundleIdentifier)\" and certificate leaf[subject.OU] = \"\(adobeTeamIdentifier)\""
     static let downloadURL = URL(
         string: "https://helpx.adobe.com/camera-raw/using/adobe-dng-converter.html"
     )!
@@ -40,6 +44,32 @@ nonisolated enum AdobeDNGConverterService {
             return nil
         }
         return executable
+    }
+
+    /// Returns the converter executable only when the enclosing bundle has a valid
+    /// Apple-anchored code signature from Adobe (`com.adobe.DNGConverter`), preventing
+    /// Launch Services hijacking by untrusted bundles declaring the same identifier.
+    nonisolated static func verifiedExecutableURL(in applicationURL: URL) -> URL? {
+        guard let executable = executableURL(in: applicationURL),
+              hasValidAdobeCodeSignature(at: applicationURL) else {
+            return nil
+        }
+        return executable
+    }
+
+    nonisolated static func hasValidAdobeCodeSignature(at applicationURL: URL) -> Bool {
+        var staticCode: SecStaticCode?
+        guard SecStaticCodeCreateWithPath(applicationURL as CFURL, [], &staticCode) == errSecSuccess,
+              let staticCode else {
+            return false
+        }
+        var requirement: SecRequirement?
+        guard SecRequirementCreateWithString(codeSigningRequirement as CFString, [], &requirement) == errSecSuccess,
+              let requirement else {
+            return false
+        }
+        let flags = SecCSFlags(rawValue: kSecCSCheckAllArchitectures | kSecCSCheckNestedCode)
+        return SecStaticCodeCheckValidity(staticCode, flags, requirement) == errSecSuccess
     }
 
     nonisolated static func conversionArguments(
@@ -132,18 +162,19 @@ actor AdobeDNGDiscoveryService {
             label: "com.aagedal.photo-agent.adobe-dng-discovery", qos: .utility
         ),
         applications: @escaping @Sendable () -> [URL] = {
-            var urls: [URL] = []
+            var urls: [URL] = [
+                URL(fileURLWithPath: "/Applications/Adobe DNG Converter.app", isDirectory: true),
+                FileManager.default.homeDirectoryForCurrentUser
+                    .appendingPathComponent("Applications/Adobe DNG Converter.app", isDirectory: true)
+            ]
             if let registered = NSWorkspace.shared.urlForApplication(
                 withBundleIdentifier: AdobeDNGConverterService.bundleIdentifier
-            ) {
+            ), !urls.contains(registered) {
                 urls.append(registered)
             }
-            urls.append(URL(fileURLWithPath: "/Applications/Adobe DNG Converter.app", isDirectory: true))
-            urls.append(FileManager.default.homeDirectoryForCurrentUser
-                .appendingPathComponent("Applications/Adobe DNG Converter.app", isDirectory: true))
             return urls
         },
-        executable: @escaping @Sendable (URL) -> URL? = AdobeDNGConverterService.executableURL
+        executable: @escaping @Sendable (URL) -> URL? = AdobeDNGConverterService.verifiedExecutableURL
     ) {
         self.filesystemQueue = filesystemQueue
         self.applications = applications

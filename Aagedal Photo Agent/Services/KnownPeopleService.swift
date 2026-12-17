@@ -210,7 +210,8 @@ nonisolated struct KnownPeopleArchiveFileAccess: Sendable {
             try FileManager.default.contentsOfDirectory(at: $0, includingPropertiesForKeys: nil)
         },
         isDirectory: {
-            (try? $0.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true
+            let values = try? $0.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
+            return values?.isDirectory == true && values?.isSymbolicLink != true
         },
         itemExists: { FileManager.default.fileExists(atPath: $0.path) },
         readData: { try Data(contentsOf: $0) },
@@ -685,6 +686,10 @@ actor KnownPeopleArchiveService {
         }
 
         let peopleURL = extractedDirectory.appendingPathComponent("people.json")
+        guard SafePathComponent.isContained(peopleURL, in: tempDirectory),
+              (try? peopleURL.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink) != true else {
+            throw GuardedZipExtraction.ExtractionError.unsafeEntry
+        }
         try Task.checkCancellation()
         let peopleData = try access.readData(peopleURL)
         try Task.checkCancellation()
@@ -700,7 +705,10 @@ actor KnownPeopleArchiveService {
         for person in people {
             try Task.checkCancellation()
             let thumbnail = thumbnailsDirectory.appendingPathComponent("\(person.id.uuidString).jpg")
-            if access.itemExists(thumbnail), let data = try? access.readData(thumbnail) {
+            if access.itemExists(thumbnail),
+               SafePathComponent.isContained(thumbnail, in: tempDirectory),
+               (try? thumbnail.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink) != true,
+               let data = try? access.readData(thumbnail) {
                 personThumbnails[person.id] = data
             }
             try Task.checkCancellation()
@@ -710,7 +718,10 @@ actor KnownPeopleArchiveService {
                 let thumbnail = embeddingThumbnailsDirectory.appendingPathComponent(
                     "\(embedding.id.uuidString).jpg"
                 )
-                if access.itemExists(thumbnail), let data = try? access.readData(thumbnail) {
+                if access.itemExists(thumbnail),
+                   SafePathComponent.isContained(thumbnail, in: tempDirectory),
+                   (try? thumbnail.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink) != true,
+                   let data = try? access.readData(thumbnail) {
                     embeddingThumbnails[embedding.id] = data
                 }
                 try Task.checkCancellation()

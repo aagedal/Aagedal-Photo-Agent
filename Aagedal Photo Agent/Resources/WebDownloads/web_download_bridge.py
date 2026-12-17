@@ -100,15 +100,50 @@ def available():
     return result
 
 
+MAX_WHEEL_ENTRIES = 20_000
+MAX_WHEEL_BYTES = 256 * 1024 * 1024
+
+
 def extract_wheel(wheel, destination):
+    destination = Path(destination).resolve()
+    total_bytes = 0
     with zipfile.ZipFile(wheel) as archive:
-        for entry in archive.infolist():
-            path = Path(entry.filename)
-            if path.is_absolute() or ".." in path.parts or (entry.external_attr >> 16) & 0o170000 == 0o120000:
+        entries = archive.infolist()
+        if len(entries) > MAX_WHEEL_ENTRIES:
+            raise ValueError("Package archive exceeds entry limit")
+        for entry in entries:
+            if "\x00" in entry.filename or "\\" in entry.filename:
                 raise ValueError("Unsafe package archive")
-            if path.suffix in (".so", ".dylib"):
+            path = Path(entry.filename)
+            unix_type = (entry.external_attr >> 16) & 0o170000
+            if path.is_absolute() or ".." in path.parts or unix_type == 0o120000:
+                raise ValueError("Unsafe package archive")
+            if unix_type not in (0, 0o100000, 0o040000):
+                raise ValueError("Unsafe package archive")
+            if path.suffix.lower() in (".so", ".dylib"):
                 raise ValueError("Downloader updates must contain pure Python packages")
-        archive.extractall(destination)
+            total_bytes += entry.file_size
+            if total_bytes > MAX_WHEEL_BYTES:
+                raise ValueError("Package archive exceeds uncompressed size limit")
+
+        written_bytes = 0
+        for entry in entries:
+            target = (destination / entry.filename).resolve()
+            if target != destination and destination not in target.parents:
+                raise ValueError("Unsafe package archive")
+            if entry.is_dir():
+                target.mkdir(parents=True, exist_ok=True)
+                continue
+            target.parent.mkdir(parents=True, exist_ok=True)
+            with archive.open(entry, "r") as source, open(target, "wb") as sink:
+                while True:
+                    chunk = source.read(65_536)
+                    if not chunk:
+                        break
+                    written_bytes += len(chunk)
+                    if written_bytes > MAX_WHEEL_BYTES:
+                        raise ValueError("Package archive exceeds uncompressed size limit")
+                    sink.write(chunk)
 
 
 def update(destination, requested, locked_artifacts=None):

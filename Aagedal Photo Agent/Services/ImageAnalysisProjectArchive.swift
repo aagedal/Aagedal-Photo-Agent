@@ -589,7 +589,9 @@ nonisolated enum ImageAnalysisProjectArchive {
 
     private static func readManifest(in archiveRoot: URL) throws -> Manifest {
         let manifestURL = archiveRoot.appendingPathComponent(manifestFileName)
-        guard FileManager.default.fileExists(atPath: manifestURL.path) else {
+        guard FileManager.default.fileExists(atPath: manifestURL.path),
+              (try? manifestURL.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink) != true,
+              SafePathComponent.isContained(manifestURL, in: archiveRoot) else {
             throw ArchiveError.manifestMissing
         }
         let decoder = JSONDecoder()
@@ -666,11 +668,13 @@ nonisolated enum ImageAnalysisProjectArchive {
         }
         let children = try FileManager.default.contentsOfDirectory(
             at: stagingRoot,
-            includingPropertiesForKeys: [.isDirectoryKey]
+            includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey]
         )
         if children.count == 1,
            let child = children.first,
-           (try? child.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true,
+           let values = try? child.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey]),
+           values.isDirectory == true,
+           values.isSymbolicLink != true,
            FileManager.default.fileExists(
                atPath: child.appendingPathComponent(manifestFileName).path
            ) {

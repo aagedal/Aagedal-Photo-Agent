@@ -27,6 +27,7 @@ nonisolated enum GuardedZipExtraction {
         case tooManyEntries(limit: Int)
         case tooLarge(limit: Int64)
         case notEnoughSpace(needed: Int64, available: Int64)
+        case unsafeEntry
         case commandFailed(Int32)
 
         var errorDescription: String? {
@@ -39,6 +40,8 @@ nonisolated enum GuardedZipExtraction {
                 "This archive unpacks to more data than it should (over \(Self.format(limit))), so it wasn't opened. It may be damaged or not made by Photo Agent."
             case .notEnoughSpace(let needed, let available):
                 "There isn't enough free disk space to open this archive (it needs \(Self.format(needed)), \(Self.format(available)) is free)."
+            case .unsafeEntry:
+                "This archive contains an unsafe path or symbolic link, so it wasn't opened."
             case .commandFailed(let status):
                 "The archive couldn't be opened (error \(status))."
             }
@@ -175,13 +178,25 @@ nonisolated enum GuardedZipExtraction {
             guard cursor + 46 <= directory.count, directory.uint32(at: cursor) == 0x0201_4B50 else {
                 throw ExtractionError.notAZipArchive
             }
+            let versionMadeBy = directory.uint16(at: cursor + 4)
+            let creatorOS = versionMadeBy >> 8
             let uncompressed32 = directory.uint32(at: cursor + 24)
             let nameLength = Int(directory.uint16(at: cursor + 28))
             let extraLength = Int(directory.uint16(at: cursor + 30))
             let commentLength = Int(directory.uint16(at: cursor + 32))
-            let extraStart = cursor + 46 + nameLength
+            let externalAttributes = directory.uint32(at: cursor + 38)
+            let nameStart = cursor + 46
+            let extraStart = nameStart + nameLength
             let next = extraStart + extraLength + commentLength
             guard next <= directory.count else { throw ExtractionError.notAZipArchive }
+
+            let nameSlice = directory[(directory.startIndex + nameStart)..<(directory.startIndex + extraStart)]
+            guard isSafeEntryName(nameSlice) else {
+                throw ExtractionError.unsafeEntry
+            }
+            guard isSafeEntryAttributes(creatorOS: creatorOS, externalAttributes: externalAttributes) else {
+                throw ExtractionError.unsafeEntry
+            }
 
             var uncompressed = UInt64(uncompressed32)
             if uncompressed32 == 0xFFFF_FFFF {
@@ -202,6 +217,40 @@ nonisolated enum GuardedZipExtraction {
             cursor = next
         }
         return Summary(entryCount: Int(entryCount), declaredUncompressedBytes: total)
+    }
+
+    private static func isSafeEntryName(_ rawName: Data) -> Bool {
+        guard !rawName.isEmpty, !rawName.contains(0) else { return false }
+        guard let name = String(data: rawName, encoding: .utf8) else { return false }
+        guard !name.hasPrefix("/"), !name.contains("\\") else { return false }
+        var trimmed = name
+        while trimmed.hasSuffix("/") {
+            trimmed.removeLast()
+        }
+        guard !trimmed.isEmpty else { return false }
+        for component in trimmed.split(separator: "/", omittingEmptySubsequences: false) {
+            if component.isEmpty || component == "." || component == ".." {
+                return false
+            }
+        }
+        return true
+    }
+
+    private static func isSafeEntryAttributes(creatorOS: UInt16, externalAttributes: UInt32) -> Bool {
+        let unixFileType = (externalAttributes >> 16) & 0o170000
+        // Reject symbolic links regardless of creator OS tag.
+        if unixFileType == 0o120000 {
+            return false
+        }
+        // For Unix (3) and macOS/OSX (19) entries carrying a POSIX file type, allow only
+        // regular files (0o100000) and directories (0o040000).
+        if (creatorOS == 3 || creatorOS == 19),
+           unixFileType != 0,
+           unixFileType != 0o100000,
+           unixFileType != 0o040000 {
+            return false
+        }
+        return true
     }
 
     private static func zip64UncompressedSize(in data: Data, extraStart: Int, extraLength: Int) -> UInt64? {

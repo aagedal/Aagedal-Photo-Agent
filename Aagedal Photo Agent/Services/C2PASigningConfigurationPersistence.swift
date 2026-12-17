@@ -94,15 +94,23 @@ nonisolated struct AppC2PASigningConfigurationPersistence: C2PASigningConfigurat
     }
 
     func stageCertificate(_ pem: String) throws -> URL {
-        try FileManager.default.createDirectory(at: certificateURL.deletingLastPathComponent(), withIntermediateDirectories: true)
-        let stagedURL = certificateURL.deletingLastPathComponent().appendingPathComponent(".signing_cert.\(UUID().uuidString).pem")
+        let directory = certificateURL.deletingLastPathComponent()
+        try FileManager.default.createDirectory(
+            at: directory,
+            withIntermediateDirectories: true,
+            attributes: [.posixPermissions: 0o700]
+        )
+        try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: directory.path)
+        let stagedURL = directory.appendingPathComponent(".signing_cert.\(UUID().uuidString).pem")
         try pem.write(to: stagedURL, atomically: true, encoding: .utf8)
+        try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: stagedURL.path)
         return stagedURL
     }
 
     func replaceCertificate(with stagedURL: URL) throws {
         let data = try Data(contentsOf: stagedURL)
         try data.write(to: certificateURL, options: .atomic)
+        try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: certificateURL.path)
         try? FileManager.default.removeItem(at: stagedURL)
     }
 
@@ -113,6 +121,7 @@ nonisolated struct AppC2PASigningConfigurationPersistence: C2PASigningConfigurat
     func restoreCertificate(_ data: Data?) throws {
         if let data {
             try data.write(to: certificateURL, options: .atomic)
+            try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: certificateURL.path)
         } else if FileManager.default.fileExists(atPath: certificateURL.path) {
             try FileManager.default.removeItem(at: certificateURL)
         }
@@ -257,7 +266,8 @@ actor C2PASigningConfigurationService {
         }
 
         let privateKey = Self.privateKeyPEM(in: content)
-        guard content.contains("-----BEGIN CERTIFICATE-----") else {
+        let certificatePEM = Self.allPEMBlocks(in: content, header: "CERTIFICATE")
+        guard let certificatePEM, !certificatePEM.contains("PRIVATE KEY") else {
             if let privateKey {
                 try persistence.replacePrivateKey(with: privateKey)
                 return .committed(C2PACertificateImportCommit(
@@ -279,9 +289,6 @@ actor C2PASigningConfigurationService {
             ))
         }
 
-        let certificatePEM = privateKey == nil
-            ? content
-            : Self.pemBlock(in: content, header: "CERTIFICATE") ?? content
         let info = Self.certificateInfo(from: certificatePEM)
         return try commitCertificate(
             pem: certificatePEM,
@@ -390,6 +397,21 @@ actor C2PASigningConfigurationService {
             return nil
         }
         return String(content[beginRange.lowerBound..<endRange.upperBound]) + "\n"
+    }
+
+    nonisolated static func allPEMBlocks(in content: String, header: String) -> String? {
+        let beginMarker = "-----BEGIN \(header)-----"
+        let endMarker = "-----END \(header)-----"
+        var blocks: [String] = []
+        var searchStart = content.startIndex
+        while searchStart < content.endIndex,
+              let beginRange = content.range(of: beginMarker, range: searchStart..<content.endIndex),
+              let endRange = content.range(of: endMarker, range: beginRange.upperBound..<content.endIndex) {
+            blocks.append(String(content[beginRange.lowerBound..<endRange.upperBound]))
+            searchStart = endRange.upperBound
+        }
+        guard !blocks.isEmpty else { return nil }
+        return blocks.joined(separator: "\n") + "\n"
     }
 
     private static func certificateInfo(from pem: String) -> (subject: String, expiry: String) {

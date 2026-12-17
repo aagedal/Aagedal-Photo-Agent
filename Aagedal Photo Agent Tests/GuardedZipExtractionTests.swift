@@ -207,4 +207,57 @@ struct GuardedZipExtractionTests {
         #expect(summary.entryCount == 1)
         #expect(summary.declaredUncompressedBytes == Int64(fiveGB))
     }
+
+    private static func singleEntryZip(name: String, creatorOS: UInt8 = 3, unixMode: UInt16 = 0o100644) -> Data {
+        var data = Data()
+        func le<T: FixedWidthInteger>(_ value: T) { withUnsafeBytes(of: value.littleEndian) { data.append(contentsOf: $0) } }
+        let nameBytes = Data(name.utf8)
+        let directoryStart = data.count
+        le(UInt32(0x0201_4B50))
+        le(UInt16(creatorOS) << 8 | UInt16(20)) // version made by
+        le(UInt16(20))                           // version needed
+        le(UInt16(0)); le(UInt16(0))             // flags, method
+        le(UInt32(0)); le(UInt32(0))             // time/date, CRC
+        le(UInt32(0)); le(UInt32(4))             // compressed, uncompressed
+        le(UInt16(nameBytes.count)); le(UInt16(0)); le(UInt16(0))
+        le(UInt16(0)); le(UInt16(0))
+        le(UInt32(unixMode) << 16)               // external attributes
+        le(UInt32(0))                            // local header offset
+        data.append(nameBytes)
+        let directorySize = data.count - directoryStart
+        le(UInt32(0x0605_4B50)); le(UInt16(0)); le(UInt16(0)); le(UInt16(1)); le(UInt16(1))
+        le(UInt32(directorySize)); le(UInt32(directoryStart)); le(UInt16(0))
+        return data
+    }
+
+    @Test func unsafePathsAndSymlinksAreRefusedInPreflight() throws {
+        let scratch = try Scratch()
+        let cases: [(String, UInt8, UInt16)] = [
+            ("../escape.txt", 3, 0o100644),
+            ("dir/../escape.txt", 3, 0o100644),
+            ("/etc/passwd", 3, 0o100644),
+            ("dir\\escape.txt", 3, 0o100644),
+            ("link.txt", 3, 0o120777),
+            ("link-dos-os.txt", 0, 0o120777),
+            ("fifo", 3, 0o010644),
+        ]
+        for (index, entry) in cases.enumerated() {
+            let url = scratch.root.appendingPathComponent("unsafe-\(index).zip")
+            try Self.singleEntryZip(name: entry.0, creatorOS: entry.1, unixMode: entry.2).write(to: url)
+            #expect(throws: Guard.ExtractionError.unsafeEntry) {
+                try Guard.preflight(url, limits: Self.roomy)
+            }
+        }
+    }
+
+    @Test func danglingSymlinkCannotBypassSafePathContainment() throws {
+        let scratch = try Scratch()
+        let root = try scratch.directory("root")
+        let outside = scratch.root.appendingPathComponent("outside-nonexistent", isDirectory: true)
+        let danglingLink = root.appendingPathComponent("escape")
+        try FileManager.default.createSymbolicLink(at: danglingLink, withDestinationURL: outside)
+
+        #expect(!SafePathComponent.isContained(danglingLink, in: root))
+        #expect(!SafePathComponent.isContained(danglingLink.appendingPathComponent("secret.txt"), in: root))
+    }
 }

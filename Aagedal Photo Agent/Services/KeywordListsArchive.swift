@@ -1158,11 +1158,13 @@ enum KeywordListsArchive {
         // ditto's --keepParent wraps the source dir as the archive's top-level
         // entry. After unzip the staging root contains exactly that one folder.
         if let children = try? FileManager.default.contentsOfDirectory(
-            at: stagingRoot, includingPropertiesForKeys: [.isDirectoryKey]
+            at: stagingRoot, includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey]
         ),
            children.count == 1,
            let first = children.first,
-           (try? first.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true
+           let values = try? first.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey]),
+           values.isDirectory == true,
+           values.isSymbolicLink != true
         {
             return first
         }
