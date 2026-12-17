@@ -105,6 +105,7 @@ struct FTPService: Sendable {
             throw FTPError.encodingFailed
         }
         try Self.writeNetrcAtomically(netrcData, to: netrcURL)
+        defer { TempCredentialFileRegistry.shared.unregister(netrcURL) }
         defer { try? FileManager.default.removeItem(at: netrcURL) }
 
         // curl progress bar format: "  % Total    % Received % Xferd  Average Speed..."
@@ -417,6 +418,7 @@ struct FTPService: Sendable {
             throw FTPError.encodingFailed
         }
         try Self.writeNetrcAtomically(netrcData, to: netrcURL)
+        defer { TempCredentialFileRegistry.shared.unregister(netrcURL) }
         defer { try? FileManager.default.removeItem(at: netrcURL) }
 
         let directoryProbe = try await runner.run(Self.testConnectionArguments(
@@ -468,14 +470,44 @@ struct FTPService: Sendable {
     /// same way they truncate filenames, and a space would break the URL. `--globoff` in
     /// `curlArguments` additionally keeps any `[]`/`{}` there from being misread as glob
     /// patterns. curl percent-decodes the path before issuing the transfer command.
+    /// Strict character set for single FTP filename path segments: excludes `/` (separator),
+    /// `;` (RFC 1738 `;type=...` transfer parameter), `@`, `?`, and `#`.
+    private nonisolated static let ftpFilenameAllowed: CharacterSet = {
+        var allowed = CharacterSet.urlPathAllowed
+        allowed.remove(charactersIn: "/;@?#")
+        return allowed
+    }()
+
+    /// Strict character set for FTP directory paths: keeps `/` separators while excluding
+    /// `@`, `;`, `?`, and `#`.
+    private nonisolated static let ftpDirectoryPathAllowed: CharacterSet = {
+        var allowed = CharacterSet.urlPathAllowed
+        allowed.remove(charactersIn: "@;?#")
+        return allowed
+    }()
+
+    /// Formats `host` for URL authority placement, bracketing bare IPv6 literals.
+    private nonisolated static func formattedAuthorityHost(_ host: String) -> String {
+        if host.contains(":"), !host.hasPrefix("["), !host.hasSuffix("]") {
+            return "[\(host)]"
+        }
+        return host
+    }
+
+    /// Normalizes a configured remote directory path so it always starts and ends with `/`.
+    /// Prevents relative paths from colliding with `:port` or `@otherhost` from redirecting the host.
+    private nonisolated static func normalizedEncodedRemoteDirectoryPath(_ remotePath: String) -> String {
+        let withLeading = remotePath.hasPrefix("/") ? remotePath : "/" + remotePath
+        let withTrailing = withLeading.hasSuffix("/") ? withLeading : withLeading + "/"
+        return withTrailing.addingPercentEncoding(withAllowedCharacters: ftpDirectoryPathAllowed) ?? withTrailing
+    }
+
     nonisolated static func remoteUploadURL(for filename: String, connection: FTPConnection) -> String {
         let scheme = connection.useSFTP ? "sftp" : "ftp"
-        let rawPath = connection.remotePath.hasSuffix("/")
-            ? connection.remotePath
-            : connection.remotePath + "/"
-        let encodedPath = rawPath.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? rawPath
-        let encodedName = filename.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? filename
-        return "\(scheme)://\(connection.host):\(connection.port)\(encodedPath)\(encodedName)"
+        let host = formattedAuthorityHost(connection.host)
+        let encodedPath = normalizedEncodedRemoteDirectoryPath(connection.remotePath)
+        let encodedName = filename.addingPercentEncoding(withAllowedCharacters: ftpFilenameAllowed) ?? filename
+        return "\(scheme)://\(host):\(connection.port)\(encodedPath)\(encodedName)"
     }
 
     /// Builds the URL for the configured remote directory (trailing slash), used by the
@@ -483,11 +515,9 @@ struct FTPService: Sendable {
     /// as a directory to list rather than a file to fetch.
     nonisolated static func remoteDirectoryURL(connection: FTPConnection) -> String {
         let scheme = connection.useSFTP ? "sftp" : "ftp"
-        let rawPath = connection.remotePath.hasSuffix("/")
-            ? connection.remotePath
-            : connection.remotePath + "/"
-        let encodedPath = rawPath.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? rawPath
-        return "\(scheme)://\(connection.host):\(connection.port)\(encodedPath)"
+        let host = formattedAuthorityHost(connection.host)
+        let encodedPath = normalizedEncodedRemoteDirectoryPath(connection.remotePath)
+        return "\(scheme)://\(host):\(connection.port)\(encodedPath)"
     }
 
     /// Builds the curl argument vector for a connection test (directory listing). Shares
@@ -605,9 +635,10 @@ struct FTPService: Sendable {
     /// (no valid host name does).
     nonisolated static func netrcContent(host: String, username: String, password: String) throws -> String {
         if host.isEmpty { throw FTPError.invalidCredential("host", reason: "is empty") }
-        if host.unicodeScalars.contains(where: { CharacterSet.whitespacesAndNewlines.contains($0) })
-            || host.contains("#") || host.contains("\"") {
-            throw FTPError.invalidCredential("host", reason: "contains spaces, '#' or quotes")
+        if host.unicodeScalars.contains(where: {
+            CharacterSet.whitespacesAndNewlines.contains($0) || CharacterSet.controlCharacters.contains($0)
+        }) || host.contains("#") || host.contains("\"") || host.contains("/") || host.contains("@") || host.contains("?") {
+            throw FTPError.invalidCredential("host", reason: "contains spaces, control characters, '/', '@', '?', '#' or quotes")
         }
         if username.isEmpty { throw FTPError.invalidCredential("username", reason: "is empty") }
         if password.isEmpty { throw FTPError.invalidCredential("password", reason: "is empty") }
@@ -639,10 +670,11 @@ struct FTPService: Sendable {
     }
 
     nonisolated private static func writeNetrcAtomically(_ data: Data, to url: URL) throws {
-        let fd = open(url.path, O_WRONLY | O_CREAT | O_EXCL, mode_t(0o600))
+        let fd = open(url.path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, mode_t(0o600))
         guard fd >= 0 else {
             throw FTPError.netrcCreationFailed(errno)
         }
+        TempCredentialFileRegistry.shared.register(url)
         let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
         do {
             try handle.write(contentsOf: data)
@@ -650,6 +682,7 @@ struct FTPService: Sendable {
         } catch {
             try? handle.close()
             try? FileManager.default.removeItem(at: url)
+            TempCredentialFileRegistry.shared.unregister(url)
             throw error
         }
     }
@@ -883,11 +916,20 @@ nonisolated enum FTPCurlProcessExecutor {
         process.standardOutput = stdout
         process.standardError = stderr
         stdout.fileHandleForReading.readabilityHandler = { handle in
-            stdoutBuffer.append(handle.availableData)
+            let data = handle.availableData
+            if data.isEmpty {
+                // Clear handler on EOF to avoid a 100% CPU DispatchSourceRead spin loop on macOS.
+                handle.readabilityHandler = nil
+                return
+            }
+            stdoutBuffer.append(data)
         }
         stderr.fileHandleForReading.readabilityHandler = { handle in
             let data = handle.availableData
-            guard !data.isEmpty else { return }
+            if data.isEmpty {
+                handle.readabilityHandler = nil
+                return
+            }
             stderrBuffer.append(data)
             if let text = String(data: data, encoding: .utf8) {
                 state.observeProgress(text)
@@ -898,11 +940,17 @@ nonisolated enum FTPCurlProcessExecutor {
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
                 process.terminationHandler = { process in
+                    ActiveSubprocessRegistry.shared.unregister(process)
                     stdout.fileHandleForReading.readabilityHandler = nil
                     stderr.fileHandleForReading.readabilityHandler = nil
-                    // Drain whatever the handlers had not read yet (curl's last error line).
-                    stdoutBuffer.append(stdout.fileHandleForReading.readDataToEndOfFile())
-                    stderrBuffer.append(stderr.fileHandleForReading.readDataToEndOfFile())
+                    // Drain whatever the handlers had not read yet (curl's last error line),
+                    // using the throwing Swift API instead of ObjC `readDataToEndOfFile()`.
+                    if let remaining = try? stdout.fileHandleForReading.readToEnd(), !remaining.isEmpty {
+                        stdoutBuffer.append(remaining)
+                    }
+                    if let remaining = try? stderr.fileHandleForReading.readToEnd(), !remaining.isEmpty {
+                        stderrBuffer.append(remaining)
+                    }
                     let outcome = state.claim()
                     guard outcome.claimed else { return }
                     // A clean exit 0 means the file arrived (and was renamed): report it even
@@ -920,6 +968,7 @@ nonisolated enum FTPCurlProcessExecutor {
                 }
                 do {
                     try process.run()
+                    ActiveSubprocessRegistry.shared.register(process)
                     if state.install(process) { terminate(process) }
                 } catch {
                     stdout.fileHandleForReading.readabilityHandler = nil

@@ -2376,6 +2376,8 @@ struct MetadataPanel: View {
                     }
                 }
             )
+            .accessibilityLabel(label)
+            .accessibilityValue(formatter(value.wrappedValue))
         }
     }
 

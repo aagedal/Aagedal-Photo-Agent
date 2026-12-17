@@ -20,6 +20,7 @@ final class DevelopPreviewSessionCoordinator {
     private(set) var sourceLoadedURL: URL?
     private(set) var sourceLoadedOrientation: Int?
     private(set) var sourceImage: NSImage?
+    private(set) var layerCardThumbnail: NSImage?
     private(set) var sourceCIImage: CIImage?
 
     var isLoadingPreview = false
@@ -40,6 +41,7 @@ final class DevelopPreviewSessionCoordinator {
         sourceLoadedURL = imageURL
         sourceLoadedOrientation = imageURL == nil ? nil : orientation
         sourceImage = nil
+        layerCardThumbnail = nil
         sourceCIImage = nil
         isLoadingPreview = false
         isDecodingFullResolution = false
@@ -82,8 +84,33 @@ final class DevelopPreviewSessionCoordinator {
             return false
         }
         sourceImage = image
+        layerCardThumbnail = image.map(Self.makeLayerCardThumbnail)
         sourceCIImage = ciImage
         return true
+    }
+
+    private static func makeLayerCardThumbnail(_ source: NSImage) -> NSImage {
+        let maxSide: CGFloat = 112
+        let size = source.size
+        guard size.width > 0, size.height > 0, max(size.width, size.height) > maxSide else {
+            return source
+        }
+        let scale = maxSide / max(size.width, size.height)
+        let targetSize = NSSize(
+            width: max(1, (size.width * scale).rounded()),
+            height: max(1, (size.height * scale).rounded())
+        )
+        let thumbnail = NSImage(size: targetSize)
+        thumbnail.lockFocus()
+        defer { thumbnail.unlockFocus() }
+        NSGraphicsContext.current?.imageInterpolation = .medium
+        source.draw(
+            in: NSRect(origin: .zero, size: targetSize),
+            from: NSRect(origin: .zero, size: size),
+            operation: .copy,
+            fraction: 1.0
+        )
+        return thumbnail
     }
 
     /// Replaces the retained Core Image source after the final decode has been materialized. The

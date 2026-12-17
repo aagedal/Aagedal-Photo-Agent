@@ -433,6 +433,9 @@ final class BrowserViewModel {
     private let favoritesKey = UserDefaultsKeys.favoriteFolders
 
     private(set) var sortedImages: [ImageFile] = []
+    /// Cached projection of `sortedImages.filter(\.isImageFile)`, rebuilt alongside `sortedImages`
+    /// so workspace presenters don't allocate a filtered copy on every `ContentView.body` pass.
+    private(set) var imageOnlySortedImages: [ImageFile] = []
     private(set) var urlToSortedIndex: [URL: Int] = [:]
     private(set) var urlToImageIndex: [URL: Int] = [:]
     private(set) var visibleImages: [ImageFile] = []
@@ -616,11 +619,13 @@ final class BrowserViewModel {
             }
             let final = (sortReversed && sortOrder != .manual && !reversalApplied) ? sorted.reversed() : sorted
             sortedImages = Array(final)
+            imageOnlySortedImages = sortedImages.filter(\.isImageFile)
             urlToSortedIndex = Dictionary(uniqueKeysWithValues: sortedImages.enumerated().map { ($1.url, $0) })
         } else {
             // Same images, just updated properties — refresh sortedImages in existing order
             let imageByURL = Dictionary(uniqueKeysWithValues: images.map { ($0.url, $0) })
             sortedImages = sortedImages.compactMap { imageByURL[$0.url] }
+            imageOnlySortedImages = sortedImages.filter(\.isImageFile)
         }
         rebuildVisibleCache()
     }
@@ -4859,6 +4864,10 @@ final class BrowserViewModel {
 
             let moved = result.movedSourceURLs
             if !moved.isEmpty {
+                let relocationPairs = moved.map { sourceURL in
+                    (from: sourceURL, to: destinationFolder.appendingPathComponent(sourceURL.lastPathComponent))
+                }
+                await Self.recordImportLedgerRelocations(relocationPairs)
                 images.removeAll { moved.contains($0.url) }
                 manualOrder.removeAll { moved.contains($0) }
                 reindexAfterInventoryChange()
@@ -4949,6 +4958,10 @@ final class BrowserViewModel {
                 )
 
                 if !result.movedSourceURLs.isEmpty {
+                    let relocationPairs = result.movedSourceURLs.map { sourceURL in
+                        (from: sourceURL, to: destinationFolder.appendingPathComponent(sourceURL.lastPathComponent))
+                    }
+                    await Self.recordImportLedgerRelocations(relocationPairs)
                     images.removeAll { result.movedSourceURLs.contains($0.url) }
                     manualOrder.removeAll { result.movedSourceURLs.contains($0) }
                     reindexAfterInventoryChange()
@@ -4974,6 +4987,12 @@ final class BrowserViewModel {
     }
 
     // MARK: - Metadata helpers
+
+    @concurrent
+    nonisolated private static func recordImportLedgerRelocations(_ pairs: [(from: URL, to: URL)]) async {
+        guard !pairs.isEmpty else { return }
+        ImportLedger.recordRelocations(pairs)
+    }
 
     private func reportMoveCancellation(moved: Int, requested: Int) {
         reportFolderOperationError("Move cancelled: \(moved) of \(requested) photo(s) moved; the rest stayed in place.")
@@ -5161,13 +5180,22 @@ final class BrowserViewModel {
         return values
     }
 
+    private static let renameISO8601Formatter = ISO8601DateFormatter()
+    private static let renameDateFormatters: [DateFormatter] = [
+        "yyyy:MM:dd HH:mm:ss",
+        "yyyy-MM-dd HH:mm:ss",
+        "yyyy-MM-dd"
+    ].map { format in
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = format
+        return formatter
+    }
+
     private static func renameDate(from value: String?) -> Date? {
         guard let value, !value.isEmpty else { return nil }
-        if let date = ISO8601DateFormatter().date(from: value) { return date }
-        for format in ["yyyy:MM:dd HH:mm:ss", "yyyy-MM-dd HH:mm:ss", "yyyy-MM-dd"] {
-            let formatter = DateFormatter()
-            formatter.locale = Locale(identifier: "en_US_POSIX")
-            formatter.dateFormat = format
+        if let date = renameISO8601Formatter.date(from: value) { return date }
+        for formatter in renameDateFormatters {
             if let date = formatter.date(from: value) { return date }
         }
         return nil

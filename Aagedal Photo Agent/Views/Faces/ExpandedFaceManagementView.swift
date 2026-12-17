@@ -133,6 +133,12 @@ struct ExpandedFaceManagementView: View {
                                in: 0...FaceRecognitionDefaults.minFaceQualityMax, step: 0.01)
                             .controlSize(.small)
                             .frame(maxWidth: 240)
+                            .accessibilityLabel("Sharpness filter")
+                            .accessibilityValue(
+                                viewModel.displayQualityThreshold <= 0
+                                    ? "Off"
+                                    : String(format: "%.2f", viewModel.displayQualityThreshold)
+                            )
                         Text(viewModel.displayQualityThreshold <= 0
                              ? "Off"
                              : String(format: "%.2f", viewModel.displayQualityThreshold))
@@ -879,6 +885,8 @@ private struct SportsReviewSidebarRow: View {
                 } else {
                     actionButton(title: "Confirm", systemImage: "checkmark", key: "⏎", prominent: true, action: onConfirm)
                     actionButton(title: nil, systemImage: "xmark", key: "N", prominent: false, action: onReject)
+                        .accessibilityLabel("Reject jersey match")
+                        .help("Reject this jersey number match")
                 }
                 Spacer(minLength: 0)
                 NumberCorrectionButton(current: item.detection.number) { newNumber in

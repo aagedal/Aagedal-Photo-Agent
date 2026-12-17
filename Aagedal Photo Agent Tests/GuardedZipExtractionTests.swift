@@ -167,6 +167,12 @@ struct GuardedZipExtractionTests {
         var data = Data()
         func le<T: FixedWidthInteger>(_ value: T) { withUnsafeBytes(of: value.littleEndian) { data.append(contentsOf: $0) } }
         let name = Data("big.bin".utf8)
+        // Minimal matching Local File Header at offset 0.
+        le(UInt32(0x0403_4B50)); le(UInt16(45)); le(UInt16(0)); le(UInt16(0))
+        le(UInt32(0)); le(UInt32(0))                         // time/date, CRC
+        le(UInt32(0)); le(UInt32(0))                         // compressed, uncompressed
+        le(UInt16(name.count)); le(UInt16(0))                // nameLen, extraLen
+        data.append(name)
 
         let directoryStart = data.count
         le(UInt32(0x0201_4B50)); le(UInt16(45)); le(UInt16(45)); le(UInt16(0)); le(UInt16(0))
@@ -240,6 +246,7 @@ struct GuardedZipExtractionTests {
             ("link.txt", 3, 0o120777),
             ("link-dos-os.txt", 0, 0o120777),
             ("fifo", 3, 0o010644),
+            ("fifo-dos-os", 0, 0o010644),
         ]
         for (index, entry) in cases.enumerated() {
             let url = scratch.root.appendingPathComponent("unsafe-\(index).zip")
@@ -247,6 +254,36 @@ struct GuardedZipExtractionTests {
             #expect(throws: Guard.ExtractionError.unsafeEntry) {
                 try Guard.preflight(url, limits: Self.roomy)
             }
+        }
+    }
+
+    @Test func mismatchedLocalHeaderNameIsRefusedInPreflight() throws {
+        let scratch = try Scratch()
+        var data = Data()
+        func le<T: FixedWidthInteger>(_ value: T) { withUnsafeBytes(of: value.littleEndian) { data.append(contentsOf: $0) } }
+        let localName = Data("../evil.txt".utf8)
+        let cdName = Data("benign1.txt".utf8)
+        // Local file header claims `../evil.txt`, Central Directory claims `benign1.txt` (same length).
+        le(UInt32(0x0403_4B50)); le(UInt16(20)); le(UInt16(0)); le(UInt16(0))
+        le(UInt32(0)); le(UInt32(0)); le(UInt32(0)); le(UInt32(0))
+        le(UInt16(localName.count)); le(UInt16(0))
+        data.append(localName)
+
+        let directoryStart = data.count
+        le(UInt32(0x0201_4B50)); le(UInt16(3) << 8 | 20); le(UInt16(20))
+        le(UInt16(0)); le(UInt16(0)); le(UInt32(0)); le(UInt32(0))
+        le(UInt32(0)); le(UInt32(0))
+        le(UInt16(cdName.count)); le(UInt16(0)); le(UInt16(0))
+        le(UInt16(0)); le(UInt16(0)); le(UInt32(0o100644) << 16); le(UInt32(0))
+        data.append(cdName)
+        let directorySize = data.count - directoryStart
+        le(UInt32(0x0605_4B50)); le(UInt16(0)); le(UInt16(0)); le(UInt16(1)); le(UInt16(1))
+        le(UInt32(directorySize)); le(UInt32(directoryStart)); le(UInt16(0))
+
+        let url = scratch.root.appendingPathComponent("mismatch.zip")
+        try data.write(to: url)
+        #expect(throws: Guard.ExtractionError.unsafeEntry) {
+            try Guard.preflight(url, limits: Self.roomy)
         }
     }
 

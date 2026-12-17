@@ -802,6 +802,15 @@ struct FTPRemoteURLTests {
         let hashed = FTPConnection(host: "h", port: 21, remotePath: "/in#box/", useSFTP: false)
         #expect(url("a.jpg", hashed) == "ftp://h:21/in%23box/a.jpg")
     }
+
+    @Test("relative remotePath, leading @, bare IPv6 hosts, and semicolon filenames are safely normalized")
+    func normalizesPathHostAndSemicolon() {
+        let relative = FTPConnection(host: "legit.example", port: 21, remotePath: "@evil.example/dir", useSFTP: false)
+        #expect(url("a.jpg", relative) == "ftp://legit.example:21/%40evil.example/dir/a.jpg")
+
+        let ipv6 = FTPConnection(host: "2001:db8::1", port: 21, remotePath: "/uploads", useSFTP: false)
+        #expect(url("photo;type=a.jpg", ipv6) == "ftp://[2001:db8::1]:21/uploads/photo%3Btype=a.jpg")
+    }
 }
 
 @Suite("FTP atomic upload, retry and failure classification")

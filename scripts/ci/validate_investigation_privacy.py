@@ -127,7 +127,7 @@ REQUIREMENTS = (
     required(
         "temporary FTP credentials are created exclusively with owner-only permissions",
         "Aagedal Photo Agent/Services/FTPService.swift",
-        r"open\(url\.path,\s*O_WRONLY\s*\|\s*O_CREAT\s*\|\s*O_EXCL,\s*mode_t\(0o600\)\)",
+        r"open\(url\.path,\s*O_WRONLY\s*\|\s*O_CREAT\s*\|\s*O_EXCL\s*\|\s*O_CLOEXEC\s*\|\s*O_NOFOLLOW,\s*mode_t\(0o600\)\)",
     ),
     required(
         "temporary FTP credentials are removed after each operation",

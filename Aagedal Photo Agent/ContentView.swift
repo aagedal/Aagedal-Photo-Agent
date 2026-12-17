@@ -452,8 +452,9 @@ struct ContentView: View {
     @State private var isShowingSaveDevelopTemplateName = false
     @State private var isShowingImport = false
     @State private var isShowingWebImport = false
-    /// Height of the main window's content area, used to cap sheet heights.
-    @State private var windowContentHeight: CGFloat = 0
+    /// Height of the main window's content area, used to cap sheet heights without invalidating
+    /// `ContentView.body` on every pixel of window resize.
+    @State private var windowHeightBox = MainWindowHeightBox()
     @State private var backupEditedFolderItem: BackupEditedItem?
     @State private var isShowingWriteAllC2PAWarning = false
     @State private var isShowingVariableRecovery = false
@@ -667,7 +668,8 @@ struct ContentView: View {
 
     /// Cap sheets at 90% of the window so they don't reach the window's bottom edge.
     private var sheetMaxHeight: CGFloat? {
-        windowContentHeight > 0 ? windowContentHeight * 0.9 : nil
+        let height = windowHeightBox.height
+        return height > 0 ? height * 0.9 : nil
     }
 
     private var contentBase: some View {
@@ -675,9 +677,9 @@ struct ContentView: View {
             .background(
                 GeometryReader { proxy in
                     Color.clear
-                        .onAppear { windowContentHeight = proxy.size.height }
+                        .onAppear { windowHeightBox.height = proxy.size.height }
                         .onChange(of: proxy.size.height) { _, newValue in
-                            windowContentHeight = newValue
+                            windowHeightBox.height = newValue
                         }
                 }
             )
@@ -1525,7 +1527,7 @@ struct ContentView: View {
             case .imageAnalysis:
                 AnalysisWorkspaceView(
                     model: analysisWorkspaceModel,
-                    folderImages: browserViewModel.sortedImages.filter(\.isImageFile),
+                    folderImages: browserViewModel.imageOnlySortedImages,
                     thumbnailService: browserViewModel.thumbnailService,
                     onSelectImage: { image in
                         // The Browser selection follows once the photo actually opens
@@ -1553,7 +1555,7 @@ struct ContentView: View {
                 ComparisonWorkspaceView(
                     images: comparisonImages,
                     navigationImages: browserViewModel.visibleImages,
-                    availableImages: browserViewModel.sortedImages.filter(\.isImageFile),
+                    availableImages: browserViewModel.imageOnlySortedImages,
                     fullScreenImageCache: browserViewModel.fullScreenImageCache,
                     origin: comparisonOrigin,
                     initialLeftRepresentation: comparisonInitialLeftRepresentation,
@@ -3194,46 +3196,7 @@ struct ContentView: View {
     }
 
     private var metadataReviewFilterMenu: some View {
-        Menu {
-            Picker("Person Shown", selection: Bindable(browserViewModel).personShownFilter) {
-                ForEach(BrowserViewModel.PersonShownFilter.allCases, id: \.self) { filter in
-                    Text(filter.displayName).tag(filter)
-                }
-            }
-            Picker("Edited", selection: Bindable(browserViewModel).editedFilter) {
-                ForEach(BrowserViewModel.EditedFilter.allCases, id: \.self) { filter in
-                    Text(filter.displayName).tag(filter)
-                }
-            }
-            Picker("Required Metadata", selection: Bindable(browserViewModel).requiredMetadataFilter) {
-                ForEach(BrowserViewModel.RequiredMetadataFilter.allCases, id: \.self) { filter in
-                    Text(filter.displayName).tag(filter)
-                }
-            }
-            Menu("Missing Field") {
-                ForEach(MetadataFieldID.userSelectable, id: \.self) { field in
-                    Toggle(field.displayName, isOn: Binding(
-                        get: { browserViewModel.missingFieldFilters.contains(field) },
-                        set: { enabled in
-                            if enabled { browserViewModel.missingFieldFilters.insert(field) }
-                            else { browserViewModel.missingFieldFilters.remove(field) }
-                        }
-                    ))
-                }
-            }
-            Divider()
-            Button("Clear Filters") { browserViewModel.clearFilters() }
-                .disabled(!browserViewModel.isFilteringActive)
-        } label: {
-            Label(
-                "Filters",
-                systemImage: browserViewModel.isFilteringActive
-                    ? "line.3.horizontal.decrease.circle.fill"
-                    : "line.3.horizontal.decrease.circle"
-            )
-        }
-        .help("Filter images")
-        .disabled(!browserViewModel.hasImages)
+        BrowserFilterMenu(viewModel: browserViewModel, includesFileVisibility: false)
     }
 
     private var metadataReviewSearchField: some View {
@@ -3259,35 +3222,7 @@ struct ContentView: View {
     }
 
     private var editFilterMenu: some View {
-        Menu {
-            Picker("Person Shown", selection: Bindable(browserViewModel).personShownFilter) {
-                ForEach(BrowserViewModel.PersonShownFilter.allCases, id: \.self) { filter in
-                    Text(filter.displayName).tag(filter)
-                }
-            }
-
-            Picker("Edited", selection: Bindable(browserViewModel).editedFilter) {
-                ForEach(BrowserViewModel.EditedFilter.allCases, id: \.self) { filter in
-                    Text(filter.displayName).tag(filter)
-                }
-            }
-
-            Divider()
-
-            Button("Clear Filters") {
-                browserViewModel.clearFilters()
-            }
-            .disabled(!browserViewModel.isFilteringActive)
-        } label: {
-            Label(
-                "Filters",
-                systemImage: browserViewModel.isFilteringActive
-                    ? "line.3.horizontal.decrease.circle.fill"
-                    : "line.3.horizontal.decrease.circle"
-            )
-        }
-        .help("Filter images")
-        .disabled(!browserViewModel.hasImages)
+        BrowserFilterMenu(viewModel: browserViewModel, includesFileVisibility: false)
     }
 
     @ViewBuilder
@@ -5746,4 +5681,11 @@ private func discardRAWDecodeCaches(_ browserViewModel: BrowserViewModel) {
     browserViewModel.fullScreenImageCache.clearAll()
     browserViewModel.thumbnailService.clearEditedCache()
     NotificationCenter.default.post(name: .rawDecodeSettingsDidChange, object: nil)
+}
+
+/// Non-observable box for the main window's content height so resizing does not invalidate
+/// `ContentView.body` on every pixel solely to update `sheetMaxHeight`.
+@MainActor
+private final class MainWindowHeightBox {
+    var height: CGFloat = 0
 }

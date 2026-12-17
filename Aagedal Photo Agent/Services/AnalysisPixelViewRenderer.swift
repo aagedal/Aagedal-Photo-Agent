@@ -301,7 +301,13 @@ nonisolated enum AnalysisPixelViewRenderer {
         return CIContext(options: options)
     }()
 
+    private static let forensicContextPressureRegistration: ImageMemoryCoordinator.Registration =
+        ImageMemoryCoordinator.shared.registerPressureEviction(level: .critical) {
+            forensicContext.clearCaches()
+        }
+
     private static func renderLevelSweep(_ source: CGImage, level: Int, maximumPixelSize: Int) -> CGImage? {
+        _ = forensicContextPressureRegistration
         guard !Task.isCancelled, let outputColorSpace else { return nil }
         let scale = min(1, CGFloat(maximumPixelSize) / CGFloat(max(source.width, source.height)))
         let scaled = CIImage(cgImage: source).transformed(by: CGAffineTransform(scaleX: scale, y: scale))

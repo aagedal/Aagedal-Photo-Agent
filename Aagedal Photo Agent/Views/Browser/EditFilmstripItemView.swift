@@ -181,14 +181,13 @@ struct EditFilmstripView: View {
                         .accessibilityAction {
                             actions.select(image.url, [])
                         }
-                        .onContinuousHover { phase in
-                            switch phase {
-                            case .active:
-                                workspaceInput.hoveredFilmstripURL = image.url
-                            case .ended:
-                                if workspaceInput.hoveredFilmstripURL == image.url {
-                                    workspaceInput.hoveredFilmstripURL = nil
+                        .onHover { hovering in
+                            if hovering {
+                                if workspaceInput.hoveredFilmstripURL != image.url {
+                                    workspaceInput.hoveredFilmstripURL = image.url
                                 }
+                            } else if workspaceInput.hoveredFilmstripURL == image.url {
+                                workspaceInput.hoveredFilmstripURL = nil
                             }
                         }
                         .contextMenu {

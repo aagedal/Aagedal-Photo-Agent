@@ -186,7 +186,8 @@ final class CleanFeedController {
         makeFeedPipeline: @escaping @MainActor () -> MetalLivePreviewPipeline? = {
             MetalLivePreviewPipeline(
                 device: MetalPreviewView.Coordinator.device,
-                commandQueue: MetalPreviewView.Coordinator.commandQueue
+                commandQueue: MetalPreviewView.Coordinator.commandQueue,
+                enablesSpeculativePrecache: false
             )
         }
     ) {

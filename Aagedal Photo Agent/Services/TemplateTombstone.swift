@@ -50,10 +50,10 @@ nonisolated struct TemplateTombstone: Codable, Sendable {
     /// and a copied marker removes the destination's older template file.
     static func mergeCopyHonoringDeletions(from src: URL, to dst: URL) throws {
         try CloudCoordinatedIO.ensureDirectory(dst)
-        guard FileManager.default.fileExists(atPath: src.path) else { return }
+        guard CloudCoordinatedIO.itemExists(at: src) else { return }
         for item in try CloudCoordinatedIO.contentsOfDirectory(at: src) {
             let target = dst.appendingPathComponent(item.lastPathComponent)
-            if (try? item.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true {
+            if CloudCoordinatedIO.resourceValues(at: item, forKeys: [.isDirectoryKey])?.isDirectory == true {
                 try mergeCopyHonoringDeletions(from: item, to: target)
                 continue
             }
@@ -92,7 +92,10 @@ nonisolated struct TemplateTombstone: Codable, Sendable {
     private static func hides(_ file: URL, marker: URL) -> Bool {
         guard CloudCoordinatedIO.itemExists(at: marker) else { return false }
         guard let deletedAt = deletionDate(at: marker) else { return true }
-        let values = try? file.resourceValues(forKeys: [.contentModificationDateKey, .addedToDirectoryDateKey])
+        let values = CloudCoordinatedIO.resourceValues(
+            at: file,
+            forKeys: [.contentModificationDateKey, .addedToDirectoryDateKey]
+        )
         guard let written = [values?.contentModificationDate, values?.addedToDirectoryDate]
             .compactMap({ $0 }).max() else { return true }
         return deletedAt >= written
@@ -109,6 +112,6 @@ nonisolated struct TemplateTombstone: Codable, Sendable {
     }
 
     private static func modificationDate(of url: URL) -> Date? {
-        (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
+        CloudCoordinatedIO.resourceValues(at: url, forKeys: [.contentModificationDateKey])?.contentModificationDate
     }
 }

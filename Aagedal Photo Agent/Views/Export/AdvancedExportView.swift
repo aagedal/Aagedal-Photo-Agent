@@ -391,6 +391,8 @@ struct AdvancedExportView: View {
                 in: AdvancedExportConfiguration.minimumQuality...1,
                 step: 0.01
             )
+            .accessibilityLabel(title)
+            .accessibilityValue("\(Int((value.wrappedValue * 100).rounded())) percent")
         }
     }
 

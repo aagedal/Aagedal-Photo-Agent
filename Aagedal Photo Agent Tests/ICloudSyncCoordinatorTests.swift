@@ -1454,6 +1454,45 @@ struct ICloudSyncCoordinatorTests {
         try CloudCoordinatedIO.mergeCopyPreservingNewer(from: source, to: destination)
         #expect(try Data(contentsOf: destinationFile) == Data("newest-local".utf8))
     }
+
+    @Test("mergeCopyPreservingNewer refuses to overwrite an evicted .icloud destination placeholder")
+    func mergeCopyPreservingNewerPreservesEvictedPlaceholder() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("cloud-io-evicted-\(UUID().uuidString)", isDirectory: true)
+        let source = root.appendingPathComponent("source", isDirectory: true)
+        let destination = root.appendingPathComponent("destination", isDirectory: true)
+        try FileManager.default.createDirectory(at: source, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let sourceFile = source.appendingPathComponent("record.json")
+        let placeholder = destination.appendingPathComponent(".record.json.icloud")
+        let destinationFile = destination.appendingPathComponent("record.json")
+        try Data("stale-local".utf8).write(to: sourceFile)
+        try Data("evicted-placeholder".utf8).write(to: placeholder)
+
+        try CloudCoordinatedIO.mergeCopyPreservingNewer(from: source, to: destination)
+        #expect(!FileManager.default.fileExists(atPath: destinationFile.path))
+        #expect(FileManager.default.fileExists(atPath: placeholder.path))
+    }
+
+    @Test("XMPSidecarService.saveCameraRawOnlySerialized(nil) does not create an empty sidecar")
+    func resetCameraRawSerializedDoesNotCreateEmptySidecar() async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("xmp-reset-empty-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let photoURL = root.appendingPathComponent("IMG_0001.JPG")
+        try Data([0xFF, 0xD8, 0xFF, 0xD9]).write(to: photoURL)
+
+        let service = XMPSidecarService()
+        try await service.saveCameraRawOnlySerialized(nil, orientation: nil, for: photoURL)
+        #expect(!FileManager.default.fileExists(atPath: service.sidecarURL(for: photoURL).path))
+
+        try await service.saveCameraRawOnlySerialized(CameraRawSettings(), orientation: nil, for: photoURL)
+        #expect(!FileManager.default.fileExists(atPath: service.sidecarURL(for: photoURL).path))
+    }
 }
 
 nonisolated let knownPeopleICloudPreferenceTestGate = KnownPeopleRouteMutationGate()

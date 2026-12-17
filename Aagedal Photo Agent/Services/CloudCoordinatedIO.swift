@@ -124,14 +124,29 @@ nonisolated enum CloudCoordinatedIO {
         return resolved
     }
 
+    /// Coordinated resource values lookup. Kicks an iCloud download and runs inside
+    /// `NSFileCoordinator` so evicted `.icloud` placeholders materialize before querying
+    /// attributes such as `.isDirectoryKey` or `.contentModificationDateKey`.
+    static func resourceValues(
+        at url: URL,
+        forKeys keys: Set<URLResourceKey>
+    ) -> URLResourceValues? {
+        kickDownloadIfNeeded(url)
+        var values: URLResourceValues?
+        try? coordinateRead(url, options: []) { src in
+            values = try src.resourceValues(forKeys: keys)
+        }
+        return values
+    }
+
     /// Coordinated recursive copy of `src`'s contents into `dst`, overwriting
     /// same-named files. Missing sources are treated as empty.
     static func mergeCopy(from src: URL, to dst: URL) throws {
         try ensureDirectory(dst)
-        guard FileManager.default.fileExists(atPath: src.path) else { return }
+        guard itemExists(at: src) else { return }
         let items = try contentsOfDirectory(at: src)
         for item in items {
-            let isDir = (try? item.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory ?? false
+            let isDir = resourceValues(at: item, forKeys: [.isDirectoryKey])?.isDirectory ?? false
             let target = dst.appendingPathComponent(item.lastPathComponent)
             if isDir {
                 try mergeCopy(from: item, to: target)
@@ -148,27 +163,55 @@ nonisolated enum CloudCoordinatedIO {
     /// toggling sync. Neither source tree is deleted during the migration.
     static func mergeCopyPreservingNewer(from src: URL, to dst: URL) throws {
         try ensureDirectory(dst)
-        guard FileManager.default.fileExists(atPath: src.path) else { return }
+        guard itemExists(at: src) else { return }
         let items = try contentsOfDirectory(at: src)
         for item in items {
-            let values = try? item.resourceValues(forKeys: [.isDirectoryKey, .contentModificationDateKey])
             let target = dst.appendingPathComponent(item.lastPathComponent)
-            if values?.isDirectory == true {
+            var isDir = false
+            var sourceDate: Date?
+            var data: Data?
+            kickDownloadIfNeeded(item)
+            try coordinateRead(item, options: []) { coordinatedSrc in
+                let values = try coordinatedSrc.resourceValues(forKeys: [.isDirectoryKey, .contentModificationDateKey])
+                isDir = values.isDirectory == true
+                sourceDate = values.contentModificationDate
+                if !isDir {
+                    data = try Data(contentsOf: coordinatedSrc)
+                }
+            }
+            if isDir {
                 try mergeCopyPreservingNewer(from: item, to: target)
                 continue
             }
+            guard let payload = data else { continue }
 
-            if FileManager.default.fileExists(atPath: target.path) {
-                let targetDate = try? target.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
-                guard let sourceDate = values?.contentModificationDate,
-                      let targetDate,
-                      sourceDate > targetDate else {
+            // If target already exists — including as an evicted `.icloud` placeholder —
+            // materialize its modification date via coordinated read before deciding whether
+            // source is strictly newer. Fail closed when either timestamp is unavailable so a
+            // stale local copy never overwrites an unmaterialized cloud file.
+            var preflightTargetExists = itemExists(at: target)
+            if preflightTargetExists {
+                let targetDate = resourceValues(at: target, forKeys: [.contentModificationDateKey])?.contentModificationDate
+                guard let sourceDate, let targetDate, sourceDate > targetDate else {
                     continue
                 }
+                preflightTargetExists = true
             }
 
-            let data = try readData(at: item)
-            try writeData(data, to: target)
+            try ensureDirectory(target.deletingLastPathComponent())
+            try coordinateWrite(target, options: .forReplacing) { dest in
+                if itemExists(at: dest) {
+                    let currentTargetDate = try? dest.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
+                    guard let sourceDate, let currentTargetDate, sourceDate > currentTargetDate else {
+                        return
+                    }
+                } else if preflightTargetExists {
+                    // Target existed during preflight (e.g. an evicted placeholder that could not
+                    // materialize locally) and is still absent as a regular file. Refuse to clobber.
+                    return
+                }
+                try payload.write(to: dest, options: .atomic)
+            }
         }
     }
 

@@ -43,7 +43,7 @@ final class BrowserAutoRefreshCoordinator {
     private var importRefreshThrottle = ImportRefreshThrottle()
     /// The running import's copies that are not finished yet; mid-import refreshes never add them.
     private let unfinishedImportURLs: @MainActor () -> Set<URL>
-    private var unmountObserver: NSObjectProtocol?
+    private nonisolated(unsafe) var unmountObserver: NSObjectProtocol?
 
     init(
         panes: BrowserPanesModel,
@@ -62,8 +62,9 @@ final class BrowserAutoRefreshCoordinator {
         for task in refreshTasks.values { task.cancel() }
         for task in monitorSetupTasks.values { task.cancel() }
         for monitor in monitors.values { monitor.cancel() }
-        // The unmount observer is removed in `stop()` (onDisappear); it holds `self` weakly,
-        // so a coordinator released without `stop()` leaves only an inert observer.
+        if let unmountObserver {
+            NSWorkspace.shared.notificationCenter.removeObserver(unmountObserver)
+        }
     }
 
     func start() {

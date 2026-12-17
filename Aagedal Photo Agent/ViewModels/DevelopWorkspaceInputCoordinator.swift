@@ -22,8 +22,11 @@ final class DevelopWorkspaceInputCoordinator {
     }
 
     private(set) var isWorkspaceActive = false
-    var isCursorOverPreview = false
-    var hoveredFilmstripURL: URL?
+    /// Read only by AppKit event monitors, never by SwiftUI `body`; marking them
+    /// `@ObservationIgnored` prevents 60–120 Hz `.onContinuousHover` ticks from firing
+    /// Observation mutations.
+    @ObservationIgnored var isCursorOverPreview = false
+    @ObservationIgnored var hoveredFilmstripURL: URL?
     var isSpaceHandToolActive = false
     var filmstripKeyboardScrollTarget: URL?
     /// True while a window-level overlay (e.g. a template palette) is presented above the

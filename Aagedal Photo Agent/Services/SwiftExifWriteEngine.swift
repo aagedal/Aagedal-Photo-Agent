@@ -547,7 +547,13 @@ nonisolated final class SwiftExifWriteEngine: MetadataWriteEngine, MetadataField
 
         try await forEachFileContinuingPastLoss(urls) { url in
                 var metadata = try readMetadata(from: url)
-                metadata.setOrientation(UInt16(clamping: orientation))
+                let clamped = UInt16(clamping: orientation)
+                metadata.setOrientation(clamped)
+                if metadata.xmp != nil {
+                    let value = String(clamped)
+                    metadata.xmp?.setValue(.simple(value), namespace: XMPNamespace.tiff, property: "Orientation")
+                    metadata.xmp?.setValue(.simple(value), namespace: XMPNamespace.exif, property: "Orientation")
+                }
                 try self.guardedWrite(metadata, to: url, context: .descriptive)
         }
     }
@@ -905,12 +911,23 @@ nonisolated final class SwiftExifWriteEngine: MetadataWriteEngine, MetadataField
         }
         try beforePublication()
         _ = try manager.replaceItemAt(url, withItemAt: stagedURL)
+        // Best-effort filesystem attribute preservation after the atomic replacement has already
+        // committed. Volumes such as SMB/NFS or exFAT may reject hidden-flag or birthtime updates;
+        // throwing here would falsely report a committed primary save as failed.
         var installedURL = url
         var visibility = URLResourceValues()
         visibility.isHidden = isHidden
-        try installedURL.setResourceValues(visibility)
+        do {
+            try installedURL.setResourceValues(visibility)
+        } catch {
+            swiftExifLog.warning("Post-replace visibility restore failed for \(url.lastPathComponent, privacy: .private(mask: .hash)): \(error.localizedDescription, privacy: .private)")
+        }
         if let creationDate = values.creationDate {
-            try manager.setAttributes([.creationDate: creationDate], ofItemAtPath: url.path)
+            do {
+                try manager.setAttributes([.creationDate: creationDate], ofItemAtPath: url.path)
+            } catch {
+                swiftExifLog.warning("Post-replace creationDate restore failed for \(url.lastPathComponent, privacy: .private(mask: .hash)): \(error.localizedDescription, privacy: .private)")
+            }
         }
     }
 
@@ -1409,12 +1426,20 @@ nonisolated final class SwiftExifWriteEngine: MetadataWriteEngine, MetadataField
             setXMPField(&metadata, namespace: XMPNamespace.xmp, property: "Label",
                         value: isEmpty ? nil : .simple(value))
 
-        // EXIF IFD: orientation
+        // EXIF IFD: orientation (also keep XMP tiff/exif Orientation synchronized when present)
         case .orientation:
             if isEmpty {
                 metadata.resetOrientation()
+                metadata.xmp?.removeValue(namespace: XMPNamespace.tiff, property: "Orientation")
+                metadata.xmp?.removeValue(namespace: XMPNamespace.exif, property: "Orientation")
             } else if let parsed = Int(value) {
-                metadata.setOrientation(UInt16(clamping: parsed))
+                let clamped = UInt16(clamping: parsed)
+                metadata.setOrientation(clamped)
+                if metadata.xmp != nil {
+                    let text = String(clamped)
+                    metadata.xmp?.setValue(.simple(text), namespace: XMPNamespace.tiff, property: "Orientation")
+                    metadata.xmp?.setValue(.simple(text), namespace: XMPNamespace.exif, property: "Orientation")
+                }
             }
 
         // GPS coordinates are handled in `writeFieldsToFile` (paired write

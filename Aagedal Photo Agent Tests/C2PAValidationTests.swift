@@ -121,15 +121,28 @@ struct C2PAValidationTests {
         #expect(C2PAInspectionFailure.validation(error: wrapper) == .accessDenied)
     }
 
-    @Test("trust-list cache accepts PEM certificates but rejects non-certificate downloads")
+    @Test("trust-list cache accepts valid X.509 PEM certificates and rejects forged or truncated payloads")
     func trustAnchorPEMValidation() {
-        let pem = Data("""
+        let validPEM = Data("""
+        -----BEGIN CERTIFICATE-----
+        MIIBVzCB/qADAgECAhQwvMU+/t95lbUNMVQ1r0d6DJHfqzAKBggqhkjOPQQDAjAS
+        MRAwDgYDVQQDDAdUZXN0IENBMB4XDTI2MTIxNzIxNDMyMFoXDTM2MTIxNDIxNDMy
+        MFowEjEQMA4GA1UEAwwHVGVzdCBDQTBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IA
+        BChGbMrjKkQT1gWA8T5Oy2+uufDspvQbDRtA1lYzEJKh2GDhPVpMBidiiWr37XnY
+        OWzUt2uPYNY8p91JWUkG02GjMjAwMB0GA1UdDgQWBBS9vKS9dbV8NfQ+QlT/ED3O
+        b55XazAPBgNVHRMBAf8EBTADAQH/MAoGCCqGSM49BAMCA0gAMEUCIBqFIvq9wwD2
+        X01ZuPhDSjROiIHT/x9ZPoToVdC3URbYAiEAzlXC0f8QBjMsDE7vcrqEv4c+AQUL
+        IqUPmafjnz5Ahg0=
+        -----END CERTIFICATE-----
+        """.utf8)
+        let truncatedPEM = Data("""
         -----BEGIN CERTIFICATE-----
         MIIBqTCCAU+gAwIBAgIUXg8yA0QmBkyZgY8X3I5y02SAr9AwCgYIKoZIzj0EAwIw
         BQAwEjEQMA4GA1UEAwwHVGVzdCBDQTAeFw0yNjAxMDEwMDAwMDBaFw0yNzAxMDEw
         -----END CERTIFICATE-----
         """.utf8)
-        #expect(C2PATrustListService.isValidTrustAnchorPEM(pem))
+        #expect(C2PATrustListService.isValidTrustAnchorPEM(validPEM))
+        #expect(!C2PATrustListService.isValidTrustAnchorPEM(truncatedPEM))
         #expect(!C2PATrustListService.isValidTrustAnchorPEM(Data("<html>error</html>".utf8)))
     }
 

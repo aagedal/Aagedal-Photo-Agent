@@ -367,10 +367,14 @@ struct BackupEditedFilesSheet: View {
         }
     }
 
-    private func formatBytes(_ bytes: Int64) -> String {
+    private static let byteCountFormatter: ByteCountFormatter = {
         let formatter = ByteCountFormatter()
         formatter.allowedUnits = [.useMB, .useGB, .useKB]
         formatter.countStyle = .file
-        return formatter.string(fromByteCount: bytes)
+        return formatter
+    }()
+
+    private func formatBytes(_ bytes: Int64) -> String {
+        Self.byteCountFormatter.string(fromByteCount: bytes)
     }
 }

@@ -89,6 +89,14 @@ struct MetalPreviewView: NSViewRepresentable {
         mtkView.setNeedsDisplay(mtkView.bounds)
     }
 
+    static func dismantleNSView(_ mtkView: MTKView, coordinator: Coordinator) {
+        mtkView.isPaused = true
+        mtkView.delegate = nil
+        if coordinator.mtkView === mtkView {
+            coordinator.mtkView = nil
+        }
+    }
+
     /// Walk from the given view up to the window content view, enabling EDR on every
     /// ancestor layer. Without this, SwiftUI's intermediate hosting layers clip
     /// extended-range pixel values to [0, 1] during compositing.

@@ -992,6 +992,29 @@ struct WatermarkConflictPersistenceTests {
         #expect(snapshot.imageDataByAssetID.isEmpty)
         #expect(fixture.events.isEmpty)
     }
+
+    @Test("Directory enumeration failure returns .failed instead of caching an empty library")
+    func enumerationFailureReturnsFailed() async {
+        let system = WatermarkLibraryFileAccess.system
+        let access = WatermarkLibraryFileAccess(
+            startAccessing: system.startAccessing,
+            stopAccessing: system.stopAccessing,
+            readData: system.readData,
+            writeData: system.writeData,
+            removeItem: system.removeItem,
+            ensureDirectory: { _ in },
+            contentsOfDirectory: { _ in throw CocoaError(.fileReadNoPermission) },
+            isDirectory: system.isDirectory
+        )
+        let service = WatermarkLibraryPersistenceService(access: access)
+        let requestID = UUID()
+        let result = await service.load(from: URL(fileURLWithPath: "/virtual/watermarks"), requestID: requestID)
+        guard case .failed(let returnedID) = result else {
+            Issue.record("Expected .failed on enumeration error, got \(result)")
+            return
+        }
+        #expect(returnedID == requestID)
+    }
 }
 
 /// Lock-protected in-memory filesystem and version inventory shared with the persistence actor.
