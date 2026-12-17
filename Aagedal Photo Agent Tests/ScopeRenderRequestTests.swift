@@ -106,6 +106,21 @@ struct ScopeRenderRequestTests {
         #expect(vectorscope.height == 120)
     }
 
+    @Test("chromaticity scope safely decodes disk-cached PNG background without over-read")
+    func chromaticityDiskCacheReloadsSafely() throws {
+        let source = try makeSourceImage()
+        let service = ScopeRenderService()
+        let request = ScopeRenderRequest(
+            mode: .chromaticity,
+            outputSize: CGSize(width: 240, height: 240)
+        )
+        // First render computes and writes the PNG disk cache; second render exercises cache hit.
+        let first = try #require(service.render(request, from: source))
+        let second = try #require(service.render(request, from: source))
+        #expect(first.width == 240 && first.height == 240)
+        #expect(second.width == 240 && second.height == 240)
+    }
+
     private func makeSourceImage() throws -> CGImage {
         let width = 16
         let height = 12

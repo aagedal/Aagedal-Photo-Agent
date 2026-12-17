@@ -391,4 +391,92 @@ struct GlobalDetailAdjustmentTests {
         #expect(sample(clearer, x: 16, y: 16) < 0.45)
         #expect(sample(hazier, x: 16, y: 16) > 0.65)
     }
+
+    @Test("Explicit zero ACR tonal sliders and identity curves count as identity")
+    func explicitZeroSlidersAreIdentity() {
+        var zeros = CameraRawSettings()
+        zeros.exposure2012 = 0
+        zeros.contrast2012 = 0
+        zeros.highlights2012 = 0
+        zeros.shadows2012 = 0
+        zeros.whites2012 = 0
+        zeros.blacks2012 = 0
+        zeros.toneCurve = ToneCurve(master: [
+            ToneCurvePoint(x: 0, y: 0),
+            ToneCurvePoint(x: 1, y: 1),
+        ])
+        #expect(ToneCurveGenerator.isIdentity(settings: zeros))
+        #expect(MetalEditPipeline.isIdentitySettings(zeros))
+    }
+
+    @Test("Offscreen Metal singleton resets as-shot WB reference between photos")
+    func offscreenSingletonResetsAsShotWB() throws {
+        guard MTLCreateSystemDefaultDevice() != nil else { return }
+        let gray = CIImage(color: CIColor(red: 0.4, green: 0.4, blue: 0.4, colorSpace: Self.cs)!)
+            .cropped(to: CGRect(x: 0, y: 0, width: 16, height: 16))
+
+        var rawSettings = CameraRawSettings()
+        rawSettings.asShotNeutralTemperature = 3200
+        rawSettings.asShotNeutralTint = 15
+        rawSettings.whiteBalance = "Custom"
+        rawSettings.temperature = 6500
+        rawSettings.tint = 0
+        _ = try #require(MetalEditPipeline.renderOffscreen(source: gray, settings: rawSettings))
+
+        // Follow with a non-RAW photo (no asShotNeutralTemperature/Tint) using Custom 6500K / 0 tint:
+        // must remain neutral rather than inheriting the prior RAW's 3200K reference.
+        var jpegSettings = CameraRawSettings()
+        jpegSettings.whiteBalance = "Custom"
+        jpegSettings.temperature = 6500
+        jpegSettings.tint = 0
+        let rendered = try #require(MetalEditPipeline.renderOffscreen(source: gray, settings: jpegSettings))
+        let cg = try #require(CameraRawApproximation.ciContext.createCGImage(
+            rendered, from: CGRect(x: 8, y: 8, width: 1, height: 1),
+            format: .RGBAf, colorSpace: Self.cs
+        ))
+        var rgba = [Float](repeating: 0, count: 4)
+        let ctx = try #require(CGContext(
+            data: &rgba, width: 1, height: 1, bitsPerComponent: 32, bytesPerRow: 16,
+            space: Self.cs,
+            bitmapInfo: CGBitmapInfo.floatComponents.rawValue | CGImageAlphaInfo.premultipliedLast.rawValue
+        ))
+        ctx.draw(cg, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+        #expect(abs(rgba[0] - rgba[2]) < 0.02)
+    }
+
+    @Test("Offscreen cropped Metal render transforms sensor-frame crop for rotated photos")
+    func offscreenCroppedTransformsOrientation() throws {
+        guard MTLCreateSystemDefaultDevice() != nil else { return }
+        // Display-oriented portrait image (20 wide × 40 tall) originating from a 90° CW rotated sensor (orientation 6).
+        // Red on the top half (display y in [20, 40] in CoreImage coords), blue on the bottom half.
+        let topRed = CIImage(color: CIColor(red: 0.8, green: 0.1, blue: 0.1, colorSpace: Self.cs)!)
+            .cropped(to: CGRect(x: 0, y: 20, width: 20, height: 20))
+        let bottomBlue = CIImage(color: CIColor(red: 0.1, green: 0.1, blue: 0.8, colorSpace: Self.cs)!)
+            .cropped(to: CGRect(x: 0, y: 0, width: 20, height: 20))
+        let portrait = topRed.composited(over: bottomBlue)
+
+        // Crop the top half in display space (left=0, right=1, top=0, bottom=0.5), stored in sensor frame for orientation 6.
+        let displayCrop = CameraRawCrop(top: 0.0, left: 0.0, bottom: 0.5, right: 1.0, angle: 0, hasCrop: true)
+        let sensorCrop = displayCrop.transformedForSensor(orientation: 6)
+        var settings = CameraRawSettings()
+        settings.crop = sensorCrop
+
+        let cropped = try #require(MetalEditPipeline.renderOffscreenCropped(
+            source: portrait, settings: settings, exifOrientation: 6
+        ))
+        #expect(Int(cropped.extent.width.rounded()) == 20)
+        #expect(Int(cropped.extent.height.rounded()) == 20)
+        let cg = try #require(CameraRawApproximation.ciContext.createCGImage(
+            cropped, from: CGRect(x: 10, y: 10, width: 1, height: 1),
+            format: .RGBAf, colorSpace: Self.cs
+        ))
+        var rgba = [Float](repeating: 0, count: 4)
+        let ctx = try #require(CGContext(
+            data: &rgba, width: 1, height: 1, bitsPerComponent: 32, bytesPerRow: 16,
+            space: Self.cs,
+            bitmapInfo: CGBitmapInfo.floatComponents.rawValue | CGImageAlphaInfo.premultipliedLast.rawValue
+        ))
+        ctx.draw(cg, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+        #expect(rgba[0] > 0.6 && rgba[2] < 0.25)
+    }
 }

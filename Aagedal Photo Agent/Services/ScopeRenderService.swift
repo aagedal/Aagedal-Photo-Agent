@@ -1079,12 +1079,18 @@ nonisolated struct ScopeRenderService: Sendable {
         // 1. Memory cache
         if let c = Self._bgCache, c.w == width, c.h == height { return c.img }
 
-        // 2. Disk cache
+        // 2. Disk cache — decode PNG through an RGBA8 bitmap context so the cached
+        // CGImage always backs an uncompressed `width * height * 4` pixel buffer.
         let diskPath = Self.bgCachePath(width: width, height: height)
         if let provider = CGDataProvider(url: diskPath as CFURL),
-           let img = CGImage(pngDataProviderSource: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent) {
-            Self._bgCache = (width, height, img)
-            return img
+           let pngImage = CGImage(pngDataProviderSource: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent),
+           pngImage.width == width, pngImage.height == height,
+           let decodedCtx = createContext(width: width, height: height) {
+            decodedCtx.draw(pngImage, in: CGRect(x: 0, y: 0, width: width, height: height))
+            if let decodedImage = decodedCtx.makeImage() {
+                Self._bgCache = (width, height, decodedImage)
+                return decodedImage
+            }
         }
 
         // 3. Compute
@@ -1136,10 +1142,19 @@ nonisolated struct ScopeRenderService: Sendable {
         guard let img = ctx.makeImage() else { return nil }
         Self._bgCache = (width, height, img)
 
-        // Write to disk for next session
-        if let dest = CGImageDestinationCreateWithURL(diskPath as CFURL, "public.png" as CFString, 1, nil) {
+        // Write to disk atomically for next session
+        let tempPath = diskPath.deletingLastPathComponent()
+            .appendingPathComponent(".\(diskPath.lastPathComponent).\(UUID().uuidString).tmp")
+        if let dest = CGImageDestinationCreateWithURL(tempPath as CFURL, "public.png" as CFString, 1, nil) {
             CGImageDestinationAddImage(dest, img, nil)
-            CGImageDestinationFinalize(dest)
+            if CGImageDestinationFinalize(dest) {
+                if FileManager.default.fileExists(atPath: diskPath.path) {
+                    _ = try? FileManager.default.replaceItemAt(diskPath, withItemAt: tempPath)
+                } else {
+                    try? FileManager.default.moveItem(at: tempPath, to: diskPath)
+                }
+            }
+            try? FileManager.default.removeItem(at: tempPath)
         }
 
         return img
@@ -1148,11 +1163,14 @@ nonisolated struct ScopeRenderService: Sendable {
     /// Composites the cached CIE background into raw pixel data.
     private func drawChromaticityBackground(_ outputData: UnsafeMutablePointer<UInt8>, width: Int, height: Int, stride outStride: Int, xyMin: Float, xyRange: Float) {
         guard let bgImage = chromaticityBackground(width: width, height: height, xyMin: xyMin, xyRange: xyRange),
+              bgImage.width == width,
+              bgImage.height == height,
               let bgProvider = bgImage.dataProvider,
               let bgData = bgProvider.data as Data?
         else { return }
 
-        let srcStride = width * 4
+        let srcStride = bgImage.bytesPerRow
+        guard srcStride >= width * 4, bgData.count >= height * srcStride else { return }
         bgData.withUnsafeBytes { ptr in
             guard let src = ptr.baseAddress?.assumingMemoryBound(to: UInt8.self) else { return }
             for py in 0..<height {

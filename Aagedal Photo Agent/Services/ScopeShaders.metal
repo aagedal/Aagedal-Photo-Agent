@@ -266,7 +266,7 @@ inline float3 applyScopeGlobal(
             else                    hue = ((rgb.r - rgb.g) / chroma + 4.0) * 60.0;
 
             float centers[7] = { 0.0, 60.0, 120.0, 180.0, 240.0, 300.0, 22.0 };
-            float sigmas[7] = { 22.0, 22.0, 22.0, 22.0, 22.0, 22.0, 11.0 };
+            float sigmas[7] = { 30.0, 30.0, 30.0, 30.0, 30.0, 30.0, 15.0 };
 
             float totalSatDelta = 0.0;
             float totalDensDelta = 0.0;
@@ -473,6 +473,15 @@ inline float applyScopeMaskWeight(constant MaskParams &mask, float2 uv, float2 s
 // Per-mask local tonal adjustments (returns the adjusted color; the kernel blends by weight).
 inline float3 applyScopeMaskColor(float3 rgb, constant MaskParams &mask) {
     float3 adjusted = rgb;
+
+    // Local white balance (Temperature/Tint), matching EditAdjustments.metal::applyMaskColor.
+    if (mask.activeFlags & (1u << 9)) {
+        adjusted.r *= (1.0 + mask.temperature * 0.3);
+        adjusted.b *= (1.0 - mask.temperature * 0.3);
+    }
+    if (mask.activeFlags & (1u << 10)) {
+        adjusted.g *= (1.0 - mask.tint * 0.3);
+    }
 
     // Exposure: multiplicative EV shift
     if (mask.activeFlags & (1u << 0)) {

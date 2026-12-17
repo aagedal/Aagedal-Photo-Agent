@@ -1970,6 +1970,31 @@ struct RAWArchiveTests {
         #expect(!args.contains("-pix_fmt"))
     }
 
+    @Test("JPEG XL arguments signal gamut color primaries and transfer when gamut is provided")
+    func jxlSignalsColorPrimariesAndTransfer() {
+        let sdrP3 = FFmpegService.jxlArguments(
+            input: "/tmp/input.tiff",
+            output: "/tmp/output.jxl",
+            quality: 0.92,
+            isHDR: false,
+            gamut: .displayP3
+        )
+        #expect(sdrP3.contains("-color_primaries"))
+        #expect(sdrP3.contains("smpte432"))
+        #expect(sdrP3.contains("-color_trc"))
+        #expect(sdrP3.contains("iec61966-2-1"))
+
+        let hdrRec2020 = FFmpegService.jxlArguments(
+            input: "/tmp/input.png",
+            output: "/tmp/output.jxl",
+            quality: 0.92,
+            isHDR: true,
+            gamut: .rec2020
+        )
+        #expect(hdrRec2020.contains("bt2020"))
+        #expect(hdrRec2020.contains("arib-std-b67"))
+    }
+
     @Test("conversion output avoids overwriting an existing JPEG XL")
     func uniqueDestination() throws {
         let directory = FileManager.default.temporaryDirectory

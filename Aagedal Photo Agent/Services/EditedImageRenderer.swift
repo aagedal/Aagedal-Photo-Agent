@@ -1053,7 +1053,8 @@ nonisolated enum EditedImageRenderer {
                 input: tempPNG.path,
                 output: destURL.path,
                 quality: quality,
-                isHDR: true
+                isHDR: true,
+                gamut: gamut
             )
         } else {
             let tempTIFF = tempDir.appendingPathComponent(UUID().uuidString).appendingPathExtension("tiff")
@@ -1068,7 +1069,8 @@ nonisolated enum EditedImageRenderer {
                 input: tempTIFF.path,
                 output: destURL.path,
                 quality: quality,
-                isHDR: false
+                isHDR: false,
+                gamut: gamut
             )
         }
     }

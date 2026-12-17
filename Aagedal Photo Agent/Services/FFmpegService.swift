@@ -185,14 +185,16 @@ nonisolated enum FFmpegService {
         output: String,
         quality: Double,
         isHDR: Bool,
-        force16Bit: Bool = false
+        force16Bit: Bool = false,
+        gamut: TargetColorGamut? = nil
     ) async throws {
         let args = jxlArguments(
             input: input,
             output: output,
             quality: quality,
             isHDR: isHDR,
-            force16Bit: force16Bit
+            force16Bit: force16Bit,
+            gamut: gamut
         )
 
         try await run(arguments: args)
@@ -209,21 +211,51 @@ nonisolated enum FFmpegService {
         output: String,
         quality: Double,
         isHDR: Bool,
-        force16Bit: Bool = false
+        force16Bit: Bool = false,
+        gamut: TargetColorGamut? = nil
     ) -> [String] {
         // Map quality 0.0-1.0 to distance 15-0 (lower distance = better quality)
         let distance = (1.0 - quality) * 15.0
 
-        var args = ["-hide_banner", "-y", "-i", input]
+        var args = ["-hide_banner", "-y"]
+        let color = gamut.flatMap { jxlColorValues(isHDR: isHDR, gamut: $0) }
+        if let color {
+            args += ["-color_primaries", color.primaries, "-color_trc", color.transfer]
+        }
+        args += ["-i", input]
 
         if isHDR || force16Bit {
             args += ["-pix_fmt", "rgb48le"]
+        }
+        if let color {
+            args += ["-color_primaries", color.primaries, "-color_trc", color.transfer]
         }
 
         args += ["-c:v", "libjxl", "-distance", String(format: "%.1f", distance)]
         args += ["-effort", "7"]
         args += [output]
         return args
+    }
+
+    private static func jxlColorValues(
+        isHDR: Bool,
+        gamut: TargetColorGamut
+    ) -> (primaries: String, transfer: String)? {
+        if isHDR {
+            let primaries = gamut == .rec2020 ? "bt2020" : "smpte432"
+            return (primaries, "arib-std-b67")
+        }
+        switch gamut {
+        case .sRGB:
+            return ("bt709", "iec61966-2-1")
+        case .displayP3:
+            return ("smpte432", "iec61966-2-1")
+        case .rec2020:
+            return ("bt2020", "bt2020-10")
+        case .adobeRGB:
+            // CICP has no Adobe RGB primaries identifier; rely on the TIFF ICC profile.
+            return nil
+        }
     }
 
     /// Decodes one still image to a display-sized PNG. This is the fallback used by
