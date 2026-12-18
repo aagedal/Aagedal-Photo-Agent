@@ -210,7 +210,10 @@ final class FaceGroupCollectionController: NSViewController, NSCollectionViewDel
               notification.object as AnyObject? === window else { return }
         DispatchQueue.main.async { [weak self] in
             guard let self, !self.isTornDown,
+                  !self.view.isHiddenOrHasHiddenAncestor,
                   let window = self.view.window,
+                  window.isKeyWindow,
+                  window.attachedSheet == nil,
                   !(window.firstResponder is NSText),
                   !(window.firstResponder is NSTextField) else { return }
             window.makeFirstResponder(self.collectionView)
@@ -253,7 +256,10 @@ final class FaceGroupCollectionController: NSViewController, NSCollectionViewDel
         } onChange: { [weak self] in
             DispatchQueue.main.async {
                 guard let self, !self.isTornDown else { return }
-                if let window = self.view.window,
+                if !self.view.isHiddenOrHasHiddenAncestor,
+                   let window = self.view.window,
+                   window.isKeyWindow,
+                   window.attachedSheet == nil,
                    !(window.firstResponder is NSText),
                    !(window.firstResponder is NSTextField) {
                     window.makeFirstResponder(self.collectionView)
@@ -287,10 +293,14 @@ final class FaceGroupCollectionController: NSViewController, NSCollectionViewDel
         }
 
         var changedIDs: [FaceGroupItem] = []
+        var inPlaceHeightChanged = false
         for group in groups {
             if let old = lastGroupStates[group.id],
                old != newStates[group.id] {
                 if let activeCard = editingCardsByGroupID[group.id] {
+                    if old.faceCount != newStates[group.id]?.faceCount {
+                        inPlaceHeightChanged = true
+                    }
                     var cardCallbacks = self.callbacks
                     cardCallbacks.onToggleExpand = { [weak self] gid in
                         self?.toggleExpand(groupID: gid)
@@ -321,6 +331,10 @@ final class FaceGroupCollectionController: NSViewController, NSCollectionViewDel
         let isStructuralChange = newGroupIDs != lastSnapshotGroupIDs
         let itemsAddedOrRemoved = isStructuralChange && Set(newGroupIDs) != Set(lastSnapshotGroupIDs)
         dataSource.apply(snapshot, animatingDifferences: itemsAddedOrRemoved)
+
+        if inPlaceHeightChanged {
+            collectionView.collectionViewLayout?.invalidateLayout()
+        }
 
         lastSnapshotGroupIDs = newGroupIDs
         lastGroupStates = newStates

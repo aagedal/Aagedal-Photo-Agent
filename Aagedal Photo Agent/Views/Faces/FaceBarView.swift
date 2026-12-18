@@ -160,7 +160,7 @@ struct FaceBarView: View {
                 .buttonStyle(.plain)
                 .disabled(!canApplyAllNames)
                 .help(isScanningCurrentFolder
-                      ? "Names will apply to all photos once the face scan finishes"
+                      ? "Wait for the face scan to finish, then click Apply to write names to photos"
                       : "Apply all named faces to metadata")
 
                 // Expand/collapse button

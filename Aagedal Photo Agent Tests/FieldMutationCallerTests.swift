@@ -1,6 +1,7 @@
 import AppKit
-import Foundation
 import CoreGraphics
+import CoreML
+import Foundation
 import Observation
 import Testing
 @testable import Aagedal_Photo_Agent
@@ -1720,18 +1721,21 @@ struct FieldMutationCallerTests {
 }
 
 private actor PersonShownScanGate {
-    private var continuation: CheckedContinuation<Void, Never>?
+    private var continuations: [CheckedContinuation<Void, Never>] = []
     private var released = false
     private(set) var entered = false
     func wait() async {
         entered = true
         guard !released else { return }
-        await withCheckedContinuation { continuation = $0 }
+        await withCheckedContinuation { continuations.append($0) }
     }
     func release() {
         released = true
-        continuation?.resume()
-        continuation = nil
+        let pending = continuations
+        continuations.removeAll()
+        for continuation in pending {
+            continuation.resume()
+        }
     }
 }
 
@@ -2180,11 +2184,13 @@ struct PersonShownCorrectionTests {
         let photo2 = folder.appendingPathComponent("b.jpg")
         try Data([2]).write(to: photo2)
         var data = makeData(folder: folder, [GroupSpec(name: "Ann", applied: nil, photos: [photo])])
+        data.embeddingVersion = FaceRecognitionDefaults.embeddingVersion
         if let attrs = try? FileManager.default.attributesOfItem(atPath: photo.path),
            let modDate = attrs[.modificationDate] as? Date,
            let size = (attrs[.size] as? NSNumber)?.int64Value {
             data.scannedFiles[photo.path] = FileSignature(modificationDate: modDate, fileSize: size)
         }
+        try FaceDataStorageService().saveThumbnail(Data([0xFF, 0xD8, 0xFF, 0xD9]), for: data.faces[0].id, folderURL: folder)
         let gate = PersonShownScanGate()
         let recorder = FieldMutationCallerRecorder()
         let model = try makeModel(data, recorder: recorder, scanDetector: { _, _ in
@@ -2284,6 +2290,108 @@ struct PersonShownCorrectionTests {
         #expect(f4Live?.groupID != nil)
         #expect(f4Live?.groupID != deletedGroupID)
         #expect(live.scannedFiles[photoB.path] != nil)
+    }
+
+    @Test("LiveFaceScanReconciler keeps multi-face batches targeting a deleted group together and skips deleted photos")
+    func liveScanReconcilerKeepsDeletedGroupBatchTogetherAndFiltersDeletedPhotos() {
+        let folder = URL(fileURLWithPath: "/tmp/live-scan-reconcile-batch")
+        let photoB = folder.appendingPathComponent("b.jpg")
+        let photoDeleted = folder.appendingPathComponent("deleted.jpg")
+        let now = Date()
+        let f1 = DetectedFace(id: UUID(), imageURL: photoB, faceRect: .zero, featurePrintData: Data([1]), detectedAt: now)
+        let f2 = DetectedFace(id: UUID(), imageURL: photoB, faceRect: .zero, featurePrintData: Data([2]), detectedAt: now)
+        let fDeleted = DetectedFace(id: UUID(), imageURL: photoDeleted, faceRect: .zero, featurePrintData: Data([3]), detectedAt: now)
+        let deletedGroupID = UUID()
+
+        var live = FolderFaceData(folderURL: folder, faces: [], groups: [], lastScanDate: now, scanComplete: false)
+        let clustered = [
+            FaceGroup(id: deletedGroupID, name: nil, representativeFaceID: f1.id, faceIDs: [f1.id, f2.id, fDeleted.id])
+        ]
+        let delta = LiveFaceScanReconciler.computeDelta(
+            pendingFaces: [f1, f2, fDeleted],
+            existingGroupIDs: [deletedGroupID],
+            clusteredGroups: clustered,
+            newNumbers: [],
+            newScannedFiles: [
+                photoB.path: FileSignature(modificationDate: now, fileSize: 10),
+                photoDeleted.path: FileSignature(modificationDate: now, fileSize: 10),
+            ]
+        )
+
+        LiveFaceScanReconciler.applyDelta(
+            delta,
+            to: &live,
+            groupRedirects: [:],
+            deletedGroupIDs: [deletedGroupID],
+            deletedFaceIDs: [],
+            deletedPhotoPaths: [photoDeleted.standardizedFileURL.path]
+        )
+
+        #expect(live.faces.count == 2)
+        #expect(!live.faces.contains(where: { $0.id == fDeleted.id }))
+        #expect(live.scannedFiles[photoDeleted.path] == nil)
+        let g1 = live.faces.first(where: { $0.id == f1.id })?.groupID
+        let g2 = live.faces.first(where: { $0.id == f2.id })?.groupID
+        #expect(g1 != nil && g1 == g2 && g1 != deletedGroupID)
+        #expect(live.groups.count == 1)
+    }
+
+    @Test("Deleting a photo during an active live scan removes its faces without reservation collision or resurrection")
+    @MainActor
+    func deletingPhotoDuringLiveScanRemovesFacesWithoutResurrection() async throws {
+        let folder = try makeFolder("live-photo-delete")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let photoA = folder.appendingPathComponent("a.jpg")
+        let photoB = folder.appendingPathComponent("b.jpg")
+        try Data([1]).write(to: photoA)
+        try Data([2]).write(to: photoB)
+        var data = makeData(folder: folder, [GroupSpec(name: "Ann", applied: nil, photos: [photoA])])
+        data.embeddingVersion = FaceRecognitionDefaults.embeddingVersion
+        if let attrs = try? FileManager.default.attributesOfItem(atPath: photoA.path),
+           let modDate = attrs[.modificationDate] as? Date,
+           let size = (attrs[.size] as? NSNumber)?.int64Value {
+            data.scannedFiles[photoA.path] = FileSignature(modificationDate: modDate, fileSize: size)
+        }
+        try FaceDataStorageService().saveThumbnail(Data([0xFF, 0xD8, 0xFF, 0xD9]), for: data.faces[0].id, folderURL: folder)
+        let gate = PersonShownScanGate()
+        let recorder = FieldMutationCallerRecorder()
+        let model = try makeModel(data, recorder: recorder, scanDetector: { _, _ in
+            await gate.wait()
+            return .init(faces: [])
+        })
+        let submission = model.scheduleFolderScan(imageURLs: [photoA, photoB], folderURL: folder)
+        let deadline = ContinuousClock.now + .seconds(10)
+        while !(await gate.entered), ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(5)) }
+        #expect(await gate.entered)
+
+        // Delete photoA while live scan holds the folder reservation.
+        model.deleteFaces(forImageURLs: [photoA])
+        #expect(model.errorMessage == nil)
+        #expect(model.faceData?.faces.isEmpty == true)
+
+        // Delete Face Data is cleanly refused while scanning.
+        model.deleteFaceData(for: folder)
+        #expect(model.errorMessage == FaceRecognitionViewModel.scanInProgressEditRefusal)
+
+        await gate.release()
+        _ = await submission.completion()
+        #expect(model.faceData?.faces.isEmpty == true)
+        #expect(FaceDataStorageService().loadFaceData(for: folder)?.faces.isEmpty == true)
+    }
+
+    @Test("CoreMLFaceEmbedder.l2normalized handles contiguous float32 and float16 MLMultiArrays")
+    func coreMLL2NormalizedHandlesFloat32AndFloat16() throws {
+        let f32 = try MLMultiArray(shape: [1, 4], dataType: .float32)
+        f32[0] = 3.0; f32[1] = 4.0; f32[2] = 0.0; f32[3] = 0.0
+        let norm32 = CoreMLFaceEmbedder.l2normalized(f32)
+        #expect(abs(norm32[0] - 0.6) < 1e-5)
+        #expect(abs(norm32[1] - 0.8) < 1e-5)
+
+        let f16 = try MLMultiArray(shape: [1, 4], dataType: .float16)
+        f16[0] = 3.0; f16[1] = 4.0; f16[2] = 0.0; f16[3] = 0.0
+        let norm16 = CoreMLFaceEmbedder.l2normalized(f16)
+        #expect(abs(norm16[0] - 0.6) < 1e-3)
+        #expect(abs(norm16[1] - 0.8) < 1e-3)
     }
 
     @Test("A copied or moved folder's face data is rebased; edits and Apply target the open folder")

@@ -254,6 +254,7 @@ struct FaceGroupDetailView: View {
                     OperationIssueDetailsPresenter.presentTrashIssues(result)
                 }
             }
+            .disabled(viewModel.isScanning(folderURL: viewModel.displayedFolderURL))
             Button("Cancel", role: .cancel) {}
         } message: {
             let photoCount = viewModel.imageURLs(for: group).count
