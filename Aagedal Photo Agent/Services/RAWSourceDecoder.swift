@@ -111,18 +111,6 @@ nonisolated enum RAWSourceDecoder {
                        nativeLongestSide: CGFloat?, profile: RAWDecodeProfile,
                        decoderPreference: RAWDecoderVersionPreference) -> Result? {
         guard !Task.isCancelled else { return nil }
-        filter.isDraftModeEnabled = draftMode
-        if profile == .linear {
-            filter.boostAmount = 0
-            filter.boostShadowAmount = 0
-        }
-        if let maxPixelSize, let longestSide = nativeLongestSide,
-           longestSide > maxPixelSize * 1.5 {
-            filter.scaleFactor = Float(maxPixelSize / longestSide)
-        }
-        // Scene-referred highlight recovery is retained regardless of SDR output mode.
-        filter.extendedDynamicRangeAmount = 2.0
-
         let supported = filter.supportedDecoderVersions
         let candidateRawValues = decoderPreference.orderedCandidateDecoders(in: supported.map(\.rawValue))
         let candidates: [CIRAWDecoderVersion?] = candidateRawValues.isEmpty
@@ -134,6 +122,20 @@ nonisolated enum RAWSourceDecoder {
             if let candidate {
                 filter.decoderVersion = candidate
             }
+            // Configure decoder-version-dependent parameters AFTER selecting decoderVersion,
+            // because mutating CIRAWFilter.decoderVersion can reset defaults such as boostAmount
+            // and extendedDynamicRangeAmount.
+            filter.isDraftModeEnabled = draftMode
+            if profile == .linear {
+                filter.boostAmount = 0
+                filter.boostShadowAmount = 0
+            }
+            if let maxPixelSize, let longestSide = nativeLongestSide,
+               longestSide > maxPixelSize * 1.5 {
+                filter.scaleFactor = Float(maxPixelSize / longestSide)
+            }
+            // Scene-referred highlight recovery is retained regardless of SDR output mode.
+            filter.extendedDynamicRangeAmount = 2.0
             let temperature = filter.neutralTemperature
             let tint = filter.neutralTint
             guard temperature.isFinite, temperature > 0, tint.isFinite,

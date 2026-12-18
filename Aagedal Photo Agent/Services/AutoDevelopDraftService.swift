@@ -126,8 +126,8 @@ nonisolated struct AutoDevelopDiagnostics: Equatable, Sendable {
         if mode == .advanced {
             parts.append(usedVLMGuidance ? "Advanced + AI" : "Advanced")
         }
-        if usedFaceExposure, let after = faceLumaAfter {
-            let pct = Int((after * 100).rounded())
+        if usedFaceExposure, let after = faceLumaAfter, after.isFinite {
+            let pct = Int((min(max(after, 0), 10) * 100).rounded())
             let label = primaryFaceCount == 1 ? "1 face" : "\(primaryFaceCount) faces"
             parts.append("\(label) · \(pct)%")
         } else if usedForegroundMask {
@@ -137,8 +137,10 @@ nonisolated struct AutoDevelopDiagnostics: Equatable, Sendable {
         } else {
             parts.append("scene tone")
         }
-        let bPct = Int((blackPointAfter * 100).rounded())
-        let wPct = Int((whitePointAfter * 100).rounded())
+        let safeBlack = blackPointAfter.isFinite ? min(max(blackPointAfter, 0), 10) : 0
+        let safeWhite = whitePointAfter.isFinite ? min(max(whitePointAfter, 0), 10) : 0
+        let bPct = Int((safeBlack * 100).rounded())
+        let wPct = Int((safeWhite * 100).rounded())
         parts.append("\(bPct)–\(wPct)%")
         let base = "Auto draft (\(parts.joined(separator: ", ")))"
         if let firstReason = reviewReasons.first {
@@ -200,7 +202,7 @@ nonisolated struct AutoDevelopDraftResult: Equatable, Sendable {
 nonisolated struct AutoDevelopAnalysisSample: Sendable {
     let width: Int
     let height: Int
-    /// Row-major bottom-up linear extended-sRGB pixels matching `CIContext.render(toBitmap:)`.
+    /// Row-major top-down linear extended-sRGB pixels matching `CIContext.render(toBitmap:)`.
     let linearPixels: [SIMD3<Float>]
     /// Linear extended-sRGB pixels sampled from primary face skin regions (cheeks/mid-forehead).
     let faceSkinPixels: [SIMD3<Float>]
@@ -297,15 +299,27 @@ nonisolated struct AutoDevelopDraftService: Sendable {
         existingSettings: CameraRawSettings? = nil,
         options: AutoDevelopDraftOptions = .all
     ) -> AutoDevelopDraftResult? {
-        let cropped = Self.prepareAnalysisImage(
+        guard let cropped = Self.prepareAnalysisImage(
             from: sourceImage,
             existingSettings: existingSettings,
             exifOrientation: context.exifOrientation
-        )
-        guard let extracted = extractSampleWithVisionImage(from: cropped, context: context, options: options) else {
+        ) else {
             return nil
         }
-        return solve(from: extracted.sample, existingSettings: existingSettings, options: options)
+        let hasActiveRedaction = existingSettings?.hasActiveRedaction == true
+        var effectiveOptions = options
+        if hasActiveRedaction {
+            // Respect active Anonymizer redactions: never sample redacted face pixels.
+            effectiveOptions.useFaceDetection = false
+        }
+        guard let extracted = extractSampleWithVisionImage(
+            from: cropped,
+            context: context,
+            options: effectiveOptions
+        ) else {
+            return nil
+        }
+        return solve(from: extracted.sample, existingSettings: existingSettings, options: effectiveOptions)
     }
 
     /// Async entry point supporting Advanced Mode's optional local VLM semantic guidance
@@ -317,29 +331,53 @@ nonisolated struct AutoDevelopDraftService: Sendable {
         options: AutoDevelopDraftOptions = .all,
         vlmAdvisor: AutoDevelopVLMAdvisor = .disabled
     ) async -> AutoDevelopDraftResult? {
-        let cropped = Self.prepareAnalysisImage(
+        guard let cropped = Self.prepareAnalysisImage(
             from: sourceImage,
             existingSettings: existingSettings,
             exifOrientation: context.exifOrientation
-        )
-        guard let extracted = extractSampleWithVisionImage(from: cropped, context: context, options: options) else {
+        ) else {
+            return nil
+        }
+        let hasActiveRedaction = existingSettings?.hasActiveRedaction == true
+        var effectiveOptions = options
+        if hasActiveRedaction {
+            // Privacy fail-closed invariant: never send unredacted pixels to VLM backends
+            // or sample face pixels when an Anonymizer redaction is active.
+            effectiveOptions.useFaceDetection = false
+        }
+        guard let extracted = extractSampleWithVisionImage(
+            from: cropped,
+            context: context,
+            options: effectiveOptions
+        ) else {
             return nil
         }
         var sample = extracted.sample
-        if options.mode == .advanced, let visionImage = extracted.visionCGImage, !Task.isCancelled {
-            sample.vlmGuidance = await vlmAdvisor.advise(visionImage)
+        if effectiveOptions.mode == .advanced,
+           !hasActiveRedaction,
+           let sceneImage = extracted.sceneCGImage,
+           !Task.isCancelled {
+            sample.vlmGuidance = await vlmAdvisor.advise(sceneImage)
         }
         guard !Task.isCancelled else { return nil }
-        return solve(from: sample, existingSettings: existingSettings, options: options)
+        return solve(from: sample, existingSettings: existingSettings, options: effectiveOptions)
     }
 
     // MARK: - Sample Extraction (Linear Buffer + Apple Vision)
+
+    private static func isValidAnalysisExtent(_ extent: CGRect) -> Bool {
+        !extent.isNull && !extent.isEmpty && !extent.isInfinite
+            && extent.origin.x.isFinite && extent.origin.y.isFinite
+            && extent.width.isFinite && extent.height.isFinite
+            && extent.width >= 2 && extent.height >= 2
+    }
 
     private static func prepareAnalysisImage(
         from sourceImage: CIImage,
         existingSettings: CameraRawSettings?,
         exifOrientation: Int
-    ) -> CIImage {
+    ) -> CIImage? {
+        guard isValidAnalysisExtent(sourceImage.extent) else { return nil }
         var working = sourceImage
         if let existingSettings, existingSettings.crop?.isEffectiveCrop == true {
             working = CameraRawApproximation.applyCrop(
@@ -350,7 +388,7 @@ nonisolated struct AutoDevelopDraftService: Sendable {
             )
         }
         let extent = working.extent
-        guard extent.width >= 2, extent.height >= 2 else { return working }
+        guard isValidAnalysisExtent(extent) else { return nil }
         return working.transformed(
             by: CGAffineTransform(translationX: -extent.origin.x, y: -extent.origin.y)
         )
@@ -368,16 +406,21 @@ nonisolated struct AutoDevelopDraftService: Sendable {
         from image: CIImage,
         context: AutoDevelopSourceContext,
         options: AutoDevelopDraftOptions = .all
-    ) -> (sample: AutoDevelopAnalysisSample, visionCGImage: CGImage?)? {
-        let extent = image.extent
-        guard extent.width >= 2, extent.height >= 2 else { return nil }
+    ) -> (sample: AutoDevelopAnalysisSample, sceneCGImage: CGImage?)? {
+        let rawExtent = image.extent
+        guard Self.isValidAnalysisExtent(rawExtent) else { return nil }
+        let normalizedImage = (rawExtent.origin == .zero)
+            ? image
+            : image.transformed(by: CGAffineTransform(translationX: -rawExtent.origin.x, y: -rawExtent.origin.y))
+        let extent = normalizedImage.extent
+        guard Self.isValidAnalysisExtent(extent) else { return nil }
 
         // 1. Render compact linear extended-sRGB RGBAf grid (preserves RAW headroom > 1.0).
         let scale = min(Self.maxAnalysisDimension / extent.width, Self.maxAnalysisDimension / extent.height, 1.0)
         let width = max(2, Int((extent.width * scale).rounded()))
         let height = max(2, Int((extent.height * scale).rounded()))
-        let scaled = image.transformed(by: CGAffineTransform(scaleX: CGFloat(width) / extent.width,
-                                                             y: CGFloat(height) / extent.height))
+        let scaled = normalizedImage.transformed(by: CGAffineTransform(scaleX: CGFloat(width) / extent.width,
+                                                                       y: CGFloat(height) / extent.height))
         let bounds = CGRect(x: 0, y: 0, width: width, height: height)
         var rgba = [Float](repeating: 0, count: width * height * 4)
         Self.analysisCIContext.render(
@@ -416,14 +459,21 @@ nonisolated struct AutoDevelopDraftService: Sendable {
         var scenePrior = AutoDevelopScenePrior()
         var detectedFaceCount = 0
         var primaryFaceCount = 0
-        var visionImageOut: CGImage?
+        var sceneImageOut: CGImage?
 
         if options.useFaceDetection || options.adjustTone || options.mode == .advanced {
-            if let visionCGImage = renderVisionWorkingImage(from: image, linearLumaMedian: Self.percentile(lumaScratch, 0.50)) {
-                visionImageOut = visionCGImage
+            if let visionImages = renderVisionWorkingImages(
+                from: normalizedImage,
+                linearLumaMedian: Self.percentile(lumaScratch, 0.50),
+                hasHDRHeadroom: context.sourceHasHDRHeadroom,
+                needsUnboostedSceneImage: options.mode == .advanced
+            ) {
+                let detectionImage = visionImages.detection
+                let sceneImage = visionImages.scene
+                sceneImageOut = sceneImage
                 if options.useFaceDetection {
                     let faceExtraction = detectPrimaryFaceSkinPixels(
-                        in: visionCGImage,
+                        in: detectionImage,
                         linearPixels: linearPixels,
                         gridWidth: width,
                         gridHeight: height
@@ -436,19 +486,21 @@ nonisolated struct AutoDevelopDraftService: Sendable {
 
                 if options.mode == .advanced {
                     let fgBg = detectForegroundAndBackgroundPixels(
-                        in: visionCGImage,
+                        in: detectionImage,
                         linearPixels: linearPixels,
                         gridWidth: width,
                         gridHeight: height
                     )
                     foregroundPixels = fgBg.foreground
                     backgroundPixels = fgBg.background
-                    scenePrior = classifyScene(in: visionCGImage)
+                    // Classify scene on the unboosted, SDR-tonemapped image so dark/night scenes
+                    // are not misclassified as bright daylight due to the Vision face-detection lift.
+                    scenePrior = classifyScene(in: sceneImage)
                 }
 
                 if faceSkinPixels.isEmpty && foregroundPixels.isEmpty, options.adjustTone {
                     salientPixels = detectSalientSubjectPixels(
-                        in: visionCGImage,
+                        in: detectionImage,
                         linearPixels: linearPixels,
                         gridWidth: width,
                         gridHeight: height
@@ -471,32 +523,108 @@ nonisolated struct AutoDevelopDraftService: Sendable {
             primaryFaceCount: primaryFaceCount,
             context: context
         )
-        return (sample, visionImageOut)
+        return (sample, sceneImageOut)
     }
 
-    /// Creates a fast SDR sRGB `CGImage` for Vision. If a RAW file is heavily underexposed,
-    /// applies a temporary preview exposure lift on the Vision copy *only* so Vision still detects faces.
-    private func renderVisionWorkingImage(from image: CIImage, linearLumaMedian: Float) -> CGImage? {
+    /// Creates fast SDR sRGB `CGImage`s for Vision and optional VLM analysis:
+    /// - `detection`: applies a temporary preview exposure lift on heavily underexposed frames
+    ///   so Vision face landmarks and foreground masks still lock on.
+    /// - `scene`: always unboosted (and SDR-tonemapped when `hasHDRHeadroom` is true) so scene
+    ///   classification and VLM advice see true scene brightness and highlight detail.
+    /// Reuses a single `CGImage` whenever no dark lift or HDR tonemap is needed.
+    private func renderVisionWorkingImages(
+        from image: CIImage,
+        linearLumaMedian: Float,
+        hasHDRHeadroom: Bool,
+        needsUnboostedSceneImage: Bool
+    ) -> (detection: CGImage, scene: CGImage)? {
         let extent = image.extent
         let scale = min(Self.maxVisionDimension / extent.width, Self.maxVisionDimension / extent.height, 1.0)
-        var working = image.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
+        let scaled = image.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
 
-        if linearLumaMedian > 1e-4 && linearLumaMedian < 0.06 {
+        let needsDarkBoost = linearLumaMedian > 1e-4 && linearLumaMedian < 0.06
+        var detectionWorking = scaled
+        if needsDarkBoost {
             let boostEV = min(max(log2f(0.14 / linearLumaMedian), 0.5), 2.5)
             if let exposureFilter = CIFilter(name: "CIExposureAdjust") {
-                exposureFilter.setValue(working, forKey: kCIInputImageKey)
+                exposureFilter.setValue(scaled, forKey: kCIInputImageKey)
                 exposureFilter.setValue(boostEV, forKey: kCIInputEVKey)
                 if let boosted = exposureFilter.outputImage {
-                    working = boosted
+                    detectionWorking = boosted
                 }
             }
         }
 
-        return Self.analysisCIContext.createCGImage(
-            working,
-            from: working.extent,
+        guard let detectionCGImage = Self.analysisCIContext.createCGImage(
+            detectionWorking,
+            from: detectionWorking.extent,
             format: .RGBA8,
             colorSpace: Self.srgbColorSpace
+        ) else {
+            return nil
+        }
+
+        guard needsUnboostedSceneImage && (needsDarkBoost || hasHDRHeadroom) else {
+            return (detectionCGImage, detectionCGImage)
+        }
+
+        let sceneCGImage: CGImage?
+        if hasHDRHeadroom {
+            sceneCGImage = Self.renderSDRTonemappedCGImage(from: image, maxDimension: 512)
+        } else {
+            sceneCGImage = Self.analysisCIContext.createCGImage(
+                scaled,
+                from: scaled.extent,
+                format: .RGBA8,
+                colorSpace: Self.srgbColorSpace
+            )
+        }
+        return (detectionCGImage, sceneCGImage ?? detectionCGImage)
+    }
+
+    private static func renderSDRTonemappedCGImage(from image: CIImage, maxDimension: CGFloat) -> CGImage? {
+        let extent = image.extent
+        guard isValidAnalysisExtent(extent) else { return nil }
+        let scale = min(maxDimension / extent.width, maxDimension / extent.height, 1.0)
+        let width = max(2, Int((extent.width * scale).rounded()))
+        let height = max(2, Int((extent.height * scale).rounded()))
+        let scaled = image.transformed(by: CGAffineTransform(scaleX: CGFloat(width) / extent.width,
+                                                             y: CGFloat(height) / extent.height))
+        var rgbaF = [Float](repeating: 0, count: width * height * 4)
+        analysisCIContext.render(
+            scaled,
+            toBitmap: &rgbaF,
+            rowBytes: width * 4 * MemoryLayout<Float>.size,
+            bounds: CGRect(x: 0, y: 0, width: width, height: height),
+            format: .RGBAf,
+            colorSpace: linearColorSpace
+        )
+
+        var rgba8 = [UInt8](repeating: 255, count: width * height * 4)
+        for i in stride(from: 0, to: rgbaF.count, by: 4) {
+            let r = linearToSRGB(ToneCurveGenerator.sdrOutputToneMap(rgbaF[i].isFinite ? rgbaF[i] : 0))
+            let g = linearToSRGB(ToneCurveGenerator.sdrOutputToneMap(rgbaF[i + 1].isFinite ? rgbaF[i + 1] : 0))
+            let b = linearToSRGB(ToneCurveGenerator.sdrOutputToneMap(rgbaF[i + 2].isFinite ? rgbaF[i + 2] : 0))
+            rgba8[i] = UInt8(min(max(Int((r * 255.0).rounded()), 0), 255))
+            rgba8[i + 1] = UInt8(min(max(Int((g * 255.0).rounded()), 0), 255))
+            rgba8[i + 2] = UInt8(min(max(Int((b * 255.0).rounded()), 0), 255))
+            rgba8[i + 3] = 255
+        }
+
+        let data = Data(rgba8)
+        guard let provider = CGDataProvider(data: data as CFData) else { return nil }
+        return CGImage(
+            width: width,
+            height: height,
+            bitsPerComponent: 8,
+            bitsPerPixel: 32,
+            bytesPerRow: width * 4,
+            space: srgbColorSpace,
+            bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
+            provider: provider,
+            decode: nil,
+            shouldInterpolate: true,
+            intent: .defaultIntent
         )
     }
 
@@ -769,6 +897,22 @@ nonisolated struct AutoDevelopDraftService: Sendable {
             return ([], [])
         }
 
+        return Self.sampleForegroundMaskBuffer(
+            maskBuffer,
+            linearPixels: linearPixels,
+            gridWidth: gridWidth,
+            gridHeight: gridHeight
+        )
+    }
+
+    static func sampleForegroundMaskBuffer(
+        _ maskBuffer: CVPixelBuffer,
+        linearPixels: [SIMD3<Float>],
+        gridWidth: Int,
+        gridHeight: Int
+    ) -> (foreground: [SIMD3<Float>], background: [SIMD3<Float>]) {
+        guard !CVPixelBufferIsPlanar(maskBuffer) else { return ([], []) }
+
         CVPixelBufferLockBaseAddress(maskBuffer, .readOnly)
         defer { CVPixelBufferUnlockBaseAddress(maskBuffer, .readOnly) }
 
@@ -776,27 +920,56 @@ nonisolated struct AutoDevelopDraftService: Sendable {
         let maskH = CVPixelBufferGetHeight(maskBuffer)
         let bytesPerRow = CVPixelBufferGetBytesPerRow(maskBuffer)
         let pixelFormat = CVPixelBufferGetPixelFormatType(maskBuffer)
-        guard maskW >= 2, maskH >= 2, let baseAddress = CVPixelBufferGetBaseAddress(maskBuffer) else {
+        guard maskW >= 2, maskH >= 2,
+              gridWidth >= 1, gridHeight >= 1,
+              linearPixels.count >= gridWidth * gridHeight,
+              let baseAddress = CVPixelBufferGetBaseAddress(maskBuffer) else {
             return ([], [])
         }
+
+        enum SupportedMaskFormat {
+            case float32
+            case float16
+            case uint8
+        }
+
+        let format: SupportedMaskFormat
+        let elementStride: Int
+        switch pixelFormat {
+        case kCVPixelFormatType_OneComponent32Float:
+            format = .float32
+            elementStride = MemoryLayout<Float>.stride
+        case kCVPixelFormatType_OneComponent16Half:
+            format = .float16
+            elementStride = MemoryLayout<Float16>.stride
+        case kCVPixelFormatType_OneComponent8:
+            format = .uint8
+            elementStride = MemoryLayout<UInt8>.stride
+        default:
+            return ([], [])
+        }
+        guard bytesPerRow >= maskW * elementStride else { return ([], []) }
 
         var fgIndices: [Int] = []
         var bgIndices: [Int] = []
         fgIndices.reserveCapacity((gridWidth * gridHeight) / 3)
         bgIndices.reserveCapacity((gridWidth * gridHeight) / 2)
 
-        let isFloat32 = (pixelFormat == kCVPixelFormatType_OneComponent32Float)
         for row in 0..<gridHeight {
             let my = min(maskH - 1, max(0, Int((Double(row) + 0.5) * Double(maskH) / Double(gridHeight))))
             let rowPtr = baseAddress.advanced(by: my * bytesPerRow)
             for col in 0..<gridWidth {
                 let mx = min(maskW - 1, max(0, Int((Double(col) + 0.5) * Double(maskW) / Double(gridWidth))))
                 let value: Float
-                if isFloat32 {
-                    value = rowPtr.assumingMemoryBound(to: Float.self)[mx]
-                } else {
-                    value = Float(rowPtr.assumingMemoryBound(to: UInt8.self)[mx]) / 255.0
+                switch format {
+                case .float32:
+                    value = rowPtr.loadUnaligned(fromByteOffset: mx * elementStride, as: Float.self)
+                case .float16:
+                    value = Float(rowPtr.loadUnaligned(fromByteOffset: mx * elementStride, as: Float16.self))
+                case .uint8:
+                    value = Float(rowPtr.load(fromByteOffset: mx, as: UInt8.self)) / 255.0
                 }
+                guard value.isFinite else { continue }
                 let idx = row * gridWidth + col
                 if value >= 0.50 {
                     fgIndices.append(idx)
@@ -892,18 +1065,28 @@ nonisolated struct AutoDevelopDraftService: Sendable {
         )
 
         let context = sample.context
+        let rawRefTemp = context.usesIncrementalWhiteBalance ? 6_500.0 : context.asShotNeutralTemperature
+        let rawRefTint = context.usesIncrementalWhiteBalance ? 0.0 : context.asShotNeutralTint
         let reference = (
-            temperature: context.usesIncrementalWhiteBalance ? 6_500.0 : context.asShotNeutralTemperature,
-            tint: context.usesIncrementalWhiteBalance ? 0.0 : context.asShotNeutralTint
+            temperature: (rawRefTemp.isFinite && rawRefTemp > 0) ? rawRefTemp : 6_500.0,
+            tint: rawRefTint.isFinite ? rawRefTint : 0.0
         )
+        let isHDREditMode = (existingSettings?.hdrEditMode ?? 0) == 1
+        let existingVibrance = Float(existingSettings?.vibrance ?? 0) / 100.0
+
+        func sanitize(_ pixels: [SIMD3<Float>]) -> [SIMD3<Float>] {
+            pixels.map { p in
+                (p.x.isFinite && p.y.isFinite && p.z.isFinite) ? p : .zero
+            }
+        }
 
         // Subsample scene pixels to ~8k for sub-millisecond iterative tone/color solving.
-        let sceneSubset = Self.evenlySubsampled(sample.linearPixels, maxCount: 8_192)
-        let faceSubset = Self.evenlySubsampled(sample.faceSkinPixels, maxCount: 2_048)
-        let faceHighlightSubset = Self.evenlySubsampled(sample.faceHighlightPixels, maxCount: 2_048)
-        let salientSubset = Self.evenlySubsampled(sample.salientPixels, maxCount: 2_048)
-        let foregroundSubset = Self.evenlySubsampled(sample.foregroundPixels, maxCount: 2_048)
-        let backgroundSubset = Self.evenlySubsampled(sample.backgroundPixels, maxCount: 2_048)
+        let sceneSubset = sanitize(Self.evenlySubsampled(sample.linearPixels, maxCount: 8_192))
+        let faceSubset = sanitize(Self.evenlySubsampled(sample.faceSkinPixels, maxCount: 2_048))
+        let faceHighlightSubset = sanitize(Self.evenlySubsampled(sample.faceHighlightPixels, maxCount: 2_048))
+        let salientSubset = sanitize(Self.evenlySubsampled(sample.salientPixels, maxCount: 2_048))
+        let foregroundSubset = sanitize(Self.evenlySubsampled(sample.foregroundPixels, maxCount: 2_048))
+        let backgroundSubset = sanitize(Self.evenlySubsampled(sample.backgroundPixels, maxCount: 2_048))
 
         // ── Stage 1: White Balance ──
         var activeWBMatrix = matrix_identity_float3x3
@@ -915,7 +1098,6 @@ nonisolated struct AutoDevelopDraftService: Sendable {
                 facePixels: faceSubset,
                 reference: reference
             ) {
-                activeWBMatrix = wb.matrix
                 wbHadConflict = wb.hadCueConflict
                 wbHitBoundary = wb.hitBoundary
                 diagnostics.solvedTemperatureKelvin = wb.temperature
@@ -923,10 +1105,27 @@ nonisolated struct AutoDevelopDraftService: Sendable {
                 applyWhiteBalance(
                     temperatureKelvin: wb.temperature,
                     tint: wb.tint,
+                    isIdentitySolution: wb.isIdentity,
                     reference: reference,
                     usesIncrementalWhiteBalance: context.usesIncrementalWhiteBalance,
                     to: &resultSettings
                 )
+                if wb.isIdentity {
+                    activeWBMatrix = matrix_identity_float3x3
+                } else if let target = resultSettings.resolvedWhiteBalanceTarget(
+                    absoluteDefaultTemperature: reference.temperature,
+                    absoluteDefaultTint: reference.tint
+                ) {
+                    // Re-extract matrix from the exact quantized WB written to `resultSettings`
+                    // so Stages 2 and 3 match live Metal rendering.
+                    activeWBMatrix = Self.extractWBMatrix(
+                        temperature: target.temperature,
+                        tint: target.tint,
+                        reference: reference
+                    )
+                } else {
+                    activeWBMatrix = matrix_identity_float3x3
+                }
             }
         } else if let existing = existingSettings,
                   let target = existing.resolvedWhiteBalanceTarget(
@@ -947,14 +1146,21 @@ nonisolated struct AutoDevelopDraftService: Sendable {
         let wbForeground = Self.applyMatrix(activeWBMatrix, to: foregroundSubset)
         let wbBackground = Self.applyMatrix(activeWBMatrix, to: backgroundSubset)
 
-        // Record pre-tone waveform metrics (with SDR tonemap if RAW headroom is present).
-        let beforeToneScene = Self.applyOutputTonemapIfNeeded(wbScene, hasHDRHeadroom: context.sourceHasHDRHeadroom)
+        // Record pre-tone waveform metrics (with SDR tonemap if RAW headroom is present in SDR mode).
+        let beforeToneScene = Self.applyOutputTonemapIfNeeded(
+            wbScene,
+            hasHDRHeadroom: context.sourceHasHDRHeadroom,
+            isHDREditMode: isHDREditMode
+        )
         let beforeLumas = beforeToneScene.map(Self.sdrLuma)
         diagnostics.blackPointBefore = Self.percentile(beforeLumas, 0.005)
         diagnostics.whitePointBefore = Self.percentile(beforeLumas, 0.995)
         if !wbFace.isEmpty {
-            let beforeFaceLumas = Self.applyOutputTonemapIfNeeded(wbFace, hasHDRHeadroom: context.sourceHasHDRHeadroom)
-                .map(Self.sdrLuma)
+            let beforeFaceLumas = Self.applyOutputTonemapIfNeeded(
+                wbFace,
+                hasHDRHeadroom: context.sourceHasHDRHeadroom,
+                isHDREditMode: isHDREditMode
+            ).map(Self.sdrLuma)
             diagnostics.faceLumaBefore = Self.percentile(beforeFaceLumas, 0.65)
         }
 
@@ -971,7 +1177,8 @@ nonisolated struct AutoDevelopDraftService: Sendable {
                 backgroundPixels: wbBackground,
                 scenePrior: sample.scenePrior,
                 vlmGuidance: sample.vlmGuidance,
-                hasHDRHeadroom: context.sourceHasHDRHeadroom
+                hasHDRHeadroom: context.sourceHasHDRHeadroom,
+                isHDREditMode: isHDREditMode
             )
             toneOutcome = solvedTone
             diagnostics.usedFaceExposure = solvedTone.usedFaceExposure
@@ -991,43 +1198,61 @@ nonisolated struct AutoDevelopDraftService: Sendable {
         let postToneScene = Self.applyTone(
             to: wbScene,
             params: toneState,
-            hasHDRHeadroom: context.sourceHasHDRHeadroom
+            hasHDRHeadroom: context.sourceHasHDRHeadroom,
+            isHDREditMode: isHDREditMode
         )
         let postToneFace = Self.applyTone(
             to: wbFace,
             params: toneState,
-            hasHDRHeadroom: context.sourceHasHDRHeadroom
+            hasHDRHeadroom: context.sourceHasHDRHeadroom,
+            isHDREditMode: isHDREditMode
         )
         let postToneFaceHighlights = Self.applyTone(
             to: wbFaceHighlights,
             params: toneState,
-            hasHDRHeadroom: context.sourceHasHDRHeadroom
+            hasHDRHeadroom: context.sourceHasHDRHeadroom,
+            isHDREditMode: isHDREditMode
         )
 
-        let afterToneLumas = Self.applyOutputTonemapIfNeeded(postToneScene, hasHDRHeadroom: context.sourceHasHDRHeadroom)
-            .map(Self.sdrLuma)
+        let afterToneLumas = Self.applyOutputTonemapIfNeeded(
+            postToneScene,
+            hasHDRHeadroom: context.sourceHasHDRHeadroom,
+            isHDREditMode: isHDREditMode
+        ).map(Self.sdrLuma)
         diagnostics.blackPointAfter = Self.percentile(afterToneLumas, 0.005)
         diagnostics.whitePointAfter = Self.percentile(afterToneLumas, 0.995)
         if !postToneFace.isEmpty {
-            let afterFaceLumas = Self.applyOutputTonemapIfNeeded(postToneFace, hasHDRHeadroom: context.sourceHasHDRHeadroom)
-                .map(Self.sdrLuma)
+            let afterFaceLumas = Self.applyOutputTonemapIfNeeded(
+                postToneFace,
+                hasHDRHeadroom: context.sourceHasHDRHeadroom,
+                isHDREditMode: isHDREditMode
+            ).map(Self.sdrLuma)
             diagnostics.faceLumaAfter = Self.percentile(afterFaceLumas, 0.65)
         }
         if !postToneFaceHighlights.isEmpty {
-            let afterHighlightLumas = Self.applyOutputTonemapIfNeeded(postToneFaceHighlights, hasHDRHeadroom: context.sourceHasHDRHeadroom)
-                .map(Self.sdrLuma)
+            let afterHighlightLumas = Self.applyOutputTonemapIfNeeded(
+                postToneFaceHighlights,
+                hasHDRHeadroom: context.sourceHasHDRHeadroom,
+                isHDREditMode: isHDREditMode
+            ).map(Self.sdrLuma)
             diagnostics.facePeakAfter = Self.percentile(afterHighlightLumas, 0.99)
         }
 
         // ── Stage 3: Vibrance & Saturation ──
-        let beforeColorDisplay = Self.applyOutputTonemapIfNeeded(postToneScene, hasHDRHeadroom: context.sourceHasHDRHeadroom)
+        let beforeColorDisplay = Self.applyOutputTonemapIfNeeded(
+            postToneScene,
+            hasHDRHeadroom: context.sourceHasHDRHeadroom,
+            isHDREditMode: isHDREditMode
+        )
         diagnostics.medianChromaBefore = Self.sceneChromaMetrics(beforeColorDisplay).median
 
         if options.adjustColor {
             let colorOutcome = solveAutoColor(
                 postToneScene: postToneScene,
                 postToneFace: options.useFaceDetection ? postToneFace : [],
-                hasHDRHeadroom: context.sourceHasHDRHeadroom
+                existingVibrance: existingVibrance,
+                hasHDRHeadroom: context.sourceHasHDRHeadroom,
+                isHDREditMode: isHDREditMode
             )
             resultSettings.vibrance = nil
             resultSettings.saturation = colorOutcome.saturation == 0 ? nil : colorOutcome.saturation
@@ -1113,6 +1338,7 @@ nonisolated struct AutoDevelopDraftService: Sendable {
         let temperature: Double
         let tint: Double
         let matrix: simd_float3x3
+        var isIdentity: Bool = false
         var hadCueConflict: Bool = false
         var hitBoundary: Bool = false
     }
@@ -1325,9 +1551,10 @@ nonisolated struct AutoDevelopDraftService: Sendable {
         let absTintDelta = abs(dampedTint - refTint)
         if relTempDelta < 0.022 && absTintDelta < 2.2 {
             return WhiteBalanceSolution(
-                temperature: refTemp,
-                tint: refTint,
+                temperature: reference.temperature,
+                tint: reference.tint,
                 matrix: matrix_identity_float3x3,
+                isIdentity: true,
                 hadCueConflict: hadCueConflict,
                 hitBoundary: false
             )
@@ -1503,12 +1730,14 @@ nonisolated struct AutoDevelopDraftService: Sendable {
     private func applyWhiteBalance(
         temperatureKelvin: Double,
         tint: Double,
+        isIdentitySolution: Bool = false,
         reference: (temperature: Double, tint: Double),
         usesIncrementalWhiteBalance: Bool,
         to settings: inout CameraRawSettings
     ) {
-        let isIdentity = abs(temperatureKelvin - reference.temperature) < 20
-            && abs(tint - reference.tint) < 1.0
+        let isIdentity = isIdentitySolution
+            || (abs(temperatureKelvin - reference.temperature) < 20
+                && abs(tint - reference.tint) < 1.0)
         if isIdentity {
             settings.whiteBalance = usesIncrementalWhiteBalance ? nil : "As Shot"
             settings.temperature = nil
@@ -1557,7 +1786,7 @@ nonisolated struct AutoDevelopDraftService: Sendable {
             blacks = settings.blacks2012 ?? 0
         }
 
-        func toCameraRawSettings(hasHDRHeadroom: Bool) -> CameraRawSettings {
+        func toCameraRawSettings(hasHDRHeadroom: Bool, isHDREditMode: Bool) -> CameraRawSettings {
             var s = CameraRawSettings()
             s.exposure2012 = abs(exposure) < 0.005 ? nil : exposure
             s.contrast2012 = contrast == 0 ? nil : contrast
@@ -1566,6 +1795,7 @@ nonisolated struct AutoDevelopDraftService: Sendable {
             s.whites2012 = whites == 0 ? nil : whites
             s.blacks2012 = blacks == 0 ? nil : blacks
             s.sourceHasHDRHeadroom = hasHDRHeadroom ? true : nil
+            s.hdrEditMode = isHDREditMode ? 1 : nil
             return s
         }
 
@@ -1622,7 +1852,8 @@ nonisolated struct AutoDevelopDraftService: Sendable {
         backgroundPixels: [SIMD3<Float>] = [],
         scenePrior: AutoDevelopScenePrior = AutoDevelopScenePrior(),
         vlmGuidance: AutoDevelopVLMGuidance? = nil,
-        hasHDRHeadroom: Bool
+        hasHDRHeadroom: Bool,
+        isHDREditMode: Bool = false
     ) -> ToneOutcome {
         var params = ToneParameters()
         let useFace = facePixels.count >= 6
@@ -1642,18 +1873,26 @@ nonisolated struct AutoDevelopDraftService: Sendable {
         }()
 
         func measure(_ p: ToneParameters) -> LumaStats {
-            let lut = ToneCurveGenerator.generateLUT(
-                settings: p.toCameraRawSettings(hasHDRHeadroom: hasHDRHeadroom),
+            let settings = p.toCameraRawSettings(hasHDRHeadroom: hasHDRHeadroom, isHDREditMode: isHDREditMode)
+            let isIdentityLUT = ToneCurveGenerator.isIdentity(settings: settings)
+            let lut = isIdentityLUT ? [] : ToneCurveGenerator.generateLUT(
+                settings: settings,
                 includeOutputToneMap: false
             )
-            let sceneLumas = Self.evalSDRLumas(scenePixels, lut: lut, hasHDRHeadroom: hasHDRHeadroom)
+            let sceneLumas = Self.evalSDRLumas(
+                scenePixels,
+                lut: lut,
+                isIdentityLUT: isIdentityLUT,
+                hasHDRHeadroom: hasHDRHeadroom,
+                isHDREditMode: isHDREditMode
+            )
             let faceLit: Float? = useFace
-                ? Self.percentile(Self.evalSDRLumas(facePixels, lut: lut, hasHDRHeadroom: hasHDRHeadroom), 0.65)
+                ? Self.percentile(Self.evalSDRLumas(facePixels, lut: lut, isIdentityLUT: isIdentityLUT, hasHDRHeadroom: hasHDRHeadroom, isHDREditMode: isHDREditMode), 0.65)
                 : nil
             let facePeak95: Float?
             let facePeak99: Float?
             if useFaceHighlights {
-                let hlSorted = Self.evalSDRLumas(highlightSamples, lut: lut, hasHDRHeadroom: hasHDRHeadroom).sorted()
+                let hlSorted = Self.evalSDRLumas(highlightSamples, lut: lut, isIdentityLUT: isIdentityLUT, hasHDRHeadroom: hasHDRHeadroom, isHDREditMode: isHDREditMode).sorted()
                 facePeak95 = Self.percentileSorted(hlSorted, 0.95)
                 facePeak99 = Self.percentileSorted(hlSorted, 0.99)
             } else {
@@ -1663,7 +1902,7 @@ nonisolated struct AutoDevelopDraftService: Sendable {
             let subjMid: Float?
             let subjPeak95: Float?
             if useSubject {
-                let subjSorted = Self.evalSDRLumas(subjectSamples, lut: lut, hasHDRHeadroom: hasHDRHeadroom).sorted()
+                let subjSorted = Self.evalSDRLumas(subjectSamples, lut: lut, isIdentityLUT: isIdentityLUT, hasHDRHeadroom: hasHDRHeadroom, isHDREditMode: isHDREditMode).sorted()
                 subjMid = Self.percentileSorted(subjSorted, 0.50)
                 subjPeak95 = Self.percentileSorted(subjSorted, 0.95)
             } else {
@@ -1837,10 +2076,10 @@ nonisolated struct AutoDevelopDraftService: Sendable {
         // Allow bright white gallery walls to reach ~94.5% when lifting underexposed light skin,
         // while keeping a tighter ~89% wall ceiling for melanin-rich darker skin.
         let maxHighlightP95: Float = hasHDRHeadroom ? 0.992 : (0.945 - 0.055 * melaninWeight)
+        let maxHighlightP98: Float = hasHDRHeadroom ? 0.995 : 0.975
+        let maxHighlightP99: Float = hasHDRHeadroom ? 0.998 : 0.965
         if let targetFace = targetFaceLuma {
-            let maxHighlightP98: Float = hasHDRHeadroom ? 0.995 : 0.975
-            let maxHighlightP99: Float = hasHDRHeadroom ? 0.998 : 0.965
-            let solvedEV = binarySearch(low: -1.5, high: 1.35, iterations: 12) { ev in
+            let solvedEV = binarySearch(low: -1.5, high: 1.35, iterations: 12, fallback: 0) { ev in
                 var trial = params
                 trial.exposure = ev
                 let s = measure(trial)
@@ -1849,9 +2088,9 @@ nonisolated struct AutoDevelopDraftService: Sendable {
                 // (e.g. a white gallery wall behind a darker-skinned subject — never blow out 5%
                 // of an SDR frame with global Exposure).
                 if ev > 0 && f < targetFace {
-                    if faceHighlightsTooHot(s) { return 1.0 }
+                    if faceHighlightsTooHot(s) { return .infinity }
                     if s.p95 > maxHighlightP95 || s.p98 > maxHighlightP98 || s.p99 > maxHighlightP99 {
-                        return 1.0
+                        return .infinity
                     }
                 }
                 return f - targetFace
@@ -1886,7 +2125,7 @@ nonisolated struct AutoDevelopDraftService: Sendable {
             let maxSceneP995: Float = hasHDRHeadroom ? 0.992 : 0.960
             let maxSubjectP95: Float = 0.92
 
-            let solvedEV = binarySearch(low: -1.4, high: maxEV, iterations: 11) { ev in
+            let solvedEV = binarySearch(low: -1.4, high: maxEV, iterations: 11, fallback: 0) { ev in
                 var trial = params
                 trial.exposure = ev
                 let s = measure(trial)
@@ -1895,11 +2134,11 @@ nonisolated struct AutoDevelopDraftService: Sendable {
                     if isUnderexposedWithLightFixtures {
                         // Guard the room/scene body (`p95`) and salient subject rather than letting
                         // 0.5–2.5% of already-clipped ceiling light fixtures freeze exposure at 0 EV.
-                        if s.p95 > 0.86 { return 1.0 }
-                        if let subjPeak = s.subjectPeakP95, subjPeak > 0.90 { return 1.0 }
+                        if s.p95 > 0.86 { return .infinity }
+                        if let subjPeak = s.subjectPeakP95, subjPeak > 0.90 { return .infinity }
                     } else {
-                        if s.p98 > 0.955 || s.p99 > maxSceneP99 || s.p995 > maxSceneP995 { return 1.0 }
-                        if let subjPeak = s.subjectPeakP95, subjPeak > maxSubjectP95 { return 1.0 }
+                        if s.p98 > 0.955 || s.p99 > maxSceneP99 || s.p995 > maxSceneP995 { return .infinity }
+                        if let subjPeak = s.subjectPeakP95, subjPeak > maxSubjectP95 { return .infinity }
                     }
                 }
                 return current - desiredMid
@@ -1910,7 +2149,7 @@ nonisolated struct AutoDevelopDraftService: Sendable {
             // lift Exposure gently so Contrast and Highlights can reach >=90% cleanly.
             let checkExp = measure(params)
             if !isLowKeyScene && checkExp.p995 < 0.84 {
-                let liftEV = binarySearch(low: params.exposure, high: min(params.exposure + 0.9, 1.35), iterations: 9) { ev in
+                let liftEV = binarySearch(low: params.exposure, high: min(params.exposure + 0.9, 1.35), iterations: 9, fallback: params.exposure) { ev in
                     var trial = params
                     trial.exposure = ev
                     return measure(trial).p995 - 0.90
@@ -1924,12 +2163,16 @@ nonisolated struct AutoDevelopDraftService: Sendable {
         if !isLowKeyScene {
             let dynamicSpan = afterExp.p95 - afterExp.p05
             let alreadyWideDynamicRange = dynamicSpan >= 0.68 && afterExp.p05 <= 0.18 && afterExp.p95 >= 0.82
+            let contrastLiftBlockedByHighlights = afterExp.p98 > 0.955
+                || afterExp.p99 > 0.975
+                || (dynamicSpan > 0.78 && afterExp.p005 < 0.03)
             let needsContrastLift = !alreadyWideDynamicRange
+                && !contrastLiftBlockedByHighlights
                 && (afterExp.p005 > 0.032 || afterExp.p995 < 0.90 || (afterExp.p85 - afterExp.p15) < 0.46)
             let isTooHarsh = !isUnderexposedWithLightFixtures && afterExp.p01 < 0.005 && afterExp.p98 > 0.945 && afterExp.p95 > 0.80
 
             if isTooHarsh {
-                let solvedContrast = binarySearch(low: -16, high: 0, iterations: 8) { c in
+                let solvedContrast = binarySearch(low: -16, high: 0, iterations: 8, fallback: 0) { c in
                     var trial = params
                     trial.contrast = Int(c.rounded())
                     let s = measure(trial)
@@ -1940,14 +2183,14 @@ nonisolated struct AutoDevelopDraftService: Sendable {
             } else if needsContrastLift && !faceHighlightsTooHot(afterExp) {
                 // Keep Contrast restrained (<= +14 for normal frames, up to +18 only when genuinely flat).
                 let maxContrast: Double = dynamicSpan < 0.45 ? 18 : 14
-                let solvedContrast = binarySearch(low: 0, high: maxContrast, iterations: 8) { c in
+                let solvedContrast = binarySearch(low: 0, high: maxContrast, iterations: 8, fallback: 0) { c in
                     var trial = params
                     trial.contrast = Int(c.rounded())
                     let s = measure(trial)
-                    if faceHighlightsTooHot(s) { return 1.0 }
-                    if s.p98 > 0.955 || s.p99 > 0.975 { return 1.0 }
-                    if s.p01 < 0.005 && afterExp.p01 >= 0.012 { return 1.0 }
-                    if (s.p95 - s.p05) > 0.78 && s.p005 < 0.03 { return 1.0 }
+                    if faceHighlightsTooHot(s) { return .infinity }
+                    if s.p98 > 0.955 || s.p99 > 0.975 { return .infinity }
+                    if s.p01 < 0.005 && afterExp.p01 >= 0.012 { return .infinity }
+                    if (s.p95 - s.p05) > 0.78 && s.p005 < 0.03 { return .infinity }
                     let blackRemaining = max(0, s.p005 - 0.025)
                     let whiteShortfall = max(0, (faceContainsBrightest ? 0.91 : 0.925) - s.p995)
                     let spreadShortfall = max(0, 0.48 - (s.p85 - s.p15)) * 0.5
@@ -1969,7 +2212,7 @@ nonisolated struct AutoDevelopDraftService: Sendable {
 
         // Highlights: recover hot forehead/cheek hotspots or crowded skies, or gently lift a flat top end.
         if faceHighlightsTooHot(afterExp) {
-            let solvedSkinHL = binarySearch(low: -maxHighlightAdj, high: 0, iterations: 9) { hl in
+            let solvedSkinHL = binarySearch(low: -maxHighlightAdj, high: 0, iterations: 9, fallback: 0) { hl in
                 var trial = params
                 trial.highlights = Int(hl.rounded())
                 let s = measure(trial)
@@ -1980,21 +2223,21 @@ nonisolated struct AutoDevelopDraftService: Sendable {
             params.highlights = Int(solvedSkinHL.rounded())
             afterExp = measure(params)
         } else if afterExp.p98 > 0.935 || afterExp.p995 > 0.985 {
-            let solvedHL = binarySearch(low: -maxHighlightAdj, high: 0, iterations: 9) { hl in
+            let solvedHL = binarySearch(low: -maxHighlightAdj, high: 0, iterations: 9, fallback: 0) { hl in
                 var trial = params
                 trial.highlights = Int(hl.rounded())
                 let s = measure(trial)
-                if s.p995 < 0.92 { return -1.0 }
+                if s.p995 < 0.92 { return -.infinity }
                 return s.p98 - 0.90
             }
             params.highlights = Int(solvedHL.rounded())
             afterExp = measure(params)
         } else if !isLowKeyScene && !faceContainsBrightest && afterExp.p995 < whitePointMinCheck {
-            let solvedHL = binarySearch(low: 0, high: maxHighlightAdj, iterations: 9) { hl in
+            let solvedHL = binarySearch(low: 0, high: maxHighlightAdj, iterations: 9, fallback: 0) { hl in
                 var trial = params
                 trial.highlights = Int(hl.rounded())
                 let s = measure(trial)
-                if faceHighlightsTooHot(s) { return 1.0 }
+                if faceHighlightsTooHot(s) { return .infinity }
                 return s.p995 - whitePointTarget
             }
             params.highlights = Int(solvedHL.rounded())
@@ -2061,11 +2304,11 @@ nonisolated struct AutoDevelopDraftService: Sendable {
             params.whites = Int(trimW.rounded())
             afterSh = measure(params)
         } else if !isLowKeyScene && afterSh.p995 < whitePointMinCheck {
-            let liftW = binarySearch(low: 0, high: maxWhiteAdj, iterations: 8) { w in
+            let liftW = binarySearch(low: 0, high: maxWhiteAdj, iterations: 8, fallback: 0) { w in
                 var trial = params
                 trial.whites = Int(w.rounded())
                 let s = measure(trial)
-                if faceHighlightsTooHot(s) { return 1.0 }
+                if faceHighlightsTooHot(s) { return .infinity }
                 return s.p995 - whitePointTarget
             }
             params.whites = Int(liftW.rounded())
@@ -2106,13 +2349,14 @@ nonisolated struct AutoDevelopDraftService: Sendable {
             let fineEV = binarySearch(
                 low: max(-1.5, baseEV - 0.40),
                 high: min(1.8, baseEV + 0.40),
-                iterations: 8
+                iterations: 8,
+                fallback: baseEV
             ) { ev in
                 var trial = params
                 trial.exposure = ev
                 let s = measure(trial)
-                if ev > baseEV && (s.p95 > maxHighlightP95 || s.p98 > 0.975 || faceHighlightsTooHot(s)) {
-                    return 1.0
+                if ev > baseEV && (s.p95 > maxHighlightP95 || s.p98 > maxHighlightP98 || s.p99 > maxHighlightP99 || faceHighlightsTooHot(s)) {
+                    return .infinity
                 }
                 return (s.faceLitLuma ?? targetFace) - targetFace
             }
@@ -2177,21 +2421,28 @@ nonisolated struct AutoDevelopDraftService: Sendable {
     private func solveAutoColor(
         postToneScene: [SIMD3<Float>],
         postToneFace: [SIMD3<Float>],
-        hasHDRHeadroom: Bool
+        existingVibrance: Float = 0,
+        hasHDRHeadroom: Bool,
+        isHDREditMode: Bool = false
     ) -> ColorOutcome {
-        let initialDisplay = Self.applyOutputTonemapIfNeeded(postToneScene, hasHDRHeadroom: hasHDRHeadroom)
-        let initialMetrics = Self.sceneChromaMetrics(initialDisplay)
-
         func evaluate(saturation: Int) -> (scene: ChromaMetrics, faceP70: Float?) {
             let s = 1.0 + Float(saturation) / 100.0
-            let coloredScene = Self.applyColor(to: postToneScene, vibrance: 0, saturation: s)
-            let displayScene = Self.applyOutputTonemapIfNeeded(coloredScene, hasHDRHeadroom: hasHDRHeadroom)
+            let coloredScene = Self.applyColor(to: postToneScene, vibrance: existingVibrance, saturation: s)
+            let displayScene = Self.applyOutputTonemapIfNeeded(
+                coloredScene,
+                hasHDRHeadroom: hasHDRHeadroom,
+                isHDREditMode: isHDREditMode
+            )
             let sceneM = Self.sceneChromaMetrics(displayScene)
 
             let faceP75: Float?
             if postToneFace.count >= 6 {
-                let coloredFace = Self.applyColor(to: postToneFace, vibrance: 0, saturation: s)
-                let displayFace = Self.applyOutputTonemapIfNeeded(coloredFace, hasHDRHeadroom: hasHDRHeadroom)
+                let coloredFace = Self.applyColor(to: postToneFace, vibrance: existingVibrance, saturation: s)
+                let displayFace = Self.applyOutputTonemapIfNeeded(
+                    coloredFace,
+                    hasHDRHeadroom: hasHDRHeadroom,
+                    isHDREditMode: isHDREditMode
+                )
                 // Measure clean mid-lit skin pixels only (exclude shadow noise and desaturated
                 // forehead speculars so bright glare cannot mask oversaturated cheeks).
                 let midSkinRadii = displayFace.compactMap { p -> Float? in
@@ -2207,7 +2458,9 @@ nonisolated struct AutoDevelopDraftService: Sendable {
             return (sceneM, faceP75)
         }
 
-        let initialFaceChroma = evaluate(saturation: 0).faceP70
+        let initialEval = evaluate(saturation: 0)
+        let initialMetrics = initialEval.scene
+        let initialFaceChroma = initialEval.faceP70
 
         // Monochrome / near-B&W guard: check both scene and face chroma so portraits against
         // neutral gray/white/black studio backdrops still get proper skin saturation protection.
@@ -2227,7 +2480,7 @@ nonisolated struct AutoDevelopDraftService: Sendable {
 
         // Case 1: Genuinely oversaturated scene or hot skin → pull saturation down gently (within -10...0).
         if initialMetrics.p90 > 0.34 || (initialFaceChroma ?? 0) > facePullbackThreshold {
-            let solvedSat = binarySearch(low: -maxSaturationAdj, high: 0, iterations: 8) { sat in
+            let solvedSat = binarySearch(low: -maxSaturationAdj, high: 0, iterations: 8, fallback: 0) { sat in
                 let res = evaluate(saturation: Int(sat.rounded()))
                 let sceneErr = res.scene.p90 - 0.315
                 let faceErr = (res.faceP70 ?? 0) - facePullbackTarget
@@ -2245,10 +2498,10 @@ nonisolated struct AutoDevelopDraftService: Sendable {
         if initialMetrics.median < targetMedian - 0.012
             && initialMetrics.p90 < maxSceneP90 - 0.015
             && faceHasRoom {
-            let solvedSat = binarySearch(low: 0, high: maxSaturationAdj, iterations: 8) { sat in
+            let solvedSat = binarySearch(low: 0, high: maxSaturationAdj, iterations: 8, fallback: 0) { sat in
                 let res = evaluate(saturation: Int(sat.rounded()))
-                if res.scene.p90 > maxSceneP90 { return 1.0 }
-                if let f = res.faceP70, f > maxFaceBoostChroma { return 1.0 }
+                if res.scene.p90 > maxSceneP90 { return .infinity }
+                if let f = res.faceP70, f > maxFaceBoostChroma { return .infinity }
                 return res.scene.median - targetMedian
             }
             saturation = Int(solvedSat.rounded())
@@ -2302,11 +2555,13 @@ nonisolated struct AutoDevelopDraftService: Sendable {
     }
 
     static func linearToSRGB(_ x: Float) -> Float {
+        guard x.isFinite else { return 0 }
         let c = min(max(x, 0), 1)
         return c <= 0.0031308 ? 12.92 * c : 1.055 * powf(c, 1.0 / 2.4) - 0.055
     }
 
     static func srgbToLinear(_ x: Float) -> Float {
+        guard x.isFinite else { return 0 }
         let c = min(max(x, 0), 1)
         return c <= 0.04045 ? c / 12.92 : powf((c + 0.055) / 1.055, 2.4)
     }
@@ -2353,48 +2608,60 @@ nonisolated struct AutoDevelopDraftService: Sendable {
     }
 
     private static func sampleLUT(_ lut: [Float], at x: Float) -> Float {
+        guard lut.count >= 2 else { return x.isFinite ? x : 0 }
+        let safeX = x.isFinite ? x : 0
         let domainMin = ToneCurveGenerator.domainMin
         let range = ToneCurveGenerator.domainMax - domainMin
-        let u = min(max((x - domainMin) / range, 0), 1)
+        let u = min(max((safeX - domainMin) / range, 0), 1)
         let fIdx = u * Float(lut.count - 1)
-        let i0 = min(Int(fIdx), lut.count - 2)
+        let i0 = min(max(Int(fIdx), 0), lut.count - 2)
         let frac = fIdx - Float(i0)
         return lut[i0] * (1.0 - frac) + lut[i0 + 1] * frac
     }
 
-    private static func applyToneLUTPixel(_ rgb: SIMD3<Float>, lut: [Float]) -> SIMD3<Float> {
+    private static func applyToneLUTPixel(
+        _ rgb: SIMD3<Float>,
+        lut: [Float],
+        isHDREditMode: Bool
+    ) -> SIMD3<Float> {
         var out = SIMD3<Float>(
             sampleLUT(lut, at: rgb.x),
             sampleLUT(lut, at: rgb.y),
             sampleLUT(lut, at: rgb.z)
         )
-        // Exact SDR highlight desaturation from EditAdjustments.metal:266-272.
-        let lum = 0.2126 * out.x + 0.7152 * out.y + 0.0722 * out.z
-        let t = min(max((lum - 0.85) / (1.6 - 0.85), 0), 1)
-        let desat = t * t * (3.0 - 2.0 * t) * 0.40
-        out = out + (SIMD3<Float>(repeating: lum) - out) * desat
+        // Exact SDR highlight desaturation from EditAdjustments.metal:266-272 (skipped in HDR Edit Mode).
+        if !isHDREditMode {
+            let lum = 0.2126 * out.x + 0.7152 * out.y + 0.0722 * out.z
+            let t = min(max((lum - 0.85) / (1.6 - 0.85), 0), 1)
+            let desat = t * t * (3.0 - 2.0 * t) * 0.40
+            out = out + (SIMD3<Float>(repeating: lum) - out) * desat
+        }
         return out
     }
 
     private static func applyTone(
         to pixels: [SIMD3<Float>],
         params: ToneParameters,
-        hasHDRHeadroom: Bool
+        hasHDRHeadroom: Bool,
+        isHDREditMode: Bool = false
     ) -> [SIMD3<Float>] {
-        let settings = params.toCameraRawSettings(hasHDRHeadroom: hasHDRHeadroom)
+        let settings = params.toCameraRawSettings(hasHDRHeadroom: hasHDRHeadroom, isHDREditMode: isHDREditMode)
         if ToneCurveGenerator.isIdentity(settings: settings) { return pixels }
         let lut = ToneCurveGenerator.generateLUT(settings: settings, includeOutputToneMap: false)
-        return pixels.map { applyToneLUTPixel($0, lut: lut) }
+        return pixels.map { applyToneLUTPixel($0, lut: lut, isHDREditMode: isHDREditMode) }
     }
 
     private static func evalSDRLumas(
         _ pixels: [SIMD3<Float>],
         lut: [Float],
-        hasHDRHeadroom: Bool
+        isIdentityLUT: Bool,
+        hasHDRHeadroom: Bool,
+        isHDREditMode: Bool
     ) -> [Float] {
-        pixels.map { p in
-            var c = applyToneLUTPixel(p, lut: lut)
-            if hasHDRHeadroom {
+        let applyOutputTonemap = hasHDRHeadroom && !isHDREditMode
+        return pixels.map { p in
+            var c = isIdentityLUT ? p : applyToneLUTPixel(p, lut: lut, isHDREditMode: isHDREditMode)
+            if applyOutputTonemap {
                 c = SIMD3<Float>(
                     ToneCurveGenerator.sdrOutputToneMap(c.x),
                     ToneCurveGenerator.sdrOutputToneMap(c.y),
@@ -2431,9 +2698,10 @@ nonisolated struct AutoDevelopDraftService: Sendable {
 
     private static func applyOutputTonemapIfNeeded(
         _ pixels: [SIMD3<Float>],
-        hasHDRHeadroom: Bool
+        hasHDRHeadroom: Bool,
+        isHDREditMode: Bool = false
     ) -> [SIMD3<Float>] {
-        guard hasHDRHeadroom else { return pixels }
+        guard hasHDRHeadroom && !isHDREditMode else { return pixels }
         return pixels.map {
             SIMD3<Float>(
                 ToneCurveGenerator.sdrOutputToneMap($0.x),
@@ -2446,23 +2714,31 @@ nonisolated struct AutoDevelopDraftService: Sendable {
     // MARK: - Math Utilities
 
     /// Monotone root finder (`error(x) < 0` means increase `x`, `error(x) > 0` means decrease `x`).
+    /// Guard rejections return `+.infinity` (too high) or `-.infinity` (too low) so they steer the
+    /// search away from infeasible values without ever being selected as `bestX`.
     private func binarySearch(
         low: Double,
         high: Double,
         iterations: Int,
+        fallback: Double? = nil,
         error: (Double) -> Float
     ) -> Double {
         var lo = low
         var hi = high
-        var bestX = (low + high) * 0.5
+        let defaultFallback = fallback ?? ((low <= 0 && high >= 0) ? 0 : low)
+        var bestX = defaultFallback
         var bestAbs = Float.greatestFiniteMagnitude
+        var foundFeasible = false
         for _ in 0..<iterations {
             let mid = (lo + hi) * 0.5
             let err = error(mid)
-            let absErr = abs(err)
-            if absErr < bestAbs {
-                bestAbs = absErr
-                bestX = mid
+            if err.isFinite {
+                let absErr = abs(err)
+                if absErr < bestAbs {
+                    bestAbs = absErr
+                    bestX = mid
+                    foundFeasible = true
+                }
             }
             if err < 0 {
                 lo = mid
@@ -2470,7 +2746,7 @@ nonisolated struct AutoDevelopDraftService: Sendable {
                 hi = mid
             }
         }
-        return bestX
+        return foundFeasible ? bestX : defaultFallback
     }
 
     private static func evenlySubsampled<T>(_ items: [T], maxCount: Int) -> [T] {
