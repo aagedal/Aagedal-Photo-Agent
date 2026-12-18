@@ -186,6 +186,8 @@ final class FaceRecognitionViewModel {
         cache.countLimit = 500
         return cache
     }()
+    @ObservationIgnored private var inFlightThumbnailReloadIDs: Set<UUID> = []
+    private(set) var thumbnailReloadRevision: UInt64 = 0
     @ObservationIgnored private var mergeSuggestionsTask: Task<Void, Never>?
     @ObservationIgnored private var mergeSuggestionsGeneration: UInt64 = 0
 
@@ -889,6 +891,7 @@ final class FaceRecognitionViewModel {
         scanComplete = false
         thumbnailCache.removeAllObjects()
         thumbnailDataCache.removeAllObjects()
+        inFlightThumbnailReloadIDs.removeAll()
     }
 
     func loadFaceData(for folderURL: URL, cleanupPolicy: FaceCleanupPolicy) {
@@ -924,6 +927,7 @@ final class FaceRecognitionViewModel {
                 mergeSuggestionsGeneration &+= 1
                 thumbnailCache.removeAllObjects()
                 thumbnailDataCache.removeAllObjects()
+                inFlightThumbnailReloadIDs.removeAll()
             }
             return
         }
@@ -938,6 +942,7 @@ final class FaceRecognitionViewModel {
             mergeSuggestionsGeneration &+= 1
             thumbnailCache.removeAllObjects()
             thumbnailDataCache.removeAllObjects()
+            inFlightThumbnailReloadIDs.removeAll()
         }
 
         let pendingPersistence = faceDataPersistenceTask
@@ -1073,6 +1078,7 @@ final class FaceRecognitionViewModel {
                 self.faceData = nil
                 self.thumbnailCache.removeAllObjects()
                 self.thumbnailDataCache.removeAllObjects()
+                self.inFlightThumbnailReloadIDs.removeAll()
                 self.scanComplete = false
             }
         }
@@ -1083,6 +1089,7 @@ final class FaceRecognitionViewModel {
     private func installThumbnails(_ thumbnailData: [UUID: Data]) {
         thumbnailCache.removeAllObjects()
         thumbnailDataCache.removeAllObjects()
+        inFlightThumbnailReloadIDs.removeAll()
         for (faceID, data) in thumbnailData {
             thumbnailDataCache.setObject(data as NSData, forKey: faceID as NSUUID, cost: data.count)
             if let image = NSImage(data: data) {
@@ -1091,18 +1098,33 @@ final class FaceRecognitionViewModel {
         }
     }
 
-    private func cachedOrDiskThumbnailData(for faceID: UUID) -> Data? {
+    private func cachedThumbnailData(for faceID: UUID) -> Data? {
         if let cached = thumbnailDataCache.object(forKey: faceID as NSUUID) {
             return cached as Data
         }
         if let entry = thumbnailCache.object(forKey: faceID as NSUUID) {
             return entry.data
         }
-        guard let folderURL = faceData?.folderURL ?? displayedFolderURL,
-              let data = FaceDataStorageService().loadThumbnail(for: faceID, folderURL: folderURL) else {
+        return nil
+    }
+
+    private func loadThumbnailData(for faceID: UUID) async -> Data? {
+        if let cached = cachedThumbnailData(for: faceID) {
+            return cached
+        }
+        guard let folderURL = faceData?.folderURL ?? displayedFolderURL else {
             return nil
         }
-        thumbnailDataCache.setObject(data as NSData, forKey: faceID as NSUUID, cost: data.count)
+        let targetPath = folderURL.standardizedFileURL.path
+        guard case .complete(let data?) = await folderLoadService.loadThumbnailData(
+            faceID: faceID,
+            folderURL: folderURL
+        ) else {
+            return nil
+        }
+        if (faceData?.folderURL ?? displayedFolderURL)?.standardizedFileURL.path == targetPath {
+            thumbnailDataCache.setObject(data as NSData, forKey: faceID as NSUUID, cost: data.count)
+        }
         return data
     }
 
@@ -1328,6 +1350,7 @@ final class FaceRecognitionViewModel {
                     self.faceData = nil
                     self.thumbnailCache.removeAllObjects()
                     self.thumbnailDataCache.removeAllObjects()
+                    self.inFlightThumbnailReloadIDs.removeAll()
                     self.scanComplete = false
                     self.mergeSuggestionsTask?.cancel()
                     self.mergeSuggestionsGeneration &+= 1
@@ -2046,10 +2069,13 @@ final class FaceRecognitionViewModel {
                     finalThumbnailDeletions = []
                 }
 
-                let snapshotToPersist = folderData
+                let folderData = folderData
                 finalPersistence = await Task.detached(priority: .utility) {
-                    await folderLoadService.persist(
-                        snapshotToPersist,
+                    if finalThumbnailDeletions.isEmpty {
+                        return await folderLoadService.persist(folderData, effectAuthority: effectAuthority, writeCapability: writeCapability)
+                    }
+                    return await folderLoadService.persist(
+                        folderData,
                         deletingThumbnailIDs: finalThumbnailDeletions,
                         effectAuthority: effectAuthority,
                         writeCapability: writeCapability
@@ -2595,10 +2621,14 @@ final class FaceRecognitionViewModel {
 
         let expectedUserEditRevision = userEditRevision
         let expectedFolder = displayedFolderURL
-        let sourceThumbnails = Dictionary(uniqueKeysWithValues: faces.enumerated().compactMap { index, face in
-            cachedOrDiskThumbnailData(for: face.id).map { (embeddings[index].id, $0) }
-        })
-        let representativeData = cachedOrDiskThumbnailData(for: group.representativeFaceID)
+        var sourceThumbnails: [UUID: Data] = [:]
+        sourceThumbnails.reserveCapacity(faces.count)
+        for (index, face) in faces.enumerated() {
+            if let data = await loadThumbnailData(for: face.id) {
+                sourceThumbnails[embeddings[index].id] = data
+            }
+        }
+        let representativeData = await loadThumbnailData(for: group.representativeFaceID)
         let prepared = try await KnownPeopleAdditionThumbnailService.shared.prepare(
             embeddingSources: sourceThumbnails, representativeSource: representativeData
         )
@@ -4715,12 +4745,35 @@ final class FaceRecognitionViewModel {
     }
 
     func thumbnailImage(for faceID: UUID) -> NSImage? {
+        _ = thumbnailReloadRevision
         if let cached = thumbnailCache.object(forKey: faceID as NSUUID) {
             return cached.image
         }
-        guard let data = cachedOrDiskThumbnailData(for: faceID), let image = NSImage(data: data) else { return nil }
-        thumbnailCache.setObject(FaceThumbnailCacheEntry(image: image, data: data), forKey: faceID as NSUUID)
-        return image
+        if let data = cachedThumbnailData(for: faceID), let image = NSImage(data: data) {
+            thumbnailCache.setObject(FaceThumbnailCacheEntry(image: image, data: data), forKey: faceID as NSUUID)
+            return image
+        }
+        guard let folderURL = faceData?.folderURL ?? displayedFolderURL,
+              faceData?.faces.contains(where: { $0.id == faceID }) == true,
+              inFlightThumbnailReloadIDs.insert(faceID).inserted else {
+            return nil
+        }
+        let targetPath = folderURL.standardizedFileURL.path
+        let loadService = folderLoadService
+        Task { @MainActor [weak self] in
+            let result = await loadService.loadThumbnailData(faceID: faceID, folderURL: folderURL)
+            guard let self else { return }
+            self.inFlightThumbnailReloadIDs.remove(faceID)
+            guard (self.faceData?.folderURL ?? self.displayedFolderURL)?.standardizedFileURL.path == targetPath,
+                  case .complete(let data?) = result,
+                  let image = NSImage(data: data) else {
+                return
+            }
+            self.thumbnailDataCache.setObject(data as NSData, forKey: faceID as NSUUID, cost: data.count)
+            self.thumbnailCache.setObject(FaceThumbnailCacheEntry(image: image, data: data), forKey: faceID as NSUUID)
+            self.thumbnailReloadRevision &+= 1
+        }
+        return nil
     }
 }
 

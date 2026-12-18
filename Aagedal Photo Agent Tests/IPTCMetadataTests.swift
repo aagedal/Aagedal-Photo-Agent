@@ -5874,6 +5874,7 @@ struct BrushRasterizationTests {
                         radius: 0.1, density: 1.0, erase: false)
         ])
         refreshing.refreshMaskAlpha([.ai(ai), .brush(brush)], size: size)
+        refreshing.waitForCommittedGPUWork()
         let initial = try #require(refreshing.brushAlphaTexture)
         let brushBefore = readSlice(initial, slice: 1)
 
