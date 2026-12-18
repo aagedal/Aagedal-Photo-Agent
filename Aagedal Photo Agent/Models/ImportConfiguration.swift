@@ -85,6 +85,47 @@ struct BackupDestination: Sendable, Equatable {
     var verifyAfterWrite: Bool = true
 }
 
+/// Optional automatic background Auto Draft run after an import finishes copying photos.
+nonisolated enum ImportAutoDraftMode: String, CaseIterable, Sendable {
+    case off
+    case fast
+    case advanced
+
+    var displayName: String {
+        switch self {
+        case .off: return "Off"
+        case .fast: return "Fast"
+        case .advanced: return "Advanced"
+        }
+    }
+
+    var description: String {
+        switch self {
+        case .off:
+            return "Import photos without applying Develop adjustments."
+        case .fast:
+            return "Runs face-aware Fast Auto Draft in the background on imported photos."
+        case .advanced:
+            return "Runs Advanced Auto Draft (Vision subject/scene analysis + optional local vision model) on imported photos."
+        }
+    }
+
+    var draftOptions: AutoDevelopDraftOptions? {
+        switch self {
+        case .off: return nil
+        case .fast: return .all
+        case .advanced: return .advanced
+        }
+    }
+}
+
+/// UserInfo keys posted with `.importCompleted` when post-import automation is requested.
+nonisolated enum ImportCompletedUserInfoKey {
+    static let autoDraftMode = "autoDraftMode"
+    static let autoFaceScanAfterImport = "autoFaceScanAfterImport"
+    static let importedImageURLs = "importedImageURLs"
+}
+
 struct ImportConfiguration {
     /// New installs import into ~/Pictures. Earlier versions defaulted to ~/Photos; keep using it
     /// when it already exists so imports and mirrored RAW archives stay in the same tree.
@@ -130,6 +171,12 @@ struct ImportConfiguration {
     }
     var skipPreviouslyImported: Bool = true {
         didSet { AppDefaults.store.set(skipPreviouslyImported, forKey: UserDefaultsKeys.importSkipPreviouslyImported) }
+    }
+    var autoDraftMode: ImportAutoDraftMode = .off {
+        didSet { AppDefaults.store.set(autoDraftMode.rawValue, forKey: UserDefaultsKeys.importAutoDraftMode) }
+    }
+    var autoFaceScanAfterImport: Bool = false {
+        didSet { AppDefaults.store.set(autoFaceScanAfterImport, forKey: UserDefaultsKeys.importAutoFaceScan) }
     }
 
     var destinationFolderName: String {

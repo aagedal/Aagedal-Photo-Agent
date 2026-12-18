@@ -103,6 +103,77 @@ actor DescriptionAssistantService {
                                             model: modelName)
     }
 
+    /// Runs a compact vision prompt for Advanced Auto Draft under the same single-owner GPU
+    /// admission guard used by Description Assistant so inference never overlaps.
+    func analyzeImageForAutoDraft(
+        cgImage: CGImage,
+        prompt: String,
+        instructions: String,
+        backend: DescriptionAssistantBackend
+    ) async throws -> String {
+        if case .localModel(let directory) = backend, !Self.supportsImages(directory) {
+            throw DescriptionAssistantError.visionModelRequired
+        }
+        guard !busy else { throw DescriptionAssistantError.busy }
+        busy = true
+        defer { busy = false }
+        try Task.checkCancellation()
+
+        switch backend {
+        case .appleFoundationModels:
+            container = nil
+            loadedDirectory = nil
+            return try await AppleFoundationDescriptionBackend.analyzeImage(
+                prompt: prompt,
+                instructions: instructions,
+                image: cgImage
+            )
+        case .localModel(let modelDirectory):
+            let accessing = modelDirectory.startAccessingSecurityScopedResource()
+            defer { if accessing { modelDirectory.stopAccessingSecurityScopedResource() } }
+            if loadedDirectory != modelDirectory || container == nil {
+                container = nil
+                loadedDirectory = nil
+                let config = ModelConfiguration(directory: modelDirectory, extraEOSTokens: ["<end_of_turn>"])
+                container = try await vlmFactory.loadContainer(configuration: config)
+                loadedDirectory = modelDirectory
+            }
+            guard let container else { throw DescriptionAssistantError.modelNotInstalled }
+            try Task.checkCancellation()
+            let fullPrompt = "\(instructions)\n\n\(prompt)"
+            let ciImage = CIImage(cgImage: cgImage)
+            return try await container.perform { context in
+                let input = try await context.processor.prepare(
+                    input: UserInput(prompt: fullPrompt, images: [.ciImage(ciImage)])
+                )
+                guard input.text.tokens.size <= 3_072 else { throw DescriptionAssistantError.inputTooLong }
+                let iterator = try TokenIterator(
+                    input: input,
+                    model: context.model,
+                    parameters: GenerateParameters(maxTokens: 192, temperature: 0.0)
+                )
+                let (stream, generationTask) = MLXLMCommon.generateTask(
+                    promptTokenCount: input.text.tokens.size,
+                    modelConfiguration: context.configuration,
+                    tokenizer: context.tokenizer,
+                    iterator: iterator
+                )
+                let output = await withTaskCancellationHandler {
+                    var text = ""
+                    for await generation in stream {
+                        if case .chunk(let chunk) = generation { text += chunk }
+                    }
+                    await generationTask.value
+                    return text
+                } onCancel: {
+                    generationTask.cancel()
+                }
+                try Task.checkCancellation()
+                return output.trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+        }
+    }
+
     nonisolated static func supportsImages(_ directory: URL) -> Bool {
         guard !DescriptionModelDiscovery.isGGUF(directory) else { return false }
         let accessing = directory.startAccessingSecurityScopedResource()

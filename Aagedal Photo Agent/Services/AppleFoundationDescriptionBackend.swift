@@ -107,4 +107,42 @@ nonisolated enum AppleFoundationDescriptionBackend {
         throw DescriptionAssistantError.appleModelUnavailable(availability.message)
         #endif
     }
+
+    /// Lightweight vision JSON analysis for Advanced Auto Draft, isolated in a fresh session
+    /// with custom instructions so caption formatting never interferes.
+    static func analyzeImage(prompt: String, instructions: String, image: CGImage) async throws -> String {
+        try Task.checkCancellation()
+        #if compiler(>=6.4)
+        guard #available(macOS 27.0, *) else {
+            throw DescriptionAssistantError.appleModelUnavailable(availability.message)
+        }
+        let model = SystemLanguageModel.default
+        if case .unavailable(let reason) = availability {
+            throw DescriptionAssistantError.appleModelUnavailable(reason)
+        }
+        try validateImageSupport(imageSupplied: true, supported: model.capabilities.contains(.vision))
+        let session = LanguageModelSession(model: model, instructions: instructions)
+        do {
+            let input = Prompt {
+                prompt
+                Attachment(image)
+            }
+            let response = try await session.respond(
+                to: input,
+                options: GenerationOptions(temperature: 0.0, maximumResponseTokens: 192)
+            )
+            try Task.checkCancellation()
+            return response.content.trimmingCharacters(in: .whitespacesAndNewlines)
+        } catch let error as LanguageModelError {
+            try Task.checkCancellation()
+            switch error {
+            case .contextSizeExceeded: throw DescriptionAssistantError.inputTooLong
+            case .guardrailViolation, .refusal: throw DescriptionAssistantError.appleRefusal
+            default: throw DescriptionAssistantError.appleGenerationFailed
+            }
+        }
+        #else
+        throw DescriptionAssistantError.appleModelUnavailable(availability.message)
+        #endif
+    }
 }

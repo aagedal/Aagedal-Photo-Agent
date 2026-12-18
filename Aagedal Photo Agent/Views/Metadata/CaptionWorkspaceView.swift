@@ -375,7 +375,7 @@ struct CaptionWorkspaceView: View {
                  .saveAsJPEG, .saveAsPNG, .archiveRAW,
                  .rotateClockwise, .rotateCounterclockwise,
                  .renameSelected, .duplicateSelected,
-                 .resetAllEdits, .removeAllIPTC,
+                 .autoDraftSelected, .resetAllEdits, .removeAllIPTC,
                  .showImport, .showWebImport, .backupEditedFiles, .backupEditedFilesForFolder,
                  .openInInternalEditor, .openInExternalEditor,
                  .deleteSelected, .moveRejectedToFolder,

@@ -4,13 +4,17 @@ import AppKit
 import CoreGraphics
 import ImageIO
 import Accelerate
+import UniformTypeIdentifiers
 
 nonisolated struct FaceDetectionService: Sendable {
 
-    /// Vision, ArcFace (112 px), and persisted face thumbnails (120 px) do not benefit from
-    /// decoding a 24–60 MP source at full resolution. A 4096 px working image retains ample
-    /// detail for the Thorough tile pass while substantially reducing decode time and memory.
-    private static let maxWorkingImageDimension = 4096
+    /// Standard face detection + ArcFace (112 px) + thumbnails (120 px) work at full accuracy
+    /// on a 2048 px working image while decoding 4× fewer pixels than 4096 px. Thorough tiled
+    /// detection and Sports jersey OCR retain 4096 px detail for distant faces and small chest numbers.
+    private static let standardWorkingImageDimension = 2048
+    private static let highDetailWorkingImageDimension = 4096
+    private static let minStandardEmbeddedPreviewDimension = 1200
+    private static let minHighDetailEmbeddedPreviewDimension = 2400
 
     /// The face-identity embedder. Folder faces and (transitively, via copied face
     /// embeddings) the Known People gallery all run through this one embedder, so every
@@ -116,7 +120,11 @@ nonisolated struct FaceDetectionService: Sendable {
     /// Recreate a missing persisted crop without detecting faces or changing identity/group data.
     func regenerateThumbnail(for face: DetectedFace) throws -> Data {
         guard let source = CGImageSourceCreateWithURL(face.imageURL as CFURL, nil),
-              let image = makeWorkingImage(from: source),
+              let image = makeWorkingImage(
+                from: source,
+                imageURL: face.imageURL,
+                highDetail: false
+              ),
               face.faceRect.width > 0, face.faceRect.height > 0,
               let crop = cropFace(from: image, normalizedRect: expandBoundingBox(
                 face.faceRect, by: 0.15, imageSize: CGSize(width: image.width, height: image.height))),
@@ -137,17 +145,29 @@ nonisolated struct FaceDetectionService: Sendable {
             )
         }
         let originalOrientedWidth = orientedPixelWidth(from: imageSource)
-        guard let cgImage = makeWorkingImage(from: imageSource) else {
+        let needsHighDetail = config.tiledDetection || config.sportsModeEnabled
+        guard let cgImage = makeWorkingImage(
+            from: imageSource,
+            imageURL: imageURL,
+            highDetail: needsHighDetail
+        ) else {
             throw NSError(
                 domain: "FaceDetectionService", code: 2,
                 userInfo: [NSLocalizedDescriptionKey: "Failed to decode image at index 0 for \(imageURL.lastPathComponent)"]
             )
         }
 
+        // Reuse one VNImageRequestHandler across face detection and capture-quality scoring so
+        // Vision caches its internal pixel-buffer conversion instead of re-converting the image.
+        let visionHandler = VNImageRequestHandler(cgImage: cgImage, options: [:])
+
         // Use face landmarks request for better quality detection. When tiling is enabled we also
         // scan overlapping sub-regions and merge — Apple's whole-image detector drops small/off-angle
         // faces in group shots, and restricting it to a tile recovers many of them.
-        let faceObservations = try await detectFaceLandmarksTiled(in: cgImage, tiled: config.tiledDetection)
+        let faceObservations = try await detectFaceLandmarksTiled(
+            using: visionHandler,
+            tiled: config.tiledDetection
+        )
 
         let clothingService = ClothingFeatureService()
         let imageSize = CGSize(width: cgImage.width, height: cgImage.height)
@@ -164,7 +184,7 @@ nonisolated struct FaceDetectionService: Sendable {
 
         // Apple's learned face-capture-quality per detected face (blur/lighting/pose/occlusion),
         // reusing the observations we already detected. Index-aligned to faceObservations.
-        let captureQualities = await faceCaptureQualities(for: faceObservations, in: cgImage)
+        let captureQualities = await faceCaptureQualities(for: faceObservations, using: visionHandler)
 
         var results: [(face: DetectedFace, thumbnail: Data)] = []
 
@@ -865,23 +885,26 @@ nonisolated struct FaceDetectionService: Sendable {
     /// Thorough mode uses the cheaper rectangle request for the whole image and each tile, merges
     /// those boxes, then asks Vision for landmarks once using the merged observations as input.
     /// This preserves the tiled detector's recall without repeating landmark extraction seven times.
-    private nonisolated func detectFaceLandmarksTiled(in cgImage: CGImage, tiled: Bool) async throws -> [VNFaceObservation] {
+    private nonisolated func detectFaceLandmarksTiled(
+        using handler: VNImageRequestHandler,
+        tiled: Bool
+    ) async throws -> [VNFaceObservation] {
         guard tiled else {
-            return try await detectFaceLandmarks(in: cgImage)
+            return try await detectFaceLandmarks(using: handler)
         }
 
         // Whole-image boxes are best-centered, so they win duplicate ties over tile detections.
-        var merged = try await detectFaceRectangles(in: cgImage)
+        var merged = try await detectFaceRectangles(using: handler)
 
         for roi in Self.tileRegions() {
-            let tileFaces = try await detectFaceRectangles(in: cgImage, regionOfInterest: roi)
+            let tileFaces = try await detectFaceRectangles(using: handler, regionOfInterest: roi)
             for face in tileFaces where !merged.contains(where: { Self.iou($0.boundingBox, face.boundingBox) >= Self.mergeIoUThreshold }) {
                 merged.append(face)
             }
         }
 
         guard !merged.isEmpty else { return [] }
-        return try await detectFaceLandmarks(in: cgImage, inputFaceObservations: merged)
+        return try await detectFaceLandmarks(using: handler, inputFaceObservations: merged)
     }
 
     /// The set of overlapping regions-of-interest (normalized, bottom-left origin) tiling the image.
@@ -910,14 +933,13 @@ nonisolated struct FaceDetectionService: Sendable {
 
     /// Detect face landmarks, optionally restricted to boxes found by a prior rectangle pass.
     private nonisolated func detectFaceLandmarks(
-        in cgImage: CGImage,
+        using handler: VNImageRequestHandler,
         inputFaceObservations: [VNFaceObservation]? = nil
     ) async throws -> [VNFaceObservation] {
         // Synchronous `perform`, no continuation: a failing request can both report its error
         // to a completion handler and throw, which would resume a continuation twice.
         let request = VNDetectFaceLandmarksRequest()
         request.inputFaceObservations = inputFaceObservations
-        let handler = VNImageRequestHandler(cgImage: cgImage, options: [:])
         try handler.perform([request])
         // Only faces with valid landmarks: at least one eye detected.
         return (request.results ?? []).filter { observation in
@@ -929,28 +951,28 @@ nonisolated struct FaceDetectionService: Sendable {
     /// Apple `VNDetectFaceCaptureQuality` for already-detected faces, returned aligned (by index)
     /// to `observations`. Reuses the existing detections via `inputFaceObservations`; results are
     /// matched back by observation UUID. Returns `nil` for any face whose quality couldn't be scored.
-    private nonisolated func faceCaptureQualities(for observations: [VNFaceObservation], in cgImage: CGImage) async -> [Float?] {
+    private nonisolated func faceCaptureQualities(
+        for observations: [VNFaceObservation],
+        using handler: VNImageRequestHandler
+    ) async -> [Float?] {
         guard !observations.isEmpty else { return [] }
-        return await withCheckedContinuation { continuation in
-            let request = VNDetectFaceCaptureQualityRequest()
-            request.inputFaceObservations = observations
-            let handler = VNImageRequestHandler(cgImage: cgImage, options: [:])
-            do {
-                try handler.perform([request])
-                let scored = request.results ?? []
-                var byUUID: [UUID: Float] = [:]
-                for face in scored where face.faceCaptureQuality != nil {
-                    byUUID[face.uuid] = face.faceCaptureQuality
-                }
-                continuation.resume(returning: observations.map { byUUID[$0.uuid] })
-            } catch {
-                continuation.resume(returning: [Float?](repeating: nil, count: observations.count))
+        let request = VNDetectFaceCaptureQualityRequest()
+        request.inputFaceObservations = observations
+        do {
+            try handler.perform([request])
+            let scored = request.results ?? []
+            var byUUID: [UUID: Float] = [:]
+            for face in scored where face.faceCaptureQuality != nil {
+                byUUID[face.uuid] = face.faceCaptureQuality
             }
+            return observations.map { byUUID[$0.uuid] }
+        } catch {
+            return [Float?](repeating: nil, count: observations.count)
         }
     }
 
     private nonisolated func detectFaceRectangles(
-        in cgImage: CGImage,
+        using handler: VNImageRequestHandler,
         regionOfInterest: CGRect? = nil
     ) async throws -> [VNFaceObservation] {
         // Synchronous `perform`, no continuation (see `detectFaceLandmarks`).
@@ -958,7 +980,6 @@ nonisolated struct FaceDetectionService: Sendable {
         if let regionOfInterest {
             request.regionOfInterest = regionOfInterest
         }
-        let handler = VNImageRequestHandler(cgImage: cgImage, options: [:])
         try handler.perform([request])
         return request.results ?? []
     }
@@ -979,13 +1000,48 @@ nonisolated struct FaceDetectionService: Sendable {
 
     // MARK: - Image Processing
 
-    /// Decode and orient a bounded working image in one ImageIO operation. The fallback keeps
-    /// compatibility with image formats for which ImageIO cannot synthesize a thumbnail.
-    private func makeWorkingImage(from imageSource: CGImageSource) -> CGImage? {
+    /// Decode and orient a bounded working image in one ImageIO operation. For RAW files, prefers
+    /// a high-resolution embedded JPEG preview when one meets the resolution floor — avoiding full
+    /// 24–60 MP RAW demosaic (~15 ms vs ~800 ms per photo). Falls back to ImageIO decode otherwise.
+    private func makeWorkingImage(
+        from imageSource: CGImageSource,
+        imageURL: URL,
+        highDetail: Bool
+    ) -> CGImage? {
+        let maxDimension = highDetail ? Self.highDetailWorkingImageDimension : Self.standardWorkingImageDimension
+        let minEmbeddedDimension = highDetail
+            ? Self.minHighDetailEmbeddedPreviewDimension
+            : Self.minStandardEmbeddedPreviewDimension
+
+        if FullScreenImageCache.isRawFile(imageURL) {
+            let embeddedOptions: [CFString: Any] = [
+                kCGImageSourceCreateThumbnailFromImageIfAbsent: false,
+                kCGImageSourceCreateThumbnailWithTransform: true,
+                kCGImageSourceThumbnailMaxPixelSize: maxDimension,
+                kCGImageSourceShouldCacheImmediately: true
+            ]
+            if let embedded = CGImageSourceCreateThumbnailAtIndex(imageSource, 0, embeddedOptions as CFDictionary),
+               max(embedded.width, embedded.height) >= minEmbeddedDimension {
+                return embedded
+            }
+            if CGImageSourceGetCount(imageSource) > 1 {
+                let secondaryOptions: [CFString: Any] = [
+                    kCGImageSourceCreateThumbnailFromImageAlways: true,
+                    kCGImageSourceCreateThumbnailWithTransform: true,
+                    kCGImageSourceThumbnailMaxPixelSize: maxDimension,
+                    kCGImageSourceShouldCacheImmediately: true
+                ]
+                if let secondary = CGImageSourceCreateThumbnailAtIndex(imageSource, 1, secondaryOptions as CFDictionary),
+                   max(secondary.width, secondary.height) >= minEmbeddedDimension {
+                    return secondary
+                }
+            }
+        }
+
         let options: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
             kCGImageSourceCreateThumbnailWithTransform: true,
-            kCGImageSourceThumbnailMaxPixelSize: Self.maxWorkingImageDimension,
+            kCGImageSourceThumbnailMaxPixelSize: maxDimension,
             kCGImageSourceShouldCacheImmediately: true
         ]
         if let image = CGImageSourceCreateThumbnailAtIndex(imageSource, 0, options as CFDictionary) {
@@ -1256,35 +1312,45 @@ nonisolated struct FaceDetectionService: Sendable {
         return context.makeImage()
     }
 
+    /// Render a square aspect-fill JPEG face thumbnail directly via CoreGraphics + ImageIO.
+    /// Lock-free across concurrent worker threads and avoids intermediate AppKit/TIFF conversions.
     private func generateThumbnail(from cgImage: CGImage, size: Int) -> Data? {
-        let nsImage = NSImage(cgImage: cgImage, size: NSSize(width: cgImage.width, height: cgImage.height))
+        guard cgImage.width > 0, cgImage.height > 0, size > 0 else { return nil }
+        let colorSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+        guard let context = CGContext(
+            data: nil,
+            width: size,
+            height: size,
+            bitsPerComponent: 8,
+            bytesPerRow: 0,
+            space: colorSpace,
+            bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
+        ) else { return nil }
 
-        let targetSize = NSSize(width: size, height: size)
-        let thumbnailImage = NSImage(size: targetSize)
-        thumbnailImage.lockFocus()
-
-        let sourceAspect = nsImage.size.width / nsImage.size.height
-        var drawRect: NSRect
+        context.interpolationQuality = .high
+        let side = CGFloat(size)
+        let sourceAspect = CGFloat(cgImage.width) / CGFloat(cgImage.height)
+        let drawRect: CGRect
         if sourceAspect > 1 {
-            let drawHeight = CGFloat(size)
-            let drawWidth = drawHeight * sourceAspect
-            drawRect = NSRect(x: -(drawWidth - CGFloat(size)) / 2, y: 0, width: drawWidth, height: drawHeight)
+            let drawWidth = side * sourceAspect
+            drawRect = CGRect(x: -(drawWidth - side) / 2, y: 0, width: drawWidth, height: side)
         } else {
-            let drawWidth = CGFloat(size)
-            let drawHeight = drawWidth / sourceAspect
-            drawRect = NSRect(x: 0, y: -(drawHeight - CGFloat(size)) / 2, width: drawWidth, height: drawHeight)
+            let drawHeight = side / sourceAspect
+            drawRect = CGRect(x: 0, y: -(drawHeight - side) / 2, width: side, height: drawHeight)
         }
+        context.draw(cgImage, in: drawRect)
 
-        nsImage.draw(in: drawRect, from: .zero, operation: .copy, fraction: 1.0)
-        thumbnailImage.unlockFocus()
-
-        guard let tiffData = thumbnailImage.tiffRepresentation,
-              let bitmap = NSBitmapImageRep(data: tiffData),
-              let jpegData = bitmap.representation(using: .jpeg, properties: [.compressionFactor: 0.8]) else {
-            return nil
-        }
-
-        return jpegData
+        guard let thumbCG = context.makeImage() else { return nil }
+        let data = NSMutableData()
+        guard let dest = CGImageDestinationCreateWithData(
+            data,
+            UTType.jpeg.identifier as CFString,
+            1,
+            nil
+        ) else { return nil }
+        CGImageDestinationAddImage(dest, thumbCG, [kCGImageDestinationLossyCompressionQuality: 0.8] as CFDictionary)
+        guard CGImageDestinationFinalize(dest) else { return nil }
+        return data as Data
     }
 
     // MARK: - Feature Print Comparison

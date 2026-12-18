@@ -373,6 +373,10 @@ struct EditWorkspaceView: View {
     /// Owns image-scoped as-shot neutral data and the white-balance eyedropper lifecycle.
     /// Sampling and Metal publication remain at this view boundary.
     @State private var whiteBalanceSession = DevelopWhiteBalanceSessionCoordinator()
+    @State private var isRunningAutoDraft = false
+    @State private var autoDraftUseFaceDetection = true
+    @State private var autoDraftRequestID: UUID?
+    @State private var autoDraftTask: Task<Void, Never>?
 
     // Image-scoped brush and matte-hover gesture state. Brush preferences survive navigation;
     // active pointer interactions do not.
@@ -941,6 +945,23 @@ struct EditWorkspaceView: View {
         .onChange(of: browserViewModel.selectedImageIDs) { _, _ in
             ensureAtLeastOneSelected()
         }
+        .onChange(of: browserViewModel.isLoading) { wasLoading, isLoading in
+            // Switching folders while Develop is open clears `selectedImageIDs` before the new
+            // folder's `visibleImages` exist. Once the scan finishes, select the first image so
+            // metadata and preview load cleanly instead of idling with an empty selection.
+            if wasLoading && !isLoading {
+                ensureAtLeastOneSelected()
+                if let url = selectedImageURL,
+                   previewSession.activeImageURL != url || (sourceCIImage == nil && !isLoadingPreview) {
+                    loadSelectedImagePreview()
+                }
+            }
+        }
+        .onChange(of: browserViewModel.visibleImages.first?.url) { _, newFirstURL in
+            if browserViewModel.selectedImageIDs.isEmpty, newFirstURL != nil {
+                ensureAtLeastOneSelected()
+            }
+        }
         .onChange(of: selectedImageURL) { oldURL, newURL in
             if oldURL != newURL {
                 restorableDevelopBackup = nil
@@ -1142,6 +1163,9 @@ struct EditWorkspaceView: View {
             case .applyDevelopTemplate(let template):
                 guard canMutateSingleImageDevelop || browserViewModel.selectedImageIDs.count == 1 else { return }
                 performWhenSelectedImageReady("Template") { applyDevelopTemplate(template) }
+            case .autoDraftSelected(let options):
+                guard canRunAutoDraft else { return }
+                runAutoDevelopDraft(options: options)
             case .openFolder, .openRecentFolder, .setRating, .setLabel,
                  .renderSelected, .advancedExportSelected, .renderAll,
                  .saveAsJPEG, .saveAsPNG, .archiveRAW,
@@ -1873,6 +1897,94 @@ struct EditWorkspaceView: View {
                     .accessibilityLabel("Exit Edit View")
                     Spacer()
                     if canEditSingleImage {
+                        HStack(spacing: 2) {
+                            Button {
+                                runAutoDevelopDraft(options: AutoDevelopDraftOptions(
+                                    adjustWhiteBalance: true,
+                                    adjustTone: true,
+                                    adjustColor: true,
+                                    useFaceDetection: autoDraftUseFaceDetection
+                                ))
+                            } label: {
+                                Group {
+                                    if isRunningAutoDraft {
+                                        ProgressView()
+                                            .controlSize(.mini)
+                                            .scaleEffect(0.75)
+                                    } else {
+                                        Image(systemName: "wand.and.stars")
+                                            .font(.system(size: 11))
+                                            .foregroundStyle(.secondary)
+                                    }
+                                }
+                                .frame(width: 16, height: 16)
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(!canRunAutoDraft)
+                            .help("Auto Draft — face-aware exposure, tone, white balance, and color")
+                            .accessibilityLabel("Auto Draft")
+
+                            Menu {
+                                Button("Auto Draft (Fast)") {
+                                    runAutoDevelopDraft(options: AutoDevelopDraftOptions(
+                                        adjustWhiteBalance: true,
+                                        adjustTone: true,
+                                        adjustColor: true,
+                                        useFaceDetection: autoDraftUseFaceDetection,
+                                        mode: .fast
+                                    ))
+                                }
+                                Button("Auto Draft (Advanced)") {
+                                    runAutoDevelopDraft(options: AutoDevelopDraftOptions(
+                                        adjustWhiteBalance: true,
+                                        adjustTone: true,
+                                        adjustColor: true,
+                                        useFaceDetection: autoDraftUseFaceDetection,
+                                        mode: .advanced
+                                    ))
+                                }
+                                Divider()
+                                Button("Auto Tone") {
+                                    runAutoDevelopDraft(options: AutoDevelopDraftOptions(
+                                        adjustWhiteBalance: false,
+                                        adjustTone: true,
+                                        adjustColor: false,
+                                        useFaceDetection: autoDraftUseFaceDetection
+                                    ))
+                                }
+                                Button("Auto White Balance") {
+                                    runAutoDevelopDraft(options: AutoDevelopDraftOptions(
+                                        adjustWhiteBalance: true,
+                                        adjustTone: false,
+                                        adjustColor: false,
+                                        useFaceDetection: autoDraftUseFaceDetection
+                                    ))
+                                }
+                                Button("Auto Color") {
+                                    runAutoDevelopDraft(options: AutoDevelopDraftOptions(
+                                        adjustWhiteBalance: false,
+                                        adjustTone: false,
+                                        adjustColor: true,
+                                        useFaceDetection: autoDraftUseFaceDetection
+                                    ))
+                                }
+                                Divider()
+                                Toggle("Face-Aware Exposure", isOn: $autoDraftUseFaceDetection)
+                            } label: {
+                                Image(systemName: "chevron.down")
+                                    .font(.system(size: 8, weight: .semibold))
+                                    .foregroundStyle(.secondary)
+                                    .padding(.vertical, 3)
+                                    .padding(.horizontal, 1)
+                            }
+                            .menuStyle(.borderlessButton)
+                            .menuIndicator(.hidden)
+                            .fixedSize()
+                            .disabled(!canRunAutoDraft)
+                            .help("Auto Draft options")
+                            .accessibilityLabel("Auto Draft Options")
+                        }
+
                         Menu {
                             if let target = defaultDevelopComparisonTarget {
                                 Button("Compare with \(target.filename)") {
@@ -3177,6 +3289,7 @@ struct EditWorkspaceView: View {
         transientPreview.endImageSession()
         cropSession.endImageSession()
         whiteBalanceSession.endImageSession()
+        cancelAutoDevelopDraft()
         maskInteraction.endImageSession()
         metalSession.endImageSession()
         developComparison.close()
@@ -3376,7 +3489,12 @@ struct EditWorkspaceView: View {
 
     private func ensureAtLeastOneSelected() {
         if !browserViewModel.selectedImageIDs.isEmpty { return }
-        guard let fallback = browserViewModel.lastClickedImageURL ?? browserViewModel.visibleImages.first?.url else { return }
+        let preferredFirst = browserViewModel.visibleImages.first(where: { $0.isImageFile && !$0.isICloudDownloadPending })
+            ?? browserViewModel.visibleImages.first
+        let validAnchor = browserViewModel.lastClickedImageURL.flatMap {
+            browserViewModel.urlToImageIndex[$0] != nil ? $0 : nil
+        }
+        guard let fallback = validAnchor ?? preferredFirst?.url else { return }
         browserViewModel.selectedImageIDs = [fallback]
         browserViewModel.lastClickedImageURL = fallback
     }
@@ -3439,6 +3557,7 @@ struct EditWorkspaceView: View {
         previewRender.beginImageSession()
         interactiveRender.beginImageSession()
         whiteBalanceSession.beginImageSession(selectedImageURL)
+        cancelAutoDevelopDraft()
         aiMaskSelection.beginImageSession(selectedImageURL)
         maskInteraction.beginImageSession(selectedImageURL)
         cropSession.beginImageSession(selectedImageURL, isCropEnabled: isCropEnabled)
@@ -3467,6 +3586,11 @@ struct EditWorkspaceView: View {
         editLog.info("[\(filename)] loadSelectedImagePreview: starting previewTask (isRaw=\(isRaw), maxPx=\(Int(previewMaxPixelSize)), targetOrientation=\(targetOrientation))")
 
         previewTask = Task {
+            // Guarantee the loading spinner clears on every early exit (cancelled decode,
+            // failed Metal upload, iCloud/video item) unless a newer session took over.
+            defer {
+                previewSession.finishPreviewLoad(sessionGeneration: previewSessionGeneration)
+            }
             guard !Task.isCancelled else {
                 editLog.info("[\(filename)] previewTask: cancelled before start")
                 return
@@ -4605,6 +4729,7 @@ struct EditWorkspaceView: View {
             image.cameraRawSettings = newSettings
             image.hasDevelopEdits = newSettings?.hasEffectiveEdits == true
             image.hasCropEdits = newSettings?.crop?.isEffectiveCrop == true
+            image.autoDraftReviewReason = nil
         }
         browserViewModel.thumbnailService.invalidateEditedThumbnail(for: url)
         // The full-screen cache's edited render was baked under the old settings.
@@ -5952,6 +6077,85 @@ struct EditWorkspaceView: View {
         }
         if persistenceIntent == .commit {
             commitEditAdjustments()
+        }
+    }
+
+    private var canRunAutoDraft: Bool {
+        canEditSingleImage
+            && isSelectedImageMetadataReady
+            && sourceCIImage != nil
+            && !isRunningAutoDraft
+    }
+
+    private func cancelAutoDevelopDraft() {
+        autoDraftTask?.cancel()
+        autoDraftTask = nil
+        autoDraftRequestID = nil
+        isRunningAutoDraft = false
+    }
+
+    private func runAutoDevelopDraft(options: AutoDevelopDraftOptions) {
+        guard canRunAutoDraft,
+              let imageURL = selectedImageURL,
+              let source = sourceCIImage else { return }
+
+        cancelAutoDevelopDraft()
+        let requestID = UUID()
+        autoDraftRequestID = requestID
+        isRunningAutoDraft = true
+
+        let usesIncremental = usesIncrementalWhiteBalance
+        let isRawSource = SupportedImageFormats.isRaw(url: imageURL) && !isEditingEmbeddedRAWPreview
+        let context = AutoDevelopSourceContext(
+            usesIncrementalWhiteBalance: usesIncremental,
+            asShotNeutralTemperature: asShotTemperatureKelvin,
+            asShotNeutralTint: asShotTintValue,
+            sourceHasHDRHeadroom: isRawSource,
+            exifOrientation: selectedImageOrientation
+        )
+        let existingSettings = metadataViewModel.editingMetadata.cameraRaw
+        let vlmAdvisor: AutoDevelopVLMAdvisor = options.mode == .advanced
+            ? AutoDevelopVLMAdvisor.live(backend: AutoDevelopVLMAdvisor.resolveConfiguredVisionBackend())
+            : .disabled
+
+        autoDraftTask = Task {
+            let result = await Task.detached(priority: .userInitiated) { () -> AutoDevelopDraftResult? in
+                guard !Task.isCancelled else { return nil }
+                return await AutoDevelopDraftService().generateDraftAsync(
+                    for: source,
+                    context: context,
+                    existingSettings: existingSettings,
+                    options: options,
+                    vlmAdvisor: vlmAdvisor
+                )
+            }.value
+
+            guard !Task.isCancelled,
+                  autoDraftRequestID == requestID,
+                  selectedImageURL == imageURL else { return }
+
+            autoDraftTask = nil
+            autoDraftRequestID = nil
+            isRunningAutoDraft = false
+
+            guard let result else {
+                workspaceSession.showNotice("Could not compute auto draft")
+                return
+            }
+
+            updateCameraRaw(actionName: options.actionName) { cameraRaw in
+                cameraRaw = result.applying(
+                    to: cameraRaw,
+                    options: options,
+                    usesIncrementalWhiteBalance: usesIncremental
+                )
+            }
+            renderPreview()
+            commitEditAdjustments()
+            browserViewModel.updateImagesInPlace([imageURL]) { image in
+                image.autoDraftReviewReason = result.diagnostics.reviewSummary
+            }
+            workspaceSession.showNotice(result.diagnostics.summaryNotice)
         }
     }
 

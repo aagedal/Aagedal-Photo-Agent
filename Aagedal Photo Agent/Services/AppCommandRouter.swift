@@ -22,6 +22,7 @@ enum AppCommand: Equatable, Sendable {
     case rotateCounterclockwise
     case renameSelected
     case duplicateSelected
+    case autoDraftSelected(AutoDevelopDraftOptions)
     case resetAllEdits
     case removeAllIPTC
     case showImport
@@ -76,7 +77,7 @@ extension AppCommand {
     var actsOnBrowserSelection: Bool {
         switch self {
         case .renderSelected, .advancedExportSelected, .saveAsJPEG, .saveAsPNG, .archiveRAW,
-             .renameSelected, .duplicateSelected, .resetAllEdits, .removeAllIPTC,
+             .renameSelected, .duplicateSelected, .autoDraftSelected, .resetAllEdits, .removeAllIPTC,
              .backupEditedFiles, .openInInternalEditor, .openInExternalEditor,
              .uploadSelected, .processVariablesSelected, .transcribeVoiceMemosSelected,
              .showTemplatePalette, .applyTemplateShortcut, .renderAndSignSelected,

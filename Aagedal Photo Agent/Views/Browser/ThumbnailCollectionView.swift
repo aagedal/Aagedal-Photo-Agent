@@ -423,6 +423,47 @@ final class ThumbnailCollectionView: NSCollectionView {
             && viewModel.selectedImages.allSatisfy(\.isImageFile)
         menu.addItem(descriptionItem)
 
+        let autoDraftEligibleCount = viewModel.autoDraftEligibleCountForSelection()
+        let isQueueRunning = viewModel.isRunningAutoDevelopBatch
+        let fastTitle: String
+        let advancedTitle: String
+        if isQueueRunning {
+            if autoDraftEligibleCount > 1 {
+                fastTitle = "Add \(autoDraftEligibleCount) Photos to Auto Draft (Fast)"
+                advancedTitle = "Add \(autoDraftEligibleCount) Photos to Auto Draft (Advanced)"
+            } else if autoDraftEligibleCount == 1 {
+                fastTitle = "Add to Auto Draft Queue (Fast)"
+                advancedTitle = "Add to Auto Draft Queue (Advanced)"
+            } else {
+                fastTitle = "Auto Draft (Already Queued)"
+                advancedTitle = "Auto Draft (Advanced — Already Queued)"
+            }
+        } else if autoDraftEligibleCount > 1 {
+            fastTitle = "Auto Draft (Fast) — \(autoDraftEligibleCount) Photos"
+            advancedTitle = "Auto Draft (Advanced) — \(autoDraftEligibleCount) Photos"
+        } else {
+            fastTitle = "Auto Draft (Fast)"
+            advancedTitle = "Auto Draft (Advanced)"
+        }
+
+        let fastDraftItem = NSMenuItem(title: fastTitle, action: #selector(contextAutoDraftFast(_:)), keyEquivalent: "")
+        fastDraftItem.target = self
+        fastDraftItem.isEnabled = autoDraftEligibleCount > 0
+        fastDraftItem.toolTip = "Fast algorithmic + face-aware Auto Draft in the background. You can queue more photos while it runs."
+        menu.addItem(fastDraftItem)
+
+        let advancedDraftItem = NSMenuItem(title: advancedTitle, action: #selector(contextAutoDraftAdvanced(_:)), keyEquivalent: "")
+        advancedDraftItem.target = self
+        advancedDraftItem.isEnabled = autoDraftEligibleCount > 0
+        advancedDraftItem.toolTip = "Adds Vision subject/background segmentation, scene classification, and optional local vision-model guidance."
+        menu.addItem(advancedDraftItem)
+
+        if viewModel.hasFlaggedAutoDraftSelection {
+            let clearFlagItem = NSMenuItem(title: "Clear Auto Draft Review Flag", action: #selector(contextClearAutoDraftReviewFlag(_:)), keyEquivalent: "")
+            clearFlagItem.target = self
+            menu.addItem(clearFlagItem)
+        }
+
         // Copy File Path(s)
         let copyItem = NSMenuItem(title: "Copy File Path(s)", action: #selector(contextCopyFilePaths(_:)), keyEquivalent: "")
         copyItem.target = self
@@ -595,6 +636,22 @@ final class ThumbnailCollectionView: NSCollectionView {
     @objc private func contextImproveDescriptions(_ sender: NSMenuItem) {
         onFocus?()
         onImproveDescriptions?()
+    }
+
+    @objc private func contextAutoDraftFast(_ sender: NSMenuItem) {
+        onFocus?()
+        commandRouter?.send(.autoDraftSelected(.all))
+    }
+
+    @objc private func contextAutoDraftAdvanced(_ sender: NSMenuItem) {
+        onFocus?()
+        commandRouter?.send(.autoDraftSelected(.advanced))
+    }
+
+    @objc private func contextClearAutoDraftReviewFlag(_ sender: NSMenuItem) {
+        guard let viewModel else { return }
+        onFocus?()
+        viewModel.clearAutoDraftReviewFlags(for: viewModel.selectedImageIDs)
     }
 
     @objc private func contextTranscribeVoiceMemos(_ sender: NSMenuItem) {

@@ -281,6 +281,14 @@ struct Aagedal_Photo_AgentApp: App {
 
                 Divider()
 
+                Button("Auto Draft (Fast)") {
+                    commandRouter.send(.autoDraftSelected(.all))
+                }
+
+                Button("Auto Draft (Advanced)") {
+                    commandRouter.send(.autoDraftSelected(.advanced))
+                }
+
                 Button("Reset All Edits") {
                     commandRouter.send(.resetAllEdits)
                 }

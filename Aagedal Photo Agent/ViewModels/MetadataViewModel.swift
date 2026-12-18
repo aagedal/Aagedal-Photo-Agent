@@ -1747,6 +1747,19 @@ final class MetadataViewModel {
         metadataLoadGeneration += 1
     }
 
+    /// Mirrors an out-of-editor Develop change (e.g., background Browser batch Auto Draft) into
+    /// the live metadata session without disturbing unsaved descriptive IPTC edits.
+    func syncExternalCameraRawUpdate(for url: URL, cameraRaw: CameraRawSettings?) {
+        guard selectedURLs == [url] else { return }
+        editingMetadata.cameraRaw = cameraRaw
+        originalImageMetadata?.cameraRaw = cameraRaw
+        metadata?.cameraRaw = cameraRaw
+        previousEditingMetadata?.cameraRaw = cameraRaw
+        xmpMetadata?.cameraRaw = cameraRaw
+        developSettingsReplacementGeneration += 1
+        metadataLoadGeneration += 1
+    }
+
     func importEmbeddedCrop() {
         guard let embeddedCrop = embeddedCropForImport else { return }
         if editingMetadata.cameraRaw == nil {

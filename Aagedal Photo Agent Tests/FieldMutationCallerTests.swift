@@ -2170,14 +2170,21 @@ struct PersonShownCorrectionTests {
         await model.waitForCurrentFaceDataPersistence()
     }
 
-    @Test("Face edits, Apply and deletion are refused while the folder is scanning instead of being lost")
+    @Test("Interactive scan allows live group naming and preserves edits across completion while still blocking photo file writes")
     @MainActor
-    func editsRefusedDuringScan() async throws {
+    func liveEditsPreservedAndPhotoWritesRefusedDuringScan() async throws {
         let folder = try makeFolder("scanning")
         defer { try? FileManager.default.removeItem(at: folder) }
         let photo = folder.appendingPathComponent("a.jpg")
         try Data([1]).write(to: photo)
-        let data = makeData(folder: folder, [GroupSpec(name: "Ann", applied: nil, photos: [photo])])
+        let photo2 = folder.appendingPathComponent("b.jpg")
+        try Data([2]).write(to: photo2)
+        var data = makeData(folder: folder, [GroupSpec(name: "Ann", applied: nil, photos: [photo])])
+        if let attrs = try? FileManager.default.attributesOfItem(atPath: photo.path),
+           let modDate = attrs[.modificationDate] as? Date,
+           let size = (attrs[.size] as? NSNumber)?.int64Value {
+            data.scannedFiles[photo.path] = FileSignature(modificationDate: modDate, fileSize: size)
+        }
         let gate = PersonShownScanGate()
         let recorder = FieldMutationCallerRecorder()
         let model = try makeModel(data, recorder: recorder, scanDetector: { _, _ in
@@ -2185,27 +2192,98 @@ struct PersonShownCorrectionTests {
             return .init(faces: [])
         })
         let groupID = data.groups[0].id
-        let submission = model.scheduleFolderScan(imageURLs: [photo], folderURL: folder)
+        let submission = model.scheduleFolderScan(imageURLs: [photo, photo2], folderURL: folder)
         let deadline = ContinuousClock.now + .seconds(10)
         while !(await gate.entered), ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(5)) }
         #expect(await gate.entered)
-        #expect(model.faceEditingPausedForScan(folderURL: folder))
+        #expect(!model.faceEditingPausedForScan(folderURL: folder))
 
-        model.nameGroup(groupID, name: "Lost Edit")
-        #expect(model.faceData?.groups.first?.name == "Ann")
-        #expect(model.errorMessage == FaceRecognitionViewModel.scanInProgressEditRefusal)
+        // Interactive naming works live while the scan is in flight.
+        model.nameGroup(groupID, name: "Live Rename")
+        #expect(model.faceData?.groups.first(where: { $0.id == groupID })?.name == "Live Rename")
+
+        // Writing metadata to photo files or trashing photos stays refused until the scan completes.
         var completions = 0
         model.applyAllNamesToMetadata(images: [ImageFile(url: photo)], folderURL: folder) { completions += 1 }
         #expect(completions == 1)
-        let deletion = await model.deleteGroup(groupID, includePhotos: false)
-        if case .failed(let message) = deletion.faceDataDisposition {
-            #expect(message == FaceRecognitionViewModel.scanInProgressEditRefusal)
-        } else { Issue.record("Deletion during a scan must be refused") }
+        #expect(model.errorMessage == FaceRecognitionViewModel.scanInProgressFileWriteRefusal)
+
+        let trashDeletion = await model.deleteGroup(groupID, includePhotos: true)
+        if case .failed(let message) = trashDeletion.faceDataDisposition {
+            #expect(message == FaceRecognitionViewModel.scanInProgressFileWriteRefusal)
+        } else { Issue.record("Photo trashing during a scan must be refused") }
 
         await gate.release()
         _ = await submission.completion()
         #expect(!model.faceEditingPausedForScan(folderURL: folder))
+        #expect(model.faceData?.groups.first(where: { $0.id == groupID })?.name == "Live Rename")
+        #expect(FaceDataStorageService().loadFaceData(for: folder)?.groups.first(where: { $0.id == groupID })?.name == "Live Rename")
         #expect(await recorder.captured.isEmpty)
+    }
+
+    @Test("LiveFaceScanReconciler preserves renames, follows merge redirects, and avoids resurrecting deleted groups")
+    func liveScanReconcilerHandlesConcurrentUserEdits() {
+        let folder = URL(fileURLWithPath: "/tmp/live-scan-reconcile")
+        let photoA = folder.appendingPathComponent("a.jpg")
+        let photoB = folder.appendingPathComponent("b.jpg")
+        let photoC = folder.appendingPathComponent("c.jpg")
+
+        let now = Date()
+        let f1 = DetectedFace(id: UUID(), imageURL: photoA, faceRect: .zero, featurePrintData: Data([1]), detectedAt: now)
+        let f2 = DetectedFace(id: UUID(), imageURL: photoA, faceRect: .zero, featurePrintData: Data([2]), detectedAt: now)
+        let f3 = DetectedFace(id: UUID(), imageURL: photoB, faceRect: .zero, featurePrintData: Data([3]), detectedAt: now)
+        let f4 = DetectedFace(id: UUID(), imageURL: photoC, faceRect: .zero, featurePrintData: Data([4]), detectedAt: now)
+
+        let mergedSourceID = UUID()
+        let survivingGroupID = UUID()
+        let deletedGroupID = UUID()
+
+        var live = FolderFaceData(
+            folderURL: folder,
+            faces: [
+                DetectedFace(id: f1.id, imageURL: photoA, faceRect: .zero, featurePrintData: Data([1]), groupID: survivingGroupID, detectedAt: now),
+                DetectedFace(id: f2.id, imageURL: photoA, faceRect: .zero, featurePrintData: Data([2]), groupID: survivingGroupID, detectedAt: now),
+            ],
+            groups: [
+                FaceGroup(id: survivingGroupID, name: "Erling Haaland", representativeFaceID: f1.id, faceIDs: [f1.id, f2.id]),
+            ],
+            lastScanDate: now,
+            scanComplete: false
+        )
+
+        // Worker clustered f3 into mergedSourceID (which user merged into survivingGroupID)
+        // and f4 into deletedGroupID (which user deleted while worker was clustering).
+        let clusteredGroups: [FaceGroup] = [
+            FaceGroup(id: mergedSourceID, name: nil, representativeFaceID: f2.id, faceIDs: [f2.id, f3.id]),
+            FaceGroup(id: deletedGroupID, name: nil, representativeFaceID: f4.id, faceIDs: [f4.id]),
+        ]
+        let delta = LiveFaceScanReconciler.computeDelta(
+            pendingFaces: [f3, f4],
+            existingGroupIDs: [mergedSourceID, deletedGroupID],
+            clusteredGroups: clusteredGroups,
+            newNumbers: [],
+            newScannedFiles: [photoB.path: FileSignature(modificationDate: Date(), fileSize: 10)]
+        )
+
+        LiveFaceScanReconciler.applyDelta(
+            delta,
+            to: &live,
+            groupRedirects: [mergedSourceID: survivingGroupID],
+            deletedGroupIDs: [deletedGroupID],
+            deletedFaceIDs: []
+        )
+
+        // f3 lands in survivingGroupID and preserves the user's name.
+        let surviving = live.groups.first(where: { $0.id == survivingGroupID })
+        #expect(surviving?.name == "Erling Haaland")
+        #expect(surviving?.faceIDs.contains(f3.id) == true)
+
+        // deletedGroupID is not resurrected; f4 gets a fresh unnamed group instead.
+        #expect(!live.groups.contains(where: { $0.id == deletedGroupID }))
+        let f4Live = live.faces.first(where: { $0.id == f4.id })
+        #expect(f4Live?.groupID != nil)
+        #expect(f4Live?.groupID != deletedGroupID)
+        #expect(live.scannedFiles[photoB.path] != nil)
     }
 
     @Test("A copied or moved folder's face data is rebased; edits and Apply target the open folder")

@@ -296,7 +296,7 @@ extension MainViewMode {
         case .deleteSelected, .moveRejectedToFolder,
              .rotateClockwise, .rotateCounterclockwise,
              .renameSelected, .duplicateSelected,
-             .resetAllEdits, .removeAllIPTC,
+             .autoDraftSelected, .resetAllEdits, .removeAllIPTC,
              .setRating, .setLabel,
              .processVariablesSelected, .processVariablesAll,
              .showTemplatePalette, .applyTemplateShortcut, .applyDevelopTemplate,
@@ -361,7 +361,7 @@ private struct SafetyAndCullingHandlers: ViewModifier {
                      .selectPreviousImage, .selectNextImage,
                      .rotateClockwise, .rotateCounterclockwise,
                      .renameSelected, .duplicateSelected,
-                     .resetAllEdits, .removeAllIPTC,
+                     .autoDraftSelected, .resetAllEdits, .removeAllIPTC,
                      .showImport, .showWebImport, .openInInternalEditor, .openInExternalEditor,
                      .deleteSelected,
                      .addNewMask, .removeOrResetSelectedEditLayer, .toggleHDR,
@@ -498,6 +498,10 @@ struct ContentView: View {
     @State private var renderExportTask: Task<Void, Never>?
     @State private var lastBatchResult: BatchOperationResult?
     @State private var isBatchResultExpanded = false
+    /// Imported image URLs queued to run face scanning after an active post-import Auto Draft finishes.
+    @State private var pendingPostAutoDraftFaceScanURLs: [URL] = []
+    /// Folders queued for sequential post-import face scanning (handles multi-subfolder date imports).
+    @State private var pendingPostImportFaceScanFolders: [URL] = []
     @State private var scopeViewModel = ScopeViewModel()
     @State private var scopeImageTask: Task<Void, Never>?
     @State private var analysisWorkspaceModel = AnalysisWorkspaceModel()
@@ -1207,6 +1211,9 @@ struct ContentView: View {
                     performAfterMetadataFileOperation { renameSelectedAfterOverlappingBatch() }
                 case .duplicateSelected:
                     performAfterCaptionFlush { browserViewModel.duplicateSelectedImages() }
+                case .autoDraftSelected(let options):
+                    guard mainViewMode != .editing else { break }
+                    performAfterCaptionFlush { runAutoDraftBatchOnSelected(options: options) }
                 case .resetAllEdits:
                     performAfterCaptionFlush { browserViewModel.confirmResetAllEdits() }
                 case .removeAllIPTC:
@@ -1280,6 +1287,18 @@ struct ContentView: View {
             }
             .onReceive(NotificationCenter.default.publisher(for: .importCompleted)) { notification in
                 handleImportCompleted(notification)
+            }
+            .onChange(of: faceRecognitionViewModel.isScanning) { wasScanning, isScanning in
+                guard wasScanning, !isScanning, !pendingPostImportFaceScanFolders.isEmpty else { return }
+                startNextPostImportFaceScan()
+            }
+            .onChange(of: browserViewModel.isRunningAutoDevelopBatch) { wasRunning, isRunning in
+                guard wasRunning, !isRunning, !pendingPostAutoDraftFaceScanURLs.isEmpty else { return }
+                let deferredFaceURLs = pendingPostAutoDraftFaceScanURLs
+                pendingPostAutoDraftFaceScanURLs.removeAll()
+                if lastBatchResult?.outcome != .cancelled {
+                    enqueuePostImportFaceScan(for: deferredFaceURLs)
+                }
             }
             .onReceive(NotificationCenter.default.publisher(for: .templatesStorageDidChange)) { _ in
                 templateViewModel.loadTemplates()
@@ -1405,9 +1424,16 @@ struct ContentView: View {
                         mainViewMode = .comparison
                         return
                     }
-                    guard opensEditWorkspaceAfterFullScreenDismissal else { return }
-                    opensEditWorkspaceAfterFullScreenDismissal = false
-                    openEditWorkspace()
+                    if opensEditWorkspaceAfterFullScreenDismissal {
+                        opensEditWorkspaceAfterFullScreenDismissal = false
+                        openEditWorkspace()
+                        return
+                    }
+                    if mainViewMode == .browser {
+                        browserViewModel.shouldRestoreGridFocus = true
+                    } else if mainViewMode == .faceManagement {
+                        faceSelectionState.focusRequestToken &+= 1
+                    }
                 }
             )
             .cleanFeedPresenter(controller: CleanFeedController.shared, panes: panes)
@@ -1847,12 +1873,16 @@ struct ContentView: View {
         let metadata = metadataViewModel
         let faces = faceRecognitionViewModel
         let voiceMemos = voiceMemoBatchModel
+        let paneCoordinator = panes
         BackgroundOperationMonitor.shared.registerSource("mainWindow") {
             var running: [String] = []
             if metadata.isProcessingFolder { running.append("a metadata batch write") }
             if faces.hasPendingFieldMutationWrites { running.append("a Person Shown write") }
             if voiceMemos.isRunning { running.append("a voice memo transcription batch") }
             if faces.isScanning { running.append("a face scan") }
+            if paneCoordinator.panes.contains(where: \.isRunningAutoDevelopBatch) {
+                running.append("an Auto Draft batch")
+            }
             return running
         }
     }
@@ -3246,14 +3276,114 @@ struct ContentView: View {
         }
     }
 
+    private func runAutoDraftBatchOnSelected(options: AutoDevelopDraftOptions) {
+        let targetPane = browserViewModel
+        targetPane.runAutoDevelopBatch(
+            options: options,
+            onPhotoUpdated: { [self] url, updatedSettings in
+                metadataViewModel.syncExternalCameraRawUpdate(for: url, cameraRaw: updatedSettings)
+                if scopesExpanded, browserViewModel.selectedImageIDs == [url] {
+                    reloadBrowseScopeImage()
+                }
+            },
+            onComplete: { [self] result in
+                isBatchResultExpanded = false
+                lastBatchResult = result
+            }
+        )
+    }
+
     private func handleImportCompleted(_ notification: NotificationCenter.Publisher.Output) {
-        // Import already opened the folder on start — nothing else needed.
+        guard let userInfo = notification.userInfo,
+              let importedURLs = userInfo[ImportCompletedUserInfoKey.importedImageURLs] as? [URL],
+              !importedURLs.isEmpty else {
+            return
+        }
+        let rawMode = userInfo[ImportCompletedUserInfoKey.autoDraftMode] as? String
+        let mode = rawMode.flatMap(ImportAutoDraftMode.init(rawValue:)) ?? .off
+        let autoFaceScan = (userInfo[ImportCompletedUserInfoKey.autoFaceScanAfterImport] as? Bool) ?? false
+        let folderURL = notification.object as? URL
+
+        // Refresh the active browser pane if it's viewing the import folder so newly copied
+        // thumbnails appear immediately before post-import processing runs.
+        if let folderURL, browserViewModel.currentFolderURL == folderURL {
+            browserViewModel.refreshCurrentFolderIfNeeded()
+        }
+
+        if let options = mode.draftOptions {
+            if autoFaceScan {
+                pendingPostAutoDraftFaceScanURLs.append(contentsOf: importedURLs)
+            }
+            browserViewModel.enqueueAutoDevelopBatch(
+                urls: importedURLs,
+                options: options,
+                sourceFolderURL: folderURL,
+                onPhotoUpdated: { [self] url, updatedSettings in
+                    metadataViewModel.syncExternalCameraRawUpdate(for: url, cameraRaw: updatedSettings)
+                    if scopesExpanded, browserViewModel.selectedImageIDs == [url] {
+                        reloadBrowseScopeImage()
+                    }
+                },
+                onComplete: { [self] result in
+                    isBatchResultExpanded = false
+                    lastBatchResult = result
+                    let deferredFaceURLs = pendingPostAutoDraftFaceScanURLs
+                    pendingPostAutoDraftFaceScanURLs.removeAll()
+                    if result.outcome != .cancelled, !deferredFaceURLs.isEmpty {
+                        enqueuePostImportFaceScan(for: deferredFaceURLs)
+                    }
+                }
+            )
+        } else if autoFaceScan {
+            enqueuePostImportFaceScan(for: importedURLs)
+        }
+    }
+
+    private func enqueuePostImportFaceScan(for importedImageURLs: [URL]) {
+        guard faceRecognitionViewModel.faceModelAvailability.isAvailable else { return }
+        var seen = Set(pendingPostImportFaceScanFolders.map(\.standardizedFileURL))
+        for url in importedImageURLs {
+            let folder = url.deletingLastPathComponent().standardizedFileURL
+            if seen.insert(folder).inserted {
+                pendingPostImportFaceScanFolders.append(folder)
+            }
+        }
+        if !faceRecognitionViewModel.isScanning {
+            startNextPostImportFaceScan()
+        }
+    }
+
+    private func startNextPostImportFaceScan() {
+        guard !faceRecognitionViewModel.isScanning,
+              faceRecognitionViewModel.faceModelAvailability.isAvailable,
+              !pendingPostImportFaceScanFolders.isEmpty else { return }
+
+        let targetFolder = pendingPostImportFaceScanFolders.removeFirst()
+        Task {
+            let imageURLs = await Task.detached(priority: .utility) {
+                let entries = (try? FileManager.default.contentsOfDirectory(
+                    at: targetFolder,
+                    includingPropertiesForKeys: nil,
+                    options: [.skipsHiddenFiles]
+                )) ?? []
+                return entries
+                    .filter { SupportedImageFormats.isSupported(url: $0) }
+                    .sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
+            }.value
+
+            guard !imageURLs.isEmpty else {
+                startNextPostImportFaceScan()
+                return
+            }
+            _ = faceRecognitionViewModel.scanFolder(imageURLs: imageURLs, folderURL: targetFolder)
+        }
     }
 
     private var hasActiveSidebarWork: Bool {
         importViewModel.isImporting || ftpViewModel.isUploading || ftpViewModel.isRendering
             || faceRecognitionViewModel.isScanning || voiceMemoBatchModel.isRunning
             || metadataViewModel.isProcessingFolder || isRenderingEditedFolder
+            || panes.panes.contains(where: \.isRunningAutoDevelopBatch)
     }
 
     private var sidebarOverallProgress: Double? {
@@ -3276,6 +3406,11 @@ struct ContentView: View {
                 / Double(max(voiceMemoBatchModel.activeImageURLs.count, 1)))
         }
         if isRenderingEditedFolder { fractions.append(Double(renderExportCurrent) / Double(max(renderExportTotal, 1))) }
+        for pane in panes.panes {
+            if let progress = pane.autoDevelopBatchProgress {
+                fractions.append(progress.fraction)
+            }
+        }
         if metadataViewModel.isProcessingFolder { return nil }
         guard !fractions.isEmpty else { return nil }
         return min(max(fractions.reduce(0, +) / Double(fractions.count), 0), 1)
@@ -3540,7 +3675,7 @@ struct ContentView: View {
                          .selectPreviousImage, .selectNextImage,
                          .rotateClockwise, .rotateCounterclockwise,
                          .renameSelected, .duplicateSelected,
-                         .resetAllEdits, .removeAllIPTC,
+                         .autoDraftSelected, .resetAllEdits, .removeAllIPTC,
                          .showImport, .showWebImport, .backupEditedFiles, .backupEditedFilesForFolder,
                          .openInInternalEditor, .openInExternalEditor,
                          .deleteSelected, .moveRejectedToFolder,
@@ -4337,6 +4472,14 @@ struct ContentView: View {
                     .buttonStyle(.link)
                     .help("Reveal the exported files in Finder")
                 }
+                if !result.flaggedForReviewURLs.isEmpty {
+                    Button("Select Flagged") {
+                        browserViewModel.selectFlaggedAutoDraftImages(result.flaggedForReviewURLs)
+                    }
+                    .font(.caption)
+                    .buttonStyle(.link)
+                    .help("Select the photos Auto Draft flagged for a quick manual review")
+                }
                 Button {
                     lastBatchResult = nil
                     isBatchResultExpanded = false
@@ -4358,6 +4501,7 @@ struct ContentView: View {
                         bannerPathFailureSection(label: "Temporary files couldn't be removed", paths: result.cleanupFailurePaths)
                         bannerFailureSection(label: "Used the file's own metadata (XMP file was out of date)", names: result.staleSidecarFilenames, folder: result.sourceFolderURL)
                         bannerFailureSection(label: "Exported without watermark (image missing)", names: result.missingWatermarkFilenames, folder: result.sourceFolderURL)
+                        bannerItemFailureSection(label: "Flagged for review", failures: result.reviewFlagDetails, folder: result.sourceFolderURL)
                     }
                     .padding(.top, 4)
                 } label: {
@@ -4368,9 +4512,9 @@ struct ContentView: View {
             }
         }
         .task(id: result.id) {
-            // Auto-dismiss success-without-failures. Keep it up longer when it offers
-            // "Show in Finder" so there is time to reach the exported files.
-            guard !result.hasFailures, result.outcome == .success else { return }
+            // Auto-dismiss clean success-without-failures. Keep it up when items were flagged
+            // for review so the user can click "Select Flagged" or inspect why they were flagged.
+            guard !result.hasFailures, !result.hasWarnings, result.outcome == .success else { return }
             try? await Task.sleep(for: .seconds(result.outputURLs.isEmpty ? 4 : 15))
             if lastBatchResult?.id == result.id {
                 lastBatchResult = nil
@@ -5309,7 +5453,7 @@ struct ContentViewModifiers: ViewModifier {
         case .renderSelected, .advancedExportSelected, .renderAll,
              .saveAsJPEG, .saveAsPNG, .archiveRAW,
              .renameSelected, .duplicateSelected,
-             .resetAllEdits, .removeAllIPTC,
+             .autoDraftSelected, .resetAllEdits, .removeAllIPTC,
              .showImport, .showWebImport, .backupEditedFiles, .backupEditedFilesForFolder,
              .openInInternalEditor,
              .moveRejectedToFolder,

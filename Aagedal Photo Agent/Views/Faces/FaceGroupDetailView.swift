@@ -486,7 +486,11 @@ struct FaceGroupDetailView: View {
 
         isApplying = true
         viewModel.nameGroup(group.id, name: trimmed)
-        viewModel.applyNameToMetadata(groupID: group.id)
+        // During a live scan, keep the name on the group as new faces arrive; writing Person Shown
+        // to photo files happens via Apply once the scan finishes.
+        if !viewModel.isScanning(folderURL: viewModel.faceData?.folderURL) {
+            viewModel.applyNameToMetadata(groupID: group.id)
+        }
         isApplying = false
         dismiss()
     }

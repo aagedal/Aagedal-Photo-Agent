@@ -41,6 +41,17 @@ final class FaceSelectionState {
 
     /// Set by the face bar when in expanded mode to scroll to a group.
     var scrollToGroupID: UUID?
+    /// Incremented when returning from full-screen preview so the face grid reclaims Spacebar focus.
+    var focusRequestToken: Int = 0
+
+    /// The face to open when previewing the current selection (Spacebar or Preview button).
+    /// Prefers the focused face if it is still selected, otherwise falls back to a selected face.
+    var previewTargetFaceID: UUID? {
+        if let focusedFaceID, selectedFaceIDs.contains(focusedFaceID) {
+            return focusedFaceID
+        }
+        return selectedFaceIDs.first
+    }
 
     func selectFace(_ faceID: UUID) {
         selectedFaceIDs.removeAll()
@@ -110,6 +121,23 @@ struct ExpandedFaceManagementView: View {
                     .padding(.horizontal, 12)
                     .padding(.vertical, 6)
                     Divider()
+                } else if viewModel.isScanning(folderURL: folderURL) {
+                    HStack(spacing: 8) {
+                        ProgressView()
+                            .controlSize(.small)
+                        Text("Scanning faces (\(viewModel.scanProgress)) — you can name, merge, and organize groups while it runs.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        Button("Stop") {
+                            viewModel.cancelScan()
+                        }
+                        .controlSize(.small)
+                        .disabled(viewModel.isCancellingScan)
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                    Divider()
                 }
                 Group {
                 if viewModel.activeLens.isPeopleLens {
@@ -146,7 +174,7 @@ struct ExpandedFaceManagementView: View {
                             .foregroundStyle(.secondary)
                             .frame(width: 30, alignment: .trailing)
                         Spacer()
-                        Text("Hides blurry faces • drag to taste")
+                        Text("Double-click or press Space to preview a face")
                             .font(.caption2)
                             .foregroundStyle(.tertiary)
                     }
@@ -339,7 +367,11 @@ struct ExpandedFaceManagementView: View {
 
             Spacer()
 
-            SelectionInfoView(selectionState: selectionState, viewModel: viewModel)
+            SelectionInfoView(
+                selectionState: selectionState,
+                viewModel: viewModel,
+                onOpenFullScreen: onOpenFullScreen
+            )
 
             Menu {
                 Button("Rescan Faces (Force Full)") {
@@ -428,6 +460,7 @@ struct SportsAssistStrip: View {
     let folderURL: URL?
     var onOpenFullScreen: ((URL, UUID?) -> Void)?
 
+    @State private var store = RosterStore.shared
     @State private var showMatchSetup = false
 
     /// Header label for the configured match/event: the startlist, "Home vs Away", or — when only
@@ -478,13 +511,20 @@ struct SportsAssistStrip: View {
                             .controlSize(.small)
                             .buttonStyle(.borderedProminent)
                     }
+                    Button("Match Setup…") { showMatchSetup = true }
+                        .controlSize(.small)
                 } else {
-                    Text("Pick the two teams to resolve numbers into player names.")
+                    Text(store.allTeams().isEmpty
+                         ? "Create a team and add it to this match to resolve jersey numbers into player names."
+                         : "Assign a team (or create a new one) to resolve jersey numbers into player names.")
                         .font(.caption)
-                        .foregroundStyle(.tertiary)
-                }
-                Button("Match Setup…") { showMatchSetup = true }
+                        .foregroundStyle(.secondary)
+                    Button(store.allTeams().isEmpty ? "Set Up Match…" : "Match Setup…") {
+                        showMatchSetup = true
+                    }
                     .controlSize(.small)
+                    .buttonStyle(.borderedProminent)
+                }
                 Spacer()
             }
 
@@ -514,6 +554,7 @@ struct SportsAssistStrip: View {
         .padding(.horizontal, 12)
         .padding(.vertical, 6)
         .task(id: folderURL) {
+            await store.loadIfNeeded()
             if let folderURL, viewModel.matchRoster == nil {
                 await viewModel.loadMatchRoster(for: folderURL)
             }
@@ -1410,10 +1451,26 @@ struct ExpressionLensView: View {
 struct SelectionInfoView: View {
     @Bindable var selectionState: FaceSelectionState
     let viewModel: FaceRecognitionViewModel
+    var onOpenFullScreen: ((URL, UUID?) -> Void)?
     @State private var showDeleteSelectedFacesAlert = false
+
+    private var previewFace: DetectedFace? {
+        guard let faceID = selectionState.previewTargetFaceID else { return nil }
+        return viewModel.face(byID: faceID)
+    }
 
     var body: some View {
         if !selectionState.selectedFaceIDs.isEmpty {
+            if let face = previewFace, let onOpenFullScreen {
+                Button {
+                    onOpenFullScreen(face.imageURL, face.id)
+                } label: {
+                    Label("Preview", systemImage: "eye")
+                }
+                .help("Preview full photo with face highlighted (Space or double-click)")
+                .accessibilityIdentifier("faces.previewSelectedFace")
+            }
+
             Button(role: .destructive) {
                 showDeleteSelectedFacesAlert = true
             } label: {

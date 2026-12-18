@@ -901,6 +901,11 @@ final class ImportViewModel {
         if AppDefaults.store.object(forKey: UserDefaultsKeys.importSkipPreviouslyImported) != nil {
             self.configuration.skipPreviouslyImported = AppDefaults.store.bool(forKey: UserDefaultsKeys.importSkipPreviouslyImported)
         }
+        if let rawAutoDraft = AppDefaults.store.string(forKey: UserDefaultsKeys.importAutoDraftMode),
+           let mode = ImportAutoDraftMode(rawValue: rawAutoDraft) {
+            self.configuration.autoDraftMode = mode
+        }
+        self.configuration.autoFaceScanAfterImport = AppDefaults.store.bool(forKey: UserDefaultsKeys.importAutoFaceScan)
         scheduleDestinationBookmarkLoad()
         scheduleBackupBookmarkLoad()
     }
@@ -1681,6 +1686,8 @@ final class ImportViewModel {
         AppDefaults.store.set(configuration.verificationMode.rawValue, forKey: UserDefaultsKeys.importVerificationMode)
         AppDefaults.store.set(configuration.fileTypeFilter.rawValue, forKey: UserDefaultsKeys.importFileTypeFilter)
         AppDefaults.store.set(configuration.skipPreviouslyImported, forKey: UserDefaultsKeys.importSkipPreviouslyImported)
+        AppDefaults.store.set(configuration.autoDraftMode.rawValue, forKey: UserDefaultsKeys.importAutoDraftMode)
+        AppDefaults.store.set(configuration.autoFaceScanAfterImport, forKey: UserDefaultsKeys.importAutoFaceScan)
 
         // Capture configuration values for the background copy.
         let createSubFolders = configuration.createSubFolders
@@ -1689,6 +1696,8 @@ final class ImportViewModel {
         let backupDestination = configuration.backupDestination
         let applyMetadata = configuration.applyMetadata
         let processVariables = configuration.processVariables
+        let autoDraftMode = configuration.autoDraftMode
+        let autoFaceScanAfterImport = configuration.autoFaceScanAfterImport
         let sortByDate = self.sortByDate
         let dateFolderGrouping = self.dateFolderGrouping
         let dateGroups = self.dateGroups
@@ -2204,6 +2213,20 @@ final class ImportViewModel {
                             }
                         }.value
 
+                        let importedImageURLs: [URL]
+                        if !finishedCancelled, (autoDraftMode != .off || autoFaceScanAfterImport) {
+                            importedImageURLs = results.compactMap { result -> URL? in
+                                guard let url = result.primaryURL,
+                                      frozenJobContexts[result.id]?.isImage == true,
+                                      SupportedImageFormats.isSupported(url: url) else {
+                                    return nil
+                                }
+                                return url
+                            }
+                        } else {
+                            importedImageURLs = []
+                        }
+
                         await MainActor.run {
                             guard self.importRequestID == requestID else { return }
                             self.importPhase = finishedCancelled ? .cancelled : .complete
@@ -2214,7 +2237,17 @@ final class ImportViewModel {
                                 importLog.info("Import complete: \(self.importSummary)")
                             }
                             self.recordCompletion(cancelled: finishedCancelled)
-                            NotificationCenter.default.post(name: .importCompleted, object: folderToOpen)
+                            var userInfo: [AnyHashable: Any] = [:]
+                            if !importedImageURLs.isEmpty {
+                                userInfo[ImportCompletedUserInfoKey.autoDraftMode] = autoDraftMode.rawValue
+                                userInfo[ImportCompletedUserInfoKey.autoFaceScanAfterImport] = autoFaceScanAfterImport
+                                userInfo[ImportCompletedUserInfoKey.importedImageURLs] = importedImageURLs
+                            }
+                            NotificationCenter.default.post(
+                                name: .importCompleted,
+                                object: folderToOpen,
+                                userInfo: userInfo.isEmpty ? nil : userInfo
+                            )
                         }
                     }
                 }

@@ -82,6 +82,20 @@ nonisolated enum RAWDecoderVersionPreference: String, CaseIterable, Identifiable
         return supportedVersions.first { $0 == version || $0 == version + ".dng" } ?? newest
     }
 
+    /// Preferred decoder followed by all remaining numeric versions in descending order.
+    /// Some macOS builds advertise a newer RAW decoder (e.g. RAW 9 for Sony ILCE-1 ARW) whose
+    /// `outputImage` returns `nil`; trying older supported versions avoids falsely falling back
+    /// to the low-res embedded JPEG preview.
+    nonisolated func orderedCandidateDecoders(in supportedVersions: [String]) -> [String] {
+        let descendingNumeric = supportedVersions
+            .filter { $0.first?.isNumber == true }
+            .sorted { $0.compare($1, options: .numeric) == .orderedDescending }
+        guard let preferred = selectedDecoder(in: supportedVersions) else {
+            return descendingNumeric
+        }
+        return [preferred] + descendingNumeric.filter { $0 != preferred }
+    }
+
 }
 
 /// Shared filter policy for interactive Develop and retained-byte automation admission.
@@ -97,10 +111,6 @@ nonisolated enum RAWSourceDecoder {
                        nativeLongestSide: CGFloat?, profile: RAWDecodeProfile,
                        decoderPreference: RAWDecoderVersionPreference) -> Result? {
         guard !Task.isCancelled else { return nil }
-        if let selected = decoderPreference.selectedDecoder(in: filter.supportedDecoderVersions.map(\.rawValue)),
-           let version = filter.supportedDecoderVersions.first(where: { $0.rawValue == selected }) {
-            filter.decoderVersion = version
-        }
         filter.isDraftModeEnabled = draftMode
         if profile == .linear {
             filter.boostAmount = 0
@@ -112,14 +122,28 @@ nonisolated enum RAWSourceDecoder {
         }
         // Scene-referred highlight recovery is retained regardless of SDR output mode.
         filter.extendedDynamicRangeAmount = 2.0
-        let temperature = filter.neutralTemperature
-        let tint = filter.neutralTint
-        guard temperature.isFinite, temperature > 0, tint.isFinite,
-              let output = filter.outputImage, !Task.isCancelled else { return nil }
-        let extent = output.extent
-        guard extent.width.isFinite, extent.height.isFinite, extent.width > 0, extent.height > 0,
-              extent.width < Double(Int.max), extent.height < Double(Int.max),
-              Double(temperature) < Double(Int.max), abs(Double(tint)) < Double(Int.max) else { return nil }
-        return Result(image: output, neutralTemperature: temperature, neutralTint: tint)
+
+        let supported = filter.supportedDecoderVersions
+        let candidateRawValues = decoderPreference.orderedCandidateDecoders(in: supported.map(\.rawValue))
+        let candidates: [CIRAWDecoderVersion?] = candidateRawValues.isEmpty
+            ? [nil]
+            : candidateRawValues.compactMap { raw in supported.first(where: { $0.rawValue == raw }) }
+
+        for candidate in candidates {
+            guard !Task.isCancelled else { return nil }
+            if let candidate {
+                filter.decoderVersion = candidate
+            }
+            let temperature = filter.neutralTemperature
+            let tint = filter.neutralTint
+            guard temperature.isFinite, temperature > 0, tint.isFinite,
+                  let output = filter.outputImage, !Task.isCancelled else { continue }
+            let extent = output.extent
+            guard extent.width.isFinite, extent.height.isFinite, extent.width > 0, extent.height > 0,
+                  extent.width < Double(Int.max), extent.height < Double(Int.max),
+                  Double(temperature) < Double(Int.max), abs(Double(tint)) < Double(Int.max) else { continue }
+            return Result(image: output, neutralTemperature: temperature, neutralTint: tint)
+        }
+        return nil
     }
 }

@@ -75,6 +75,7 @@ struct ImportView: View {
                 destinationSection
                 dateSortingSection
                 fileTypeSection
+                autoDraftSection
                 advancedOptionsSection
 
                 if let error = viewModel.errorMessage {
@@ -642,6 +643,52 @@ struct ImportView: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
+    }
+
+    // MARK: - After Import Section
+
+    @ViewBuilder
+    private var autoDraftSection: some View {
+        GroupBox("After Import") {
+            VStack(alignment: .leading, spacing: 10) {
+                VStack(alignment: .leading, spacing: 6) {
+                    Picker("Auto Draft", selection: $viewModel.configuration.autoDraftMode) {
+                        ForEach(ImportAutoDraftMode.allCases, id: \.self) { mode in
+                            Text(mode.displayName).tag(mode)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+
+                    Text(viewModel.configuration.autoDraftMode.description)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+
+                Divider()
+
+                VStack(alignment: .leading, spacing: 4) {
+                    Toggle("Scan faces automatically", isOn: $viewModel.configuration.autoFaceScanAfterImport)
+
+                    Text(autoFaceScanDescription)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    private var autoFaceScanDescription: String {
+        guard viewModel.configuration.autoFaceScanAfterImport else {
+            return "Leave face scanning manual after import."
+        }
+        if !CoreMLFaceEmbedder.shared.availability.isAvailable {
+            return "Requires the AuraFace model (install in Settings ▸ People and Groups) to run face scanning."
+        }
+        if viewModel.configuration.autoDraftMode != .off {
+            return "Runs Auto Draft first, then starts face scanning automatically in the background (you can name groups while it scans)."
+        }
+        return "Starts face scanning automatically in the background once import finishes (you can name groups while it scans)."
     }
 
     // MARK: - Advanced Options
