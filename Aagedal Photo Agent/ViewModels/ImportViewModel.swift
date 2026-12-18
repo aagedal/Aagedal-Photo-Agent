@@ -905,6 +905,7 @@ final class ImportViewModel {
            let mode = ImportAutoDraftMode(rawValue: rawAutoDraft) {
             self.configuration.autoDraftMode = mode
         }
+        self.configuration.autoFaceScanAfterImport = AppDefaults.store.bool(forKey: UserDefaultsKeys.importAutoFaceScan)
         scheduleDestinationBookmarkLoad()
         scheduleBackupBookmarkLoad()
     }
@@ -1686,6 +1687,7 @@ final class ImportViewModel {
         AppDefaults.store.set(configuration.fileTypeFilter.rawValue, forKey: UserDefaultsKeys.importFileTypeFilter)
         AppDefaults.store.set(configuration.skipPreviouslyImported, forKey: UserDefaultsKeys.importSkipPreviouslyImported)
         AppDefaults.store.set(configuration.autoDraftMode.rawValue, forKey: UserDefaultsKeys.importAutoDraftMode)
+        AppDefaults.store.set(configuration.autoFaceScanAfterImport, forKey: UserDefaultsKeys.importAutoFaceScan)
 
         // Capture configuration values for the background copy.
         let createSubFolders = configuration.createSubFolders
@@ -1695,6 +1697,7 @@ final class ImportViewModel {
         let applyMetadata = configuration.applyMetadata
         let processVariables = configuration.processVariables
         let autoDraftMode = configuration.autoDraftMode
+        let autoFaceScanAfterImport = configuration.autoFaceScanAfterImport
         let sortByDate = self.sortByDate
         let dateFolderGrouping = self.dateFolderGrouping
         let dateGroups = self.dateGroups
@@ -2210,9 +2213,9 @@ final class ImportViewModel {
                             }
                         }.value
 
-                        let importedAutoDraftURLs: [URL]
-                        if !finishedCancelled, autoDraftMode != .off {
-                            importedAutoDraftURLs = results.compactMap { result -> URL? in
+                        let importedImageURLs: [URL]
+                        if !finishedCancelled, (autoDraftMode != .off || autoFaceScanAfterImport) {
+                            importedImageURLs = results.compactMap { result -> URL? in
                                 guard let url = result.primaryURL,
                                       frozenJobContexts[result.id]?.isImage == true,
                                       SupportedImageFormats.isSupported(url: url) else {
@@ -2221,7 +2224,7 @@ final class ImportViewModel {
                                 return url
                             }
                         } else {
-                            importedAutoDraftURLs = []
+                            importedImageURLs = []
                         }
 
                         await MainActor.run {
@@ -2235,9 +2238,10 @@ final class ImportViewModel {
                             }
                             self.recordCompletion(cancelled: finishedCancelled)
                             var userInfo: [AnyHashable: Any] = [:]
-                            if !importedAutoDraftURLs.isEmpty {
+                            if !importedImageURLs.isEmpty {
                                 userInfo[ImportCompletedUserInfoKey.autoDraftMode] = autoDraftMode.rawValue
-                                userInfo[ImportCompletedUserInfoKey.importedImageURLs] = importedAutoDraftURLs
+                                userInfo[ImportCompletedUserInfoKey.autoFaceScanAfterImport] = autoFaceScanAfterImport
+                                userInfo[ImportCompletedUserInfoKey.importedImageURLs] = importedImageURLs
                             }
                             NotificationCenter.default.post(
                                 name: .importCompleted,

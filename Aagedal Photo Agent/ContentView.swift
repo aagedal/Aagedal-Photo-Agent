@@ -498,6 +498,10 @@ struct ContentView: View {
     @State private var renderExportTask: Task<Void, Never>?
     @State private var lastBatchResult: BatchOperationResult?
     @State private var isBatchResultExpanded = false
+    /// Imported image URLs queued to run face scanning after an active post-import Auto Draft finishes.
+    @State private var pendingPostAutoDraftFaceScanURLs: [URL] = []
+    /// Folders queued for sequential post-import face scanning (handles multi-subfolder date imports).
+    @State private var pendingPostImportFaceScanFolders: [URL] = []
     @State private var scopeViewModel = ScopeViewModel()
     @State private var scopeImageTask: Task<Void, Never>?
     @State private var analysisWorkspaceModel = AnalysisWorkspaceModel()
@@ -1283,6 +1287,18 @@ struct ContentView: View {
             }
             .onReceive(NotificationCenter.default.publisher(for: .importCompleted)) { notification in
                 handleImportCompleted(notification)
+            }
+            .onChange(of: faceRecognitionViewModel.isScanning) { wasScanning, isScanning in
+                guard wasScanning, !isScanning, !pendingPostImportFaceScanFolders.isEmpty else { return }
+                startNextPostImportFaceScan()
+            }
+            .onChange(of: browserViewModel.isRunningAutoDevelopBatch) { wasRunning, isRunning in
+                guard wasRunning, !isRunning, !pendingPostAutoDraftFaceScanURLs.isEmpty else { return }
+                let deferredFaceURLs = pendingPostAutoDraftFaceScanURLs
+                pendingPostAutoDraftFaceScanURLs.removeAll()
+                if lastBatchResult?.outcome != .cancelled {
+                    enqueuePostImportFaceScan(for: deferredFaceURLs)
+                }
             }
             .onReceive(NotificationCenter.default.publisher(for: .templatesStorageDidChange)) { _ in
                 templateViewModel.loadTemplates()
@@ -3279,34 +3295,88 @@ struct ContentView: View {
 
     private func handleImportCompleted(_ notification: NotificationCenter.Publisher.Output) {
         guard let userInfo = notification.userInfo,
-              let rawMode = userInfo[ImportCompletedUserInfoKey.autoDraftMode] as? String,
-              let mode = ImportAutoDraftMode(rawValue: rawMode),
-              let options = mode.draftOptions,
               let importedURLs = userInfo[ImportCompletedUserInfoKey.importedImageURLs] as? [URL],
               !importedURLs.isEmpty else {
             return
         }
+        let rawMode = userInfo[ImportCompletedUserInfoKey.autoDraftMode] as? String
+        let mode = rawMode.flatMap(ImportAutoDraftMode.init(rawValue:)) ?? .off
+        let autoFaceScan = (userInfo[ImportCompletedUserInfoKey.autoFaceScanAfterImport] as? Bool) ?? false
         let folderURL = notification.object as? URL
+
         // Refresh the active browser pane if it's viewing the import folder so newly copied
-        // thumbnails appear immediately before Auto Draft updates them in place.
+        // thumbnails appear immediately before post-import processing runs.
         if let folderURL, browserViewModel.currentFolderURL == folderURL {
             browserViewModel.refreshCurrentFolderIfNeeded()
         }
-        browserViewModel.enqueueAutoDevelopBatch(
-            urls: importedURLs,
-            options: options,
-            sourceFolderURL: folderURL,
-            onPhotoUpdated: { [self] url, updatedSettings in
-                metadataViewModel.syncExternalCameraRawUpdate(for: url, cameraRaw: updatedSettings)
-                if scopesExpanded, browserViewModel.selectedImageIDs == [url] {
-                    reloadBrowseScopeImage()
-                }
-            },
-            onComplete: { [self] result in
-                isBatchResultExpanded = false
-                lastBatchResult = result
+
+        if let options = mode.draftOptions {
+            if autoFaceScan {
+                pendingPostAutoDraftFaceScanURLs.append(contentsOf: importedURLs)
             }
-        )
+            browserViewModel.enqueueAutoDevelopBatch(
+                urls: importedURLs,
+                options: options,
+                sourceFolderURL: folderURL,
+                onPhotoUpdated: { [self] url, updatedSettings in
+                    metadataViewModel.syncExternalCameraRawUpdate(for: url, cameraRaw: updatedSettings)
+                    if scopesExpanded, browserViewModel.selectedImageIDs == [url] {
+                        reloadBrowseScopeImage()
+                    }
+                },
+                onComplete: { [self] result in
+                    isBatchResultExpanded = false
+                    lastBatchResult = result
+                    let deferredFaceURLs = pendingPostAutoDraftFaceScanURLs
+                    pendingPostAutoDraftFaceScanURLs.removeAll()
+                    if result.outcome != .cancelled, !deferredFaceURLs.isEmpty {
+                        enqueuePostImportFaceScan(for: deferredFaceURLs)
+                    }
+                }
+            )
+        } else if autoFaceScan {
+            enqueuePostImportFaceScan(for: importedURLs)
+        }
+    }
+
+    private func enqueuePostImportFaceScan(for importedImageURLs: [URL]) {
+        guard faceRecognitionViewModel.faceModelAvailability.isAvailable else { return }
+        var seen = Set(pendingPostImportFaceScanFolders.map(\.standardizedFileURL))
+        for url in importedImageURLs {
+            let folder = url.deletingLastPathComponent().standardizedFileURL
+            if seen.insert(folder).inserted {
+                pendingPostImportFaceScanFolders.append(folder)
+            }
+        }
+        if !faceRecognitionViewModel.isScanning {
+            startNextPostImportFaceScan()
+        }
+    }
+
+    private func startNextPostImportFaceScan() {
+        guard !faceRecognitionViewModel.isScanning,
+              faceRecognitionViewModel.faceModelAvailability.isAvailable,
+              !pendingPostImportFaceScanFolders.isEmpty else { return }
+
+        let targetFolder = pendingPostImportFaceScanFolders.removeFirst()
+        Task {
+            let imageURLs = await Task.detached(priority: .utility) {
+                let entries = (try? FileManager.default.contentsOfDirectory(
+                    at: targetFolder,
+                    includingPropertiesForKeys: nil,
+                    options: [.skipsHiddenFiles]
+                )) ?? []
+                return entries
+                    .filter { SupportedImageFormats.isSupported(url: $0) }
+                    .sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
+            }.value
+
+            guard !imageURLs.isEmpty else {
+                startNextPostImportFaceScan()
+                return
+            }
+            _ = faceRecognitionViewModel.scanFolder(imageURLs: imageURLs, folderURL: targetFolder)
+        }
     }
 
     private var hasActiveSidebarWork: Bool {

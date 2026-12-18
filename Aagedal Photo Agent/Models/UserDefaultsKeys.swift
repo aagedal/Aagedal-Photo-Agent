@@ -207,6 +207,7 @@ nonisolated enum UserDefaultsKeys {
     static let importSkipPreviouslyImported = "importSkipPreviouslyImported"
     static let importSplitShootsIntoSubfolders = "importSplitShootsIntoSubfolders"
     static let importAutoDraftMode = "importAutoDraftMode"
+    static let importAutoFaceScan = "importAutoFaceScan"
 
     // MARK: - Quick List Bookmarks
     static let keywordsListBookmark = "keywordsListBookmark"

@@ -119,9 +119,10 @@ nonisolated enum ImportAutoDraftMode: String, CaseIterable, Sendable {
     }
 }
 
-/// UserInfo keys posted with `.importCompleted` when post-import Auto Draft is requested.
+/// UserInfo keys posted with `.importCompleted` when post-import automation is requested.
 nonisolated enum ImportCompletedUserInfoKey {
     static let autoDraftMode = "autoDraftMode"
+    static let autoFaceScanAfterImport = "autoFaceScanAfterImport"
     static let importedImageURLs = "importedImageURLs"
 }
 
@@ -173,6 +174,9 @@ struct ImportConfiguration {
     }
     var autoDraftMode: ImportAutoDraftMode = .off {
         didSet { AppDefaults.store.set(autoDraftMode.rawValue, forKey: UserDefaultsKeys.importAutoDraftMode) }
+    }
+    var autoFaceScanAfterImport: Bool = false {
+        didSet { AppDefaults.store.set(autoFaceScanAfterImport, forKey: UserDefaultsKeys.importAutoFaceScan) }
     }
 
     var destinationFolderName: String {
