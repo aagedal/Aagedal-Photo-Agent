@@ -11,6 +11,34 @@
         <!-- New release items are inserted here by scripts/release.sh. -->
 
         <item>
+            <title>Version 3.0.0-beta.7</title>
+            <sparkle:channel>beta</sparkle:channel>
+            <pubDate>Fri, 18 Dec 2026 22:58:54 +0100</pubDate>
+            <sparkle:version>746</sparkle:version>
+            <sparkle:shortVersionString>3.0.0-beta.7</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
+            <sparkle:minimumAutoupdateVersion>740</sparkle:minimumAutoupdateVersion>
+            <description><![CDATA[
+                <ul>
+                    <li>Keyboard Shortcuts window (Photo Agent › Keyboard Shortcuts…, ⌥⌘K) with a live layout-aware on-screen keyboard, two shortcuts per command, and importable/exportable presets (.apkeys).</li>
+                    <li>Auto Draft in Develop and Browser for automatic face-aware exposure, tone, contrast, skin-tone white balance and colour balancing, with background batch queuing.</li>
+                    <li>Import can automatically run Auto Draft and/or trigger a folder face scan right after copying photos.</li>
+                    <li>Live face group editing during scans: name, merge, and organize face groups while a scan is still running, with faster face scans and larger expanded face previews.</li>
+                    <li>Browser tabs, split panes and open folders are saved and restored across launches; PSD and PSB files can be browsed and previewed, and full-screen preview plays videos with transport and J/K/L/M controls.</li>
+                    <li>Full-screen preview stays in the active macOS Full Screen Space and restores keyboard focus cleanly; Match Setup supports creating teams inline with a .txt roster format guide.</li>
+                    <li>Performance, rendering and security hardening across Metal caching, offscreen crops/watermarks, iCloud sync, XMP atomicity, archive extraction, FTP, C2PA and web downloads.</li>
+                </ul>
+            ]]></description>
+            <enclosure
+                url="https://github.com/aagedal/Aagedal-Photo-Agent/releases/download/3.0.0-beta.7/Aagedal-Photo-Agent-3.0.0-beta.7.dmg"
+                sparkle:version="746"
+                sparkle:shortVersionString="3.0.0-beta.7"
+                sparkle:edSignature="4PmACB+HVtDYRYNZbZm3QLTcA0OpeEjiarBemKdM7z4ADfMG0AovMUwfLuasX2ZqAMR9fdEHAYLPNa9CB/xoCw=="
+                length="266877107"
+                type="application/octet-stream" />
+        </item>
+
+        <item>
             <title>Version 3.0.0-beta.6</title>
             <sparkle:channel>beta</sparkle:channel>
             <pubDate>Thu, 19 Nov 2026 17:09:18 +0100</pubDate>
