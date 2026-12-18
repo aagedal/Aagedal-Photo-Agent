@@ -142,11 +142,7 @@ nonisolated struct AutoDevelopDiagnostics: Equatable, Sendable {
         let bPct = Int((safeBlack * 100).rounded())
         let wPct = Int((safeWhite * 100).rounded())
         parts.append("\(bPct)–\(wPct)%")
-        let base = "Auto draft (\(parts.joined(separator: ", ")))"
-        if let firstReason = reviewReasons.first {
-            return "\(base) · Check: \(firstReason)"
-        }
-        return base
+        return "Auto draft (\(parts.joined(separator: ", ")))"
     }
 }
 
@@ -284,9 +280,15 @@ nonisolated struct AutoDevelopDraftService: Sendable {
     static let vectorscopeSkinAngle: Float = 2.146
     private static let skinDirCos: Float = cosf(vectorscopeSkinAngle)
     private static let skinDirSin: Float = sinf(vectorscopeSkinAngle)
+    /// Natural human skin-tone angular corridor around the vectorscope skin-tone line (`123.0°`).
+    /// Positive offsets rotate toward yellow-green; negative offsets rotate toward red-magenta.
+    static let skinCorridorMaxGreenOffset: Float = 0.035    // +2.0° (~125.0°)
+    static let skinCorridorMaxMagentaOffset: Float = -0.087 // -5.0° (~118.0°)
+    private static let skinCorridorGreenTargetOffset: Float = 0.026   // +1.5° (~124.5°)
+    private static let skinCorridorMagentaTargetOffset: Float = -0.052 // -3.0° (~120.0°)
 
     private static let maxAnalysisDimension: CGFloat = 384
-    private static let maxVisionDimension: CGFloat = 768
+    private static let maxVisionDimension: CGFloat = 1280
 
     // MARK: - High-Level Image Entry Point (Develop & Future Background Batch)
 
@@ -662,7 +664,8 @@ nonisolated struct AutoDevelopDraftService: Sendable {
         for obs in observations {
             guard obs.confidence >= 0.55 else { continue }
             let box = obs.boundingBox
-            guard max(box.width, box.height) >= 0.04 else { continue }
+            let maxSide = max(box.width, box.height)
+            guard maxSide >= 0.04 || (obs.confidence >= 0.70 && maxSide >= 0.030) else { continue }
             let area = Float(box.width * box.height)
             let cx = Float(box.midX) - 0.5
             let cy = Float(box.midY) - 0.5
@@ -1542,14 +1545,73 @@ nonisolated struct AutoDevelopDraftService: Sendable {
             }
         }
         let dampedTemp = exp(dampedLogTemp)
-        let dampedTint = refTint + (bestTint - refTint) * dampFactor
+        var dampedTint = refTint + (bestTint - refTint) * dampFactor
+
+        // Step 1B: Face-guided vectorscope skin-tone Tint refinement.
+        // Cameras and arena/indoor LED lighting frequently introduce a slight green tint on skin
+        // that neutral-scene cues and prior damping under-correct. When a primary face is present
+        // (and not in intentional colored stage lighting), refine Tint so the face's skin hue lands
+        // inside the natural target corridor around the BT.709 vectorscope skin-tone line (123°).
+        var appliedFaceSkinTintRefinement = false
+        if let skin = skinAnchor, !preserveStageLighting {
+            let baseMatrix = Self.extractWBMatrix(temperature: dampedTemp, tint: dampedTint, reference: reference)
+            if let skinMetric = Self.vectorscopeSkinAngleOffset(for: baseMatrix * skin),
+               skinMetric.chromaRadius >= 0.015,
+               skinMetric.angleOffset > -1.1 && skinMetric.angleOffset < 2.2 {
+                let needsGreenCorrection = skinMetric.angleOffset > Self.skinCorridorMaxGreenOffset
+                let needsMagentaCorrection = skinMetric.angleOffset < Self.skinCorridorMaxMagentaOffset
+                if needsGreenCorrection || needsMagentaCorrection {
+                    let targetOffset = needsGreenCorrection
+                        ? Self.skinCorridorGreenTargetOffset
+                        : Self.skinCorridorMagentaTargetOffset
+                    let tintLow = needsGreenCorrection
+                        ? dampedTint
+                        : max(minTint, refTint - 20.0)
+                    let tintHigh = needsGreenCorrection
+                        ? min(maxTint, refTint + 24.0)
+                        : dampedTint
+                    if tintHigh > tintLow + 0.5 {
+                        let refinedTint = binarySearch(
+                            low: tintLow,
+                            high: tintHigh,
+                            iterations: 10,
+                            fallback: dampedTint
+                        ) { candidateTint in
+                            let m = Self.extractWBMatrix(temperature: dampedTemp, tint: candidateTint, reference: reference)
+                            // Guard verified neutral surfaces from swinging visibly purple or green.
+                            if let ill = sceneIlluminant, sceneWeight >= 0.45 {
+                                let o = m * ill
+                                let mean = (o.x + o.y + o.z) / 3.0
+                                if mean > 1e-5 {
+                                    let dgRel = (o.y - mean) / mean
+                                    if needsGreenCorrection && dgRel < -0.12 { return .infinity }
+                                    if needsMagentaCorrection && dgRel > 0.08 { return -.infinity }
+                                }
+                            }
+                            guard let metric = Self.vectorscopeSkinAngleOffset(for: m * skin) else {
+                                return needsGreenCorrection ? .infinity : -.infinity
+                            }
+                            // Increasing tint (more magenta) decreases angleOffset (rotates clockwise
+                            // from yellow-green toward the 123° skin line), so error(tint) is monotone
+                            // increasing with (targetOffset - angleOffset).
+                            return targetOffset - metric.angleOffset
+                        }
+                        if abs(refinedTint - dampedTint) >= 1.0 {
+                            dampedTint = refinedTint
+                            appliedFaceSkinTintRefinement = true
+                        }
+                    }
+                }
+            }
+        }
 
         let hitBoundary = abs(log(bestTemp) - logRef) >= logSpanMax * 0.94
-            || abs(bestTint - refTint) >= tintSpanMax * 0.94
+            || abs(dampedTint - refTint) >= tintSpanMax * 0.94
 
         let relTempDelta = abs(log(dampedTemp) - logRef)
         let absTintDelta = abs(dampedTint - refTint)
-        if relTempDelta < 0.022 && absTintDelta < 2.2 {
+        let minTintDeadzone = appliedFaceSkinTintRefinement ? 1.5 : 2.2
+        if relTempDelta < 0.022 && absTintDelta < minTintDeadzone {
             return WhiteBalanceSolution(
                 temperature: reference.temperature,
                 tint: reference.tint,
@@ -2066,11 +2128,11 @@ nonisolated struct AutoDevelopDraftService: Sendable {
         // Clean editorial slider budgets:
         // - Primary shaping is done via Exposure and Contrast.
         // - Highlights & Shadows stay within ±40.
-        // - Whites & Blacks are gentle endpoint trims within ±10.
+        // - Whites stay within ±10; Blacks stay within ±15 to anchor hazy/lifted shadow floors cleanly.
         let maxHighlightAdj: Double = 40
         let maxShadowAdj: Double = 40
         let maxWhiteAdj: Double = 10
-        let maxBlackAdj: Double = 10
+        let maxBlackAdj: Double = 15
 
         // ── Step 2A: Global Exposure (primary brightness / face anchor) ──
         // Allow bright white gallery walls to reach ~94.5% when lifting underexposed light skin,
@@ -2248,9 +2310,29 @@ nonisolated struct AutoDevelopDraftService: Sendable {
         var afterHL = measure(params)
         if let targetFace = targetFaceLuma, let faceNow = afterHL.faceLitLuma,
            faceNow < targetFace - 0.03 {
-            let solvedShadows = binarySearch(low: 0, high: maxShadowAdj, iterations: 9) { sh in
+            // Keep dark/hazy black floors crisp: evaluate with the Blacks trim budget (-maxBlackAdj)
+            // in mind so Shadows cannot wash out arena/indoor darks into milky gray while chasing a
+            // midtone face. True backlit portraits with clean deep darks still get full lift.
+            let severeFaceDeficit = faceNow < targetFace - 0.14
+            let shadowCap: Double = (faceNow >= 0.45 && !severeFaceDeficit) ? 20 : maxShadowAdj
+            let maxBlackFloorWithTrim: Float = max(0.035, min(initial.p005, 0.048))
+            var baselineTrimTrial = params
+            baselineTrimTrial.blacks = -Int(maxBlackAdj)
+            let baselineTrimmedP005 = measure(baselineTrimTrial).p005
+            let solvedShadows = binarySearch(low: 0, high: shadowCap, iterations: 9, fallback: 0) { sh in
                 var trial = params
                 trial.shadows = Int(sh.rounded())
+                if sh > 0 {
+                    var trimTrial = trial
+                    trimTrial.blacks = -Int(maxBlackAdj)
+                    let trimmed = measure(trimTrial)
+                    let floorLimit: Float = severeFaceDeficit
+                        ? max(maxBlackFloorWithTrim, baselineTrimmedP005 + 0.075)
+                        : maxBlackFloorWithTrim
+                    if trimmed.p005 > floorLimit && trimmed.p005 > initial.p005 - 0.005 {
+                        return .infinity
+                    }
+                }
                 return (measure(trial).faceLitLuma ?? faceNow) - targetFace
             }
             params.shadows = Int(solvedShadows.rounded())
@@ -2288,8 +2370,52 @@ nonisolated struct AutoDevelopDraftService: Sendable {
             }
         }
 
-        // ── Step 2D: Fine Endpoint Trim — Whites & Blacks (strictly within ±10) ──
-        var afterSh = measure(params)
+        // ── Step 2C.5: Post-Highlights/Shadows Contrast Recovery ──
+        // If Step 2B skipped Contrast only because Highlights had not yet pulled the top end down
+        // (or if lifting Shadows to expose a face left the black floor and midtones visibly flat),
+        // apply restrained positive Contrast now that highlight headroom is known.
+        if !isLowKeyScene && params.contrast == 0 && (params.highlights < 0 || params.shadows >= 15) && !faceHighlightsTooHot(afterHL) {
+            let postSpan = afterHL.p95 - afterHL.p05
+            let postBlockedByHighlights = afterHL.p98 > 0.955
+                || afterHL.p99 > 0.975
+                || (postSpan > 0.78 && afterHL.p005 < 0.03)
+            let postAlreadyWide = postSpan >= 0.68 && afterHL.p05 <= 0.14 && afterHL.p95 >= 0.82 && afterHL.p005 <= 0.035
+            let postNeedsContrast = !postAlreadyWide
+                && !postBlockedByHighlights
+                && (afterHL.p005 > 0.032 || (afterHL.p85 - afterHL.p15) < 0.46 || (params.shadows >= 15 && afterHL.p005 > 0.025))
+            if postNeedsContrast {
+                let maxContrast: Double = postSpan < 0.45 ? 18 : 14
+                let solvedContrast = binarySearch(low: 0, high: maxContrast, iterations: 8, fallback: 0) { c in
+                    var trial = params
+                    trial.contrast = Int(c.rounded())
+                    let s = measure(trial)
+                    if faceHighlightsTooHot(s) { return .infinity }
+                    if s.p98 > 0.955 || s.p99 > 0.975 { return .infinity }
+                    if s.p01 < 0.005 && afterHL.p01 >= 0.012 { return .infinity }
+                    if (s.p95 - s.p05) > 0.78 && s.p005 < 0.03 { return .infinity }
+                    if let targetFace = targetFaceLuma,
+                       let faceBase = afterHL.faceLitLuma,
+                       let faceNow = s.faceLitLuma,
+                       faceBase < targetFace - 0.04,
+                       faceNow < faceBase - 0.005 {
+                        return .infinity
+                    }
+                    let blackRemaining = max(0, s.p005 - 0.025)
+                    let whiteShortfall = max(0, (faceContainsBrightest ? 0.91 : 0.925) - s.p995)
+                    let spreadShortfall = max(0, 0.48 - (s.p85 - s.p15)) * 0.5
+                    let deficit = max(blackRemaining, max(whiteShortfall, spreadShortfall))
+                    return deficit > 0.005 ? -deficit : 0.01
+                }
+                let roundedC = Int(solvedContrast.rounded())
+                if roundedC > 0 {
+                    params.contrast = roundedC
+                    afterHL = measure(params)
+                }
+            }
+        }
+
+        // ── Step 2D: Fine Endpoint Trim — Whites (±10) & Blacks (±15) ──
+        var afterSh = afterHL
 
         // Whites (±10): trim hot forehead highlights down or gently kiss >=90% white ceiling.
         if faceHighlightsTooHot(afterSh) {
@@ -2323,7 +2449,7 @@ nonisolated struct AutoDevelopDraftService: Sendable {
             afterSh = measure(params)
         }
 
-        // Blacks (±10): fine black-floor anchor toward ~1.5% without heavy crushing.
+        // Blacks (±15): anchor lifted/milky shadow floors toward ~1.5% without crushing healthy darks.
         if afterSh.p005 > 0.025 {
             let pullB = binarySearch(low: -maxBlackAdj, high: 0, iterations: 8) { b in
                 var trial = params
@@ -2583,6 +2709,24 @@ nonisolated struct AutoDevelopDraftService: Sendable {
     static func vectorscopeChromaRadius(_ linearRGB: SIMD3<Float>) -> Float {
         let cbcr = vectorscopeCbCr(linearRGB)
         return hypotf(cbcr.x, cbcr.y)
+    }
+
+    /// Exposure-invariant vectorscope skin-tone angle offset (in radians) relative to
+    /// `vectorscopeSkinAngle` (`2.146 rad ≈ 123°`). Positive values mean shifted toward
+    /// yellow-green; negative values mean shifted toward red-magenta.
+    static func vectorscopeSkinAngleOffset(
+        for linearRGB: SIMD3<Float>
+    ) -> (angleOffset: Float, chromaRadius: Float, projection: Float)? {
+        let maxC = max(linearRGB.x, max(linearRGB.y, linearRGB.z))
+        guard maxC.isFinite && maxC > 1e-5 else { return nil }
+        let normalized = linearRGB * (0.42 / maxC)
+        let cbcr = vectorscopeCbCr(normalized)
+        let radius = hypotf(cbcr.x, cbcr.y)
+        guard radius.isFinite && radius > 1e-5 else { return nil }
+        let angle = atan2f(cbcr.y, cbcr.x)
+        let delta = atan2f(sinf(angle - vectorscopeSkinAngle), cosf(angle - vectorscopeSkinAngle))
+        let proj = cbcr.x * skinDirCos + cbcr.y * skinDirSin
+        return (delta, radius, proj)
     }
 
     private static func sceneChromaMetrics(_ displayLinearPixels: [SIMD3<Float>]) -> ChromaMetrics {

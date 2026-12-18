@@ -43,20 +43,17 @@ nonisolated struct AutoDevelopBatchProgress: Equatable, Sendable {
     let total: Int
     let currentFilename: String
     let actionName: String
-    let flaggedCount: Int
 
     init(
         completed: Int,
         total: Int,
         currentFilename: String,
-        actionName: String,
-        flaggedCount: Int = 0
+        actionName: String
     ) {
         self.completed = completed
         self.total = total
         self.currentFilename = currentFilename
         self.actionName = actionName
-        self.flaggedCount = flaggedCount
     }
 
     var fraction: Double {
@@ -167,8 +164,8 @@ nonisolated struct AutoDevelopBatchService: Sendable {
         _ usesIncrementalWhiteBalance: Bool
     ) async throws -> AutoDevelopBatchPersistenceResult
 
-    /// Bounded decode resolution for background analysis (solver renders 384px linear + 768px Vision).
-    static let analysisMaxPixelSize: CGFloat = 1024
+    /// Bounded decode resolution for background analysis (solver renders 384px linear + 1280px Vision).
+    static let analysisMaxPixelSize: CGFloat = 1280
 
     private let draftService: AutoDevelopDraftService
     private let vlmAdvisor: AutoDevelopVLMAdvisor
@@ -508,7 +505,9 @@ nonisolated struct AutoDevelopBatchService: Sendable {
                     for: url,
                     fallbackExisting: {
                         guard !isRaw else { return nil }
-                        let embedded = try await metadataReadService.readFullMetadata(url: url).cameraRaw
+                        // Caller already holds `MetadataIOCoordinator` lock for `url`; read directly
+                        // without re-acquiring the non-reentrant per-URL lock.
+                        let embedded = try metadataReadService.readFullMetadataHoldingLock(url: url).cameraRaw
                         return (embedded?.isEmpty == false) ? embedded : nil
                     },
                     mutation: { latestExisting in

@@ -9,7 +9,6 @@ struct ThumbnailCellData: Equatable {
     let colorLabel: ColorLabel
     let hasC2PA: Bool
     let hasDevelopEdits: Bool
-    let autoDraftReviewReason: String?
     let hasCropEdits: Bool
     let isHDR: Bool
     let isICloudDownloadPending: Bool
@@ -23,7 +22,6 @@ struct ThumbnailCellData: Equatable {
         self.colorLabel = image.colorLabel
         self.hasC2PA = image.hasC2PA
         self.hasDevelopEdits = image.hasDevelopEdits
-        self.autoDraftReviewReason = image.autoDraftReviewReason
         self.hasCropEdits = image.hasCropEdits
         self.isHDR = image.cameraRawSettings?.hdrEditMode == 1
         self.isICloudDownloadPending = image.isICloudDownloadPending
@@ -43,7 +41,6 @@ final class ThumbnailItemView: NSView {
     // Badge layers (top-right)
     private let c2paBadge = CALayer()
     private let editedBadge = CALayer()
-    private let autoDraftReviewBadge = CALayer()
     private let pendingBadge = CALayer()
     private let cropBadge = CALayer()
     private let hdrBadge = CALayer()
@@ -219,14 +216,13 @@ final class ThumbnailItemView: NSView {
         // Symbols and colours live in ThumbnailBadgeKind so the legend popover matches.
         configureBadge(c2paBadge, kind: .contentCredentials)
         configureBadge(editedBadge, kind: .developEdits)
-        configureBadge(autoDraftReviewBadge, kind: .autoDraftReview)
         // Same yellow pencil as full screen's "Pending" badge; distinct from develop edits.
         configureBadge(pendingBadge, kind: .pendingMetadata)
         configureBadge(cropBadge, kind: .cropped)
         configureBadge(hdrBadge, kind: .hdr)
         configureBadge(voiceMemoBadge, kind: .voiceMemoUntranscribed)
 
-        for badge in [c2paBadge, editedBadge, autoDraftReviewBadge, pendingBadge, cropBadge, hdrBadge, voiceMemoBadge] {
+        for badge in [c2paBadge, editedBadge, pendingBadge, cropBadge, hdrBadge, voiceMemoBadge] {
             badge.isHidden = true
             layer?.addSublayer(badge)
         }
@@ -332,7 +328,7 @@ final class ThumbnailItemView: NSView {
         // Badge positions (top-right of image, in view coordinates)
         let badgeX = imageFrame.maxX - 24
         var badgeY = imageFrame.maxY - 24
-        for badge in [c2paBadge, editedBadge, autoDraftReviewBadge, pendingBadge, cropBadge, hdrBadge] where !badge.isHidden {
+        for badge in [c2paBadge, editedBadge, pendingBadge, cropBadge, hdrBadge] where !badge.isHidden {
             badge.position = CGPoint(x: badgeX, y: badgeY)
             badgeY -= 24
         }
@@ -373,7 +369,6 @@ final class ThumbnailItemView: NSView {
         // Badges
         c2paBadge.isHidden = !data.hasC2PA
         editedBadge.isHidden = !data.hasDevelopEdits
-        autoDraftReviewBadge.isHidden = data.autoDraftReviewReason == nil
         pendingBadge.isHidden = !data.hasPendingMetadataChanges
         cropBadge.isHidden = !data.hasCropEdits
         hdrBadge.isHidden = !data.isHDR
@@ -458,9 +453,6 @@ final class ThumbnailItemView: NSView {
         guard let data = currentData else { toolTip = nil; return }
         var details: [String] = []
         if data.isICloudDownloadPending { details.append("Downloading from iCloud. The thumbnail will appear when the file is ready.") }
-        if let reviewReason = data.autoDraftReviewReason {
-            details.append("Auto Draft review: \(reviewReason)")
-        }
         if data.hasPendingMetadataChanges {
             details.append(data.pendingFieldNames.isEmpty ? "Pending metadata changes" : "Pending: " + data.pendingFieldNames.joined(separator: ", "))
         }
@@ -541,9 +533,6 @@ final class ThumbnailItemView: NSView {
             parts.append("\(data.colorLabel.displayName) label")
         }
         if data.hasDevelopEdits { parts.append("Edited") }
-        if let reviewReason = data.autoDraftReviewReason {
-            parts.append("Auto Draft review: \(reviewReason)")
-        }
         if data.hasCropEdits { parts.append("Cropped") }
         if data.isHDR { parts.append("HDR") }
         if data.hasC2PA { parts.append("Content credentials") }

@@ -91,7 +91,7 @@ struct AutoDevelopDraftServiceTests {
         #expect(result.diagnostics.blackPointAfter <= 0.09)
         #expect(result.diagnostics.whitePointAfter >= 0.80)
         #expect(abs(result.settings.whites2012 ?? 0) <= 10)
-        #expect(abs(result.settings.blacks2012 ?? 0) <= 10)
+        #expect(abs(result.settings.blacks2012 ?? 0) <= 15)
         #expect(abs(result.settings.highlights2012 ?? 0) <= 40)
         #expect(abs(result.settings.shadows2012 ?? 0) <= 40)
     }
@@ -158,7 +158,7 @@ struct AutoDevelopDraftServiceTests {
 
         #expect((result.settings.contrast2012 ?? 0) > 0)
         #expect((result.settings.blacks2012 ?? 0) <= 0)
-        #expect(abs(result.settings.blacks2012 ?? 0) <= 10)
+        #expect(abs(result.settings.blacks2012 ?? 0) <= 15)
         #expect(abs(result.settings.whites2012 ?? 0) <= 10)
         #expect(abs(result.settings.highlights2012 ?? 0) <= 40)
         #expect(abs(result.settings.shadows2012 ?? 0) <= 40)
@@ -318,7 +318,7 @@ struct AutoDevelopDraftServiceTests {
         #expect(result.diagnostics.blackPointAfter <= 0.09)
         #expect(result.diagnostics.whitePointAfter >= 0.80)
         #expect(abs(result.settings.whites2012 ?? 0) <= 10)
-        #expect(abs(result.settings.blacks2012 ?? 0) <= 10)
+        #expect(abs(result.settings.blacks2012 ?? 0) <= 15)
         #expect(!result.diagnostics.summaryNotice.isEmpty)
     }
 
@@ -786,6 +786,119 @@ struct AutoDevelopDraftServiceTests {
         let lightRes = service.solve(from: lightSample, options: AutoDevelopDraftOptions(adjustWhiteBalance: false, adjustTone: true, adjustColor: false, mode: .advanced))
         #expect((lightRes.diagnostics.faceLumaAfter ?? 0) > (deepRes.diagnostics.faceLumaAfter ?? 0) + 0.05)
     }
+
+    @Test("Green-tinted face skin pulls Tint toward magenta into the vectorscope skin-tone corridor")
+    func faceGuidedTintMovesGreenSkinIntoVectorscopeCorridor() throws {
+        // Neutral-to-cool arena background (blue floor + dark seats) with a face shifted ~15° toward
+        // yellow-green on the vectorscope — simulates camera/LED green skin tint where neutral cues
+        // alone fail to correct the skin hue.
+        var pixels: [SIMD3<Float>] = []
+        let total = 48 * 48
+        for i in 0..<total {
+            if i < total / 2 {
+                pixels.append(srgbColor(0.28, 0.48, 0.72)) // blue court
+            } else if i < (total * 85) / 100 {
+                pixels.append(srgbColor(0.10, 0.11, 0.12)) // dark arena
+            } else {
+                pixels.append(srgbColor(0.76, 0.77, 0.76)) // near-neutral white jersey/board
+            }
+        }
+        // Greenish-sallow skin (~132.5° on BT.709 vectorscope, +9.5° off the 123° skin line)
+        let greenishSkin = srgbColor(0.74, 0.58, 0.46)
+        let beforeMetric = try #require(AutoDevelopDraftService.vectorscopeSkinAngleOffset(for: greenishSkin))
+        #expect(beforeMetric.angleOffset > AutoDevelopDraftService.skinCorridorMaxGreenOffset)
+
+        var faceSkin: [SIMD3<Float>] = []
+        for i in 0..<100 {
+            faceSkin.append(greenishSkin * (0.85 + 0.30 * (Float(i) / 99.0)))
+        }
+        let sample = AutoDevelopAnalysisSample(
+            width: 48, height: 48,
+            linearPixels: pixels,
+            faceSkinPixels: faceSkin,
+            faceHighlightPixels: faceSkin,
+            detectedFaceCount: 1,
+            primaryFaceCount: 1,
+            context: AutoDevelopSourceContext(usesIncrementalWhiteBalance: true)
+        )
+
+        let result = service.solve(from: sample, options: .whiteBalanceOnly)
+        let solvedTint = try #require(result.settings.incrementalTint)
+        #expect(solvedTint >= 8, "Expected meaningful positive Tint to correct green skin, got \(solvedTint)")
+
+        let target = try #require(result.settings.resolvedWhiteBalanceTarget(
+            absoluteDefaultTemperature: 6_500,
+            absoluteDefaultTint: 0
+        ))
+        let wbMatrix = AutoDevelopDraftService.extractWBMatrix(
+            temperature: target.temperature,
+            tint: target.tint,
+            reference: (6_500, 0)
+        )
+        let afterMetric = try #require(AutoDevelopDraftService.vectorscopeSkinAngleOffset(for: wbMatrix * greenishSkin))
+        #expect(afterMetric.angleOffset <= AutoDevelopDraftService.skinCorridorMaxGreenOffset + 0.02)
+        #expect(afterMetric.angleOffset >= AutoDevelopDraftService.skinCorridorMaxMagentaOffset)
+    }
+
+    @Test("Balanced skin already inside the vectorscope corridor does not trigger unnecessary Tint shift")
+    func balancedSkinInsideVectorscopeCorridorStaysCalm() throws {
+        // Skin sitting cleanly on the 123° skin-tone line in a balanced neutral scene.
+        let balancedSkin = srgbColor(0.74, 0.54, 0.45)
+        let metric = try #require(AutoDevelopDraftService.vectorscopeSkinAngleOffset(for: balancedSkin))
+        #expect(metric.angleOffset >= AutoDevelopDraftService.skinCorridorMaxMagentaOffset)
+        #expect(metric.angleOffset <= AutoDevelopDraftService.skinCorridorMaxGreenOffset)
+
+        let sample = makeSample(
+            darkLinear: 0.01,
+            brightLinear: 0.72,
+            chromaScale: 0.04,
+            faceSkinLinear: balancedSkin,
+            context: AutoDevelopSourceContext(usesIncrementalWhiteBalance: true)
+        )
+        let result = service.solve(from: sample, options: .whiteBalanceOnly)
+        #expect(abs(result.settings.incrementalTint ?? 0) <= 3)
+    }
+
+    @Test("Lifted-shadow arena frame uses expanded Blacks (-15) and post-highlights Contrast recovery")
+    func liftedShadowArenaUsesExpandedBlacksAndPostHighlightsContrast() {
+        // Models an indoor arena photo: lifted shadow floor (~8% sRGB), bright white jerseys/lights
+        // (~90% sRGB that trigger Highlights recovery after Exposure lift), and a mid-dark face (~44% sRGB).
+        var pixels: [SIMD3<Float>] = []
+        let total = 48 * 48
+        for i in 0..<total {
+            let t = Float(i) / Float(total - 1)
+            if t < 0.35 {
+                let v = 0.08 + 0.08 * (t / 0.35) // lifted hazy darks 8%..16% sRGB
+                pixels.append(srgbColor(v, v, v * 1.04))
+            } else if t < 0.88 {
+                let v = 0.25 + 0.32 * ((t - 0.35) / 0.53)
+                pixels.append(srgbColor(v * 0.8, v * 0.95, v * 1.15))
+            } else {
+                let v = 0.84 + 0.10 * ((t - 0.88) / 0.12) // bright white jerseys / LED boards
+                pixels.append(srgbColor(v, v, v))
+            }
+        }
+        let dimFace = srgbColor(0.50, 0.41, 0.34)
+        var faceSkin: [SIMD3<Float>] = []
+        for i in 0..<100 {
+            faceSkin.append(dimFace * (0.85 + 0.30 * (Float(i) / 99.0)))
+        }
+        let sample = AutoDevelopAnalysisSample(
+            width: 48, height: 48,
+            linearPixels: pixels,
+            faceSkinPixels: faceSkin,
+            faceHighlightPixels: faceSkin,
+            detectedFaceCount: 1,
+            primaryFaceCount: 1,
+            context: AutoDevelopSourceContext(usesIncrementalWhiteBalance: true)
+        )
+
+        let result = service.solve(from: sample, options: .toneOnly)
+        let blacks = result.settings.blacks2012 ?? 0
+        #expect(blacks <= -11 && blacks >= -15, "Expected Blacks to use expanded [-15, -11] range on hazy arena floor, got \(blacks)")
+        #expect((result.settings.contrast2012 ?? 0) > 0, "Expected post-highlights Contrast recovery to activate")
+        #expect(result.diagnostics.blackPointAfter < 0.095)
+    }
 }
 
 @Suite("AutoDevelopBatchService")
@@ -1068,6 +1181,79 @@ struct AutoDevelopBatchServiceTests {
         #expect(reloaded?.description == "Preserved caption")
         #expect(reloaded?.cameraRaw?.crop == existingCrop)
         #expect((reloaded?.cameraRaw?.exposure2012 ?? 0) > 0)
+    }
+
+    @Test("End-to-end live batch without pre-existing XMP sidecar completes without lock deadlock and supports queue append")
+    func liveBatchWithoutExistingSidecarCompletesWithoutDeadlock() async throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("AutoDevelopFreshBatch-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let urls = [
+            tempDir.appendingPathComponent("fresh-1.jpg"),
+            tempDir.appendingPathComponent("fresh-2.jpg"),
+            tempDir.appendingPathComponent("fresh-3.jpg"),
+        ]
+        for url in urls {
+            try writeSyntheticJPEG(to: url)
+            #expect(!FileManager.default.fileExists(atPath: XMPSidecarService().sidecarURL(for: url).path))
+        }
+
+        let sidecarService = XMPSidecarService()
+        let batch = AutoDevelopBatchService.live(
+            metadataReadService: SwiftExifReadService(),
+            writeEngine: SwiftExifWriteEngine(),
+            xmpSidecarService: sidecarService
+        )
+
+        actor LiveQueue {
+            var items: [AutoDevelopBatchQueueItem]
+            var completedCount = 0
+            var appended = false
+            init(_ initial: [AutoDevelopBatchQueueItem]) { self.items = initial }
+            func pop() -> AutoDevelopBatchQueueItem? {
+                guard !items.isEmpty else { return nil }
+                return items.removeFirst()
+            }
+            func noteCompletedAndMaybeAppend(_ extra: [AutoDevelopBatchQueueItem]) -> Int {
+                completedCount += 1
+                if !appended {
+                    appended = true
+                    items.append(contentsOf: extra)
+                }
+                return completedCount
+            }
+        }
+
+        let fastOptions = AutoDevelopDraftOptions(
+            adjustWhiteBalance: true,
+            adjustTone: true,
+            adjustColor: true,
+            useFaceDetection: false,
+            mode: .fast
+        )
+        let queue = LiveQueue([
+            AutoDevelopBatchQueueItem(target: AutoDevelopBatchTarget(url: urls[0]), options: fastOptions)
+        ])
+        let appendedItems = urls.dropFirst().map {
+            AutoDevelopBatchQueueItem(target: AutoDevelopBatchTarget(url: $0), options: fastOptions)
+        }
+
+        let results = await batch.runQueue(
+            nextItem: { await queue.pop() },
+            onPhotoCompleted: { _, _ in
+                _ = await queue.noteCompletedAndMaybeAppend(appendedItems)
+            }
+        )
+
+        #expect(results.count == 3)
+        for (index, result) in results.enumerated() {
+            #expect(result.succeeded, "Photo \(index) failed: \(result.failureReason ?? "unknown")")
+            #expect(result.persistenceResult?.didWriteToSidecar == true)
+            let reloaded = sidecarService.loadSidecar(for: urls[index])
+            #expect((reloaded?.cameraRaw?.exposure2012 ?? 0) > 0)
+        }
     }
 
     @Test("Dynamic runQueue processes photos appended while the batch is already running")
@@ -1582,5 +1768,15 @@ struct AutoDevelopBatchServiceTests {
         } catch let error as DescriptionAssistantError {
             #expect(error == .visionModelRequired)
         }
+    }
+
+    @Test("BackgroundOperationMonitor.windowCloseWarningText formats singular and plural operations")
+    func windowCloseWarningTextFormatting() {
+        let single = BackgroundOperationMonitor.windowCloseWarningText(for: ["an Auto Draft batch"])
+        #expect(single.contains("An Auto Draft batch is still running."))
+        #expect(single.contains("Close the main window anyway?"))
+
+        let multiple = BackgroundOperationMonitor.windowCloseWarningText(for: ["an Auto Draft batch", "a face scan"])
+        #expect(multiple.contains("An Auto Draft batch and a face scan are still running."))
     }
 }

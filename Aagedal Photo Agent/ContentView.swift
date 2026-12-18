@@ -220,20 +220,20 @@ struct MainWindowCloseObserver: NSViewRepresentable {
     }
 }
 
-/// Offers ⌘W key-downs aimed at the hosting window to `shouldCloseTab` before the menu's
+/// Offers ⌘W key-downs aimed at the hosting window to `handleCommandW` before the menu's
 /// Close item sees them; returning true consumes the key. A local monitor, because SwiftUI's
 /// `Window` scene owns the File ▸ Close item and the window delegate.
 struct MainWindowTabCloseKeyMonitor: NSViewRepresentable {
-    let shouldCloseTab: @MainActor () -> Bool
+    let handleCommandW: @MainActor (NSWindow) -> Bool
 
     func makeNSView(context: Context) -> MonitorView {
         let view = MonitorView()
-        view.shouldCloseTab = shouldCloseTab
+        view.handleCommandW = handleCommandW
         return view
     }
 
     func updateNSView(_ nsView: MonitorView, context: Context) {
-        nsView.shouldCloseTab = shouldCloseTab
+        nsView.handleCommandW = handleCommandW
     }
 
     nonisolated static func isCloseChord(_ event: NSEvent) -> Bool {
@@ -244,7 +244,7 @@ struct MainWindowTabCloseKeyMonitor: NSViewRepresentable {
     }
 
     final class MonitorView: NSView {
-        var shouldCloseTab: (@MainActor () -> Bool)?
+        var handleCommandW: (@MainActor (NSWindow) -> Bool)?
         private var monitor: Any?
 
         override func viewDidMoveToWindow() {
@@ -262,7 +262,7 @@ struct MainWindowTabCloseKeyMonitor: NSViewRepresentable {
 
         private func consumeClose(inWindow windowNumber: Int) -> Bool {
             guard let window, window.windowNumber == windowNumber else { return false }
-            return shouldCloseTab?() == true
+            return handleCommandW?(window) == true
         }
         // Leaving the window (window == nil above) removes the monitor, so no deinit is needed.
     }
@@ -711,10 +711,11 @@ struct ContentView: View {
             // ImageIO XMP parsing races the editor's concurrent sidecar write — and tighten the
             // edited-image cache to relieve the IOSurface memory pressure that amplifies the fault.
             .onChange(of: mainViewMode) { oldMode, mode in
-                // Compare rates its focused photo; keep the Browser selection (and metadata
-                // editor) on it even when that rating takes it out of the filter.
+                // Compare and Develop edit/rate their focused photo; keep the Browser selection
+                // (and editor) on it even when editing clears an active filter (e.g. Unedited or
+                // Auto Draft Review).
                 for pane in panes.panes {
-                    pane.keepsSelectionThroughFilterChanges = (mode == .comparison)
+                    pane.keepsSelectionThroughFilterChanges = (mode == .comparison || mode == .editing)
                 }
                 let editing = (mode == .editing)
                 browserViewModel.fullScreenImageCache.setPrefetchSuppressed(editing)
@@ -1478,18 +1479,40 @@ struct ContentView: View {
         }
         // Kept off the long `base`/`body` modifier chains (type-checker budget).
         .background(MainWindowCloseObserver(onWillClose: handleMainWindowWillClose))
-        .background(MainWindowTabCloseKeyMonitor(shouldCloseTab: closeBrowserTabForCommandW))
+        .background(MainWindowTabCloseKeyMonitor(handleCommandW: handleMainWindowCommandW))
     }
 
     /// ⌘W with browser tabs closes the active tab instead of the window (Safari/Finder/Bridge).
-    /// With one pane, or outside the Browser, the window closes as before. The primary pane
-    /// can't close (it owns the sidebar), so ⌘W on it beeps instead of closing every tab with
-    /// the window.
-    private func closeBrowserTabForCommandW() -> Bool {
-        guard mainViewMode == .browser, !browserViewModel.isFullScreen, panes.hasMultiplePanes else {
-            return false
+    /// With one pane, or outside the Browser, confirms before closing the main window whenever
+    /// background work is still running; otherwise closes the window immediately as before.
+    private func handleMainWindowCommandW(window: NSWindow) -> Bool {
+        if mainViewMode == .browser, !browserViewModel.isFullScreen, panes.hasMultiplePanes {
+            performBrowserTabCommand(.closeTab)
+            return true
         }
-        performBrowserTabCommand(.closeTab)
+        guard !browserViewModel.isFullScreen else { return false }
+        let operations = BackgroundOperationMonitor.shared.activeOperations
+        guard !operations.isEmpty else { return false }
+        guard NSApp.modalWindow == nil else { return true }
+
+        // Present the confirmation asynchronously so we don't block inside the local event monitor.
+        Task { @MainActor [weak window] in
+            guard let window, window.isVisible, NSApp.modalWindow == nil else { return }
+            let activeNow = BackgroundOperationMonitor.shared.activeOperations
+            guard !activeNow.isEmpty else {
+                window.performClose(nil)
+                return
+            }
+            let alert = NSAlert()
+            alert.alertStyle = .warning
+            alert.messageText = "Background Work Still Running"
+            alert.informativeText = BackgroundOperationMonitor.windowCloseWarningText(for: activeNow)
+            alert.addButton(withTitle: "Keep Open")
+            alert.addButton(withTitle: "Close Window")
+            if alert.runModal() == .alertSecondButtonReturn {
+                window.performClose(nil)
+            }
+        }
         return true
     }
 
@@ -3283,7 +3306,6 @@ struct ContentView: View {
                     image.cameraRawSettings = updatedImage?.cameraRawSettings ?? updatedSettings
                     image.hasDevelopEdits = updatedImage?.hasDevelopEdits ?? (updatedSettings?.hasEffectiveEdits == true)
                     image.hasCropEdits = updatedImage?.hasCropEdits ?? (updatedSettings?.crop?.isEffectiveCrop == true)
-                    image.autoDraftReviewReason = updatedImage?.autoDraftReviewReason
                     image.developSettingsLoaded = true
                 }
                 pane.thumbnailService.invalidateEditedThumbnail(for: url)
@@ -3350,7 +3372,10 @@ struct ContentView: View {
             }
         }
 
-        if let options = mode.draftOptions {
+        // Advanced Auto Draft is currently hidden from the UI; coerce any previously saved
+        // `.advanced` preference to standard Auto Draft (`.all`) so imports match the UI toggle.
+        let effectiveDraftOptions: AutoDevelopDraftOptions? = mode == .off ? nil : .all
+        if let options = effectiveDraftOptions {
             let queued = targetPane.enqueueAutoDevelopBatch(
                 urls: importedURLs,
                 options: options,
@@ -4540,14 +4565,6 @@ struct ContentView: View {
                     .buttonStyle(.link)
                     .help("Reveal the exported files in Finder")
                 }
-                if !result.flaggedForReviewURLs.isEmpty {
-                    Button("Select Flagged") {
-                        browserViewModel.selectFlaggedAutoDraftImages(result.flaggedForReviewURLs)
-                    }
-                    .font(.caption)
-                    .buttonStyle(.link)
-                    .help("Select the photos Auto Draft flagged for a quick manual review")
-                }
                 Button {
                     lastBatchResult = nil
                     isBatchResultExpanded = false
@@ -4569,7 +4586,6 @@ struct ContentView: View {
                         bannerPathFailureSection(label: "Temporary files couldn't be removed", paths: result.cleanupFailurePaths)
                         bannerFailureSection(label: "Used the file's own metadata (XMP file was out of date)", names: result.staleSidecarFilenames, folder: result.sourceFolderURL)
                         bannerFailureSection(label: "Exported without watermark (image missing)", names: result.missingWatermarkFilenames, folder: result.sourceFolderURL)
-                        bannerItemFailureSection(label: "Flagged for review", failures: result.reviewFlagDetails, folder: result.sourceFolderURL)
                     }
                     .padding(.top, 4)
                 } label: {
@@ -4580,8 +4596,7 @@ struct ContentView: View {
             }
         }
         .task(id: result.id) {
-            // Auto-dismiss clean success-without-failures. Keep it up when items were flagged
-            // for review so the user can click "Select Flagged" or inspect why they were flagged.
+            // Auto-dismiss clean success-without-failures.
             guard !result.hasFailures, !result.hasWarnings, result.outcome == .success else { return }
             try? await Task.sleep(for: .seconds(result.outputURLs.isEmpty ? 4 : 15))
             if lastBatchResult?.id == result.id {

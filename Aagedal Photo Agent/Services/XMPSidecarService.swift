@@ -636,6 +636,10 @@ struct XMPSidecarService: Sendable {
     /// (or `fallbackExisting` when no sidecar exists yet), and returns the merged settings,
     /// installed sidecar snapshot, and parsed XMP metadata so callers can keep live editor
     /// baselines synchronized without causing stale-sidecar conflicts.
+    ///
+    /// - Important: `fallbackExisting` executes while holding `MetadataIOCoordinator.shared.withLock`
+    ///   for `imageURL`. Callers must not re-enter `MetadataIOCoordinator` for the same URL
+    ///   (e.g., use `SwiftExifReadService.readFullMetadataHoldingLock(url:)`).
     @MetadataSidecarFilesystemActor
     func updateCameraRawAtomicallySerialized(
         for imageURL: URL,

@@ -237,14 +237,6 @@ struct BrowserView: View {
                                     .lineLimit(1)
                                     .truncationMode(.middle)
                             }
-                            if progress.flaggedCount > 0 {
-                                Label(
-                                    "\(progress.flaggedCount) flagged for review",
-                                    systemImage: "exclamationmark.triangle.fill"
-                                )
-                                .font(.caption2)
-                                .foregroundStyle(.orange)
-                            }
                             ProgressView(value: progress.fraction)
                         }
                         .frame(width: 240)
