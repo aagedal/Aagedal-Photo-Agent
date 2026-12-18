@@ -6,6 +6,7 @@ import SwiftUI
 enum ThumbnailBadgeKind: CaseIterable {
     case contentCredentials
     case developEdits
+    case autoDraftReview
     case pendingMetadata
     case cropped
     case hdr
@@ -16,6 +17,7 @@ enum ThumbnailBadgeKind: CaseIterable {
         switch self {
         case .contentCredentials: "checkmark.seal.fill"
         case .developEdits: "slider.horizontal.3"
+        case .autoDraftReview: "exclamationmark.triangle.fill"
         case .pendingMetadata: "pencil"
         case .cropped: "crop"
         case .hdr: "sun.max.fill"
@@ -27,6 +29,7 @@ enum ThumbnailBadgeKind: CaseIterable {
         switch self {
         case .contentCredentials: .systemBlue
         case .developEdits: .systemOrange
+        case .autoDraftReview: .systemRed
         case .pendingMetadata: .systemYellow
         case .cropped: .systemGreen
         case .hdr: .systemPurple
@@ -39,6 +42,7 @@ enum ThumbnailBadgeKind: CaseIterable {
         switch self {
         case .contentCredentials: "Content Credentials"
         case .developEdits: "Develop edits"
+        case .autoDraftReview: "Auto Draft review"
         case .pendingMetadata: "Metadata not written yet"
         case .cropped: "Cropped"
         case .hdr: "HDR"
@@ -53,6 +57,8 @@ enum ThumbnailBadgeKind: CaseIterable {
             "The file carries C2PA Content Credentials. Details are in the metadata panel."
         case .developEdits:
             "Has Develop adjustments such as exposure, colour or masks."
+        case .autoDraftReview:
+            "Auto Draft completed, but flagged ambiguous lighting or contrast for a quick manual check. Hover to see why."
         case .pendingMetadata:
             "Saved in the app but not yet written to the file or its XMP sidecar. Hover to see which fields; choose Metadata › Write All Pending Metadata to write them."
         case .cropped:

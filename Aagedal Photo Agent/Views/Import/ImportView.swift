@@ -75,6 +75,7 @@ struct ImportView: View {
                 destinationSection
                 dateSortingSection
                 fileTypeSection
+                autoDraftSection
                 advancedOptionsSection
 
                 if let error = viewModel.errorMessage {
@@ -639,6 +640,27 @@ struct ImportView: View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    // MARK: - Auto Draft Section
+
+    @ViewBuilder
+    private var autoDraftSection: some View {
+        GroupBox("Auto Draft After Import") {
+            VStack(alignment: .leading, spacing: 8) {
+                Picker("Run Auto Draft after import", selection: $viewModel.configuration.autoDraftMode) {
+                    ForEach(ImportAutoDraftMode.allCases, id: \.self) { mode in
+                        Text(mode.displayName).tag(mode)
+                    }
+                }
+                .pickerStyle(.segmented)
+
+                Text(viewModel.configuration.autoDraftMode.description)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }

@@ -1,0 +1,1143 @@
+import CoreImage
+import Foundation
+import ImageIO
+import simd
+import Testing
+import UniformTypeIdentifiers
+@testable import Aagedal_Photo_Agent
+
+@Suite("AutoDevelopDraftService")
+struct AutoDevelopDraftServiceTests {
+
+    private let service = AutoDevelopDraftService()
+
+    /// Builds a synthetic 64×64 linear scene spanning [darkLinear, brightLinear] with a smooth ramp
+    /// and mild natural chroma, plus optional face skin samples.
+    private func makeSample(
+        width: Int = 64,
+        height: Int = 64,
+        darkLinear: Float = 0.02,
+        brightLinear: Float = 0.70,
+        chromaScale: Float = 0.12,
+        castMultiplier: SIMD3<Float> = SIMD3<Float>(1, 1, 1),
+        faceSkinLinear: SIMD3<Float>? = nil,
+        context: AutoDevelopSourceContext = AutoDevelopSourceContext()
+    ) -> AutoDevelopAnalysisSample {
+        var pixels: [SIMD3<Float>] = []
+        pixels.reserveCapacity(width * height)
+        for y in 0..<height {
+            let fy = Float(y) / Float(max(height - 1, 1))
+            for x in 0..<width {
+                let fx = Float(x) / Float(max(width - 1, 1))
+                // Smooth distribution across shadows, midtones, and highlights
+                let t = fy * fy
+                let base = darkLinear + (brightLinear - darkLinear) * t
+                let hueOffset = sinf(fx * Float.pi * 2.0) * chromaScale
+                let r = max(0.0001, base * (1.0 + hueOffset * 0.8))
+                let g = max(0.0001, base * (1.0 - hueOffset * 0.2))
+                let b = max(0.0001, base * (1.0 - hueOffset * 0.8))
+                pixels.append(SIMD3<Float>(r, g, b) * castMultiplier)
+            }
+        }
+
+        var facePixels: [SIMD3<Float>] = []
+        if let skin = faceSkinLinear {
+            facePixels.reserveCapacity(100)
+            for i in 0..<100 {
+                // Slight shading gradient across the face (lit side vs shadow side)
+                let shade = 0.78 + 0.30 * (Float(i) / 99.0)
+                facePixels.append(skin * shade * castMultiplier)
+            }
+        }
+
+        return AutoDevelopAnalysisSample(
+            width: width,
+            height: height,
+            linearPixels: pixels,
+            faceSkinPixels: facePixels,
+            detectedFaceCount: faceSkinLinear == nil ? 0 : 1,
+            primaryFaceCount: faceSkinLinear == nil ? 0 : 1,
+            context: context
+        )
+    }
+
+    /// sRGB → linear helper for constructing intuitive test skin tones.
+    private func srgbToLinear(_ c: Float) -> Float {
+        c <= 0.04045 ? c / 12.92 : powf((c + 0.055) / 1.055, 2.4)
+    }
+
+    private func srgbColor(_ r: Float, _ g: Float, _ b: Float) -> SIMD3<Float> {
+        SIMD3<Float>(srgbToLinear(r), srgbToLinear(g), srgbToLinear(b))
+    }
+
+    @Test("Underexposed portrait lifts face near 70% SDR and spans ~0% to >=90%")
+    func underexposedPortrait() {
+        // Underexposed face (~46% sRGB) in a dim overall scene (white peak ~55% sRGB)
+        let dimSkin = srgbColor(0.50, 0.38, 0.31)
+        let sample = makeSample(
+            darkLinear: 0.004,
+            brightLinear: 0.28,
+            chromaScale: 0.14,
+            faceSkinLinear: dimSkin
+        )
+
+        let result = service.solve(from: sample, options: .all)
+
+        #expect(result.diagnostics.usedFaceExposure == true)
+        #expect((result.settings.exposure2012 ?? 0) > 0.4)
+        let faceAfter = result.diagnostics.faceLumaAfter ?? 0
+        #expect(faceAfter >= 0.60 && faceAfter <= 0.71)
+        #expect(result.diagnostics.blackPointAfter <= 0.09)
+        #expect(result.diagnostics.whitePointAfter >= 0.80)
+        #expect(abs(result.settings.whites2012 ?? 0) <= 10)
+        #expect(abs(result.settings.blacks2012 ?? 0) <= 10)
+        #expect(abs(result.settings.highlights2012 ?? 0) <= 40)
+        #expect(abs(result.settings.shadows2012 ?? 0) <= 40)
+    }
+
+    @Test("Darker skin in well-exposed scene stays in ~60-68% band instead of overexposing")
+    func darkerSkinSceneAnchoredProtection() {
+        // Properly exposed scene (highlights ~90% sRGB), darker skin (~55% sRGB lit)
+        let darkerSkin = srgbColor(0.58, 0.44, 0.35)
+        let sample = makeSample(
+            darkLinear: 0.002,
+            brightLinear: 0.85,
+            chromaScale: 0.15,
+            faceSkinLinear: darkerSkin
+        )
+
+        let result = service.solve(from: sample, options: .toneOnly)
+        let target = result.diagnostics.targetFaceLuma ?? 0
+        let faceAfter = result.diagnostics.faceLumaAfter ?? 0
+
+        // Target should stay naturally damped (no aggressive brightening of already well-exposed dark skin)
+        #expect(target >= 0.44 && target <= 0.62)
+        #expect(faceAfter >= 0.44 && faceAfter <= 0.64)
+        // Must not slam global exposure up aggressively
+        #expect((result.settings.exposure2012 ?? 0) < 0.70)
+    }
+
+    @Test("Backlit portrait recovers highlights and lifts face via shadows/exposure")
+    func backlitPortrait() {
+        // Bright sky/background with RAW headroom (>1.0) and dark face in shadow (~35% sRGB)
+        let darkFace = srgbColor(0.38, 0.29, 0.23)
+        let context = AutoDevelopSourceContext(
+            usesIncrementalWhiteBalance: false,
+            asShotNeutralTemperature: 5_500,
+            asShotNeutralTint: 0,
+            sourceHasHDRHeadroom: true
+        )
+        let sample = makeSample(
+            darkLinear: 0.004,
+            brightLinear: 1.45,
+            chromaScale: 0.12,
+            faceSkinLinear: darkFace,
+            context: context
+        )
+
+        let result = service.solve(from: sample, options: .toneOnly)
+        let faceBefore = result.diagnostics.faceLumaBefore ?? 0
+        let faceAfter = result.diagnostics.faceLumaAfter ?? 0
+
+        #expect(faceAfter > faceBefore + 0.12)
+        #expect((result.settings.highlights2012 ?? 0) < 0 || (result.settings.shadows2012 ?? 0) > 0)
+        #expect(result.diagnostics.whitePointAfter >= 0.89)
+    }
+
+    @Test("Milky low-contrast scene pulls blacks toward 0% and lifts whites >=90%")
+    func flatLowContrastScene() {
+        // Lifted blacks (~16% sRGB) and flat ceiling (~65% sRGB) with muted RAW color
+        let sample = makeSample(
+            darkLinear: 0.022,
+            brightLinear: 0.38,
+            chromaScale: 0.14
+        )
+
+        let result = service.solve(from: sample, options: .all)
+
+        #expect((result.settings.contrast2012 ?? 0) > 0)
+        #expect((result.settings.blacks2012 ?? 0) <= 0)
+        #expect(abs(result.settings.blacks2012 ?? 0) <= 10)
+        #expect(abs(result.settings.whites2012 ?? 0) <= 10)
+        #expect(abs(result.settings.highlights2012 ?? 0) <= 40)
+        #expect(abs(result.settings.shadows2012 ?? 0) <= 40)
+        #expect(result.diagnostics.whitePointAfter >= 0.88)
+        // Contrast + shadows + blacks should expand the dynamic range materially
+        let spanBefore = result.diagnostics.whitePointBefore - result.diagnostics.blackPointBefore
+        let spanAfter = result.diagnostics.whitePointAfter - result.diagnostics.blackPointAfter
+        #expect(spanAfter > spanBefore + 0.15)
+        // Flat low-chroma scene should get a gentle Saturation lift (<= +10) while leaving Vibrance untouched
+        #expect(result.settings.vibrance == nil)
+        #expect((result.settings.saturation ?? 0) > 0)
+        #expect(abs(result.settings.saturation ?? 0) <= 10)
+    }
+
+    @Test("Warm tungsten cast cools down for both RAW Kelvin and JPEG incremental WB")
+    func warmCastWhiteBalance() {
+        let warmCast = SIMD3<Float>(1.28, 1.00, 0.72)
+
+        // RAW mode (absolute Kelvin relative to 5500K as-shot)
+        let rawContext = AutoDevelopSourceContext(
+            usesIncrementalWhiteBalance: false,
+            asShotNeutralTemperature: 5_500,
+            asShotNeutralTint: 0,
+            sourceHasHDRHeadroom: true
+        )
+        let rawSample = makeSample(
+            darkLinear: 0.01,
+            brightLinear: 0.65,
+            chromaScale: 0.04,
+            castMultiplier: warmCast,
+            context: rawContext
+        )
+        let rawResult = service.solve(from: rawSample, options: .whiteBalanceOnly)
+        #expect(rawResult.settings.whiteBalance == "Custom")
+        #expect((rawResult.settings.temperature ?? 5_500) < 5_300)
+        #expect(rawResult.settings.incrementalTemperature == nil)
+
+        // JPEG mode (incremental relative temperature)
+        let jpegSample = makeSample(
+            darkLinear: 0.01,
+            brightLinear: 0.65,
+            chromaScale: 0.04,
+            castMultiplier: warmCast,
+            context: AutoDevelopSourceContext(usesIncrementalWhiteBalance: true)
+        )
+        let jpegResult = service.solve(from: jpegSample, options: .whiteBalanceOnly)
+        #expect(jpegResult.settings.whiteBalance == "Custom")
+        #expect((jpegResult.settings.incrementalTemperature ?? 0) < -5)
+        #expect(jpegResult.settings.temperature == nil)
+    }
+
+    @Test("Green fluorescent cast on face pushes tint toward magenta")
+    func greenCastOnFace() {
+        let normalSkin = srgbColor(0.76, 0.57, 0.46)
+        let greenCast = SIMD3<Float>(0.95, 1.24, 0.94)
+        let sample = makeSample(
+            darkLinear: 0.01,
+            brightLinear: 0.65,
+            chromaScale: 0.05,
+            castMultiplier: greenCast,
+            faceSkinLinear: normalSkin,
+            context: AutoDevelopSourceContext(usesIncrementalWhiteBalance: true)
+        )
+
+        let result = service.solve(from: sample, options: .whiteBalanceOnly)
+        #expect(result.settings.whiteBalance == "Custom")
+        #expect((result.settings.incrementalTint ?? 0) > 5)
+    }
+
+    @Test("Monochrome image keeps vibrance and saturation untouched")
+    func monochromeLeavesColorAlone() {
+        let sample = makeSample(
+            darkLinear: 0.005,
+            brightLinear: 0.85,
+            chromaScale: 0.0
+        )
+
+        let result = service.solve(from: sample, options: .colorOnly)
+        #expect(result.settings.vibrance == nil)
+        #expect(result.settings.saturation == nil)
+    }
+
+    @Test("Oversaturated image reduces saturation gently instead of boosting")
+    func oversaturatedScenePullsBack() {
+        // Construct vivid saturated linear pixels
+        var pixels: [SIMD3<Float>] = []
+        for i in 0..<(32 * 32) {
+            let t = Float(i) / 1023.0
+            let base = 0.05 + 0.65 * t
+            switch i % 3 {
+            case 0: pixels.append(SIMD3<Float>(base * 1.4, base * 0.08, base * 0.08))
+            case 1: pixels.append(SIMD3<Float>(base * 0.08, base * 1.2, base * 0.08))
+            default: pixels.append(SIMD3<Float>(base * 0.08, base * 0.12, base * 1.4))
+            }
+        }
+        let sample = AutoDevelopAnalysisSample(width: 32, height: 32, linearPixels: pixels)
+        let result = service.solve(from: sample, options: .colorOnly)
+
+        #expect((result.settings.vibrance ?? 0) == 0)
+        #expect((result.settings.saturation ?? 0) < 0)
+        #expect(abs(result.settings.saturation ?? 0) <= 10)
+    }
+
+    @Test("Low-key night scene does not over-stretch whites into gray")
+    func lowKeyNightSceneGuard() {
+        let sample = makeSample(
+            darkLinear: 0.001,
+            brightLinear: 0.12,
+            chromaScale: 0.05
+        )
+        let result = service.solve(from: sample, options: .toneOnly)
+        #expect((result.settings.whites2012 ?? 0) <= 25)
+        #expect((result.settings.exposure2012 ?? 0) <= 0.8)
+    }
+
+    @Test("applying(to:options:) preserves crop, masks, HDR mode, and untouched stages")
+    func applyingPreservesExistingNonTargetState() {
+        var existing = CameraRawSettings()
+        existing.crop = CameraRawCrop(top: 0.1, left: 0.1, bottom: 0.9, right: 0.9, angle: 0, hasCrop: true)
+        existing.hdrEditMode = 1
+        existing.whiteBalance = "Custom"
+        existing.incrementalTemperature = 18
+        existing.incrementalTint = -7
+        existing.vibrance = 15
+
+        let sample = makeSample(darkLinear: 0.03, brightLinear: 0.45, chromaScale: 0.08)
+        let result = service.solve(from: sample, existingSettings: existing, options: .toneOnly)
+        let merged = result.applying(to: existing, options: .toneOnly, usesIncrementalWhiteBalance: true)
+
+        // Preserved untouched state
+        #expect(merged.crop == existing.crop)
+        #expect(merged.hdrEditMode == 1)
+        #expect(merged.whiteBalance == "Custom")
+        #expect(merged.incrementalTemperature == 18)
+        #expect(merged.incrementalTint == -7)
+        #expect(merged.vibrance == 15)
+        // Updated tone
+        #expect(merged.blacks2012 != nil || merged.whites2012 != nil || merged.exposure2012 != nil)
+    }
+
+    @Test("End-to-end CIImage entry point produces valid draft settings")
+    func endToEndCIImageDraft() throws {
+        // Render a simple 128×128 gradient CIImage
+        let grad = try #require(CIFilter(name: "CILinearGradient", parameters: [
+            "inputPoint0": CIVector(x: 0, y: 0),
+            "inputColor0": CIColor(red: 0.06, green: 0.06, blue: 0.06),
+            "inputPoint1": CIVector(x: 0, y: 128),
+            "inputColor1": CIColor(red: 0.55, green: 0.50, blue: 0.44),
+        ])?.outputImage?.cropped(to: CGRect(x: 0, y: 0, width: 128, height: 128)))
+
+        let result = try #require(service.generateDraft(
+            for: grad,
+            context: AutoDevelopSourceContext(usesIncrementalWhiteBalance: true),
+            options: .all
+        ))
+
+        #expect(result.diagnostics.blackPointAfter <= 0.09)
+        #expect(result.diagnostics.whitePointAfter >= 0.80)
+        #expect(abs(result.settings.whites2012 ?? 0) <= 10)
+        #expect(abs(result.settings.blacks2012 ?? 0) <= 10)
+        #expect(!result.diagnostics.summaryNotice.isEmpty)
+    }
+
+    @Test("Vision bottom-left Y coordinates map to the matching top-down CIContext buffer rows")
+    func visionToBufferRowOrientation() throws {
+        // White in the TOP half of the CIImage (y = 32..64), black in the BOTTOM half (y = 0..32).
+        let topWhite = CIImage(color: .white).cropped(to: CGRect(x: 0, y: 32, width: 64, height: 32))
+        let bottomBlack = CIImage(color: .black).cropped(to: CGRect(x: 0, y: 0, width: 64, height: 32))
+        let split = topWhite.composited(over: bottomBlack)
+
+        let sample = try #require(service.extractSample(
+            from: split,
+            context: AutoDevelopSourceContext(),
+            options: AutoDevelopDraftOptions(adjustWhiteBalance: false, adjustTone: false, adjustColor: false, useFaceDetection: false)
+        ))
+
+        let topRow = AutoDevelopDraftService.topDownRow(forVisionY: 0.75, height: sample.height)
+        let bottomRow = AutoDevelopDraftService.topDownRow(forVisionY: 0.25, height: sample.height)
+        let midCol = sample.width / 2
+
+        let topPixel = sample.linearPixels[topRow * sample.width + midCol]
+        let bottomPixel = sample.linearPixels[bottomRow * sample.width + midCol]
+
+        #expect(topPixel.x > 0.9)
+        #expect(bottomPixel.x < 0.1)
+    }
+
+    @Test("Forehead as brightest area caps face white point at <= 95% instead of blowing skin")
+    func foreheadBrightestCapsSkinHighlights() {
+        // Dimmer interior room (max background ~72% sRGB), directional key light on face:
+        // mid-lit cheeks ~66% sRGB, hot forehead specular ~97% sRGB (brightest part of entire frame).
+        var scenePixels: [SIMD3<Float>] = []
+        for i in 0..<(48 * 48) {
+            let t = Float(i) / Float(48 * 48 - 1)
+            let v = 0.004 + 0.44 * (t * t) // background tops out around linear 0.44 (~70% sRGB)
+            scenePixels.append(SIMD3<Float>(v * 1.05, v * 0.98, v * 0.85))
+        }
+
+        var faceSkin: [SIMD3<Float>] = []
+        var faceHighlights: [SIMD3<Float>] = []
+        let cheekSkin = srgbColor(0.74, 0.59, 0.50) // ~63% sRGB mid-lit skin
+        let foreheadHot = srgbColor(0.98, 0.94, 0.90) // ~95–97% sRGB specular hotspot
+        for i in 0..<120 {
+            let shade = 0.85 + 0.25 * (Float(i) / 119.0)
+            let p = cheekSkin * shade
+            faceSkin.append(p)
+            faceHighlights.append(p)
+            scenePixels.append(p)
+        }
+        // Add forehead hotspot pixels to both faceHighlights and scenePixels (making forehead the brightest part!)
+        for _ in 0..<24 {
+            faceHighlights.append(foreheadHot)
+            scenePixels.append(foreheadHot)
+        }
+
+        let sample = AutoDevelopAnalysisSample(
+            width: 48,
+            height: 48,
+            linearPixels: scenePixels,
+            faceSkinPixels: faceSkin,
+            faceHighlightPixels: faceHighlights,
+            detectedFaceCount: 1,
+            primaryFaceCount: 1,
+            context: AutoDevelopSourceContext(usesIncrementalWhiteBalance: true)
+        )
+
+        let result = service.solve(from: sample, options: .toneOnly)
+        let facePeak = result.diagnostics.facePeakAfter ?? 1.0
+        let faceMid = result.diagnostics.faceLumaAfter ?? 0
+
+        #expect(result.diagnostics.faceContainsBrightestHighlight == true)
+        #expect(facePeak <= 0.955)
+        #expect(faceMid >= 0.58 && faceMid <= 0.72)
+        #expect((result.settings.whites2012 ?? 0) <= 0)
+    }
+
+    @Test("Post-contrast face saturation pulls back when contrast leaves skin overly saturated")
+    func postContrastFaceSaturationGuard() {
+        // Muted neutral background (scene median chroma low) + warm rosy face whose skin chroma
+        // after contrast/blacks exceeds natural skin ceiling — Auto Draft must NOT boost saturation
+        // to chase the neutral background, and should pull saturation down gently instead.
+        let rosySkin = srgbColor(0.92, 0.50, 0.30)
+        let sample = makeSample(
+            darkLinear: 0.03,
+            brightLinear: 0.50,
+            chromaScale: 0.04,
+            faceSkinLinear: rosySkin
+        )
+
+        let toneAndColor = AutoDevelopDraftOptions(
+            adjustWhiteBalance: false,
+            adjustTone: true,
+            adjustColor: true,
+            useFaceDetection: true
+        )
+        let result = service.solve(from: sample, options: toneAndColor)
+
+        #expect(result.settings.vibrance == nil)
+        #expect((result.settings.saturation ?? 0) < 0)
+        #expect(abs(result.settings.saturation ?? 0) <= 10)
+    }
+
+    @Test("Dark background with bright sunlit subject does not overexpose highlights")
+    func darkBackgroundWithSunlitSubject() {
+        // 98.5% of frame is dark foliage/jacket (~10–35% sRGB), while 1.5% is a sunlit subject
+        // (hair, collar, hand at ~90–94% sRGB) — no face detected (e.g. strict side profile).
+        var pixels: [SIMD3<Float>] = []
+        let total = 64 * 64
+        let darkCount = Int(Float(total) * 0.985)
+        for i in 0..<darkCount {
+            let t = Float(i) / Float(max(darkCount - 1, 1))
+            let v = 0.005 + 0.095 * t // sRGB ~6%..34%
+            pixels.append(SIMD3<Float>(v * 0.8, v * 1.1, v * 0.5))
+        }
+        let brightLinear = srgbColor(0.92, 0.90, 0.87)
+        for _ in darkCount..<total {
+            pixels.append(brightLinear)
+        }
+        // Salient subject contains both dark jacket and the sunlit edge.
+        let salient = Array(pixels.prefix(200)) + Array(pixels.suffix(30))
+
+        let sample = AutoDevelopAnalysisSample(
+            width: 64,
+            height: 64,
+            linearPixels: pixels,
+            salientPixels: salient,
+            context: AutoDevelopSourceContext(usesIncrementalWhiteBalance: true)
+        )
+
+        let result = service.solve(from: sample, options: .toneOnly)
+        #expect((result.settings.exposure2012 ?? 0) <= 0.40)
+        #expect(result.diagnostics.whitePointAfter <= 0.98)
+    }
+
+    @Test("High-dynamic-range winter landscape avoids stacking heavy contrast and negative shadows")
+    func highDynamicRangeLandscapeAvoidsHarshContrast() {
+        // Bright snow & blue sky (~85–95% sRGB) paired with dark tree trunks (~3–10% sRGB).
+        var pixels: [SIMD3<Float>] = []
+        for y in 0..<64 {
+            let fy = Float(y) / 63.0
+            for _ in 0..<64 {
+                if fy < 0.20 {
+                    // Dark tree trunks (sRGB ~5–12%)
+                    let v: Float = 0.004 + 0.010 * (fy / 0.20)
+                    pixels.append(SIMD3<Float>(v, v * 0.95, v * 0.90))
+                } else if fy < 0.65 {
+                    // Shaded snow & midtones (sRGB ~35–65%)
+                    let v: Float = 0.10 + 0.25 * ((fy - 0.20) / 0.45)
+                    pixels.append(SIMD3<Float>(v * 0.88, v * 0.96, v * 1.12))
+                } else {
+                    // Sunlit snow & bright sky (sRGB ~84–95%)
+                    let v: Float = 0.68 + 0.22 * ((fy - 0.65) / 0.35)
+                    pixels.append(SIMD3<Float>(v * 0.94, v * 0.98, v * 1.04))
+                }
+            }
+        }
+
+        let sample = AutoDevelopAnalysisSample(
+            width: 64,
+            height: 64,
+            linearPixels: pixels,
+            context: AutoDevelopSourceContext(usesIncrementalWhiteBalance: true)
+        )
+
+        let result = service.solve(from: sample, options: .toneOnly)
+        #expect((result.settings.contrast2012 ?? 0) <= 10)
+        #expect((result.settings.shadows2012 ?? 0) >= -10)
+    }
+
+    @Test("Split-lit side-profile face stops lifting exposure before blowing sunlit skin")
+    func splitLitSideProfileFaceProtectsSunlitSide() {
+        // Simulates a side-profile face in direct sunlight against dark foliage:
+        // shaded half of face box (~38% sRGB) + sunlit cheek/forehead (~87% sRGB).
+        var scenePixels: [SIMD3<Float>] = []
+        for i in 0..<(48 * 48) {
+            let t = Float(i) / Float(48 * 48 - 1)
+            let v = 0.004 + 0.08 * t
+            scenePixels.append(SIMD3<Float>(v * 0.8, v * 1.1, v * 0.5))
+        }
+        var faceSkin: [SIMD3<Float>] = []
+        let shadedSide = srgbColor(0.45, 0.34, 0.28) // ~38% sRGB shaded ear/sideburn
+        let sunlitSide = srgbColor(0.90, 0.83, 0.76) // ~85% sRGB direct sunlight
+        for _ in 0..<80 { faceSkin.append(shadedSide) }
+        for _ in 0..<25 { faceSkin.append(sunlitSide) }
+        scenePixels.append(contentsOf: faceSkin)
+
+        let sample = AutoDevelopAnalysisSample(
+            width: 48,
+            height: 48,
+            linearPixels: scenePixels,
+            faceSkinPixels: faceSkin,
+            faceHighlightPixels: faceSkin,
+            detectedFaceCount: 1,
+            primaryFaceCount: 1,
+            context: AutoDevelopSourceContext(usesIncrementalWhiteBalance: true)
+        )
+
+        let result = service.solve(from: sample, options: .toneOnly)
+        #expect((result.settings.exposure2012 ?? 0) <= 0.35)
+        #expect((result.diagnostics.facePeakAfter ?? 1.0) <= 0.95)
+    }
+
+    @Test("Slightly underexposed dark-skinned portrait against white wall stays natural without blowing wall")
+    func underexposedDarkSkinnedPortraitAgainstWhiteWall() {
+        // Models DEI_6465.JPG: white gallery wall (~66% sRGB, p95=0.66), dark-skinned subject
+        // (~33% sRGB face p65, exposure-invariant skin/wall linear ratio ~0.23).
+        var scenePixels: [SIMD3<Float>] = []
+        let total = 48 * 48
+        let wallCount = Int(Float(total) * 0.25)
+        let midCount = Int(Float(total) * 0.50)
+        let darkCount = total - wallCount - midCount
+        let wallLin = srgbColor(0.67, 0.67, 0.66)
+        let midLin = srgbColor(0.39, 0.45, 0.58)
+        let shirtLin = srgbColor(0.08, 0.08, 0.08)
+        for _ in 0..<darkCount { scenePixels.append(shirtLin) }
+        for _ in 0..<midCount { scenePixels.append(midLin) }
+        for _ in 0..<wallCount { scenePixels.append(wallLin) }
+
+        // Melanin-rich dark skin (~33% sRGB, linear G/B ≈ 1.70, R/B ≈ 4.70 like DEI_6465.JPG)
+        let darkSkin = srgbColor(0.45, 0.30, 0.23)
+        var faceSkin: [SIMD3<Float>] = []
+        for i in 0..<100 {
+            let shade = 0.85 + 0.30 * (Float(i) / 99.0)
+            faceSkin.append(darkSkin * shade)
+        }
+
+        let darkSample = AutoDevelopAnalysisSample(
+            width: 48,
+            height: 48,
+            linearPixels: scenePixels,
+            faceSkinPixels: faceSkin,
+            faceHighlightPixels: faceSkin,
+            detectedFaceCount: 1,
+            primaryFaceCount: 1,
+            context: AutoDevelopSourceContext(usesIncrementalWhiteBalance: true)
+        )
+
+        let darkResult = service.solve(from: darkSample, options: .toneOnly)
+        let darkFaceAfter = darkResult.diagnostics.faceLumaAfter ?? 0
+
+        // Must NOT crank exposure to +1.55 EV or wash out dark skin to 65%+
+        #expect((darkResult.settings.exposure2012 ?? 0) <= 1.05)
+        #expect(darkFaceAfter >= 0.40 && darkFaceAfter <= 0.54)
+        #expect(darkResult.diagnostics.whitePointAfter <= 0.95)
+
+        // Contrast with a shadowed light-skinned person at the EXACT same ~33% luma in front of the
+        // exact same white wall (lower G/B ≈ 1.25 like DEI_6331.JPG): must lift brighter than dark skin!
+        let shadowedLightSkin = srgbColor(0.41, 0.31, 0.28)
+        var lightFaceSkin: [SIMD3<Float>] = []
+        for i in 0..<100 {
+            let shade = 0.85 + 0.30 * (Float(i) / 99.0)
+            lightFaceSkin.append(shadowedLightSkin * shade)
+        }
+        let lightSample = AutoDevelopAnalysisSample(
+            width: 48,
+            height: 48,
+            linearPixels: scenePixels,
+            faceSkinPixels: lightFaceSkin,
+            faceHighlightPixels: lightFaceSkin,
+            detectedFaceCount: 1,
+            primaryFaceCount: 1,
+            context: AutoDevelopSourceContext(usesIncrementalWhiteBalance: true)
+        )
+        let lightResult = service.solve(from: lightSample, options: .toneOnly)
+        let lightFaceAfter = lightResult.diagnostics.faceLumaAfter ?? 0
+
+        #expect(lightFaceAfter > darkFaceAfter + 0.04)
+        #expect((lightResult.settings.exposure2012 ?? 0) > (darkResult.settings.exposure2012 ?? 0))
+    }
+
+    @Test("Wide press-conference spotlighted speaker (~0.6% of frame) does not blow out")
+    func wideStageSpotlightDoesNotBlowOut() {
+        var pixels: [SIMD3<Float>] = []
+        let total = 64 * 64
+        let stageCount = Int(Float(total) * 0.993)
+        for i in 0..<stageCount {
+            let t = Float(i) / Float(max(stageCount - 1, 1))
+            let v = 0.015 + 0.14 * t // blue press wall + wood floor (~12–43% sRGB)
+            pixels.append(SIMD3<Float>(v * 0.65, v * 0.85, v * 1.25))
+        }
+        let spotlightFace = srgbColor(0.90, 0.87, 0.85) // small bright spotlighted speaker
+        for _ in stageCount..<total { pixels.append(spotlightFace) }
+
+        let sample = AutoDevelopAnalysisSample(
+            width: 64,
+            height: 64,
+            linearPixels: pixels,
+            context: AutoDevelopSourceContext(usesIncrementalWhiteBalance: true)
+        )
+
+        let result = service.solve(from: sample, options: .toneOnly)
+        #expect((result.settings.exposure2012 ?? 0) <= 0.45)
+        #expect(result.diagnostics.whitePointAfter <= 0.97)
+    }
+
+    @Test("RAWDecoderVersionPreference orderedCandidateDecoders falls back cleanly from newest")
+    func rawDecoderFallbackOrder() {
+        #expect(RAWDecoderVersionPreference.auto.orderedCandidateDecoders(in: ["7", "8", "9"]) == ["9", "8", "7"])
+        #expect(RAWDecoderVersionPreference.v8.orderedCandidateDecoders(in: ["7", "8", "9"]) == ["8", "9", "7"])
+        #expect(RAWDecoderVersionPreference.auto.orderedCandidateDecoders(in: ["8.dng", "9.dng"]) == ["9.dng", "8.dng"])
+    }
+
+    @Test("Cream foreground clothing next to clean white ice/wall does not drag WB overly cold")
+    func creamClothingNextToCleanWhiteStaysBalanced() {
+        // Models YSP03760/YSP03784: clean neutral white ice (~20% of frame at ~0.92 linear) plus
+        // warm cream/beige fleece jacket (~35% of frame) and dark seats/arena background (~45%).
+        let w = 48, h = 48
+        var pixels: [SIMD3<Float>] = []
+        pixels.reserveCapacity(w * h)
+        let whiteIce = SIMD3<Float>(0.93, 0.90, 0.87)
+        let creamJacketA = SIMD3<Float>(0.58, 0.51, 0.39)
+        let creamJacketB = SIMD3<Float>(0.48, 0.42, 0.31)
+        let darkArena = SIMD3<Float>(0.05, 0.05, 0.06)
+        for y in 0..<h {
+            for x in 0..<w {
+                if x >= 36 {
+                    pixels.append(whiteIce)
+                } else if y >= 18 && x >= 10 && x < 34 {
+                    pixels.append(((x + y) % 2 == 0) ? creamJacketA : creamJacketB)
+                } else {
+                    pixels.append(darkArena)
+                }
+            }
+        }
+        let sample = AutoDevelopAnalysisSample(
+            width: w,
+            height: h,
+            linearPixels: pixels,
+            context: AutoDevelopSourceContext(usesIncrementalWhiteBalance: true)
+        )
+        let result = service.solve(from: sample, options: .whiteBalanceOnly)
+        let incrTemp = result.settings.incrementalTemperature ?? 0
+        let incrTint = result.settings.incrementalTint ?? 0
+        #expect(incrTemp >= -14 && incrTemp <= 4)
+        #expect(abs(incrTint) <= 4)
+    }
+
+    @Test("Dark indoor scene with clipped overhead LED light panels lifts exposure cleanly")
+    func darkIndoorRoomWithClippedCeilingLightsLiftsExposure() {
+        // Models TRA09525/TRA09511: ~97% dark office/mall (p50 ~10% sRGB, p90 ~28%) with ~3%
+        // already-clipped bare ceiling LED light panels at linear 2.0 (RAW headroom).
+        let total = 64 * 64
+        let lightCount = Int(Float(total) * 0.025)
+        let roomCount = total - lightCount
+        var pixels: [SIMD3<Float>] = []
+        pixels.reserveCapacity(total)
+        for i in 0..<roomCount {
+            let t = Float(i) / Float(max(roomCount - 1, 1))
+            let srgb = 0.02 + 0.34 * powf(t, 1.5)
+            let lin = AutoDevelopDraftService.srgbToLinear(srgb)
+            pixels.append(SIMD3<Float>(lin, lin, lin))
+        }
+        for _ in 0..<lightCount {
+            pixels.append(SIMD3<Float>(2.0, 2.0, 2.0))
+        }
+
+        let sample = AutoDevelopAnalysisSample(
+            width: 64,
+            height: 64,
+            linearPixels: pixels,
+            context: AutoDevelopSourceContext(
+                usesIncrementalWhiteBalance: false,
+                asShotNeutralTemperature: 4_400,
+                asShotNeutralTint: 22,
+                sourceHasHDRHeadroom: true
+            )
+        )
+        let result = service.solve(from: sample, options: .toneOnly)
+        #expect((result.settings.exposure2012 ?? 0) >= 0.90)
+        #expect((result.settings.contrast2012 ?? 0) >= 0)
+    }
+
+    @Test("AutoDevelopVLMGuidance parses clean and markdown-fenced JSON safely")
+    func vlmGuidanceJSONParsing() {
+        let fenced = """
+        ```json
+        {"lighting":"warm_golden","skin_tone":"deep","exposure_hint":"brighter","wb_hint":"warmer","unsure":true,"reason":"Strong mixed window and tungsten light"}
+        ```
+        """
+        let parsed = AutoDevelopVLMGuidance.parse(from: fenced)
+        #expect(parsed?.lighting == .warmGolden)
+        #expect(parsed?.skinTone == .deep)
+        #expect(parsed?.exposureHint == .brighter)
+        #expect(parsed?.wbHint == .warmer)
+        #expect(parsed?.unsure == true)
+        #expect(parsed?.reason == "Strong mixed window and tungsten light")
+        #expect(AutoDevelopVLMGuidance.parse(from: "not json at all") == nil)
+    }
+
+    @Test("Advanced mode preserves warm golden-hour lighting and flags mixed/stage lighting")
+    func advancedModeGoldenHourAndReviewFlagging() {
+        // Warm golden-hour sunset scene: without prior, WB cools strongly; with golden-hour prior,
+        // cooling is heavily damped so sunset warmth survives.
+        let warmSample = makeSample(
+            darkLinear: 0.03,
+            brightLinear: 0.65,
+            castMultiplier: SIMD3<Float>(1.25, 1.0, 0.72),
+            context: AutoDevelopSourceContext(usesIncrementalWhiteBalance: true)
+        )
+        let fastResult = service.solve(from: warmSample, options: .whiteBalanceOnly)
+
+        var goldenSample = AutoDevelopAnalysisSample(
+            width: warmSample.width,
+            height: warmSample.height,
+            linearPixels: warmSample.linearPixels,
+            scenePrior: AutoDevelopScenePrior(isGoldenHourOrSunset: true, labels: ["sunset"]),
+            context: warmSample.context
+        )
+        let advOptions = AutoDevelopDraftOptions(adjustWhiteBalance: true, adjustTone: false, adjustColor: false, mode: .advanced)
+        let goldenResult = service.solve(from: goldenSample, options: advOptions)
+
+        #expect(goldenResult.diagnostics.usedSceneClassification == true)
+        #expect(abs(goldenResult.settings.incrementalTemperature ?? 0) < abs(fastResult.settings.incrementalTemperature ?? 0))
+
+        // VLM mixed lighting + unsure flag propagates cleanly to diagnostics.reviewReasons.
+        goldenSample.vlmGuidance = AutoDevelopVLMGuidance(
+            lighting: .mixed,
+            skinTone: .none,
+            exposureHint: .neutral,
+            wbHint: .neutral,
+            unsure: true,
+            reason: "Mixed daylight and fluorescent ceiling"
+        )
+        let flaggedResult = service.solve(from: goldenSample, options: advOptions)
+        #expect(flaggedResult.diagnostics.usedVLMGuidance == true)
+        #expect(flaggedResult.diagnostics.needsReview == true)
+        #expect(flaggedResult.diagnostics.reviewReasons.contains("Mixed daylight and fluorescent ceiling"))
+    }
+
+    @Test("Advanced mode VLM skin_tone disambiguates deep vs light skin identically lit")
+    func advancedModeVLMSkinToneDisambiguation() {
+        var scenePixels: [SIMD3<Float>] = []
+        let total = 48 * 48
+        let wallLin = srgbColor(0.67, 0.67, 0.66)
+        let midLin = srgbColor(0.39, 0.45, 0.58)
+        let darkLin = srgbColor(0.08, 0.08, 0.08)
+        for i in 0..<total {
+            if i < total / 4 { scenePixels.append(darkLin) }
+            else if i < (total * 3) / 4 { scenePixels.append(midLin) }
+            else { scenePixels.append(wallLin) }
+        }
+        // Ambiguous skin color right on the optical boundary.
+        let ambiguousSkin = srgbColor(0.43, 0.305, 0.255)
+        var faceSkin: [SIMD3<Float>] = []
+        for i in 0..<100 {
+            faceSkin.append(ambiguousSkin * (0.88 + 0.24 * (Float(i) / 99.0)))
+        }
+
+        let deepSample = AutoDevelopAnalysisSample(
+            width: 48, height: 48, linearPixels: scenePixels,
+            faceSkinPixels: faceSkin, faceHighlightPixels: faceSkin,
+            vlmGuidance: AutoDevelopVLMGuidance(lighting: .neutral, skinTone: .deep),
+            detectedFaceCount: 1, primaryFaceCount: 1,
+            context: AutoDevelopSourceContext(usesIncrementalWhiteBalance: true)
+        )
+        let lightSample = AutoDevelopAnalysisSample(
+            width: 48, height: 48, linearPixels: scenePixels,
+            faceSkinPixels: faceSkin, faceHighlightPixels: faceSkin,
+            vlmGuidance: AutoDevelopVLMGuidance(lighting: .neutral, skinTone: .light),
+            detectedFaceCount: 1, primaryFaceCount: 1,
+            context: AutoDevelopSourceContext(usesIncrementalWhiteBalance: true)
+        )
+
+        let deepRes = service.solve(from: deepSample, options: AutoDevelopDraftOptions(adjustWhiteBalance: false, adjustTone: true, adjustColor: false, mode: .advanced))
+        let lightRes = service.solve(from: lightSample, options: AutoDevelopDraftOptions(adjustWhiteBalance: false, adjustTone: true, adjustColor: false, mode: .advanced))
+        #expect((lightRes.diagnostics.faceLumaAfter ?? 0) > (deepRes.diagnostics.faceLumaAfter ?? 0) + 0.05)
+    }
+}
+
+@Suite("AutoDevelopBatchService")
+struct AutoDevelopBatchServiceTests {
+
+    private actor BatchRecorder {
+        var started: [URL] = []
+        var completed: [URL] = []
+        var persisted: [URL: CameraRawSettings?] = [:]
+
+        func recordStart(_ url: URL) { started.append(url) }
+        func recordComplete(_ url: URL) { completed.append(url) }
+        func recordPersist(_ url: URL, _ settings: CameraRawSettings?) { persisted[url] = settings }
+    }
+
+    private func makeDarkTestImage(width: Int = 64, height: Int = 64) -> CIImage {
+        CIImage(color: CIColor(red: 0.14, green: 0.15, blue: 0.17, alpha: 1.0))
+            .cropped(to: CGRect(x: 0, y: 0, width: width, height: height))
+    }
+
+    private func writeSyntheticJPEG(to url: URL) throws {
+        let context = CIContext()
+        let image = makeDarkTestImage(width: 96, height: 64)
+        guard let cgImage = context.createCGImage(
+            image,
+            from: image.extent,
+            format: .RGBA8,
+            colorSpace: CGColorSpace(name: CGColorSpace.sRGB)!
+        ) else {
+            throw AutoDevelopBatchError.decodeFailed
+        }
+        guard let dest = CGImageDestinationCreateWithURL(
+            url as CFURL,
+            UTType.jpeg.identifier as CFString,
+            1,
+            nil
+        ) else {
+            throw AutoDevelopBatchError.decodeFailed
+        }
+        CGImageDestinationAddImage(dest, cgImage, nil)
+        guard CGImageDestinationFinalize(dest) else {
+            throw AutoDevelopBatchError.decodeFailed
+        }
+    }
+
+    @Test("Processes multiple photos in order, preserves existing crop/HDR, and propagates RAW as-shot WB")
+    func batchPreservesExistingEditsAndPropagatesRawAsShotWB() async {
+        let rawURL = URL(fileURLWithPath: "/tmp/batch-raw.arw")
+        let jpegURL = URL(fileURLWithPath: "/tmp/batch-jpeg.jpg")
+        let darkImage = makeDarkTestImage()
+        let recorder = BatchRecorder()
+
+        let existingCrop = CameraRawCrop(top: 0.1, left: 0.1, bottom: 0.9, right: 0.9, angle: 0, hasCrop: true)
+        var mutableExistingJPEG = CameraRawSettings()
+        mutableExistingJPEG.crop = existingCrop
+        mutableExistingJPEG.hdrEditMode = 1
+        mutableExistingJPEG.hasSettings = true
+        let existingJPEG = mutableExistingJPEG
+
+        let batch = AutoDevelopBatchService(
+            sourceLoader: { target in
+                if target.url == rawURL {
+                    return AutoDevelopBatchService.LoadedSource(
+                        ciImage: darkImage,
+                        context: AutoDevelopSourceContext(
+                            usesIncrementalWhiteBalance: false,
+                            asShotNeutralTemperature: 5_200,
+                            asShotNeutralTint: 7,
+                            sourceHasHDRHeadroom: true
+                        )
+                    )
+                }
+                return AutoDevelopBatchService.LoadedSource(
+                    ciImage: darkImage,
+                    context: AutoDevelopSourceContext(usesIncrementalWhiteBalance: true)
+                )
+            },
+            existingSettingsLoader: { target in
+                target.url == jpegURL ? existingJPEG : nil
+            },
+            settingsPersister: { url, settings, _, _ in
+                await recorder.recordPersist(url, settings)
+            }
+        )
+
+        let targets = [
+            AutoDevelopBatchTarget(url: rawURL),
+            AutoDevelopBatchTarget(url: jpegURL),
+        ]
+        let results = await batch.run(
+            targets: targets,
+            options: AutoDevelopDraftOptions(adjustWhiteBalance: true, adjustTone: true, adjustColor: true, useFaceDetection: false),
+            onStartPhoto: { _, target in await recorder.recordStart(target.url) },
+            onPhotoCompleted: { _, result in await recorder.recordComplete(result.url) }
+        )
+
+        #expect(results.count == 2)
+        let allSucceeded = results.allSatisfy(\.succeeded)
+        #expect(allSucceeded)
+        #expect(await recorder.started == [rawURL, jpegURL])
+        #expect(await recorder.completed == [rawURL, jpegURL])
+
+        // RAW carries as-shot WB in memory for thumbnail rendering, while persisted settings stay clean.
+        let rawOutcome = results[0]
+        #expect(rawOutcome.inMemorySettings?.asShotNeutralTemperature == 5_200)
+        #expect(rawOutcome.inMemorySettings?.asShotNeutralTint == 7)
+        #expect(rawOutcome.persistedSettings?.asShotNeutralTemperature == nil)
+        #expect((rawOutcome.persistedSettings?.exposure2012 ?? 0) > 0)
+
+        // JPEG preserves pre-existing crop and HDR mode while adding Auto Draft adjustments.
+        let jpegOutcome = results[1]
+        #expect(jpegOutcome.persistedSettings?.crop == existingCrop)
+        #expect(jpegOutcome.persistedSettings?.hdrEditMode == 1)
+        #expect((jpegOutcome.persistedSettings?.exposure2012 ?? 0) > 0)
+        #expect(await recorder.persisted.count == 2)
+    }
+
+    @Test("Continues batch when one photo fails decode or write refusal")
+    func batchContinuesPastSinglePhotoFailure() async {
+        let good1 = URL(fileURLWithPath: "/tmp/good1.jpg")
+        let refused = URL(fileURLWithPath: "/tmp/c2pa-refused.jpg")
+        let good2 = URL(fileURLWithPath: "/tmp/good2.jpg")
+        let darkImage = makeDarkTestImage()
+
+        let batch = AutoDevelopBatchService(
+            sourceLoader: { _ in
+                AutoDevelopBatchService.LoadedSource(
+                    ciImage: darkImage,
+                    context: AutoDevelopSourceContext(usesIncrementalWhiteBalance: true)
+                )
+            },
+            existingSettingsLoader: { _ in nil },
+            settingsPersister: { url, _, _, _ in
+                if url == refused {
+                    throw AutoDevelopBatchError.writeRefused("Photo has Content Credentials.")
+                }
+            }
+        )
+
+        let results = await batch.run(
+            targets: [good1, refused, good2].map { AutoDevelopBatchTarget(url: $0) },
+            options: AutoDevelopDraftOptions(adjustWhiteBalance: true, adjustTone: true, adjustColor: true, useFaceDetection: false)
+        )
+
+        #expect(results.count == 3)
+        #expect(results[0].succeeded)
+        #expect(!results[1].succeeded)
+        #expect(results[1].failureReason == "Photo has Content Credentials.")
+        #expect(results[2].succeeded)
+    }
+
+    @Test("Cancellation stops before processing remaining photos")
+    func batchCancellationStopsRemainingPhotos() async {
+        let urls = (1...5).map { URL(fileURLWithPath: "/tmp/cancel-\($0).jpg") }
+        let darkImage = makeDarkTestImage()
+        let recorder = BatchRecorder()
+
+        let batch = AutoDevelopBatchService(
+            sourceLoader: { _ in
+                AutoDevelopBatchService.LoadedSource(
+                    ciImage: darkImage,
+                    context: AutoDevelopSourceContext(usesIncrementalWhiteBalance: true)
+                )
+            },
+            existingSettingsLoader: { _ in nil },
+            settingsPersister: { url, settings, _, _ in
+                await recorder.recordPersist(url, settings)
+            }
+        )
+
+        actor CancellationHandle {
+            var cancel: (@Sendable () -> Void)?
+            var readyContinuation: CheckedContinuation<Void, Never>?
+
+            func waitUntilArmed() async {
+                if cancel != nil { return }
+                await withCheckedContinuation { continuation in
+                    readyContinuation = continuation
+                }
+            }
+
+            func arm(_ action: @escaping @Sendable () -> Void) {
+                cancel = action
+                readyContinuation?.resume()
+                readyContinuation = nil
+            }
+
+            func trigger() {
+                cancel?()
+            }
+        }
+        let handle = CancellationHandle()
+        let task = Task {
+            await handle.waitUntilArmed()
+            return await batch.run(
+                targets: urls.map { AutoDevelopBatchTarget(url: $0) },
+                options: AutoDevelopDraftOptions(adjustWhiteBalance: false, adjustTone: true, adjustColor: false, useFaceDetection: false),
+                onPhotoCompleted: { index, _ in
+                    if index == 1 {
+                        await handle.trigger()
+                    }
+                }
+            )
+        }
+        await handle.arm { task.cancel() }
+        let results = await task.value
+        #expect(results.count == 2)
+        #expect(await recorder.persisted.count == 2)
+    }
+
+    @Test("pairedJPEGWriteFields only emits enabled stage keys and leaves crop/masks untouched")
+    func pairedJPEGWriteFieldsScopedToEnabledStages() {
+        var settings = CameraRawSettings()
+        settings.hasSettings = true
+        settings.whiteBalance = "Custom"
+        settings.incrementalTemperature = 8
+        settings.incrementalTint = -3
+        settings.exposure2012 = 0.45
+        settings.contrast2012 = 10
+        settings.saturation = 4
+        settings.crop = CameraRawCrop(top: 0.1, left: 0.1, bottom: 0.9, right: 0.9, angle: 0, hasCrop: true)
+
+        let toneOnlyFields = AutoDevelopBatchService.pairedJPEGWriteFields(
+            for: settings,
+            options: .toneOnly,
+            usesIncrementalWhiteBalance: true
+        )
+        #expect(toneOnlyFields[.crsExposure2012] == "+0.45")
+        #expect(toneOnlyFields[.crsContrast2012] == "+10")
+        #expect(toneOnlyFields[.crsIncrementalTemperature] == nil)
+        #expect(toneOnlyFields[.crsSaturation] == nil)
+        #expect(toneOnlyFields[.crsCropTop] == nil)
+        #expect(toneOnlyFields[.crsHasCrop] == nil)
+
+        let allFields = AutoDevelopBatchService.pairedJPEGWriteFields(
+            for: settings,
+            options: .all,
+            usesIncrementalWhiteBalance: true
+        )
+        #expect(allFields[.crsIncrementalTemperature] == "+8")
+        #expect(allFields[.crsIncrementalTint] == "-3")
+        #expect(allFields[.crsExposure2012] == "+0.45")
+        #expect(allFields[.crsSaturation] == "+4")
+        #expect(allFields[.crsCropTop] == nil)
+    }
+
+    @Test("End-to-end live batch persists XMP sidecar while preserving existing IPTC and crop")
+    func liveBatchPersistsXMPSidecarPreservingIPTCAndCrop() async throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("AutoDevelopBatchTests-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let imageURL = tempDir.appendingPathComponent("sample.jpg")
+        try writeSyntheticJPEG(to: imageURL)
+
+        let sidecarService = XMPSidecarService()
+        let existingCrop = CameraRawCrop(top: 0.05, left: 0.1, bottom: 0.95, right: 0.9, angle: 0, hasCrop: true)
+        var initialMeta = IPTCMetadata()
+        initialMeta.description = "Preserved caption"
+        var initialCRS = CameraRawSettings()
+        initialCRS.crop = existingCrop
+        initialCRS.hasSettings = true
+        initialMeta.cameraRaw = initialCRS
+        try sidecarService.saveSidecar(metadata: initialMeta, for: imageURL)
+
+        let batch = AutoDevelopBatchService.live(
+            metadataReadService: SwiftExifReadService(),
+            writeEngine: SwiftExifWriteEngine(),
+            xmpSidecarService: sidecarService
+        )
+        let results = await batch.run(
+            targets: [AutoDevelopBatchTarget(url: imageURL)],
+            options: AutoDevelopDraftOptions(adjustWhiteBalance: true, adjustTone: true, adjustColor: true, useFaceDetection: false)
+        )
+
+        #expect(results.count == 1)
+        #expect(results[0].succeeded)
+        let reloaded = sidecarService.loadSidecar(for: imageURL)
+        #expect(reloaded?.description == "Preserved caption")
+        #expect(reloaded?.cameraRaw?.crop == existingCrop)
+        #expect((reloaded?.cameraRaw?.exposure2012 ?? 0) > 0)
+    }
+
+    @Test("Dynamic runQueue processes photos appended while the batch is already running")
+    func runQueueProcessesDynamicallyAppendedItems() async {
+        let initialURLs = [
+            URL(fileURLWithPath: "/tmp/q-1.jpg"),
+            URL(fileURLWithPath: "/tmp/q-2.jpg"),
+        ]
+        let appendedURLs = [
+            URL(fileURLWithPath: "/tmp/q-3.jpg"),
+            URL(fileURLWithPath: "/tmp/q-4.jpg"),
+        ]
+        let darkImage = makeDarkTestImage()
+
+        actor DynamicQueue {
+            var items: [AutoDevelopBatchQueueItem]
+            var didAppend = false
+            init(_ items: [AutoDevelopBatchQueueItem]) { self.items = items }
+            func pop() -> AutoDevelopBatchQueueItem? {
+                guard !items.isEmpty else { return nil }
+                return items.removeFirst()
+            }
+            func appendOnce(_ extra: [AutoDevelopBatchQueueItem]) {
+                guard !didAppend else { return }
+                didAppend = true
+                items.append(contentsOf: extra)
+            }
+        }
+
+        let fastOpts = AutoDevelopDraftOptions(adjustWhiteBalance: false, adjustTone: true, adjustColor: false, useFaceDetection: false, mode: .fast)
+        let advOpts = AutoDevelopDraftOptions(adjustWhiteBalance: false, adjustTone: true, adjustColor: false, useFaceDetection: false, mode: .advanced)
+        let queue = DynamicQueue(initialURLs.map { AutoDevelopBatchQueueItem(target: AutoDevelopBatchTarget(url: $0), options: fastOpts) })
+        let recorder = BatchRecorder()
+
+        let batch = AutoDevelopBatchService(
+            sourceLoader: { _ in
+                AutoDevelopBatchService.LoadedSource(
+                    ciImage: darkImage,
+                    context: AutoDevelopSourceContext(usesIncrementalWhiteBalance: true)
+                )
+            },
+            existingSettingsLoader: { _ in nil },
+            settingsPersister: { url, settings, _, _ in
+                await recorder.recordPersist(url, settings)
+            }
+        )
+
+        let results = await batch.runQueue(
+            nextItem: { await queue.pop() },
+            onPhotoCompleted: { item, _ in
+                await recorder.recordComplete(item.target.url)
+                if item.target.url == initialURLs[0] {
+                    await queue.appendOnce(appendedURLs.map {
+                        AutoDevelopBatchQueueItem(target: AutoDevelopBatchTarget(url: $0), options: advOpts)
+                    })
+                }
+            }
+        )
+
+        #expect(results.count == 4)
+        #expect(await recorder.completed == initialURLs + appendedURLs)
+        #expect(results[0].diagnostics?.mode == .fast)
+        #expect(results[2].diagnostics?.mode == .advanced)
+    }
+
+    @Test("ImportAutoDraftMode maps cleanly to AutoDevelopDraftOptions")
+    func importAutoDraftModeMapping() {
+        #expect(ImportAutoDraftMode.off.draftOptions == nil)
+        #expect(ImportAutoDraftMode.fast.draftOptions == .all)
+        #expect(ImportAutoDraftMode.advanced.draftOptions == .advanced)
+        #expect(ImportAutoDraftMode(rawValue: "fast") == .fast)
+        #expect(ImportAutoDraftMode(rawValue: "advanced") == .advanced)
+    }
+}

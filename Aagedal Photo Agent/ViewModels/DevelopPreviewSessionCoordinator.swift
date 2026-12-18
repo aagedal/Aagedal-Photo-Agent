@@ -52,6 +52,13 @@ final class DevelopPreviewSessionCoordinator {
         beginImageSession(nil, orientation: nil)
     }
 
+    /// Clears the initial preview loading indicator on every exit of the load task that set it —
+    /// including cancelled/failed decodes or Metal upload failures — unless a newer session owns it.
+    func finishPreviewLoad(sessionGeneration: UInt64) {
+        guard self.sessionGeneration == sessionGeneration else { return }
+        isLoadingPreview = false
+    }
+
     /// Clears the full-resolution decode indicator on every exit of the decode that set it — a
     /// failed upload included — unless a newer session already owns the indicator.
     func finishFullResolutionDecode(sessionGeneration: UInt64) {

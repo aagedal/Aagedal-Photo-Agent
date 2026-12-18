@@ -77,6 +77,7 @@
 		AB1500000000000000000002 /* SportsTaggingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB1500000000000000000001 /* SportsTaggingTests.swift */; };
 		AB1600000000000000000002 /* FaceEmbeddingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB1600000000000000000001 /* FaceEmbeddingTests.swift */; };
 		AB1700000000000000000002 /* ToneCurveGeneratorTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB1700000000000000000001 /* ToneCurveGeneratorTests.swift */; };
+		AD0100000000000000000002 /* AutoDevelopDraftServiceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AD0100000000000000000001 /* AutoDevelopDraftServiceTests.swift */; };
 		AB1800000000000000000002 /* GeocodingServiceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB1800000000000000000001 /* GeocodingServiceTests.swift */; };
 		AB1900000000000000000002 /* ColorLabelTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB1900000000000000000001 /* ColorLabelTests.swift */; };
 		AB2000000000000000000002 /* NormalizedCropRegionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB2000000000000000000001 /* NormalizedCropRegionTests.swift */; };
@@ -392,6 +393,7 @@
 		AB1500000000000000000001 /* SportsTaggingTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SportsTaggingTests.swift; sourceTree = "<group>"; };
 		AB1600000000000000000001 /* FaceEmbeddingTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = FaceEmbeddingTests.swift; sourceTree = "<group>"; };
 		AB1700000000000000000001 /* ToneCurveGeneratorTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ToneCurveGeneratorTests.swift; sourceTree = "<group>"; };
+		AD0100000000000000000001 /* AutoDevelopDraftServiceTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = AutoDevelopDraftServiceTests.swift; sourceTree = "<group>"; };
 		AB1800000000000000000001 /* GeocodingServiceTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = GeocodingServiceTests.swift; sourceTree = "<group>"; };
 		AB1900000000000000000001 /* ColorLabelTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ColorLabelTests.swift; sourceTree = "<group>"; };
 		AB2000000000000000000001 /* NormalizedCropRegionTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = NormalizedCropRegionTests.swift; sourceTree = "<group>"; };
@@ -759,6 +761,7 @@
 				AB1400000000000000000001 /* TeamColorClustererTests.swift */,
 				AB1500000000000000000001 /* SportsTaggingTests.swift */,
 				AB1700000000000000000001 /* ToneCurveGeneratorTests.swift */,
+				AD0100000000000000000001 /* AutoDevelopDraftServiceTests.swift */,
 				AB1900000000000000000001 /* ColorLabelTests.swift */,
 				AB2000000000000000000001 /* NormalizedCropRegionTests.swift */,
 				AB2100000000000000000001 /* TechnicalMetadataTests.swift */,
@@ -1272,6 +1275,7 @@
 				AB1400000000000000000002 /* TeamColorClustererTests.swift in Sources */,
 				AB1500000000000000000002 /* SportsTaggingTests.swift in Sources */,
 				AB1700000000000000000002 /* ToneCurveGeneratorTests.swift in Sources */,
+				AD0100000000000000000002 /* AutoDevelopDraftServiceTests.swift in Sources */,
 				AB1900000000000000000002 /* ColorLabelTests.swift in Sources */,
 				AB2000000000000000000002 /* NormalizedCropRegionTests.swift in Sources */,
 				AB2100000000000000000002 /* TechnicalMetadataTests.swift in Sources */,

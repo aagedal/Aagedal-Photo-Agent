@@ -213,6 +213,50 @@ struct BrowserView: View {
                         .transition(.move(edge: .bottom).combined(with: .opacity))
                     }
 
+                    if let progress = viewModel.autoDevelopBatchProgress {
+                        VStack(alignment: .leading, spacing: 5) {
+                            HStack(spacing: 8) {
+                                Label(
+                                    "\(progress.actionName) \(progress.completed)/\(progress.total)",
+                                    systemImage: "wand.and.stars"
+                                )
+                                .font(.callout)
+                                .monospacedDigit()
+                                Spacer(minLength: 8)
+                                Button("Cancel") {
+                                    viewModel.cancelAutoDevelopBatch()
+                                }
+                                .font(.caption)
+                                .buttonStyle(.plain)
+                                .foregroundStyle(.red)
+                            }
+                            if !progress.currentFilename.isEmpty {
+                                Text(progress.currentFilename)
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                                    .truncationMode(.middle)
+                            }
+                            if progress.flaggedCount > 0 {
+                                Label(
+                                    "\(progress.flaggedCount) flagged for review",
+                                    systemImage: "exclamationmark.triangle.fill"
+                                )
+                                .font(.caption2)
+                                .foregroundStyle(.orange)
+                            }
+                            ProgressView(value: progress.fraction)
+                        }
+                        .frame(width: 240)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 8)
+                        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 6))
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                        .accessibilityLabel(
+                            "\(progress.actionName), \(progress.completed) of \(progress.total) images"
+                        )
+                    }
+
                     if let progress = viewModel.metadataLoadingProgress {
                         VStack(alignment: .leading, spacing: 5) {
                             Label(
@@ -247,6 +291,7 @@ struct BrowserView: View {
                 .animation(.easeInOut(duration: 0.2), value: viewModel.sortFeedback)
                 .animation(.easeInOut(duration: 0.25), value: viewModel.iCloudDownloadNotice)
                 .animation(.easeInOut(duration: 0.2), value: viewModel.metadataLoadingProgress)
+                .animation(.easeInOut(duration: 0.2), value: viewModel.autoDevelopBatchProgress)
                 .animation(.easeInOut(duration: 0.2), value: viewModel.isPreparingRename)
 
                 // Thumbnail size slider (bottom-right)

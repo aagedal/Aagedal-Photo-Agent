@@ -45,6 +45,10 @@ struct BatchOperationResult: Identifiable, Sendable {
     /// Files exported without an enabled watermark layer whose library image was missing.
     /// A warning, not a failure — the file was still written.
     var missingWatermarkFilenames: [String] = []
+    /// Photos that Auto Draft completed but flagged as uncertain for a quick manual review.
+    var flaggedForReviewURLs: [URL] = []
+    /// Human-readable per-photo reasons for `flaggedForReviewURLs`.
+    var reviewFlagDetails: [Failure] = []
     let sourceFolderURL: URL?
     /// Files the operation wrote, so the result banner can reveal them in Finder.
     var outputURLs: [URL] = []
@@ -57,15 +61,20 @@ struct BatchOperationResult: Identifiable, Sendable {
     }
 
     var hasWarnings: Bool {
-        !staleSidecarFilenames.isEmpty || !missingWatermarkFilenames.isEmpty
+        !staleSidecarFilenames.isEmpty || !missingWatermarkFilenames.isEmpty || !reviewFlagDetails.isEmpty
     }
 
     var summaryLine: String {
+        let flaggedSuffix: String = {
+            let n = flaggedForReviewURLs.count
+            guard n > 0 else { return "" }
+            return " (\(n) flagged for review)"
+        }()
         switch outcome {
         case .cancelled:
-            return "\(title) cancelled. \(successCount) of \(totalCount) completed."
+            return "\(title) cancelled. \(successCount) of \(totalCount) completed\(flaggedSuffix)."
         case .success:
-            return "\(title): \(successCount) of \(totalCount) completed."
+            return "\(title): \(successCount) of \(totalCount) completed\(flaggedSuffix)."
         case .partial:
             var parts: [String] = []
             if !failedFilenames.isEmpty {
@@ -91,6 +100,10 @@ struct BatchOperationResult: Identifiable, Sendable {
             if !missingWatermarkFilenames.isEmpty {
                 let n = missingWatermarkFilenames.count
                 parts.append("watermark image missing for \(n) \(n == 1 ? "image" : "images") (exported without it)")
+            }
+            if !reviewFlagDetails.isEmpty {
+                let n = reviewFlagDetails.count
+                parts.append("\(n) flagged for review")
             }
             let warning = parts.isEmpty ? "" : ": \(parts.joined(separator: "; "))"
             return "\(title): \(successCount) of \(totalCount)\(warning)."
