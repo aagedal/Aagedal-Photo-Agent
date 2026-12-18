@@ -4,9 +4,33 @@ All notable user-visible changes are documented here. Signed, notarized DMGs are
 
 ## Unreleased
 
+## 3.0.0-beta.7 — 2026-12-18
+
+This seventh public beta continues 3.0 testing. See [known limitations](docs/limitations-3.0.md). Back up application data and test with copies of photos: this beta replaces the stable app and shares its data locations, and older versions may not understand data written by 3.0.
+
+### Highlights
+
+- Keyboard Shortcuts window (Photo Agent › Keyboard Shortcuts…, ⌥⌘K) with a live layout-aware on-screen keyboard, two shortcuts per command, and importable/exportable presets (.apkeys).
+- Auto Draft (Fast and Advanced) in Develop and Browser for automatic exposure, tone, contrast, white balance and colour balancing, with background batch queuing, unsure-image review flags, and an optional on-device VLM advisor.
+- Import can automatically run Auto Draft and/or trigger a folder face scan right after copying photos.
+- Live face group editing during scans: name, merge, and organize face groups while a scan is still running, with faster face scans and larger expanded face previews.
+- Browser tabs, split panes and open folders are saved and restored across launches; PSD and PSB files can be browsed and previewed, and full-screen preview plays videos with transport and J/K/L/M controls.
+- Full-screen preview stays in the active macOS Full Screen Space and restores keyboard focus cleanly; Match Setup supports creating teams inline with a .txt roster format guide.
+- Performance, rendering and security hardening across Metal caching, offscreen crops/watermarks, iCloud sync, XMP atomicity, archive extraction, FTP, C2PA and web downloads.
+
+### Changes since 3.0.0-beta.6
+
 - Keyboard Shortcuts window (Photo Agent › Keyboard Shortcuts…, ⌥⌘K): an on-screen keyboard that follows your keyboard layout (Ø, Æ and Å on a Norwegian keyboard, ISO or ANSI shape) and colours each key by what it does. Click or hold ⌘ ⌥ ⌃ ⇧ to see that layer, and click a key to see all 16 modifier combinations, including the keys macOS, text entry and workspace gestures keep for themselves. Search commands by name or by key ("render", "cmd s"), click a Shortcut or Alternate field and press keys to record, or drag a command onto a key. Every command can now have two shortcuts; the menu shows the first. F1–F12, arrows with ⌘⌥ or ⌃⌥, Page Up/Down, Home/End and punctuation keys can now be assigned.
 - Keyboard presets: save your shortcuts under a name, switch between them and the built-in Photo Agent, Photo Mechanic-like and Bridge-like presets, and export, share or import them as `.apkeys` files (or drop one on the window). A "Modified" badge shows unsaved changes. Shortcuts customised in an earlier version become a preset named "Custom".
 - Photo Agent preset: Red label now uses 6 and ⌘1, so bare S is free to assign. A customised profile that gave a command more than two keys keeps its menu (⌘) key and one other.
+- Auto Draft (Fast and Advanced): automatically estimates balanced exposure, tone curve, highlights/shadows, contrast, white balance and vibrance/saturation in Develop or across selected photos in the Browser via a background batch queue. Images the solver flags as uncertain get a review indicator so you can jump straight to them, and Advanced mode can consult an optional on-device VLM advisor (automatically skipped on redacted photos).
+- Post-import automation: Import now offers optional Auto Draft (Fast or Advanced) and automatic folder face scanning after an import completes; when both are enabled, face scanning waits until Auto Draft finishes.
+- Live face group editing and faster scans: face groups can be renamed, merged, split and linked to Known People while a folder scan is in progress without losing edits at scan completion, alongside faster face detection, CoreML embedding extraction, and larger face previews in Expanded Face Management.
+- Browser session restore: nested browser tabs, split panes, split ratios, active panes and open folders are saved across launches with security-scoped bookmarks; hidden background tabs load on demand, and unmounted volumes are preserved safely.
+- PSD/PSB browsing and full-screen video playback: Photoshop PSD and PSB documents appear as view-only media in "All media files" folder views with composite previews and QuickLook fallback; full-screen preview plays videos via AVFoundation with transport controls, J/K/L/M playback shortcuts and frame stepping.
+- Full-screen preview and Match Setup: full-screen image preview stays on the active macOS Full Screen Space without Space-switching glitches and restores keyboard focus cleanly when dismissed; Match Setup adds inline team creation and a `.txt` roster format guide (including UTF-8 BOM handling).
+- Develop and Browser reliability: switching folders while in Develop no longer stalls on "Preview loading…", Auto Draft sidecar updates write atomically without clobbering concurrent metadata or Develop edits, and app menu commands stay compatible with Xcode 26 builds.
+- Performance and security hardening: faster Metal pipeline caching, offscreen crop/white-balance/watermark accuracy, JXL colour signaling, reduced SwiftUI hover/resize invalidations, and stricter archive extraction, symlink containment, FTP, C2PA/DNG signing, web-download, iCloud sync and XMP/export integrity checks.
 
 ## 3.0.0-beta.6 — 2026-11-19
 
