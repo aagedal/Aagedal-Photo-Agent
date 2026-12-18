@@ -403,7 +403,14 @@ nonisolated final class CoreMLFaceEmbedder: FaceEmbedder, @unchecked Sendable {
     private static func l2normalized(_ array: MLMultiArray) -> [Float] {
         let count = array.count
         var out = [Float](repeating: 0, count: count)
-        for i in 0..<count { out[i] = array[i].floatValue }
+        if array.dataType == .float32, count > 0 {
+            let src = array.dataPointer.assumingMemoryBound(to: Float32.self)
+            out.withUnsafeMutableBufferPointer { dst in
+                dst.baseAddress?.update(from: src, count: count)
+            }
+        } else {
+            for i in 0..<count { out[i] = array[i].floatValue }
+        }
         var sumSq: Float = 0
         vDSP_svesq(out, 1, &sumSq, vDSP_Length(count))
         let norm = sqrt(sumSq)

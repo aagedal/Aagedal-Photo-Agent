@@ -159,7 +159,9 @@ struct FaceBarView: View {
                 }
                 .buttonStyle(.plain)
                 .disabled(!canApplyAllNames)
-                .help("Apply all named faces to metadata")
+                .help(isScanningCurrentFolder
+                      ? "Names will apply to all photos once the face scan finishes"
+                      : "Apply all named faces to metadata")
 
                 // Expand/collapse button
                 if viewModel.canShowExpandedFaceManagement {
@@ -184,11 +186,13 @@ struct FaceBarView: View {
             Divider()
                 .frame(height: 58)
 
-            // Face group thumbnails (show in-progress groups during scanning)
+            // Face group thumbnails: live interactive groups during normal scans,
+            // non-interactive intermediate preview only when editing is paused (retained MCP scan).
+            let editingPaused = viewModel.faceEditingPausedForScan(folderURL: folderURL)
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 2) {
-                    if isScanningCurrentFolder {
-                        // During scanning: show intermediate groups (non-interactive)
+                    if editingPaused {
+                        // Exclusive scan: show intermediate groups (non-interactive)
                         ForEach(viewModel.scanningGroups) { group in
                             FaceGroupThumbnail(
                                 group: group,
@@ -217,7 +221,7 @@ struct FaceBarView: View {
                 }
                 .padding(.horizontal, 4)
             }
-            .allowsHitTesting(!isScanningCurrentFolder)
+            .allowsHitTesting(!editingPaused)
 
             // Multi-select action bar
             if isMultiSelecting {

@@ -274,12 +274,39 @@ final class FaceGroupCollectionController: NSViewController, NSCollectionViewDel
             (g.id, GroupState(name: g.name, faceCount: viewModel.faces(in: g).count, representativeFaceID: g.representativeFaceID))
         })
 
-        // Find changed groups (property changes requiring reconfigure)
+        // Find changed groups (property changes requiring reconfigure).
+        // If a card is currently mid-rename (e.g., new faces streaming in during a live scan),
+        // update it in place instead of reloading the item so AppKit doesn't tear down its text field.
+        var editingCardsByGroupID: [UUID: FaceGroupCardView] = [:]
+        for item in collectionView.visibleItems() {
+            if let cardItem = item as? FaceGroupCardItem,
+               cardItem.cardView.isCurrentlyEditingName,
+               let gid = cardItem.cardView.groupID {
+                editingCardsByGroupID[gid] = cardItem.cardView
+            }
+        }
+
         var changedIDs: [FaceGroupItem] = []
         for group in groups {
             if let old = lastGroupStates[group.id],
                old != newStates[group.id] {
-                changedIDs.append(.group(group.id))
+                if let activeCard = editingCardsByGroupID[group.id] {
+                    var cardCallbacks = self.callbacks
+                    cardCallbacks.onToggleExpand = { [weak self] gid in
+                        self?.toggleExpand(groupID: gid)
+                    }
+                    let isUnmatched = group.id == FaceRecognitionViewModel.unmatchedGroupID
+                    activeCard.configure(
+                        group: group,
+                        viewModel: self.viewModel,
+                        selectionState: self.selectionState,
+                        settingsViewModel: self.settingsViewModel,
+                        isExpanded: isUnmatched || self.expandedGroupIDs.contains(group.id),
+                        callbacks: cardCallbacks
+                    )
+                } else {
+                    changedIDs.append(.group(group.id))
+                }
             }
         }
 

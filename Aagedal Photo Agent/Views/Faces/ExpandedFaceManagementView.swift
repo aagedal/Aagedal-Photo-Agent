@@ -121,6 +121,23 @@ struct ExpandedFaceManagementView: View {
                     .padding(.horizontal, 12)
                     .padding(.vertical, 6)
                     Divider()
+                } else if viewModel.isScanning(folderURL: folderURL) {
+                    HStack(spacing: 8) {
+                        ProgressView()
+                            .controlSize(.small)
+                        Text("Scanning faces (\(viewModel.scanProgress)) — you can name, merge, and organize groups while it runs.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        Button("Stop") {
+                            viewModel.cancelScan()
+                        }
+                        .controlSize(.small)
+                        .disabled(viewModel.isCancellingScan)
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                    Divider()
                 }
                 Group {
                 if viewModel.activeLens.isPeopleLens {

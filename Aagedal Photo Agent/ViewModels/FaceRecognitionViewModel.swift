@@ -196,8 +196,38 @@ final class FaceRecognitionViewModel {
     // Result summary from the last Known People check
     var lastKnownPeopleCheckResult: KnownPeopleCheckResult?
 
-    // Intermediate groups shown during active scan (for live UI feedback)
+    // Intermediate groups shown during active retained-authority scans
     var scanningGroups: [FaceGroup] = []
+    /// True only when the active scan is bound to a retained MCP authority lease (which
+    /// requires exclusive folder control and pauses interactive GUI edits until completion).
+    @ObservationIgnored private var activeScanUsesRetainedAuthority = false
+    /// Live reconciled document for an active interactive scan so users can name, merge,
+    /// move, and organize face groups while the remaining photos are still scanning.
+    @ObservationIgnored private var liveScanFolderData: FolderFaceData?
+    /// In-memory thumbnails produced or inherited during an active interactive scan so
+    /// switching away and back to the scanning folder restores thumbnails immediately.
+    @ObservationIgnored private var liveScanThumbnailData: [UUID: Data] = [:]
+    /// Redirects from merged-away group IDs to surviving target group IDs during a live scan.
+    @ObservationIgnored private var liveScanGroupRedirects: [UUID: UUID] = [:]
+    /// Group IDs deleted by the user mid-scan so in-flight clustering never resurrects them.
+    @ObservationIgnored private var liveScanDeletedGroupIDs: Set<UUID> = []
+    /// Face IDs deleted by the user mid-scan.
+    @ObservationIgnored private var liveScanDeletedFaceIDs: Set<UUID> = []
+    /// Thumbnails of faces deleted mid-scan, removed when the scan persists.
+    @ObservationIgnored private var liveScanPendingThumbnailDeletions: [UUID] = []
+    /// Set whenever the user modifies groups during a live scan so the next checkpoint saves it.
+    @ObservationIgnored private var liveScanHasPendingUserEdits = false
+
+    private func resetLiveScanState() {
+        activeScanUsesRetainedAuthority = false
+        liveScanFolderData = nil
+        liveScanThumbnailData = [:]
+        liveScanGroupRedirects = [:]
+        liveScanDeletedGroupIDs = []
+        liveScanDeletedFaceIDs = []
+        liveScanPendingThumbnailDeletions = []
+        liveScanHasPendingUserEdits = false
+    }
 
     // Sort mode for face groups
     var sortMode: FaceGroupSortMode = .bySize {
@@ -217,9 +247,9 @@ final class FaceRecognitionViewModel {
         set {
             guard var data = faceData, data.currentLens != newValue else { return }
             data.activeLens = newValue
-            faceData = data
-            scheduleFaceDataPersistence(data)
-            lensDidChange(to: newValue)
+            if commitFaceEdit(data, reportsScanRefusal: false) {
+                lensDidChange(to: newValue)
+            }
         }
     }
 
@@ -869,6 +899,17 @@ final class FaceRecognitionViewModel {
         let requestID = UUID()
         faceDataLoadRequestID = requestID
 
+        // If this folder is currently running an interactive live scan, present its live
+        // reconciled snapshot directly rather than contending with the scan's folder reservation.
+        if isScanning(folderURL: folderURL), !activeScanUsesRetainedAuthority,
+           let live = liveScanFolderData,
+           live.folderURL.standardizedFileURL == folderURL.standardizedFileURL {
+            faceData = live
+            scanComplete = false
+            installThumbnails(liveScanThumbnailData)
+            return
+        }
+
         // Never present the preceding folder's people or thumbnails while the new immutable
         // snapshot is being read. Folder identity itself remains synchronous for scan routing.
         if !isSameFolder {
@@ -1127,6 +1168,8 @@ final class FaceRecognitionViewModel {
 
         isScanning = true
         isCancellingScan = false
+        resetLiveScanState()
+        activeScanUsesRetainedAuthority = retainedAuthority != nil
         scanningFolderURL = folderURL.standardizedFileURL
         scanProcessedCount = 0
         scanTotalCount = imageURLs.count
@@ -1156,6 +1199,7 @@ final class FaceRecognitionViewModel {
                 self.errorMessage = error.localizedDescription
                 self.isScanning = false
                 self.isCancellingScan = false
+                self.resetLiveScanState()
                 self.scanningFolderURL = nil
                 self.scanProgress = ""
                 self.scanProcessedCount = 0
@@ -1172,6 +1216,7 @@ final class FaceRecognitionViewModel {
                 self.errorMessage = error.localizedDescription
                 self.isScanning = false
                 self.isCancellingScan = false
+                self.resetLiveScanState()
                 self.scanningFolderURL = nil
                 self.scanProgress = ""
                 self.scanProcessedCount = 0
@@ -1190,6 +1235,7 @@ final class FaceRecognitionViewModel {
                 self.errorMessage = inventoryRefusal.message
                 self.isScanning = false
                 self.isCancellingScan = false
+                self.resetLiveScanState()
                 self.scanningFolderURL = nil
                 self.scanProgress = ""
                 self.scanProcessedCount = 0
@@ -1239,6 +1285,7 @@ final class FaceRecognitionViewModel {
                     }
                     self.isScanning = false
                     self.isCancellingScan = false
+                    self.resetLiveScanState()
                     self.scanningFolderURL = nil
                     self.scanProgress = ""
                     self.scanProcessedCount = 0
@@ -1377,6 +1424,27 @@ final class FaceRecognitionViewModel {
             await MainActor.run {
                 self.scanTotalCount = toScan.count + thumbnailRepairURLs.count
                 self.scanProgress = "0/\(toScan.count + thumbnailRepairURLs.count)"
+                if retainedAuthority == nil {
+                    let seed = FolderFaceData(
+                        folderURL: folderURL,
+                        faces: initialFaces,
+                        groups: initialGroups,
+                        lastScanDate: existingData?.lastScanDate ?? Date(),
+                        scanComplete: false,
+                        scannedFiles: initialScannedFiles,
+                        embeddingVersion: FaceRecognitionDefaults.embeddingVersion,
+                        numberDetections: initialNumbers
+                    )
+                    self.liveScanFolderData = seed
+                    self.liveScanThumbnailData = initialSnapshot?.thumbnailData ?? [:]
+                    if self.displayedFolderURL == folderURL.standardizedFileURL {
+                        self.faceData = seed
+                        self.scanComplete = false
+                        if let inheritedThumbs = initialSnapshot?.thumbnailData, !inheritedThumbs.isEmpty {
+                            self.installThumbnails(inheritedThumbs)
+                        }
+                    }
+                }
             }
 
             do { try effectAuthority?(folderURL) }
@@ -1390,6 +1458,7 @@ final class FaceRecognitionViewModel {
                 await MainActor.run {
                     self.isScanning = false
                     self.isCancellingScan = false
+                    self.resetLiveScanState()
                     self.scanProgress = ""
                     self.scanProcessedCount = 0
                     self.scanTotalCount = 0
@@ -1415,6 +1484,7 @@ final class FaceRecognitionViewModel {
             }
 
             let scanLogger = Logger(subsystem: "com.aagedal.photo-agent", category: "FaceRecognitionViewModel")
+            let isLiveInteractiveScan = retainedAuthority == nil
             let reportSaveError: @MainActor @Sendable (String) -> Void = { [self] message in
                 self.errorMessage = message
             }
@@ -1428,10 +1498,45 @@ final class FaceRecognitionViewModel {
             }
             let reportThumbnail: @MainActor @Sendable (UUID, Data) -> Void = { [self] faceID, data in
                 do { try effectAuthority?(folderURL) } catch { return }
+                if isLiveInteractiveScan {
+                    self.liveScanThumbnailData[faceID] = data
+                }
                 guard self.displayedFolderURL == folderURL.standardizedFileURL,
                       let image = NSImage(data: data) else { return }
                 self.thumbnailDataCache.setObject(data as NSData, forKey: faceID as NSUUID, cost: data.count)
                 self.thumbnailCache.setObject(FaceThumbnailCacheEntry(image: image, data: data), forKey: faceID as NSUUID)
+            }
+            let snapshotLiveState: @MainActor @Sendable () -> (faces: [DetectedFace], groups: [FaceGroup]) = { [self] in
+                guard let live = self.liveScanFolderData else { return ([], []) }
+                return (live.faces, live.groups)
+            }
+            let applyLiveDelta: @MainActor @Sendable (LiveFaceScanReconciler.BatchDelta) -> Void = { [self] delta in
+                guard var live = self.liveScanFolderData else { return }
+                LiveFaceScanReconciler.applyDelta(
+                    delta,
+                    to: &live,
+                    groupRedirects: self.liveScanGroupRedirects,
+                    deletedGroupIDs: self.liveScanDeletedGroupIDs,
+                    deletedFaceIDs: self.liveScanDeletedFaceIDs
+                )
+                self.liveScanFolderData = live
+                if self.displayedFolderURL == folderURL.standardizedFileURL {
+                    self.faceData = live
+                }
+            }
+            let takeLiveCheckpointPayload: @MainActor @Sendable () -> (data: FolderFaceData?, pendingDeletions: [UUID], hadUserEdits: Bool) = { [self] in
+                let hadEdits = self.liveScanHasPendingUserEdits
+                self.liveScanHasPendingUserEdits = false
+                let deletions = self.liveScanPendingThumbnailDeletions
+                self.liveScanPendingThumbnailDeletions = []
+                return (self.liveScanFolderData, deletions, hadEdits)
+            }
+            let restorePendingDeletionsOnFailure: @MainActor @Sendable ([UUID]) -> Void = { [self] ids in
+                guard !ids.isEmpty else { return }
+                self.liveScanPendingThumbnailDeletions.append(contentsOf: ids)
+            }
+            let hasLiveUserEditsPending: @MainActor @Sendable () -> Bool = { [self] in
+                self.liveScanHasPendingUserEdits
             }
 
             // Keep detection, disk writes, and clustering off the main actor. `Task {}` inherits
@@ -1456,6 +1561,8 @@ final class FaceRecognitionViewModel {
                 var imagesSinceLastSave = 0
                 var imagesSinceLastCluster = 0
                 var pendingFaces: [DetectedFace] = []
+                var pendingNumbers: [NumberDetection] = []
+                var pendingScannedFiles: [String: FileSignature] = [:]
                 var faceIndexByID = Dictionary(uniqueKeysWithValues: allFaces.enumerated().map { ($1.id, $0) })
                 let saveInterval = 10
                 // Each progress save re-encodes and rewrites the whole document (every face so
@@ -1463,9 +1570,12 @@ final class FaceRecognitionViewModel {
                 // 3,000-photo scan wrote GBs of JSON to the photo folder. Past the first images,
                 // save every 10% of progress, or after 15 s, whichever comes first.
                 let progressSaveMinimumSeconds: TimeInterval = 15
+                let userEditCheckpointMinimumSeconds: TimeInterval = 5
                 var lastProgressSave = Date()
-                // Cluster one completion wave at a time instead of rebuilding the all-face lookup
-                // and walking every group after every image.
+                // Surface the very first faces after just 2 images so users can begin naming
+                // immediately, then cluster in 4-image waves to keep overhead minimal.
+                var hasPublishedFirstWave = false
+                let firstWaveBatchSize = 2
                 let clusteringImageBatchSize = 4
 
                 // Clustering runs incrementally per batch and matches each batch's new
@@ -1477,7 +1587,61 @@ final class FaceRecognitionViewModel {
                 // unarchives over a scan). FeaturePrintCache is thread-safe.
                 let visionFeaturePrintCache = FaceDetectionService.FeaturePrintCache()
 
-                func flushPendingClustering() {
+                func flushPendingClustering() async {
+                    let hasBatchWork = !pendingFaces.isEmpty || !pendingNumbers.isEmpty || !pendingScannedFiles.isEmpty
+                    guard hasBatchWork else {
+                        imagesSinceLastCluster = 0
+                        return
+                    }
+
+                    if isLiveInteractiveScan {
+                        let batchFaces = pendingFaces
+                        let batchNumbers = pendingNumbers
+                        let batchScanned = pendingScannedFiles
+                        pendingFaces.removeAll(keepingCapacity: true)
+                        pendingNumbers.removeAll(keepingCapacity: true)
+                        pendingScannedFiles.removeAll(keepingCapacity: true)
+                        imagesSinceLastCluster = 0
+
+                        if batchFaces.isEmpty {
+                            let delta = LiveFaceScanReconciler.BatchDelta(
+                                newFaces: [],
+                                newGroups: [],
+                                newNumbers: batchNumbers,
+                                newScannedFiles: batchScanned
+                            )
+                            await applyLiveDelta(delta)
+                            return
+                        }
+
+                        // Cluster off MainActor against the latest live groups (including any
+                        // names, merges, or splits the user made so far), then reconcile the
+                        // delta atomically back onto MainActor without overwriting concurrent edits.
+                        let liveSnapshot = await snapshotLiveState()
+                        let existingGroupIDs = Set(liveSnapshot.groups.map(\.id))
+                        var combinedFaces = liveSnapshot.faces
+                        combinedFaces.reserveCapacity(liveSnapshot.faces.count + batchFaces.count)
+                        combinedFaces.append(contentsOf: batchFaces)
+
+                        let clusteredGroups = detectionService.clusterFacesWithAlgorithm(
+                            batchFaces,
+                            allFaces: combinedFaces,
+                            existingGroups: liveSnapshot.groups,
+                            config: config,
+                            cache: visionFeaturePrintCache
+                        )
+                        let delta = LiveFaceScanReconciler.computeDelta(
+                            pendingFaces: batchFaces,
+                            existingGroupIDs: existingGroupIDs,
+                            clusteredGroups: clusteredGroups,
+                            newNumbers: batchNumbers,
+                            newScannedFiles: batchScanned
+                        )
+                        await applyLiveDelta(delta)
+                        hasPublishedFirstWave = true
+                        return
+                    }
+
                     guard !pendingFaces.isEmpty else {
                         imagesSinceLastCluster = 0
                         return
@@ -1512,6 +1676,9 @@ final class FaceRecognitionViewModel {
                     }
                     var imageFailed = failed
                     allNumbers.append(contentsOf: detection.standaloneNumbers)
+                    if isLiveInteractiveScan {
+                        pendingNumbers.append(contentsOf: detection.standaloneNumbers)
+                    }
 
                     for result in detection.faces {
                         let thumbnailPersistence = await folderLoadService.persistThumbnail(
@@ -1546,50 +1713,95 @@ final class FaceRecognitionViewModel {
                     }
 
                     if imageFailed { detectionErrors += 1 }
-                    imagesSinceLastCluster += 1
-                    if imagesSinceLastCluster >= clusteringImageBatchSize {
-                        flushPendingClustering()
-                    }
 
                     // A failed image must remain eligible for the next incremental scan.
                     if !imageFailed {
                         switch await fileSignatureService.signature(for: scannedURL) {
                         case .captured(let imageURL, let signature?):
                             scannedFiles[imageURL.path] = signature
+                            if isLiveInteractiveScan {
+                                pendingScannedFiles[imageURL.path] = signature
+                            }
                         case .captured(_, nil), .cancelled:
                             break
                         }
                     }
 
+                    imagesSinceLastCluster += 1
+                    let targetBatchSize = (isLiveInteractiveScan && !hasPublishedFirstWave)
+                        ? firstWaveBatchSize
+                        : clusteringImageBatchSize
+                    if imagesSinceLastCluster >= targetBatchSize {
+                        await flushPendingClustering()
+                    }
+
                     processed += 1
                     imagesSinceLastSave += 1
 
-                    // Periodic save to preserve progress and update live UI
-                    if imagesSinceLastSave >= saveInterval,
-                       imagesSinceLastSave >= processed / 10
-                        || Date().timeIntervalSince(lastProgressSave) >= progressSaveMinimumSeconds {
+                    let elapsedSinceSave = Date().timeIntervalSince(lastProgressSave)
+                    let shouldSaveForProgress = imagesSinceLastSave >= saveInterval
+                        && (imagesSinceLastSave >= processed / 10 || elapsedSinceSave >= progressSaveMinimumSeconds)
+                    var shouldSaveForUserEdits = false
+                    if isLiveInteractiveScan, elapsedSinceSave >= userEditCheckpointMinimumSeconds {
+                        shouldSaveForUserEdits = await hasLiveUserEditsPending()
+                    }
+
+                    // Periodic save to preserve progress and any live user edits
+                    if shouldSaveForProgress || shouldSaveForUserEdits {
                         lastProgressSave = Date()
-                        flushPendingClustering()
-                        let progressData = FolderFaceData(
-                            folderURL: folderURL,
-                            faces: allFaces,
-                            groups: allGroups,
-                            lastScanDate: Date(),
-                            scanComplete: false,
-                            scannedFiles: scannedFiles,
-                            embeddingVersion: FaceRecognitionDefaults.embeddingVersion,
-                            numberDetections: allNumbers
+                        await flushPendingClustering()
+                        let progressData: FolderFaceData
+                        let deletingThumbnails: [UUID]
+                        if isLiveInteractiveScan {
+                            let checkpoint = await takeLiveCheckpointPayload()
+                            if let live = checkpoint.data {
+                                progressData = live
+                            } else {
+                                progressData = FolderFaceData(
+                                    folderURL: folderURL,
+                                    faces: allFaces,
+                                    groups: allGroups,
+                                    lastScanDate: Date(),
+                                    scanComplete: false,
+                                    scannedFiles: scannedFiles,
+                                    embeddingVersion: FaceRecognitionDefaults.embeddingVersion,
+                                    numberDetections: allNumbers
+                                )
+                            }
+                            deletingThumbnails = checkpoint.pendingDeletions
+                        } else {
+                            progressData = FolderFaceData(
+                                folderURL: folderURL,
+                                faces: allFaces,
+                                groups: allGroups,
+                                lastScanDate: Date(),
+                                scanComplete: false,
+                                scannedFiles: scannedFiles,
+                                embeddingVersion: FaceRecognitionDefaults.embeddingVersion,
+                                numberDetections: allNumbers
+                            )
+                            deletingThumbnails = []
+                        }
+                        let persistence = await folderLoadService.persist(
+                            progressData,
+                            deletingThumbnailIDs: deletingThumbnails,
+                            effectAuthority: effectAuthority,
+                            writeCapability: writeCapability
                         )
-                        let persistence = await folderLoadService.persist(progressData, effectAuthority: effectAuthority, writeCapability: writeCapability)
                         documentPersistenceResults.append(persistence)
                         if let failure = persistence.failureMessage {
+                            if isLiveInteractiveScan {
+                                await restorePendingDeletionsOnFailure(deletingThumbnails)
+                            }
                             await reportSaveError("Failed to save face data: \(failure)")
                         }
                         imagesSinceLastSave = 0
 
-                        // Update intermediate UI state for live face bar
-                        let groupsSnapshot = allGroups
-                        await reportGroups(groupsSnapshot)
+                        // Update intermediate UI state for retained-authority scans
+                        if !isLiveInteractiveScan {
+                            let groupsSnapshot = allGroups
+                            await reportGroups(groupsSnapshot)
+                        }
                     }
 
                     let current = processed
@@ -1660,7 +1872,9 @@ final class FaceRecognitionViewModel {
                     await reportProgress(processed, "\(processed)/\(toScan.count + thumbnailRepairURLs.count)")
                 }
 
-                // Process images concurrently, capped at 4
+                // Scale concurrent image workers to available cores (4–8) so Apple Silicon Macs
+                // stay well-fed across decode, Vision, and CoreML without excessive peak memory.
+                let maxConcurrentDetections = max(4, min(8, ProcessInfo.processInfo.activeProcessorCount))
                 var pending = 0
 
                 for url in toScan {
@@ -1676,7 +1890,7 @@ final class FaceRecognitionViewModel {
                         break
                     }
 
-                    if pending >= 4 {
+                    if pending >= maxConcurrentDetections {
                         if let (scannedURL, detection, failed) = await taskGroup.next() {
                             await processImage(scannedURL: scannedURL, detection: detection, failed: failed)
                         }
@@ -1707,7 +1921,7 @@ final class FaceRecognitionViewModel {
                     await processImage(scannedURL: scannedURL, detection: detection, failed: failed)
                 }
 
-                flushPendingClustering()
+                await flushPendingClustering()
                 return FaceScanWorkerResult(
                     faces: allFaces,
                     groups: allGroups,
@@ -1738,47 +1952,76 @@ final class FaceRecognitionViewModel {
                 || result.incompleteThumbnailPaths.contains($0.path) }.count
             let scanSucceeded = !isCancelled && result.failureCount == 0 && unsignedFileCount == 0
 
-            let folderData = FolderFaceData(
-                folderURL: folderURL,
-                faces: result.faces,
-                groups: result.groups,
-                lastScanDate: Date(),
-                scanComplete: scanSucceeded,
-                scannedFiles: result.scannedFiles,
-                embeddingVersion: FaceRecognitionDefaults.embeddingVersion,
-                numberDetections: result.numbers
-            )
+            let finalThumbnailDeletions: [UUID]
+            let folderData: FolderFaceData
+            if isLiveInteractiveScan, var live = self.liveScanFolderData {
+                live.lastScanDate = Date()
+                live.scanComplete = scanSucceeded
+                live.embeddingVersion = FaceRecognitionDefaults.embeddingVersion
+                for (path, sig) in result.scannedFiles where live.scannedFiles[path] == nil {
+                    live.scannedFiles[path] = sig
+                }
+                folderData = live
+                finalThumbnailDeletions = self.liveScanPendingThumbnailDeletions
+                self.liveScanPendingThumbnailDeletions = []
+                self.liveScanHasPendingUserEdits = false
+            } else {
+                folderData = FolderFaceData(
+                    folderURL: folderURL,
+                    faces: result.faces,
+                    groups: result.groups,
+                    lastScanDate: Date(),
+                    scanComplete: scanSucceeded,
+                    scannedFiles: result.scannedFiles,
+                    embeddingVersion: FaceRecognitionDefaults.embeddingVersion,
+                    numberDetections: result.numbers
+                )
+                finalThumbnailDeletions = []
+            }
 
             // A cancelled scan must still durably preserve its exact partial result. Detaching
             // prevents the persistence service from treating the parent cancellation as a
             // pre-commit cancellation request.
             let finalPersistence = await Task.detached(priority: .utility) {
-                await folderLoadService.persist(folderData, effectAuthority: effectAuthority, writeCapability: writeCapability)
+                await folderLoadService.persist(
+                    folderData,
+                    deletingThumbnailIDs: finalThumbnailDeletions,
+                    effectAuthority: effectAuthority,
+                    writeCapability: writeCapability
+                )
             }.value
-            // A detached child is intentional here: a cancelled scan still saves and presents
-            // its exact partial result, so its just-committed thumbnails must be loaded even
-            // though the parent scan task carries cancellation.
-            let thumbnailRefresh = await Task.detached(priority: .utility) {
-                do { try effectAuthority?(folderURL) }
-                catch {
-                    return FaceDataFolderLoadResult.cancelled(CancelledFaceDataFolderLoadEvidence(
-                        folderURL: folderURL.standardizedFileURL, requestedThumbnailCount: 0, processedThumbnailCount: 0))
-                }
-                let loaded = await folderLoadService.load(folderURL: folderURL, cleanupPolicy: .never,
-                    readOnlyRecovery: retainedAuthority != nil)
-                do { try effectAuthority?(folderURL) }
-                catch {
-                    return .cancelled(CancelledFaceDataFolderLoadEvidence(
-                        folderURL: folderURL.standardizedFileURL, requestedThumbnailCount: 0, processedThumbnailCount: 0))
-                }
-                return loaded
-            }.value
+
+            // For retained-authority scans, reload from disk to verify committed thumbnails.
+            // Interactive live scans already cached every inherited and newly generated thumbnail
+            // incrementally, avoiding a redundant multi-hundred-file disk read at scan completion.
+            let thumbnailRefresh: FaceDataFolderLoadResult?
             let refreshedThumbnailData: [UUID: Data]
-            switch thumbnailRefresh {
-            case .complete(let evidence):
-                refreshedThumbnailData = evidence.thumbnailData
-            case .cancelled:
-                refreshedThumbnailData = [:]
+            if isLiveInteractiveScan {
+                thumbnailRefresh = nil
+                refreshedThumbnailData = self.liveScanThumbnailData
+            } else {
+                let loaded = await Task.detached(priority: .utility) {
+                    do { try effectAuthority?(folderURL) }
+                    catch {
+                        return FaceDataFolderLoadResult.cancelled(CancelledFaceDataFolderLoadEvidence(
+                            folderURL: folderURL.standardizedFileURL, requestedThumbnailCount: 0, processedThumbnailCount: 0))
+                    }
+                    let loaded = await folderLoadService.load(folderURL: folderURL, cleanupPolicy: .never,
+                        readOnlyRecovery: retainedAuthority != nil)
+                    do { try effectAuthority?(folderURL) }
+                    catch {
+                        return .cancelled(CancelledFaceDataFolderLoadEvidence(
+                            folderURL: folderURL.standardizedFileURL, requestedThumbnailCount: 0, processedThumbnailCount: 0))
+                    }
+                    return loaded
+                }.value
+                thumbnailRefresh = loaded
+                switch loaded {
+                case .complete(let evidence):
+                    refreshedThumbnailData = evidence.thumbnailData
+                case .cancelled:
+                    refreshedThumbnailData = [:]
+                }
             }
 
             let presentationAuthorityError: String?
@@ -1795,8 +2038,12 @@ final class FaceRecognitionViewModel {
             reservation?.release()
             await MainActor.run {
                 self.photoDeletionGenerations[folderURL.standardizedFileURL.path, default: 0] &+= 1
-                if case .complete(let evidence) = thumbnailRefresh,
-                   retainedAuthority == nil || completionPersistenceError == nil {
+                if isLiveInteractiveScan {
+                    if finalPersistenceError == nil {
+                        self.durableFaceSnapshots[folderURL.standardizedFileURL.path] = folderData
+                    }
+                } else if case .complete(let evidence) = thumbnailRefresh,
+                          retainedAuthority == nil || completionPersistenceError == nil {
                     self.durableFaceSnapshots[folderURL.standardizedFileURL.path] = evidence.faceData
                 }
                 let isDisplayedFolder = self.displayedFolderURL == folderURL.standardizedFileURL
@@ -1818,6 +2065,7 @@ final class FaceRecognitionViewModel {
                 }
                 self.isScanning = false
                 self.isCancellingScan = false
+                self.resetLiveScanState()
                 self.scanProgress = ""
                 self.scanProcessedCount = 0
                 self.scanTotalCount = 0
@@ -3106,7 +3354,7 @@ final class FaceRecognitionViewModel {
         guard let data = faceData,
               let group = groupLookup[groupID], !group.isExcludedFromPersonShown,
               let name = group.name, !name.isEmpty else { return }
-        guard !refuseFaceEditDuringScan(data.folderURL) else { return }
+        guard !refusePhotoFileMutationDuringScan(data.folderURL) else { return }
         guard !fieldMutationIsPaused(in: data.folderURL) else {
             errorMessage = "Face metadata writing is paused while files in this folder are being renamed."
             return
@@ -3146,7 +3394,7 @@ final class FaceRecognitionViewModel {
             onComplete?()
             return
         }
-        guard !refuseFaceEditDuringScan(data.folderURL) else {
+        guard !refusePhotoFileMutationDuringScan(data.folderURL) else {
             onComplete?()
             return
         }
@@ -3409,15 +3657,19 @@ final class FaceRecognitionViewModel {
 
     // MARK: - Edit Admission & Person Shown Corrections
 
-    /// User-facing refusal when a face edit arrives while this folder is scanning.
+    /// User-facing refusal when a face edit arrives during an exclusive (retained-authority) scan.
     static let scanInProgressEditRefusal =
         "Faces can't be changed while this folder is being scanned. Wait for the scan to finish, then make the change again."
 
-    /// A running scan publishes its own snapshot of this folder when it finishes, so names,
-    /// merges, moves, deletions and Apply made meanwhile would be silently lost. Face views
-    /// disable editing while this is true; the view model refuses such edits as well.
+    /// User-facing refusal when writing Person Shown to photo files or trashing photos during a scan.
+    static let scanInProgressFileWriteRefusal =
+        "Wait for the face scan to finish before writing names to photos or moving photos to Trash."
+
+    /// Interactive scans publish live batches and reconcile user edits cleanly, so editing and
+    /// naming remain enabled while scanning. Only retained-authority (MCP) scans pause edits.
     func faceEditingPausedForScan(folderURL: URL? = nil) -> Bool {
-        isScanning(folderURL: folderURL ?? faceData?.folderURL ?? displayedFolderURL)
+        guard isScanning(folderURL: folderURL ?? faceData?.folderURL ?? displayedFolderURL) else { return false }
+        return activeScanUsesRetainedAuthority
     }
 
     private func refuseFaceEditDuringScan(_ folderURL: URL?, reports: Bool = true) -> Bool {
@@ -3426,13 +3678,28 @@ final class FaceRecognitionViewModel {
         return true
     }
 
-    /// Every interactive face-data edit: refused during this folder's scan, otherwise published,
-    /// persisted, and checked for app-applied Person Shown names it made wrong.
+    private func refusePhotoFileMutationDuringScan(_ folderURL: URL?, reports: Bool = true) -> Bool {
+        guard isScanning(folderURL: folderURL ?? faceData?.folderURL ?? displayedFolderURL) else { return false }
+        if reports { errorMessage = Self.scanInProgressFileWriteRefusal }
+        return true
+    }
+
+    /// Every interactive face-data edit: live-reconciled during an interactive scan, refused only
+    /// during retained-authority scans, otherwise published, persisted, and checked for Person Shown updates.
     @discardableResult
     private func commitFaceEdit(_ data: FolderFaceData, failurePrefix: String = "Failed to save face data",
                                 reportsScanRefusal: Bool = true) -> Bool {
         guard !refuseFaceEditDuringScan(data.folderURL, reports: reportsScanRefusal) else { return false }
         let before = faceData
+        if isScanning(folderURL: data.folderURL), !activeScanUsesRetainedAuthority {
+            liveScanFolderData = data
+            liveScanHasPendingUserEdits = true
+            if displayedFolderURL == data.folderURL.standardizedFileURL {
+                faceData = data
+            }
+            if let before { offerPersonShownUpdate(before: before, after: data) }
+            return true
+        }
         faceData = data
         scheduleFaceDataPersistence(data, failurePrefix: failurePrefix)
         if let before { offerPersonShownUpdate(before: before, after: data) }
@@ -3496,7 +3763,7 @@ final class FaceRecognitionViewModel {
             onComplete?()
             return
         }
-        guard !refuseFaceEditDuringScan(proposal.folderURL) else {
+        guard !refusePhotoFileMutationDuringScan(proposal.folderURL) else {
             keepPending()
             onComplete?()
             return
@@ -3613,6 +3880,9 @@ final class FaceRecognitionViewModel {
         }
 
         data.groups.remove(at: sourceIndex)
+        if isScanning(folderURL: data.folderURL), !activeScanUsesRetainedAuthority {
+            liveScanGroupRedirects[sourceID] = targetID
+        }
         commitFaceEdit(data)
     }
 
@@ -3687,6 +3957,11 @@ final class FaceRecognitionViewModel {
         }
 
         data.groups.removeAll { sourceIDs.contains($0.id) }
+        if isScanning(folderURL: data.folderURL), !activeScanUsesRetainedAuthority {
+            for sourceID in sourceIDs {
+                liveScanGroupRedirects[sourceID] = target.id
+            }
+        }
 
         commitFaceEdit(data)
     }
@@ -4028,7 +4303,38 @@ final class FaceRecognitionViewModel {
     func deleteFaces(_ faceIDs: Set<UUID>) {
         guard let data = faceData, !faceIDs.isEmpty else { return }
         guard !refuseFaceEditDuringScan(data.folderURL) else { return }
+        if isScanning(folderURL: data.folderURL), !activeScanUsesRetainedAuthority {
+            deleteFacesDuringLiveScan(faceIDs, in: data)
+            return
+        }
         scheduleReservedFaceDeletion(in: data.folderURL, selection: .faces(faceIDs), offersPersonShownUpdate: true)
+    }
+
+    private func deleteFacesDuringLiveScan(_ faceIDs: Set<UUID>, in currentData: FolderFaceData) {
+        var updated = currentData
+        let removedIDs = Set(updated.faces.filter { faceIDs.contains($0.id) }.map(\.id))
+        guard !removedIDs.isEmpty else { return }
+
+        updated.faces.removeAll { removedIDs.contains($0.id) }
+        for i in updated.groups.indices {
+            updated.groups[i].faceIDs.removeAll { removedIDs.contains($0) }
+            if removedIDs.contains(updated.groups[i].representativeFaceID),
+               let newRep = updated.groups[i].faceIDs.first {
+                updated.groups[i].representativeFaceID = newRep
+            }
+        }
+        let emptiedGroupIDs = updated.groups.filter { $0.faceIDs.isEmpty }.map(\.id)
+        updated.groups.removeAll { $0.faceIDs.isEmpty }
+
+        liveScanDeletedFaceIDs.formUnion(removedIDs)
+        liveScanDeletedGroupIDs.formUnion(emptiedGroupIDs)
+        liveScanPendingThumbnailDeletions.append(contentsOf: removedIDs)
+        for faceID in removedIDs {
+            liveScanThumbnailData.removeValue(forKey: faceID)
+            thumbnailCache.removeObject(forKey: faceID as NSUUID)
+            thumbnailDataCache.removeObject(forKey: faceID as NSUUID)
+        }
+        commitFaceEdit(updated)
     }
 
     /// Apply the confirmed face selection to the latest disk document while reserving
@@ -4039,10 +4345,23 @@ final class FaceRecognitionViewModel {
             return FaceGroupDeletionResult(trashedPhotoURLs: [], failures: [],
                 cancellationStoppedRemainingPhotos: false, faceDataDisposition: .groupNotFound)
         }
-        guard !refuseFaceEditDuringScan(data.folderURL) else {
-            return FaceGroupDeletionResult(trashedPhotoURLs: [], failures: [],
-                cancellationStoppedRemainingPhotos: false,
-                faceDataDisposition: .failed(Self.scanInProgressEditRefusal))
+        if includePhotos {
+            guard !refusePhotoFileMutationDuringScan(data.folderURL) else {
+                return FaceGroupDeletionResult(trashedPhotoURLs: [], failures: [],
+                    cancellationStoppedRemainingPhotos: false,
+                    faceDataDisposition: .failed(Self.scanInProgressFileWriteRefusal))
+            }
+        } else {
+            guard !refuseFaceEditDuringScan(data.folderURL) else {
+                return FaceGroupDeletionResult(trashedPhotoURLs: [], failures: [],
+                    cancellationStoppedRemainingPhotos: false,
+                    faceDataDisposition: .failed(Self.scanInProgressEditRefusal))
+            }
+            if isScanning(folderURL: data.folderURL), !activeScanUsesRetainedAuthority {
+                deleteFacesDuringLiveScan(Set(group.faceIDs), in: data)
+                return FaceGroupDeletionResult(trashedPhotoURLs: [], failures: [],
+                    cancellationStoppedRemainingPhotos: false, faceDataDisposition: .applied)
+            }
         }
         let faceIDs = Set(group.faceIDs)
         let photosByID = Dictionary(uniqueKeysWithValues: data.faces.filter {
@@ -4221,5 +4540,135 @@ final class FaceRecognitionViewModel {
         guard let data = cachedOrDiskThumbnailData(for: faceID), let image = NSImage(data: data) else { return nil }
         thumbnailCache.setObject(FaceThumbnailCacheEntry(image: image, data: data), forKey: faceID as NSUUID)
         return image
+    }
+}
+
+// MARK: - Live Scan Reconciliation
+
+/// Pure reconciliation helpers that merge incremental scan-batch clustering deltas onto the live
+/// `FolderFaceData` while preserving concurrent user edits (renames, merges, moves, deletions).
+nonisolated enum LiveFaceScanReconciler {
+    struct BatchDelta: Sendable {
+        let newFaces: [DetectedFace]
+        let newGroups: [FaceGroup]
+        let newNumbers: [NumberDetection]
+        let newScannedFiles: [String: FileSignature]
+    }
+
+    static func computeDelta(
+        pendingFaces: [DetectedFace],
+        existingGroupIDs: Set<UUID>,
+        clusteredGroups: [FaceGroup],
+        newNumbers: [NumberDetection],
+        newScannedFiles: [String: FileSignature]
+    ) -> BatchDelta {
+        let pendingIDs = Set(pendingFaces.map(\.id))
+        var groupIDByFaceID: [UUID: UUID] = [:]
+        groupIDByFaceID.reserveCapacity(pendingFaces.count)
+        var newGroups: [FaceGroup] = []
+
+        for group in clusteredGroups {
+            if !existingGroupIDs.contains(group.id) {
+                newGroups.append(group)
+            }
+            for faceID in group.faceIDs where pendingIDs.contains(faceID) {
+                groupIDByFaceID[faceID] = group.id
+            }
+        }
+
+        let assignedFaces = pendingFaces.map { face -> DetectedFace in
+            var copy = face
+            copy.groupID = groupIDByFaceID[face.id]
+            return copy
+        }
+
+        return BatchDelta(
+            newFaces: assignedFaces,
+            newGroups: newGroups,
+            newNumbers: newNumbers,
+            newScannedFiles: newScannedFiles
+        )
+    }
+
+    static func applyDelta(
+        _ delta: BatchDelta,
+        to liveData: inout FolderFaceData,
+        groupRedirects: [UUID: UUID],
+        deletedGroupIDs: Set<UUID>,
+        deletedFaceIDs: Set<UUID>
+    ) {
+        var existingFaceIDs = Set(liveData.faces.map(\.id))
+        var groupIndexByID = Dictionary(uniqueKeysWithValues: liveData.groups.enumerated().map { ($1.id, $0) })
+        let newGroupsByID = Dictionary(uniqueKeysWithValues: delta.newGroups.map { ($0.id, $0) })
+        var appendedNewGroupIDs = Set<UUID>()
+
+        func resolveGroupID(_ rawID: UUID) -> UUID {
+            var current = rawID
+            var visited: Set<UUID> = [current]
+            while let redirected = groupRedirects[current], visited.insert(redirected).inserted {
+                current = redirected
+            }
+            return current
+        }
+
+        for rawFace in delta.newFaces {
+            guard !deletedFaceIDs.contains(rawFace.id),
+                  existingFaceIDs.insert(rawFace.id).inserted else { continue }
+
+            var face = rawFace
+            if let assignedID = face.groupID {
+                let resolvedID = resolveGroupID(assignedID)
+                if let liveIndex = groupIndexByID[resolvedID] {
+                    face.groupID = resolvedID
+                    if !liveData.groups[liveIndex].faceIDs.contains(face.id) {
+                        liveData.groups[liveIndex].faceIDs.append(face.id)
+                    }
+                } else if !deletedGroupIDs.contains(resolvedID),
+                          let template = newGroupsByID[resolvedID] {
+                    face.groupID = resolvedID
+                    if appendedNewGroupIDs.insert(resolvedID).inserted {
+                        let initialGroup = FaceGroup(
+                            id: template.id,
+                            name: template.name,
+                            representativeFaceID: deletedFaceIDs.contains(template.representativeFaceID)
+                                ? face.id
+                                : template.representativeFaceID,
+                            faceIDs: [face.id],
+                            userCreated: template.userCreated
+                        )
+                        groupIndexByID[resolvedID] = liveData.groups.count
+                        liveData.groups.append(initialGroup)
+                    } else if let idx = groupIndexByID[resolvedID],
+                              !liveData.groups[idx].faceIDs.contains(face.id) {
+                        liveData.groups[idx].faceIDs.append(face.id)
+                    }
+                } else {
+                    // Target group was deleted by the user while this batch was clustering —
+                    // never resurrect the deleted group; place the new face in a fresh group.
+                    let freshGroup = FaceGroup(
+                        id: UUID(),
+                        name: nil,
+                        representativeFaceID: face.id,
+                        faceIDs: [face.id]
+                    )
+                    face.groupID = freshGroup.id
+                    groupIndexByID[freshGroup.id] = liveData.groups.count
+                    liveData.groups.append(freshGroup)
+                }
+            }
+            liveData.faces.append(face)
+        }
+
+        if !delta.newNumbers.isEmpty {
+            var numbers = liveData.numberDetections ?? []
+            numbers.append(contentsOf: delta.newNumbers)
+            liveData.numberDetections = numbers
+        }
+
+        for (path, signature) in delta.newScannedFiles {
+            liveData.scannedFiles[path] = signature
+        }
+
+        liveData.lastScanDate = Date()
     }
 }

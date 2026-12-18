@@ -193,6 +193,7 @@ final class FaceGroupCardView: NSView {
 
     private var isAddingToKnownPeople = false
     private var isEditingName = false
+    var isCurrentlyEditingName: Bool { isEditingName }
 
     // MARK: - Face grid
 
@@ -433,6 +434,7 @@ final class FaceGroupCardView: NSView {
 
     func configure(group: FaceGroup, viewModel: FaceRecognitionViewModel, selectionState: FaceSelectionState,
                    settingsViewModel: SettingsViewModel, isExpanded: Bool, callbacks: FaceGroupCardCallbacks) {
+        let isSameGroup = (self.groupID == group.id)
         self.groupID = group.id
         self.currentGroup = group
         self.viewModel = viewModel
@@ -491,8 +493,9 @@ final class FaceGroupCardView: NSView {
             )
         }
 
-        // End any editing if group changed
-        if isEditingName {
+        // Only cancel inline editing when this view is recycled for a different group.
+        // Keep active typing intact when new faces stream into the same group during a live scan.
+        if isEditingName && !isSameGroup {
             endEditing()
         }
     }
