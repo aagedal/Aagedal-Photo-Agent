@@ -387,3 +387,40 @@ private final class CaptionOwnershipTestWindow: NSWindow {
     override var attachedSheet: NSWindow? { simulatedAttachedSheet }
     override var sheetParent: NSWindow? { simulatedSheetParent }
 }
+
+@Suite("Full-screen native macOS Space compatibility & face preview selection")
+@MainActor
+struct FullScreenWindowSpaceAndFacePreviewTests {
+    @Test("Full-screen preview uses auxiliary Space behavior instead of .fullScreenPrimary")
+    func fullScreenBehaviorAllowsActiveNativeFullScreenSpace() {
+        let behavior = FullScreenWindowBehavior.collectionBehavior
+        #expect(behavior.contains(.fullScreenAuxiliary))
+        #expect(behavior.contains(.moveToActiveSpace))
+        #expect(behavior.contains(.ignoresCycle))
+        #expect(!behavior.contains(.fullScreenPrimary))
+        #expect(FullScreenWindowBehavior.windowLevel == .mainMenu + 1)
+    }
+
+    @Test("FaceSelectionState preview target resolves focused face for single and multi-select")
+    func faceSelectionPreviewTargetResolution() {
+        let state = FaceSelectionState()
+        let faceA = UUID()
+        let faceB = UUID()
+        let faceC = UUID()
+
+        #expect(state.previewTargetFaceID == nil)
+
+        state.selectFace(faceA)
+        #expect(state.previewTargetFaceID == faceA)
+
+        // Extending selection should preview the focused face rather than silently refusing.
+        state.extendSelection(to: faceC, allFaces: [faceA, faceB, faceC])
+        #expect(state.selectedFaceIDs.count == 3)
+        #expect(state.previewTargetFaceID == faceC)
+
+        // If focused face is removed from selection, fall back to a remaining selected face.
+        state.selectedFaceIDs.remove(faceC)
+        #expect(state.previewTargetFaceID != nil)
+        #expect(state.selectedFaceIDs.contains(state.previewTargetFaceID!))
+    }
+}

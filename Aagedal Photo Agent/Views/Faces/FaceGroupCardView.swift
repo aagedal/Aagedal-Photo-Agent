@@ -60,7 +60,8 @@ final class FaceThumbnailSubview: NSView {
         wantsLayer = true
         setAccessibilityElement(true)
         setAccessibilityRole(.button)
-        setAccessibilityHelp("Press to select this face; use arrow keys to move between faces")
+        setAccessibilityHelp("Press to select this face; double-click or press Space to preview photo; use arrow keys to move between faces")
+        toolTip = "Double-click or press Space to preview photo"
         layer?.cornerRadius = 4
         layer?.masksToBounds = true
 
@@ -218,6 +219,7 @@ final class FaceGroupCardView: NSView {
 
     private var mouseDownPoint: NSPoint?
     private var mouseDownFaceID: UUID?
+    private var mouseDownClickCount: Int = 0
     private var mouseDownInHeader = false
 
     // MARK: - Init
@@ -599,6 +601,7 @@ final class FaceGroupCardView: NSView {
         isHighlighted = false
         mouseDownPoint = nil
         mouseDownFaceID = nil
+        mouseDownClickCount = 0
 
         for sub in faceSubviews {
             sub.prepareForReuse()
@@ -622,6 +625,7 @@ final class FaceGroupCardView: NSView {
         let point = convert(event.locationInWindow, from: nil)
         mouseDownPoint = point
         mouseDownFaceID = nil
+        mouseDownClickCount = event.clickCount
         mouseDownInHeader = false
 
         // Check if click is on a face subview
@@ -644,16 +648,30 @@ final class FaceGroupCardView: NSView {
 
     override func mouseUp(with event: NSEvent) {
         guard mouseDownPoint != nil else { return }
+        let clickCount = mouseDownClickCount
         defer {
             mouseDownPoint = nil
             mouseDownFaceID = nil
+            mouseDownClickCount = 0
             mouseDownInHeader = false
         }
 
         // If we were dragging, the collection view handles it
         guard let faceID = mouseDownFaceID else { return }
 
-        selectFace(faceID, modifiers: event.modifierFlags)
+        let modifiers = event.modifierFlags
+        if clickCount == 2 && !modifiers.contains(.command) && !modifiers.contains(.shift) {
+            selectFace(faceID, modifiers: [])
+            openPreview(for: faceID)
+            return
+        }
+
+        selectFace(faceID, modifiers: modifiers)
+    }
+
+    private func openPreview(for faceID: UUID) {
+        guard let face = viewModel?.face(byID: faceID) else { return }
+        callbacks.onOpenFullScreen?(face.imageURL, faceID)
     }
 
     private func selectFace(_ faceID: UUID, modifiers: NSEvent.ModifierFlags) {
@@ -717,13 +735,12 @@ final class FaceGroupCardView: NSView {
 
         let menu = NSMenu()
 
-        // Show in Browser
-        if let face = viewModel.face(byID: faceID) {
-            let showItem = NSMenuItem(title: "Show in Browser", action: nil, keyEquivalent: "")
-            showItem.representedObject = face.imageURL
-            showItem.target = self
-            showItem.action = #selector(faceMenuShowInBrowser(_:))
-            menu.addItem(showItem)
+        // Preview Photo (full screen with this face highlighted)
+        if viewModel.face(byID: faceID) != nil {
+            let previewItem = NSMenuItem(title: "Preview Photo", action: #selector(faceMenuPreviewPhoto(_:)), keyEquivalent: "")
+            previewItem.representedObject = faceID
+            previewItem.target = self
+            menu.addItem(previewItem)
         }
 
         // Set as Key Art (only for real groups, not unmatched)
@@ -772,9 +789,10 @@ final class FaceGroupCardView: NSView {
         NSMenu.popUpContextMenu(menu, with: event, for: self)
     }
 
-    @objc private func faceMenuShowInBrowser(_ sender: NSMenuItem) {
-        guard let url = sender.representedObject as? URL else { return }
-        callbacks.onOpenFullScreen?(url, nil)
+    @objc private func faceMenuPreviewPhoto(_ sender: NSMenuItem) {
+        guard let faceID = sender.representedObject as? UUID else { return }
+        selectFace(faceID, modifiers: [])
+        openPreview(for: faceID)
     }
 
     @objc private func faceMenuSetKeyArt(_ sender: NSMenuItem) {
@@ -838,6 +856,9 @@ final class FaceGroupCardView: NSView {
         nameLabel.isHidden = false
         countBadge.isHidden = false
         nameEditor.isHidden = true
+        if let collectionView = enclosingScrollView?.documentView as? FaceGroupCollectionView {
+            window?.makeFirstResponder(collectionView)
+        }
     }
 
     private func commitName(_ name: String) {

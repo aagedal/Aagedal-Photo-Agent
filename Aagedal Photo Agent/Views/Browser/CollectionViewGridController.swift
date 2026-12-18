@@ -83,6 +83,7 @@ final class CollectionViewGridController: NSViewController, NSCollectionViewDele
         for task in prefetchTasks.values {
             task.cancel()
         }
+        NotificationCenter.default.removeObserver(self)
     }
 
     /// Set once SwiftUI dismantles the hosting representable. A dismantled grid stops all
@@ -108,6 +109,8 @@ final class CollectionViewGridController: NSViewController, NSCollectionViewDele
         }
         prefetchTasks.removeAll()
         NotificationCenter.default.removeObserver(self, name: .rawDecodeSettingsDidChange, object: nil)
+        NotificationCenter.default.removeObserver(self, name: NSWindow.didEnterFullScreenNotification, object: nil)
+        NotificationCenter.default.removeObserver(self, name: NSWindow.didExitFullScreenNotification, object: nil)
     }
 
     // MARK: - View Lifecycle
@@ -288,9 +291,29 @@ final class CollectionViewGridController: NSViewController, NSCollectionViewDele
             self, selector: #selector(rawDecodeSettingsDidChange(_:)),
             name: .rawDecodeSettingsDidChange, object: nil
         )
+        // Entering or exiting native macOS Full Screen resets the window's first responder
+        // away from the grid, which otherwise stops Spacebar and arrow keys from working.
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(windowFullScreenStateDidChange(_:)),
+            name: NSWindow.didEnterFullScreenNotification, object: nil
+        )
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(windowFullScreenStateDidChange(_:)),
+            name: NSWindow.didExitFullScreenNotification, object: nil
+        )
 
         // Trigger initial data load
         applyDataUpdate(images: viewModel.visibleImages)
+    }
+
+    @objc private func windowFullScreenStateDidChange(_ notification: Notification) {
+        guard !isTornDown,
+              let window = view.window,
+              notification.object as AnyObject? === window else { return }
+        DispatchQueue.main.async { [weak self] in
+            guard let self, !self.isTornDown else { return }
+            self.takeKeyboardFocusIfAppropriate()
+        }
     }
 
     @objc private func rawDecodeSettingsDidChange(_ notification: Notification) {

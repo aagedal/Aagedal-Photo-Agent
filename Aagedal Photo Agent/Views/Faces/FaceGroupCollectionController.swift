@@ -60,6 +60,7 @@ final class FaceGroupCollectionController: NSViewController, NSCollectionViewDel
         for task in observationTasks {
             task.cancel()
         }
+        NotificationCenter.default.removeObserver(self)
     }
 
     /// Set once SwiftUI dismantles the hosting representable; stops observation immediately.
@@ -72,6 +73,8 @@ final class FaceGroupCollectionController: NSViewController, NSCollectionViewDel
             task.cancel()
         }
         observationTasks.removeAll()
+        NotificationCenter.default.removeObserver(self, name: NSWindow.didEnterFullScreenNotification, object: nil)
+        NotificationCenter.default.removeObserver(self, name: NSWindow.didExitFullScreenNotification, object: nil)
     }
 
     // MARK: - View Lifecycle
@@ -184,8 +187,34 @@ final class FaceGroupCollectionController: NSViewController, NSCollectionViewDel
         // 3. Scroll-to-group requests from face bar
         observeScrollToGroup()
 
+        // 4. Focus restoration requests (e.g. after returning from full-screen preview)
+        observeFocusRequests()
+
+        // Restore keyboard focus to the face grid after native macOS Full Screen transitions
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(windowFullScreenStateDidChange(_:)),
+            name: NSWindow.didEnterFullScreenNotification, object: nil
+        )
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(windowFullScreenStateDidChange(_:)),
+            name: NSWindow.didExitFullScreenNotification, object: nil
+        )
+
         // Trigger initial data load
         applyDataUpdate()
+    }
+
+    @objc private func windowFullScreenStateDidChange(_ notification: Notification) {
+        guard !isTornDown,
+              let window = view.window,
+              notification.object as AnyObject? === window else { return }
+        DispatchQueue.main.async { [weak self] in
+            guard let self, !self.isTornDown,
+                  let window = self.view.window,
+                  !(window.firstResponder is NSText),
+                  !(window.firstResponder is NSTextField) else { return }
+            window.makeFirstResponder(self.collectionView)
+        }
     }
 
     private func observeSelection() {
@@ -214,6 +243,22 @@ final class FaceGroupCollectionController: NSViewController, NSCollectionViewDel
                     self.scrollToGroup(groupID)
                 }
                 self.observeScrollToGroup()
+            }
+        }
+    }
+
+    private func observeFocusRequests() {
+        withObservationTracking {
+            _ = self.selectionState.focusRequestToken
+        } onChange: { [weak self] in
+            DispatchQueue.main.async {
+                guard let self, !self.isTornDown else { return }
+                if let window = self.view.window,
+                   !(window.firstResponder is NSText),
+                   !(window.firstResponder is NSTextField) {
+                    window.makeFirstResponder(self.collectionView)
+                }
+                self.observeFocusRequests()
             }
         }
     }
@@ -353,8 +398,7 @@ final class FaceGroupCollectionController: NSViewController, NSCollectionViewDel
     }
 
     func openFullscreenForSelectedFace() {
-        guard selectionState.selectedFaceIDs.count == 1,
-              let faceID = selectionState.selectedFaceIDs.first,
+        guard let faceID = selectionState.previewTargetFaceID,
               let face = viewModel.face(byID: faceID) else { return }
         callbacks.onOpenFullScreen?(face.imageURL, faceID)
     }

@@ -195,9 +195,23 @@ struct FullScreenLoadFailure: Equatable, Sendable {
     }
 }
 
-// MARK: - Custom NSWindow that intercepts Escape and Space
+// MARK: - Full-screen window behavior
 
-private class FullScreenWindow: NSWindow {
+enum FullScreenWindowBehavior {
+    /// Auxiliary panel behavior so the preview opens directly inside the active macOS Space,
+    /// including when the main window is in native macOS Full Screen (green traffic light),
+    /// instead of being pushed onto a separate Desktop Space by `.fullScreenPrimary`.
+    static let collectionBehavior: NSWindow.CollectionBehavior = [
+        .moveToActiveSpace,
+        .fullScreenAuxiliary,
+        .ignoresCycle,
+    ]
+    static let windowLevel: NSWindow.Level = .mainMenu + 1
+}
+
+// MARK: - Custom NSPanel that intercepts Escape and Space
+
+private class FullScreenWindow: NSPanel {
     var onDismiss: (() -> Void)?
     var onOpenComparison: (() -> Void)?
     var onSetRating: ((Int) -> Void)?
@@ -215,7 +229,9 @@ private class FullScreenWindow: NSWindow {
     var onSeekVideo: ((Double) -> Void)?
 
     override var canBecomeKey: Bool { true }
-    override var canBecomeMain: Bool { true }
+    /// Keep the browser's main window as `NSApp.mainWindow` so native macOS Full Screen
+    /// Space ownership and app-level window commands stay anchored to it.
+    override var canBecomeMain: Bool { false }
 
     override func keyDown(with event: NSEvent) {
         let keyCode = Int(event.keyCode)
@@ -2371,18 +2387,59 @@ struct FullScreenImageView: View {
 
 // MARK: - Presenter (ViewModifier)
 
+private final class FullScreenPresenterState {
+    var window: FullScreenWindow?
+    weak var hostWindow: NSWindow?
+    weak var returnWindow: NSWindow?
+    weak var previousFirstResponder: NSResponder?
+    var zoomController: ZoomController?
+    var defaultCenterObservers: [NSObjectProtocol] = []
+    var workspaceObservers: [NSObjectProtocol] = []
+}
+
+private struct FullScreenHostWindowReader: NSViewRepresentable {
+    let onWindowChange: (NSWindow?) -> Void
+
+    func makeNSView(context: Context) -> NSView {
+        let view = HostWindowTrackingView()
+        view.onWindowChange = onWindowChange
+        return view
+    }
+
+    func updateNSView(_ nsView: NSView, context: Context) {
+        guard let view = nsView as? HostWindowTrackingView else { return }
+        view.onWindowChange = onWindowChange
+        onWindowChange(view.window)
+    }
+
+    private final class HostWindowTrackingView: NSView {
+        var onWindowChange: ((NSWindow?) -> Void)?
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            onWindowChange?(window)
+        }
+    }
+}
+
 struct FullScreenPresenter: ViewModifier {
     @Bindable var viewModel: BrowserViewModel
     let scopeViewModel: ScopeViewModel
     let canOpenComparison: Bool
     let onRequestComparison: (Bool) -> Void
     let onDismissed: () -> Void
-    @State private var fullScreenWindow: FullScreenWindow?
-    @State private var zoomController: ZoomController?
-    @State private var resignObserver: Any?
+    @State private var presenterState = FullScreenPresenterState()
 
     func body(content: Content) -> some View {
         content
+            .background(
+                FullScreenHostWindowReader { window in
+                    if let window {
+                        presenterState.hostWindow = window
+                    }
+                }
+                .allowsHitTesting(false)
+            )
             .onChange(of: viewModel.isFullScreen) { _, newValue in
                 if newValue {
                     openFullScreen()
@@ -2396,12 +2453,21 @@ struct FullScreenPresenter: ViewModifier {
     }
 
     private func openFullScreen() {
-        guard fullScreenWindow == nil,
-              let screen = NSScreen.main else { return }
+        guard presenterState.window == nil else { return }
+
+        let hostWindow = presenterState.hostWindow ?? NSApp.keyWindow ?? NSApp.mainWindow
+        guard let screen = hostWindow?.screen ?? NSScreen.main ?? NSScreen.screens.first else {
+            // Never leave `isFullScreen` stuck `true` without an active preview window.
+            viewModel.isFullScreen = false
+            return
+        }
+
+        presenterState.returnWindow = hostWindow
+        presenterState.previousFirstResponder = hostWindow?.firstResponder
 
         // Create zoom controller to bridge window events to the view
         let controller = ZoomController()
-        zoomController = controller
+        presenterState.zoomController = controller
 
         let window = FullScreenWindow(
             contentRect: screen.frame,
@@ -2409,11 +2475,14 @@ struct FullScreenPresenter: ViewModifier {
             backing: .buffered,
             defer: false
         )
-        window.level = .mainMenu + 1
+        window.level = FullScreenWindowBehavior.windowLevel
         window.isOpaque = true
         window.backgroundColor = .black
-        window.collectionBehavior = [.fullScreenPrimary, .ignoresCycle]
+        window.collectionBehavior = FullScreenWindowBehavior.collectionBehavior
         window.hasShadow = false
+        window.isFloatingPanel = false
+        window.hidesOnDeactivate = false
+        window.isReleasedWhenClosed = false
         window.onDismiss = { [weak viewModel] in
             viewModel?.isFullScreen = false
         }
@@ -2481,10 +2550,10 @@ struct FullScreenPresenter: ViewModifier {
         window.setFrame(screen.frame, display: true)
         window.makeKeyAndOrderFront(nil)
 
-        fullScreenWindow = window
+        presenterState.window = window
 
         // Close full screen when app loses focus (Cmd+Tab, clicking another app)
-        resignObserver = NotificationCenter.default.addObserver(
+        let resignObserver = NotificationCenter.default.addObserver(
             forName: NSApplication.didResignActiveNotification,
             object: nil,
             queue: .main
@@ -2493,17 +2562,74 @@ struct FullScreenPresenter: ViewModifier {
                 viewModel?.isFullScreen = false
             }
         }
+        presenterState.defaultCenterObservers.append(resignObserver)
+
+        // Dismiss cleanly if the host window enters or exits native macOS Full Screen
+        // while the preview overlay is open so it never gets stranded during Space transitions.
+        if let hostWindow {
+            for name in [NSWindow.willEnterFullScreenNotification, NSWindow.willExitFullScreenNotification] {
+                let observer = NotificationCenter.default.addObserver(
+                    forName: name,
+                    object: hostWindow,
+                    queue: .main
+                ) { [weak viewModel] _ in
+                    Task { @MainActor [weak viewModel] in
+                        viewModel?.isFullScreen = false
+                    }
+                }
+                presenterState.defaultCenterObservers.append(observer)
+            }
+        }
+
+        // If the user switches to another Space while the overlay is open, dismiss it so
+        // `isFullScreen` never stays stuck true off-screen.
+        let spaceObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.activeSpaceDidChangeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak viewModel, weak presenterState] _ in
+            Task { @MainActor [weak viewModel, weak presenterState] in
+                guard let window = presenterState?.window, !window.isOnActiveSpace else { return }
+                viewModel?.isFullScreen = false
+            }
+        }
+        presenterState.workspaceObservers.append(spaceObserver)
     }
 
     private func closeFullScreen() {
-        if let resignObserver {
-            NotificationCenter.default.removeObserver(resignObserver)
+        for observer in presenterState.defaultCenterObservers {
+            NotificationCenter.default.removeObserver(observer)
         }
-        resignObserver = nil
-        fullScreenWindow?.orderOut(nil)
-        fullScreenWindow = nil
-        zoomController = nil
+        presenterState.defaultCenterObservers.removeAll()
+        for observer in presenterState.workspaceObservers {
+            NSWorkspace.shared.notificationCenter.removeObserver(observer)
+        }
+        presenterState.workspaceObservers.removeAll()
+
+        let windowToClose = presenterState.window
+        let returnWindow = presenterState.returnWindow
+        let previousResponder = presenterState.previousFirstResponder
+        presenterState.window = nil
+        presenterState.returnWindow = nil
+        presenterState.previousFirstResponder = nil
+        presenterState.zoomController = nil
+
+        if let windowToClose {
+            windowToClose.orderOut(nil)
+            windowToClose.contentView = nil
+            windowToClose.close()
+        }
+
         viewModel.fullScreenFaceContext = nil
+
+        if let returnWindow, returnWindow.isVisible {
+            returnWindow.makeKeyAndOrderFront(nil)
+            if let responderView = previousResponder as? NSView,
+               responderView.window === returnWindow {
+                returnWindow.makeFirstResponder(responderView)
+            }
+        }
+
         onDismissed()
     }
 }
