@@ -65,6 +65,18 @@ nonisolated struct AutoDevelopBatchProgress: Equatable, Sendable {
     }
 }
 
+/// Post-write disk verification evidence so the live `MetadataViewModel` can advance its
+/// conflict-detection baselines (`editorXMPWriteBaseline` / `primaryDevelopSourceBaseline`)
+/// after an out-of-editor Auto Draft write.
+nonisolated struct AutoDevelopBatchPersistenceResult: Sendable {
+    let mergedSettings: CameraRawSettings?
+    let xmpWriteSnapshot: XMPSidecarWriteSnapshot?
+    let updatedXMPMetadata: IPTCMetadata?
+    let sourceRevision: SourceImageRevision?
+    let didWriteToSidecar: Bool
+    let didWriteToImageFile: Bool
+}
+
 /// Outcome of running Auto Draft on one photo in a batch.
 nonisolated struct AutoDevelopBatchItemResult: Sendable {
     let url: URL
@@ -72,9 +84,28 @@ nonisolated struct AutoDevelopBatchItemResult: Sendable {
     let persistedSettings: CameraRawSettings?
     /// Settings ready for in-memory `ImageFile` / thumbnail rendering (includes RAW as-shot WB).
     let inMemorySettings: CameraRawSettings?
+    let persistenceResult: AutoDevelopBatchPersistenceResult?
     let diagnostics: AutoDevelopDiagnostics?
     let failureReason: String?
     let wasCancelled: Bool
+
+    init(
+        url: URL,
+        persistedSettings: CameraRawSettings?,
+        inMemorySettings: CameraRawSettings?,
+        persistenceResult: AutoDevelopBatchPersistenceResult? = nil,
+        diagnostics: AutoDevelopDiagnostics?,
+        failureReason: String?,
+        wasCancelled: Bool
+    ) {
+        self.url = url
+        self.persistedSettings = persistedSettings
+        self.inMemorySettings = inMemorySettings
+        self.persistenceResult = persistenceResult
+        self.diagnostics = diagnostics
+        self.failureReason = failureReason
+        self.wasCancelled = wasCancelled
+    }
 
     var succeeded: Bool {
         failureReason == nil && !wasCancelled
@@ -85,6 +116,7 @@ nonisolated struct AutoDevelopBatchItemResult: Sendable {
 nonisolated enum AutoDevelopBatchError: LocalizedError, Equatable, Sendable {
     case iCloudDownloadPending
     case unsupportedFormat
+    case fileMissing
     case decodeFailed
     case solverFailed
     case writeRefused(String)
@@ -95,6 +127,8 @@ nonisolated enum AutoDevelopBatchError: LocalizedError, Equatable, Sendable {
             return "Photo is still downloading from iCloud."
         case .unsupportedFormat:
             return "File format does not support Auto Draft."
+        case .fileMissing:
+            return "Photo is no longer at its original location."
         case .decodeFailed:
             return "Could not decode image for Auto Draft."
         case .solverFailed:
@@ -119,13 +153,19 @@ nonisolated struct AutoDevelopBatchService: Sendable {
     }
 
     typealias SourceLoader = @Sendable (_ target: AutoDevelopBatchTarget) async throws -> LoadedSource
-    typealias ExistingSettingsLoader = @Sendable (_ target: AutoDevelopBatchTarget) async -> CameraRawSettings?
+    typealias ExistingSettingsLoader = @Sendable (_ target: AutoDevelopBatchTarget) async throws -> CameraRawSettings?
     typealias SettingsPersister = @Sendable (
         _ url: URL,
         _ updatedSettings: CameraRawSettings?,
         _ options: AutoDevelopDraftOptions,
         _ usesIncrementalWhiteBalance: Bool
     ) async throws -> Void
+    typealias AtomicDraftPersister = @Sendable (
+        _ url: URL,
+        _ draft: AutoDevelopDraftResult,
+        _ options: AutoDevelopDraftOptions,
+        _ usesIncrementalWhiteBalance: Bool
+    ) async throws -> AutoDevelopBatchPersistenceResult
 
     /// Bounded decode resolution for background analysis (solver renders 384px linear + 768px Vision).
     static let analysisMaxPixelSize: CGFloat = 1024
@@ -134,7 +174,8 @@ nonisolated struct AutoDevelopBatchService: Sendable {
     private let vlmAdvisor: AutoDevelopVLMAdvisor
     private let sourceLoader: SourceLoader
     private let existingSettingsLoader: ExistingSettingsLoader
-    private let settingsPersister: SettingsPersister
+    private let settingsPersister: SettingsPersister?
+    private let atomicPersister: AtomicDraftPersister?
 
     init(
         draftService: AutoDevelopDraftService = AutoDevelopDraftService(),
@@ -148,6 +189,22 @@ nonisolated struct AutoDevelopBatchService: Sendable {
         self.sourceLoader = sourceLoader
         self.existingSettingsLoader = existingSettingsLoader
         self.settingsPersister = settingsPersister
+        self.atomicPersister = nil
+    }
+
+    init(
+        draftService: AutoDevelopDraftService = AutoDevelopDraftService(),
+        vlmAdvisor: AutoDevelopVLMAdvisor = .disabled,
+        sourceLoader: @escaping SourceLoader,
+        existingSettingsLoader: @escaping ExistingSettingsLoader,
+        atomicPersister: @escaping AtomicDraftPersister
+    ) {
+        self.draftService = draftService
+        self.vlmAdvisor = vlmAdvisor
+        self.sourceLoader = sourceLoader
+        self.existingSettingsLoader = existingSettingsLoader
+        self.settingsPersister = nil
+        self.atomicPersister = atomicPersister
     }
 
     /// Production batch runner wired to the app's decode, metadata read, XMP sidecar, write, and optional VLM services.
@@ -165,18 +222,19 @@ nonisolated struct AutoDevelopBatchService: Sendable {
                 try await Self.defaultLoadSource(for: target)
             },
             existingSettingsLoader: { target in
-                await Self.defaultLoadExistingSettings(
+                try await Self.defaultLoadExistingSettings(
                     for: target,
                     metadataReadService: metadataReadService,
                     xmpSidecarService: xmpSidecarService
                 )
             },
-            settingsPersister: { url, updatedSettings, options, usesIncrementalWB in
-                try await Self.defaultPersistSettings(
-                    updatedSettings,
+            atomicPersister: { url, draft, options, usesIncrementalWB in
+                try await Self.defaultPersistAtomically(
+                    draft: draft,
                     for: url,
                     options: options,
                     usesIncrementalWhiteBalance: usesIncrementalWB,
+                    metadataReadService: metadataReadService,
                     xmpSidecarService: xmpSidecarService,
                     writeEngine: writeEngine,
                     allowsCredentialedEmbed: allowsCredentialedEmbed
@@ -205,12 +263,12 @@ nonisolated struct AutoDevelopBatchService: Sendable {
             let loaded = try await sourceLoader(target)
             try Task.checkCancellation()
 
-            let existing = await existingSettingsLoader(target)
+            let existing = try await existingSettingsLoader(target)
             try Task.checkCancellation()
 
             let service = draftService
             let advisor = vlmAdvisor
-            let draft = await Task.detached(priority: .utility) { () -> AutoDevelopDraftResult? in
+            let draftTask = Task.detached(priority: .utility) { () -> AutoDevelopDraftResult? in
                 guard !Task.isCancelled else { return nil }
                 return await service.generateDraftAsync(
                     for: loaded.ciImage,
@@ -219,7 +277,12 @@ nonisolated struct AutoDevelopBatchService: Sendable {
                     options: options,
                     vlmAdvisor: advisor
                 )
-            }.value
+            }
+            let draft = await withTaskCancellationHandler {
+                await draftTask.value
+            } onCancel: {
+                draftTask.cancel()
+            }
 
             try Task.checkCancellation()
             guard let draft else {
@@ -227,22 +290,33 @@ nonisolated struct AutoDevelopBatchService: Sendable {
             }
 
             let usesIncrementalWB = loaded.context.usesIncrementalWhiteBalance
-            let merged = DevelopSettingsMutation.applying({ cameraRaw in
-                cameraRaw = draft.applying(
-                    to: cameraRaw,
-                    options: options,
-                    usesIncrementalWhiteBalance: usesIncrementalWB
-                )
-            }, to: existing)
+            let persistedSettings: CameraRawSettings?
+            let persistenceResult: AutoDevelopBatchPersistenceResult?
 
-            try Task.checkCancellation()
+            if let atomicPersister {
+                let outcome = try await atomicPersister(target.url, draft, options, usesIncrementalWB)
+                persistedSettings = outcome.mergedSettings
+                persistenceResult = outcome
+            } else {
+                let merged = DevelopSettingsMutation.applying({ cameraRaw in
+                    cameraRaw = draft.applying(
+                        to: cameraRaw,
+                        options: options,
+                        usesIncrementalWhiteBalance: usesIncrementalWB
+                    )
+                }, to: existing)
 
-            // Avoid creating an empty sidecar if both existing and solved settings are neutral.
-            if merged != nil || existing != nil {
-                try await settingsPersister(target.url, merged, options, usesIncrementalWB)
+                try Task.checkCancellation()
+
+                // Avoid creating an empty sidecar if both existing and solved settings are neutral.
+                if merged != nil || existing != nil {
+                    try await settingsPersister?(target.url, merged, options, usesIncrementalWB)
+                }
+                persistedSettings = merged
+                persistenceResult = nil
             }
 
-            var inMemory = merged
+            var inMemory = persistedSettings
             if !usesIncrementalWB {
                 inMemory?.asShotNeutralTemperature = loaded.context.asShotNeutralTemperature
                 inMemory?.asShotNeutralTint = loaded.context.asShotNeutralTint
@@ -250,8 +324,9 @@ nonisolated struct AutoDevelopBatchService: Sendable {
 
             return AutoDevelopBatchItemResult(
                 url: target.url,
-                persistedSettings: merged,
+                persistedSettings: persistedSettings,
                 inMemorySettings: inMemory,
+                persistenceResult: persistenceResult,
                 diagnostics: draft.diagnostics,
                 failureReason: nil,
                 wasCancelled: false
@@ -380,47 +455,138 @@ nonisolated struct AutoDevelopBatchService: Sendable {
         for target: AutoDevelopBatchTarget,
         metadataReadService: SwiftExifReadService,
         xmpSidecarService: XMPSidecarService
-    ) async -> CameraRawSettings? {
-        if let sidecar = xmpSidecarService.loadDevelopSettings(for: target.url), !sidecar.isEmpty {
+    ) async throws -> CameraRawSettings? {
+        guard FileManager.default.fileExists(atPath: target.url.path) else {
+            throw AutoDevelopBatchError.fileMissing
+        }
+        let isPairedJPEG = !SupportedImageFormats.isRaw(url: target.url)
+            && PhotoSidecarOwnership.stemSidecarDevelopBelongsToRawSibling(of: target.url, requiringFreshListing: true)
+        if !isPairedJPEG,
+           let sidecar = xmpSidecarService.loadDevelopSettings(for: target.url),
+           !sidecar.isEmpty {
             return sidecar
         }
-        if target.developSettingsLoaded {
-            return (target.existingCameraRaw?.isEmpty == false) ? target.existingCameraRaw : nil
-        }
         if !SupportedImageFormats.isRaw(url: target.url) {
-            if let embedded = try? await metadataReadService.readFullMetadata(url: target.url).cameraRaw,
-               !embedded.isEmpty {
+            // Propagate read errors rather than swallowing them with `try?` so existing embedded
+            // crops, masks, or Anonymizer redactions can never be silently dropped.
+            let embedded = try await metadataReadService.readFullMetadata(url: target.url).cameraRaw
+            if let embedded, !embedded.isEmpty {
                 return embedded
             }
+            return nil
         }
-        return (target.existingCameraRaw?.isEmpty == false) ? target.existingCameraRaw : nil
+        return nil
     }
 
-    private static func defaultPersistSettings(
-        _ updatedSettings: CameraRawSettings?,
+    private static func defaultPersistAtomically(
+        draft: AutoDevelopDraftResult,
         for url: URL,
         options: AutoDevelopDraftOptions,
         usesIncrementalWhiteBalance: Bool,
+        metadataReadService: SwiftExifReadService,
         xmpSidecarService: XMPSidecarService,
         writeEngine: any MetadataWriteEngine,
         allowsCredentialedEmbed: Bool
-    ) async throws {
-        let isPairedJPEG = !SupportedImageFormats.isRaw(url: url)
+    ) async throws -> AutoDevelopBatchPersistenceResult {
+        guard FileManager.default.fileExists(atPath: url.path) else {
+            throw AutoDevelopBatchError.fileMissing
+        }
+        let isRaw = SupportedImageFormats.isRaw(url: url)
+        let isPairedJPEG = !isRaw
             && PhotoSidecarOwnership.stemSidecarDevelopBelongsToRawSibling(of: url, requiringFreshListing: true)
 
         if !isPairedJPEG {
-            try await xmpSidecarService.saveCameraRawOnlySerialized(
-                updatedSettings,
-                orientation: nil,
-                for: url
+            let outcome: (
+                merged: CameraRawSettings?,
+                hadExistingWithoutSidecar: Bool,
+                wroteSidecar: Bool,
+                snapshot: XMPSidecarWriteSnapshot?,
+                parsedXMP: IPTCMetadata?
             )
-            return
+            do {
+                outcome = try await xmpSidecarService.updateCameraRawAtomicallySerialized(
+                    for: url,
+                    fallbackExisting: {
+                        guard !isRaw else { return nil }
+                        let embedded = try await metadataReadService.readFullMetadata(url: url).cameraRaw
+                        return (embedded?.isEmpty == false) ? embedded : nil
+                    },
+                    mutation: { latestExisting in
+                        DevelopSettingsMutation.applying({ cameraRaw in
+                            cameraRaw = draft.applying(
+                                to: cameraRaw,
+                                options: options,
+                                usesIncrementalWhiteBalance: usesIncrementalWhiteBalance
+                            )
+                        }, to: latestExisting)
+                    }
+                )
+            } catch let error as CocoaError where error.code == .fileNoSuchFile {
+                throw AutoDevelopBatchError.fileMissing
+            }
+
+            // If a standalone non-RAW file had embedded `crs:` edits (no sidecar) and Auto Draft
+            // solved to neutral, clear those embedded `crs:` stages so reload matches in-memory state.
+            if outcome.hadExistingWithoutSidecar && outcome.merged == nil && !outcome.wroteSidecar {
+                let fields = pairedJPEGWriteFields(
+                    for: nil,
+                    options: options,
+                    usesIncrementalWhiteBalance: usesIncrementalWhiteBalance
+                )
+                let report = try await writeEngine.writeDevelopFields(
+                    fields,
+                    to: [url],
+                    structuredData: StructuredWriteData(),
+                    allowsCredentialedEmbed: allowsCredentialedEmbed
+                )
+                if let message = report.message {
+                    throw AutoDevelopBatchError.writeRefused(message)
+                }
+                let updatedRevision = try? await SourceImageRevision.capture(at: url)
+                return AutoDevelopBatchPersistenceResult(
+                    mergedSettings: nil,
+                    xmpWriteSnapshot: nil,
+                    updatedXMPMetadata: nil,
+                    sourceRevision: updatedRevision,
+                    didWriteToSidecar: false,
+                    didWriteToImageFile: true
+                )
+            }
+
+            return AutoDevelopBatchPersistenceResult(
+                mergedSettings: outcome.merged,
+                xmpWriteSnapshot: outcome.snapshot,
+                updatedXMPMetadata: outcome.parsedXMP,
+                sourceRevision: nil,
+                didWriteToSidecar: outcome.wroteSidecar,
+                didWriteToImageFile: false
+            )
         }
 
         // The JPEG half of a RAW+JPEG pair keeps its Develop settings embedded because the
         // shared stem `.xmp` sidecar's Camera Raw block belongs to the RAW sibling.
+        let latestEmbedded = try await metadataReadService.readFullMetadata(url: url).cameraRaw
+        let merged = DevelopSettingsMutation.applying({ cameraRaw in
+            cameraRaw = draft.applying(
+                to: cameraRaw,
+                options: options,
+                usesIncrementalWhiteBalance: usesIncrementalWhiteBalance
+            )
+        }, to: (latestEmbedded?.isEmpty == false) ? latestEmbedded : nil)
+
+        if merged == nil && (latestEmbedded?.isEmpty != false) {
+            return AutoDevelopBatchPersistenceResult(
+                mergedSettings: nil,
+                xmpWriteSnapshot: nil,
+                updatedXMPMetadata: nil,
+                sourceRevision: nil,
+                didWriteToSidecar: false,
+                didWriteToImageFile: false
+            )
+        }
+
         let fields = pairedJPEGWriteFields(
-            for: updatedSettings,
+            for: merged,
             options: options,
             usesIncrementalWhiteBalance: usesIncrementalWhiteBalance
         )
@@ -433,6 +599,15 @@ nonisolated struct AutoDevelopBatchService: Sendable {
         if let message = report.message {
             throw AutoDevelopBatchError.writeRefused(message)
         }
+        let updatedRevision = try? await SourceImageRevision.capture(at: url)
+        return AutoDevelopBatchPersistenceResult(
+            mergedSettings: merged,
+            xmpWriteSnapshot: nil,
+            updatedXMPMetadata: nil,
+            sourceRevision: updatedRevision,
+            didWriteToSidecar: false,
+            didWriteToImageFile: true
+        )
     }
 
     /// Emits only the scalar `crs:` fields owned by the enabled Auto Draft stages so an embedded

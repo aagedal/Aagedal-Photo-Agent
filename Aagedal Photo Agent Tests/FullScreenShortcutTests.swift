@@ -423,4 +423,56 @@ struct FullScreenWindowSpaceAndFacePreviewTests {
         #expect(state.previewTargetFaceID != nil)
         #expect(state.selectedFaceIDs.contains(state.previewTargetFaceID!))
     }
+
+    @Test("FullScreenWindow intercepts Cmd+W performClose and blocks Cmd+M miniaturize")
+    func fullScreenWindowInterceptsCloseAndBlocksMiniaturize() {
+        let window = FullScreenWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 200, height: 200),
+            styleMask: [.borderless],
+            backing: .buffered,
+            defer: true
+        )
+        #expect(window.canBecomeKey)
+        #expect(!window.canBecomeMain)
+
+        let closeItem = NSMenuItem(title: "Close", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        let minItem = NSMenuItem(title: "Minimize", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
+        #expect(window.validateUserInterfaceItem(closeItem))
+        #expect(!window.validateUserInterfaceItem(minItem))
+
+        var dismissed = false
+        window.onDismiss = { dismissed = true }
+        window.performClose(nil)
+        #expect(dismissed)
+    }
+
+    @Test("FullScreenDismissalPolicy avoids Space snap-back and preserves live non-button responders")
+    func fullScreenDismissalPolicyGuards() {
+        #expect(FullScreenDismissalPolicy.shouldRestoreReturnWindow(
+            restoreFocus: true, appIsActive: true, returnWindowVisible: true, returnWindowOnActiveSpace: true
+        ))
+        #expect(!FullScreenDismissalPolicy.shouldRestoreReturnWindow(
+            restoreFocus: false, appIsActive: true, returnWindowVisible: true, returnWindowOnActiveSpace: true
+        ))
+        #expect(!FullScreenDismissalPolicy.shouldRestoreReturnWindow(
+            restoreFocus: true, appIsActive: false, returnWindowVisible: true, returnWindowOnActiveSpace: true
+        ))
+        #expect(!FullScreenDismissalPolicy.shouldRestoreReturnWindow(
+            restoreFocus: true, appIsActive: true, returnWindowVisible: true, returnWindowOnActiveSpace: false
+        ))
+
+        let host = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 200),
+                            styleMask: [.titled], backing: .buffered, defer: true)
+        let container = NSView(frame: NSRect(x: 0, y: 0, width: 300, height: 200))
+        let sidebarView = NSView(frame: NSRect(x: 0, y: 0, width: 100, height: 200))
+        let toolbarButton = NSButton(title: "Preview", target: nil, action: nil)
+        container.addSubview(sidebarView)
+        container.addSubview(toolbarButton)
+        host.contentView = container
+
+        #expect(FullScreenDismissalPolicy.shouldRestoreSpecificResponder(sidebarView, in: host))
+        #expect(!FullScreenDismissalPolicy.shouldRestoreSpecificResponder(toolbarButton, in: host))
+        #expect(!FullScreenDismissalPolicy.shouldRestoreSpecificResponder(host, in: host))
+        #expect(!FullScreenDismissalPolicy.shouldRestoreSpecificResponder(nil, in: host))
+    }
 }

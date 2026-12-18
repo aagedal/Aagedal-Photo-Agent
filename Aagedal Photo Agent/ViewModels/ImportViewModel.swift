@@ -905,7 +905,9 @@ final class ImportViewModel {
            let mode = ImportAutoDraftMode(rawValue: rawAutoDraft) {
             self.configuration.autoDraftMode = mode
         }
-        self.configuration.autoFaceScanAfterImport = AppDefaults.store.bool(forKey: UserDefaultsKeys.importAutoFaceScan)
+        if AppDefaults.store.object(forKey: UserDefaultsKeys.importAutoFaceScan) != nil {
+            self.configuration.autoFaceScanAfterImport = AppDefaults.store.bool(forKey: UserDefaultsKeys.importAutoFaceScan)
+        }
         scheduleDestinationBookmarkLoad()
         scheduleBackupBookmarkLoad()
     }
@@ -3470,6 +3472,19 @@ final class ImportViewModel {
         let preservedVerificationMode = configuration.verificationMode
         let preservedBackup = configuration.backupDestination
         let preservedSkipPreviouslyImported = configuration.skipPreviouslyImported
+        let preservedAutoDraftMode: ImportAutoDraftMode = {
+            if let raw = AppDefaults.store.string(forKey: UserDefaultsKeys.importAutoDraftMode),
+               let synced = ImportAutoDraftMode(rawValue: raw) {
+                return synced
+            }
+            return configuration.autoDraftMode
+        }()
+        let preservedAutoFaceScan: Bool = {
+            if AppDefaults.store.object(forKey: UserDefaultsKeys.importAutoFaceScan) != nil {
+                return AppDefaults.store.bool(forKey: UserDefaultsKeys.importAutoFaceScan)
+            }
+            return configuration.autoFaceScanAfterImport
+        }()
         let preservedDestinationBaseURL = configuration.destinationBaseURL
         let preservedSortByDate = sortByDate
         configuration = ImportConfiguration()
@@ -3483,6 +3498,8 @@ final class ImportViewModel {
         configuration.verificationMode = preservedVerificationMode
         configuration.backupDestination = preservedBackup
         configuration.skipPreviouslyImported = preservedSkipPreviouslyImported
+        configuration.autoDraftMode = preservedAutoDraftMode
+        configuration.autoFaceScanAfterImport = preservedAutoFaceScan
         sourceFiles = []
         sourceVoiceMemoFiles = []
         voiceMemoSourceFiles = []

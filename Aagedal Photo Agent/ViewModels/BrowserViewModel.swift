@@ -411,6 +411,10 @@ final class BrowserViewModel {
     /// halfway would leave some photos reset on disk and others not, with nothing reported.
     @ObservationIgnored private var resetEditsTask: Task<Void, Never>?
     @ObservationIgnored private var autoDevelopBatchTask: Task<Void, Never>?
+    @ObservationIgnored private var autoDevelopBatchGeneration: UInt64 = 0
+    @ObservationIgnored private var autoDevelopCompletionHandlers: [@MainActor (BatchOperationResult) -> Void] = []
+    @ObservationIgnored private var autoDevelopPhotoUpdatedHandlers: [@MainActor (URL, CameraRawSettings?, AutoDevelopBatchPersistenceResult?) -> Void] = []
+    @ObservationIgnored private var recentAutoDevelopModifiedURLs: Set<URL> = []
     @ObservationIgnored private var pendingAutoDevelopQueue: [AutoDevelopBatchQueueItem] = []
     @ObservationIgnored private var queuedAutoDevelopURLs: Set<URL> = []
     @ObservationIgnored private var activeAutoDevelopURL: URL?
@@ -560,6 +564,7 @@ final class BrowserViewModel {
         refreshOrientationLoadRequestID = nil
         imageMutationTask?.cancel()
         metadataReviewMutationPreparationTask?.cancel()
+        autoDevelopBatchTask?.cancel()
     }
 
     var selectedImages: [ImageFile] { selectedImagesCache }
@@ -1589,20 +1594,30 @@ final class BrowserViewModel {
                     updated.personShown = existing.personShown
                     updated.keywords = existing.keywords
                     if contentModified {
-                        // File changed on disk — clear stale develop/crop state so
-                        // thumbnails reflect the actual file content
-                        updated.cameraRawSettings = nil
-                        updated.developSettingsLoaded = false
-                        updated.hasDevelopEdits = false
-                        updated.hasCropEdits = false
-                        updated.autoDraftReviewReason = nil
-                        updated.cropRegion = nil
-                        modifiedURLs.append(item.url)
+                        if recentAutoDevelopModifiedURLs.remove(item.url) != nil {
+                            // Our own Auto Draft paired-JPEG write updated the file's mtime/size;
+                            // preserve the freshly computed develop settings and review flag.
+                        } else {
+                            // File changed on disk — clear stale develop/crop state so
+                            // thumbnails reflect the actual file content
+                            updated.cameraRawSettings = nil
+                            updated.developSettingsLoaded = false
+                            updated.hasDevelopEdits = false
+                            updated.hasCropEdits = false
+                            updated.autoDraftReviewReason = nil
+                            updated.cropRegion = nil
+                            modifiedURLs.append(item.url)
+                        }
                     } else if sidecarChanged {
-                        // Keep the in-memory develop/orientation state as-is; the metadata
-                        // reload below re-reads the sidecar and updates it in place, so a
-                        // value that didn't actually change (our own write) causes no churn.
-                        sidecarChangedURLs.append(item.url)
+                        if recentAutoDevelopModifiedURLs.remove(item.url) != nil {
+                            // Our own Auto Draft sidecar write updated the .xmp mtime; in-memory
+                            // state and edited thumbnail cache were already refreshed on completion.
+                        } else {
+                            // Keep the in-memory develop/orientation state as-is; the metadata
+                            // reload below re-reads the sidecar and updates it in place, so a
+                            // value that didn't actually change (our own write) causes no churn.
+                            sidecarChangedURLs.append(item.url)
+                        }
                     }
                     merged.append(updated)
                 } else {
@@ -1660,6 +1675,23 @@ final class BrowserViewModel {
                 } else {
                     merged[index].hasPendingMetadataChanges = false
                     merged[index].pendingFieldNames = []
+                }
+            }
+
+            // Reconcile against any Auto Draft completions that landed while the async refresh
+            // was suspended across orientation/sidecar reads so freshly computed settings and
+            // review badges are never overwritten by the pre-suspension snapshot.
+            if !recentAutoDevelopModifiedURLs.isEmpty {
+                let liveByURL = Dictionary(uniqueKeysWithValues: self.images.map { ($0.url, $0) })
+                for index in merged.indices {
+                    let url = merged[index].url
+                    if recentAutoDevelopModifiedURLs.contains(url), let live = liveByURL[url] {
+                        merged[index].cameraRawSettings = live.cameraRawSettings
+                        merged[index].hasDevelopEdits = live.hasDevelopEdits
+                        merged[index].hasCropEdits = live.hasCropEdits
+                        merged[index].autoDraftReviewReason = live.autoDraftReviewReason
+                        merged[index].developSettingsLoaded = live.developSettingsLoaded
+                    }
                 }
             }
 
@@ -4755,6 +4787,7 @@ final class BrowserViewModel {
             ?? orderedURLs.first(where: urlsToDelete.contains)
         let handler = imageTrashHandler
         let folderURL = currentFolderURL
+        pruneFromAutoDevelopQueue(urlsToDelete)
 
         // Serialize file operations: a new one waits for the running one instead of
         // cancelling it, so a slow move is never silently aborted by a later delete.
@@ -4964,6 +4997,7 @@ final class BrowserViewModel {
             $0.deletingLastPathComponent().standardizedFileURL != destStd
         }
         guard !urlsToMove.isEmpty else { return }
+        pruneFromAutoDevelopQueue(Set(urlsToMove))
 
         // Cancel any in-flight thumbnail/prefetch work for these URLs before the
         // move so it doesn't resume against the moved-away path and log a flood
@@ -5149,6 +5183,7 @@ final class BrowserViewModel {
         pendingMetadataURLs = Set(pendingMetadataURLs.map(mappedURL))
         lastRefreshModifiedURLs = Set(lastRefreshModifiedURLs.map(mappedURL))
         draggedImageURLs = Set(draggedImageURLs.map(mappedURL))
+        pruneFromAutoDevelopQueue(Set(mapping.keys))
         images = images.map { image in
             guard let destination = mapping[image.url.standardizedFileURL],
                   destination != image.url.standardizedFileURL else { return image }
@@ -5316,10 +5351,60 @@ final class BrowserViewModel {
 
     // MARK: - Background Batch Auto Draft
 
+    private func pruneFromAutoDevelopQueue(_ urls: Set<URL>) {
+        guard !urls.isEmpty else { return }
+        let standardized = Set(urls.map(\.standardizedFileURL))
+        let beforeCount = pendingAutoDevelopQueue.count
+        pendingAutoDevelopQueue.removeAll { standardized.contains($0.target.url.standardizedFileURL) }
+        queuedAutoDevelopURLs = queuedAutoDevelopURLs.filter { !standardized.contains($0.standardizedFileURL) }
+        let removedCount = beforeCount - pendingAutoDevelopQueue.count
+        if removedCount > 0 {
+            autoDevelopTotalCount = max(autoDevelopCompletedCount, autoDevelopTotalCount - removedCount)
+            if isRunningAutoDevelopBatch {
+                autoDevelopBatchProgress = AutoDevelopBatchProgress(
+                    completed: autoDevelopCompletedCount,
+                    total: autoDevelopTotalCount,
+                    currentFilename: autoDevelopCurrentFilename,
+                    actionName: autoDevelopCurrentActionName,
+                    flaggedCount: autoDevelopFlaggedCount
+                )
+            }
+        }
+    }
+
     func cancelAutoDevelopBatch() {
+        let wasRunning = isRunningAutoDevelopBatch
+        let completed = autoDevelopCompletedCount
+        let total = autoDevelopTotalCount
+        let handlers = autoDevelopCompletionHandlers
+        autoDevelopBatchGeneration &+= 1
         pendingAutoDevelopQueue.removeAll()
         queuedAutoDevelopURLs.removeAll()
-        autoDevelopBatchTask?.cancel()
+        activeAutoDevelopURL = nil
+        autoDevelopBatchProgress = nil
+        autoDevelopCompletionHandlers.removeAll()
+        autoDevelopPhotoUpdatedHandlers.removeAll()
+        let taskToCancel = autoDevelopBatchTask
+        autoDevelopBatchTask = nil
+        taskToCancel?.cancel()
+
+        if wasRunning, !handlers.isEmpty {
+            let result = BatchOperationResult(
+                title: autoDevelopCurrentActionName,
+                outcome: .cancelled,
+                successCount: completed,
+                totalCount: total,
+                failures: [],
+                copyFailureFilenames: [],
+                overlayFailureFilenames: [],
+                flaggedForReviewURLs: [],
+                reviewFlagDetails: [],
+                sourceFolderURL: currentFolderURL
+            )
+            for handler in handlers {
+                handler(result)
+            }
+        }
     }
 
     func clearAutoDraftReviewFlags(for urls: some Sequence<URL>) {
@@ -5329,19 +5414,33 @@ final class BrowserViewModel {
     }
 
     func selectFlaggedAutoDraftImages(_ urls: [URL]) {
-        let valid = urls.filter { urlToImageIndex[$0] != nil }
-        guard !valid.isEmpty else { return }
+        let valid = urls.filter { urlToVisibleIndex[$0] != nil }
+        guard !valid.isEmpty else {
+            if urls.contains(where: { urlToImageIndex[$0] != nil }) {
+                fileOperationNotice = FileOperationNotice(
+                    message: "Flagged photos are hidden by the current filter.",
+                    systemImage: "line.3.horizontal.decrease.circle"
+                )
+            }
+            return
+        }
         selectedImageIDs = Set(valid)
         lastClickedImageURL = valid.first
     }
 
     func runAutoDevelopBatch(
         options: AutoDevelopDraftOptions = .all,
-        onPhotoUpdated: (@MainActor (URL, CameraRawSettings?) -> Void)? = nil,
+        shouldSkipPhoto: (@MainActor (URL) -> Bool)? = nil,
+        onPhotoUpdated: (@MainActor (URL, CameraRawSettings?, AutoDevelopBatchPersistenceResult?) -> Void)? = nil,
         onComplete: (@MainActor (BatchOperationResult) -> Void)? = nil
     ) {
         guard prepareMetadataReviewBeforeMutation({
-            self.runAutoDevelopBatch(options: options, onPhotoUpdated: onPhotoUpdated, onComplete: onComplete)
+            self.runAutoDevelopBatch(
+                options: options,
+                shouldSkipPhoto: shouldSkipPhoto,
+                onPhotoUpdated: onPhotoUpdated,
+                onComplete: onComplete
+            )
         }) else { return }
 
         let selectedInOrder = visibleImages.filter { selectedImageIDs.contains($0.url) }
@@ -5373,21 +5472,24 @@ final class BrowserViewModel {
             options: options,
             sourceFolderURL: currentFolderURL,
             notifyOnAlreadyQueued: true,
+            shouldSkipPhoto: shouldSkipPhoto,
             onPhotoUpdated: onPhotoUpdated,
             onComplete: onComplete
         )
     }
 
     /// Enqueues explicit photo URLs (e.g., newly imported photos) into this pane's background
-    /// Auto Draft queue. Files already visible in the pane use their loaded orientation/settings;
-    /// files in subfolders or not yet scanned read their EXIF orientation directly during decode.
+    /// Auto Draft queue. Returns `true` if items were queued (or attached to an active batch),
+    /// or `false` if nothing could be queued so callers know `onComplete` will not fire later.
+    @discardableResult
     func enqueueAutoDevelopBatch(
         urls: [URL],
         options: AutoDevelopDraftOptions = .all,
         sourceFolderURL: URL? = nil,
-        onPhotoUpdated: (@MainActor (URL, CameraRawSettings?) -> Void)? = nil,
+        shouldSkipPhoto: (@MainActor (URL) -> Bool)? = nil,
+        onPhotoUpdated: (@MainActor (URL, CameraRawSettings?, AutoDevelopBatchPersistenceResult?) -> Void)? = nil,
         onComplete: (@MainActor (BatchOperationResult) -> Void)? = nil
-    ) {
+    ) -> Bool {
         let targets = urls.compactMap { url -> AutoDevelopBatchTarget? in
             guard SupportedImageFormats.isSupported(url: url) else { return nil }
             if let existing = image(at: url) {
@@ -5402,25 +5504,28 @@ final class BrowserViewModel {
             }
             return AutoDevelopBatchTarget(url: url)
         }
-        guard !targets.isEmpty else { return }
-        enqueueAutoDevelopTargets(
+        guard !targets.isEmpty else { return false }
+        return enqueueAutoDevelopTargets(
             targets,
             options: options,
             sourceFolderURL: sourceFolderURL ?? currentFolderURL,
             notifyOnAlreadyQueued: false,
+            shouldSkipPhoto: shouldSkipPhoto,
             onPhotoUpdated: onPhotoUpdated,
             onComplete: onComplete
         )
     }
 
+    @discardableResult
     private func enqueueAutoDevelopTargets(
         _ targets: [AutoDevelopBatchTarget],
         options: AutoDevelopDraftOptions,
         sourceFolderURL: URL?,
         notifyOnAlreadyQueued: Bool,
-        onPhotoUpdated: (@MainActor (URL, CameraRawSettings?) -> Void)?,
+        shouldSkipPhoto: (@MainActor (URL) -> Bool)?,
+        onPhotoUpdated: (@MainActor (URL, CameraRawSettings?, AutoDevelopBatchPersistenceResult?) -> Void)?,
         onComplete: (@MainActor (BatchOperationResult) -> Void)?
-    ) {
+    ) -> Bool {
         // Deduplicate against already queued or currently processing photos.
         var newItems: [AutoDevelopBatchQueueItem] = []
         newItems.reserveCapacity(targets.count)
@@ -5438,7 +5543,14 @@ final class BrowserViewModel {
                     systemImage: "wand.and.stars"
                 )
             }
-            return
+            return false
+        }
+
+        if let onPhotoUpdated {
+            autoDevelopPhotoUpdatedHandlers.append(onPhotoUpdated)
+        }
+        if let onComplete {
+            autoDevelopCompletionHandlers.append(onComplete)
         }
 
         // If a batch is already running, append smoothly to the live queue!
@@ -5457,9 +5569,11 @@ final class BrowserViewModel {
                 message: "Added \(added) \(added == 1 ? "photo" : "photos") to Auto Draft queue.",
                 systemImage: "wand.and.stars"
             )
-            return
+            return true
         }
 
+        autoDevelopBatchGeneration &+= 1
+        let generation = autoDevelopBatchGeneration
         pendingAutoDevelopQueue = newItems
         autoDevelopCompletedCount = 0
         autoDevelopTotalCount = newItems.count
@@ -5483,8 +5597,13 @@ final class BrowserViewModel {
             vlmBackend: vlmBackend
         )
 
-        autoDevelopBatchTask = Task { @MainActor [weak self] in
-            guard let self else { return }
+        final class WeakOwnerBox: @unchecked Sendable {
+            weak var value: BrowserViewModel?
+            init(_ value: BrowserViewModel) { self.value = value }
+        }
+        let ownerBox = WeakOwnerBox(self)
+
+        autoDevelopBatchTask = Task { @MainActor in
             var successCount = 0
             var failures: [BatchOperationResult.Failure] = []
             var flaggedURLs: [URL] = []
@@ -5492,83 +5611,111 @@ final class BrowserViewModel {
             var sawFast = false
             var sawAdvanced = false
 
-            _ = await batchService.runQueue(
-                nextItem: {
-                    await MainActor.run { [weak self] () -> AutoDevelopBatchQueueItem? in
-                        guard let self, !self.pendingAutoDevelopQueue.isEmpty else {
-                            self?.activeAutoDevelopURL = nil
+            // Re-check `pendingAutoDevelopQueue` after each `runQueue` drain so items appended
+            // across the final suspension boundary are never dropped.
+            while !Task.isCancelled {
+                _ = await batchService.runQueue(
+                    nextItem: {
+                        await MainActor.run { () -> AutoDevelopBatchQueueItem? in
+                            guard let owner = ownerBox.value,
+                                  owner.autoDevelopBatchGeneration == generation else {
+                                return nil
+                            }
+                            while !owner.pendingAutoDevelopQueue.isEmpty {
+                                let next = owner.pendingAutoDevelopQueue.removeFirst()
+                                owner.queuedAutoDevelopURLs.remove(next.target.url)
+                                if shouldSkipPhoto?(next.target.url) == true {
+                                    owner.autoDevelopCompletedCount += 1
+                                    continue
+                                }
+                                owner.activeAutoDevelopURL = next.target.url
+                                owner.autoDevelopCurrentFilename = next.target.url.lastPathComponent
+                                owner.autoDevelopCurrentActionName = next.options.actionName
+                                if next.options.mode == .advanced { sawAdvanced = true } else { sawFast = true }
+                                owner.autoDevelopBatchProgress = AutoDevelopBatchProgress(
+                                    completed: owner.autoDevelopCompletedCount,
+                                    total: owner.autoDevelopTotalCount,
+                                    currentFilename: owner.autoDevelopCurrentFilename,
+                                    actionName: owner.autoDevelopCurrentActionName,
+                                    flaggedCount: owner.autoDevelopFlaggedCount
+                                )
+                                return next
+                            }
+                            owner.activeAutoDevelopURL = nil
                             return nil
                         }
-                        let next = self.pendingAutoDevelopQueue.removeFirst()
-                        self.queuedAutoDevelopURLs.remove(next.target.url)
-                        self.activeAutoDevelopURL = next.target.url
-                        self.autoDevelopCurrentFilename = next.target.url.lastPathComponent
-                        self.autoDevelopCurrentActionName = next.options.actionName
-                        if next.options.mode == .advanced { sawAdvanced = true } else { sawFast = true }
-                        self.autoDevelopBatchProgress = AutoDevelopBatchProgress(
-                            completed: self.autoDevelopCompletedCount,
-                            total: self.autoDevelopTotalCount,
-                            currentFilename: self.autoDevelopCurrentFilename,
-                            actionName: self.autoDevelopCurrentActionName,
-                            flaggedCount: self.autoDevelopFlaggedCount
-                        )
-                        return next
-                    }
-                },
-                onPhotoCompleted: { _, outcome in
-                    await MainActor.run { [weak self] in
-                        guard let self else { return }
-                        self.activeAutoDevelopURL = nil
-                        self.autoDevelopCompletedCount += 1
-                        if outcome.succeeded {
-                            successCount += 1
-                            let reviewReason = outcome.diagnostics?.reviewSummary
-                            if let reviewReason {
-                                self.autoDevelopFlaggedCount += 1
-                                flaggedURLs.append(outcome.url)
-                                flaggedDetails.append(
+                    },
+                    onPhotoCompleted: { _, outcome in
+                        await MainActor.run {
+                            guard let owner = ownerBox.value,
+                                  owner.autoDevelopBatchGeneration == generation else { return }
+                            owner.activeAutoDevelopURL = nil
+                            owner.autoDevelopCompletedCount += 1
+                            if outcome.succeeded {
+                                successCount += 1
+                                let reviewReason = outcome.diagnostics?.reviewSummary
+                                if let reviewReason {
+                                    owner.autoDevelopFlaggedCount += 1
+                                    flaggedURLs.append(outcome.url)
+                                    flaggedDetails.append(
+                                        BatchOperationResult.Failure(
+                                            filename: outcome.url.lastPathComponent,
+                                            url: outcome.url,
+                                            reason: reviewReason
+                                        )
+                                    )
+                                }
+                                owner.recentAutoDevelopModifiedURLs.insert(outcome.url)
+                                owner.updateImagesInPlace([outcome.url]) { image in
+                                    image.cameraRawSettings = outcome.inMemorySettings
+                                    image.hasDevelopEdits = outcome.inMemorySettings?.hasEffectiveEdits == true
+                                    image.hasCropEdits = outcome.inMemorySettings?.crop?.isEffectiveCrop == true
+                                    image.autoDraftReviewReason = reviewReason
+                                    image.developSettingsLoaded = true
+                                }
+                                owner.thumbnailService.invalidateEditedThumbnail(for: outcome.url)
+                                owner.fullScreenImageCache.invalidateEditedImage(for: outcome.url)
+                                for handler in owner.autoDevelopPhotoUpdatedHandlers {
+                                    handler(outcome.url, outcome.persistedSettings, outcome.persistenceResult)
+                                }
+                            } else if !outcome.wasCancelled {
+                                failures.append(
                                     BatchOperationResult.Failure(
                                         filename: outcome.url.lastPathComponent,
-                                        reason: reviewReason
+                                        url: outcome.url,
+                                        reason: outcome.failureReason
                                     )
                                 )
                             }
-                            self.updateImagesInPlace([outcome.url]) { image in
-                                image.cameraRawSettings = outcome.inMemorySettings
-                                image.hasDevelopEdits = outcome.inMemorySettings?.hasEffectiveEdits == true
-                                image.hasCropEdits = outcome.inMemorySettings?.crop?.isEffectiveCrop == true
-                                image.autoDraftReviewReason = reviewReason
-                                image.developSettingsLoaded = true
-                            }
-                            self.thumbnailService.invalidateEditedThumbnail(for: outcome.url)
-                            self.fullScreenImageCache.invalidateEditedImage(for: outcome.url)
-                            onPhotoUpdated?(outcome.url, outcome.persistedSettings)
-                        } else if !outcome.wasCancelled {
-                            failures.append(
-                                BatchOperationResult.Failure(
-                                    filename: outcome.url.lastPathComponent,
-                                    reason: outcome.failureReason
-                                )
+                            owner.autoDevelopBatchProgress = AutoDevelopBatchProgress(
+                                completed: owner.autoDevelopCompletedCount,
+                                total: owner.autoDevelopTotalCount,
+                                currentFilename: outcome.url.lastPathComponent,
+                                actionName: owner.autoDevelopCurrentActionName,
+                                flaggedCount: owner.autoDevelopFlaggedCount
                             )
                         }
-                        self.autoDevelopBatchProgress = AutoDevelopBatchProgress(
-                            completed: self.autoDevelopCompletedCount,
-                            total: self.autoDevelopTotalCount,
-                            currentFilename: outcome.url.lastPathComponent,
-                            actionName: self.autoDevelopCurrentActionName,
-                            flaggedCount: self.autoDevelopFlaggedCount
-                        )
                     }
-                }
-            )
+                )
 
+                guard let owner = ownerBox.value, owner.autoDevelopBatchGeneration == generation else { return }
+                if !Task.isCancelled && !owner.pendingAutoDevelopQueue.isEmpty {
+                    continue
+                }
+                break
+            }
+
+            guard let owner = ownerBox.value, owner.autoDevelopBatchGeneration == generation else { return }
             let wasCancelled = Task.isCancelled
-            let total = self.autoDevelopTotalCount
-            self.pendingAutoDevelopQueue.removeAll()
-            self.queuedAutoDevelopURLs.removeAll()
-            self.activeAutoDevelopURL = nil
-            self.autoDevelopBatchProgress = nil
-            self.autoDevelopBatchTask = nil
+            let total = owner.autoDevelopTotalCount
+            let handlers = owner.autoDevelopCompletionHandlers
+            owner.pendingAutoDevelopQueue.removeAll()
+            owner.queuedAutoDevelopURLs.removeAll()
+            owner.activeAutoDevelopURL = nil
+            owner.autoDevelopBatchProgress = nil
+            owner.autoDevelopBatchTask = nil
+            owner.autoDevelopCompletionHandlers.removeAll()
+            owner.autoDevelopPhotoUpdatedHandlers.removeAll()
 
             let batchTitle: String = {
                 if sawAdvanced && !sawFast { return "Auto Draft (Advanced)" }
@@ -5594,8 +5741,11 @@ final class BrowserViewModel {
                 reviewFlagDetails: flaggedDetails,
                 sourceFolderURL: sourceFolderURL
             )
-            onComplete?(result)
+            for handler in handlers {
+                handler(result)
+            }
         }
+        return true
     }
 
     // MARK: - Reset All Edits
@@ -5612,9 +5762,19 @@ final class BrowserViewModel {
 
     func resetAllEditsOnSelected() {
         guard prepareMetadataReviewBeforeMutation({ self.resetAllEditsOnSelected() }) else { return }
-        if isRunningAutoDevelopBatch { cancelAutoDevelopBatch() }
         let urls = Array(selectedImageIDs)
         guard !urls.isEmpty else { return }
+        let urlSet = Set(urls)
+        // Remove the reset targets from any queued Auto Draft batch; only cancel and await an
+        // in-flight Auto Draft task if it is actively mutating one of the selected photos.
+        pruneFromAutoDevelopQueue(urlSet)
+        let activeAutoDraftToWait: Task<Void, Never>?
+        if let active = activeAutoDevelopURL, urlSet.contains(active) {
+            activeAutoDraftToWait = autoDevelopBatchTask
+            cancelAutoDevelopBatch()
+        } else {
+            activeAutoDraftToWait = nil
+        }
 
         // Immediately update in-memory state for visual feedback, keeping what was there so a
         // photo whose reset can't be written gets its edits back instead of looking reset.
@@ -5642,6 +5802,7 @@ final class BrowserViewModel {
         let previousReset = resetEditsTask
         resetEditsTask = Task {
             await previousReset?.value
+            await activeAutoDraftToWait?.value
             var failures: [URL: Error] = [:]
             var refusalMessage: String?
             // Clear CRS from the XMP sidecar for EVERY file (not just RAW). Develop edits now

@@ -16,6 +16,7 @@ actor DescriptionAssistantService {
     private var busy = false
     private let appleGenerator: @Sendable (String, DescriptionAssistantLanguage) async throws -> String
     private let appleImageGenerator: @Sendable (String, DescriptionAssistantLanguage, CGImage) async throws -> String
+    private let appleAutoDraftAnalyzer: @Sendable (String, String, CGImage) async throws -> String
     private let textGenerator: (@Sendable (String, URL) async throws -> String)?
     private let vlmFactory = VLMModelFactory(
         typeRegistry: ModelTypeRegistry(creators: ["gemma3": { sourceData in
@@ -38,9 +39,12 @@ actor DescriptionAssistantService {
         try await AppleFoundationDescriptionBackend.generate(prompt: $0, language: $1)
     }, appleImageGenerator: @escaping @Sendable (String, DescriptionAssistantLanguage, CGImage) async throws -> String = {
         try await AppleFoundationDescriptionBackend.generate(prompt: $0, language: $1, image: $2)
+    }, appleAutoDraftAnalyzer: @escaping @Sendable (String, String, CGImage) async throws -> String = {
+        try await AppleFoundationDescriptionBackend.analyzeImage(prompt: $0, instructions: $1, image: $2)
     }, textGenerator: (@Sendable (String, URL) async throws -> String)? = nil) {
         self.appleGenerator = appleGenerator
         self.appleImageGenerator = appleImageGenerator
+        self.appleAutoDraftAnalyzer = appleAutoDraftAnalyzer
         self.textGenerator = textGenerator
     }
 
@@ -123,11 +127,7 @@ actor DescriptionAssistantService {
         case .appleFoundationModels:
             container = nil
             loadedDirectory = nil
-            return try await AppleFoundationDescriptionBackend.analyzeImage(
-                prompt: prompt,
-                instructions: instructions,
-                image: cgImage
-            )
+            return try await appleAutoDraftAnalyzer(prompt, instructions, cgImage)
         case .localModel(let modelDirectory):
             let accessing = modelDirectory.startAccessingSecurityScopedResource()
             defer { if accessing { modelDirectory.stopAccessingSecurityScopedResource() } }

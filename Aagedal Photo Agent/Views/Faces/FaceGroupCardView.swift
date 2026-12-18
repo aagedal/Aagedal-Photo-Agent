@@ -613,7 +613,7 @@ final class FaceGroupCardView: NSView {
 
         keyArtButton.isHidden = true
         expandButton.isHidden = true
-        endEditing()
+        endEditing(restoreCollectionFocus: false)
 
         CATransaction.begin()
         CATransaction.setDisableActions(true)
@@ -851,15 +851,17 @@ final class FaceGroupCardView: NSView {
         }
     }
 
-    private func endEditing() {
+    private func endEditing(restoreCollectionFocus: Bool = true) {
         guard isEditingName else { return }
+        let hadFocus = window?.firstResponder === nameEditor || window?.firstResponder === nameEditor.currentEditor()
         isEditingName = false
         nameEditor.stopObservingCandidates()
         nameEditor.dismissSuggestions()
         nameLabel.isHidden = false
         countBadge.isHidden = false
         nameEditor.isHidden = true
-        if let collectionView = enclosingScrollView?.documentView as? FaceGroupCollectionView {
+        if restoreCollectionFocus && hadFocus,
+           let collectionView = enclosingScrollView?.documentView as? FaceGroupCollectionView {
             window?.makeFirstResponder(collectionView)
         }
     }
@@ -962,9 +964,12 @@ final class FaceGroupCardView: NSView {
             }
         }
 
+        let scanningDisplayedFolder = viewModel?.isScanning(folderURL: viewModel?.displayedFolderURL) ?? false
+
         if group.name != nil {
             let applyItem = NSMenuItem(title: "Apply Name to Metadata", action: #selector(menuApplyName), keyEquivalent: "")
             applyItem.target = self
+            applyItem.isEnabled = !scanningDisplayedFolder
             menu.addItem(applyItem)
 
             let addKnownItem = NSMenuItem(title: "Add to Known People", action: #selector(menuAddToKnownPeople), keyEquivalent: "")
@@ -987,6 +992,7 @@ final class FaceGroupCardView: NSView {
 
         let deleteGroupItem = NSMenuItem(title: "Delete Group & Photos", action: #selector(menuDeleteGroup), keyEquivalent: "")
         deleteGroupItem.target = self
+        deleteGroupItem.isEnabled = !scanningDisplayedFolder
         menu.addItem(deleteGroupItem)
 
         return menu

@@ -1,4 +1,5 @@
 import CoreImage
+import CoreVideo
 import Foundation
 import ImageIO
 import simd
@@ -1139,5 +1140,447 @@ struct AutoDevelopBatchServiceTests {
         #expect(ImportAutoDraftMode.advanced.draftOptions == .advanced)
         #expect(ImportAutoDraftMode(rawValue: "fast") == .fast)
         #expect(ImportAutoDraftMode(rawValue: "advanced") == .advanced)
+    }
+
+    @Test("Advanced Auto Draft skips VLM backend when Anonymizer redaction is active (fail-closed privacy)")
+    func redactionSkipsVLMAdvisor() async {
+        let darkImage = makeDarkTestImage()
+        actor AdvisorSpy {
+            var called = false
+            func markCalled() { called = true }
+        }
+        let spy = AdvisorSpy()
+        let advisor = AutoDevelopVLMAdvisor { _ in
+            await spy.markCalled()
+            return AutoDevelopVLMGuidance(lighting: .neutral, unsure: false)
+        }
+
+        var redactedSettings = CameraRawSettings()
+        redactedSettings.anonymizer = AnonymizerSettings(amount: 0.8)
+
+        let result = await AutoDevelopDraftService().generateDraftAsync(
+            for: darkImage,
+            context: AutoDevelopSourceContext(usesIncrementalWhiteBalance: true),
+            existingSettings: redactedSettings,
+            options: .advanced,
+            vlmAdvisor: advisor
+        )
+
+        #expect(result != nil)
+        #expect(await spy.called == false)
+        #expect(result?.diagnostics.usedVLMGuidance == false)
+    }
+
+    @Test("Advanced Auto Draft sends unboosted scene brightness to VLM advisor on dark images")
+    func darkImageSendsUnboostedSceneToVLM() async {
+        // Dark 64x64 linear image (0.015 linear ~ 0.13 sRGB, triggers +2.5 EV Vision face-detection lift)
+        let darkCI = CIImage(color: CIColor(red: 0.015, green: 0.015, blue: 0.015, colorSpace: CGColorSpace(name: CGColorSpace.extendedLinearSRGB)!)!)
+            .cropped(to: CGRect(x: 0, y: 0, width: 64, height: 64))
+
+        actor BrightnessCapture {
+            var meanByte: Double?
+            func record(_ cgImage: CGImage) {
+                let w = cgImage.width
+                let h = cgImage.height
+                var bytes = [UInt8](repeating: 0, count: w * h * 4)
+                guard let ctx = CGContext(
+                    data: &bytes,
+                    width: w,
+                    height: h,
+                    bitsPerComponent: 8,
+                    bytesPerRow: w * 4,
+                    space: CGColorSpaceCreateDeviceRGB(),
+                    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+                ) else { return }
+                ctx.draw(cgImage, in: CGRect(x: 0, y: 0, width: w, height: h))
+                var sum = 0.0
+                for i in stride(from: 0, to: bytes.count, by: 4) {
+                    sum += Double(bytes[i])
+                }
+                meanByte = sum / Double(max(w * h, 1))
+            }
+        }
+
+        let capture = BrightnessCapture()
+        let advisor = AutoDevelopVLMAdvisor { cgImage in
+            await capture.record(cgImage)
+            return AutoDevelopVLMGuidance(lighting: .lowKey, exposureHint: .brighter)
+        }
+
+        let result = await AutoDevelopDraftService().generateDraftAsync(
+            for: darkCI,
+            context: AutoDevelopSourceContext(usesIncrementalWhiteBalance: true, sourceHasHDRHeadroom: false),
+            options: AutoDevelopDraftOptions(adjustWhiteBalance: false, adjustTone: true, adjustColor: false, useFaceDetection: false, mode: .advanced),
+            vlmAdvisor: advisor
+        )
+
+        #expect(result != nil)
+        let mean = await capture.meanByte ?? 255
+        // Unboosted 0.015 linear -> ~0.129 sRGB -> ~33/255. A +2.5 EV boost would push it past ~95/255.
+        #expect(mean < 60, "VLM should see unboosted dark scene (~33), got \(mean)")
+    }
+
+    @Test("Step 2B positive contrast returns 0 instead of failed midpoint when p99 already exceeds guard")
+    func positiveContrastGuardReturnsZeroNotMidpoint() {
+        // Construct a scene where p99 = 1.0 (> 0.975), p005 = 0.06 (> 0.032), p95 = 0.65 (narrow span).
+        // `needsContrastLift` would previously trigger, every candidate hits the p99 guard, and
+        // `binarySearch` returned its initial midpoint (+7/+9).
+        var pixels: [SIMD3<Float>] = []
+        pixels.reserveCapacity(1_000)
+        for i in 0..<1_000 {
+            let srgb: Float
+            if i < 20 {
+                srgb = 0.995 // 2% bright specular/lamp -> p99 > 0.975
+            } else {
+                // Midtone band around 0.15...0.65 sRGB (p005 > 0.032, dynamicSpan < 0.68)
+                srgb = 0.15 + 0.50 * Float(i - 20) / 980.0
+            }
+            let lin = AutoDevelopDraftService.srgbToLinear(srgb)
+            pixels.append(SIMD3<Float>(lin, lin, lin))
+        }
+
+        let sample = AutoDevelopAnalysisSample(
+            width: 40,
+            height: 25,
+            linearPixels: pixels,
+            context: AutoDevelopSourceContext(usesIncrementalWhiteBalance: true, sourceHasHDRHeadroom: false)
+        )
+        let result = AutoDevelopDraftService().solve(
+            from: sample,
+            options: AutoDevelopDraftOptions(adjustWhiteBalance: false, adjustTone: true, adjustColor: false, useFaceDetection: false)
+        )
+        #expect((result.settings.contrast2012 ?? 0) == 0, "Expected 0 contrast when highlight guard blocks lift, got \(result.settings.contrast2012 ?? 0)")
+    }
+
+    @Test("Degenerate infinite, 1x1, non-zero-origin, and NaN inputs never trap")
+    func degenerateAndNonZeroOriginInputsAreSafe() {
+        let service = AutoDevelopDraftService()
+        let ctx = AutoDevelopSourceContext(usesIncrementalWhiteBalance: true)
+
+        // Infinite extent returns nil safely instead of trapping.
+        let infinite = CIImage(color: .gray)
+        #expect(service.generateDraft(for: infinite, context: ctx) == nil)
+        #expect(service.extractSample(from: infinite, context: ctx) == nil)
+
+        // 1x1 image returns nil safely.
+        let tiny = CIImage(color: .gray).cropped(to: CGRect(x: 0, y: 0, width: 1, height: 1))
+        #expect(service.generateDraft(for: tiny, context: ctx) == nil)
+
+        // Non-zero origin CIImage extracts real non-zero linear pixels via extractSample.
+        let shifted = CIImage(color: CIColor(red: 0.3, green: 0.3, blue: 0.3, colorSpace: CGColorSpace(name: CGColorSpace.extendedLinearSRGB)!)!)
+            .cropped(to: CGRect(x: 100, y: 80, width: 32, height: 32))
+        let sample = service.extractSample(
+            from: shifted,
+            context: ctx,
+            options: AutoDevelopDraftOptions(adjustWhiteBalance: false, adjustTone: false, adjustColor: false, useFaceDetection: false)
+        )
+        #expect(sample != nil)
+        #expect((sample?.linearPixels.first?.x ?? 0) > 0.2)
+
+        // NaN reference temperature and NaN pixels produce finite output & summaryNotice.
+        let nanSample = AutoDevelopAnalysisSample(
+            width: 4,
+            height: 4,
+            linearPixels: [SIMD3<Float>(.nan, .infinity, -.infinity)] + Array(repeating: SIMD3<Float>(0.2, 0.2, 0.2), count: 15),
+            context: AutoDevelopSourceContext(
+                usesIncrementalWhiteBalance: false,
+                asShotNeutralTemperature: .nan,
+                asShotNeutralTint: .infinity
+            )
+        )
+        let solved = service.solve(from: nanSample)
+        #expect(!solved.diagnostics.summaryNotice.isEmpty)
+        #expect(solved.diagnostics.blackPointAfter.isFinite)
+        #expect(solved.diagnostics.whitePointAfter.isFinite)
+    }
+
+    @Test("Extreme as-shot RAW white balance stays As Shot on neutral identity solve")
+    func extremeAsShotWBIdentityStaysAsShot() {
+        let neutral = Array(repeating: SIMD3<Float>(0.22, 0.22, 0.22), count: 400)
+        let sample = AutoDevelopAnalysisSample(
+            width: 20,
+            height: 20,
+            linearPixels: neutral,
+            context: AutoDevelopSourceContext(
+                usesIncrementalWhiteBalance: false,
+                asShotNeutralTemperature: 2_100,
+                asShotNeutralTint: -135,
+                sourceHasHDRHeadroom: true
+            )
+        )
+        let result = AutoDevelopDraftService().solve(
+            from: sample,
+            options: AutoDevelopDraftOptions(adjustWhiteBalance: true, adjustTone: false, adjustColor: false, useFaceDetection: false)
+        )
+        #expect(result.settings.whiteBalance == "As Shot")
+        #expect(result.settings.temperature == nil)
+        #expect(result.settings.tint == nil)
+    }
+
+    @Test("Auto Color accounts for existing vibrance and does not stack saturation on top")
+    func autoColorRespectsExistingVibrance() {
+        // Moderately muted green/red checkerboard that would normally get a positive saturation nudge,
+        // except existing vibrance = +75 already pushes chroma well above target.
+        var pixels: [SIMD3<Float>] = []
+        for i in 0..<400 {
+            let p: SIMD3<Float> = (i % 2 == 0)
+                ? SIMD3<Float>(0.26, 0.20, 0.16)
+                : SIMD3<Float>(0.16, 0.24, 0.18)
+            pixels.append(p)
+        }
+        let sample = AutoDevelopAnalysisSample(
+            width: 20,
+            height: 20,
+            linearPixels: pixels,
+            context: AutoDevelopSourceContext(usesIncrementalWhiteBalance: true)
+        )
+        var existing = CameraRawSettings()
+        existing.vibrance = 75
+        let withVib = AutoDevelopDraftService().solve(
+            from: sample,
+            existingSettings: existing,
+            options: AutoDevelopDraftOptions(adjustWhiteBalance: false, adjustTone: false, adjustColor: true, useFaceDetection: false)
+        )
+        let withoutVib = AutoDevelopDraftService().solve(
+            from: sample,
+            existingSettings: nil,
+            options: AutoDevelopDraftOptions(adjustWhiteBalance: false, adjustTone: false, adjustColor: true, useFaceDetection: false)
+        )
+        #expect((withVib.settings.saturation ?? 0) <= (withoutVib.settings.saturation ?? 0))
+    }
+
+    @Test("AutoDevelopVLMGuidance.parse rejects empty/unknown JSON, parses last balanced block, and sanitizes reason")
+    func vlmGuidanceParsingEdgeCases() {
+        #expect(AutoDevelopVLMGuidance.parse(from: "{}") == nil)
+        #expect(AutoDevelopVLMGuidance.parse(from: "{\"error\":\"cannot classify\"}") == nil)
+        #expect(AutoDevelopVLMGuidance.parse(from: "{\"lighting\":\"bright_daylight\"}") == nil)
+
+        let multiBrace = """
+        Thinking about {some earlier note} in the scene...
+        {"lighting":"warm_golden","skin_tone":"medium","exposure_hint":"neutral","wb_hint":"warmer","unsure":true,"reason":"Mixed\\n\\tstage\\rlights"}
+        """
+        let parsed = AutoDevelopVLMGuidance.parse(from: multiBrace)
+        #expect(parsed?.lighting == .warmGolden)
+        #expect(parsed?.skinTone == .medium)
+        #expect(parsed?.wbHint == .warmer)
+        #expect(parsed?.unsure == true)
+        #expect(parsed?.reason == "Mixed stage lights")
+    }
+
+    @Test("sampleForegroundMaskBuffer handles Float32, UInt8, and rejects unsupported formats cleanly")
+    func foregroundMaskBufferFormats() {
+        let pixels = Array(repeating: SIMD3<Float>(0.2, 0.2, 0.2), count: 64)
+
+        // Float32 mask (half foreground, half background)
+        var floatBuf: CVPixelBuffer?
+        CVPixelBufferCreate(kCFAllocatorDefault, 8, 8, kCVPixelFormatType_OneComponent32Float, nil, &floatBuf)
+        if let buf = floatBuf {
+            CVPixelBufferLockBaseAddress(buf, [])
+            let base = CVPixelBufferGetBaseAddress(buf)!
+            let bpr = CVPixelBufferGetBytesPerRow(buf)
+            for y in 0..<8 {
+                let row = base.advanced(by: y * bpr).assumingMemoryBound(to: Float.self)
+                for x in 0..<8 { row[x] = y < 4 ? 1.0 : 0.0 }
+            }
+            CVPixelBufferUnlockBaseAddress(buf, [])
+            let res = AutoDevelopDraftService.sampleForegroundMaskBuffer(buf, linearPixels: pixels, gridWidth: 8, gridHeight: 8)
+            #expect(res.foreground.count == 32)
+            #expect(res.background.count == 32)
+        }
+
+        // Unsupported 32BGRA format returns empty safely.
+        var bgraBuf: CVPixelBuffer?
+        CVPixelBufferCreate(kCFAllocatorDefault, 8, 8, kCVPixelFormatType_32BGRA, nil, &bgraBuf)
+        if let buf = bgraBuf {
+            let res = AutoDevelopDraftService.sampleForegroundMaskBuffer(buf, linearPixels: pixels, gridWidth: 8, gridHeight: 8)
+            #expect(res.foreground.isEmpty && res.background.isEmpty)
+        }
+    }
+
+    @Test("Cancelling AutoDevelopBatchService.process propagates cancellation into VLM advisor")
+    func batchCancellationPropagatesToVLMAdvisor() async {
+        let darkImage = makeDarkTestImage()
+        actor CancelTracker {
+            var started = false
+            var observedCancel = false
+            func markStarted() { started = true }
+            func markCancelled() { observedCancel = true }
+        }
+        let tracker = CancelTracker()
+        let advisor = AutoDevelopVLMAdvisor { _ in
+            await tracker.markStarted()
+            do {
+                try await Task.sleep(for: .seconds(10))
+            } catch {
+                await tracker.markCancelled()
+            }
+            return nil
+        }
+
+        let batch = AutoDevelopBatchService(
+            vlmAdvisor: advisor,
+            sourceLoader: { _ in
+                AutoDevelopBatchService.LoadedSource(
+                    ciImage: darkImage,
+                    context: AutoDevelopSourceContext(usesIncrementalWhiteBalance: true)
+                )
+            },
+            existingSettingsLoader: { _ in nil },
+            settingsPersister: { _, _, _, _ in }
+        )
+
+        let task = Task {
+            await batch.process(
+                AutoDevelopBatchTarget(url: URL(fileURLWithPath: "/tmp/cancel-vlm.jpg")),
+                options: AutoDevelopDraftOptions(adjustWhiteBalance: false, adjustTone: true, adjustColor: false, useFaceDetection: false, mode: .advanced)
+            )
+        }
+
+        let deadline = ContinuousClock.now + .seconds(5)
+        while !(await tracker.started), ContinuousClock.now < deadline {
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(await tracker.started)
+        task.cancel()
+        let outcome = await task.value
+        #expect(outcome.wasCancelled)
+        #expect(await tracker.observedCancel)
+    }
+
+    @Test("Atomic XMP update preserves concurrent Anonymizer edits and refuses deleted files without creating orphan sidecar")
+    func atomicXMPSidecarPreservesRedactionAndChecksFileExists() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("AutoDraftAtomic-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let imageURL = dir.appendingPathComponent("photo.dng")
+        try Data([0x01, 0x02]).write(to: imageURL)
+
+        let sidecarService = XMPSidecarService()
+        var redaction = CameraRawSettings()
+        redaction.anonymizer = AnonymizerSettings(amount: 0.8)
+        try await sidecarService.saveCameraRawOnlySerialized(redaction, orientation: nil, for: imageURL)
+
+        let atomicResult = try await sidecarService.updateCameraRawAtomicallySerialized(
+            for: imageURL,
+            fallbackExisting: { nil },
+            mutation: { latest in
+                var updated = latest ?? CameraRawSettings()
+                updated.exposure2012 = 0.75
+                return updated
+            }
+        )
+        #expect(atomicResult.wroteSidecar)
+        #expect(atomicResult.merged?.hasActiveRedaction == true)
+        #expect(atomicResult.merged?.exposure2012 == 0.75)
+        #expect(atomicResult.snapshot?.data != nil)
+
+        // Deleting the source image prevents creating an orphan .xmp sidecar.
+        let missingURL = dir.appendingPathComponent("deleted.dng")
+        do {
+            _ = try await sidecarService.updateCameraRawAtomicallySerialized(
+                for: missingURL,
+                fallbackExisting: { nil },
+                mutation: { _ in
+                    var s = CameraRawSettings()
+                    s.exposure2012 = 0.5
+                    return s
+                }
+            )
+            Issue.record("Expected fileNoSuchFile error for missing image")
+        } catch let error as CocoaError {
+            #expect(error.code == .fileNoSuchFile)
+        }
+        #expect(!FileManager.default.fileExists(atPath: sidecarService.sidecarURL(for: missingURL).path))
+    }
+
+    @Test("ImportViewModel.reset preserves autoDraftMode and autoFaceScanAfterImport")
+    @MainActor
+    func importViewModelResetPreservesPostImportOptions() {
+        let prevMode = AppDefaults.store.object(forKey: UserDefaultsKeys.importAutoDraftMode)
+        let prevFace = AppDefaults.store.object(forKey: UserDefaultsKeys.importAutoFaceScan)
+        defer {
+            if let prevMode { AppDefaults.store.set(prevMode, forKey: UserDefaultsKeys.importAutoDraftMode) }
+            else { AppDefaults.store.removeObject(forKey: UserDefaultsKeys.importAutoDraftMode) }
+            if let prevFace { AppDefaults.store.set(prevFace, forKey: UserDefaultsKeys.importAutoFaceScan) }
+            else { AppDefaults.store.removeObject(forKey: UserDefaultsKeys.importAutoFaceScan) }
+        }
+
+        AppDefaults.store.set(ImportAutoDraftMode.advanced.rawValue, forKey: UserDefaultsKeys.importAutoDraftMode)
+        AppDefaults.store.set(true, forKey: UserDefaultsKeys.importAutoFaceScan)
+
+        let vm = ImportViewModel(readService: SwiftExifReadService(), writeEngine: SwiftExifWriteEngine())
+        #expect(vm.configuration.autoDraftMode == .advanced)
+        #expect(vm.configuration.autoFaceScanAfterImport == true)
+
+        vm.reset()
+        #expect(vm.configuration.autoDraftMode == .advanced)
+        #expect(vm.configuration.autoFaceScanAfterImport == true)
+    }
+
+    @Test("DevelopPreviewSessionCoordinator.replaceSourceAfterRotation resets loading indicators")
+    @MainActor
+    func replaceSourceAfterRotationClearsLoadingFlags() {
+        let coordinator = DevelopPreviewSessionCoordinator()
+        let url = URL(fileURLWithPath: "/tmp/rotate-test.raf")
+        coordinator.beginImageSession(url, orientation: 1)
+        let oldGen = coordinator.sessionGeneration
+        coordinator.isLoadingPreview = true
+        coordinator.isDecodingFullResolution = true
+
+        let replaced = coordinator.replaceSourceAfterRotation(image: nil, ciImage: nil, orientation: 6, for: url)
+        #expect(replaced)
+        #expect(!coordinator.isLoadingPreview)
+        #expect(!coordinator.isDecodingFullResolution)
+
+        // Old-generation finish calls remain no-ops and do not perturb the reset state.
+        coordinator.finishPreviewLoad(sessionGeneration: oldGen)
+        coordinator.finishFullResolutionDecode(sessionGeneration: oldGen)
+        #expect(!coordinator.isLoadingPreview)
+        #expect(!coordinator.isDecodingFullResolution)
+    }
+
+    @Test("DescriptionAssistantService.analyzeImageForAutoDraft rejects non-vision directories and supports injected Apple analyzer")
+    func descriptionAssistantAutoDraftBackendGuards() async throws {
+        let service = DescriptionAssistantService(appleAutoDraftAnalyzer: { _, _, _ in
+            "{\"lighting\":\"neutral\",\"unsure\":false}"
+        })
+
+        // Tiny 2x2 CGImage
+        var bytes = [UInt8](repeating: 128, count: 2 * 2 * 4)
+        let ctx = CGContext(
+            data: &bytes,
+            width: 2,
+            height: 2,
+            bitsPerComponent: 8,
+            bytesPerRow: 8,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        )!
+        let cgImage = ctx.makeImage()!
+
+        let output = try await service.analyzeImageForAutoDraft(
+            cgImage: cgImage,
+            prompt: "p",
+            instructions: "i",
+            backend: .appleFoundationModels
+        )
+        #expect(AutoDevelopVLMGuidance.parse(from: output)?.lighting == .neutral)
+
+        // Empty directory (no config.json with vision_config) throws visionModelRequired.
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("NoVision-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+        do {
+            _ = try await service.analyzeImageForAutoDraft(
+                cgImage: cgImage,
+                prompt: "p",
+                instructions: "i",
+                backend: .localModel(tempDir)
+            )
+            Issue.record("Expected visionModelRequired error")
+        } catch let error as DescriptionAssistantError {
+            #expect(error == .visionModelRequired)
+        }
     }
 }

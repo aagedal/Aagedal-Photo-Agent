@@ -28,7 +28,8 @@ nonisolated enum RosterTextImporter {
             existing.map { ($0.number, $0) },
             uniquingKeysWith: { first, _ in first }
         )
-        for line in text.split(whereSeparator: \.isNewline) {
+        let normalizedText = text.hasPrefix("\u{FEFF}") ? String(text.dropFirst()) : text
+        for line in normalizedText.split(whereSeparator: \.isNewline) {
             let trimmed = line.trimmingCharacters(in: .whitespaces)
             guard let firstSep = trimmed.firstIndex(where: { $0 == " " || $0 == "," || $0 == "\t" }) else {
                 continue

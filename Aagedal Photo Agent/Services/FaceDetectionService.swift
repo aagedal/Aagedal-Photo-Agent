@@ -1001,9 +1001,10 @@ nonisolated struct FaceDetectionService: Sendable {
     // MARK: - Image Processing
 
     /// Decode and orient a bounded working image in one ImageIO operation. For RAW files, prefers
-    /// a high-resolution embedded JPEG preview when one meets the resolution floor — avoiding full
-    /// 24–60 MP RAW demosaic (~15 ms vs ~800 ms per photo). Falls back to ImageIO decode otherwise.
-    private func makeWorkingImage(
+    /// a high-resolution embedded JPEG preview when one meets the resolution floor AND matches
+    /// IFD0's oriented aspect ratio — avoiding full 24–60 MP RAW demosaic (~15 ms vs ~800 ms per
+    /// photo) without ever accepting a misoriented secondary preview or letterboxed crop.
+    func makeWorkingImage(
         from imageSource: CGImageSource,
         imageURL: URL,
         highDetail: Bool
@@ -1012,6 +1013,18 @@ nonisolated struct FaceDetectionService: Sendable {
         let minEmbeddedDimension = highDetail
             ? Self.minHighDetailEmbeddedPreviewDimension
             : Self.minStandardEmbeddedPreviewDimension
+        let expectedOrientedSize = orientedPixelSize(from: imageSource)
+
+        func matchesExpectedAspectRatio(_ candidate: CGImage) -> Bool {
+            guard candidate.width > 0, candidate.height > 0 else { return false }
+            guard let expected = expectedOrientedSize, expected.width > 0, expected.height > 0 else {
+                return true
+            }
+            let candidateRatio = Double(candidate.width) / Double(candidate.height)
+            let expectedRatio = Double(expected.width) / Double(expected.height)
+            let relativeDiff = abs(candidateRatio - expectedRatio) / expectedRatio
+            return relativeDiff <= 0.03
+        }
 
         if FullScreenImageCache.isRawFile(imageURL) {
             let embeddedOptions: [CFString: Any] = [
@@ -1021,7 +1034,8 @@ nonisolated struct FaceDetectionService: Sendable {
                 kCGImageSourceShouldCacheImmediately: true
             ]
             if let embedded = CGImageSourceCreateThumbnailAtIndex(imageSource, 0, embeddedOptions as CFDictionary),
-               max(embedded.width, embedded.height) >= minEmbeddedDimension {
+               max(embedded.width, embedded.height) >= minEmbeddedDimension,
+               matchesExpectedAspectRatio(embedded) {
                 return embedded
             }
             if CGImageSourceGetCount(imageSource) > 1 {
@@ -1032,7 +1046,8 @@ nonisolated struct FaceDetectionService: Sendable {
                     kCGImageSourceShouldCacheImmediately: true
                 ]
                 if let secondary = CGImageSourceCreateThumbnailAtIndex(imageSource, 1, secondaryOptions as CFDictionary),
-                   max(secondary.width, secondary.height) >= minEmbeddedDimension {
+                   max(secondary.width, secondary.height) >= minEmbeddedDimension,
+                   matchesExpectedAspectRatio(secondary) {
                     return secondary
                 }
             }
@@ -1054,20 +1069,26 @@ nonisolated struct FaceDetectionService: Sendable {
         return applyEXIFOrientation(to: fullResolutionImage, from: imageSource)
     }
 
-    /// Width of the visually oriented source image. Detection operates on normalized boxes, but
-    /// `minFaceSize` and stored quality metadata remain expressed in original source pixels.
-    private func orientedPixelWidth(from imageSource: CGImageSource) -> Int? {
+    /// Visually oriented pixel dimensions from IFD0.
+    private func orientedPixelSize(from imageSource: CGImageSource) -> (width: Int, height: Int)? {
         guard let properties = CGImageSourceCopyPropertiesAtIndex(imageSource, 0, nil) as? [CFString: Any],
               let width = (properties[kCGImagePropertyPixelWidth] as? NSNumber)?.intValue,
-              let height = (properties[kCGImagePropertyPixelHeight] as? NSNumber)?.intValue else {
+              let height = (properties[kCGImagePropertyPixelHeight] as? NSNumber)?.intValue,
+              width > 0, height > 0 else {
             return nil
         }
         switch Self.orientationValue(in: properties) {
         case 5, 6, 7, 8:
-            return height
+            return (width: height, height: width)
         default:
-            return width
+            return (width: width, height: height)
         }
+    }
+
+    /// Width of the visually oriented source image. Detection operates on normalized boxes, but
+    /// `minFaceSize` and stored quality metadata remain expressed in original source pixels.
+    private func orientedPixelWidth(from imageSource: CGImageSource) -> Int? {
+        orientedPixelSize(from: imageSource)?.width
     }
 
     private static func orientationValue(in properties: [CFString: Any]) -> UInt32 {

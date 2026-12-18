@@ -113,35 +113,38 @@ struct Aagedal_Photo_AgentApp: App {
                 }
         }
         .commands {
-            CommandGroup(replacing: .appInfo) {
-                Button("About Aagedal Photo Agent") {
-                    AboutPanel.show()
+            // Grouped to stay well within Xcode 26's @CommandsBuilder 10-child limit.
+            Group {
+                CommandGroup(replacing: .appInfo) {
+                    Button("About Aagedal Photo Agent") {
+                        AboutPanel.show()
+                    }
+
+                    Button("Check for Updates…") {
+                        updater.checkForUpdates()
+                    }
+                    .disabled(!updater.canCheckForUpdates)
                 }
 
-                Button("Check for Updates…") {
-                    updater.checkForUpdates()
+                CommandGroup(after: .appSettings) {
+                    Button("Keyboard Shortcuts…") {
+                        openWindow(id: KeyboardShortcutEditorWindow.id)
+                    }
+                    .keyboardShortcut("k", modifiers: [.command, .option])
                 }
-                .disabled(!updater.canCheckForUpdates)
-            }
 
-            CommandGroup(after: .appSettings) {
-                Button("Keyboard Shortcuts…") {
-                    openWindow(id: KeyboardShortcutEditorWindow.id)
-                }
-                .keyboardShortcut("k", modifiers: [.command, .option])
-            }
-
-            // No Help book ships with the app; point Help at the 3.0 guides instead.
-            CommandGroup(replacing: .help) {
-                Button("Photo Agent Feature Guide") {
-                    openURL(WhatsNewPresentation.featureGuideURL)
-                }
-                Button("Known Limitations") {
-                    openURL(WhatsNewPresentation.limitationsURL)
-                }
-                Divider()
-                Button("What's New in Photo Agent 3.0") {
-                    openWindow(id: "whatsNew")
+                // No Help book ships with the app; point Help at the 3.0 guides instead.
+                CommandGroup(replacing: .help) {
+                    Button("Photo Agent Feature Guide") {
+                        openURL(WhatsNewPresentation.featureGuideURL)
+                    }
+                    Button("Known Limitations") {
+                        openURL(WhatsNewPresentation.limitationsURL)
+                    }
+                    Divider()
+                    Button("What's New in Photo Agent 3.0") {
+                        openWindow(id: "whatsNew")
+                    }
                 }
             }
 
@@ -303,6 +306,8 @@ struct Aagedal_Photo_AgentApp: App {
 
 
 
+            // Grouped to stay within Xcode 26's @CommandsBuilder 10-child limit.
+            Group {
             CommandMenu("Metadata") {
                 Button("Process Variables") {
                     commandRouter.send(.processVariablesSelected)
@@ -374,8 +379,6 @@ struct Aagedal_Photo_AgentApp: App {
                 .keyboardShortcut(keyboardProfile.menuShortcut(for: .pasteIPTCMetadata))
             }
 
-            // Grouped to stay within the @CommandsBuilder 10-child limit.
-            Group {
             // Merge Scopes + Clean Feed into the system View menu (created by
             // NavigationSplitView's sidebar command) rather than adding extra
             // top-level menus.
@@ -517,7 +520,7 @@ struct Aagedal_Photo_AgentApp: App {
                 }
                 .keyboardShortcut(keyboardProfile.menuShortcut(for: .uploadAll))
             }
-            } // end Group (View additions / Upload)
+            } // end Group (Metadata / View additions / Upload)
         }
 
         Window("What's New", id: "whatsNew") {

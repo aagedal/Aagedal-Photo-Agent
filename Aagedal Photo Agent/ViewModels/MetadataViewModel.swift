@@ -1748,14 +1748,48 @@ final class MetadataViewModel {
     }
 
     /// Mirrors an out-of-editor Develop change (e.g., background Browser batch Auto Draft) into
-    /// the live metadata session without disturbing unsaved descriptive IPTC edits.
-    func syncExternalCameraRawUpdate(for url: URL, cameraRaw: CameraRawSettings?) {
+    /// the live metadata session without disturbing unsaved descriptive IPTC edits, unsaved
+    /// Develop adjustments, or an active Named Develop Version — and advances the XMP/source
+    /// write baselines so subsequent Develop and IPTC saves do not fail with stale-sidecar errors.
+    func syncExternalCameraRawUpdate(
+        for url: URL,
+        cameraRaw: CameraRawSettings?,
+        persistenceResult: AutoDevelopBatchPersistenceResult? = nil,
+        isEditingInDevelop: Bool = false
+    ) {
         guard selectedURLs == [url] else { return }
+
+        // Advance conflict-detection baselines to match the bytes that Auto Draft just committed.
+        if let persistenceResult {
+            if persistenceResult.didWriteToSidecar, let snapshot = persistenceResult.xmpWriteSnapshot {
+                editorXMPWriteBaseline = (url, currentFolderURL, metadataLoadRequestID, snapshot, nil)
+                if let parsedXMP = persistenceResult.updatedXMPMetadata {
+                    xmpMetadata = parsedXMP
+                } else if xmpMetadata != nil {
+                    xmpMetadata?.cameraRaw = cameraRaw
+                }
+            } else if persistenceResult.didWriteToImageFile {
+                embeddedMetadata?.cameraRaw = cameraRaw
+                if let loadID = metadataLoadRequestID, let sourceRevision = persistenceResult.sourceRevision {
+                    primaryDevelopSourceBaseline = (url, loadID, sourceRevision)
+                }
+            }
+        } else {
+            xmpMetadata?.cameraRaw = cameraRaw
+        }
+
+        // Never clobber live unsaved Develop edits, retained Primary Develop writes, or an active
+        // Develop workspace buffer (which may be editing a Named Version).
+        let hasUnsavedDevelopChanges = editingMetadata.cameraRaw != originalImageMetadata?.cameraRaw
+        let hasRetainedDevelop = retainedPrimaryDevelopWrites.contains { $0.imageURL == url }
+        if isEditingInDevelop || hasUnsavedDevelopChanges || hasRetainedDevelop {
+            return
+        }
+
         editingMetadata.cameraRaw = cameraRaw
         originalImageMetadata?.cameraRaw = cameraRaw
         metadata?.cameraRaw = cameraRaw
         previousEditingMetadata?.cameraRaw = cameraRaw
-        xmpMetadata?.cameraRaw = cameraRaw
         developSettingsReplacementGeneration += 1
         metadataLoadGeneration += 1
     }

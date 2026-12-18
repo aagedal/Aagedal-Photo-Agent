@@ -498,10 +498,10 @@ struct ContentView: View {
     @State private var renderExportTask: Task<Void, Never>?
     @State private var lastBatchResult: BatchOperationResult?
     @State private var isBatchResultExpanded = false
-    /// Imported image URLs queued to run face scanning after an active post-import Auto Draft finishes.
-    @State private var pendingPostAutoDraftFaceScanURLs: [URL] = []
     /// Folders queued for sequential post-import face scanning (handles multi-subfolder date imports).
     @State private var pendingPostImportFaceScanFolders: [URL] = []
+    /// Guards sequential post-import face scans (listing + awaited completion) against re-entrancy.
+    @State private var isDrivingPostImportFaceScan = false
     @State private var scopeViewModel = ScopeViewModel()
     @State private var scopeImageTask: Task<Void, Never>?
     @State private var analysisWorkspaceModel = AnalysisWorkspaceModel()
@@ -1289,16 +1289,8 @@ struct ContentView: View {
                 handleImportCompleted(notification)
             }
             .onChange(of: faceRecognitionViewModel.isScanning) { wasScanning, isScanning in
-                guard wasScanning, !isScanning, !pendingPostImportFaceScanFolders.isEmpty else { return }
+                guard wasScanning, !isScanning, !isDrivingPostImportFaceScan, !pendingPostImportFaceScanFolders.isEmpty else { return }
                 startNextPostImportFaceScan()
-            }
-            .onChange(of: browserViewModel.isRunningAutoDevelopBatch) { wasRunning, isRunning in
-                guard wasRunning, !isRunning, !pendingPostAutoDraftFaceScanURLs.isEmpty else { return }
-                let deferredFaceURLs = pendingPostAutoDraftFaceScanURLs
-                pendingPostAutoDraftFaceScanURLs.removeAll()
-                if lastBatchResult?.outcome != .cancelled {
-                    enqueuePostImportFaceScan(for: deferredFaceURLs)
-                }
             }
             .onReceive(NotificationCenter.default.publisher(for: .templatesStorageDidChange)) { _ in
                 templateViewModel.loadTemplates()
@@ -1418,7 +1410,7 @@ struct ContentView: View {
                 scopeViewModel: scopeViewModel,
                 canOpenComparison: fullScreenComparisonImages != nil,
                 onRequestComparison: openComparisonFromFullScreen,
-                onDismissed: {
+                onDismissed: { preservedResponderOrSkippedFocus in
                     if opensComparisonAfterFullScreenDismissal {
                         opensComparisonAfterFullScreenDismissal = false
                         mainViewMode = .comparison
@@ -1429,6 +1421,7 @@ struct ContentView: View {
                         openEditWorkspace()
                         return
                     }
+                    guard !preservedResponderOrSkippedFocus else { return }
                     if mainViewMode == .browser {
                         browserViewModel.shouldRestoreGridFocus = true
                     } else if mainViewMode == .faceManagement {
@@ -3276,15 +3269,56 @@ struct ContentView: View {
         }
     }
 
+    private func syncAutoDraftPhotoUpdate(
+        _ url: URL,
+        updatedSettings: CameraRawSettings?,
+        persistenceResult: AutoDevelopBatchPersistenceResult?,
+        sourcePane: BrowserViewModel
+    ) {
+        // Mirror updated Develop state across any other panes displaying this photo's folder.
+        let updatedImage = sourcePane.image(at: url)
+        for pane in panes.panes where pane !== sourcePane {
+            if pane.image(at: url) != nil {
+                pane.updateImagesInPlace([url]) { image in
+                    image.cameraRawSettings = updatedImage?.cameraRawSettings ?? updatedSettings
+                    image.hasDevelopEdits = updatedImage?.hasDevelopEdits ?? (updatedSettings?.hasEffectiveEdits == true)
+                    image.hasCropEdits = updatedImage?.hasCropEdits ?? (updatedSettings?.crop?.isEffectiveCrop == true)
+                    image.autoDraftReviewReason = updatedImage?.autoDraftReviewReason
+                    image.developSettingsLoaded = true
+                }
+                pane.thumbnailService.invalidateEditedThumbnail(for: url)
+                pane.fullScreenImageCache.invalidateEditedImage(for: url)
+            }
+        }
+        metadataViewModel.syncExternalCameraRawUpdate(
+            for: url,
+            cameraRaw: updatedSettings,
+            persistenceResult: persistenceResult,
+            isEditingInDevelop: mainViewMode == .editing
+        )
+        if scopesExpanded, browserViewModel.selectedImageIDs == [url] {
+            reloadBrowseScopeImage()
+        }
+    }
+
+    private func shouldSkipPhotoInAutoDevelopBatch(_ url: URL) -> Bool {
+        mainViewMode == .editing && metadataViewModel.selectedURLs == [url]
+    }
+
     private func runAutoDraftBatchOnSelected(options: AutoDevelopDraftOptions) {
         let targetPane = browserViewModel
         targetPane.runAutoDevelopBatch(
             options: options,
-            onPhotoUpdated: { [self] url, updatedSettings in
-                metadataViewModel.syncExternalCameraRawUpdate(for: url, cameraRaw: updatedSettings)
-                if scopesExpanded, browserViewModel.selectedImageIDs == [url] {
-                    reloadBrowseScopeImage()
-                }
+            shouldSkipPhoto: { [self] url in
+                shouldSkipPhotoInAutoDevelopBatch(url)
+            },
+            onPhotoUpdated: { [self] url, updatedSettings, persistenceResult in
+                syncAutoDraftPhotoUpdate(
+                    url,
+                    updatedSettings: updatedSettings,
+                    persistenceResult: persistenceResult,
+                    sourcePane: targetPane
+                )
             },
             onComplete: { [self] result in
                 isBatchResultExpanded = false
@@ -3304,36 +3338,45 @@ struct ContentView: View {
         let autoFaceScan = (userInfo[ImportCompletedUserInfoKey.autoFaceScanAfterImport] as? Bool) ?? false
         let folderURL = notification.object as? URL
 
-        // Refresh the active browser pane if it's viewing the import folder so newly copied
-        // thumbnails appear immediately before post-import processing runs.
-        if let folderURL, browserViewModel.currentFolderURL == folderURL {
-            browserViewModel.refreshCurrentFolderIfNeeded()
+        // Route post-import work to whichever pane is displaying the import folder (or primary).
+        let targetPane = folderURL.flatMap { targetFolder in
+            panes.panes.first { $0.currentFolderURL?.standardizedFileURL == targetFolder.standardizedFileURL }
+        } ?? panes.primary
+
+        // Refresh any panes viewing the import folder so newly copied thumbnails appear immediately.
+        if let folderURL {
+            for pane in panes.panes where pane.currentFolderURL?.standardizedFileURL == folderURL.standardizedFileURL {
+                pane.refreshCurrentFolderIfNeeded()
+            }
         }
 
         if let options = mode.draftOptions {
-            if autoFaceScan {
-                pendingPostAutoDraftFaceScanURLs.append(contentsOf: importedURLs)
-            }
-            browserViewModel.enqueueAutoDevelopBatch(
+            let queued = targetPane.enqueueAutoDevelopBatch(
                 urls: importedURLs,
                 options: options,
                 sourceFolderURL: folderURL,
-                onPhotoUpdated: { [self] url, updatedSettings in
-                    metadataViewModel.syncExternalCameraRawUpdate(for: url, cameraRaw: updatedSettings)
-                    if scopesExpanded, browserViewModel.selectedImageIDs == [url] {
-                        reloadBrowseScopeImage()
-                    }
+                shouldSkipPhoto: { [self] url in
+                    shouldSkipPhotoInAutoDevelopBatch(url)
+                },
+                onPhotoUpdated: { [self] url, updatedSettings, persistenceResult in
+                    syncAutoDraftPhotoUpdate(
+                        url,
+                        updatedSettings: updatedSettings,
+                        persistenceResult: persistenceResult,
+                        sourcePane: targetPane
+                    )
                 },
                 onComplete: { [self] result in
                     isBatchResultExpanded = false
                     lastBatchResult = result
-                    let deferredFaceURLs = pendingPostAutoDraftFaceScanURLs
-                    pendingPostAutoDraftFaceScanURLs.removeAll()
-                    if result.outcome != .cancelled, !deferredFaceURLs.isEmpty {
-                        enqueuePostImportFaceScan(for: deferredFaceURLs)
+                    if autoFaceScan, result.outcome != .cancelled {
+                        enqueuePostImportFaceScan(for: importedURLs)
                     }
                 }
             )
+            if !queued && autoFaceScan {
+                enqueuePostImportFaceScan(for: importedURLs)
+            }
         } else if autoFaceScan {
             enqueuePostImportFaceScan(for: importedURLs)
         }
@@ -3348,18 +3391,20 @@ struct ContentView: View {
                 pendingPostImportFaceScanFolders.append(folder)
             }
         }
-        if !faceRecognitionViewModel.isScanning {
+        if !faceRecognitionViewModel.isScanning && !isDrivingPostImportFaceScan {
             startNextPostImportFaceScan()
         }
     }
 
     private func startNextPostImportFaceScan() {
-        guard !faceRecognitionViewModel.isScanning,
+        guard !isDrivingPostImportFaceScan,
+              !faceRecognitionViewModel.isScanning,
               faceRecognitionViewModel.faceModelAvailability.isAvailable,
               !pendingPostImportFaceScanFolders.isEmpty else { return }
 
+        isDrivingPostImportFaceScan = true
         let targetFolder = pendingPostImportFaceScanFolders.removeFirst()
-        Task {
+        Task { @MainActor in
             let imageURLs = await Task.detached(priority: .utility) {
                 let entries = (try? FileManager.default.contentsOfDirectory(
                     at: targetFolder,
@@ -3372,10 +3417,33 @@ struct ContentView: View {
             }.value
 
             guard !imageURLs.isEmpty else {
+                isDrivingPostImportFaceScan = false
                 startNextPostImportFaceScan()
                 return
             }
-            _ = faceRecognitionViewModel.scanFolder(imageURLs: imageURLs, folderURL: targetFolder)
+            let submission = faceRecognitionViewModel.scheduleFolderScan(
+                imageURLs: imageURLs,
+                folderURL: targetFolder
+            )
+            switch submission.admission {
+            case .scheduled:
+                let completion = await submission.completion()
+                isDrivingPostImportFaceScan = false
+                if completion?.outcome == .cancelled {
+                    pendingPostImportFaceScanFolders.removeAll()
+                    return
+                }
+                startNextPostImportFaceScan()
+            case .refused(.scanAlreadyRunning):
+                // Another scan started while listing this folder; requeue it so the
+                // `isScanning` observer resumes once that scan finishes.
+                pendingPostImportFaceScanFolders.insert(targetFolder, at: 0)
+                isDrivingPostImportFaceScan = false
+            case .refused:
+                // Refused for a folder-specific reason; do not strand remaining folders.
+                isDrivingPostImportFaceScan = false
+                startNextPostImportFaceScan()
+            }
         }
     }
 
@@ -4549,9 +4617,9 @@ struct ContentView: View {
                             }
                         }
                         Spacer(minLength: 0)
-                        if let folder {
+                        if let targetURL = failure.url ?? folder?.appendingPathComponent(failure.filename) {
                             Button {
-                                revealInFinder(folder.appendingPathComponent(failure.filename))
+                                revealInFinder(targetURL)
                             } label: {
                                 Image(systemName: "folder")
                                     .font(.caption2)

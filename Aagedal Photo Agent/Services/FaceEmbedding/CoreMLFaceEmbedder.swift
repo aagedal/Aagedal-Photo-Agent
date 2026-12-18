@@ -400,13 +400,22 @@ nonisolated final class CoreMLFaceEmbedder: FaceEmbedder, @unchecked Sendable {
         return array
     }
 
-    private static func l2normalized(_ array: MLMultiArray) -> [Float] {
+    static func l2normalized(_ array: MLMultiArray) -> [Float] {
         let count = array.count
         var out = [Float](repeating: 0, count: count)
-        if array.dataType == .float32, count > 0 {
-            let src = array.dataPointer.assumingMemoryBound(to: Float32.self)
-            out.withUnsafeMutableBufferPointer { dst in
-                dst.baseAddress?.update(from: src, count: count)
+        if array.dataType == .float32, count > 0, isRowMajorContiguous(array) {
+            var copied = false
+            array.withUnsafeBytes { raw in
+                guard raw.count >= count * MemoryLayout<Float32>.stride,
+                      let srcBase = raw.baseAddress else { return }
+                let src = srcBase.assumingMemoryBound(to: Float32.self)
+                out.withUnsafeMutableBufferPointer { dst in
+                    dst.baseAddress?.update(from: src, count: count)
+                }
+                copied = true
+            }
+            if !copied {
+                for i in 0..<count { out[i] = array[i].floatValue }
             }
         } else {
             for i in 0..<count { out[i] = array[i].floatValue }
@@ -419,5 +428,20 @@ nonisolated final class CoreMLFaceEmbedder: FaceEmbedder, @unchecked Sendable {
             vDSP_vsmul(out, 1, &inv, &out, 1, vDSP_Length(count))
         }
         return out
+    }
+
+    private static func isRowMajorContiguous(_ array: MLMultiArray) -> Bool {
+        let shape = array.shape.map(\.intValue)
+        let strides = array.strides.map(\.intValue)
+        guard shape.count == strides.count, !shape.isEmpty else { return false }
+        var expectedStride = 1
+        for i in stride(from: shape.count - 1, through: 0, by: -1) {
+            let dim = shape[i]
+            if dim > 1 && strides[i] != expectedStride {
+                return false
+            }
+            expectedStride *= max(dim, 1)
+        }
+        return expectedStride == array.count
     }
 }

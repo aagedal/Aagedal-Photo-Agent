@@ -631,6 +631,103 @@ struct XMPSidecarService: Sendable {
         }
     }
 
+    /// Atomic read-modify-write of the Camera Raw block under the per-photo URL lock.
+    /// Verifies `imageURL` still exists before writing, merges against the latest sidecar
+    /// (or `fallbackExisting` when no sidecar exists yet), and returns the merged settings,
+    /// installed sidecar snapshot, and parsed XMP metadata so callers can keep live editor
+    /// baselines synchronized without causing stale-sidecar conflicts.
+    @MetadataSidecarFilesystemActor
+    func updateCameraRawAtomicallySerialized(
+        for imageURL: URL,
+        fallbackExisting: @escaping @Sendable () async throws -> CameraRawSettings?,
+        mutation: @escaping @Sendable (CameraRawSettings?) -> CameraRawSettings?
+    ) async throws -> (
+        merged: CameraRawSettings?,
+        hadExistingWithoutSidecar: Bool,
+        wroteSidecar: Bool,
+        snapshot: XMPSidecarWriteSnapshot?,
+        parsedXMP: IPTCMetadata?
+    ) {
+        if let rawURL = PhotoSidecarOwnership.developOwningRawSibling(of: imageURL, requiringFreshListing: true) {
+            throw StemSidecarDevelopOwnedByRawError(imageURL: imageURL, rawURL: rawURL)
+        }
+        return try await MetadataIOCoordinator.shared.withLock(MetadataIOKey.key(for: imageURL)) { @MetadataSidecarFilesystemActor in
+            guard FileManager.default.fileExists(atPath: imageURL.path) else {
+                throw CocoaError(.fileNoSuchFile)
+            }
+            let existingSidecarData = try self.fieldMutationData(for: imageURL)
+            let sidecarExisted = existingSidecarData != nil
+            let seededEmbedded: CameraRawSettings?
+            if sidecarExisted {
+                seededEmbedded = nil
+            } else {
+                seededEmbedded = try await fallbackExisting()
+            }
+
+            if !sidecarExisted {
+                let candidateMerged = mutation(seededEmbedded)
+                guard let candidateMerged, !candidateMerged.isEmpty else {
+                    return (
+                        merged: nil,
+                        hadExistingWithoutSidecar: seededEmbedded?.isEmpty == false,
+                        wroteSidecar: false,
+                        snapshot: nil,
+                        parsedXMP: nil
+                    )
+                }
+            }
+
+            let capturedState = OSAllocatedUnfairLock<(merged: CameraRawSettings?, snapshot: XMPSidecarWriteSnapshot?)>(
+                initialState: (nil, nil)
+            )
+            let wrote = try await self.updateXMPTransaction(
+                for: imageURL,
+                onlyIfExisting: false,
+                onInstalled: { snapshot in
+                    capturedState.withLock { $0.snapshot = snapshot }
+                }
+            ) { xmp in
+                let latestSidecar = XMPMetadataReader.parseMetadata(
+                    from: xmp,
+                    imageAspect: { ImagePixelAspect.aspect(at: imageURL) }
+                ).cameraRaw
+                let baseExisting = (latestSidecar?.isEmpty == false) ? latestSidecar : seededEmbedded
+                let updated = mutation(baseExisting)
+                capturedState.withLock { $0.merged = updated }
+                if let updated, !updated.isEmpty {
+                    XMPDataBuilder.applyCameraRaw(
+                        updated,
+                        imageAspect: self.imageAspectIfCropAngled(for: imageURL, crop: updated.crop),
+                        into: &xmp
+                    )
+                    xmp.creatorTool = SwiftExifWriteEngine.creatorTool
+                } else {
+                    XMPDataBuilder.removeCRSBlock(&xmp)
+                    xmp.creatorTool = SwiftExifWriteEngine.creatorTool
+                }
+            }
+
+            let (finalMerged, installedSnapshot) = capturedState.withLock { ($0.merged, $0.snapshot) }
+
+            let parsedXMP: IPTCMetadata?
+            if let data = installedSnapshot?.data, let parsed = try? XMPReader.readFromXML(data) {
+                parsedXMP = XMPMetadataReader.parseMetadata(
+                    from: parsed,
+                    imageAspect: { ImagePixelAspect.aspect(at: imageURL) }
+                )
+            } else {
+                parsedXMP = nil
+            }
+            return (
+                merged: finalMerged,
+                hadExistingWithoutSidecar: false,
+                wroteSidecar: wrote,
+                snapshot: installedSnapshot,
+                parsedXMP: parsedXMP
+            )
+        }
+    }
+
     func saveCameraRawOnly(_ settings: CameraRawSettings?, orientation: Int?, for imageURL: URL) throws {
         if let rawURL = PhotoSidecarOwnership.developOwningRawSibling(of: imageURL, requiringFreshListing: true) {
             guard let settings, !settings.isEmpty else { return }

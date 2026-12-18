@@ -259,6 +259,7 @@ struct ExpandedFaceManagementView: View {
                     OperationIssueDetailsPresenter.presentTrashIssues(result)
                 }
             }
+            .disabled(viewModel.isScanning(folderURL: folderURL))
             Button("Cancel", role: .cancel) {
                 groupToDelete = nil
             }
@@ -387,6 +388,7 @@ struct ExpandedFaceManagementView: View {
                 Button("Delete Face Data", role: .destructive) {
                     showDeleteAllFaceDataAlert = true
                 }
+                .disabled(viewModel.isScanning)
             } label: {
                 Label("More", systemImage: "ellipsis.circle")
             }
