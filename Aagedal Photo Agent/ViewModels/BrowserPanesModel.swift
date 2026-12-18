@@ -252,6 +252,7 @@ final class BrowserPanesModel {
             return remaining[min(tab, remaining.count - 1)]
         }
         updateTree { $0.remove(id) }
+        panes[index].cancelAutoDevelopBatch()
         panes.remove(at: index)
         persistedPaneIDs.removeValue(forKey: id)
         if activePaneID == id {

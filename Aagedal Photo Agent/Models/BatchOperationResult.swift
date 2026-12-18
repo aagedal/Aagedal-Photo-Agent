@@ -13,17 +13,20 @@ struct BatchOperationResult: Identifiable, Sendable {
         let displayName: String
         /// Bare source filename, used to reveal the source in Finder.
         let filename: String
+        /// Optional full source URL when the batch spans multiple subfolders.
+        let url: URL?
         /// Human-readable reason, when one is known.
         let reason: String?
 
-        init(displayName: String? = nil, filename: String, reason: String?) {
+        init(displayName: String? = nil, filename: String, url: URL? = nil, reason: String?) {
             self.displayName = displayName ?? filename
             self.filename = filename
+            self.url = url
             self.reason = reason
         }
 
-        init(filename: String, error: any Error) {
-            self.init(filename: filename, reason: error.localizedDescription)
+        init(filename: String, url: URL? = nil, error: any Error) {
+            self.init(filename: filename, url: url, reason: error.localizedDescription)
         }
     }
 

@@ -950,9 +950,14 @@ struct EditWorkspaceView: View {
             // folder's `visibleImages` exist. Once the scan finishes, select the first image so
             // metadata and preview load cleanly instead of idling with an empty selection.
             if wasLoading && !isLoading {
+                let previousURL = selectedImageURL
                 ensureAtLeastOneSelected()
+                // Only kick off a preview load here if `selectedImageURL` did not just change;
+                // when `ensureAtLeastOneSelected()` changed `selectedImageURL`, `onChange(of: selectedImageURL)`
+                // handles the single load without cancelling a duplicate first attempt.
                 if let url = selectedImageURL,
-                   previewSession.activeImageURL != url || (sourceCIImage == nil && !isLoadingPreview) {
+                   url == previousURL,
+                   previewSession.activeImageURL != url || (!previewSession.hasLoadedSourceCIImage && !isLoadingPreview) {
                     loadSelectedImagePreview()
                 }
             }
@@ -1164,8 +1169,13 @@ struct EditWorkspaceView: View {
                 guard canMutateSingleImageDevelop || browserViewModel.selectedImageIDs.count == 1 else { return }
                 performWhenSelectedImageReady("Template") { applyDevelopTemplate(template) }
             case .autoDraftSelected(let options):
-                guard canRunAutoDraft else { return }
-                runAutoDevelopDraft(options: options)
+                guard canMutateSingleImageDevelop || browserViewModel.selectedImageIDs.count == 1 else { return }
+                var resolvedOptions = options
+                resolvedOptions.useFaceDetection = autoDraftUseFaceDetection
+                performWhenSelectedImageReady("Auto Draft") {
+                    guard canRunAutoDraft else { return }
+                    runAutoDevelopDraft(options: resolvedOptions)
+                }
             case .openFolder, .openRecentFolder, .setRating, .setLabel,
                  .renderSelected, .advancedExportSelected, .renderAll,
                  .saveAsJPEG, .saveAsPNG, .archiveRAW,
@@ -4627,11 +4637,12 @@ struct EditWorkspaceView: View {
         syncViewportToMetal()
     }
 
-    private func commitEditAdjustments() {
+    @discardableResult
+    private func commitEditAdjustments() -> Bool {
         // The placeholder buffer of a still-loading photo must never reach its sidecar or a
         // named version (see `updateCameraRaw`).
-        guard isSelectedImageMetadataReady else { return }
-        guard !refusePrimaryDevelopIfNeeded() else { return }
+        guard isSelectedImageMetadataReady else { return false }
+        guard !refusePrimaryDevelopIfNeeded() else { return false }
         persistenceSession.performPersistence(
             hasChanges: metadataViewModel.hasChanges,
             editsNamedVersion: developVersionCatalog?.activeVersionID != nil,
@@ -4648,6 +4659,7 @@ struct EditWorkspaceView: View {
             },
             commitNamedVersion: scheduleActiveDevelopVersionSave
         )
+        return true
     }
 
     /// Commit a develop RESET. Like `commitEditAdjustments` it writes the cleared state to the
@@ -6084,6 +6096,8 @@ struct EditWorkspaceView: View {
         canEditSingleImage
             && isSelectedImageMetadataReady
             && sourceCIImage != nil
+            && !isDecodingFullResolution
+            && !isDevelopVersionTransitioning
             && !isRunningAutoDraft
     }
 
@@ -6119,7 +6133,7 @@ struct EditWorkspaceView: View {
             : .disabled
 
         autoDraftTask = Task {
-            let result = await Task.detached(priority: .userInitiated) { () -> AutoDevelopDraftResult? in
+            let worker = Task.detached(priority: .userInitiated) { () -> AutoDevelopDraftResult? in
                 guard !Task.isCancelled else { return nil }
                 return await AutoDevelopDraftService().generateDraftAsync(
                     for: source,
@@ -6128,7 +6142,12 @@ struct EditWorkspaceView: View {
                     options: options,
                     vlmAdvisor: vlmAdvisor
                 )
-            }.value
+            }
+            let result = await withTaskCancellationHandler {
+                await worker.value
+            } onCancel: {
+                worker.cancel()
+            }
 
             guard !Task.isCancelled,
                   autoDraftRequestID == requestID,
@@ -6151,9 +6170,11 @@ struct EditWorkspaceView: View {
                 )
             }
             renderPreview()
-            commitEditAdjustments()
-            browserViewModel.updateImagesInPlace([imageURL]) { image in
-                image.autoDraftReviewReason = result.diagnostics.reviewSummary
+            guard commitEditAdjustments() else { return }
+            if developVersionCatalog?.activeVersionID == nil {
+                browserViewModel.updateImagesInPlace([imageURL]) { image in
+                    image.autoDraftReviewReason = result.diagnostics.reviewSummary
+                }
             }
             workspaceSession.showNotice(result.diagnostics.summaryNotice)
         }

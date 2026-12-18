@@ -22,6 +22,7 @@ final class DevelopPreviewSessionCoordinator {
     private(set) var sourceImage: NSImage?
     private(set) var layerCardThumbnail: NSImage?
     private(set) var sourceCIImage: CIImage?
+    var hasLoadedSourceCIImage: Bool { sourceCIImage != nil }
 
     var isLoadingPreview = false
     var isDecodingFullResolution = false
@@ -153,6 +154,8 @@ final class DevelopPreviewSessionCoordinator {
         sourceImage = image
         sourceCIImage = ciImage
         sourceLoadedOrientation = orientation
+        isLoadingPreview = false
+        isDecodingFullResolution = false
         return true
     }
 
