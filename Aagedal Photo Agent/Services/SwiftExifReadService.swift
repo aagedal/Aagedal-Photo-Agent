@@ -145,6 +145,15 @@ final class SwiftExifReadService {
         return iptcMetadataFromDict(dict)
     }
 
+    /// Reads full metadata directly when the caller already holds
+    /// `MetadataIOCoordinator.shared.withLock(MetadataIOKey.key(for: url))`.
+    /// Avoids re-entering the non-reentrant per-URL coordinator lock during atomic sidecar writes.
+    nonisolated func readFullMetadataHoldingLock(url: URL) throws -> IPTCMetadata {
+        swiftExifReadLog.debug("readFullMetadataHoldingLock: \(url.lastPathComponent, privacy: .private(mask: .hash))")
+        guard let dict = readDict(for: url) else { return IPTCMetadata() }
+        return iptcMetadataFromDict(dict)
+    }
+
     /// Read full metadata for a single file plus a XMP-Description vs IPTC-Caption-Abstract conflict probe.
     func readFullMetadataWithConflictCheck(
         url: URL

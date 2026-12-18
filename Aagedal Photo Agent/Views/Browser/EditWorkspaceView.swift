@@ -1935,22 +1935,13 @@ struct EditWorkspaceView: View {
                             .accessibilityLabel("Auto Draft")
 
                             Menu {
-                                Button("Auto Draft (Fast)") {
+                                Button("Auto Draft") {
                                     runAutoDevelopDraft(options: AutoDevelopDraftOptions(
                                         adjustWhiteBalance: true,
                                         adjustTone: true,
                                         adjustColor: true,
                                         useFaceDetection: autoDraftUseFaceDetection,
                                         mode: .fast
-                                    ))
-                                }
-                                Button("Auto Draft (Advanced)") {
-                                    runAutoDevelopDraft(options: AutoDevelopDraftOptions(
-                                        adjustWhiteBalance: true,
-                                        adjustTone: true,
-                                        adjustColor: true,
-                                        useFaceDetection: autoDraftUseFaceDetection,
-                                        mode: .advanced
                                     ))
                                 }
                                 Divider()
@@ -4741,7 +4732,6 @@ struct EditWorkspaceView: View {
             image.cameraRawSettings = newSettings
             image.hasDevelopEdits = newSettings?.hasEffectiveEdits == true
             image.hasCropEdits = newSettings?.crop?.isEffectiveCrop == true
-            image.autoDraftReviewReason = nil
         }
         browserViewModel.thumbnailService.invalidateEditedThumbnail(for: url)
         // The full-screen cache's edited render was baked under the old settings.
@@ -6171,11 +6161,6 @@ struct EditWorkspaceView: View {
             }
             renderPreview()
             guard commitEditAdjustments() else { return }
-            if developVersionCatalog?.activeVersionID == nil {
-                browserViewModel.updateImagesInPlace([imageURL]) { image in
-                    image.autoDraftReviewReason = result.diagnostics.reviewSummary
-                }
-            }
             workspaceSession.showNotice(result.diagnostics.summaryNotice)
         }
     }

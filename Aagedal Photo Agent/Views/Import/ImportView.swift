@@ -651,17 +651,22 @@ struct ImportView: View {
     private var autoDraftSection: some View {
         GroupBox("After Import") {
             VStack(alignment: .leading, spacing: 10) {
-                VStack(alignment: .leading, spacing: 6) {
-                    Picker("Auto Draft", selection: $viewModel.configuration.autoDraftMode) {
-                        ForEach(ImportAutoDraftMode.allCases, id: \.self) { mode in
-                            Text(mode.displayName).tag(mode)
-                        }
-                    }
-                    .pickerStyle(.segmented)
+                VStack(alignment: .leading, spacing: 4) {
+                    Toggle(
+                        "Auto Draft imported photos",
+                        isOn: Binding(
+                            get: { viewModel.configuration.autoDraftMode != .off },
+                            set: { viewModel.configuration.autoDraftMode = $0 ? .fast : .off }
+                        )
+                    )
 
-                    Text(viewModel.configuration.autoDraftMode.description)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                    Text(
+                        viewModel.configuration.autoDraftMode != .off
+                            ? "Runs face-aware Auto Draft in the background on imported photos."
+                            : ImportAutoDraftMode.off.description
+                    )
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
                 }
 
                 Divider()

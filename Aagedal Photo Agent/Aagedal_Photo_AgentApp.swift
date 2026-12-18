@@ -284,12 +284,8 @@ struct Aagedal_Photo_AgentApp: App {
 
                 Divider()
 
-                Button("Auto Draft (Fast)") {
+                Button("Auto Draft") {
                     commandRouter.send(.autoDraftSelected(.all))
-                }
-
-                Button("Auto Draft (Advanced)") {
-                    commandRouter.send(.autoDraftSelected(.advanced))
                 }
 
                 Button("Reset All Edits") {
@@ -591,6 +587,14 @@ final class BackgroundOperationMonitor {
         let subject = summary.isEmpty ? "Background work" : summary.prefix(1).uppercased() + summary.dropFirst()
         let verb = operations.count > 1 ? "are" : "is"
         return "\(subject) \(verb) still running. Quit anyway? Quitting first waits for metadata writes, and offers to stop waiting if they take long; other work stops."
+    }
+
+    /// Alert text for the main-window close warning (⌘W): "An Auto Draft batch is still running. …".
+    nonisolated static func windowCloseWarningText(for operations: [String]) -> String {
+        let summary = summary(of: operations)
+        let subject = summary.isEmpty ? "Background work" : summary.prefix(1).uppercased() + summary.dropFirst()
+        let verb = operations.count > 1 ? "are" : "is"
+        return "\(subject) \(verb) still running. Close the main window anyway?"
     }
 
     init() {}

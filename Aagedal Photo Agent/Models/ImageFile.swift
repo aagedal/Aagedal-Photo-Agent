@@ -42,9 +42,6 @@ struct ImageFile: Identifiable, Hashable, Sendable {
     var hasC2PA: Bool
     var hasDevelopEdits: Bool
     var hasCropEdits: Bool
-    /// Transient session flag set when Auto Draft detects ambiguous lighting, skin exposure, or
-    /// heavy highlight conflict and recommends a quick manual check. Cleared on manual edit/reset.
-    var autoDraftReviewReason: String? = nil
     var cropRegion: ThumbnailCropRegion?
     var cameraRawSettings: CameraRawSettings?
     /// True once the metadata batch has read this photo's develop settings (sidecar + embedded,
@@ -171,7 +168,6 @@ struct ImageFile: Identifiable, Hashable, Sendable {
         self.hasC2PA = source.hasC2PA
         self.hasDevelopEdits = source.hasDevelopEdits
         self.hasCropEdits = source.hasCropEdits
-        self.autoDraftReviewReason = source.autoDraftReviewReason
         self.cropRegion = source.cropRegion
         self.cameraRawSettings = source.cameraRawSettings
         self.developSettingsLoaded = source.developSettingsLoaded
@@ -210,7 +206,6 @@ struct ImageFile: Identifiable, Hashable, Sendable {
         self.hasC2PA = source.hasC2PA
         self.hasDevelopEdits = source.hasDevelopEdits
         self.hasCropEdits = source.hasCropEdits
-        self.autoDraftReviewReason = source.autoDraftReviewReason
         self.cropRegion = source.cropRegion
         self.cameraRawSettings = source.cameraRawSettings
         self.developSettingsLoaded = source.developSettingsLoaded
