@@ -348,6 +348,7 @@ private struct TeamEditorView: View {
                         Button("Paste…") { showPaste = true }
                     } label: { Label("Import", systemImage: "square.and.arrow.down") }
                     .fixedSize()
+                    RosterTextFormatInfoButton()
                     Menu {
                         Button("PDF…") { exportPDF() }
                         Button("Roster text (.txt)…") { exportText() }

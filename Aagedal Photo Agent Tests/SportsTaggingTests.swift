@@ -835,3 +835,45 @@ private nonisolated final class MatchRosterFileIOProbe: @unchecked Sendable {
     var writeCount: Int { lock.withLock { writes } }
     var maximumConcurrentReads: Int { lock.withLock { maximumActiveReads } }
 }
+
+@Suite("Inline Match Setup team creation")
+struct InlineMatchTeamDraftTests {
+    @Test("Draft requires non-empty name and parses pasted roster lines")
+    func draftValidationAndParsing() {
+        var draft = InlineMatchTeamDraft()
+        #expect(!draft.canSave)
+
+        draft.name = "   "
+        #expect(!draft.canSave)
+
+        draft.name = "  Rosenborg BK  "
+        draft.sport = .football
+        draft.primaryColor = TeamKitColor(r: 1.0, g: 1.0, b: 1.0)
+        draft.rosterText = """
+        9 Erling Haaland
+        10, Martin Odegaard
+        invalid header line
+        7\tJoshua King
+        """
+        #expect(draft.canSave)
+
+        let team = draft.makeTeam()
+        #expect(team.name == "Rosenborg BK")
+        #expect(team.sport == .football)
+        #expect(team.roster.map(\.number) == [7, 9, 10])
+        #expect(team.roster.map(\.playerName) == ["Joshua King", "Erling Haaland", "Martin Odegaard"])
+    }
+
+    @Test("Merging imported roster text updates matching numbers and keeps existing players")
+    func mergeImportedText() {
+        var draft = InlineMatchTeamDraft(
+            name: "Away United",
+            rosterText: "9 Old Name\n11 Existing Player"
+        )
+        draft.mergeImportedText("9 New Name\n4 Defender")
+
+        let players = draft.parsedRoster
+        #expect(players.map(\.number) == [4, 9, 11])
+        #expect(players.map(\.playerName) == ["Defender", "New Name", "Existing Player"])
+    }
+}
