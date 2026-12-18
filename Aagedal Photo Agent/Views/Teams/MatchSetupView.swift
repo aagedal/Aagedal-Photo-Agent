@@ -60,9 +60,13 @@ nonisolated struct InlineMatchTeamDraft: Equatable, Sendable {
         !trimmedName.isEmpty
     }
 
-    mutating func mergeImportedText(_ text: String) {
+    @discardableResult
+    mutating func mergeImportedText(_ text: String) -> Bool {
+        let incoming = RosterTextImporter.merge(text, into: [])
+        guard !incoming.isEmpty else { return false }
         let merged = RosterTextImporter.merge(text, into: parsedRoster)
         rosterText = merged.map { "\($0.number) \($0.playerName)" }.joined(separator: "\n")
+        return true
     }
 
     func makeTeam(id: UUID = UUID(), now: Date = Date()) -> Team {
@@ -96,27 +100,36 @@ struct MatchSetupView: View {
     // Inline team creation state
     @State private var activeCreationSlot: MatchSetupTeamSlot?
     @State private var draft = InlineMatchTeamDraft()
+    @State private var draftParsedRosterCount = 0
     @State private var draftColor = Color(TeamKitColor(r: 0.2, g: 0.4, b: 0.9))
     @State private var isSavingInlineTeam = false
+    @State private var inlineSaveRequestID: UUID?
     @State private var inlineErrorMessage: String?
     @State private var textImportTask: Task<Void, Never>?
     @State private var textImportRequestID: UUID?
+    @State private var isSavingMatch = false
+    @State private var matchSaveErrorMessage: String?
 
     @Environment(\.dismiss) private var dismiss
 
     private var teams: [Team] { store.allTeams() }
 
+    private var validTeamIDs: Set<UUID> { Set(teams.map(\.id)) }
+
     private var canSave: Bool {
-        guard folderURL != nil, activeCreationSlot == nil else { return false }
+        guard folderURL != nil, activeCreationSlot == nil, !isSavingMatch else { return false }
+        let validIDs = validTeamIDs
         switch mode {
         case .team:
+            let validHome = homeID.flatMap { validIDs.contains($0) ? $0 : nil }
+            let validAway = awayID.flatMap { validIDs.contains($0) ? $0 : nil }
             // At least one team; if both are set they must differ. A photographer often only
             // carries their own squad's sheet — one team is enough to start resolving.
-            guard homeID != nil || awayID != nil else { return false }
-            if let homeID, let awayID, homeID == awayID { return false }
+            guard validHome != nil || validAway != nil else { return false }
+            if let validHome, let validAway, validHome == validAway { return false }
             return true
         case .event:
-            return eventID != nil
+            return eventID.map { validIDs.contains($0) } ?? false
         }
     }
 
@@ -147,6 +160,7 @@ struct MatchSetupView: View {
                         Text("Individual event").tag(MatchMode.event)
                     }
                     .pickerStyle(.segmented)
+                    .disabled(isSavingInlineTeam || isSavingMatch)
                 } footer: {
                     Text(mode == .team
                          ? "Two teams that may share a number, told apart by kit colour."
@@ -157,24 +171,25 @@ struct MatchSetupView: View {
 
                 if mode == .team {
                     Section {
-                        if teams.isEmpty && activeCreationSlot == nil {
-                            emptyLibraryCallout(slot: .home)
-                        } else {
+                        if !teams.isEmpty {
                             teamSlotRow(title: "Home", selection: $homeID, slot: .home)
                             teamSlotRow(title: "Away", selection: $awayID, slot: .away)
+                        } else if activeCreationSlot == nil {
+                            emptyLibraryCallout(slot: .home)
                         }
 
                         if let slot = activeCreationSlot, slot == .home || slot == .away {
                             inlineTeamCreator(for: slot)
                         }
 
-                        if !teams.isEmpty {
-                            HStack {
-                                Button("Manage All Teams…") { openTeamsLibrary() }
-                                    .buttonStyle(.link)
-                                    .font(.caption)
-                                Spacer()
+                        HStack {
+                            Button(teams.isEmpty ? "Open Teams Library…" : "Manage All Teams…") {
+                                openTeamsLibrary()
                             }
+                            .buttonStyle(.link)
+                            .font(.caption)
+                            .disabled(isSavingInlineTeam || isSavingMatch)
+                            Spacer()
                         }
                     } header: {
                         Text("Match teams")
@@ -195,23 +210,24 @@ struct MatchSetupView: View {
                     }
                 } else {
                     Section {
-                        if teams.isEmpty && activeCreationSlot == nil {
-                            emptyLibraryCallout(slot: .event)
-                        } else {
+                        if !teams.isEmpty {
                             teamSlotRow(title: "Athletes", selection: $eventID, slot: .event)
+                        } else if activeCreationSlot == nil {
+                            emptyLibraryCallout(slot: .event)
                         }
 
                         if activeCreationSlot == .event {
                             inlineTeamCreator(for: .event)
                         }
 
-                        if !teams.isEmpty {
-                            HStack {
-                                Button("Manage All Startlists…") { openTeamsLibrary() }
-                                    .buttonStyle(.link)
-                                    .font(.caption)
-                                Spacer()
+                        HStack {
+                            Button(teams.isEmpty ? "Open Teams Library…" : "Manage All Startlists…") {
+                                openTeamsLibrary()
                             }
+                            .buttonStyle(.link)
+                            .font(.caption)
+                            .disabled(isSavingInlineTeam || isSavingMatch)
+                            Spacer()
                         }
                     } header: {
                         Text("Startlist")
@@ -221,12 +237,21 @@ struct MatchSetupView: View {
                             .foregroundStyle(.secondary)
                     }
                 }
+
+                if let matchSaveErrorMessage {
+                    Section {
+                        Text(matchSaveErrorMessage)
+                            .font(.caption)
+                            .foregroundStyle(.red)
+                    }
+                }
             }
             .formStyle(.grouped)
 
             Divider()
             HStack(spacing: 12) {
                 Button("Close") { dismiss() }
+                    .disabled(isSavingInlineTeam || isSavingMatch)
                 if let hint = saveDisabledHint {
                     Text(hint)
                         .font(.caption)
@@ -239,12 +264,16 @@ struct MatchSetupView: View {
             .padding()
         }
         .frame(minWidth: 520, idealWidth: 520, maxWidth: 520, minHeight: 500, idealHeight: 580, maxHeight: 700)
+        .onChange(of: draft.rosterText) { _, _ in
+            draftParsedRosterCount = draft.parsedRoster.count
+        }
         .onChange(of: mode) { _, newMode in
-            // Keep any open inline creator aligned with the selected mode.
+            // Keep any open inline creator aligned with the selected mode while preserving typed text.
+            let targetSlot: MatchSetupTeamSlot = newMode == .team ? .home : .event
             if activeCreationSlot != nil {
-                startInlineCreation(for: newMode == .team ? .home : .event)
+                retargetInlineCreation(to: targetSlot)
             } else if teams.isEmpty {
-                startInlineCreation(for: newMode == .team ? .home : .event)
+                startInlineCreation(for: targetSlot)
             }
         }
         .task(id: folderURL) {
@@ -253,9 +282,12 @@ struct MatchSetupView: View {
             let roster = await viewModel.loadMatchRoster(for: folderURL)
             guard !Task.isCancelled else { return }
             mode = roster?.effectiveMode ?? .team
-            homeID = roster?.homeTeamID
-            awayID = roster?.awayTeamID
-            eventID = roster?.effectiveMode == .event ? roster?.homeTeamID : nil
+            let validIDs = Set(store.allTeams().map(\.id))
+            homeID = roster?.homeTeamID.flatMap { validIDs.contains($0) ? $0 : nil }
+            awayID = roster?.awayTeamID.flatMap { validIDs.contains($0) ? $0 : nil }
+            eventID = roster?.effectiveMode == .event
+                ? roster?.homeTeamID.flatMap { validIDs.contains($0) ? $0 : nil }
+                : nil
 
             // First-time guidance: when the Teams library is empty, open the inline
             // creator immediately so the user doesn't face empty dropdowns.
@@ -266,6 +298,7 @@ struct MatchSetupView: View {
         .onDisappear {
             textImportTask?.cancel()
             textImportRequestID = nil
+            inlineSaveRequestID = nil
         }
         .sheet(isPresented: $showTeamsLibrary, onDismiss: handleTeamsLibraryDismissed) {
             TeamsLibraryView()
@@ -275,21 +308,30 @@ struct MatchSetupView: View {
     @ViewBuilder
     private var saveAndResolveButton: some View {
         let button = Button("Save & Resolve") {
-            guard let folderURL else { return }
+            guard let folderURL, !isSavingMatch else { return }
+            isSavingMatch = true
+            matchSaveErrorMessage = nil
             Task {
+                defer { isSavingMatch = false }
+                let saved: Bool
                 switch mode {
                 case .team:
-                    await viewModel.setMatchTeams(
+                    saved = await viewModel.setMatchTeams(
                         homeTeamID: homeID,
                         awayTeamID: awayID,
                         folderURL: folderURL
                     )
                 case .event:
-                    await viewModel.setEventStartlist(teamID: eventID, folderURL: folderURL)
+                    saved = await viewModel.setEventStartlist(teamID: eventID, folderURL: folderURL)
                 }
                 guard !Task.isCancelled else { return }
                 viewModel.runSportsResolution()
-                // Close automatically when resolution completes without needing
+                if !saved {
+                    matchSaveErrorMessage = viewModel.errorMessage
+                        ?? "The match setup for this folder couldn't be saved."
+                    return
+                }
+                // Close automatically when persistence and resolution complete without needing
                 // colour-mapping confirmation or manual ambiguous-number disambiguation.
                 if viewModel.pendingColorClusterConfirmation == nil
                     && viewModel.ambiguousNumberDetections.isEmpty {
@@ -338,7 +380,7 @@ struct MatchSetupView: View {
                 startInlineCreation(for: slot)
             }
             .controlSize(.small)
-            .disabled(activeCreationSlot == slot)
+            .disabled(activeCreationSlot == slot || isSavingInlineTeam || isSavingMatch)
             .help("Create a new \(slot == .event ? "startlist" : "team") and assign it to \(title)")
         }
     }
@@ -351,7 +393,7 @@ struct MatchSetupView: View {
 
     @ViewBuilder
     private func inlineTeamCreator(for slot: MatchSetupTeamSlot) -> some View {
-        let parsedCount = draft.parsedRoster.count
+        let parsedCount = draftParsedRosterCount
 
         VStack(alignment: .leading, spacing: 10) {
             HStack {
@@ -363,6 +405,7 @@ struct MatchSetupView: View {
                         cancelInlineCreation()
                     }
                     .controlSize(.small)
+                    .disabled(isSavingInlineTeam)
                 }
             }
 
@@ -376,6 +419,7 @@ struct MatchSetupView: View {
 
             TextField("Name", text: $draft.name, prompt: Text(slot.namePlaceholder))
                 .textFieldStyle(.roundedBorder)
+                .disabled(isSavingInlineTeam)
 
             if slot != .event {
                 HStack(spacing: 12) {
@@ -385,9 +429,11 @@ struct MatchSetupView: View {
                         }
                     }
                     .frame(maxWidth: .infinity)
+                    .disabled(isSavingInlineTeam)
 
                     ColorPicker("Kit colour", selection: $draftColor, supportsOpacity: false)
                         .fixedSize()
+                        .disabled(isSavingInlineTeam)
                 }
             }
 
@@ -403,6 +449,7 @@ struct MatchSetupView: View {
                         importRosterTextFile()
                     }
                     .controlSize(.small)
+                    .disabled(isSavingInlineTeam)
                     RosterTextFormatInfoButton(isEventStartlist: slot == .event)
                 }
 
@@ -417,8 +464,11 @@ struct MatchSetupView: View {
                             RoundedRectangle(cornerRadius: 6)
                                 .strokeBorder(.separator)
                         )
+                        .disabled(isSavingInlineTeam)
                     if draft.rosterText.isEmpty {
-                        Text("One per line, e.g.\n9 Erling Haaland\n10 Martin Ødegaard")
+                        Text(slot == .event
+                             ? "One per line, e.g.\n101 Jakob Ingebrigtsen\n102 Karsten Warholm"
+                             : "One per line, e.g.\n9 Erling Haaland\n10 Martin Ødegaard")
                             .font(.system(.callout, design: .monospaced))
                             .foregroundStyle(.tertiary)
                             .padding(.horizontal, 9)
@@ -438,7 +488,9 @@ struct MatchSetupView: View {
                 if !teams.isEmpty {
                     Spacer()
                 } else {
-                    Text("You can also add players later in Manage All Teams.")
+                    Text(slot == .event
+                         ? "You can also add athletes later in Teams Library."
+                         : "You can also add players later in Teams Library.")
                         .font(.caption2)
                         .foregroundStyle(.tertiary)
                     Spacer()
@@ -461,6 +513,8 @@ struct MatchSetupView: View {
     }
 
     private func startInlineCreation(for slot: MatchSetupTeamSlot) {
+        textImportTask?.cancel()
+        textImportRequestID = nil
         inlineErrorMessage = nil
         draft = InlineMatchTeamDraft(
             name: "",
@@ -468,6 +522,15 @@ struct MatchSetupView: View {
             primaryColor: slot.defaultKitColor,
             rosterText: ""
         )
+        draftParsedRosterCount = 0
+        draftColor = Color(slot.defaultKitColor)
+        activeCreationSlot = slot
+    }
+
+    private func retargetInlineCreation(to slot: MatchSetupTeamSlot) {
+        inlineErrorMessage = nil
+        draft.sport = slot == .event ? .athletics : .football
+        draft.primaryColor = slot.defaultKitColor
         draftColor = Color(slot.defaultKitColor)
         activeCreationSlot = slot
     }
@@ -481,15 +544,29 @@ struct MatchSetupView: View {
 
     private func saveInlineTeam(for slot: MatchSetupTeamSlot) {
         guard draft.canSave, !isSavingInlineTeam else { return }
+        textImportTask?.cancel()
+        textImportRequestID = nil
         draft.primaryColor = draftColor.teamKitColor
         let team = draft.makeTeam()
+        let requestID = UUID()
+        inlineSaveRequestID = requestID
         isSavingInlineTeam = true
         inlineErrorMessage = nil
 
         Task { @MainActor in
-            defer { isSavingInlineTeam = false }
+            defer {
+                if inlineSaveRequestID == requestID {
+                    isSavingInlineTeam = false
+                    inlineSaveRequestID = nil
+                }
+            }
             do {
                 try await store.upsert(team)
+                guard inlineSaveRequestID == requestID else { return }
+                guard store.team(byID: team.id) != nil else {
+                    inlineErrorMessage = "Couldn't save \(slot == .event ? "startlist" : "team"): storage changed while saving. Please try again."
+                    return
+                }
                 switch slot {
                 case .home:
                     homeID = team.id
@@ -502,8 +579,10 @@ struct MatchSetupView: View {
                 }
                 activeCreationSlot = nil
                 draft = InlineMatchTeamDraft()
+                draftParsedRosterCount = 0
             } catch {
-                inlineErrorMessage = "Couldn't save team: \(error.localizedDescription)"
+                guard inlineSaveRequestID == requestID else { return }
+                inlineErrorMessage = "Couldn't save \(slot == .event ? "startlist" : "team"). \(UserFacingErrorCause.sentence(for: error))"
             }
         }
     }
@@ -528,11 +607,15 @@ struct MatchSetupView: View {
                 )
                 guard textImportRequestID == requestID else { return }
                 if case .loaded(let snapshot) = result {
-                    draft.mergeImportedText(snapshot.text)
+                    if draft.mergeImportedText(snapshot.text) {
+                        draftParsedRosterCount = draft.parsedRoster.count
+                    } else {
+                        inlineErrorMessage = "No valid rows found in \(url.lastPathComponent). Expected one entry per line (number then name)."
+                    }
                 }
             } catch {
                 guard textImportRequestID == requestID else { return }
-                inlineErrorMessage = error.localizedDescription
+                inlineErrorMessage = UserFacingErrorCause.sentence(for: error)
             }
             guard textImportRequestID == requestID else { return }
             textImportRequestID = nil
@@ -546,23 +629,35 @@ struct MatchSetupView: View {
     }
 
     private func handleTeamsLibraryDismissed() {
+        textImportTask?.cancel()
+        textImportRequestID = nil
+
+        // Prune any team IDs deleted while the Teams library sheet was open.
+        let validIDs = Set(teams.map(\.id))
+        if let currentHome = homeID, !validIDs.contains(currentHome) { homeID = nil }
+        if let currentAway = awayID, !validIDs.contains(currentAway) { awayID = nil }
+        if let currentEvent = eventID, !validIDs.contains(currentEvent) { eventID = nil }
+
         // If the user created a single new team inside the library sheet and a match slot is
         // still empty, select it automatically so they don't have to hunt for it in the picker.
         let addedTeams = teams.filter { !teamIDsBeforeLibrary.contains($0.id) }
-        guard addedTeams.count == 1, let newTeam = addedTeams.first else { return }
-        switch mode {
-        case .team:
-            if homeID == nil {
-                homeID = newTeam.id
-            } else if awayID == nil && homeID != newTeam.id {
-                awayID = newTeam.id
+        if addedTeams.count == 1, let newTeam = addedTeams.first {
+            switch mode {
+            case .team:
+                if homeID == nil {
+                    homeID = newTeam.id
+                } else if awayID == nil && homeID != newTeam.id {
+                    awayID = newTeam.id
+                }
+            case .event:
+                if eventID == nil {
+                    eventID = newTeam.id
+                }
             }
-        case .event:
-            if eventID == nil {
-                eventID = newTeam.id
-            }
+            activeCreationSlot = nil
+        } else if teams.isEmpty && activeCreationSlot == nil {
+            startInlineCreation(for: mode == .team ? .home : .event)
         }
-        activeCreationSlot = nil
     }
 
     private func confirmationSection(_ cluster: TeamColorClusterer.ClusterResult) -> some View {
@@ -582,18 +677,38 @@ struct MatchSetupView: View {
             }
             HStack {
                 Button("Looks right") {
+                    guard !isSavingMatch else { return }
+                    isSavingMatch = true
+                    matchSaveErrorMessage = nil
                     Task {
-                        await viewModel.confirmClusterMapping(flip: false)
+                        defer { isSavingMatch = false }
+                        let saved = await viewModel.confirmClusterMapping(flip: false)
+                        if !saved {
+                            matchSaveErrorMessage = viewModel.errorMessage
+                                ?? "The match setup for this folder couldn't be saved."
+                            return
+                        }
                         if viewModel.ambiguousNumberDetections.isEmpty { dismiss() }
                     }
                 }
-                    .buttonStyle(.borderedProminent)
+                .buttonStyle(.borderedProminent)
+                .disabled(isSavingMatch)
                 Button("Flip teams") {
+                    guard !isSavingMatch else { return }
+                    isSavingMatch = true
+                    matchSaveErrorMessage = nil
                     Task {
-                        await viewModel.confirmClusterMapping(flip: true)
+                        defer { isSavingMatch = false }
+                        let saved = await viewModel.confirmClusterMapping(flip: true)
+                        if !saved {
+                            matchSaveErrorMessage = viewModel.errorMessage
+                                ?? "The match setup for this folder couldn't be saved."
+                            return
+                        }
                         if viewModel.ambiguousNumberDetections.isEmpty { dismiss() }
                     }
                 }
+                .disabled(isSavingMatch)
             }
         }
     }

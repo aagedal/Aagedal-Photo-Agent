@@ -171,7 +171,10 @@ final class CollectionViewGridController: NSViewController, NSCollectionViewDele
     /// appear together; only the active pane's grid may take focus.
     private func takeKeyboardFocusIfAppropriate() {
         guard isActivePane,
+              !view.isHiddenOrHasHiddenAncestor,
               let window = view.window,
+              window.isKeyWindow,
+              window.attachedSheet == nil,
               window.firstResponder !== collectionView,
               !(window.firstResponder is NSText),
               !(window.firstResponder is NSTextField) else { return }
@@ -280,7 +283,7 @@ final class CollectionViewGridController: NSViewController, NSCollectionViewDele
                 }
                 guard !Task.isCancelled, let self, !self.isTornDown else { return }
                 guard viewModel.shouldRestoreGridFocus else { continue }
-                self.view.window?.makeFirstResponder(self.collectionView)
+                self.takeKeyboardFocusIfAppropriate()
                 viewModel.shouldRestoreGridFocus = false
             }
         })

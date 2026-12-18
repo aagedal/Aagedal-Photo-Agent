@@ -876,4 +876,20 @@ struct InlineMatchTeamDraftTests {
         #expect(players.map(\.number) == [4, 9, 11])
         #expect(players.map(\.playerName) == ["Defender", "New Name", "Existing Player"])
     }
+
+    @Test("RosterTextImporter strips UTF-8 BOM on line 1 and zero-row import keeps existing draft text")
+    func bomHandlingAndZeroRowImportPreservation() {
+        let bomText = "\u{FEFF}9 Erling Haaland\n10 Martin Ødegaard"
+        let parsed = RosterTextImporter.merge(bomText, into: [])
+        #expect(parsed.map(\.number) == [9, 10])
+        #expect(parsed.map(\.playerName) == ["Erling Haaland", "Martin Ødegaard"])
+
+        var draft = InlineMatchTeamDraft(
+            name: "Home FC",
+            rosterText: "in-progress unparsed notes\n9 Erling Haaland"
+        )
+        let merged = draft.mergeImportedText("Header only\nNo numbers here")
+        #expect(!merged)
+        #expect(draft.rosterText == "in-progress unparsed notes\n9 Erling Haaland")
+    }
 }
