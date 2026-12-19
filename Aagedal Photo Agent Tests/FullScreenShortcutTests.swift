@@ -391,14 +391,26 @@ private final class CaptionOwnershipTestWindow: NSWindow {
 @Suite("Full-screen native macOS Space compatibility & face preview selection")
 @MainActor
 struct FullScreenWindowSpaceAndFacePreviewTests {
-    @Test("Full-screen preview uses auxiliary Space behavior instead of .fullScreenPrimary")
+    @Test("Full-screen preview uses auxiliary Space behavior and sits above statusBar without eclipsing popups")
     func fullScreenBehaviorAllowsActiveNativeFullScreenSpace() {
         let behavior = FullScreenWindowBehavior.collectionBehavior
         #expect(behavior.contains(.fullScreenAuxiliary))
         #expect(behavior.contains(.moveToActiveSpace))
         #expect(behavior.contains(.ignoresCycle))
         #expect(!behavior.contains(.fullScreenPrimary))
-        #expect(FullScreenWindowBehavior.windowLevel == .mainMenu + 1)
+        #expect(FullScreenWindowBehavior.windowLevel.rawValue > NSWindow.Level.statusBar.rawValue)
+        #expect(FullScreenWindowBehavior.windowLevel.rawValue < NSWindow.Level.popUpMenu.rawValue)
+
+        // Regular Desktop Space: hide menu bar & dock.
+        let desktopOptions = FullScreenWindowBehavior.presentationOptions(for: [])
+        #expect(desktopOptions?.contains(.hideMenuBar) == true)
+        #expect(desktopOptions?.contains(.hideDock) == true)
+
+        // Native macOS Full Screen Space: leave presentation options untouched to avoid AppKit exception.
+        let nativeFullScreenOptions = FullScreenWindowBehavior.presentationOptions(
+            for: [.fullScreen, .autoHideMenuBar, .autoHideDock]
+        )
+        #expect(nativeFullScreenOptions == nil)
     }
 
     @Test("FaceSelectionState preview target resolves focused face for single and multi-select")

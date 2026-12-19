@@ -3442,6 +3442,54 @@ struct DevelopMetalPreviewSessionCoordinatorTests {
         #expect(coordinator.sourceSessionGeneration == nil)
     }
 
+    @Test("prewarm constructs and warms the pipeline without activating the workspace")
+    func prewarmCreatesPipelineOnceBeforeBeginWorkspace() {
+        var factoryCalls = 0
+        var warmupCalls = 0
+        let coordinator = DevelopMetalPreviewSessionCoordinator(
+            pipelineFactory: {
+                factoryCalls += 1
+                return MetalLivePreviewPipeline(
+                    device: MetalPreviewView.Coordinator.device,
+                    commandQueue: MetalPreviewView.Coordinator.commandQueue,
+                    enablesSpeculativePrecache: false
+                )
+            },
+            warmup: { _ in
+                warmupCalls += 1
+            }
+        )
+
+        coordinator.prewarmPipelineIfNeeded()
+        #expect(!coordinator.isWorkspaceActive)
+        #expect(coordinator.pipeline != nil)
+        #expect(factoryCalls == 1)
+        #expect(warmupCalls == 1)
+
+        // Repeated prewarm and subsequent workspace entry reuse the warmed pipeline.
+        coordinator.prewarmPipelineIfNeeded()
+        coordinator.beginWorkspace()
+        #expect(coordinator.isWorkspaceActive)
+        #expect(factoryCalls == 1)
+        #expect(warmupCalls == 1)
+    }
+
+    @Test("MetalPipelineStateCache prewarms every Develop and Scope shader")
+    func metalPipelineStateCachePrewarmCompilesShaders() {
+        let device = MetalPreviewView.Coordinator.device
+        MetalPipelineStateCache.shared.prewarmDevelopAndScopePipelines(device: device)
+        #expect(MetalPipelineStateCache.shared.hasPrewarmedDevelopAndScopePipelines(for: device))
+        for name in MetalPipelineStateCache.developAndScopeComputeFunctionNames {
+            #expect(
+                MetalPipelineStateCache.shared.computePipelineState(
+                    device: device,
+                    functionName: name
+                ) != nil,
+                "Expected compiled compute pipeline state for \(name)"
+            )
+        }
+    }
+
     @Test("edit workspace delegates raw Metal preview ownership")
     func sourceContract() throws {
         let workspace = URL(fileURLWithPath: #filePath)
@@ -3453,9 +3501,18 @@ struct DevelopMetalPreviewSessionCoordinatorTests {
             ),
             encoding: .utf8
         )
+        let contentSource = try String(
+            contentsOf: workspace.appendingPathComponent(
+                "Aagedal Photo Agent/ContentView.swift"
+            ),
+            encoding: .utf8
+        )
 
         #expect(source.contains(
-            "@State private var metalSession = DevelopMetalPreviewSessionCoordinator()"
+            "let metalSession: DevelopMetalPreviewSessionCoordinator"
+        ))
+        #expect(contentSource.contains(
+            "@State private var developMetalSession = DevelopMetalPreviewSessionCoordinator()"
         ))
         #expect(source.contains("metalSession.beginWorkspace()"))
         #expect(source.contains("metalSession.beginImageSession(previewSession.sessionGeneration)"))

@@ -304,6 +304,36 @@ struct DevelopSourceDecodeServiceTests {
         #expect(abs(screenAspect - 1.5) < 0.005)
     }
 
+    @Test("parking an outgoing screen-res RAW texture makes back-navigation an instant cache hit")
+    @MainActor
+    func parkOutgoingSourceTextureEnablesInstantBackNavigation() throws {
+        guard let device = MTLCreateSystemDefaultDevice(),
+              let queue = device.makeCommandQueue(),
+              let pipeline = MetalLivePreviewPipeline(device: device, commandQueue: queue)
+        else { return }
+        let urlA = URL(fileURLWithPath: "/tmp/develop-nav-a.arw")
+        pipeline.uploadSourceImage(Self.twoToneImage(), exifOrientation: 1)
+        #expect(!pipeline.hasCachedTexture(for: urlA, exifOrientation: 1, decodeMaxPixelSize: 2_048))
+
+        pipeline.parkCurrentSourceInSpeculativeCache(
+            for: urlA,
+            neutralTemperature: 5_400,
+            neutralTint: -4,
+            exifOrientation: 1,
+            decodeMaxPixelSize: 2_048
+        )
+        #expect(pipeline.hasCachedTexture(for: urlA, exifOrientation: 1, decodeMaxPixelSize: 2_048))
+
+        // Transition to another session, then return to A: promoted directly from cache.
+        pipeline.beginSourceImageSession(2)
+        let promoted = try #require(
+            pipeline.applyCachedTexture(for: urlA, exifOrientation: 1, decodeMaxPixelSize: 2_048)
+        )
+        #expect(promoted.neutralTemperature == 5_400)
+        #expect(promoted.neutralTint == -4)
+        #expect(pipeline.hasSourceTexture)
+    }
+
     @Test("the Develop view delegates concrete decode and materialization")
     func editWorkspaceSourceContract() throws {
         let workspace = URL(fileURLWithPath: #filePath)

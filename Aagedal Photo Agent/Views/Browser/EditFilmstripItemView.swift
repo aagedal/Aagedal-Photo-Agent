@@ -7,6 +7,20 @@ struct EditFilmstripItemView: View {
 
     @State private var thumbnail: NSImage?
     @State private var thumbnailURL: URL?
+    @State private var thumbnailWasEdited: Bool
+
+    init(image: ImageFile, thumbnailService: ThumbnailService, isSelected: Bool) {
+        self.image = image
+        self.thumbnailService = thumbnailService
+        self.isSelected = isSelected
+        let preferOriginal = image.cameraRawSettings?.isEmpty ?? true
+        let seeded = thumbnailService.thumbnail(for: image.url, preferOriginal: preferOriginal)
+        _thumbnail = State(initialValue: seeded)
+        _thumbnailURL = State(initialValue: seeded != nil ? image.url : nil)
+        _thumbnailWasEdited = State(
+            initialValue: seeded != nil && !preferOriginal && thumbnailService.hasEditedThumbnail(for: image.url)
+        )
+    }
 
     /// Re-render when the image or its Develop settings change, like the browser grid.
     private struct ThumbnailRequest: Equatable {
@@ -116,25 +130,44 @@ struct EditFilmstripItemView: View {
             let url = image.url
             let orientation = image.exifOrientation
             guard let settings = image.cameraRawSettings, !settings.isEmpty else {
+                if thumbnailURL == url, thumbnail != nil, !thumbnailWasEdited {
+                    return
+                }
+                if let cached = thumbnailService.thumbnail(for: url, preferOriginal: true) {
+                    thumbnail = cached
+                    thumbnailURL = url
+                    thumbnailWasEdited = false
+                    return
+                }
                 let original = await thumbnailService.loadThumbnail(for: url)
                 guard !Task.isCancelled else { return }
                 thumbnail = original
                 thumbnailURL = url
+                thumbnailWasEdited = false
                 return
             }
-            // Show the original first only when nothing for this image is on screen yet; a
-            // settings change keeps the previous render until the edited one replaces it.
+            // Show the cached or original thumbnail first only when nothing for this image is on
+            // screen yet; a settings change keeps the previous render until the edited one replaces it.
             if thumbnailURL != url || thumbnail == nil {
-                let original = await thumbnailService.loadThumbnail(for: url)
-                guard !Task.isCancelled else { return }
-                thumbnail = original
-                thumbnailURL = url
+                if let cached = thumbnailService.thumbnail(for: url, preferOriginal: false) {
+                    thumbnail = cached
+                    thumbnailURL = url
+                    thumbnailWasEdited = thumbnailService.hasEditedThumbnail(for: url)
+                } else {
+                    let original = await thumbnailService.loadThumbnail(for: url)
+                    guard !Task.isCancelled else { return }
+                    thumbnail = original
+                    thumbnailURL = url
+                    thumbnailWasEdited = false
+                }
             }
             let edited = await thumbnailService.renderEditedThumbnail(
                 for: url, settings: settings, exifOrientation: orientation
             )
             guard !Task.isCancelled, let edited else { return }
             thumbnail = edited
+            thumbnailURL = url
+            thumbnailWasEdited = true
         }
     }
 }

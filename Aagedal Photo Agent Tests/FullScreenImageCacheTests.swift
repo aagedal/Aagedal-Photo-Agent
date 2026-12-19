@@ -5,6 +5,7 @@ import Foundation
 import CoreGraphics
 import CoreImage
 import ImageIO
+import os
 import UniformTypeIdentifiers
 @testable import Aagedal_Photo_Agent
 
@@ -1146,6 +1147,55 @@ struct FullScreenImageCacheTests {
         #expect(prefetchedPSD?.height == 160)
         #expect(cache.cachedImage(for: psdURL, orientation: 1, renderToken: "none", isEdited: true) == nil)
     }
+
+    @Test("Tracked pre-cache hands off in-flight decode to awaitPrefetchedImage and normalizes native HDR tokens")
+    func trackedPreCacheHandoffAndHDRNormalization() async throws {
+        var rawSettings = CameraRawSettings()
+        rawSettings.exposure2012 = 0.5
+        let normalized = FullScreenImageCache.hdrNormalized(rawSettings, isNativeHDR: true)
+        #expect(normalized?.hdrEditMode == 1)
+        let sdrUnchanged = FullScreenImageCache.hdrNormalized(rawSettings, isNativeHDR: false)
+        #expect(sdrUnchanged?.hdrEditMode == nil)
+
+        let url = try makeTempPNG()
+        defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+        let pixels = try #require(FullScreenImageCache.loadDownsampled(from: url, maxPixelSize: 256))
+        let cache = FullScreenImageCache(memoryCoordinator: isolatedPrefetchCoordinator())
+        let token = FullScreenImageCache.renderToken(settings: normalized, isEdited: true)
+
+        let started = AsyncStream<Void>.makeStream()
+        let release = AsyncStream<Void>.makeStream()
+        let preCacheTask = Task {
+            await cache.runTrackedPreCache(
+                for: url,
+                orientation: 1,
+                renderToken: token,
+                isEdited: true
+            ) {
+                started.continuation.yield(())
+                for await _ in release.stream { break }
+                return pixels
+            }
+        }
+        for await _ in started.stream { break }
+
+        let consumer = Task {
+            await cache.awaitPrefetchedImage(
+                for: url,
+                orientation: 1,
+                renderToken: token,
+                isEdited: true
+            )
+        }
+        await Task.yield()
+        release.continuation.yield(())
+
+        let joined = await consumer.value
+        let preCached = await preCacheTask.value
+        #expect(joined != nil)
+        #expect(preCached != nil)
+        #expect(joined === pixels)
+    }
 }
 
 @Suite("ThumbnailDecodeGate")
@@ -1193,6 +1243,40 @@ struct ThumbnailDecodeGateTests {
         let livePermit = await liveWaiter.value
         #expect(livePermit)
         await gate.release()
+    }
+
+    @Test("Visible cell requests acquire permits ahead of queued prefetch requests")
+    func visibleWaiterPreemptsPrefetchWaiter() async {
+        let gate = ThumbnailDecodeGate(limit: 1)
+        #expect(await gate.acquire(priority: .visible))
+
+        let order = OSAllocatedUnfairLock(initialState: [String]())
+        let prefetchWaiter = Task {
+            let acquired = await gate.acquire(priority: .prefetch)
+            if acquired {
+                order.withLock { $0.append("prefetch") }
+                await gate.release()
+            }
+        }
+        while await gate.pendingWaiterCount < 1 {
+            await Task.yield()
+        }
+
+        let visibleWaiter = Task {
+            let acquired = await gate.acquire(priority: .visible)
+            if acquired {
+                order.withLock { $0.append("visible") }
+                await gate.release()
+            }
+        }
+        while await gate.pendingWaiterCount < 2 {
+            await Task.yield()
+        }
+
+        await gate.release()
+        await visibleWaiter.value
+        await prefetchWaiter.value
+        #expect(order.withLock { $0 } == ["visible", "prefetch"])
     }
 }
 

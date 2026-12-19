@@ -44,6 +44,12 @@ actor CaptionVoiceMemoStatusService {
     /// record nor a same-stem WAV resolve without per-photo stats or a full directory listing.
     private struct FolderIndex {
         let folderModificationDate: Date
+        /// High-resolution POSIX mtime (seconds + nanoseconds) from `stat()`. On nanosecond-
+        /// precision filesystems (APFS), distinct directory mutations have distinct `tv_nsec`
+        /// values, so a newly modified folder can be cached safely without a 3-second uncached
+        /// window that would otherwise run `contentsOfDirectory` once per visible grid cell.
+        let mtimeSeconds: Int64
+        let mtimeNanoseconds: Int64
         /// Every entry name (hidden included), NFC + lowercased: a superset of what the
         /// case/normalization-insensitive record existence checks could find.
         let entryNames: Set<String>
@@ -52,7 +58,7 @@ actor CaptionVoiceMemoStatusService {
         /// Entry names grouped by stem, only for stems that have a WAV. The unlinked-memo
         /// probe result depends only on these files, so their stat identities key its cache.
         let wavStemEntries: [String: [String]]
-        /// Whether this listing may be reused (its folder date was safely in the past).
+        /// Whether this listing may be reused (either nanosecond-stamped or safely in the past).
         let isSettled: Bool
     }
     private var folderIndexes: [String: FolderIndex] = [:]
@@ -142,11 +148,14 @@ actor CaptionVoiceMemoStatusService {
     /// fall through to the full lookup/discovery path).
     private func folderIndex(for imageURL: URL) -> FolderIndex? {
         let folder = imageURL.standardizedFileURL.deletingLastPathComponent()
-        // Fresh URL: never answer from a cached resource value. Entry additions, removals and
-        // renames advance the directory's modification date, which keys the listing.
-        guard let modified = try? URL(fileURLWithPath: folder.path)
-            .resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate else { return nil }
-        if let cached = folderIndexes[folder.path], cached.folderModificationDate == modified {
+        var st = stat()
+        guard stat(folder.path, &st) == 0 else { return nil }
+        let mtimeSec = Int64(st.st_mtimespec.tv_sec)
+        let mtimeNsec = Int64(st.st_mtimespec.tv_nsec)
+        let modified = Date(timeIntervalSince1970: TimeInterval(mtimeSec) + TimeInterval(mtimeNsec) / 1_000_000_000)
+        if let cached = folderIndexes[folder.path],
+           cached.mtimeSeconds == mtimeSec,
+           cached.mtimeNanoseconds == mtimeNsec {
             return cached
         }
         guard let names = try? FileManager.default.contentsOfDirectory(atPath: folder.path) else { return nil }
@@ -161,10 +170,14 @@ actor CaptionVoiceMemoStatusService {
                 if wavStems.contains(stem) { wavStemEntries[stem, default: []].append(name) }
             }
         }
-        // Reuse a listing only once the folder date is safely in the past, so a later change
-        // on a coarse-timestamp volume (FAT: 2 s) cannot land on the same recorded date.
-        let isSettled = Date().timeIntervalSince(modified) > 3
+        // Nanosecond-precision filesystems (APFS) advance `tv_nsec` on every mutation, so we can
+        // reuse the listing immediately without thrashing `contentsOfDirectory` per scrolling cell.
+        // Coarse-timestamp volumes (FAT: 2 s, HFS+: 1 s where `tv_nsec == 0`) still wait until the
+        // folder date is safely in the past so a second change cannot land on the same timestamp.
+        let isSettled = mtimeNsec != 0 || Date().timeIntervalSince(modified) > 3
         let index = FolderIndex(folderModificationDate: modified,
+                                mtimeSeconds: mtimeSec,
+                                mtimeNanoseconds: mtimeNsec,
                                 entryNames: Set(names.map(Self.normalizedName)), wavStems: wavStems,
                                 wavStemEntries: wavStemEntries, isSettled: isSettled)
         if isSettled {

@@ -123,6 +123,14 @@ final class ScopeViewModel {
         refreshMetalSourceRevision()
     }
 
+    /// Detaches the active edit pipeline when leaving Develop while retaining the compiled
+    /// `MetalScopePipeline` and coordinator so re-entering Develop doesn't reallocate 10
+    /// Metal pipelines on the main thread.
+    func detachMetalEditPipeline() {
+        metalEditPipeline = nil
+        refreshMetalSourceRevision()
+    }
+
     // MARK: - CPU Scope
 
     @ObservationIgnored private var computeTask: Task<Void, Never>?

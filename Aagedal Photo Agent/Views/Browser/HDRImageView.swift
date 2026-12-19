@@ -12,6 +12,10 @@ struct HDRImageView: NSViewRepresentable {
     final class Coordinator: NSObject {
         var onPanChanged: ((CGSize) -> Void)?
         var onPanEnded: ((CGSize) -> Void)?
+        var lastCGImage: CGImage?
+        var lastIsHDR: Bool?
+        var lastUseNearestNeighbor: Bool?
+        var hasEnabledAncestors = false
 
         @objc func handlePan(_ recognizer: NSPanGestureRecognizer) {
             guard let view = recognizer.view else { return }
@@ -51,13 +55,13 @@ struct HDRImageView: NSViewRepresentable {
         )
         view.addGestureRecognizer(panRecognizer)
         updateCoordinator(context.coordinator)
-        updateLayer(view)
+        updateLayer(view, coordinator: context.coordinator)
         return view
     }
 
     func updateNSView(_ nsView: NSView, context: Context) {
         updateCoordinator(context.coordinator)
-        updateLayer(nsView)
+        updateLayer(nsView, coordinator: context.coordinator)
     }
 
     private func updateCoordinator(_ coordinator: Coordinator) {
@@ -65,21 +69,40 @@ struct HDRImageView: NSViewRepresentable {
         coordinator.onPanEnded = onPanEnded
     }
 
-    private func updateLayer(_ view: NSView) {
+    private func updateLayer(_ view: NSView, coordinator: Coordinator) {
         guard let layer = view.layer else { return }
-        layer.contents = cgImage
-        // Use half-float backing store for HDR so values > 1.0 are preserved.
-        // Default RGBA8Uint clips extended-range values to [0, 1].
-        layer.contentsFormat = isHDR ? .RGBA16Float : .RGBA8Uint
-        let filter: CALayerContentsFilter = useNearestNeighbor ? .nearest : .linear
-        layer.magnificationFilter = filter
-        layer.minificationFilter = filter
-        // Opaque when HDR — non-opaque layer compositing can clip EDR values to SDR.
-        layer.isOpaque = isHDR
-        layer.preferredDynamicRange = isHDR ? .high : .standard
-        // Walk ancestor layers to ensure SwiftUI intermediate hosting layers
-        // don't clip extended-range pixel values to [0, 1] during compositing.
-        Self.enableEDRAncestors(for: view, isHDR: isHDR)
+        let imageChanged = coordinator.lastCGImage !== cgImage
+        let hdrChanged = coordinator.lastIsHDR != isHDR
+        let filterChanged = coordinator.lastUseNearestNeighbor != useNearestNeighbor
+        let needsAncestorPass = hdrChanged || !coordinator.hasEnabledAncestors
+
+        guard imageChanged || hdrChanged || filterChanged || needsAncestorPass else { return }
+
+        if imageChanged {
+            layer.contents = cgImage
+            coordinator.lastCGImage = cgImage
+        }
+        if hdrChanged {
+            // Use half-float backing store for HDR so values > 1.0 are preserved.
+            // Default RGBA8Uint clips extended-range values to [0, 1].
+            layer.contentsFormat = isHDR ? .RGBA16Float : .RGBA8Uint
+            // Opaque when HDR — non-opaque layer compositing can clip EDR values to SDR.
+            layer.isOpaque = isHDR
+            layer.preferredDynamicRange = isHDR ? .high : .standard
+            coordinator.lastIsHDR = isHDR
+        }
+        if filterChanged {
+            let filter: CALayerContentsFilter = useNearestNeighbor ? .nearest : .linear
+            layer.magnificationFilter = filter
+            layer.minificationFilter = filter
+            coordinator.lastUseNearestNeighbor = useNearestNeighbor
+        }
+        if needsAncestorPass, view.superview != nil {
+            // Walk ancestor layers to ensure SwiftUI intermediate hosting layers
+            // don't clip extended-range pixel values to [0, 1] during compositing.
+            Self.enableEDRAncestors(for: view, isHDR: isHDR)
+            coordinator.hasEnabledAncestors = true
+        }
     }
 
     /// Walk from the given view up to the window content view, enabling EDR on every

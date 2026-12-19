@@ -23,7 +23,14 @@ nonisolated enum FullScreenVideoTimeFormatter {
 @MainActor
 @Observable
 final class FullScreenVideoPlaybackController {
-    let player = AVPlayer()
+    /// Lazily instantiated so viewing still photos never pays AVPlayer creation or teardown cost.
+    @ObservationIgnored nonisolated(unsafe) private var _player: AVPlayer?
+    var player: AVPlayer {
+        if let _player { return _player }
+        let created = AVPlayer()
+        _player = created
+        return created
+    }
 
     private(set) var loadedURL: URL?
     private(set) var isLoading = false
@@ -99,7 +106,7 @@ final class FullScreenVideoPlaybackController {
 
     func toggleMute() {
         isMuted.toggle()
-        player.isMuted = isMuted
+        _player?.isMuted = isMuted
     }
 
     func stepFrame(_ count: Int) {
@@ -148,8 +155,10 @@ final class FullScreenVideoPlaybackController {
         loadTask?.cancel()
         loadTask = nil
         removeObservers()
-        player.pause()
-        player.replaceCurrentItem(with: nil)
+        if let player = _player {
+            player.pause()
+            player.replaceCurrentItem(with: nil)
+        }
         loadedURL = nil
         isLoading = false
         isPlaying = false
@@ -187,7 +196,7 @@ final class FullScreenVideoPlaybackController {
 
     private func removeObservers() {
         if let token = timeObserverToken {
-            player.removeTimeObserver(token)
+            _player?.removeTimeObserver(token)
             timeObserverToken = nil
         }
         if let observer = endObserver {
@@ -199,7 +208,7 @@ final class FullScreenVideoPlaybackController {
     deinit {
         loadTask?.cancel()
         if let token = timeObserverToken {
-            player.removeTimeObserver(token)
+            _player?.removeTimeObserver(token)
         }
         if let observer = endObserver {
             NotificationCenter.default.removeObserver(observer)

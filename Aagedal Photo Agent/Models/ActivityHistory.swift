@@ -6,6 +6,7 @@ enum ActivityKind: String, Codable, Sendable {
     case upload
     case faceScan
     case transcription
+    case autoDraft
 }
 
 /// Whether a file was confirmed intact after the operation.
@@ -201,9 +202,10 @@ struct ActivityEntry: Codable, Sendable, Identifiable {
         case .upload: "Upload"
         case .faceScan: "Face scan"
         case .transcription: "Transcription"
+        case .autoDraft: "Auto Draft"
         }
         if wasCancelled {
-            let item = kind == .faceScan || kind == .transcription ? "photo" : "file"
+            let item = (kind == .faceScan || kind == .transcription || kind == .autoDraft) ? "photo" : "file"
             let suffix = persistenceError == nil ? "" : " (save failed)"
             return "\(noun) cancelled — \(successCount) of \(totalCount) \(item)\(totalCount == 1 ? "" : "s")\(suffix)"
         }
@@ -212,6 +214,8 @@ struct ActivityEntry: Codable, Sendable, Identifiable {
             line = "Transcription of \(successCount) voice memo\(successCount == 1 ? "" : "s") completed"
         } else if kind == .faceScan {
             line = "Face scan of \(successCount) photo\(successCount == 1 ? "" : "s") completed"
+        } else if kind == .autoDraft {
+            line = "Auto Draft of \(successCount) photo\(successCount == 1 ? "" : "s") completed"
         } else {
             line = "\(noun) of \(successCount) file\(successCount == 1 ? "" : "s") completed"
         }

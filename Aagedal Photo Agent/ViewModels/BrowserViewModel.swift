@@ -93,12 +93,24 @@ final class BrowserViewModel {
     /// change on one row doesn't re-evaluate them.
     private(set) var imageCount = 0
     var hasImages: Bool { imageCount > 0 }
+    /// Scalar projections of `visibleImages` and `selectedImageIDs` so SwiftUI chrome
+    /// (empty-results state, count overlays, workspace buttons) doesn't re-evaluate on
+    /// every in-place metadata batch or single-row badge update.
+    private(set) var visibleImageCount = 0
+    private(set) var hasVisiblePhoto = false
+    private(set) var selectedImageCount = 0
+    /// Monotonically incremented whenever `visibleImages` membership or ordering changes,
+    /// allowing `CollectionViewGridController` to detect in-place metadata updates in O(1).
+    @ObservationIgnored private(set) var visibleOrderVersion: UInt64 = 0
     /// The row the full-screen viewer shows, published only when that row changes so
     /// edits to other rows don't re-evaluate the viewer. Kept current only while
     /// `isFullScreen` (re-synced on entry).
     private(set) var fullScreenImage: ImageFile?
     var selectedImageIDs: Set<URL> = [] {
         didSet {
+            if selectedImageCount != selectedImageIDs.count {
+                selectedImageCount = selectedImageIDs.count
+            }
             if selectedImageIDs != oldValue {
                 rebuildSelectedCache()
             }
@@ -272,9 +284,18 @@ final class BrowserViewModel {
 
     @ObservationIgnored private var folderFilterStates: [URL: FolderFilterState] = [:]
 
+    @ObservationIgnored private var thumbnailScalePersistTask: Task<Void, Never>?
+
     var thumbnailScale: Double = 1.0 {
         didSet {
-            AppDefaults.store.set(thumbnailScale, forKey: UserDefaultsKeys.thumbnailScale)
+            guard thumbnailScale != oldValue else { return }
+            let scale = thumbnailScale
+            thumbnailScalePersistTask?.cancel()
+            thumbnailScalePersistTask = Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(250))
+                guard !Task.isCancelled else { return }
+                AppDefaults.store.set(scale, forKey: UserDefaultsKeys.thumbnailScale)
+            }
         }
     }
 
@@ -651,9 +672,16 @@ final class BrowserViewModel {
             urlToSortedIndex = Dictionary(uniqueKeysWithValues: sortedImages.enumerated().map { ($1.url, $0) })
         } else {
             // Same images, just updated properties — refresh sortedImages in existing order
-            let imageByURL = Dictionary(uniqueKeysWithValues: images.map { ($0.url, $0) })
-            sortedImages = sortedImages.compactMap { imageByURL[$0.url] }
-            imageOnlySortedImages = sortedImages.filter(\.isImageFile)
+            // using the already-maintained `urlToImageIndex` instead of allocating a new dictionary.
+            var refreshed: [ImageFile] = []
+            refreshed.reserveCapacity(sortedImages.count)
+            for row in sortedImages {
+                if let index = validImageIndex(for: row.url) {
+                    refreshed.append(images[index])
+                }
+            }
+            sortedImages = refreshed
+            imageOnlySortedImages = refreshed.filter(\.isImageFile)
         }
         rebuildVisibleCache()
     }
@@ -837,13 +865,29 @@ final class BrowserViewModel {
     }
 
     private func rebuildVisibleCache() {
-        let previousVisibleURLs = visibleImages.map(\.url)
+        let previousVisible = visibleImages
         let anchor = lastClickedImageURL ?? selectedImageIDs.first
-        let filtered = applyFilters(to: sortedImages)
+        let filtered = isFilteringActive ? applyFilters(to: sortedImages) : sortedImages
+        let orderChanged: Bool = {
+            guard filtered.count == previousVisible.count else { return true }
+            for i in filtered.indices where filtered[i].url != previousVisible[i].url {
+                return true
+            }
+            return false
+        }()
+        if orderChanged {
+            visibleOrderVersion &+= 1
+        }
         visibleImages = filtered
+        if visibleImageCount != filtered.count {
+            visibleImageCount = filtered.count
+        }
+        let nextHasVisiblePhoto = filtered.contains(where: \.isImageFile)
+        if hasVisiblePhoto != nextHasVisiblePhoto {
+            hasVisiblePhoto = nextHasVisiblePhoto
+        }
         urlToVisibleIndex = Dictionary(uniqueKeysWithValues: filtered.enumerated().map { ($1.url, $0) })
 
-        let visibleSet = Set(filtered.map(\.url))
         if keepsSelectionThroughFilterChanges {
             // Compare shows (and rates) its focused photo even after it left the filter; the
             // Browser selection and metadata editor stay on it rather than a neighbour.
@@ -852,57 +896,59 @@ final class BrowserViewModel {
         }
         if let anchor,
            isFullScreen || movesSelectionToNeighborOnRebuild,
-           previousVisibleURLs.contains(anchor),
-           !visibleSet.contains(anchor) {
-            // Rating/labelling (or moving/deleting) the active photo out of the active filter
-            // must not drop the selection: in the grid the next culling key would do nothing
-            // and → would jump to the first photo; full screen would go black. Photo Mechanic
-            // moves on to the next photo (else the previous one) in the old order. A plain
-            // filter or search change keeps the previous behaviour (visible selection only).
-            let survivors = selectedImageIDs.intersection(visibleSet)
-            if !survivors.isEmpty {
-                // A partly filtered-out multi-selection keeps its survivors (full screen keeps
-                // stepping through them); the active photo moves to the nearest survivor.
-                let notSurviving = Set(previousVisibleURLs).subtracting(survivors)
-                let active = Self.closestSurvivingImageURL(
+           urlToVisibleIndex[anchor] == nil {
+            let previousVisibleURLs = previousVisible.map(\.url)
+            if previousVisibleURLs.contains(anchor) {
+                // Rating/labelling (or moving/deleting) the active photo out of the active filter
+                // must not drop the selection: in the grid the next culling key would do nothing
+                // and → would jump to the first photo; full screen would go black. Photo Mechanic
+                // moves on to the next photo (else the previous one) in the old order. A plain
+                // filter or search change keeps the previous behaviour (visible selection only).
+                let survivors = selectedImageIDs.filter { urlToVisibleIndex[$0] != nil }
+                if !survivors.isEmpty {
+                    // A partly filtered-out multi-selection keeps its survivors (full screen keeps
+                    // stepping through them); the active photo moves to the nearest survivor.
+                    let notSurviving = Set(previousVisibleURLs).subtracting(survivors)
+                    let active = Self.closestSurvivingImageURL(
+                        in: previousVisibleURLs,
+                        around: anchor,
+                        deleting: notSurviving
+                    ) ?? survivors.first
+                    if survivors != selectedImageIDs {
+                        selectedImageIDs = survivors
+                    } else {
+                        rebuildSelectedCache()
+                    }
+                    if let selectionAnchorURL, survivors.contains(selectionAnchorURL) {
+                        // The Shift anchor survived; keep extending from it.
+                    } else {
+                        selectionAnchorURL = active
+                    }
+                    lastClickedImageURL = active
+                    return
+                }
+                let removedURLs = Set(previousVisibleURLs.filter { urlToVisibleIndex[$0] == nil })
+                if let replacementURL = Self.closestSurvivingImageURL(
                     in: previousVisibleURLs,
                     around: anchor,
-                    deleting: notSurviving
-                ) ?? survivors.first
-                if survivors != selectedImageIDs {
-                    selectedImageIDs = survivors
-                } else {
-                    rebuildSelectedCache()
+                    deleting: removedURLs
+                ) ?? filtered.first?.url {
+                    applySelection(ids: [replacementURL], active: replacementURL)
+                    return
                 }
-                if let selectionAnchorURL, survivors.contains(selectionAnchorURL) {
-                    // The Shift anchor survived; keep extending from it.
-                } else {
-                    selectionAnchorURL = active
+                if isFullScreen {
+                    // No images satisfy the filter anymore, so there is nothing valid for
+                    // the full-screen window to display.
+                    selectedImageIDs = []
+                    lastClickedImageURL = nil
+                    isFullScreen = false
+                    return
                 }
-                lastClickedImageURL = active
-                return
-            }
-            let removedURLs = Set(previousVisibleURLs).subtracting(visibleSet)
-            if let replacementURL = Self.closestSurvivingImageURL(
-                in: previousVisibleURLs,
-                around: anchor,
-                deleting: removedURLs
-            ) ?? filtered.first?.url {
-                applySelection(ids: [replacementURL], active: replacementURL)
-                return
-            }
-            if isFullScreen {
-                // No images satisfy the filter anymore, so there is nothing valid for
-                // the full-screen window to display.
-                selectedImageIDs = []
-                lastClickedImageURL = nil
-                isFullScreen = false
-                return
             }
         }
 
         if !selectedImageIDs.isEmpty {
-            let intersection = selectedImageIDs.intersection(visibleSet)
+            let intersection = selectedImageIDs.filter { urlToVisibleIndex[$0] != nil }
             if intersection != selectedImageIDs {
                 selectedImageIDs = intersection
             } else {
@@ -912,7 +958,7 @@ final class BrowserViewModel {
             selectedImagesCache = []
             urlToSelectedIndex = [:]
         }
-        if let anchor = lastClickedImageURL, !visibleSet.contains(anchor) {
+        if let anchor = lastClickedImageURL, urlToVisibleIndex[anchor] == nil {
             lastClickedImageURL = nil
         }
     }
@@ -1029,9 +1075,15 @@ final class BrowserViewModel {
             } else {
                 orientation = facts.fileOrientation ?? 1
             }
-            let cameraRaw = showsOriginal
+            let rawCameraRaw = showsOriginal
                 ? nil
                 : (imageFile.cameraRawSettings ?? facts.sidecarCameraRaw)
+            // Apply the exact same HDR normalization as FullScreenImageView so native-HDR
+            // edited photos hit the cache instead of missing due to renderToken mismatch.
+            let cameraRaw = FullScreenImageCache.hdrNormalized(
+                rawCameraRaw,
+                isNativeHDR: isSupportedPhoto && imageFile.isNativeHDR
+            )
             let renderToken = FullScreenImageCache.renderToken(
                 settings: cameraRaw,
                 isEdited: isEdited
@@ -1043,25 +1095,19 @@ final class BrowserViewModel {
                 isEdited: isEdited
             ) == nil else { return }
 
-            // Render through the shared edited-decode path so the pre-cache is identical to
-            // what prefetch/foreground produce — single source of truth. For edited RAW this
-            // means CIRAWFilter demosaicing directly at screen resolution with as-shot WB +
-            // EDR stamp (not ImageIO's full-sensor decode with neutral WB, which made first-open
-            // look different from a navigate-away-and-back render and incurred a wasteful stall).
-            // With nil settings (show-originals) it degrades to a plain downsampled decode.
-            guard let image = await FullScreenImageCache.decodedEditedPreview(
-                for: url, settings: cameraRaw, orientation: orientation, screenMaxPx: screenMaxPx
-            ), !Task.isCancelled,
-                  self.retinaPreCacheRequestID == requestID,
-                  self.selectedImageIDs.count == 1,
-                  self.selectedImageIDs.contains(url) else { return }
-            fullScreenImageCache.store(
-                image,
+            // Track this decode in `fullScreenImageCache` so opening Full Screen while it is
+            // in flight awaits and reuses it via `awaitPrefetchedImage(...)` instead of starting
+            // a second concurrent decode of the same photo.
+            _ = await fullScreenImageCache.runTrackedPreCache(
                 for: url,
                 orientation: orientation,
                 renderToken: renderToken,
                 isEdited: isEdited
-            )
+            ) {
+                await FullScreenImageCache.decodedEditedPreview(
+                    for: url, settings: cameraRaw, orientation: orientation, screenMaxPx: screenMaxPx
+                )
+            }
         }
     }
 
@@ -1338,10 +1384,17 @@ final class BrowserViewModel {
                 self.startEagerFolderOrientationLoad(folderURL: url)
 
                 // Phase 3: Load sidecars and apply pending overrides
+                let initialSidecarJournalGeneration = MetadataSidecarWriteJournal.shared.generation
                 let allSidecars = await sidecarService.loadAllSidecars(in: url)
+                let allSidecarsByCanonicalPath = Dictionary(
+                    allSidecars.map { ($0.key.resolvingSymlinksInPath().standardizedFileURL.path, $0.value) },
+                    uniquingKeysWith: { first, _ in first }
+                )
                 var updated = self.images
                 for i in updated.indices {
-                    if let sidecar = allSidecars[updated[i].url], sidecar.pendingChanges {
+                    let sidecar = allSidecars[updated[i].url]
+                        ?? allSidecarsByCanonicalPath[updated[i].url.resolvingSymlinksInPath().standardizedFileURL.path]
+                    if let sidecar, sidecar.pendingChanges {
                         updated[i].hasPendingMetadataChanges = true
                         updated[i].pendingFieldNames = extractPendingFieldNames(from: sidecar)
                         applySidecarCropAndDevelopState(to: &updated[i], sidecar: sidecar)
@@ -1360,6 +1413,7 @@ final class BrowserViewModel {
                 await loadBasicMetadata(
                     for: metadataURLs,
                     cachedSidecars: allSidecars,
+                    cachedSidecarsJournalGeneration: initialSidecarJournalGeneration,
                     showsProgress: true
                 )
             } catch {
@@ -1922,6 +1976,7 @@ final class BrowserViewModel {
     private func loadBasicMetadata(
         for requestedURLs: [URL],
         cachedSidecars: [URL: MetadataSidecar] = [:],
+        cachedSidecarsJournalGeneration: UInt64? = nil,
         showsProgress: Bool = false
     ) async {
         guard metadataReadService.isAvailable else { return }
@@ -1975,6 +2030,12 @@ final class BrowserViewModel {
                 suppressImagesCascade = false
             }
         }
+        let cachedSidecarsByCanonicalPath: [String: MetadataSidecar] = cachedSidecars.isEmpty
+            ? [:]
+            : Dictionary(
+                cachedSidecars.map { ($0.key.resolvingSymlinksInPath().standardizedFileURL.path, $0.value) },
+                uniquingKeysWith: { first, _ in first }
+            )
         for batchStart in stride(from: 0, to: urls.count, by: batchSize) {
             guard !Task.isCancelled, currentFolderURL == folderURL else { return }
             let batchEnd = min(batchStart + batchSize, urls.count)
@@ -1996,15 +2057,24 @@ final class BrowserViewModel {
                 // (while this batch is in flight) is reported at apply time and re-read then.
                 let sidecarJournalGeneration = MetadataSidecarWriteJournal.shared.generation
                 var reusableSidecars: [URL: MetadataSidecar] = [:]
-                for url in batchURLs {
-                    if let cached = cachedSidecars[url] { reusableSidecars[url] = cached }
+                if !cachedSidecars.isEmpty {
+                    for url in batchURLs {
+                        if let cached = cachedSidecars[url]
+                            ?? cachedSidecarsByCanonicalPath[url.resolvingSymlinksInPath().standardizedFileURL.path] {
+                            reusableSidecars[url] = cached
+                        }
+                    }
                 }
-                async let jsonSidecarLoad = Self.loadBatchJSONSidecars(
-                    sidecarService,
-                    for: batchURLs,
-                    in: folderURL,
-                    reusing: reusableSidecars
-                )
+                let canReuseAuthoritativeSidecars = cachedSidecarsJournalGeneration != nil
+                    && cachedSidecarsJournalGeneration == sidecarJournalGeneration
+                async let jsonSidecarLoad: [URL: MetadataSidecar]? = canReuseAuthoritativeSidecars
+                    ? reusableSidecars
+                    : Self.loadBatchJSONSidecars(
+                        sidecarService,
+                        for: batchURLs,
+                        in: folderURL,
+                        reusing: reusableSidecars
+                    )
                 let results = try await metadataReadService.readBatchBasicMetadata(urls: batchURLs)
                 let xmpLoadResult = await xmpDataLoad
                 let hdrClassificationResult = await hdrClassification
@@ -2193,16 +2263,17 @@ final class BrowserViewModel {
         )) ?? [:]
         let sidecars = await Self.readSidecarDevelopSettings(for: targets)
         guard currentFolderURL == folderURL else { return }
-        for url in targets {
-            // A file rewritten again while this read ran waits for its own re-read.
-            guard let index = validImageIndex(for: url), !images[index].developSettingsLoaded,
-                  images[index].dateModified == modificationDates[url] else { continue }
-            images[index].cameraRawSettings = ExportCameraRawSourcePolicy.persisted(
-                imageURL: url,
-                sidecar: sidecars[url],
-                embedded: embedded[url]?.cameraRaw
+        // Mutate in place via `updateImagesInPlace` so setting `cameraRawSettings` and
+        // `developSettingsLoaded` doesn't fire `images.didSet` (O(N) URL map) twice per photo.
+        updateImagesInPlace(targets) { image in
+            guard !image.developSettingsLoaded,
+                  image.dateModified == modificationDates[image.url] else { return }
+            image.cameraRawSettings = ExportCameraRawSourcePolicy.persisted(
+                imageURL: image.url,
+                sidecar: sidecars[image.url],
+                embedded: embedded[image.url]?.cameraRaw
             )
-            images[index].developSettingsLoaded = true
+            image.developSettingsLoaded = true
         }
     }
 
@@ -2271,8 +2342,6 @@ final class BrowserViewModel {
                     updated[index].starRating = starRating
                 }
                 updated[index].colorLabel = ColorLabel.fromMetadataLabel(dict[MetadataDictKey.label] as? String)
-                updated[index].personShown = parseStringOrArray(dict[MetadataDictKey.personInImage])
-                updated[index].keywords = mergedKeywords(from: dict)
                 updated[index].hasC2PA = TechnicalMetadata.dictHasC2PA(dict)
                 updated[index].hasDevelopEdits = hasDevelopEdits(in: dict)
                 updated[index].hasCropEdits = hasCropEdits(in: dict)
@@ -2963,24 +3032,43 @@ final class BrowserViewModel {
             rebuildSortedCache()
             return
         }
+        // Mutate local copies and assign once so `@Observable` fires a single notification
+        // per batch instead of one per photo (and avoids N repeated CoW copies when
+        // `CollectionViewGridController.lastImages` retains the previous buffer).
+        var updatedSorted = sortedImages
+        var sortedMutated = false
+        var updatedVisible = visibleImages
+        var visibleMutated = false
+        var updatedSelected = selectedImagesCache
+        var selectedMutated = false
         var selectedRenderChanged = false
         for url in urls {
             guard let imageIndex = validImageIndex(for: url) else { continue }
             let image = images[imageIndex]
-            if let index = urlToSortedIndex[url] { sortedImages[index] = image }
+            if let index = urlToSortedIndex[url], index < updatedSorted.count {
+                updatedSorted[index] = image
+                sortedMutated = true
+            }
             if !isFilteringActive {
-                if let index = urlToVisibleIndex[url] { visibleImages[index] = image }
-                if let index = urlToSelectedIndex[url] {
-                    let previous = selectedImagesCache[index]
+                if let index = urlToVisibleIndex[url], index < updatedVisible.count {
+                    updatedVisible[index] = image
+                    visibleMutated = true
+                }
+                if let index = urlToSelectedIndex[url], index < updatedSelected.count {
+                    let previous = updatedSelected[index]
                     selectedRenderChanged = selectedRenderChanged
                         || previous.exifOrientation != image.exifOrientation
                         || previous.cameraRawSettings != image.cameraRawSettings
                         || previous.cropRegion != image.cropRegion
                         || previous.isNativeHDR != image.isNativeHDR
-                    selectedImagesCache[index] = image
+                    updatedSelected[index] = image
+                    selectedMutated = true
                 }
             }
         }
+        if sortedMutated { sortedImages = updatedSorted }
+        if visibleMutated { visibleImages = updatedVisible }
+        if selectedMutated { selectedImagesCache = updatedSelected }
         // Metadata-dependent membership can change. Without filters the URL inventory is
         // unchanged, so there is no need to walk the folder or restart selected-image warming.
         if isFilteringActive { rebuildVisibleCache() }
@@ -3218,22 +3306,30 @@ final class BrowserViewModel {
         if affectsSortKey {
             rebuildSortedCache()
         } else {
+            var updatedSorted = sortedImages
+            var sortedMutated = false
             for url in targetURLs {
                 guard let imageIdx = urlToImageIndex[url],
-                      let sortedIdx = urlToSortedIndex[url] else { continue }
-                sortedImages[sortedIdx] = images[imageIdx]
+                      let sortedIdx = urlToSortedIndex[url],
+                      sortedIdx < updatedSorted.count else { continue }
+                updatedSorted[sortedIdx] = images[imageIdx]
+                sortedMutated = true
             }
+            if sortedMutated { sortedImages = updatedSorted }
 
             if affectsFilterKey || isFilteringActive {
                 let filterContext = makeImageFilterContext()
+                var updatedVisible = visibleImages
+                var visibleMutated = false
                 var needsFullRebuild = false
                 for url in targetURLs {
                     guard let imageIdx = urlToImageIndex[url] else { continue }
                     let updatedImage = images[imageIdx]
                     let passes = imagePassesFilter(updatedImage, context: filterContext)
-                    if let visibleIdx = urlToVisibleIndex[url] {
+                    if let visibleIdx = urlToVisibleIndex[url], visibleIdx < updatedVisible.count {
                         if passes {
-                            visibleImages[visibleIdx] = updatedImage
+                            updatedVisible[visibleIdx] = updatedImage
+                            visibleMutated = true
                         } else {
                             needsFullRebuild = true
                             break
@@ -3246,14 +3342,20 @@ final class BrowserViewModel {
                 if needsFullRebuild {
                     rebuildVisibleCache()
                 } else {
+                    if visibleMutated { visibleImages = updatedVisible }
                     rebuildSelectedCache()
                 }
             } else {
+                var updatedVisible = visibleImages
+                var visibleMutated = false
                 for url in targetURLs {
                     guard let imageIdx = urlToImageIndex[url],
-                          let visibleIdx = urlToVisibleIndex[url] else { continue }
-                    visibleImages[visibleIdx] = images[imageIdx]
+                          let visibleIdx = urlToVisibleIndex[url],
+                          visibleIdx < updatedVisible.count else { continue }
+                    updatedVisible[visibleIdx] = images[imageIdx]
+                    visibleMutated = true
                 }
+                if visibleMutated { visibleImages = updatedVisible }
                 rebuildSelectedCache()
             }
         }

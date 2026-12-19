@@ -136,6 +136,43 @@ struct ActivityHistoryTests {
         #expect(cancelled.summary == "Face scan cancelled — 7 of 25 photos")
     }
 
+    @Test("Auto Draft entries use photo-specific summaries and Activity view exposes active Auto Draft rows")
+    func autoDraftActivitySummariesAndViewContract() throws {
+        let completed = ActivityEntry(
+            kind: .autoDraft,
+            date: Date(),
+            title: "Press Event",
+            successCount: 12,
+            totalCount: 12,
+            files: []
+        )
+        let cancelled = ActivityEntry(
+            kind: .autoDraft,
+            date: Date(),
+            title: "Press Event",
+            successCount: 4,
+            totalCount: 12,
+            wasCancelled: true,
+            files: []
+        )
+        #expect(completed.summary == "Auto Draft of 12 photos completed")
+        #expect(completed.isClean)
+        #expect(cancelled.summary == "Auto Draft cancelled — 4 of 12 photos")
+
+        let workspace = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let viewSource = try String(
+            contentsOf: workspace.appendingPathComponent(
+                "Aagedal Photo Agent/Views/Activity/ActivityHistoryView.swift"
+            ),
+            encoding: .utf8
+        )
+        #expect(viewSource.contains("ActiveAutoDraftRow("))
+        #expect(viewSource.contains("activity.autoDraft.active"))
+        #expect(viewSource.contains("Scanning faces & jerseys"))
+    }
+
     @Test("Typed folder scan refuses an incomplete inventory before full reset", arguments: ["subset", "duplicate", "outside", "symlink", "placeholder"], [false, true])
     func typedFaceScanInventoryRefusalPreservesData(kind: String, forceFullScan: Bool) async throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("FaceScope-\(UUID())")
