@@ -4,6 +4,27 @@ All notable user-visible changes are documented here. Signed, notarized DMGs are
 
 ## Unreleased
 
+## 3.0.0-beta.8 — 2026-12-19
+
+This eighth public beta continues 3.0 testing. See [known limitations](docs/limitations-3.0.md). Back up application data and test with copies of photos: this beta replaces the stable app and shares its data locations, and older versions may not understand data written by 3.0.
+
+### Highlights
+
+- Significantly faster Browser scrolling, Full Screen entry/dismissal, and Develop switching via background Metal shader prewarming, persistent Develop Metal pipelines, directional RAW texture caching, and prioritized thumbnail decoding.
+- Auto Draft now has a remappable keyboard shortcut (⇧⌘A by default) and appears in the Activity Monitor with live progress, cancellation, and completed history; face scans with jersey detection show "Face & Jersey Scan".
+- Full-screen preview respects the MacBook notch and menu bar in native macOS Full Screen, reliably renders edited RAWs with clear loading progress indicators, and skips unnecessary re-decodes.
+- Naming or deleting face groups immediately alongside Apply no longer collides on folder/photo metadata reservations.
+- Develop clears recycled Metal drawables in the Core Image fallback, removes the duplicate chevron on the version menu, and fixes aspect-ratio crop sizing on non-RAW and precached RAW photos.
+- Subfolders inside Favorites can now be added directly to Favorites from their context menu.
+
+### Changes since 3.0.0-beta.7
+
+- Browser, Full Screen, and Develop performance: prewarms Develop and Scope Metal shaders off the main thread at launch, reuses the Develop Metal pipeline across Browser ↔ Develop switches, parks outgoing screen-resolution RAW textures for instant back-navigation, overlaps RAW demosaicing with embedded preview upload, prioritizes visible grid thumbnails over prefetch work, isolates browser overlays/zoom slider from grid invalidation, and skips redundant off-screen cell reloads while keeping prepared cells in sync.
+- Full-screen preview reliability and notch handling: in native macOS Full Screen on notched displays (or with a persistent menu bar), the preview window stays below the notch/menu bar so photos and top HUD badges are never clipped; edited RAW full-screen loads avoid premature discard on slight crop/border trims and surface clear "Rendering edits…" / "Loading original…" progress indicators without obscuring already-edited thumbnails; dismissal hides the panel immediately before tearing down SwiftUI state.
+- Activity Monitor & Auto Draft shortcut: Auto Draft adds a remappable keyboard shortcut (`⇧⌘A` by default) and reports live batch progress, per-pane cancellation, and completed/cancelled history entries in the Activity Monitor; face scans that include jersey number detection now display "Scanning faces & jerseys" / "Face & Jersey Scan".
+- Face recognition lock serialization: serializes face-data loads, saves, and reserved face/photo deletions with Person Shown metadata writes so naming, applying, and deleting face groups back-to-back no longer contend on folder/photo reservations.
+- Develop & Sidebar polish: clears recycled Metal drawables in Develop's Core Image fallback during fast portrait/landscape switching, removes the duplicate leading chevron on the Develop version selector menu, fixes crop aspect-ratio calculations and initial Metal parameter updates for non-RAW and precached RAW images, and adds "Add to Favorites" to the context menu for subfolders under Favorites.
+
 ## 3.0.0-beta.7 — 2026-12-18
 
 This seventh public beta continues 3.0 testing. See [known limitations](docs/limitations-3.0.md). Back up application data and test with copies of photos: this beta replaces the stable app and shares its data locations, and older versions may not understand data written by 3.0.

@@ -694,6 +694,8 @@ final class FaceRecognitionViewModel {
     /// folder was displayed when their background scan completed.
     @ObservationIgnored private var deferredPostprocessingFolders: Set<URL> = []
     @ObservationIgnored private var metadataWriteTask: Task<Void, Never>?
+    @ObservationIgnored private var currentMetadataWriteTaskID: UUID?
+    @ObservationIgnored private var pendingReservedFaceDeletionCount = 0
     /// Person Shown write batches admitted and not yet finished (quit warns about and awaits them).
     @ObservationIgnored private var activeFieldMutationWriteCount = 0
     var hasPendingFieldMutationWrites: Bool { activeFieldMutationWriteCount > 0 }
@@ -1025,7 +1027,7 @@ final class FaceRecognitionViewModel {
         _ data: FolderFaceData,
         deletingThumbnailIDs: [UUID] = [],
         failurePrefix: String = "Failed to save face data",
-        waitForMetadataWrites: Bool = true
+        enclosingMetadataWriteID: UUID? = nil
     ) -> Task<Void, Never> {
         let expectedRevision = faceDataRevision
         let folderIdentity = data.folderURL.standardizedFileURL.path
@@ -1036,7 +1038,9 @@ final class FaceRecognitionViewModel {
         }
         let expectedDeletionGeneration = photoDeletionGenerations[folderIdentity, default: 0]
         let precedingTask = faceDataPersistenceTask
-        let precedingMetadataWrite = waitForMetadataWrites ? metadataWriteTask : nil
+        let precedingMetadataWrite = (enclosingMetadataWriteID != nil && currentMetadataWriteTaskID == enclosingMetadataWriteID)
+            ? nil
+            : metadataWriteTask
         let service = folderLoadService
         let task = Task(priority: .utility) { [weak self] in
             _ = await precedingTask?.value
@@ -3685,6 +3689,8 @@ final class FaceRecognitionViewModel {
             inFlightAppliedNameChanges.append((inFlightID, Self.fieldMutationFolderIdentity(folderURL), appliedNameUpdates))
         }
         activeFieldMutationWriteCount += 1
+        let writeTaskID = UUID()
+        currentMetadataWriteTaskID = writeTaskID
         metadataWriteTask = Task {
             // The completion closure releases FaceBar's busy state, including failures. Success
             // is represented by immutable results and change notifications, never this callback.
@@ -3752,7 +3758,7 @@ final class FaceRecognitionViewModel {
             fieldMutationResults = results
             if let failure = MetadataFieldMutationFeedback.failureSummary(results) { errorMessage = failure }
             updateFaceDataAfterOwnWrites(folderURL: folderURL, appliedNameUpdates: appliedNameUpdates,
-                completedPhotos: completedPhotos, ownWrites: ownWrites)
+                completedPhotos: completedPhotos, ownWrites: ownWrites, enclosingMetadataWriteID: writeTaskID)
         }
     }
 
@@ -3766,8 +3772,62 @@ final class FaceRecognitionViewModel {
     /// rewritten photo's scan signature forward (only when it still described the pre-write file)
     /// so the next incremental scan keeps the faces of a photo whose pixels did not change.
     private func updateFaceDataAfterOwnWrites(folderURL: URL, appliedNameUpdates: AppliedPersonShownChanges,
-                                              completedPhotos: Set<String>, ownWrites: [OwnPersonWrite]) {
+                                              completedPhotos: Set<String>, ownWrites: [OwnPersonWrite],
+                                              enclosingMetadataWriteID: UUID? = nil) {
         guard !appliedNameUpdates.isEmpty || !ownWrites.isEmpty else { return }
+        if pendingReservedFaceDeletionCount > 0 {
+            // A reserved face/photo deletion is queued behind this metadata write and will reload
+            // `faceData` from disk after mutating it. Wait for that deletion to finish before
+            // applying these write-completion updates so we neither bump `faceDataRevision` under
+            // the deletion nor replay a pre-deletion snapshot after it.
+            let precedingTask = faceDataPersistenceTask
+            let precedingMetadataWrite = (enclosingMetadataWriteID != nil && currentMetadataWriteTaskID == enclosingMetadataWriteID)
+                ? nil
+                : metadataWriteTask
+            let service = folderLoadService
+            faceDataPersistenceTask = Task(priority: .utility) { [weak self] in
+                _ = await precedingTask?.value
+                _ = await precedingMetadataWrite?.value
+                guard let self else { return }
+                guard var data = self.faceData,
+                      Self.fieldMutationFolderIdentity(data.folderURL) == Self.fieldMutationFolderIdentity(folderURL) else { return }
+                if self.isScanning(folderURL: data.folderURL) {
+                    self.deferredAfterScan.append { [weak self] in
+                        self?.updateFaceDataAfterOwnWrites(folderURL: folderURL, appliedNameUpdates: appliedNameUpdates,
+                            completedPhotos: completedPhotos, ownWrites: ownWrites)
+                    }
+                    return
+                }
+                let before = data
+                PersonShownCorrectionPlanner.applying(appliedNameUpdates, to: &data, onlyPhotos: completedPhotos)
+                var changed = data.groups.map(\.appliedPersonShownNames) != before.groups.map(\.appliedPersonShownNames)
+                for write in ownWrites {
+                    let key = write.url.path
+                    guard let stored = data.scannedFiles[key], stored.hasSameFileFacts(as: write.before),
+                          !stored.hasSameFileFacts(as: write.after) else { continue }
+                    data.scannedFiles[key] = FileSignature(modificationDate: write.after.modificationDate,
+                        fileSize: write.after.fileSize, contentFingerprint: stored.contentFingerprint)
+                    changed = true
+                }
+                guard changed else { return }
+                self.faceData = data
+                let folderIdentity = data.folderURL.standardizedFileURL.path
+                let expectedRevision = self.faceDataRevision
+                guard let baseline = self.durableFaceSnapshots[folderIdentity] else { return }
+                let result = await service.persistWithFolderReservation(
+                    data,
+                    deletingThumbnailIDs: [],
+                    expectedSnapshot: baseline
+                )
+                if case .committed = result {
+                    self.durableFaceSnapshots[folderIdentity] = data
+                }
+                guard self.faceDataRevision == expectedRevision,
+                      let failure = result.failureMessage else { return }
+                self.errorMessage = "Failed to save face data: \(failure)"
+            }
+            return
+        }
         guard var data = faceData,
               Self.fieldMutationFolderIdentity(data.folderURL) == Self.fieldMutationFolderIdentity(folderURL) else { return }
         if isScanning(folderURL: data.folderURL) {
@@ -3794,8 +3854,9 @@ final class FaceRecognitionViewModel {
         guard changed else { return }
         faceData = data
         // Called from the tail of `metadataWriteTask` after every photo reservation has been
-        // released; must not wait on the enclosing `metadataWriteTask` itself.
-        scheduleFaceDataPersistence(data, waitForMetadataWrites: false)
+        // released; must not wait on the enclosing `metadataWriteTask` itself, but still waits
+        // on any newer metadata write queued afterwards.
+        scheduleFaceDataPersistence(data, enclosingMetadataWriteID: enclosingMetadataWriteID)
     }
 
     func waitForPendingFieldMutationWrites() async { await metadataWriteTask?.value }
@@ -4488,8 +4549,12 @@ final class FaceRecognitionViewModel {
         faceDataLoadRequestID = requestID
         let service = folderLoadService
         let pendingPersistence = faceDataPersistenceTask
+        let pendingMetadataWrite = metadataWriteTask
+        pendingReservedFaceDeletionCount += 1
         let task = Task(priority: .utility) { [weak self] in
+            defer { self?.pendingReservedFaceDeletionCount -= 1 }
             _ = await pendingPersistence?.value
+            _ = await pendingMetadataWrite?.value
             guard let self, !Task.isCancelled else { return }
             if !alreadyLoaded, self.faceDataLoadRequestID != requestID { return }
             let result: (load: FaceDataFolderLoadResult, persistence: FaceDataPersistenceResult?)

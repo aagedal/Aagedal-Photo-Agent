@@ -578,8 +578,10 @@ struct EditWorkspaceView: View {
 
     /// Image dimensions for layout calculations (stable across edits since filters
     /// don't change image size — crop is handled by the overlay, not the filter chain).
+    /// Prefers `metalPipeline?.sourceTextureSize` ahead of `sourceImage?.size` so a
+    /// promoted precached RAW texture never borrows a cropped browser thumbnail's aspect ratio.
     private var currentImageSize: CGSize? {
-        sourceCIImage?.extent.size ?? sourceImage?.size ?? metalPipeline?.sourceTextureSize
+        sourceCIImage?.extent.size ?? metalPipeline?.sourceTextureSize ?? sourceImage?.size
     }
 
     private var isHDREnabled: Bool {
@@ -895,7 +897,7 @@ struct EditWorkspaceView: View {
     }
 
     private var sourceAspectRatio: Double {
-        guard let size = sourceImage?.size, size.width > 0, size.height > 0 else { return 1.5 }
+        guard let size = metalImageSize, size.width > 0, size.height > 0 else { return 1.5 }
         return size.width / size.height
     }
 
@@ -3637,9 +3639,15 @@ struct EditWorkspaceView: View {
         //   so Frame 1 mounts `MetalPreviewView` directly without flashing a spinner.
         // - Otherwise, seed Frame 0 synchronously from the already-cached browser thumbnail
         //   so `MetalPreviewView` mounts on Frame 1 with pixels immediately.
+        // Always prefer the uncropped original thumbnail when crop or Before mode is active so
+        // Frame 0 never double-crops an already-cropped edited grid thumbnail.
+        let preferOriginalThumbnail = isCropEnabled
+            || showCropControls
+            || isShowingBefore
+            || selectedImage?.hasCropEdits == true
         let cachedBrowserThumbnail = browserViewModel.thumbnailService.thumbnail(
             for: selectedImageURL,
-            preferOriginal: false
+            preferOriginal: preferOriginalThumbnail
         )
         if isRaw,
            let pipeline = metalPipeline,
@@ -4354,14 +4362,6 @@ struct EditWorkspaceView: View {
             isComparisonActive: isDevelopComparisonActive
         ))
 
-        guard decision.workPath != .sourceFallback, let sourceCIImage else {
-            previewRender.publishWithoutImage(
-                isHDR: isHDREnabled,
-                scopePublisher: publishDevelopPreviewToScope
-            )
-            return
-        }
-
         let settings: CameraRawSettings? = {
             // "Before" still needs the SDR output tonemap for RAW sources so the
             // unedited baseline matches the previous SDR decode appearance.
@@ -4373,6 +4373,34 @@ struct EditWorkspaceView: View {
             }
             return settingsForPipeline(s)
         }()
+
+        guard decision.workPath != .sourceFallback, let sourceCIImage else {
+            // A synchronously promoted precached RAW texture has `metalPipeline.hasSourceTexture`
+            // before `publishSourceReadback` populates `sourceCIImage`. Still push current edit
+            // params and scope crop to Metal so Frame 1 never renders with the previous image's
+            // stale parameters.
+            if let pipeline = metalPipeline, pipeline.hasSourceTexture {
+                if let coordinator = scopeViewModel.metalScopeCoordinator {
+                    let crop = activeCrop
+                    coordinator.cropLeft = Float(crop.left)
+                    coordinator.cropTop = Float(crop.top)
+                    coordinator.cropRight = Float(crop.right)
+                    coordinator.cropBottom = Float(crop.bottom)
+                }
+                if !interactiveRender.isSliderInteractionActive {
+                    pipeline.updateParams(settings)
+                    syncViewportToMetal()
+                    pipeline.updateOverlayParams(geometry: nil, visible: false)
+                    metalSession.requestRedraw()
+                    scopeViewModel.metalScopeCoordinator?.requestRedraw()
+                }
+            }
+            previewRender.publishWithoutImage(
+                isHDR: isHDREnabled,
+                scopePublisher: publishDevelopPreviewToScope
+            )
+            return
+        }
 
         if decision.shouldScheduleComparison {
             scheduleDevelopComparisonRender()
@@ -5333,7 +5361,7 @@ struct EditWorkspaceView: View {
 
     private func applyAspectRatioToCrop(_ ratio: CropAspectRatio) {
         // Without the photo's preview the image aspect is only a 3:2 placeholder.
-        guard isCropEnabled, isSelectedImageMetadataReady, sourceImage != nil else { return }
+        guard isCropEnabled, isSelectedImageMetadataReady, currentImageSize != nil else { return }
         let targetRatio: Double?
         if ratio == .original {
             targetRatio = sourceAspectRatio > 0 ? sourceAspectRatio : nil

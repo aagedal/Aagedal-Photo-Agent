@@ -97,6 +97,14 @@ actor FullScreenImagePresentationFactsService {
         let mtimeSec: Int64
         let mtimeNsec: Int64
 
+        var isSettled: Bool {
+            if mtimeNsec != 0 { return true }
+            let mtimeDate = Date(
+                timeIntervalSince1970: TimeInterval(mtimeSec) + TimeInterval(mtimeNsec) / 1_000_000_000
+            )
+            return Date().timeIntervalSince(mtimeDate) > 3
+        }
+
         static func read(path: String) -> FileStamp? {
             var st = stat()
             guard stat(path, &st) == 0 else { return nil }
@@ -148,8 +156,11 @@ actor FullScreenImagePresentationFactsService {
         let xmpStamp = FileStamp.read(path: xmpURL.path)
         let metadataDir = imageURL.deletingLastPathComponent().appendingPathComponent(".photo_metadata")
         let metadataDirStamp = FileStamp.read(path: metadataDir.path)
-        // Only trust memoization when timestamps have sub-second precision or no sidecar dir
-        // changed within the coarse-timestamp window.
+        // Only trust memoization when every present stamp has sub-second precision (APFS) or
+        // is safely outside the coarse-timestamp window (FAT: 2 s, HFS+: 1 s where `tv_nsec == 0`).
+        guard imageStamp.isSettled,
+              xmpStamp?.isSettled ?? true,
+              metadataDirStamp?.isSettled ?? true else { return nil }
         return MemoKey(
             imageStamp: imageStamp,
             xmpStamp: xmpStamp,
@@ -764,21 +775,18 @@ final class FullScreenImageCache: @unchecked Sendable {
             isEdited: isEdited
         )
         let requestID = UUID()
-        let innerTask = Task<Void, Never> { [weak self] in
-            guard let self else { return }
-            defer { self.removePrefetchTask(for: key, requestID: requestID) }
-            guard let image = await operation(), !Task.isCancelled else { return }
-            self.store(
-                image,
-                for: url,
-                orientation: orientation,
-                renderToken: renderToken,
-                isEdited: isEdited
-            )
+        let (innerTask, previous) = lock.withLock { () -> (Task<Void, Never>, PrefetchRequest?) in
+            let existing = prefetchTasks[key]
+            let task = Task<Void, Never> { [weak self] in
+                guard let self else { return }
+                defer { self.removePrefetchTask(for: key, requestID: requestID) }
+                guard let image = await operation(), !Task.isCancelled else { return }
+                self.storePrefetchedImage(image, for: key, requestID: requestID)
+            }
+            prefetchTasks[key] = PrefetchRequest(id: requestID, task: task)
+            return (task, existing)
         }
-        lock.withLock {
-            prefetchTasks[key] = PrefetchRequest(id: requestID, task: innerTask)
-        }
+        previous?.task.cancel()
         await withTaskCancellationHandler {
             await innerTask.value
         } onCancel: {

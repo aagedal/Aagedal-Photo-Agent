@@ -324,10 +324,28 @@ final class CollectionViewGridController: NSViewController, NSCollectionViewDele
         reconfigureVisibleItems()
     }
 
-    /// Re-runs cell configuration for every on-screen item (thumbnail mode or decode
+    /// Returns all currently instantiated item index paths: both visible items and any
+    /// off-screen items AppKit already prepared in `preparedContentRect` ahead of scrolling.
+    /// Bounded to O(visible), while ensuring prepared cells never scroll in with stale badges.
+    private func liveIndexPaths() -> Set<IndexPath> {
+        var paths = collectionView.indexPathsForVisibleItems()
+        let prepared = collectionView.preparedContentRect
+        if !prepared.isEmpty,
+           let layout = collectionView.collectionViewLayout {
+            for attrs in layout.layoutAttributesForElements(in: prepared)
+                where attrs.representedElementCategory == .item {
+                if let indexPath = attrs.indexPath {
+                    paths.insert(indexPath)
+                }
+            }
+        }
+        return paths
+    }
+
+    /// Re-runs cell configuration for every on-screen/prepared item (thumbnail mode or decode
     /// settings changed for all rows at once).
     private func reconfigureVisibleItems() {
-        for indexPath in collectionView.indexPathsForVisibleItems() {
+        for indexPath in liveIndexPaths() {
             // Index paths follow the applied snapshot, which can lag `visibleImages` inside the
             // update throttle; resolve the URL through the snapshot so no cell shows another photo.
             guard let item = collectionView.item(at: indexPath) as? ThumbnailCollectionViewItem,
@@ -372,10 +390,10 @@ final class CollectionViewGridController: NSViewController, NSCollectionViewDele
 
         let newURLs = images.map(\.url)
         let oldStates = Dictionary(lastImages.map { ($0.url, $0) }, uniquingKeysWith: { first, _ in first })
-        // Only pass currently visible changed URLs to `snapshot.reloadItems` — off-screen cells
-        // always read fresh data from `viewModel.visibleImages` when they scroll into view.
+        // Only pass currently visible or prepared changed URLs to `snapshot.reloadItems` —
+        // uninstantiated off-screen cells read fresh data from `viewModel.visibleImages` when they scroll in.
         let visibleURLs = Set(
-            collectionView.indexPathsForVisibleItems().compactMap { dataSource.itemIdentifier(for: $0) }
+            liveIndexPaths().compactMap { dataSource.itemIdentifier(for: $0) }
         )
         var changedURLs: [URL] = []
         if !visibleURLs.isEmpty {
@@ -466,7 +484,7 @@ final class CollectionViewGridController: NSViewController, NSCollectionViewDele
             }
             lastVisibleOrderVersion = viewModel.visibleOrderVersion
         }
-        let visibleIndexPaths = collectionView.indexPathsForVisibleItems()
+        let visibleIndexPaths = liveIndexPaths()
         var reconfiguredAny = false
         for indexPath in visibleIndexPaths {
             let index = indexPath.item
