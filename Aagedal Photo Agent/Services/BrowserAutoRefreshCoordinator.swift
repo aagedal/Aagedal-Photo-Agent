@@ -367,7 +367,8 @@ final class BrowserAutoRefreshCoordinator {
         defer { pane.clearLastRefreshModifiedURLs() }
         guard pane === panes.active,
               !modifiedURLs.isEmpty,
-              !metadataViewModel.isSaving else { return }
+              !metadataViewModel.isSaving,
+              !metadataViewModel.hasUnpersistedEditorChanges else { return }
 
         let selectedURLs = Set(metadataViewModel.selectedURLs)
         guard !selectedURLs.isEmpty,
@@ -376,6 +377,7 @@ final class BrowserAutoRefreshCoordinator {
         // swap that edit's save baseline. Its save then reports the conflict instead.
         if metadataViewModel.isInEditView, !metadataViewModel.canAdoptExternalChangesInDevelop { return }
         guard selectedURLs.count == 1, let imageURL = selectedURLs.first else {
+            guard Set(pane.selectedImages.map(\.url)) == selectedURLs else { return }
             reloadSelectedMetadata(in: pane)
             return
         }
@@ -386,7 +388,9 @@ final class BrowserAutoRefreshCoordinator {
             if await self.metadataViewModel.diskMatchesEditorBaseline(for: imageURL) { return }
             guard pane === self.panes.active,
                   self.metadataViewModel.selectedURLs == [imageURL],
-                  !self.metadataViewModel.isSaving else { return }
+                  pane.selectedImages.map(\.url) == [imageURL],
+                  !self.metadataViewModel.isSaving,
+                  !self.metadataViewModel.hasUnpersistedEditorChanges else { return }
             if self.metadataViewModel.isInEditView, !self.metadataViewModel.canAdoptExternalChangesInDevelop { return }
             self.reloadSelectedMetadata(in: pane)
         }

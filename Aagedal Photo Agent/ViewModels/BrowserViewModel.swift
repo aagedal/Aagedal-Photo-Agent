@@ -148,7 +148,12 @@ final class BrowserViewModel {
     var hasDeferredFolderLoad: Bool { deferredRestoredFolderURL != nil }
     var isLoading = false
     var isFullScreen = false {
-        didSet { syncFullScreenImage() }
+        didSet {
+            syncFullScreenImage()
+            if !isFullScreen, deleteConfirmationFullScreenURL != nil {
+                cancelDeleteConfirmation()
+            }
+        }
     }
     var shouldRestoreGridFocus = false
     /// Where this pane's grid was scrolled when SwiftUI last removed it (a split, a collapse,
@@ -4820,6 +4825,11 @@ final class BrowserViewModel {
         guard let url = fullScreenImage?.url else { return }
         deleteConfirmationFullScreenURL = url
         showDeleteConfirmation = true
+    }
+
+    func cancelDeleteConfirmation() {
+        deleteConfirmationFullScreenURL = nil
+        showDeleteConfirmation = false
     }
 
     var deleteConfirmationCount: Int {

@@ -451,4 +451,133 @@ struct MetadataEditorXMPBaselineTests {
         #expect(try record(f).metadata.title == "Second edit")
     }
 
+    @Test("Saving during an in-flight passive reload cancels the stale reload so post-save UI and baselines survive", arguments: Route.allCases)
+    func saveDuringPassiveReloadCancelsStaleReloadAndKeepsPostSaveState(route: Route) async throws {
+        let f = try fixture(masked: true); defer { try? FileManager.default.removeItem(at: f.folder) }
+        try await load(f.model, image: f.image, folder: f.folder)
+
+        f.model.editingMetadata.title = "Saved during reload"
+        f.model.markChanged()
+        f.model.loadMetadata(for: [ImageFile(url: f.image)], folderURL: f.folder, preservingUnsavedEdits: true)
+        try #require(f.model.isLoading)
+
+        #expect(await save(f, route: route) == .succeeded)
+        await f.model.waitForMetadataLoad()
+
+        #expect(!f.model.isLoading)
+        #expect(f.model.editingMetadata.title == "Saved during reload")
+        #expect(await f.model.diskMatchesEditorBaseline(for: f.image))
+
+        // A follow-up edit immediately after must still save cleanly against the post-save baseline.
+        f.model.editingMetadata.description = "Follow-up after reload-interrupted save"
+        f.model.markChanged()
+        #expect(await save(f, route: route) == .succeeded)
+        #expect(try record(f).metadata.description == "Follow-up after reload-interrupted save")
+    }
+
+    @Test("Capturing a Caption draft during an in-flight passive reload keeps the draft and receipt intact")
+    func captionCaptureDuringPassiveReloadSurvivesReload() async throws {
+        let f = try fixture(masked: true); defer { try? FileManager.default.removeItem(at: f.folder) }
+        try await load(f.model, image: f.image, folder: f.folder)
+
+        f.model.editingMetadata.title = "Caption captured mid-reload"
+        f.model.markChanged()
+        f.model.loadMetadata(for: [ImageFile(url: f.image)], folderURL: f.folder, preservingUnsavedEdits: true)
+        try #require(f.model.isLoading)
+
+        let capture = try #require(try f.model.captureCaptionDraftPersistence())
+        try await capture.persistAsync()
+        await f.model.waitForMetadataLoad()
+
+        #expect(!f.model.isLoading)
+        #expect(f.model.editingMetadata.title == "Caption captured mid-reload")
+        f.model.editingMetadata.cameraRaw?.exposure2012 = 0.85
+        f.model.markChanged()
+        #expect(await save(f, route: .xmp) == .succeeded)
+        #expect(XMPSidecarService().loadSidecar(for: f.image)?.cameraRaw?.exposure2012 == 0.85)
+    }
+
+    @Test("Passive reload completing while unsaved edits are open never blesses external XMP changes", arguments: Route.allCases)
+    func passiveReloadCompletionNeverBlessesExternalXMPChangeOverUnsavedEdits(route: Route) async throws {
+        let f = try fixture(masked: true); defer { try? FileManager.default.removeItem(at: f.folder) }
+        try await load(f.model, image: f.image, folder: f.folder)
+
+        // External app (e.g. ACR) updates Develop settings and masks on disk.
+        var external = try #require(XMPSidecarService().loadSidecar(for: f.image))
+        external.cameraRaw?.exposure2012 = 1.75
+        var externalMask = MaskAdjustment(name: "External ACR mask", geometry: EllipseMaskGeometry())
+        externalMask.exposure = 0.9
+        external.cameraRaw?.localAdjustments = [externalMask]
+        try XMPSidecarService().saveSidecar(metadata: external, for: f.image)
+        let externalXMPBytes = try Data(contentsOf: f.xmp)
+
+        // Start a passive reload and type an edit while it runs; then let the reload complete.
+        f.model.loadMetadata(for: [ImageFile(url: f.image)], folderURL: f.folder, preservingUnsavedEdits: true)
+        try #require(f.model.isLoading)
+        f.model.editingMetadata.title = "Typed while external XMP reloaded"
+        f.model.markChanged()
+        await f.model.waitForMetadataLoad()
+
+        #expect(f.model.editingMetadata.title == "Typed while external XMP reloaded")
+        #expect(f.model.hasUnpersistedEditorChanges)
+
+        // Saving must refuse the stale baseline instead of overwriting ACR's external Develop edits.
+        guard case .failed = await save(f, route: route) else {
+            Issue.record("Expected stale XMP conflict after passive reload preserved unsaved edits")
+            return
+        }
+        #expect(try Data(contentsOf: f.xmp) == externalXMPBytes)
+
+        // Departing still preserves the user's caption as a pending draft while preserving
+        // ACR's external Develop settings and masks in the XMP sidecar.
+        let outcome = await withCheckedContinuation { continuation in
+            f.model.commitDepartingEditor { continuation.resume(returning: $0) }
+        }
+        guard case .keptAsDraft = outcome else {
+            Issue.record("Expected pending draft fallback, got \(outcome)")
+            return
+        }
+        let mirroredXMP = try #require(XMPSidecarService().loadSidecar(for: f.image))
+        #expect(mirroredXMP.cameraRaw?.exposure2012 == 1.75)
+        #expect(mirroredXMP.cameraRaw?.localAdjustments?.map(\.name) == ["External ACR mask"])
+        let savedDraft = try record(f)
+        #expect(savedDraft.pendingChanges)
+        #expect(savedDraft.metadata.title == "Typed while external XMP reloaded")
+    }
+
+    @Test("Passive same-photo reload started during an in-flight embedded save waits for the save to finish")
+    func passiveReloadDuringInFlightSaveWaitsSoBaselinesAdvance() async throws {
+        let gate = XMPBaselineWriteGate()
+        let f = try fixture(masked: true, writeEngine: XMPBaselineHeldWriter(gate: gate))
+        defer { try? FileManager.default.removeItem(at: f.folder) }
+        try await load(f.model, image: f.image, folder: f.folder)
+
+        f.model.editingMetadata.title = "In-flight save title"
+        f.model.markChanged()
+        let saveTask = Task { await save(f, route: .embedded) }
+        let deadline = ContinuousClock.now + .seconds(10)
+        while !(await gate.paused), ContinuousClock.now < deadline { await Task.yield() }
+        try #require(await gate.paused)
+
+        // Trigger a passive same-photo reload while the embedded save is still writing.
+        f.model.loadMetadata(for: [ImageFile(url: f.image)], folderURL: f.folder, preservingUnsavedEdits: true)
+
+        await gate.resume()
+        #expect(await saveTask.value == .succeeded)
+        await f.model.waitForMetadataLoad()
+
+        #expect(f.model.editingMetadata.title == "In-flight save title")
+        #expect(await f.model.diskMatchesEditorBaseline(for: f.image))
+
+        // A follow-up save must succeed cleanly without stale-baseline failures.
+        f.model.editingMetadata.title = "Second save after waited reload"
+        f.model.markChanged()
+        let secondSave = Task { await save(f, route: .embedded) }
+        while !(await gate.paused), ContinuousClock.now < deadline { await Task.yield() }
+        try #require(await gate.paused)
+        await gate.resume()
+        #expect(await secondSave.value == .succeeded)
+        #expect(try record(f).metadata.title == "Second save after waited reload")
+    }
+
 }

@@ -55,7 +55,9 @@ private struct ImageDeletionConfirmationModifier: ViewModifier {
                     viewModel.deleteConfirmedImages()
                 }
                 .keyboardShortcut(.defaultAction)
-                Button("Cancel", role: .cancel) { }
+                Button("Cancel", role: .cancel) {
+                    viewModel.cancelDeleteConfirmation()
+                }
             } message: {
                 let count = viewModel.deleteConfirmationCount
                 Text("Are you sure you want to move \(count) \(count == 1 ? "image" : "images") to the Trash?\n\n\(TrashOperationFeedback.recoveryGuidance)")
