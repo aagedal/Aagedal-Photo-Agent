@@ -9,16 +9,23 @@ struct PersonShownUpdatePromptModifier: ViewModifier {
     var images: () -> [ImageFile] = { [] }
 
     func body(content: Content) -> some View {
-        let proposal = viewModel.pendingPersonShownUpdate
+        let proposal = viewModel.pendingPersonShownUpdate.flatMap {
+            viewModel.filteredPendingProposal($0, knownURLs: images().map(\.url))
+        }
         let count = proposal?.photoCount ?? 0
-        content.alert(
-            "Update Person Shown on \(count) \(count == 1 ? "photo" : "photos")?",
-            isPresented: Binding(
-                get: { isEnabled && viewModel.pendingPersonShownUpdate != nil },
-                set: { _ in }
-            ),
-            presenting: proposal
-        ) { _ in
+        content
+            .onChange(of: viewModel.pendingPersonShownUpdate?.id) { _, _ in
+                guard isEnabled else { return }
+                viewModel.pruneMissingPhotosFromPendingProposal(knownURLs: images().map(\.url))
+            }
+            .alert(
+                "Update Person Shown on \(count) \(count == 1 ? "photo" : "photos")?",
+                isPresented: Binding(
+                    get: { isEnabled && proposal != nil },
+                    set: { _ in }
+                ),
+                presenting: proposal
+            ) { _ in
             Button("Update") {
                 let known = Dictionary(images().map { ($0.url, $0.hasC2PA) }, uniquingKeysWith: { first, _ in first })
                 viewModel.confirmPersonShownUpdate(knownC2PA: known)

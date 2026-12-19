@@ -348,9 +348,18 @@ final class FaceRecognitionViewModel {
         let reason: SportsReviewReason
     }
 
-    /// Suggested (and ambiguous) claims that need confirmation before any name is written —
-    /// the review queue. Number-only claims surface first (highest risk of a wrong name).
-    var sportsReviewItems: [SportsReviewItem] {
+    /// Pending jersey review items grouped by source photo so multiple detections in the same
+    /// frame always appear together in the review queue.
+    struct SportsReviewPhotoGroup: Identifiable {
+        var id: String { imageURL.standardizedFileURL.path }
+        let imageURL: URL
+        let items: [SportsReviewItem]
+    }
+
+    /// Suggested (and ambiguous) claims grouped by source photo. Photos containing a
+    /// number-only claim surface first (highest risk of a wrong name), then ambiguous-side,
+    /// then unconfirmed-face, with ties broken by filename.
+    var sportsReviewPhotoGroups: [SportsReviewPhotoGroup] {
         let ambiguousIDs = Set(ambiguousNumberDetections.map(\.id))
         let items: [SportsReviewItem] = (faceData?.numberDetections ?? []).compactMap { det in
             guard det.effectiveClaimState == .suggested else { return nil }
@@ -364,7 +373,37 @@ final class FaceRecognitionViewModel {
             )
         }
         let order: [SportsReviewReason: Int] = [.numberOnly: 0, .ambiguousSide: 1, .unconfirmedFace: 2]
-        return items.sorted { (order[$0.reason] ?? 9, $0.detection.number) < (order[$1.reason] ?? 9, $1.detection.number) }
+        let grouped = Dictionary(grouping: items) { $0.detection.imageURL.standardizedFileURL.path }
+        return grouped.compactMap { _, groupItems -> SportsReviewPhotoGroup? in
+            guard let firstURL = groupItems.first?.detection.imageURL else { return nil }
+            let sortedItems = groupItems.sorted { lhs, rhs in
+                let lr = order[lhs.reason] ?? 9
+                let rr = order[rhs.reason] ?? 9
+                if lr != rr { return lr < rr }
+                if lhs.detection.boundingBox.minX != rhs.detection.boundingBox.minX {
+                    return lhs.detection.boundingBox.minX < rhs.detection.boundingBox.minX
+                }
+                if lhs.detection.number != rhs.detection.number {
+                    return lhs.detection.number < rhs.detection.number
+                }
+                return lhs.detection.id.uuidString < rhs.detection.id.uuidString
+            }
+            return SportsReviewPhotoGroup(imageURL: firstURL, items: sortedItems)
+        }
+        .sorted { lhs, rhs in
+            let lPriority = lhs.items.map { order[$0.reason] ?? 9 }.min() ?? 9
+            let rPriority = rhs.items.map { order[$0.reason] ?? 9 }.min() ?? 9
+            if lPriority != rPriority { return lPriority < rPriority }
+            let nameOrder = lhs.imageURL.lastPathComponent.localizedStandardCompare(rhs.imageURL.lastPathComponent)
+            if nameOrder != .orderedSame { return nameOrder == .orderedAscending }
+            return lhs.id < rhs.id
+        }
+    }
+
+    /// Flat review queue in grouped-by-photo order so keyboard navigation steps through all
+    /// detections in one photo consecutively before moving to the next photo.
+    var sportsReviewItems: [SportsReviewItem] {
+        sportsReviewPhotoGroups.flatMap(\.items)
     }
 
     func lensState(for lens: FaceLens) -> FaceLensState {
@@ -3700,12 +3739,22 @@ final class FaceRecognitionViewModel {
             _ = await precedingPersistence?.value
             _ = await precedingLoad?.value
             // Content-credential status by path (URL spellings of one file may differ). Photos the
-            // caller could not describe are read from disk; an unreadable photo is refused below.
+            // caller could not describe are read from disk; photos removed from disk outside the
+            // app since the last scan are skipped, while an existing unreadable photo is refused.
             var c2pa: [String: Bool] = [:]
             for (url, value) in capturedC2PA ?? [:] { c2pa[url.standardizedFileURL.path] = value }
             let undescribed = urls.filter { c2pa[$0.standardizedFileURL.path] == nil }
-            if !undescribed.isEmpty {
-                for (url, value) in await loadC2PALookup(urls: undescribed) { c2pa[url.standardizedFileURL.path] = value }
+            var existingUndescribed: [URL] = []
+            var missingUndescribedPaths: Set<String> = []
+            for url in undescribed {
+                if FileManager.default.fileExists(atPath: url.path) {
+                    existingUndescribed.append(url)
+                } else {
+                    missingUndescribedPaths.insert(url.standardizedFileURL.path)
+                }
+            }
+            if !existingUndescribed.isEmpty {
+                for (url, value) in await loadC2PALookup(urls: existingUndescribed) { c2pa[url.standardizedFileURL.path] = value }
             }
             let service = MetadataFieldMutationWriteService(writeEngine: engine, readEmbedded: { url in
                 guard let value = try await reader.readBatchFullMetadata(urls: [url])[url] else {
@@ -3715,9 +3764,15 @@ final class FaceRecognitionViewModel {
             })
             var results: [MetadataFieldMutationWriteResult] = []
             var ownWrites: [OwnPersonWrite] = []
+            var missingPhotoNames: Set<String> = []
             for url in urls {
                 guard let mutation = mutationsByURL[url] else { continue }
-                let hasC2PA = c2pa[url.standardizedFileURL.path]
+                let path = url.standardizedFileURL.path
+                if missingUndescribedPaths.contains(path) {
+                    missingPhotoNames.insert(url.lastPathComponent)
+                    continue
+                }
+                let hasC2PA = c2pa[path]
                 let mode = SupportedImageFormats.isRaw(url: url) ? rawMode : ((hasC2PA ?? false) ? c2paMode : ordinaryMode)
                 let request = MetadataFieldMutationWriteRequest(imageURL: url, folderURL: folderURL,
                     requestedMode: mode, mutation: mutation)
@@ -3746,19 +3801,35 @@ final class FaceRecognitionViewModel {
                     userInfo: ["imageURLs": changed])
             }
             inFlightAppliedNameChanges.removeAll { $0.id == inFlightID }
-            // Only photos whose write completed now carry the new names.
+            // Only photos whose write completed now carry the new names; photos already deleted
+            // from disk have their stale applied-name record cleared so relaunches don't re-prompt.
             let completedPhotos = Set(results.filter(\.completed).map(\.imageURL.lastPathComponent))
-            if !appliedNameUpdates.isEmpty, let base = pendingProposalBase,
+            let effectiveAppliedUpdates: AppliedPersonShownChanges
+            let photosToRecord: Set<String>
+            if missingPhotoNames.isEmpty {
+                effectiveAppliedUpdates = appliedNameUpdates
+                photosToRecord = completedPhotos
+            } else {
+                var merged = appliedNameUpdates
+                for (groupID, perPhoto) in appliedNameUpdates {
+                    for photo in perPhoto.keys where missingPhotoNames.contains(photo) {
+                        merged[groupID, default: [:]][photo] = .some(nil)
+                    }
+                }
+                effectiveAppliedUpdates = merged
+                photosToRecord = completedPhotos.union(missingPhotoNames)
+            }
+            if !effectiveAppliedUpdates.isEmpty, let base = pendingProposalBase,
                Self.fieldMutationFolderIdentity(base.folderURL) == Self.fieldMutationFolderIdentity(folderURL) {
                 var updatedBase = base
-                PersonShownCorrectionPlanner.applying(appliedNameUpdates, to: &updatedBase, onlyPhotos: completedPhotos)
+                PersonShownCorrectionPlanner.applying(effectiveAppliedUpdates, to: &updatedBase, onlyPhotos: photosToRecord)
                 pendingProposalBase = updatedBase
             }
             guard faceData.map({ Self.fieldMutationFolderIdentity($0.folderURL) }) == Self.fieldMutationFolderIdentity(folderURL) else { return }
             fieldMutationResults = results
             if let failure = MetadataFieldMutationFeedback.failureSummary(results) { errorMessage = failure }
-            updateFaceDataAfterOwnWrites(folderURL: folderURL, appliedNameUpdates: appliedNameUpdates,
-                completedPhotos: completedPhotos, ownWrites: ownWrites, enclosingMetadataWriteID: writeTaskID)
+            updateFaceDataAfterOwnWrites(folderURL: folderURL, appliedNameUpdates: effectiveAppliedUpdates,
+                completedPhotos: photosToRecord, ownWrites: ownWrites, enclosingMetadataWriteID: writeTaskID)
         }
     }
 
@@ -3986,6 +4057,48 @@ final class FaceRecognitionViewModel {
         pendingPersonShownUpdate = nil
         pendingProposalBase = nil
         pendingProposalExcludedPaths = []
+    }
+
+    /// Drops photos that are neither in `knownURLs` nor present on disk (deleted or moved outside
+    /// the app since the last face scan) from a Person Shown update proposal.
+    func filteredPendingProposal(
+        _ proposal: PersonShownUpdateProposal,
+        knownURLs: [URL]
+    ) -> PersonShownUpdateProposal? {
+        let knownPaths = Set(knownURLs.map(\.standardizedFileURL.path))
+        var keptReplacements: [URL: [MetadataPersonReplacement]] = [:]
+        var keptFilenames: Set<String> = []
+        for (url, replacements) in proposal.replacementsByURL {
+            if knownPaths.contains(url.standardizedFileURL.path)
+                || FileManager.default.fileExists(atPath: url.path) {
+                keptReplacements[url] = replacements
+                keptFilenames.insert(url.lastPathComponent)
+            }
+        }
+        guard !keptReplacements.isEmpty else { return nil }
+        guard keptReplacements.count != proposal.replacementsByURL.count else { return proposal }
+        var filtered = proposal
+        filtered.replacementsByURL = keptReplacements
+        var keptUpdates: AppliedPersonShownChanges = [:]
+        for (groupID, perPhoto) in proposal.appliedNameUpdates {
+            let remaining = perPhoto.filter { keptFilenames.contains($0.key) }
+            if !remaining.isEmpty { keptUpdates[groupID] = remaining }
+        }
+        filtered.appliedNameUpdates = keptUpdates
+        return filtered
+    }
+
+    /// Prunes photos that no longer exist on disk from `pendingPersonShownUpdate` so the prompt
+    /// count and confirmation only target existing files.
+    func pruneMissingPhotosFromPendingProposal(knownURLs: [URL]) {
+        guard let proposal = pendingPersonShownUpdate else { return }
+        guard let filtered = filteredPendingProposal(proposal, knownURLs: knownURLs) else {
+            clearPendingPersonShownUpdate()
+            return
+        }
+        if filtered != proposal {
+            pendingPersonShownUpdate = filtered
+        }
     }
 
     /// "Update": replace/remove only the exact app-applied names, through the field-mutation

@@ -2201,6 +2201,61 @@ struct PersonShownCorrectionTests {
         await model.waitForCurrentFaceDataPersistence()
     }
 
+    @Test("Deleted photos outside the app are skipped without C2PA read errors while existing unreadable photos still fail closed")
+    @MainActor
+    func deletedPhotosAreSkippedAndUnreadableExistingPhotosStillFailClosed() async throws {
+        let folder = try makeFolder("deleted-and-corrupt")
+        defer { try? FileManager.default.removeItem(at: folder) }
+
+        let existingPhoto = folder.appendingPathComponent("present.png")
+        let bitmap = try #require(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 4, pixelsHigh: 4,
+            bitsPerSample: 8, samplesPerPixel: 3, hasAlpha: false, isPlanar: false,
+            colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+        try #require(bitmap.representation(using: .png, properties: [:])).write(to: existingPhoto)
+
+        let deletedPhoto = folder.appendingPathComponent("removed-in-finder.jpg")
+        // Exists on disk as an unreadable/corrupt file: must still fail closed.
+        let corruptPhoto = folder.appendingPathComponent("corrupt.png")
+        try Data("not an image".utf8).write(to: corruptPhoto)
+
+        let data = makeData(folder: folder, [
+            GroupSpec(name: "Store", applied: "Store", photos: [existingPhoto, deletedPhoto])
+        ])
+        let recorder = FieldMutationCallerRecorder()
+        let model = try makeModel(data, recorder: recorder)
+        let groupID = data.groups[0].id
+
+        model.nameGroup(groupID, name: "Støre")
+        #expect(model.pendingPersonShownUpdate?.photoCount == 2)
+
+        // Pruning drops the deleted photo before presentation while preserving existing ones.
+        model.pruneMissingPhotosFromPendingProposal(knownURLs: [existingPhoto])
+        #expect(model.pendingPersonShownUpdate?.photoCount == 1)
+        #expect(model.pendingPersonShownUpdate?.replacementsByURL.keys.map(\.lastPathComponent) == ["present.png"])
+
+        // Even if a missing photo wasn't pruned before confirm (e.g. deleted while the alert was
+        // open), enqueuePersonMutations skips it cleanly and clears its stale applied record.
+        model.declinePersonShownUpdate()
+        model.nameGroup(groupID, name: "Stoere")
+        model.confirmPersonShownUpdate(knownC2PA: [existingPhoto: false])
+        await model.waitForPendingPersonShownWritesAndRecords()
+        #expect(model.errorMessage == nil)
+        let requests = await recorder.captured
+        #expect(requests.map(\.imageURL) == [existingPhoto])
+        #expect(model.faceData?.groups.first?.appliedPersonShownNames == ["present.png": "Stoere"])
+
+        // An existing corrupt photo whose metadata/C2PA status cannot be read still fails closed.
+        let corruptData = makeData(folder: folder, [
+            GroupSpec(name: "Alice", applied: "Alice", photos: [corruptPhoto])
+        ])
+        let corruptModel = try makeModel(corruptData, recorder: FieldMutationCallerRecorder())
+        corruptModel.nameGroup(corruptData.groups[0].id, name: "Alicia")
+        corruptModel.confirmPersonShownUpdate(knownC2PA: nil)
+        await corruptModel.waitForPendingFieldMutationWrites()
+        #expect(corruptModel.errorMessage?.contains("content-credential status") == true)
+        await corruptModel.waitForCurrentFaceDataPersistence()
+    }
+
     @Test("Consecutive renames before answering collapse into one correction; renaming back clears it")
     @MainActor
     func pendingProposalIsReplanned() async throws {

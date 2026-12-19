@@ -647,12 +647,13 @@ private struct SportsReviewSidebar: View {
     }
 
     var body: some View {
-        let review = viewModel.sportsReviewItems
+        let groups = viewModel.sportsReviewPhotoGroups
+        let review = groups.flatMap(\.items)
         let unmatched = unmatchedByNumber
         if !review.isEmpty || !unmatched.isEmpty {
             HStack(spacing: 0) {
                 resizeHandle
-                content(review: review, unmatched: unmatched)
+                content(groups: groups, review: review, unmatched: unmatched)
                     .frame(width: width)
             }
             .onChange(of: review.map(\.id)) { _, ids in
@@ -668,7 +669,8 @@ private struct SportsReviewSidebar: View {
     }
 
     @ViewBuilder
-    private func content(review: [FaceRecognitionViewModel.SportsReviewItem],
+    private func content(groups: [FaceRecognitionViewModel.SportsReviewPhotoGroup],
+                         review: [FaceRecognitionViewModel.SportsReviewItem],
                          unmatched: [(number: Int, detections: [NumberDetection])]) -> some View {
         VStack(spacing: 0) {
             header(reviewCount: review.count)
@@ -676,18 +678,32 @@ private struct SportsReviewSidebar: View {
             ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 6) {
-                        ForEach(review) { item in
-                            SportsReviewSidebarRow(
-                                item: item,
-                                isActive: item.id == focusedID,
-                                viewModel: viewModel,
-                                onOpenFullScreen: onOpenFullScreen,
-                                onActivate: { focusedID = item.id; keyboardFocused = true },
-                                onConfirm: { confirm(item) },
-                                onReject: { reject(item) },
-                                onAssign: { side in assign(side, to: item) }
-                            )
-                            .id(item.id)
+                        ForEach(groups) { group in
+                            if group.items.count == 1, let item = group.items.first {
+                                SportsReviewSidebarRow(
+                                    item: item,
+                                    siblingDetections: [],
+                                    isActive: item.id == focusedID,
+                                    viewModel: viewModel,
+                                    onOpenFullScreen: onOpenFullScreen,
+                                    onActivate: { focusedID = item.id; keyboardFocused = true },
+                                    onConfirm: { confirm(item) },
+                                    onReject: { reject(item) },
+                                    onAssign: { side in assign(side, to: item) }
+                                )
+                                .id(item.id)
+                            } else {
+                                SportsReviewPhotoGroupCard(
+                                    group: group,
+                                    focusedID: focusedID,
+                                    viewModel: viewModel,
+                                    onOpenFullScreen: onOpenFullScreen,
+                                    onActivate: { id in focusedID = id; keyboardFocused = true },
+                                    onConfirm: { confirm($0) },
+                                    onReject: { reject($0) },
+                                    onAssign: { side, item in assign(side, to: item) }
+                                )
+                            }
                         }
 
                         if !unmatched.isEmpty {
@@ -869,6 +885,77 @@ private struct KeyCap: View {
     }
 }
 
+// MARK: - Sports review photo group card
+
+/// Visual container grouping multiple jersey detections from the same photo together so
+/// photographers can immediately see every number detected in that frame.
+private struct SportsReviewPhotoGroupCard: View {
+    let group: FaceRecognitionViewModel.SportsReviewPhotoGroup
+    let focusedID: UUID?
+    @Bindable var viewModel: FaceRecognitionViewModel
+    var onOpenFullScreen: ((URL, UUID?) -> Void)?
+    var onActivate: (UUID) -> Void
+    var onConfirm: (FaceRecognitionViewModel.SportsReviewItem) -> Void
+    var onReject: (FaceRecognitionViewModel.SportsReviewItem) -> Void
+    var onAssign: (TeamSide, FaceRecognitionViewModel.SportsReviewItem) -> Void
+
+    var body: some View {
+        let allDetections = group.items.map(\.detection)
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 6) {
+                Button {
+                    onOpenFullScreen?(group.imageURL, nil)
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "photo")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                        Text(group.imageURL.lastPathComponent)
+                            .font(.caption.weight(.medium))
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                    }
+                }
+                .buttonStyle(.plain)
+                .help("Open \(group.imageURL.lastPathComponent) in Full Screen")
+
+                Spacer(minLength: 4)
+
+                Text("\(group.items.count) numbers")
+                    .font(.caption2.monospacedDigit())
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 1)
+                    .background(.quaternary, in: Capsule())
+            }
+            .padding(.horizontal, 4)
+            .padding(.top, 2)
+
+            ForEach(group.items) { item in
+                let siblings = allDetections.filter { $0.id != item.detection.id }
+                SportsReviewSidebarRow(
+                    item: item,
+                    siblingDetections: siblings,
+                    isActive: item.id == focusedID,
+                    viewModel: viewModel,
+                    onOpenFullScreen: onOpenFullScreen,
+                    onActivate: { onActivate(item.id) },
+                    onConfirm: { onConfirm(item) },
+                    onReject: { onReject(item) },
+                    onAssign: { side in onAssign(side, item) }
+                )
+                .id(item.id)
+            }
+        }
+        .padding(6)
+        .background(.quaternary.opacity(0.22), in: RoundedRectangle(cornerRadius: 10))
+        .overlay {
+            RoundedRectangle(cornerRadius: 10)
+                .strokeBorder(Color(nsColor: .separatorColor).opacity(0.6), lineWidth: 1)
+        }
+    }
+}
+
 // MARK: - Sports review sidebar row
 
 /// One claim awaiting confirmation in the side bar: the number crop, the player it would name, and
@@ -876,6 +963,7 @@ private struct KeyCap: View {
 /// to each action. Confirm writes the name on Apply; reject removes it; drag binds it to a person.
 private struct SportsReviewSidebarRow: View {
     let item: FaceRecognitionViewModel.SportsReviewItem
+    var siblingDetections: [NumberDetection] = []
     let isActive: Bool
     @Bindable var viewModel: FaceRecognitionViewModel
     var onOpenFullScreen: ((URL, UUID?) -> Void)?
@@ -904,7 +992,10 @@ private struct SportsReviewSidebarRow: View {
                 .buttonStyle(.plain)
                 .onHover { hovering = $0 }
                 .popover(isPresented: $hovering, arrowEdge: .leading) {
-                    NumberContextPreview(detection: item.detection).padding(8)
+                    NumberContextPreview(
+                        detection: item.detection,
+                        otherDetections: siblingDetections
+                    ).padding(8)
                 }
                 .help("Detected number in context — hover to preview, click to open the photo")
 
@@ -1055,6 +1146,7 @@ private struct NameFromTeamSheetView: View {
 /// be judged in context — which player, where on the pitch — not just as an isolated crop.
 private struct NumberContextPreview: View {
     let detection: NumberDetection
+    var otherDetections: [NumberDetection] = []
     var maxWidth: CGFloat = 460
     var maxHeight: CGFloat = 380
     @State private var image: NSImage?
@@ -1077,6 +1169,29 @@ private struct NumberContextPreview: View {
                     .resizable()
                     .frame(width: size.width, height: size.height)
                     .overlay {
+                        // Show sibling detections in the same frame subtly so the user can see
+                        // every number auto-detect caught, while the active detection stays yellow.
+                        ForEach(otherDetections) { sibling in
+                            let sBox = sibling.boundingBox
+                            ZStack(alignment: .topLeading) {
+                                Rectangle().strokeBorder(Color.black.opacity(0.55), lineWidth: 3)
+                                Rectangle().strokeBorder(Color.white.opacity(0.75), style: StrokeStyle(lineWidth: 1.5, dash: [4, 3]))
+                            }
+                            .frame(width: max(8, sBox.width * size.width),
+                                   height: max(8, sBox.height * size.height))
+                            .overlay(alignment: .topLeading) {
+                                Text("#\(sibling.number)")
+                                    .font(.system(size: 9, weight: .semibold, design: .rounded))
+                                    .foregroundStyle(.white)
+                                    .padding(.horizontal, 4)
+                                    .padding(.vertical, 1)
+                                    .background(.black.opacity(0.65), in: Capsule())
+                                    .offset(y: -16)
+                            }
+                            .position(x: sBox.midX * size.width,
+                                      y: (1 - sBox.midY) * size.height)
+                        }
+
                         // Vision box is normalised, origin bottom-left → flip y for SwiftUI.
                         // Double stroke (dark under, yellow over) so the box reads on any background.
                         ZStack {
