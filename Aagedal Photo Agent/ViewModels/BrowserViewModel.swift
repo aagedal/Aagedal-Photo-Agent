@@ -1491,7 +1491,7 @@ final class BrowserViewModel {
                 guard !Task.isCancelled, self.currentFolderURL == url else { return }
                 if let discoveredSubfolders {
                     self.subfoldersByOpenFolder[url] = discoveredSubfolders
-                    if !discoveredSubfolders.isEmpty {
+                    if !discoveredSubfolders.isEmpty && !self.isAtOrBelowFavorite(url) {
                         self.expandedLocationFolders.insert(url)
                     }
                     self.prefetchGrandchildren(of: url)
@@ -4032,6 +4032,10 @@ final class BrowserViewModel {
     /// deepest visible ancestor. Called on the primary pane, which owns the sidebar.
     func revealFolderInSidebar(_ url: URL, locations: SidebarLocations = .shared) {
         sidebarRevealTask?.cancel()
+        sidebarRevealTask = nil
+        // Favorites (and their descendants) already have a sidebar home in Favorites;
+        // never expand Locations for them even when opened from a secondary tab or split pane.
+        guard !isAtOrBelowFavorite(url) else { return }
         sidebarRevealTask = Task { [weak self] in
             // At launch the first folder can open before the volume list has loaded.
             if locations.roots.isEmpty { await locations.waitForRefresh() }
@@ -4417,8 +4421,8 @@ final class BrowserViewModel {
     }
 
     private func isFolder(_ candidate: URL, atOrBelow url: URL) -> Bool {
-        let ancestorPath = url.standardizedFileURL.path
-        let candidatePath = candidate.standardizedFileURL.path
+        let ancestorPath = url.resolvingSymlinksInPath().standardizedFileURL.path
+        let candidatePath = candidate.resolvingSymlinksInPath().standardizedFileURL.path
         return candidatePath == ancestorPath
             || candidatePath.hasPrefix(ancestorPath.hasSuffix("/") ? ancestorPath : ancestorPath + "/")
     }

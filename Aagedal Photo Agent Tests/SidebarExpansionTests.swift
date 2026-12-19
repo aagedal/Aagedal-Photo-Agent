@@ -242,6 +242,58 @@ struct SidebarExpansionTests {
 
         #expect(revealed == [elsewhere])
     }
+
+    @Test("Opening a favorite from a secondary tab does not expand Locations in the primary sidebar")
+    func secondaryTabFavoriteDoesNotExpandLocations() async throws {
+        let home = URL(fileURLWithPath: "/virtual/home", isDirectory: true)
+        let pictures = home.appendingPathComponent("Pictures", isDirectory: true)
+        let favorite = pictures.appendingPathComponent("FavoritesRoot", isDirectory: true)
+        let nested = favorite.appendingPathComponent("Shoot", isDirectory: true)
+        let other = pictures.appendingPathComponent("Other", isDirectory: true)
+        let listing: [String: [URL]] = [
+            home.path: [pictures],
+            pictures.path: [favorite, other],
+            favorite.path: [nested],
+            nested.path: [],
+            other.path: [],
+        ]
+        let defaults = try #require(UserDefaults(suiteName: UUID().uuidString))
+        let sidebar = BrowserViewModel(
+            favoritesDefaults: defaults,
+            subfolderLoader: { listing[$0.standardizedFileURL.path] ?? [] }
+        )
+        sidebar.favoriteFolders = [FavoriteFolder(url: favorite)]
+
+        let locations = SidebarLocations(observesWorkspace: false, listRoots: {
+            [SidebarLocation(url: home, name: "home", kind: .home, isEjectable: false)]
+        })
+        locations.refresh()
+        await locations.waitForRefresh()
+
+        // Simulate a secondary tab (which has empty `favoriteFolders`) routing its reveal to `sidebar`.
+        let secondaryTab = BrowserViewModel(subfolderLoader: { listing[$0.standardizedFileURL.path] ?? [] })
+        secondaryTab.onRevealFolderInSidebar = { url in
+            sidebar.revealFolderInSidebar(url, locations: locations)
+        }
+
+        // Opening the favorite or a descendant from the secondary tab must leave Locations untouched.
+        secondaryTab.onRevealFolderInSidebar?(favorite)
+        secondaryTab.onRevealFolderInSidebar?(nested)
+        try await Task.sleep(for: .milliseconds(30))
+        #expect(sidebar.sidebarRevealRequest == nil)
+        #expect(!sidebar.isExpanded(home, in: .locations))
+        #expect(!sidebar.isExpanded(pictures, in: .locations))
+        #expect(!sidebar.isExpanded(favorite, in: .locations))
+
+        // Opening a non-favorite from the secondary tab still reveals it in Locations.
+        secondaryTab.onRevealFolderInSidebar?(other)
+        for _ in 0..<200 where sidebar.sidebarRevealRequest == nil {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(sidebar.sidebarRevealRequest?.url == other)
+        #expect(sidebar.isExpanded(home, in: .locations))
+        #expect(sidebar.isExpanded(pictures, in: .locations))
+    }
 }
 
 private actor SidebarScanGate {

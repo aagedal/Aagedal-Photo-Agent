@@ -540,9 +540,12 @@ struct ContentView: View {
         let fullScreenImageCache = FullScreenImageCache()
         let browser = BrowserViewModel(thumbnailService: thumbnailService, fullScreenImageCache: fullScreenImageCache)
         // Wire face deletion onto every pane (primary now, the split pane when created).
-        let configurePane: (BrowserViewModel) -> Void = { [weak faceRecognition, weak commandRouter] vm in
+        let configurePane: (BrowserViewModel) -> Void = { [weak faceRecognition, weak commandRouter, weak browser] vm in
             vm.onImagesDeleted = { urls in faceRecognition?.deleteFaces(forImageURLs: urls) }
-            vm.onRevealFolderInSidebar = { [weak commandRouter] url in
+            vm.onRevealFolderInSidebar = { [weak commandRouter, weak browser] url in
+                // Secondary tabs/split panes don't load `favoriteFolders`; check the primary
+                // sidebar owner before asking Locations to expand.
+                if browser?.isAtOrBelowFavorite(url) == true { return }
                 commandRouter?.send(.revealFolderInSidebar(url))
             }
         }
