@@ -119,8 +119,15 @@ final class FaceRecognitionViewModel {
             invalidateCaches()
         }
     }
-    var isScanning = false
+    var isScanning = false {
+        didSet {
+            if !isScanning {
+                scanningIncludesJerseyNumbers = false
+            }
+        }
+    }
     private(set) var isCancellingScan = false
+    private(set) var scanningIncludesJerseyNumbers = false
     var scanProgress: String = ""
     private(set) var scanProcessedCount = 0
     private(set) var scanTotalCount = 0
@@ -946,9 +953,11 @@ final class FaceRecognitionViewModel {
         }
 
         let pendingPersistence = faceDataPersistenceTask
+        let pendingMetadataWrite = metadataWriteTask
         let folderLoadService = self.folderLoadService
         faceDataLoadTask = Task(priority: .userInitiated) { [weak self] in
             _ = await pendingPersistence?.value
+            _ = await pendingMetadataWrite?.value
             let result: FaceDataFolderLoadResult
             do {
                 result = try await folderLoadService.loadWithFolderReservation(
@@ -1015,7 +1024,8 @@ final class FaceRecognitionViewModel {
     private func scheduleFaceDataPersistence(
         _ data: FolderFaceData,
         deletingThumbnailIDs: [UUID] = [],
-        failurePrefix: String = "Failed to save face data"
+        failurePrefix: String = "Failed to save face data",
+        waitForMetadataWrites: Bool = true
     ) -> Task<Void, Never> {
         let expectedRevision = faceDataRevision
         let folderIdentity = data.folderURL.standardizedFileURL.path
@@ -1026,9 +1036,11 @@ final class FaceRecognitionViewModel {
         }
         let expectedDeletionGeneration = photoDeletionGenerations[folderIdentity, default: 0]
         let precedingTask = faceDataPersistenceTask
+        let precedingMetadataWrite = waitForMetadataWrites ? metadataWriteTask : nil
         let service = folderLoadService
         let task = Task(priority: .utility) { [weak self] in
             _ = await precedingTask?.value
+            _ = await precedingMetadataWrite?.value
             guard let self else { return }
             // An edit captured before a pending photo deletion cannot restore its removed
             // faces by replaying an old whole-document snapshot after the transaction.
@@ -1066,9 +1078,11 @@ final class FaceRecognitionViewModel {
     private func scheduleFaceDataDeletion(for folderURL: URL) -> Task<Void, Never> {
         let expectedRevision = faceDataRevision
         let precedingTask = faceDataPersistenceTask
+        let precedingMetadataWrite = metadataWriteTask
         let service = folderLoadService
         let task = Task(priority: .utility) { [weak self] in
             _ = await precedingTask?.value
+            _ = await precedingMetadataWrite?.value
             let result = await service.deleteAllWithFolderReservation(for: folderURL)
             guard let self, self.faceDataRevision == expectedRevision else { return }
             if let failure = result.failureMessage {
@@ -1209,6 +1223,7 @@ final class FaceRecognitionViewModel {
 
         isScanning = true
         isCancellingScan = false
+        scanningIncludesJerseyNumbers = includeJerseyNumbers
         resetLiveScanState()
         activeScanUsesRetainedAuthority = retainedAuthority != nil
         scanningFolderURL = folderURL.standardizedFileURL
@@ -3656,6 +3671,11 @@ final class FaceRecognitionViewModel {
         let rawMode = fieldMutationModeResolver(false, true)
         let urls = mutationsByURL.keys.sorted { $0.path < $1.path }
         let previous = metadataWriteTask
+        // Serialize behind any in-flight face-data persistence or folder load (both hold
+        // exclusive folder reservations `LOCK_EX` that would otherwise cause `acquirePhoto`'s
+        // non-blocking `LOCK_SH` to fail immediately with `.busy` on every photo).
+        let precedingPersistence = faceDataPersistenceTask
+        let precedingLoad = faceDataLoadTask
         let writer = injectedFieldMutationWriter
         let engine = writeEngine
         let reader = readService
@@ -3671,6 +3691,8 @@ final class FaceRecognitionViewModel {
             defer { onComplete?() }
             defer { activeFieldMutationWriteCount -= 1 }
             await previous?.value
+            _ = await precedingPersistence?.value
+            _ = await precedingLoad?.value
             // Content-credential status by path (URL spellings of one file may differ). Photos the
             // caller could not describe are read from disk; an unreadable photo is refused below.
             var c2pa: [String: Bool] = [:]
@@ -3771,7 +3793,9 @@ final class FaceRecognitionViewModel {
         }
         guard changed else { return }
         faceData = data
-        scheduleFaceDataPersistence(data)
+        // Called from the tail of `metadataWriteTask` after every photo reservation has been
+        // released; must not wait on the enclosing `metadataWriteTask` itself.
+        scheduleFaceDataPersistence(data, waitForMetadataWrites: false)
     }
 
     func waitForPendingFieldMutationWrites() async { await metadataWriteTask?.value }
@@ -4577,8 +4601,10 @@ final class FaceRecognitionViewModel {
         let folderIdentity = folder.standardizedFileURL.path
         let revision = faceDataRevision
         let preceding = faceDataPersistenceTask
+        let precedingMetadataWrite = metadataWriteTask
         let operation = Task { [self] in
             _ = await preceding?.value
+            _ = await precedingMetadataWrite?.value
             var trash = FileSystemService.BatchMutationResult(completedSourceURLs: [],
                 failures: [], cancellationStoppedRemainingItems: false)
             func result(_ disposition: FaceGroupDeletionResult.FaceDataDisposition) -> FaceGroupDeletionResult {
