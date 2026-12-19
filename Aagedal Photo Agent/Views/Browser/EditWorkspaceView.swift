@@ -1886,7 +1886,7 @@ struct EditWorkspaceView: View {
                     guard abs(delta) > 0.01 else { return event }
 
                     if showCropControls {
-                        let zoomFactor = 1.0 + (delta * 0.005)
+                        let zoomFactor = EditZoomBehavior.cropScrollZoomFactor(forDelta: delta)
                         let newScale = (cropZoomScale * zoomFactor).clamped(to: 0.25...3.0)
                         cropZoomScale = newScale
                         lastCropZoomScale = newScale
@@ -9695,7 +9695,7 @@ struct EditWorkspaceView: View {
     }
 
     private func handleEditScrollZoom(delta: CGFloat, event: NSEvent) {
-        let zoomFactor = 1.0 + (delta * 0.01)
+        let zoomFactor = EditZoomBehavior.scrollZoomFactor(forDelta: delta)
         let oldScale = editZoomScale
         let newScale = EditZoomBehavior.clampedScale(oldScale * zoomFactor)
         guard newScale != oldScale else { return }

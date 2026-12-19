@@ -1,17 +1,32 @@
 import CoreGraphics
+import Foundation
 import Observation
 
-/// Shared zoom bounds for every normal Develop-preview input path. Crop-tool zoom remains
-/// intentionally separate because it controls framing for crop handles rather than pixel-level
-/// image inspection.
+/// Shared zoom bounds and scroll-wheel scaling for Develop-preview input paths. Crop-tool
+/// zoom remains intentionally separate in bounds because it controls framing for crop handles
+/// rather than pixel-level image inspection.
 nonisolated enum EditZoomBehavior {
     static let scaleRange: ClosedRange<CGFloat> = 1.0...40.0
     static let maximumScale = scaleRange.upperBound
+    /// Scroll-wheel sensitivity for the normal Develop preview (50% of the original 0.01).
+    static let scrollZoomSensitivity: CGFloat = 0.005
+    /// Scroll-wheel sensitivity while the crop framing overlay is active (50% of 0.005).
+    static let cropScrollZoomSensitivity: CGFloat = 0.0025
 
     static func clampedScale(_ scale: CGFloat) -> CGFloat {
         if scale < scaleRange.lowerBound { return scaleRange.lowerBound }
         if scale > scaleRange.upperBound { return scaleRange.upperBound }
         return scale
+    }
+
+    /// Multiplicative zoom factor for a scroll-wheel `scrollingDeltaY` tick. Exponential
+    /// scaling keeps zoom-in/zoom-out symmetric and stays positive for large downward deltas.
+    static func scrollZoomFactor(forDelta delta: CGFloat) -> CGFloat {
+        exp(delta * scrollZoomSensitivity)
+    }
+
+    static func cropScrollZoomFactor(forDelta delta: CGFloat) -> CGFloat {
+        exp(delta * cropScrollZoomSensitivity)
     }
 
     /// The image's native pixel dimensions in the displayed frame: stored dimensions with the

@@ -740,7 +740,7 @@ nonisolated enum KeyboardShortcutProfiles {
         "b": ("Brush", "Develop toggles the brush tool"),
         "z": ("Zoom", "Develop and Full Screen toggle zoom"),
         "m": ("Before / After", "Develop shows the original while held"),
-        "d": ("Disable Edits", "Develop hides adjustments while held"),
+        "d": ("Disable Edits", "Develop and Full Screen hide adjustments while held"),
         "h": ("Hide UI", "Full Screen hides the interface"),
         "f": ("Faces", "Full Screen shows face rectangles"),
         "e": ("Edits", "Full Screen toggles edit rendering"),
@@ -763,7 +763,7 @@ nonisolated enum KeyboardShortcutProfiles {
         let withoutShift = modifiers.subtracting(.shift)
         switch key {
         case "return":
-            return ("Return", "Reserved for text entry and Caption advance shortcuts")
+            return ("Return", "Reserved for text entry, opening files in the default app and Caption advance shortcuts")
         case "space":
             return withoutShift.isEmpty
                 ? ("Full Screen / Pan", "Reserved for Full Screen and the Develop hand tool")

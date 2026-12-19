@@ -704,6 +704,23 @@ struct DevelopInteractionBehaviorTests {
         #expect(EditZoomBehavior.clampedScale(0.5) == 1)
     }
 
+    @Test("Develop scroll-wheel zoom uses reduced symmetric step sizes")
+    func developScrollZoomSensitivity() {
+        #expect(EditZoomBehavior.scrollZoomSensitivity == 0.005)
+        #expect(EditZoomBehavior.cropScrollZoomSensitivity == 0.0025)
+
+        let zoomIn = EditZoomBehavior.scrollZoomFactor(forDelta: 10)
+        let zoomOut = EditZoomBehavior.scrollZoomFactor(forDelta: -10)
+        #expect(abs(zoomIn - exp(0.05)) < 0.0001)
+        #expect(abs(zoomIn * zoomOut - 1.0) < 0.0001)
+        #expect(EditZoomBehavior.scrollZoomFactor(forDelta: -500) > 0)
+
+        let cropIn = EditZoomBehavior.cropScrollZoomFactor(forDelta: 10)
+        let cropOut = EditZoomBehavior.cropScrollZoomFactor(forDelta: -10)
+        #expect(abs(cropIn - exp(0.025)) < 0.0001)
+        #expect(abs(cropIn * cropOut - 1.0) < 0.0001)
+    }
+
     @Test("100% zoom uses native pixels in the displayed orientation, not the screen-res texture")
     func actualPixelsZoomUsesNativeDimensions() {
         let container = CGSize(width: 1_000, height: 800)

@@ -87,6 +87,8 @@ fileprivate class ZoomController {
     var toggleScalingAction: (() -> Void)?
     var toggleFaceRectanglesAction: (() -> Void)?
     var toggleEditRenderingAction: (() -> Void)?
+    var beginHoldDisableEditsAction: (() -> Void)?
+    var endHoldDisableEditsAction: (() -> Void)?
     var openComparisonAction: (() -> Void)?
     var isVideoActive: (() -> Bool)?
     var toggleVideoPlayPauseAction: (() -> Void)?
@@ -116,6 +118,14 @@ fileprivate class ZoomController {
 
     func toggleEditRendering() {
         toggleEditRenderingAction?()
+    }
+
+    func beginHoldDisableEdits() {
+        beginHoldDisableEditsAction?()
+    }
+
+    func endHoldDisableEdits() {
+        endHoldDisableEditsAction?()
     }
 
     func openComparison() {
@@ -368,6 +378,8 @@ class FullScreenWindow: NSPanel {
     var onToggleScaling: (() -> Void)?
     var onToggleFaceRectangles: (() -> Void)?
     var onToggleEditRendering: (() -> Void)?
+    var onBeginHoldDisableEdits: (() -> Void)?
+    var onEndHoldDisableEdits: (() -> Void)?
     var isVideoActive: (() -> Bool)?
     var onToggleVideoPlayPause: (() -> Void)?
     var onToggleVideoMute: (() -> Void)?
@@ -380,7 +392,14 @@ class FullScreenWindow: NSPanel {
     override var canBecomeMain: Bool { false }
 
     override func performClose(_ sender: Any?) {
+        onEndHoldDisableEdits?()
         onDismiss?()
+    }
+
+    override func resignKey() {
+        super.resignKey()
+        // Never leave hold-to-disable-edits stuck if focus leaves the panel while D is held.
+        onEndHoldDisableEdits?()
     }
 
     override func validateUserInterfaceItem(_ item: any NSValidatedUserInterfaceItem) -> Bool {
@@ -499,13 +518,35 @@ class FullScreenWindow: NSPanel {
                 onToggleEditRendering?()
                 return
             }
+
+            // D → hold to disable edits while held (matching Develop); consume repeats so
+            // holding the key never triggers the system alert beep.
+            if keyChar == "d" && !hasCmd && !hasOption && !hasControl {
+                if !event.isARepeat {
+                    onBeginHoldDisableEdits?()
+                }
+                return
+            }
         }
 
         super.keyDown(with: event)
     }
 
+    override func keyUp(with event: NSEvent) {
+        let keyChar = event.charactersIgnoringModifiers?.lowercased()
+        // Release regardless of modifier order so D never stays stuck if a modifier was
+        // pressed or released while holding D.
+        if keyChar == "d" {
+            onEndHoldDisableEdits?()
+            return
+        }
+        super.keyUp(with: event)
+    }
+
     override func scrollWheel(with event: NSEvent) {
         guard isVideoActive?() != true else { return }
+        // Only handle direct scroll input; ignore momentum to avoid coasting past the target zoom.
+        guard event.phase != [] || event.momentumPhase == [] else { return }
         // Use scroll wheel for zooming (deltaY), anchored at mouse position
         let delta = event.scrollingDeltaY
         if abs(delta) > 0.01 {
@@ -518,6 +559,19 @@ class FullScreenWindow: NSPanel {
 
     override func cancelOperation(_ sender: Any?) {
         onDismiss?()
+    }
+}
+
+// MARK: - Zoom Behavior
+
+/// Scroll-wheel zoom scaling for the full-screen preview (50% of the original 0.02).
+nonisolated enum FullScreenZoomBehavior {
+    static let scrollZoomSensitivity: CGFloat = 0.01
+
+    /// Multiplicative zoom factor for a scroll-wheel `scrollingDeltaY` tick. Exponential
+    /// scaling keeps zoom-in/zoom-out symmetric and stays positive for large downward deltas.
+    static func scrollZoomFactor(forDelta delta: CGFloat) -> CGFloat {
+        exp(delta * scrollZoomSensitivity)
     }
 }
 
@@ -644,7 +698,9 @@ struct FullScreenImageView: View {
     /// 960px preview, leaving the view stuck on low-res.
     @State private var hiResApplied = false
     @State private var showLabelPicker = false
-    @State private var hideOverlays = false
+    /// Persisted overlay visibility toggled by the H key so Full Screen remembers whether
+    /// overlays were hidden across sessions.
+    @AppStorage(UserDefaultsKeys.fullScreenHideOverlays) private var hideOverlays = false
     /// Persisted collapsed/expanded state of the bottom-right keyboard-shortcuts
     /// hint card. Collapses to a small keyboard pill rather than disappearing, so
     /// the user can always re-expand it; state survives across sessions.
@@ -655,8 +711,10 @@ struct FullScreenImageView: View {
     private var imageCache: FullScreenImageCache { viewModel.fullScreenImageCache }
     @State private var lastNavigationIndex: Int?
 
-    // Edit rendering state (E key toggle)
+    // Edit rendering state (E key toggle, D key hold-to-disable)
     @State private var renderEdits: Bool = false
+    @State private var isHoldingDisableEdits: Bool = false
+    private var effectiveRenderEdits: Bool { renderEdits && !isHoldingDisableEdits }
     @State private var renderGeneration: Int = 0
     @State private var presentationFactsRequestID: UUID?
     @State private var settingsReloadTask: Task<Void, Never>?
@@ -729,7 +787,7 @@ struct FullScreenImageView: View {
 
     private var isHDR: Bool {
         currentImageFile?.isNativeHDR == true
-            || (renderEdits && currentImageFile?.cameraRawSettings?.hdrEditMode == 1)
+            || (effectiveRenderEdits && currentImageFile?.cameraRawSettings?.hdrEditMode == 1)
     }
 
     /// Calculate the scale factor for 100% zoom (1:1 pixel mapping).
@@ -801,7 +859,7 @@ struct FullScreenImageView: View {
     func handleScrollZoom(_ delta: CGFloat, at cursorLocation: CGPoint) {
         let viewportSize = windowFrame.size
         guard viewportSize.width > 0, viewportSize.height > 0 else { return }
-        let zoomFactor: CGFloat = 1.0 + (delta * 0.02)
+        let zoomFactor = FullScreenZoomBehavior.scrollZoomFactor(forDelta: delta)
         let oldScale = zoomScale
         let newScale = (oldScale * zoomFactor).clamped(to: minZoom...maxZoom)
         guard newScale != oldScale else { return }
@@ -901,7 +959,7 @@ struct FullScreenImageView: View {
                         hasDisplayedCurrentURL: currentImageFile.map { displayedImageURL == $0.url } ?? true,
                         isRenderingFullPreview: isRenderingFullPreview,
                         displayedImageMatchesEditMode: displayedImageMatchesEditMode,
-                        renderEdits: renderEdits,
+                        renderEdits: effectiveRenderEdits,
                         hasEdits: currentImageFile.map { $0.hasDevelopEdits || $0.hasCropEdits } ?? false
                     )
 
@@ -943,19 +1001,19 @@ struct FullScreenImageView: View {
                                                 .controlSize(.mini)
                                                 .tint(.white)
                                         } else {
-                                            Image(systemName: renderEdits ? "slider.horizontal.3" : "photo")
+                                            Image(systemName: effectiveRenderEdits ? "slider.horizontal.3" : "photo")
                                         }
                                         Text(
                                             loadingState.showsBadgeSpinner
-                                                ? (renderEdits ? "Rendering edits\u{2026}" : "Loading original\u{2026}")
-                                                : (renderEdits ? "Viewing edits" : "Viewing original")
+                                                ? (effectiveRenderEdits ? "Rendering edits\u{2026}" : "Loading original\u{2026}")
+                                                : (effectiveRenderEdits ? "Viewing edits" : "Viewing original")
                                         )
                                     }
                                         .font(.caption)
                                         .foregroundStyle(.white)
                                         .padding(.horizontal, 10)
                                         .padding(.vertical, 6)
-                                        .background((renderEdits ? Color.orange : Color.gray).opacity(0.8), in: Capsule())
+                                        .background((effectiveRenderEdits ? Color.orange : Color.gray).opacity(0.8), in: Capsule())
                                         .padding(.leading, 20)
                                         .padding(.top, 20)
                                     Spacer()
@@ -1114,8 +1172,16 @@ struct FullScreenImageView: View {
             zoomController?.toggleEditRenderingAction = { [self] in
                 renderEdits.toggle()
             }
+            zoomController?.beginHoldDisableEditsAction = { [self] in
+                guard !isHoldingDisableEdits else { return }
+                isHoldingDisableEdits = true
+            }
+            zoomController?.endHoldDisableEditsAction = { [self] in
+                guard isHoldingDisableEdits else { return }
+                isHoldingDisableEdits = false
+            }
             zoomController?.openComparisonAction = { [self] in
-                onRequestComparison(renderEdits)
+                onRequestComparison(effectiveRenderEdits)
             }
             zoomController?.isVideoActive = { [weak viewModel] in
                 guard let url = viewModel?.fullScreenImage?.url else { return false }
@@ -1135,6 +1201,7 @@ struct FullScreenImageView: View {
             }
         }
         .onDisappear {
+            isHoldingDisableEdits = false
             renderGeneration += 1
             fullLoadTask?.cancel()
             phase05Task?.cancel()
@@ -1161,7 +1228,7 @@ struct FullScreenImageView: View {
             viewModel.stepFullScreen(by: 1)
             return .handled
         }
-        .task(id: "\(currentImageFile?.url.absoluteString ?? "nil")|\(renderEdits)") {
+        .task(id: "\(currentImageFile?.url.absoluteString ?? "nil")|\(effectiveRenderEdits)") {
             settingsReloadTask?.cancel()
             settingsReloadTask = nil
             let urlChanged = currentImageFile?.url != lastOrientationURL
@@ -1182,7 +1249,7 @@ struct FullScreenImageView: View {
             lastOrientationURL = currentImageFile?.url
             await loadImage()
         }
-        .onChange(of: renderEdits) {
+        .onChange(of: effectiveRenderEdits) {
             // Cancel stale prefetch (targets may be wrong for the new mode) but
             // keep both caches intact so switching back is instant.
             imageCache.cancelAllPrefetch()
@@ -1197,7 +1264,7 @@ struct FullScreenImageView: View {
             // edit workspace) to the image already on screen. Navigation also changes
             // cameraRawSettings, but it's handled by the .task(id:) above — reloading
             // here too discarded the prefetched image and re-decoded from scratch.
-            guard renderEdits, let url = currentImageFile?.url else { return }
+            guard effectiveRenderEdits, let url = currentImageFile?.url else { return }
             // Same image, and settings genuinely differ from what we last decoded.
             // Both guards together are robust to .task-vs-onChange ordering on nav.
             guard url == lastDecodedURL,
@@ -1493,6 +1560,9 @@ struct FullScreenImageView: View {
                             "E",
                             renderEdits ? "Turn off edits (faster high-res)" : "Show edits"
                         )
+                        if renderEdits {
+                            shortcutRow("D", "Hold to disable edits")
+                        }
                     }
                     if canOpenComparison {
                         shortcutRow("C", "Compare with another image")
@@ -1527,7 +1597,7 @@ struct FullScreenImageView: View {
 
     private var highResolutionLoadingGuidance: String? {
         FullScreenLoadingGuidance.message(
-            isRenderingEdits: renderEdits,
+            isRenderingEdits: effectiveRenderEdits,
             hasEdits: currentImageFile.map { $0.hasDevelopEdits || $0.hasCropEdits } ?? false
         )
     }
@@ -1677,12 +1747,12 @@ struct FullScreenImageView: View {
         // Navigation: check the retina cache synchronously BEFORE awaiting disk presentation
         // facts so cache hits never flash a blurry thumbnail while waiting on the serial actor.
         let isSupportedPhoto = SupportedImageFormats.isSupported(url: url)
-        let isEdited = isSupportedPhoto && renderEdits
+        let isEdited = isSupportedPhoto && effectiveRenderEdits
         let hasModelEdits = currentImageFile.map { $0.hasDevelopEdits || $0.hasCropEdits } ?? false
         let isNativeHDR = isSupportedPhoto && currentImageFile?.isNativeHDR == true
         let modelCameraRaw = isEdited ? currentImageFile?.cameraRawSettings : nil
 
-        if displayedImageURL != url || !hiResApplied {
+        if displayedImageURL != url || !hiResApplied || !displayedImageMatchesEditMode {
             var fastHit: CGImage?
             if SupportedImageFormats.isViewableImage(url: url),
                !isEdited || currentImageFile?.developSettingsLoaded == true {
@@ -1714,12 +1784,12 @@ struct FullScreenImageView: View {
             if fastHit == nil {
                 isRenderingFullPreview = true
                 if displayedImageURL != url {
-                    if let thumb = viewModel.thumbnailService.thumbnail(for: url, preferOriginal: !renderEdits),
+                    if let thumb = viewModel.thumbnailService.thumbnail(for: url, preferOriginal: !effectiveRenderEdits),
                        let thumbImage = makeLoadedImage(from: thumb) {
                         currentImage = thumbImage
                         lastLoadedOrientation = currentImageFile?.exifOrientation ?? 1
                         displayedImageURL = url
-                        displayedImageMatchesEditMode = !renderEdits
+                        displayedImageMatchesEditMode = !effectiveRenderEdits
                             || !hasModelEdits
                             || viewModel.thumbnailService.hasEditedThumbnail(for: url)
                     } else {
@@ -1765,7 +1835,7 @@ struct FullScreenImageView: View {
         let needsHDRLoad = cameraRaw != nil || isNativeHDR
         let maskCount = cameraRaw?.localAdjustments?.count ?? 0
         let enabledMaskCount = cameraRaw?.localAdjustments?.filter(\.enabled).count ?? 0
-        imageLogger.info("\(filename): renderEdits=\(renderEdits), cameraRaw=\(cameraRaw != nil), nativeHDR=\(isNativeHDR), masks=\(maskCount) (enabled=\(enabledMaskCount)), exp=\(cameraRaw?.exposure2012 ?? 0)")
+        imageLogger.info("\(filename): renderEdits=\(effectiveRenderEdits), cameraRaw=\(cameraRaw != nil), nativeHDR=\(isNativeHDR), masks=\(maskCount) (enabled=\(enabledMaskCount)), exp=\(cameraRaw?.exposure2012 ?? 0)")
         let imageOrientation = isSupportedPhoto
             ? (presentationFacts.sidecarOrientation ?? currentImageFile?.exifOrientation ?? 1)
             : (presentationFacts.fileOrientation ?? 1)
@@ -1783,7 +1853,7 @@ struct FullScreenImageView: View {
                 : CGSize(width: CGFloat(pw), height: CGFloat(ph))
 
             // Adjust for crop if present (only when rendering edits)
-            if renderEdits, let crop = cameraRaw?.crop, !(crop.isEmpty) {
+            if effectiveRenderEdits, let crop = cameraRaw?.crop, !(crop.isEmpty) {
                 let displayCrop = crop.transformedForDisplay(orientation: orientation)
                 // The stored region is the upright crop rectangle — its dimensions are the
                 // actual (straightened) crop output dimensions directly.
@@ -1855,12 +1925,12 @@ struct FullScreenImageView: View {
             displayedImageMatchesEditMode = true
             lastLoadedOrientation = imageOrientation
         } else if displayedImageURL != url,
-                  let thumb = viewModel.thumbnailService.thumbnail(for: url, preferOriginal: !renderEdits),
+                  let thumb = viewModel.thumbnailService.thumbnail(for: url, preferOriginal: !effectiveRenderEdits),
                   let thumbImage = makeLoadedImage(from: thumb) {
             imageLogger.info("\(filename): Phase 0 thumbnail placeholder")
             currentImage = thumbImage
             displayedImageURL = url
-            displayedImageMatchesEditMode = !renderEdits
+            displayedImageMatchesEditMode = !effectiveRenderEdits
                 || cameraRaw == nil
                 || viewModel.thumbnailService.hasEditedThumbnail(for: url)
             lastLoadedOrientation = imageOrientation
@@ -2113,9 +2183,9 @@ struct FullScreenImageView: View {
         let filename = url.lastPathComponent
         let isSupportedPhoto = SupportedImageFormats.isSupported(url: url)
         let isNativeHDR = isSupportedPhoto && currentImageFile?.isNativeHDR == true
-        let modelCameraRaw = isSupportedPhoto && renderEdits ? currentImageFile?.cameraRawSettings : nil
+        let modelCameraRaw = isSupportedPhoto && effectiveRenderEdits ? currentImageFile?.cameraRawSettings : nil
         let fallbackOrientation = currentImageFile?.exifOrientation ?? 1
-        let readsSidecarCameraRaw = isSupportedPhoto && renderEdits && modelCameraRaw == nil
+        let readsSidecarCameraRaw = isSupportedPhoto && effectiveRenderEdits && modelCameraRaw == nil
         let isRAWFile = SupportedImageFormats.isRaw(url: url)
         let expectedGeneration = renderGeneration
         let requestID = UUID()
@@ -2450,7 +2520,7 @@ struct FullScreenImageView: View {
                 ? faceVM.numberDetectionsForImage(url) : []
             // Follow the crop/straighten geometry baked into the rendered image so the
             // boxes stay glued to faces and numbers after a rotated crop.
-            let displayCrop = renderEdits ? currentImageFile?.cameraRawSettings?.crop : nil
+            let displayCrop = effectiveRenderEdits ? currentImageFile?.cameraRawSettings?.crop : nil
             ZStack {
                 Canvas { context, _ in
                     for face in facesInImage {
@@ -2895,6 +2965,12 @@ struct FullScreenPresenter: ViewModifier {
         }
         window.onToggleEditRendering = { [weak controller] in
             controller?.toggleEditRendering()
+        }
+        window.onBeginHoldDisableEdits = { [weak controller] in
+            controller?.beginHoldDisableEdits()
+        }
+        window.onEndHoldDisableEdits = { [weak controller] in
+            controller?.endHoldDisableEdits()
         }
         window.isVideoActive = { [weak controller] in
             controller?.isVideoActive?() ?? false

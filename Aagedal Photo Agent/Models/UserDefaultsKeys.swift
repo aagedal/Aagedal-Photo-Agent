@@ -118,6 +118,7 @@ nonisolated enum UserDefaultsKeys {
     static let thumbnailScale = "thumbnailScale"
     static let previewMode = "previewMode"
     static let showOriginalThumbnails = "showOriginalThumbnails"
+    static let fullScreenHideOverlays = "fullScreenHideOverlays"
     static let lastScopeMode = "lastScopeMode"
     static let scopesExpanded = "scopesExpanded"
     static let metadataPanelWidth = "metadataPanelWidth"
