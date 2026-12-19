@@ -2321,13 +2321,12 @@ struct EditWorkspaceView: View {
                             || isDevelopVersionTransitioning
                     )
                 } label: {
-                    HStack(spacing: 5) {
-                        Text(activeDevelopVersionLabel)
-                            .lineLimit(1)
-                        Image(systemName: "chevron.down")
-                            .font(.system(size: 8, weight: .semibold))
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    // macOS `.borderlessButton` menus draw their own trailing chevron; adding an
+                    // `Image(systemName: "chevron.down")` caused AppKit to render it as a second
+                    // leading icon alongside the native right-side chevron.
+                    Text(activeDevelopVersionLabel)
+                        .lineLimit(1)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .menuStyle(.borderlessButton)
                 .disabled(
