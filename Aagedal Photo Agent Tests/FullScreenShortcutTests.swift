@@ -413,6 +413,53 @@ struct FullScreenWindowSpaceAndFacePreviewTests {
         #expect(nativeFullScreenOptions == nil)
     }
 
+    @Test("Full-screen preview frame stays below the MacBook notch in native macOS Full Screen")
+    func fullScreenWindowFrameRespectsNotchInNativeFullScreen() {
+        let notchedScreen = NSRect(x: 0, y: 0, width: 1512, height: 982)
+        let nativeHostBelowNotch = NSRect(x: 0, y: 0, width: 1512, height: 945)
+
+        // Native Full Screen on a notched MacBook trims the 37 pt notch band so top HUD pills
+        // and the top edge of the photo are never clipped beneath the camera housing.
+        let nativeNotchedFrame = FullScreenWindowBehavior.windowFrame(
+            forScreenFrame: notchedScreen,
+            safeAreaTopInset: 37,
+            hostWindowFrame: nativeHostBelowNotch,
+            isHostNativeFullScreen: true
+        )
+        #expect(nativeNotchedFrame == NSRect(x: 0, y: 0, width: 1512, height: 945))
+
+        // Native Full Screen with a persistent menu bar taller than safeAreaTopInset respects
+        // the host window's top inset so labels clear the menu bar as well.
+        let externalScreen = NSRect(x: 0, y: 0, width: 2560, height: 1440)
+        let hostBelowMenuBar = NSRect(x: 0, y: 0, width: 2560, height: 1416)
+        let persistentMenuBarFrame = FullScreenWindowBehavior.windowFrame(
+            forScreenFrame: externalScreen,
+            safeAreaTopInset: 0,
+            hostWindowFrame: hostBelowMenuBar,
+            isHostNativeFullScreen: true
+        )
+        #expect(persistentMenuBarFrame == NSRect(x: 0, y: 0, width: 2560, height: 1416))
+
+        // Native Full Screen on a non-notched display with auto-hidden menu bar uses full screen.
+        let nonNotchedNativeFrame = FullScreenWindowBehavior.windowFrame(
+            forScreenFrame: externalScreen,
+            safeAreaTopInset: 0,
+            hostWindowFrame: externalScreen,
+            isHostNativeFullScreen: true
+        )
+        #expect(nonNotchedNativeFrame == externalScreen)
+
+        // Regular Desktop Space fills the full screen frame so the areas beside the notch stay black.
+        let desktopHostWindow = NSRect(x: 100, y: 80, width: 1200, height: 760)
+        let desktopFrame = FullScreenWindowBehavior.windowFrame(
+            forScreenFrame: notchedScreen,
+            safeAreaTopInset: 37,
+            hostWindowFrame: desktopHostWindow,
+            isHostNativeFullScreen: false
+        )
+        #expect(desktopFrame == notchedScreen)
+    }
+
     @Test("FaceSelectionState preview target resolves focused face for single and multi-select")
     func faceSelectionPreviewTargetResolution() {
         let state = FaceSelectionState()

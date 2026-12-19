@@ -231,6 +231,39 @@ enum FullScreenWindowBehavior {
         options.insert([.hideMenuBar, .hideDock])
         return options
     }
+
+    /// Computes the preview window frame on `screenFrame`.
+    ///
+    /// In native macOS Full Screen on a notched MacBook (or when the menu bar stays visible
+    /// in full screen), macOS reserves the top camera-housing / menu-bar strip and clips
+    /// windows extending into it. Trimming the preview window to that usable area below the
+    /// notch keeps both the photo and the top overlay badges completely unobscured while
+    /// macOS paints the notch strip black. On regular Desktop Spaces, the preview fills all
+    /// of `screenFrame` so the areas beside the notch stay solid black with the menu bar hidden.
+    static func windowFrame(
+        forScreenFrame screenFrame: NSRect,
+        safeAreaTopInset: CGFloat,
+        hostWindowFrame: NSRect?,
+        isHostNativeFullScreen: Bool
+    ) -> NSRect {
+        guard isHostNativeFullScreen else { return screenFrame }
+        let hostTopInset: CGFloat
+        if let hostWindowFrame,
+           hostWindowFrame.maxY < screenFrame.maxY,
+           hostWindowFrame.minY >= screenFrame.minY - 1 {
+            hostTopInset = screenFrame.maxY - hostWindowFrame.maxY
+        } else {
+            hostTopInset = 0
+        }
+        let topInset = max(0, max(safeAreaTopInset, hostTopInset))
+        guard topInset > 0, topInset < screenFrame.height else { return screenFrame }
+        return NSRect(
+            x: screenFrame.origin.x,
+            y: screenFrame.origin.y,
+            width: screenFrame.width,
+            height: screenFrame.height - topInset
+        )
+    }
 }
 
 enum FullScreenDismissalPolicy {
@@ -435,6 +468,8 @@ struct FullScreenImageView: View {
     let scopeViewModel: ScopeViewModel
     let canOpenComparison: Bool
     let onRequestComparison: (Bool) -> Void
+    let windowFrame: NSRect
+    let backingScaleFactor: CGFloat
     fileprivate var zoomController: ZoomController?
 
     fileprivate init(
@@ -442,12 +477,16 @@ struct FullScreenImageView: View {
         scopeViewModel: ScopeViewModel,
         canOpenComparison: Bool = false,
         onRequestComparison: @escaping (Bool) -> Void = { _ in },
+        windowFrame: NSRect = NSScreen.main?.frame ?? .zero,
+        backingScaleFactor: CGFloat = NSScreen.main?.backingScaleFactor ?? 2.0,
         zoomController: ZoomController? = nil
     ) {
         self.viewModel = viewModel
         self.scopeViewModel = scopeViewModel
         self.canOpenComparison = canOpenComparison
         self.onRequestComparison = onRequestComparison
+        self.windowFrame = windowFrame
+        self.backingScaleFactor = backingScaleFactor
         self.zoomController = zoomController
 
         // Initialize toggle states in `init` instead of `.onAppear` so `.task(id:)` doesn't
@@ -620,7 +659,8 @@ struct FullScreenImageView: View {
     /// Calculate the scale factor for 100% zoom (1:1 pixel mapping).
     /// Uses the original source file pixel dimensions, not the loaded NSImage size.
     private func calculateZoomTo100() -> CGFloat {
-        guard let screen = NSScreen.main else { return 1.0 }
+        let viewportPoints = windowFrame.size
+        guard viewportPoints.width > 0, viewportPoints.height > 0 else { return 1.0 }
 
         // Use source pixel dimensions for accurate 100% calculation
         let imagePixels: CGSize
@@ -632,13 +672,12 @@ struct FullScreenImageView: View {
             return 1.0
         }
 
-        let screenPoints = screen.frame.size
-        let backingScale = screen.backingScaleFactor
+        let backingScale = max(backingScaleFactor, 1.0)
 
-        // The image is fitted to screen points. At 100% zoom, 1 source pixel = 1 screen pixel.
-        // fitScale = how much the image is scaled to fit the screen in points.
-        let fitScaleX = screenPoints.width / imagePixels.width
-        let fitScaleY = screenPoints.height / imagePixels.height
+        // The image is fitted to viewport points. At 100% zoom, 1 source pixel = 1 screen pixel.
+        // fitScale = how much the image is scaled to fit the viewport in points.
+        let fitScaleX = viewportPoints.width / imagePixels.width
+        let fitScaleY = viewportPoints.height / imagePixels.height
         let fitScale = min(fitScaleX, fitScaleY)
 
         // At zoomScale=1, the image fills fitScale * imagePixels points.
@@ -650,7 +689,8 @@ struct FullScreenImageView: View {
     }
 
     func toggleZoom(at cursorLocation: CGPoint) {
-        guard let screen = NSScreen.main else { return }
+        let viewportSize = windowFrame.size
+        guard viewportSize.width > 0, viewportSize.height > 0 else { return }
         withAnimation(.easeInOut(duration: 0.2)) {
             if isZoomedTo100 {
                 // Zoom to fit
@@ -662,7 +702,7 @@ struct FullScreenImageView: View {
                 let oldScale = zoomScale
                 let newScale = calculateZoomTo100()
 
-                let viewCenter = CGPoint(x: screen.frame.width / 2, y: screen.frame.height / 2)
+                let viewCenter = CGPoint(x: viewportSize.width / 2, y: viewportSize.height / 2)
                 let cursorFromCenter = CGSize(
                     width: cursorLocation.x - viewCenter.x,
                     height: cursorLocation.y - viewCenter.y
@@ -683,14 +723,15 @@ struct FullScreenImageView: View {
     }
 
     func handleScrollZoom(_ delta: CGFloat, at cursorLocation: CGPoint) {
-        guard let screen = NSScreen.main else { return }
+        let viewportSize = windowFrame.size
+        guard viewportSize.width > 0, viewportSize.height > 0 else { return }
         let zoomFactor: CGFloat = 1.0 + (delta * 0.02)
         let oldScale = zoomScale
         let newScale = (oldScale * zoomFactor).clamped(to: minZoom...maxZoom)
         guard newScale != oldScale else { return }
 
         // Cursor position relative to view center
-        let viewCenter = CGPoint(x: screen.frame.width / 2, y: screen.frame.height / 2)
+        let viewCenter = CGPoint(x: viewportSize.width / 2, y: viewportSize.height / 2)
         let cursorFromCenter = CGSize(
             width: cursorLocation.x - viewCenter.x,
             height: cursorLocation.y - viewCenter.y
@@ -762,10 +803,9 @@ struct FullScreenImageView: View {
                         .gesture(magnifyGesture)
                         .onTapGesture(count: 2) {
                             let mouse = NSEvent.mouseLocation
-                            let screenFrame = NSScreen.main?.frame ?? .zero
                             let location = CGPoint(
-                                x: mouse.x - screenFrame.origin.x,
-                                y: screenFrame.height - (mouse.y - screenFrame.origin.y)
+                                x: mouse.x - windowFrame.origin.x,
+                                y: windowFrame.height - (mouse.y - windowFrame.origin.y)
                             )
                             toggleZoom(at: location)
                         }
@@ -2650,8 +2690,17 @@ struct FullScreenPresenter: ViewModifier {
         let controller = ZoomController()
         presenterState.zoomController = controller
 
+        let isHostNativeFullScreen = currentOptions.contains(.fullScreen)
+            || hostWindow?.styleMask.contains(.fullScreen) == true
+        let previewFrame = FullScreenWindowBehavior.windowFrame(
+            forScreenFrame: screen.frame,
+            safeAreaTopInset: screen.safeAreaInsets.top,
+            hostWindowFrame: hostWindow?.frame,
+            isHostNativeFullScreen: isHostNativeFullScreen
+        )
+
         let window = FullScreenWindow(
-            contentRect: screen.frame,
+            contentRect: previewFrame,
             styleMask: [.borderless],
             backing: .buffered,
             defer: false
@@ -2722,6 +2771,8 @@ struct FullScreenPresenter: ViewModifier {
                 scopeViewModel: scopeViewModel,
                 canOpenComparison: canCompare,
                 onRequestComparison: onRequestComparison,
+                windowFrame: previewFrame,
+                backingScaleFactor: screen.backingScaleFactor,
                 zoomController: controller
             )
         )
@@ -2732,7 +2783,7 @@ struct FullScreenPresenter: ViewModifier {
             hostingView.layer?.wantsExtendedDynamicRangeContent = true
         }
         window.contentView = hostingView
-        window.setFrame(screen.frame, display: true)
+        window.setFrame(previewFrame, display: true)
         window.makeKeyAndOrderFront(nil)
 
         presenterState.window = window
