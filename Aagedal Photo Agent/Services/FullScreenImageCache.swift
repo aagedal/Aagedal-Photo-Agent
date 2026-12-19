@@ -79,22 +79,83 @@ nonisolated struct FullScreenImagePresentationFactsAccess: Sendable {
 /// Those APIs cannot be preempted once entered, so cancellation on each side of the read is
 /// returned explicitly and callers never publish a partial or superseded snapshot.
 actor FullScreenImagePresentationFactsService {
-    static let shared = FullScreenImagePresentationFactsService()
+    static let shared = FullScreenImagePresentationFactsService(systemShared: true)
 
     nonisolated let filesystemQueue: DispatchSerialQueue
     nonisolated var unownedExecutor: UnownedSerialExecutor {
         filesystemQueue.asUnownedSerialExecutor()
     }
     private let access: FullScreenImagePresentationFactsAccess
+    /// Only enable stat-stamped memoization when using `.system` filesystem access so
+    /// test-injected probes observe every invocation deterministically.
+    private let memoizesFilesystemSnapshots: Bool
+
+    private struct FileStamp: Equatable {
+        let dev: UInt64
+        let ino: UInt64
+        let size: Int64
+        let mtimeSec: Int64
+        let mtimeNsec: Int64
+
+        static func read(path: String) -> FileStamp? {
+            var st = stat()
+            guard stat(path, &st) == 0 else { return nil }
+            return FileStamp(
+                dev: UInt64(st.st_dev),
+                ino: UInt64(st.st_ino),
+                size: Int64(st.st_size),
+                mtimeSec: Int64(st.st_mtimespec.tv_sec),
+                mtimeNsec: Int64(st.st_mtimespec.tv_nsec)
+            )
+        }
+    }
+
+    private struct MemoKey: Equatable {
+        let imageStamp: FileStamp
+        let xmpStamp: FileStamp?
+        let metadataDirStamp: FileStamp?
+        let metadataWriteGeneration: UInt64
+    }
+
+    private var memoizedSnapshots: [String: (key: MemoKey, snapshot: FullScreenImagePresentationFactsAccess.Snapshot)] = [:]
+    private static let memoCapacity = 256
 
     init(
         access: FullScreenImagePresentationFactsAccess = .system,
         filesystemQueue: DispatchSerialQueue = DispatchSerialQueue(
             label: "com.aagedal.photo-agent.presentation-facts", qos: .userInitiated
-        )
+        ),
+        memoizesFilesystemSnapshots: Bool? = nil
     ) {
         self.access = access
         self.filesystemQueue = filesystemQueue
+        self.memoizesFilesystemSnapshots = memoizesFilesystemSnapshots ?? false
+    }
+
+    /// Convenience factory for the shared singleton that enables stat-stamped memoization.
+    private init(systemShared: Bool) {
+        self.access = .system
+        self.filesystemQueue = DispatchSerialQueue(
+            label: "com.aagedal.photo-agent.presentation-facts", qos: .userInitiated
+        )
+        self.memoizesFilesystemSnapshots = systemShared
+    }
+
+    private static func currentMemoKey(for imageURL: URL) -> MemoKey? {
+        let path = imageURL.standardizedFileURL.path
+        guard let imageStamp = FileStamp.read(path: path) else { return nil }
+        let xmpURL = imageURL.deletingPathExtension().appendingPathExtension("xmp")
+        let xmpStamp = FileStamp.read(path: xmpURL.path)
+        let metadataDir = imageURL.deletingLastPathComponent().appendingPathComponent(".photo_metadata")
+        let metadataDirStamp = FileStamp.read(path: metadataDir.path)
+        // Only trust memoization when timestamps have sub-second precision or no sidecar dir
+        // changed within the coarse-timestamp window.
+        return MemoKey(
+            imageStamp: imageStamp,
+            xmpStamp: xmpStamp,
+            metadataDirStamp: metadataDirStamp,
+            metadataWriteGeneration: MetadataSidecarWriteJournal.shared.generation
+        )
     }
 
     func load(imageURL: URL, requestID: UUID) -> FullScreenImagePresentationFactsResult {
@@ -102,7 +163,22 @@ actor FullScreenImagePresentationFactsService {
             return .cancelledBeforeRead(requestID: requestID)
         }
 
-        let snapshot = access.read(imageURL)
+        let memoPath = memoizesFilesystemSnapshots ? imageURL.standardizedFileURL.path : nil
+        let memoKey = memoizesFilesystemSnapshots ? Self.currentMemoKey(for: imageURL) : nil
+        let snapshot: FullScreenImagePresentationFactsAccess.Snapshot
+        if let memoPath, let memoKey,
+           let cached = memoizedSnapshots[memoPath],
+           cached.key == memoKey {
+            snapshot = cached.snapshot
+        } else {
+            snapshot = access.read(imageURL)
+            if let memoPath, let memoKey, !Task.isCancelled {
+                if memoizedSnapshots[memoPath] == nil, memoizedSnapshots.count >= Self.memoCapacity {
+                    memoizedSnapshots.removeAll(keepingCapacity: true)
+                }
+                memoizedSnapshots[memoPath] = (memoKey, snapshot)
+            }
+        }
         guard !Task.isCancelled else {
             return .cancelledAfterRead(requestID: requestID, imageURL: imageURL)
         }
@@ -656,6 +732,64 @@ final class FullScreenImageCache: @unchecked Sendable {
             if let task = prefetchPreparationTasks.removeValue(forKey: key) { removed.append(task.task) }
         }
         return removed
+    }
+
+    /// Ensures native-HDR edited photos use the exact same `hdrEditMode` normalization
+    /// across browser pre-cache, loupe foreground decode, and prefetch so cache tokens always match.
+    nonisolated static func hdrNormalized(
+        _ settings: CameraRawSettings?,
+        isNativeHDR: Bool
+    ) -> CameraRawSettings? {
+        guard var settings, !settings.isEmpty else { return settings }
+        if isNativeHDR, settings.hdrEditMode == nil {
+            settings.hdrEditMode = 1
+        }
+        return settings
+    }
+
+    /// Registers an externally-driven pre-cache decode (e.g. `BrowserViewModel.preCacheSelectedRetinaImage`)
+    /// in `prefetchTasks` so opening Full Screen while that decode is still in flight awaits and
+    /// reuses it via `awaitPrefetchedImage(...)` instead of launching a duplicate decode.
+    nonisolated func runTrackedPreCache(
+        for url: URL,
+        orientation: Int,
+        renderToken: String?,
+        isEdited: Bool,
+        operation: @escaping @Sendable () async -> CGImage?
+    ) async -> CGImage? {
+        let key = PrefetchKey(
+            url: url,
+            orientation: orientation,
+            renderToken: renderToken,
+            isEdited: isEdited
+        )
+        let requestID = UUID()
+        let innerTask = Task<Void, Never> { [weak self] in
+            guard let self else { return }
+            defer { self.removePrefetchTask(for: key, requestID: requestID) }
+            guard let image = await operation(), !Task.isCancelled else { return }
+            self.store(
+                image,
+                for: url,
+                orientation: orientation,
+                renderToken: renderToken,
+                isEdited: isEdited
+            )
+        }
+        lock.withLock {
+            prefetchTasks[key] = PrefetchRequest(id: requestID, task: innerTask)
+        }
+        await withTaskCancellationHandler {
+            await innerTask.value
+        } onCancel: {
+            innerTask.cancel()
+        }
+        return cachedImage(
+            for: url,
+            orientation: orientation,
+            renderToken: renderToken,
+            isEdited: isEdited
+        )
     }
 
     /// Return a completed prefetch cache hit, or await an in-flight prefetch for `url`

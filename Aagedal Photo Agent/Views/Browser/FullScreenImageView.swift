@@ -27,7 +27,11 @@ private extension CGFloat {
 /// browser window makes the app appear frozen when a menu shortcut triggers deletion.
 private struct ImageDeletionConfirmationModifier: ViewModifier {
     @Bindable var viewModel: BrowserViewModel
-    let isActiveHost: Bool
+    let isFullScreenHost: Bool
+
+    private var isActiveHost: Bool {
+        isFullScreenHost ? viewModel.isFullScreen : !viewModel.isFullScreen
+    }
 
     private var isPresented: Binding<Bool> {
         Binding(
@@ -58,11 +62,11 @@ private struct ImageDeletionConfirmationModifier: ViewModifier {
 extension View {
     func imageDeletionConfirmation(
         viewModel: BrowserViewModel,
-        isActiveHost: Bool
+        isFullScreenHost: Bool
     ) -> some View {
         modifier(ImageDeletionConfirmationModifier(
             viewModel: viewModel,
-            isActiveHost: isActiveHost
+            isFullScreenHost: isFullScreenHost
         ))
     }
 }
@@ -177,6 +181,60 @@ enum FullScreenLoadingGuidance {
     }
 }
 
+/// Pure presentation state for full-screen preview loading feedback so edited RAW renders
+/// always communicate progress clearly without obscuring already-edited thumbnails.
+enum FullScreenLoadingIndicatorState: Equatable, Sendable {
+    case idle
+    case loadingCold
+    case renderingEdits(showsCenterOverlay: Bool)
+    case loadingOriginal(showsCenterOverlay: Bool)
+
+    static func resolve(
+        isVideo: Bool,
+        hasFailure: Bool,
+        hasDisplayedCurrentURL: Bool,
+        isRenderingFullPreview: Bool,
+        displayedImageMatchesEditMode: Bool,
+        renderEdits: Bool,
+        hasEdits: Bool
+    ) -> Self {
+        guard !isVideo, !hasFailure else { return .idle }
+        if !hasDisplayedCurrentURL {
+            return .loadingCold
+        }
+        guard isRenderingFullPreview else { return .idle }
+        if renderEdits && hasEdits {
+            return .renderingEdits(showsCenterOverlay: !displayedImageMatchesEditMode)
+        }
+        if !renderEdits && hasEdits {
+            return .loadingOriginal(showsCenterOverlay: !displayedImageMatchesEditMode)
+        }
+        return .idle
+    }
+
+    var centerOverlayText: String? {
+        switch self {
+        case .idle:
+            return nil
+        case .loadingCold:
+            return "Loading\u{2026}"
+        case .renderingEdits(let showCenter):
+            return showCenter ? "Rendering edits\u{2026}" : nil
+        case .loadingOriginal(let showCenter):
+            return showCenter ? "Loading original\u{2026}" : nil
+        }
+    }
+
+    var showsBadgeSpinner: Bool {
+        switch self {
+        case .renderingEdits, .loadingOriginal:
+            return true
+        case .idle, .loadingCold:
+            return false
+        }
+    }
+}
+
 struct FullScreenLoadFailure: Equatable, Sendable {
     let url: URL
     let isRenderingEdits: Bool
@@ -206,7 +264,60 @@ enum FullScreenWindowBehavior {
         .fullScreenAuxiliary,
         .ignoresCycle,
     ]
-    static let windowLevel: NSWindow.Level = .mainMenu + 1
+    /// Strictly above both `.mainMenu` (24) and `.statusBar` (25) so macOS menu-bar or
+    /// status-item re-ordering (e.g. from menu shortcuts or focus shifts) can never paint
+    /// over the full-screen preview, while staying below `.popUpMenu` (101) so alerts and
+    /// popovers presented from the preview still appear above it.
+    static let windowLevel: NSWindow.Level = NSWindow.Level(
+        rawValue: NSWindow.Level.statusBar.rawValue + 1
+    )
+
+    /// Returns the `NSApplication.PresentationOptions` to apply while the borderless
+    /// full-screen preview is visible on a regular Desktop Space, or `nil` when the host
+    /// app is already in native macOS Full Screen (where `.hideMenuBar`/`.hideDock` cannot
+    /// be combined with `.fullScreen`).
+    static func presentationOptions(
+        for currentOptions: NSApplication.PresentationOptions
+    ) -> NSApplication.PresentationOptions? {
+        guard !currentOptions.contains(.fullScreen) else { return nil }
+        var options = currentOptions
+        options.remove([.autoHideMenuBar, .autoHideDock])
+        options.insert([.hideMenuBar, .hideDock])
+        return options
+    }
+
+    /// Computes the preview window frame on `screenFrame`.
+    ///
+    /// In native macOS Full Screen on a notched MacBook (or when the menu bar stays visible
+    /// in full screen), macOS reserves the top camera-housing / menu-bar strip and clips
+    /// windows extending into it. Trimming the preview window to that usable area below the
+    /// notch keeps both the photo and the top overlay badges completely unobscured while
+    /// macOS paints the notch strip black. On regular Desktop Spaces, the preview fills all
+    /// of `screenFrame` so the areas beside the notch stay solid black with the menu bar hidden.
+    static func windowFrame(
+        forScreenFrame screenFrame: NSRect,
+        safeAreaTopInset: CGFloat,
+        hostWindowFrame: NSRect?,
+        isHostNativeFullScreen: Bool
+    ) -> NSRect {
+        guard isHostNativeFullScreen else { return screenFrame }
+        let hostTopInset: CGFloat
+        if let hostWindowFrame,
+           hostWindowFrame.maxY < screenFrame.maxY,
+           hostWindowFrame.minY >= screenFrame.minY - 1 {
+            hostTopInset = screenFrame.maxY - hostWindowFrame.maxY
+        } else {
+            hostTopInset = 0
+        }
+        let topInset = max(0, max(safeAreaTopInset, hostTopInset))
+        guard topInset > 0, topInset < screenFrame.height else { return screenFrame }
+        return NSRect(
+            x: screenFrame.origin.x,
+            y: screenFrame.origin.y,
+            width: screenFrame.width,
+            height: screenFrame.height - topInset
+        )
+    }
 }
 
 enum FullScreenDismissalPolicy {
@@ -411,6 +522,8 @@ struct FullScreenImageView: View {
     let scopeViewModel: ScopeViewModel
     let canOpenComparison: Bool
     let onRequestComparison: (Bool) -> Void
+    let windowFrame: NSRect
+    let backingScaleFactor: CGFloat
     fileprivate var zoomController: ZoomController?
 
     fileprivate init(
@@ -418,19 +531,97 @@ struct FullScreenImageView: View {
         scopeViewModel: ScopeViewModel,
         canOpenComparison: Bool = false,
         onRequestComparison: @escaping (Bool) -> Void = { _ in },
+        windowFrame: NSRect = NSScreen.main?.frame ?? .zero,
+        backingScaleFactor: CGFloat = NSScreen.main?.backingScaleFactor ?? 2.0,
         zoomController: ZoomController? = nil
     ) {
         self.viewModel = viewModel
         self.scopeViewModel = scopeViewModel
         self.canOpenComparison = canOpenComparison
         self.onRequestComparison = onRequestComparison
+        self.windowFrame = windowFrame
+        self.backingScaleFactor = backingScaleFactor
         self.zoomController = zoomController
+
+        // Initialize toggle states in `init` instead of `.onAppear` so `.task(id:)` doesn't
+        // start with `renderEdits == false`, immediately cancel, and restart on frame 2.
+        let initialRenderEdits = !viewModel.showOriginalThumbnails
+        _renderEdits = State(initialValue: initialRenderEdits)
+        _showFaceRectangles = State(
+            initialValue: viewModel.fullScreenFaceContext?.highlightedFaceID != nil
+        )
+
+        // Seed Frame 1 synchronously from the retina cache or grid thumbnail so the window
+        // displays the photo immediately without a black/spinner flash.
+        if !scopeViewModel.showClippedGamut,
+           let file = viewModel.fullScreenImage,
+           !BrowserFileVisibility.isVideo(file.url),
+           SupportedImageFormats.isViewableImage(url: file.url) {
+            let url = file.url
+            let isSupportedPhoto = SupportedImageFormats.isSupported(url: url)
+            let isEdited = isSupportedPhoto && initialRenderEdits
+            let hasEdits = file.hasDevelopEdits || file.hasCropEdits
+            let orientation = file.exifOrientation
+            var seededImage: CGImage?
+            var seededHiRes = false
+            var seededMatchesEditMode = false
+
+            if !isEdited || file.developSettingsLoaded {
+                let cameraRaw = isEdited
+                    ? FullScreenImageCache.hdrNormalized(
+                        file.cameraRawSettings,
+                        isNativeHDR: isSupportedPhoto && file.isNativeHDR
+                    )
+                    : nil
+                let token = FullScreenImageCache.renderToken(settings: cameraRaw, isEdited: isEdited)
+                if let cached = viewModel.fullScreenImageCache.cachedImage(
+                    for: url,
+                    orientation: orientation,
+                    renderToken: token,
+                    isEdited: isEdited
+                ) {
+                    seededImage = cached
+                    seededHiRes = true
+                    seededMatchesEditMode = true
+                }
+            }
+            if seededImage == nil,
+               let thumb = viewModel.thumbnailService.thumbnail(for: url, preferOriginal: !initialRenderEdits),
+               let cg = thumb.cgImage(forProposedRect: nil, context: nil, hints: nil) {
+                seededImage = cg
+                seededMatchesEditMode = !initialRenderEdits
+                    || !hasEdits
+                    || viewModel.thumbnailService.hasEditedThumbnail(for: url)
+            }
+            if let seededImage {
+                _originalCGImage = State(initialValue: seededImage)
+                _currentImage = State(
+                    initialValue: LoadedImage(
+                        cgImage: seededImage,
+                        size: CGSize(width: seededImage.width, height: seededImage.height)
+                    )
+                )
+                _displayedImageURL = State(initialValue: url)
+                _lastLoadedOrientation = State(initialValue: orientation)
+                _hiResApplied = State(initialValue: seededHiRes)
+                _displayedImageMatchesEditMode = State(initialValue: seededMatchesEditMode)
+                _isRenderingFullPreview = State(initialValue: !seededHiRes)
+            }
+        }
     }
 
     @State private var currentImage: LoadedImage?
     @State private var originalCGImage: CGImage?
     @State private var videoController = FullScreenVideoPlaybackController()
     @State private var isLoading = false
+    /// True while Phase 2 (`fullLoadTask`) is rendering the retina preview for the active
+    /// image/edit mode. Drives loading feedback on edited RAWs instead of disappearing early
+    /// when a low-res or unedited placeholder is on screen.
+    @State private var isRenderingFullPreview = false
+    /// True when the pixels currently displayed match the requested `renderEdits` mode
+    /// (e.g., false when showing an unedited thumbnail while waiting for edited RAW Phase 2,
+    /// or right after toggling `E` before the target mode renders).
+    @State private var displayedImageMatchesEditMode = false
     /// True while the zoom-triggered full-resolution decode is in flight. Drives
     /// the "Loading hires…" overlay, which is shown only while zoomed — the
     /// retina/preview background upgrades stay silent.
@@ -538,7 +729,8 @@ struct FullScreenImageView: View {
     /// Calculate the scale factor for 100% zoom (1:1 pixel mapping).
     /// Uses the original source file pixel dimensions, not the loaded NSImage size.
     private func calculateZoomTo100() -> CGFloat {
-        guard let screen = NSScreen.main else { return 1.0 }
+        let viewportPoints = windowFrame.size
+        guard viewportPoints.width > 0, viewportPoints.height > 0 else { return 1.0 }
 
         // Use source pixel dimensions for accurate 100% calculation
         let imagePixels: CGSize
@@ -550,13 +742,12 @@ struct FullScreenImageView: View {
             return 1.0
         }
 
-        let screenPoints = screen.frame.size
-        let backingScale = screen.backingScaleFactor
+        let backingScale = max(backingScaleFactor, 1.0)
 
-        // The image is fitted to screen points. At 100% zoom, 1 source pixel = 1 screen pixel.
-        // fitScale = how much the image is scaled to fit the screen in points.
-        let fitScaleX = screenPoints.width / imagePixels.width
-        let fitScaleY = screenPoints.height / imagePixels.height
+        // The image is fitted to viewport points. At 100% zoom, 1 source pixel = 1 screen pixel.
+        // fitScale = how much the image is scaled to fit the viewport in points.
+        let fitScaleX = viewportPoints.width / imagePixels.width
+        let fitScaleY = viewportPoints.height / imagePixels.height
         let fitScale = min(fitScaleX, fitScaleY)
 
         // At zoomScale=1, the image fills fitScale * imagePixels points.
@@ -568,7 +759,8 @@ struct FullScreenImageView: View {
     }
 
     func toggleZoom(at cursorLocation: CGPoint) {
-        guard let screen = NSScreen.main else { return }
+        let viewportSize = windowFrame.size
+        guard viewportSize.width > 0, viewportSize.height > 0 else { return }
         withAnimation(.easeInOut(duration: 0.2)) {
             if isZoomedTo100 {
                 // Zoom to fit
@@ -580,7 +772,7 @@ struct FullScreenImageView: View {
                 let oldScale = zoomScale
                 let newScale = calculateZoomTo100()
 
-                let viewCenter = CGPoint(x: screen.frame.width / 2, y: screen.frame.height / 2)
+                let viewCenter = CGPoint(x: viewportSize.width / 2, y: viewportSize.height / 2)
                 let cursorFromCenter = CGSize(
                     width: cursorLocation.x - viewCenter.x,
                     height: cursorLocation.y - viewCenter.y
@@ -601,14 +793,15 @@ struct FullScreenImageView: View {
     }
 
     func handleScrollZoom(_ delta: CGFloat, at cursorLocation: CGPoint) {
-        guard let screen = NSScreen.main else { return }
+        let viewportSize = windowFrame.size
+        guard viewportSize.width > 0, viewportSize.height > 0 else { return }
         let zoomFactor: CGFloat = 1.0 + (delta * 0.02)
         let oldScale = zoomScale
         let newScale = (oldScale * zoomFactor).clamped(to: minZoom...maxZoom)
         guard newScale != oldScale else { return }
 
         // Cursor position relative to view center
-        let viewCenter = CGPoint(x: screen.frame.width / 2, y: screen.frame.height / 2)
+        let viewCenter = CGPoint(x: viewportSize.width / 2, y: viewportSize.height / 2)
         let cursorFromCenter = CGSize(
             width: cursorLocation.x - viewCenter.x,
             height: cursorLocation.y - viewCenter.y
@@ -680,10 +873,9 @@ struct FullScreenImageView: View {
                         .gesture(magnifyGesture)
                         .onTapGesture(count: 2) {
                             let mouse = NSEvent.mouseLocation
-                            let screenFrame = NSScreen.main?.frame ?? .zero
                             let location = CGPoint(
-                                x: mouse.x - screenFrame.origin.x,
-                                y: screenFrame.height - (mouse.y - screenFrame.origin.y)
+                                x: mouse.x - windowFrame.origin.x,
+                                y: windowFrame.height - (mouse.y - windowFrame.origin.y)
                             )
                             toggleZoom(at: location)
                         }
@@ -697,6 +889,16 @@ struct FullScreenImageView: View {
                 }
 
                 if !hideOverlays {
+                    let loadingState = FullScreenLoadingIndicatorState.resolve(
+                        isVideo: isCurrentVideo,
+                        hasFailure: loadFailure != nil,
+                        hasDisplayedCurrentURL: currentImageFile.map { displayedImageURL == $0.url } ?? true,
+                        isRenderingFullPreview: isRenderingFullPreview,
+                        displayedImageMatchesEditMode: displayedImageMatchesEditMode,
+                        renderEdits: renderEdits,
+                        hasEdits: currentImageFile.map { $0.hasDevelopEdits || $0.hasCropEdits } ?? false
+                    )
+
                     if isCurrentVideo {
                         if videoController.isLoading {
                             loadingOverlay(text: "Loading video\u{2026}", guidance: nil)
@@ -704,12 +906,9 @@ struct FullScreenImageView: View {
                                   let url = currentImageFile?.url {
                             videoLoadFailureOverlay(message: errorMessage, url: url)
                         }
-                    } else if loadFailure == nil, let url = currentImageFile?.url, displayedImageURL != url {
-                        // Cold load only: while there's nothing on screen yet. Once any
-                        // preview is up, background quality upgrades (retina Phase 2)
-                        // happen silently — no overlay.
+                    } else if let overlayText = loadingState.centerOverlayText {
                         loadingOverlay(
-                            text: "Loading\u{2026}",
+                            text: overlayText,
                             guidance: highResolutionLoadingGuidance
                         )
                     } else if isLoadingHires && zoomScale > 1.0 {
@@ -732,8 +931,20 @@ struct FullScreenImageView: View {
                         if file.hasDevelopEdits || file.hasCropEdits {
                             VStack {
                                 HStack {
-                                    Label(renderEdits ? "Viewing edits" : "Viewing original",
-                                          systemImage: renderEdits ? "slider.horizontal.3" : "photo")
+                                    HStack(spacing: 6) {
+                                        if loadingState.showsBadgeSpinner {
+                                            ProgressView()
+                                                .controlSize(.mini)
+                                                .tint(.white)
+                                        } else {
+                                            Image(systemName: renderEdits ? "slider.horizontal.3" : "photo")
+                                        }
+                                        Text(
+                                            loadingState.showsBadgeSpinner
+                                                ? (renderEdits ? "Rendering edits\u{2026}" : "Loading original\u{2026}")
+                                                : (renderEdits ? "Viewing edits" : "Viewing original")
+                                        )
+                                    }
                                         .font(.caption)
                                         .foregroundStyle(.white)
                                         .padding(.horizontal, 10)
@@ -878,12 +1089,6 @@ struct FullScreenImageView: View {
         .focusEffectDisabled()
         .onAppear {
             isFocused = true
-            // Full screen shows the edited version by default (Bridge-style);
-            // press E to toggle back to the original. Respects the global
-            // "show originals" preference.
-            renderEdits = !viewModel.showOriginalThumbnails
-            // Initialize face rectangles from context (visible by default when opened from face view)
-            showFaceRectangles = viewModel.fullScreenFaceContext?.highlightedFaceID != nil
             // Register actions with the controller
             zoomController?.toggleZoomAction = { [self] location in
                 toggleZoom(at: location)
@@ -975,10 +1180,11 @@ struct FullScreenImageView: View {
             // Cancel stale prefetch (targets may be wrong for the new mode) but
             // keep both caches intact so switching back is instant.
             imageCache.cancelAllPrefetch()
-            // Show loading overlay immediately so the user has feedback
-            // while the new version loads. The old image stays visible as
-            // a placeholder underneath — the .task will replace it.
+            // Show loading feedback immediately while the new edit mode loads.
+            // Keep the previous sharp image visible underneath until the new mode lands.
             isLoading = true
+            isRenderingFullPreview = true
+            displayedImageMatchesEditMode = false
         }
         .onChange(of: currentImageFile?.cameraRawSettings) {
             // Reload only for an in-place edit (e.g. mask adjustments committed in the
@@ -1041,7 +1247,7 @@ struct FullScreenImageView: View {
         }
         .imageDeletionConfirmation(
             viewModel: viewModel,
-            isActiveHost: viewModel.isFullScreen
+            isFullScreenHost: true
         )
     }
 
@@ -1361,6 +1567,7 @@ struct FullScreenImageView: View {
                 Button("Retry") {
                     loadFailure = nil
                     isLoading = true
+                    isRenderingFullPreview = true
                     Task { await loadImage() }
                 }
                 Button("Reveal in Finder") {
@@ -1435,6 +1642,8 @@ struct FullScreenImageView: View {
             displayedImageURL = nil
             sourcePixelSize = nil
             isLoading = false
+            isRenderingFullPreview = false
+            displayedImageMatchesEditMode = false
             loadFailure = nil
             return
         }
@@ -1447,6 +1656,8 @@ struct FullScreenImageView: View {
             displayedImageURL = url
             sourcePixelSize = nil
             isLoading = false
+            isRenderingFullPreview = false
+            displayedImageMatchesEditMode = true
             videoController.load(url: url)
             triggerPrefetch(for: url)
             return
@@ -1457,17 +1668,60 @@ struct FullScreenImageView: View {
         // tell an in-place edit from a navigation (handled by .task(id:)).
         lastDecodedURL = url
         lastDecodedSettings = currentImageFile?.cameraRawSettings
-        // Navigation: never leave the previous photo's pixels under this photo's name while
-        // its presentation facts load. Show its thumbnail, or nothing (cold-load overlay).
-        if displayedImageURL != url {
-            if let thumb = viewModel.thumbnailService.thumbnail(for: url, preferOriginal: !renderEdits),
-               let thumbImage = makeLoadedImage(from: thumb) {
-                currentImage = thumbImage
-                lastLoadedOrientation = currentImageFile?.exifOrientation ?? 1
-                displayedImageURL = url
-            } else {
-                currentImage = nil
-                originalCGImage = nil
+        // Navigation: check the retina cache synchronously BEFORE awaiting disk presentation
+        // facts so cache hits never flash a blurry thumbnail while waiting on the serial actor.
+        let isSupportedPhoto = SupportedImageFormats.isSupported(url: url)
+        let isEdited = isSupportedPhoto && renderEdits
+        let hasModelEdits = currentImageFile.map { $0.hasDevelopEdits || $0.hasCropEdits } ?? false
+        let isNativeHDR = isSupportedPhoto && currentImageFile?.isNativeHDR == true
+        let modelCameraRaw = isEdited ? currentImageFile?.cameraRawSettings : nil
+
+        if displayedImageURL != url || !hiResApplied {
+            var fastHit: CGImage?
+            if SupportedImageFormats.isViewableImage(url: url),
+               !isEdited || currentImageFile?.developSettingsLoaded == true {
+                let fastOrientation = currentImageFile?.exifOrientation ?? 1
+                let fastCameraRaw = FullScreenImageCache.hdrNormalized(
+                    modelCameraRaw,
+                    isNativeHDR: isNativeHDR
+                )
+                let fastToken = FullScreenImageCache.renderToken(
+                    settings: fastCameraRaw,
+                    isEdited: isEdited
+                )
+                if let cached = imageCache.cachedImage(
+                    for: url,
+                    orientation: fastOrientation,
+                    renderToken: fastToken,
+                    isEdited: isEdited
+                ) {
+                    fastHit = cached
+                    currentImage = makeLoadedImage(from: cached)
+                    lastLoadedOrientation = fastOrientation
+                    displayedImageURL = url
+                    displayedImageMatchesEditMode = true
+                    hiResApplied = true
+                    isLoading = false
+                    isRenderingFullPreview = false
+                }
+            }
+            if fastHit == nil {
+                isRenderingFullPreview = true
+                if displayedImageURL != url {
+                    if let thumb = viewModel.thumbnailService.thumbnail(for: url, preferOriginal: !renderEdits),
+                       let thumbImage = makeLoadedImage(from: thumb) {
+                        currentImage = thumbImage
+                        lastLoadedOrientation = currentImageFile?.exifOrientation ?? 1
+                        displayedImageURL = url
+                        displayedImageMatchesEditMode = !renderEdits
+                            || !hasModelEdits
+                            || viewModel.thumbnailService.hasEditedThumbnail(for: url)
+                    } else {
+                        currentImage = nil
+                        originalCGImage = nil
+                        displayedImageMatchesEditMode = false
+                    }
+                }
             }
         }
 
@@ -1480,13 +1734,11 @@ struct FullScreenImageView: View {
             displayedImageURL = url
             sourcePixelSize = nil
             isLoading = false
+            isRenderingFullPreview = false
+            displayedImageMatchesEditMode = true
             return
         }
 
-        let isSupportedPhoto = SupportedImageFormats.isSupported(url: url)
-        let isEdited = isSupportedPhoto && renderEdits
-        let isNativeHDR = isSupportedPhoto && currentImageFile?.isNativeHDR == true
-        let modelCameraRaw = isEdited ? currentImageFile?.cameraRawSettings : nil
         let presentationFactsRequestID = UUID()
         self.presentationFactsRequestID = presentationFactsRequestID
         let presentationFactsResult = await FullScreenImagePresentationFactsService.shared.load(
@@ -1570,15 +1822,22 @@ struct FullScreenImageView: View {
             imageLogger.info("\(filename): Phase 0 cache hit (edited=\(isEdited))")
             currentImage = makeLoadedImage(from: cached)
             displayedImageURL = url
+            displayedImageMatchesEditMode = true
             lastLoadedOrientation = imageOrientation
             hiResApplied = true
             isLoading = false
+            isRenderingFullPreview = false
             triggerPrefetch(for: url)
             loadFullResIfNeeded()
             return
         }
 
-        let displayPreview = imageCache.cachedDisplayPreview(
+        // Fast-path cache hit above didn't satisfy Phase 0's exact resolution/token check, so
+        // Phase 2 is required; clear `hiResApplied` so Phase 0.5 isn't suppressed when applicable.
+        hiResApplied = false
+
+        let isRAW = SupportedImageFormats.isRaw(url: url)
+        let displayPreview = (isRAW && cameraRaw != nil) ? nil : imageCache.cachedDisplayPreview(
             for: url,
             orientation: imageOrientation,
             renderToken: renderToken,
@@ -1587,18 +1846,22 @@ struct FullScreenImageView: View {
         if let displayPreview {
             currentImage = makeLoadedImage(from: displayPreview)
             displayedImageURL = url
+            displayedImageMatchesEditMode = true
             lastLoadedOrientation = imageOrientation
-        } else if let thumb = viewModel.thumbnailService.thumbnail(for: url, preferOriginal: !renderEdits),
+        } else if displayedImageURL != url,
+                  let thumb = viewModel.thumbnailService.thumbnail(for: url, preferOriginal: !renderEdits),
                   let thumbImage = makeLoadedImage(from: thumb) {
             imageLogger.info("\(filename): Phase 0 thumbnail placeholder")
             currentImage = thumbImage
             displayedImageURL = url
+            displayedImageMatchesEditMode = !renderEdits
+                || cameraRaw == nil
+                || viewModel.thumbnailService.hasEditedThumbnail(for: url)
             lastLoadedOrientation = imageOrientation
         }
 
         isLoading = true
-
-        let isRAW = SupportedImageFormats.isRaw(url: url)
+        isRenderingFullPreview = true
         let nativeSize: CGSize?
         if let width = presentationFacts.pixelWidth, let height = presentationFacts.pixelHeight {
             nativeSize = CGSize(width: width, height: height)
@@ -1664,6 +1927,7 @@ struct FullScreenImageView: View {
                         if expectedGeneration == renderGeneration,
                            currentImageFile?.url == url {
                             isLoading = false
+                            isRenderingFullPreview = false
                             loadFailure = FullScreenLoadFailure(
                                 url: url,
                                 isRenderingEdits: isEdited
@@ -1674,12 +1938,14 @@ struct FullScreenImageView: View {
                 }
             }
             if isRAW {
-                image = await FullScreenImageCache.resolvedRAWPreviewAsync(
-                    candidate: image, requiredSize: requiredPixelSize
-                ) {
-                    // Retry at native sensor size if scaling/cropping left too few pixels.
-                    // Never mark an embedded or undersized edited preview as complete.
-                    await FullScreenImageCache.decodedEditedPreview(
+                if let candidate = image,
+                   FullScreenImageCache.hasEnoughPixels(candidate, for: requiredPixelSize) {
+                    image = candidate
+                } else if cameraRaw != nil {
+                    // Retry edited RAW once at full native sensor size. Never discard a
+                    // completed full-sensor CIRAWFilter edited render if a straightened crop
+                    // or active-area border trim is slightly smaller than `requiredPixelSize`.
+                    let nativeRetry = await FullScreenImageCache.decodedEditedPreview(
                         for: url,
                         settings: cameraRaw,
                         orientation: imageOrientation,
@@ -1687,6 +1953,20 @@ struct FullScreenImageView: View {
                         sourceMaxPixelSize: nativeSize.map { max($0.width, $0.height) } ?? sourceDecodeMaxPx,
                         isolation: EditedPreviewRenderWorker()
                     )
+                    image = nativeRetry ?? image
+                } else {
+                    image = await FullScreenImageCache.resolvedRAWPreviewAsync(
+                        candidate: image, requiredSize: requiredPixelSize
+                    ) {
+                        await FullScreenImageCache.decodedEditedPreview(
+                            for: url,
+                            settings: nil,
+                            orientation: imageOrientation,
+                            screenMaxPx: screenMaxPx,
+                            sourceMaxPixelSize: nativeSize.map { max($0.width, $0.height) } ?? sourceDecodeMaxPx,
+                            isolation: EditedPreviewRenderWorker()
+                        )
+                    }
                 }
             }
             guard !Task.isCancelled else { return }
@@ -1695,6 +1975,7 @@ struct FullScreenImageView: View {
                     guard expectedGeneration == renderGeneration,
                           currentImageFile?.url == url else { return }
                     isLoading = false
+                    isRenderingFullPreview = false
                     loadFailure = FullScreenLoadFailure(url: url, isRenderingEdits: isEdited)
                 }
                 return
@@ -1716,9 +1997,11 @@ struct FullScreenImageView: View {
                         currentImage = makeLoadedImage(from: image)
                     }
                     displayedImageURL = url
+                    displayedImageMatchesEditMode = true
                     hiResApplied = true
                     lastLoadedOrientation = imageOrientation
                     isLoading = false
+                    isRenderingFullPreview = false
                     loadFailure = nil
                     imageCache.store(
                         image,
@@ -1736,10 +2019,12 @@ struct FullScreenImageView: View {
         }
 
         // A cached quick preview already fills this role; avoid rendering it twice.
-        // View-only documents (e.g. PSD/PSB) have no RAW/HDR/edit split, so Phase 2 is
-        // already a single downsampled decode — skip Phase 0.5 to avoid decoding large
-        // Photoshop files twice concurrently.
-        guard displayPreview == nil, isSupportedPhoto else { return }
+        // View-only documents (e.g. PSD/PSB) AND unedited SDR photos (JPEG/HEIC/PNG/TIFF)
+        // have no RAW/HDR/edit split, so Phase 2 is already the exact same single downsampled
+        // decode. For edited RAWs (`isRAW && cameraRaw != nil`), skip Phase 0.5 so we don't
+        // run inaccurate RAW Kelvin WB on the embedded camera JPEG (different framing/colors)
+        // or contend with Phase 2 on the serial Metal offscreen queue.
+        guard displayPreview == nil, isSupportedPhoto, (isRAW || needsHDRLoad), !(isRAW && cameraRaw != nil) else { return }
 
         // Phase 0.5: Screen-sized ImageIO preview, independent of speculative/HDR work.
         // Stored so it can be cancelled when the user toggles edit mode or navigates,
@@ -1790,6 +2075,7 @@ struct FullScreenImageView: View {
                 imageLogger.info("\(filename): Phase 0.5 in \(String(format: "%.1f", previewElapsed * 1000))ms (\(preview.width)x\(preview.height))")
                 currentImage = makeLoadedImage(from: preview)
                 displayedImageURL = url
+                displayedImageMatchesEditMode = true
                 lastLoadedOrientation = imageOrientation
             } else {
                 imageLogger.info("\(filename): Phase 0.5 ready but retina already applied — keeping hi-res")
@@ -2435,6 +2721,7 @@ private final class FullScreenPresenterState {
     weak var hostWindow: NSWindow?
     weak var returnWindow: NSWindow?
     weak var previousFirstResponder: NSResponder?
+    var previousPresentationOptions: NSApplication.PresentationOptions?
     var zoomController: ZoomController?
     nonisolated(unsafe) var defaultCenterObservers: [NSObjectProtocol] = []
     nonisolated(unsafe) var workspaceObservers: [NSObjectProtocol] = []
@@ -2481,7 +2768,7 @@ private struct FullScreenHostWindowReader: NSViewRepresentable {
 struct FullScreenPresenter: ViewModifier {
     @Bindable var viewModel: BrowserViewModel
     let scopeViewModel: ScopeViewModel
-    let canOpenComparison: Bool
+    let canOpenComparison: () -> Bool
     let onRequestComparison: (Bool) -> Void
     /// Called after the full-screen window closes. Parameter is `true` when focus was already
     /// restored to a specific live responder in the host window (or when focus restoration was
@@ -2528,12 +2815,33 @@ struct FullScreenPresenter: ViewModifier {
         presenterState.previousFirstResponder = hostWindow?.firstResponder
         presenterState.dismissalShouldRestoreFocus = true
 
+        // Hide the macOS menu bar & dock on regular Desktop Spaces so they cannot overlap
+        // the full-screen preview; leave native macOS Full Screen presentation options intact.
+        let currentOptions = NSApp.presentationOptions
+        if let fullScreenOptions = FullScreenWindowBehavior.presentationOptions(for: currentOptions) {
+            presenterState.previousPresentationOptions = currentOptions
+            NSApp.presentationOptions = fullScreenOptions
+        } else {
+            presenterState.previousPresentationOptions = nil
+        }
+
+        let canCompare = canOpenComparison()
+
         // Create zoom controller to bridge window events to the view
         let controller = ZoomController()
         presenterState.zoomController = controller
 
+        let isHostNativeFullScreen = currentOptions.contains(.fullScreen)
+            || hostWindow?.styleMask.contains(.fullScreen) == true
+        let previewFrame = FullScreenWindowBehavior.windowFrame(
+            forScreenFrame: screen.frame,
+            safeAreaTopInset: screen.safeAreaInsets.top,
+            hostWindowFrame: hostWindow?.frame,
+            isHostNativeFullScreen: isHostNativeFullScreen
+        )
+
         let window = FullScreenWindow(
-            contentRect: screen.frame,
+            contentRect: previewFrame,
             styleMask: [.borderless],
             backing: .buffered,
             defer: false
@@ -2543,13 +2851,17 @@ struct FullScreenPresenter: ViewModifier {
         window.backgroundColor = .black
         window.collectionBehavior = FullScreenWindowBehavior.collectionBehavior
         window.hasShadow = false
+        window.animationBehavior = .none
         window.isFloatingPanel = false
         window.hidesOnDeactivate = false
         window.isReleasedWhenClosed = false
         window.onDismiss = { [weak viewModel] in
+            // Hide the panel and restore the browser window on the exact same event tick
+            // instead of waiting for SwiftUI observation + hosting-view teardown.
+            closeFullScreen()
             viewModel?.isFullScreen = false
         }
-        window.onOpenComparison = canOpenComparison ? { [weak controller] in
+        window.onOpenComparison = canCompare ? { [weak controller] in
             controller?.openComparison()
         } : nil
         window.onSetRating = { [weak viewModel] ratingValue in
@@ -2598,8 +2910,10 @@ struct FullScreenPresenter: ViewModifier {
             rootView: FullScreenImageView(
                 viewModel: viewModel,
                 scopeViewModel: scopeViewModel,
-                canOpenComparison: canOpenComparison,
+                canOpenComparison: canCompare,
                 onRequestComparison: onRequestComparison,
+                windowFrame: previewFrame,
+                backingScaleFactor: screen.backingScaleFactor,
                 zoomController: controller
             )
         )
@@ -2610,7 +2924,7 @@ struct FullScreenPresenter: ViewModifier {
             hostingView.layer?.wantsExtendedDynamicRangeContent = true
         }
         window.contentView = hostingView
-        window.setFrame(screen.frame, display: true)
+        window.setFrame(previewFrame, display: true)
         window.makeKeyAndOrderFront(nil)
 
         presenterState.window = window
@@ -2624,6 +2938,12 @@ struct FullScreenPresenter: ViewModifier {
             MainActor.assumeIsolated {
                 guard let presenterState, let window, presenterState.window === window else { return }
                 presenterState.dismissalShouldRestoreFocus = false
+                if let saved = presenterState.previousPresentationOptions {
+                    presenterState.previousPresentationOptions = nil
+                    if !NSApp.presentationOptions.contains(.fullScreen) {
+                        NSApp.presentationOptions = saved
+                    }
+                }
                 viewModel?.isFullScreen = false
             }
         }
@@ -2679,19 +2999,25 @@ struct FullScreenPresenter: ViewModifier {
         let windowToClose = presenterState.window
         let returnWindow = presenterState.returnWindow
         let previousResponder = presenterState.previousFirstResponder
+        let savedPresentationOptions = presenterState.previousPresentationOptions
         let shouldRestoreFocus = restoreFocusOverride ?? presenterState.dismissalShouldRestoreFocus
         presenterState.window = nil
         presenterState.returnWindow = nil
         presenterState.previousFirstResponder = nil
+        presenterState.previousPresentationOptions = nil
         presenterState.zoomController = nil
         presenterState.dismissalShouldRestoreFocus = true
 
+        if let savedPresentationOptions, !NSApp.presentationOptions.contains(.fullScreen) {
+            NSApp.presentationOptions = savedPresentationOptions
+        }
+
         guard let windowToClose else { return }
 
+        // Hide the overlay immediately and restore the host window + first responder BEFORE
+        // tearing down the NSHostingView/SwiftUI graph, so exit feels instantaneous (<1 frame).
+        windowToClose.onDismiss = nil
         windowToClose.orderOut(nil)
-        windowToClose.contentView = nil
-        windowToClose.close()
-
         viewModel.fullScreenFaceContext = nil
 
         var preservedResponderOrSkippedFocus = !shouldRestoreFocus
@@ -2714,6 +3040,12 @@ struct FullScreenPresenter: ViewModifier {
         }
 
         onDismissed(preservedResponderOrSkippedFocus)
+
+        // Defer NSHostingView + SwiftUI graph teardown off the interactive dismissal turn.
+        DispatchQueue.main.async {
+            windowToClose.contentView = nil
+            windowToClose.close()
+        }
     }
 }
 
@@ -2721,7 +3053,7 @@ extension View {
     func fullScreenImagePresenter(
         viewModel: BrowserViewModel,
         scopeViewModel: ScopeViewModel,
-        canOpenComparison: Bool = false,
+        canOpenComparison: @escaping () -> Bool = { false },
         onRequestComparison: @escaping (Bool) -> Void = { _ in },
         onDismissed: @escaping (Bool) -> Void = { _ in }
     ) -> some View {

@@ -179,140 +179,18 @@ struct BrowserView: View {
                     onExtractVideoStills: { url in extractionVideo = ExtractionVideo(url: url) }
                 )
 
-                // Bottom-left overlays
-                VStack(alignment: .leading, spacing: 6) {
-                    // Sort feedback (temporary)
-                    if let sortFeedback = viewModel.sortFeedback {
-                        Text(sortFeedback)
-                            .font(.body.bold())
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 7)
-                            .background(.black.opacity(0.75), in: Capsule())
-                            .transition(.opacity.combined(with: .move(edge: .bottom)))
-                    }
+                // Bottom-left overlays isolated so progress/selection/count ticks don't
+                // invalidate `BrowserView.body` or `CollectionViewGridRepresentable`.
+                BrowserBottomLeftOverlays(
+                    viewModel: viewModel,
+                    faceCount: faceCount,
+                    faceGroupCount: faceGroupCount
+                )
 
-                    if let notice = viewModel.iCloudDownloadNotice {
-                        Label(notice, systemImage: "icloud.and.arrow.down")
-                            .font(.callout)
-                            .foregroundStyle(.primary)
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 8)
-                            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 6))
-                            .transition(.move(edge: .bottom).combined(with: .opacity))
-                    }
+                // Thumbnail size slider isolated so dragging doesn't re-evaluate `BrowserView.body`.
+                BrowserThumbnailScaleSlider(viewModel: viewModel)
 
-                    if viewModel.isPreparingRename {
-                        HStack(spacing: 8) {
-                            ProgressView().controlSize(.small)
-                            Text("Preparing rename…").font(.callout)
-                        }
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 8)
-                        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 6))
-                        .transition(.move(edge: .bottom).combined(with: .opacity))
-                    }
-
-                    if let progress = viewModel.autoDevelopBatchProgress {
-                        VStack(alignment: .leading, spacing: 5) {
-                            HStack(spacing: 8) {
-                                Label(
-                                    "\(progress.actionName) \(progress.completed)/\(progress.total)",
-                                    systemImage: "wand.and.stars"
-                                )
-                                .font(.callout)
-                                .monospacedDigit()
-                                Spacer(minLength: 8)
-                                Button("Cancel") {
-                                    viewModel.cancelAutoDevelopBatch()
-                                }
-                                .font(.caption)
-                                .buttonStyle(.plain)
-                                .foregroundStyle(.red)
-                            }
-                            if !progress.currentFilename.isEmpty {
-                                Text(progress.currentFilename)
-                                    .font(.caption2)
-                                    .foregroundStyle(.secondary)
-                                    .lineLimit(1)
-                                    .truncationMode(.middle)
-                            }
-                            ProgressView(value: progress.fraction)
-                        }
-                        .frame(width: 240)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 8)
-                        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 6))
-                        .transition(.move(edge: .bottom).combined(with: .opacity))
-                        .accessibilityLabel(
-                            "\(progress.actionName), \(progress.completed) of \(progress.total) images"
-                        )
-                    }
-
-                    if let progress = viewModel.metadataLoadingProgress {
-                        VStack(alignment: .leading, spacing: 5) {
-                            Label(
-                                "Reading metadata \(progress.completed)/\(progress.total)",
-                                systemImage: "info.circle"
-                            )
-                            .font(.callout)
-                            ProgressView(value: progress.fraction)
-                                .frame(width: 220)
-                        }
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 8)
-                        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 6))
-                        .transition(.move(edge: .bottom).combined(with: .opacity))
-                        .accessibilityLabel(
-                            "Reading metadata, \(progress.completed) of \(progress.total) images"
-                        )
-                    }
-
-                    // Permanent image count overlay
-                    ImageCountOverlayView(
-                        totalImageCount: viewModel.imageCount,
-                        visibleImageCount: viewModel.visibleImages.count,
-                        isFiltering: viewModel.isFilteringActive,
-                        selectedCount: viewModel.selectedImageIDs.count,
-                        faceCount: faceCount,
-                        faceGroupCount: faceGroupCount
-                    )
-                }
-                .padding(8)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
-                .animation(.easeInOut(duration: 0.2), value: viewModel.sortFeedback)
-                .animation(.easeInOut(duration: 0.25), value: viewModel.iCloudDownloadNotice)
-                .animation(.easeInOut(duration: 0.2), value: viewModel.metadataLoadingProgress)
-                .animation(.easeInOut(duration: 0.2), value: viewModel.autoDevelopBatchProgress)
-                .animation(.easeInOut(duration: 0.2), value: viewModel.isPreparingRename)
-
-                // Thumbnail size slider (bottom-right)
-                VStack {
-                    Spacer()
-                    HStack {
-                        Spacer()
-                        HStack(spacing: 4) {
-                            Image(systemName: "square.grid.3x3")
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
-                                .accessibilityHidden(true)
-                            Slider(value: $viewModel.thumbnailScale, in: 0.5...2.0, step: 0.1)
-                                .frame(width: 120)
-                                .accessibilityLabel("Thumbnail size")
-                                .accessibilityValue("\(Int((viewModel.thumbnailScale * 100).rounded())) percent")
-                            Image(systemName: "square.grid.2x2")
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
-                                .accessibilityHidden(true)
-                        }
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 4)
-                        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 6))
-                        .padding(8)
-                    }
-                }
-
-                if viewModel.visibleImages.isEmpty {
+                if viewModel.visibleImageCount == 0 {
                     ContentUnavailableView {
                         Label("No Results", systemImage: "magnifyingglass")
                     } description: {
@@ -557,5 +435,151 @@ struct BrowserFilterMenu: View {
         // In Browser mode, stays enabled for an open folder with nothing visible so "Show"
         // can reveal videos or other files in a photos-empty folder.
         .disabled(includesFileVisibility ? (viewModel.currentFolderURL == nil) : !viewModel.hasImages)
+    }
+}
+
+/// Isolated overlay host so metadata-load progress, Auto Draft progress, and selection/count
+/// updates re-evaluate only this lightweight strip rather than `BrowserView.body` and the grid.
+private struct BrowserBottomLeftOverlays: View {
+    var viewModel: BrowserViewModel
+    let faceCount: Int
+    let faceGroupCount: Int
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if let sortFeedback = viewModel.sortFeedback {
+                Text(sortFeedback)
+                    .font(.body.bold())
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 7)
+                    .background(.black.opacity(0.75), in: Capsule())
+                    .transition(.opacity.combined(with: .move(edge: .bottom)))
+            }
+
+            if let notice = viewModel.iCloudDownloadNotice {
+                Label(notice, systemImage: "icloud.and.arrow.down")
+                    .font(.callout)
+                    .foregroundStyle(.primary)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                    .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 6))
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+
+            if viewModel.isPreparingRename {
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small)
+                    Text("Preparing rename…").font(.callout)
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 6))
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+
+            if let progress = viewModel.autoDevelopBatchProgress {
+                VStack(alignment: .leading, spacing: 5) {
+                    HStack(spacing: 8) {
+                        Label(
+                            "\(progress.actionName) \(progress.completed)/\(progress.total)",
+                            systemImage: "wand.and.stars"
+                        )
+                        .font(.callout)
+                        .monospacedDigit()
+                        Spacer(minLength: 8)
+                        Button("Cancel") {
+                            viewModel.cancelAutoDevelopBatch()
+                        }
+                        .font(.caption)
+                        .buttonStyle(.plain)
+                        .foregroundStyle(.red)
+                    }
+                    if !progress.currentFilename.isEmpty {
+                        Text(progress.currentFilename)
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                    }
+                    ProgressView(value: progress.fraction)
+                }
+                .frame(width: 240)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 6))
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+                .accessibilityLabel(
+                    "\(progress.actionName), \(progress.completed) of \(progress.total) images"
+                )
+            }
+
+            if let progress = viewModel.metadataLoadingProgress {
+                VStack(alignment: .leading, spacing: 5) {
+                    Label(
+                        "Reading metadata \(progress.completed)/\(progress.total)",
+                        systemImage: "info.circle"
+                    )
+                    .font(.callout)
+                    ProgressView(value: progress.fraction)
+                        .frame(width: 220)
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 6))
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+                .accessibilityLabel(
+                    "Reading metadata, \(progress.completed) of \(progress.total) images"
+                )
+            }
+
+            ImageCountOverlayView(
+                totalImageCount: viewModel.imageCount,
+                visibleImageCount: viewModel.visibleImageCount,
+                isFiltering: viewModel.isFilteringActive,
+                selectedCount: viewModel.selectedImageCount,
+                faceCount: faceCount,
+                faceGroupCount: faceGroupCount
+            )
+        }
+        .padding(8)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
+        .animation(.easeInOut(duration: 0.2), value: viewModel.sortFeedback)
+        .animation(.easeInOut(duration: 0.25), value: viewModel.iCloudDownloadNotice)
+        .animation(.easeInOut(duration: 0.2), value: viewModel.metadataLoadingProgress)
+        .animation(.easeInOut(duration: 0.2), value: viewModel.autoDevelopBatchProgress)
+        .animation(.easeInOut(duration: 0.2), value: viewModel.isPreparingRename)
+    }
+}
+
+/// Isolated zoom slider so dragging `thumbnailScale` doesn't invalidate `BrowserView.body`.
+private struct BrowserThumbnailScaleSlider: View {
+    @Bindable var viewModel: BrowserViewModel
+
+    var body: some View {
+        VStack {
+            Spacer()
+            HStack {
+                Spacer()
+                HStack(spacing: 4) {
+                    Image(systemName: "square.grid.3x3")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .accessibilityHidden(true)
+                    Slider(value: $viewModel.thumbnailScale, in: 0.5...2.0, step: 0.1)
+                        .frame(width: 120)
+                        .accessibilityLabel("Thumbnail size")
+                        .accessibilityValue("\(Int((viewModel.thumbnailScale * 100).rounded())) percent")
+                    Image(systemName: "square.grid.2x2")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .accessibilityHidden(true)
+                }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 6))
+                .padding(8)
+            }
+        }
     }
 }

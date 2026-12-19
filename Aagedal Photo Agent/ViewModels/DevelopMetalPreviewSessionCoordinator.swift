@@ -41,14 +41,20 @@ final class DevelopMetalPreviewSessionCoordinator {
         self.warmup = warmup
     }
 
+    /// Lazily constructs and warms the live Metal pipeline before Develop is opened, without
+    /// activating the workspace. Call after shader compilation has been pre-warmed off-main.
+    func prewarmPipelineIfNeeded() {
+        guard pipeline == nil, let pipeline = pipelineFactory() else { return }
+        self.pipeline = pipeline
+        warmup(pipeline)
+    }
+
     /// Activates the presentation and lazily creates the expensive pipeline once. A failed factory
     /// can be retried by a later workspace presentation without retaining a partial engine.
     func beginWorkspace() {
         guard !isWorkspaceActive else { return }
         isWorkspaceActive = true
-        guard pipeline == nil, let pipeline = pipelineFactory() else { return }
-        self.pipeline = pipeline
-        warmup(pipeline)
+        prewarmPipelineIfNeeded()
     }
 
     /// Opens a source-publication generation and restores image-scoped GPU defaults.

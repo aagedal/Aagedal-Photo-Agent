@@ -274,6 +274,9 @@ struct EditWorkspaceView: View {
     let settingsViewModel: SettingsViewModel
     let scopeViewModel: ScopeViewModel
     let cleanFeedController: CleanFeedController
+    /// Reusable live Metal preview coordinator owned by the window so Browser ↔ Develop
+    /// transitions keep the compiled pipelines, warmed CIContexts, and speculative cache.
+    let metalSession: DevelopMetalPreviewSessionCoordinator
     /// A ContentView-level overlay (template palettes) sits above the workspace and owns
     /// keyboard input while shown; the workspace key monitor must not act on the photo behind.
     var isOverlayPresented: Bool = false
@@ -349,9 +352,18 @@ struct EditWorkspaceView: View {
     @State private var nativePixelSizeCache: (url: URL, size: CGSize?)?
     /// SHA-256 watermark diagnostics for the version selector, reused across body evaluations.
     @State private var versionDiagnosticsMemo = DevelopVersionDiagnosticsMemo()
-    /// Owns the live Metal pipeline, AppKit render coordinator, source-generation reset, warmup,
-    /// continuous rendering, and workspace teardown.
-    @State private var metalSession = DevelopMetalPreviewSessionCoordinator()
+    /// Last visible index navigated to in Develop so adjacent precache prioritizes the user's
+    /// actual travel direction (`next` when stepping forward, `prev` when stepping backward).
+    @State private var lastNavigatedVisibleIndex: Int?
+    /// Tracks the active screen-resolution RAW texture so it can be parked back into
+    /// `speculativeTextureCacheState` on navigation (making back-navigation instant).
+    @State private var lastScreenResRAWSource: (
+        url: URL,
+        orientation: Int,
+        maxPixelSize: CGFloat,
+        neutralTemperature: Float,
+        neutralTint: Float
+    )?
     /// Owns image-scoped layer selection plus rename/reorder/delete policy. The coordinator
     /// returns persistence intent; this view remains the XMP/named-version write boundary.
     @State private var layerSession = DevelopLayerSessionCoordinator()
@@ -567,7 +579,7 @@ struct EditWorkspaceView: View {
     /// Image dimensions for layout calculations (stable across edits since filters
     /// don't change image size — crop is handled by the overlay, not the filter chain).
     private var currentImageSize: CGSize? {
-        sourceCIImage?.extent.size ?? sourceImage?.size
+        sourceCIImage?.extent.size ?? sourceImage?.size ?? metalPipeline?.sourceTextureSize
     }
 
     private var isHDREnabled: Bool {
@@ -1393,7 +1405,7 @@ struct EditWorkspaceView: View {
             ZStack {
                 Self.previewBackground
 
-                if let imageSize = currentImageSize, displayCIImage != nil {
+                if let imageSize = currentImageSize, (displayCIImage != nil || metalPipeline?.hasSourceTexture == true) {
                     if (showCropControls || isCropEnabled), !isShowingBefore {
                         // Crop-centered: image scales/positions so crop fills view
                         let zoom = showCropControls ? cropZoomScale : 1.0
@@ -1893,7 +1905,7 @@ struct EditWorkspaceView: View {
 
     private var controlsPane: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 4) {
+            LazyVStack(alignment: .leading, spacing: 4) {
                 HStack {
                     Button {
                         requestEditWorkspaceExit()
@@ -1931,7 +1943,7 @@ struct EditWorkspaceView: View {
                             }
                             .buttonStyle(.plain)
                             .disabled(!canRunAutoDraft)
-                            .help("Auto Draft — face-aware exposure, tone, white balance, and color")
+                            .help(autoDraftHelp)
                             .accessibilityLabel("Auto Draft")
 
                             Menu {
@@ -2175,20 +2187,25 @@ struct EditWorkspaceView: View {
     }
 
     private var developVersionSelector: some View {
-        let availableWatermarkIDs = Set(watermarkStore.allAssets().map(\.id))
-        let referencedWatermarkIDs = Set(
-            (developVersionCatalog?.versions ?? []).flatMap { version in
-                version.snapshot.dependencyManifest.compactMap { dependency in
-                    dependency.kind == .watermark ? UUID(uuidString: dependency.identifier) : nil
+        let versions = developVersionCatalog?.versions ?? []
+        let watermarkData: [UUID: Data] = {
+            guard !versions.isEmpty else { return [:] }
+            let referencedWatermarkIDs = Set(
+                versions.flatMap { version in
+                    version.snapshot.dependencyManifest.compactMap { dependency in
+                        dependency.kind == .watermark ? UUID(uuidString: dependency.identifier) : nil
+                    }
                 }
+            )
+            guard !referencedWatermarkIDs.isEmpty else { return [:] }
+            let availableWatermarkIDs = Set(watermarkStore.allAssets().map(\.id))
+            let watermarkPairs: [(UUID, Data)] = referencedWatermarkIDs.compactMap {
+                id -> (UUID, Data)? in
+                guard availableWatermarkIDs.contains(id) else { return nil }
+                return watermarkStore.imageData(forAssetID: id).map { (id, $0) }
             }
-        )
-        let watermarkPairs: [(UUID, Data)] = referencedWatermarkIDs.compactMap {
-            id -> (UUID, Data)? in
-            guard availableWatermarkIDs.contains(id) else { return nil }
-            return watermarkStore.imageData(forAssetID: id).map { (id, $0) }
-        }
-        let watermarkData = Dictionary(uniqueKeysWithValues: watermarkPairs)
+            return Dictionary(uniqueKeysWithValues: watermarkPairs)
+        }()
 
         return VStack(alignment: .leading, spacing: 5) {
             HStack(spacing: 6) {
@@ -2304,13 +2321,12 @@ struct EditWorkspaceView: View {
                             || isDevelopVersionTransitioning
                     )
                 } label: {
-                    HStack(spacing: 5) {
-                        Text(activeDevelopVersionLabel)
-                            .lineLimit(1)
-                        Image(systemName: "chevron.down")
-                            .font(.system(size: 8, weight: .semibold))
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    // macOS `.borderlessButton` menus draw their own trailing chevron; adding an
+                    // `Image(systemName: "chevron.down")` caused AppKit to render it as a second
+                    // leading icon alongside the native right-side chevron.
+                    Text(activeDevelopVersionLabel)
+                        .lineLimit(1)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .menuStyle(.borderlessButton)
                 .disabled(
@@ -3313,9 +3329,10 @@ struct EditWorkspaceView: View {
 
         metadataViewModel.isInEditView = false
         metadataViewModel.developAllowsExternalReload = nil
+        lastScreenResRAWSource = nil
         metalSession.endWorkspace()
         scopeViewModel.metalScopeCoordinator?.stopContinuousRendering()
-        scopeViewModel.clearMetal()
+        scopeViewModel.detachMetalEditPipeline()
         interactiveRender.endWorkspace()
         workspaceInput.endWorkspace()
 
@@ -3381,9 +3398,13 @@ struct EditWorkspaceView: View {
     }
 
     private func handleEditWorkspaceAppear() {
+        let revisionBeforeWatermarkLoad = WatermarkStore.currentLibraryRevision
         Task {
             await watermarkStore.loadIfNeeded()
-            renderPreview()
+            let hasWatermarks = !(displayedCameraRaw?.watermarkLayers?.isEmpty ?? true)
+            if WatermarkStore.currentLibraryRevision != revisionBeforeWatermarkLoad || hasWatermarks {
+                renderPreview()
+            }
         }
         persistenceSession.beginWorkspace()
         interactiveRender.beginWorkspace()
@@ -3394,11 +3415,22 @@ struct EditWorkspaceView: View {
         if let pipeline = metalPipeline {
             scopeViewModel.metalEditPipeline = pipeline
             if scopeViewModel.metalScopePipeline == nil {
-                let device = MetalPreviewView.Coordinator.device
-                let queue = MetalPreviewView.Coordinator.commandQueue
-                if let scopePipeline = MetalScopePipeline(device: device, commandQueue: queue) {
+                // Build MetalScopePipeline off-main so opening Develop before the background
+                // prewarm finishes never stalls the UI on scope shader compilation.
+                Task { @MainActor in
+                    let scopePipeline = await Task.detached(priority: .userInitiated) {
+                        MetalScopePipeline(
+                            device: MetalPreviewView.Coordinator.device,
+                            commandQueue: MetalPreviewView.Coordinator.commandQueue
+                        )
+                    }.value
+                    guard let scopePipeline, scopeViewModel.metalScopePipeline == nil else { return }
                     scopeViewModel.metalScopePipeline = scopePipeline
                     scopeViewModel.metalScopeCoordinator = MetalScopeView.Coordinator(scopePipeline: scopePipeline)
+                    if metalSession.isWorkspaceActive {
+                        scopeViewModel.refreshMetalSourceRevision()
+                        renderPreview()
+                    }
                 }
             }
             scopeViewModel.refreshMetalSourceRevision()
@@ -3544,6 +3576,23 @@ struct EditWorkspaceView: View {
     private func loadSelectedImagePreview() {
         let filename = selectedImageURL?.lastPathComponent ?? "nil"
         editLog.info("[\(filename)] loadSelectedImagePreview: resetting state, cancelling previous tasks")
+        // Park the outgoing screen-res RAW texture back into the speculative cache BEFORE
+        // `metalSession.beginImageSession` clears `sourceTexture`, so stepping back (`B → A`)
+        // is an instant GPU hit and adjacent precache doesn't immediately re-decode `prev`.
+        if let outgoing = lastScreenResRAWSource,
+           outgoing.url != selectedImageURL,
+           !isEditFullResLoaded,
+           let pipeline = metalPipeline,
+           pipeline.hasSourceTexture {
+            pipeline.parkCurrentSourceInSpeculativeCache(
+                for: outgoing.url,
+                neutralTemperature: outgoing.neutralTemperature,
+                neutralTint: outgoing.neutralTint,
+                exifOrientation: outgoing.orientation,
+                decodeMaxPixelSize: outgoing.maxPixelSize
+            )
+        }
+        lastScreenResRAWSource = nil
         persistenceSession.beginImageSession(selectedImageURL)
         colorLUTImport.beginImageSession(selectedImageURL)
         layerSession.beginImageSession(selectedImageURL)
@@ -3571,7 +3620,6 @@ struct EditWorkspaceView: View {
         autoEnableHDRIfNeeded()
 
         let previewMaxPixelSize = previewWorkingMaxPixelSize
-        isLoadingPreview = true
         let isRaw = SupportedImageFormats.isRaw(url: selectedImageURL)
 
         // The file's baked-in orientation can differ from the in-memory orientation:
@@ -3584,6 +3632,78 @@ struct EditWorkspaceView: View {
         // The preview-session owner recorded this image/orientation before reset so a later
         // in-app rotation can rotate the retained source in place instead of re-decoding.
 
+        // Synchronous fast path BEFORE spawning `previewTask`:
+        // - For a precached RAW texture hit, promote the exact screen-res texture right now
+        //   so Frame 1 mounts `MetalPreviewView` directly without flashing a spinner.
+        // - Otherwise, seed Frame 0 synchronously from the already-cached browser thumbnail
+        //   so `MetalPreviewView` mounts on Frame 1 with pixels immediately.
+        let cachedBrowserThumbnail = browserViewModel.thumbnailService.thumbnail(
+            for: selectedImageURL,
+            preferOriginal: false
+        )
+        if isRaw,
+           let pipeline = metalPipeline,
+           let cachedWB = pipeline.applyCachedTexture(
+               for: selectedImageURL,
+               exifOrientation: targetOrientation,
+               decodeMaxPixelSize: previewMaxPixelSize
+           ) {
+            lastScreenResRAWSource = (
+                url: selectedImageURL,
+                orientation: targetOrientation,
+                maxPixelSize: previewMaxPixelSize,
+                neutralTemperature: cachedWB.neutralTemperature,
+                neutralTint: cachedWB.neutralTint
+            )
+            if whiteBalanceSession.publishAsShotNeutral(
+                temperature: cachedWB.neutralTemperature,
+                tint: cachedWB.neutralTint,
+                for: selectedImageURL
+            ) {
+                pipeline.asShotTemperature = Double(cachedWB.neutralTemperature)
+                pipeline.asShotTint = Double(cachedWB.neutralTint)
+            }
+            if let cachedBrowserThumbnail {
+                _ = previewSession.publishSource(
+                    image: cachedBrowserThumbnail,
+                    ciImage: nil,
+                    for: selectedImageURL,
+                    sessionGeneration: previewSessionGeneration
+                )
+            }
+            syncViewportToMetal()
+            renderPreview()
+            isLoadingPreview = false
+            editLog.info("[\(filename)] Phase 1+2: skipped (precached screen-res texture promoted synchronously)")
+            precacheAdjacentRAWTextures(currentURL: selectedImageURL, pipeline: pipeline)
+            previewTask = Task {
+                guard !Task.isCancelled else { return }
+                guard await publishSourceReadback(
+                    from: pipeline,
+                    fallback: nil,
+                    for: selectedImageURL,
+                    sessionGeneration: previewSessionGeneration,
+                    maxPixelSize: previewMaxPixelSize
+                ) else { return }
+                syncViewportToMetal()
+                renderPreview()
+                loadFullResEditTextureIfNeeded()
+            }
+            return
+        }
+
+        if let cachedBrowserThumbnail,
+           let cgThumb = cachedBrowserThumbnail.cgImage(forProposedRect: nil, context: nil, hints: nil) {
+            _ = previewSession.publishSource(
+                image: cachedBrowserThumbnail,
+                ciImage: CIImage(cgImage: cgThumb),
+                for: selectedImageURL,
+                sessionGeneration: previewSessionGeneration
+            )
+            syncViewportToMetal()
+        }
+
+        isLoadingPreview = true
         editLog.info("[\(filename)] loadSelectedImagePreview: starting previewTask (isRaw=\(isRaw), maxPx=\(Int(previewMaxPixelSize)), targetOrientation=\(targetOrientation))")
 
         previewTask = Task {
@@ -3647,32 +3767,25 @@ struct EditWorkspaceView: View {
                 // instead of stretching the preview to fill the drawable.
                 syncViewportToMetal()
 
-                // An adjacent-image precache already produced exactly the texture Phase 2
-                // would upload (same flat CIRAWFilter decode, size, orientation and decode
-                // settings — anything else is a miss). Promote it instead of uploading the
-                // embedded preview and decoding the RAW again.
-                let cachedWB = metalPipeline?.applyCachedTexture(
-                    for: selectedImageURL,
-                    exifOrientation: targetOrientation,
-                    decodeMaxPixelSize: previewMaxPixelSize
-                )
-                if let cachedWB, let pipeline = metalPipeline {
-                    // As-shot WB from the precache decode, so the promoted flat texture
-                    // renders with the correct white balance and tone.
-                    if whiteBalanceSession.publishAsShotNeutral(
-                        temperature: cachedWB.neutralTemperature,
-                        tint: cachedWB.neutralTint,
-                        for: selectedImageURL
-                    ) {
-                        pipeline.asShotTemperature = Double(cachedWB.neutralTemperature)
-                        pipeline.asShotTint = Double(cachedWB.neutralTint)
-                    }
-                } else if let ci = sourceCIImage, let pipeline = metalPipeline {
+                // Overlap Phase 2 CIRAWFilter decode with Phase 1's Metal texture upload so the
+                // RAW demosaic starts immediately instead of waiting for the Phase 1 GPU sync.
+                let phase2Start = ContinuousClock.now
+                let hasMetalPipeline = metalPipeline != nil
+                async let overlappedPhase2RAW: FullScreenImageCache.RAWDecodeResult? = {
+                    guard hasMetalPipeline else { return nil }
+                    return await DevelopSourceDecodeService.shared.loadRAW(
+                        from: selectedImageURL,
+                        maxPixelSize: previewMaxPixelSize,
+                        targetOrientation: targetOrientation
+                    )
+                }()
+
+                if let ci = sourceCIImage, let pipeline = metalPipeline {
                     // Upload Phase 1 preview to Metal for immediate interactive editing
                     // (mirrors non-RAW path so WB/tonal adjustments render as soon as
                     // metadata loads, even before the full RAW decode completes).
                     // sourceCIImage is already target-oriented — no correction here.
-                    let didPublishTexture = await Task.detached(priority: .medium) {
+                    let didPublishTexture = await Task.detached(priority: .userInitiated) {
                         pipeline.uploadSourceImage(
                             ci,
                             exifOrientation: targetOrientation,
@@ -3688,25 +3801,6 @@ struct EditWorkspaceView: View {
                 renderPreview()
                 isLoadingPreview = false
 
-                if cachedWB != nil, let pipeline = metalPipeline {
-                    // Precache hit: no Phase 2 decode, so the inspector is never disabled.
-                    editLog.info("[\(filename)] Phase 2: skipped (precached screen-res texture promoted)")
-                    precacheAdjacentRAWTextures(currentURL: selectedImageURL, pipeline: pipeline)
-                    // Replace the embedded-preview CI source with the flat decode the WB
-                    // eyedropper, AI masks, comparison and CPU scope expect.
-                    guard await publishSourceReadback(
-                        from: pipeline,
-                        fallback: nil,
-                        for: selectedImageURL,
-                        sessionGeneration: previewSessionGeneration,
-                        maxPixelSize: previewMaxPixelSize
-                    ) else { return }
-                    syncViewportToMetal()
-                    renderPreview()
-                    loadFullResEditTextureIfNeeded()
-                    return
-                }
-
                 isDecodingFullResolution = true
                 // A failed or abandoned upload must not leave the inspector disabled.
                 defer {
@@ -3717,14 +3811,9 @@ struct EditWorkspaceView: View {
                 // After upload, the retained CI source is read back from that texture, which
                 // releases the heavyweight CIRAWFilter pipeline (~260MB per instance).
                 if let pipeline = metalPipeline {
-                    editLog.info("[\(filename)] Phase 2: starting")
+                    editLog.info("[\(filename)] Phase 2: awaiting overlapped decode")
 
-                    let phase2Start = ContinuousClock.now
-                    let rawResult = await DevelopSourceDecodeService.shared.loadRAW(
-                        from: selectedImageURL,
-                        maxPixelSize: previewMaxPixelSize,
-                        targetOrientation: targetOrientation
-                    )
+                    let rawResult = await overlappedPhase2RAW
                     let rawCIImage = rawResult?.image
                     let decodeElapsed = ContinuousClock.now - phase2Start
 
@@ -3753,7 +3842,7 @@ struct EditWorkspaceView: View {
                     if let rawCIImage {
                         let uploadStart = ContinuousClock.now
                         // Already target-oriented from the decode task.
-                        let didPublishTexture = await Task.detached(priority: .medium) {
+                        let didPublishTexture = await Task.detached(priority: .userInitiated) {
                             pipeline.uploadSourceImage(
                                 rawCIImage,
                                 exifOrientation: targetOrientation,
@@ -3764,6 +3853,15 @@ struct EditWorkspaceView: View {
                         guard didPublishTexture, !Task.isCancelled else {
                             editLog.info("[\(filename)] Phase 2: cancelled after upload (\(uploadElapsed))")
                             return
+                        }
+                        if let rawResult {
+                            lastScreenResRAWSource = (
+                                url: selectedImageURL,
+                                orientation: targetOrientation,
+                                maxPixelSize: previewMaxPixelSize,
+                                neutralTemperature: rawResult.neutralTemperature,
+                                neutralTint: rawResult.neutralTint
+                            )
                         }
                         editLog.info("[\(filename)] Phase 2: texture uploaded in \(uploadElapsed)")
                         // Eagerly update Metal params before state changes — setting
@@ -3804,7 +3902,7 @@ struct EditWorkspaceView: View {
                     loadFullResEditTextureIfNeeded()
                 }
             } else {
-                // Non-RAW load (mirrors RAW strategy):
+                // Non-RAW load (Frame 0 already seeded synchronously above when cached):
                 // Phase 1: Decode at screen resolution → Metal texture for display and editing.
                 // Full resolution is decoded lazily on zoom (loadFullResEditTextureIfNeeded),
                 // so a 45 MP JPEG no longer pins a ~480 MB mipmapped rgba16F texture.
@@ -3822,18 +3920,24 @@ struct EditWorkspaceView: View {
 
                 guard !Task.isCancelled else { return }
 
-                // Thumbnail fallback needs no correction either — thumbnails are
-                // kept rotated to match the in-memory orientation.
-                if let image = previewSource?.image {
+                let hasDecodedPreview = previewSource?.ciImage != nil || previewSource?.image != nil
+                if let previewSource, hasDecodedPreview {
+                    let cardImage = previewSource.image ?? cachedBrowserThumbnail
                     guard previewSession.publishSource(
-                        image: image,
-                        ciImage: previewSource?.ciImage,
+                        image: cardImage,
+                        ciImage: previewSource.ciImage,
                         for: selectedImageURL,
                         sessionGeneration: previewSessionGeneration
                     ) else { return }
-                    editLog.info("[\(filename)] Phase 1: preview in \(phase1Elapsed) (\(image.size.width)x\(image.size.height))")
+                    let dims = previewSource.ciImage?.extent.size ?? previewSource.image?.size ?? .zero
+                    editLog.info("[\(filename)] Phase 1: preview in \(phase1Elapsed) (\(Int(dims.width))x\(Int(dims.height)))")
                 } else {
-                    let thumbnail = await browserViewModel.thumbnailService.loadThumbnail(for: selectedImageURL)
+                    let thumbnail: NSImage?
+                    if let cachedBrowserThumbnail {
+                        thumbnail = cachedBrowserThumbnail
+                    } else {
+                        thumbnail = await browserViewModel.thumbnailService.loadThumbnail(for: selectedImageURL)
+                    }
                     guard !Task.isCancelled else { return }
                     guard previewSession.publishSource(
                         image: thumbnail,
@@ -3847,7 +3951,7 @@ struct EditWorkspaceView: View {
                 // Upload Phase 1 preview to Metal for immediate interactive editing.
                 // sourceCIImage is already target-oriented — no correction here.
                 if let ci = sourceCIImage, let pipeline = metalPipeline {
-                    let didPublishTexture = await Task.detached(priority: .medium) {
+                    let didPublishTexture = await Task.detached(priority: .userInitiated) {
                         pipeline.uploadSourceImage(
                             ci,
                             exifOrientation: targetOrientation,
@@ -3865,10 +3969,9 @@ struct EditWorkspaceView: View {
 
                 // Like RAW, the editing texture stays at screen resolution; zooming past fit
                 // upgrades it via loadFullResEditTextureIfNeeded(). The Phase 1 decode above
-                // is already that screen-res source (the same CIImage graph the old full-res
-                // Phase 2 downsampled for its materialized copy). Only a thumbnail fallback
-                // needs a real decode — and that one is uploaded at screen resolution too.
-                if previewSource?.image == nil {
+                // is already that screen-res source. Only a thumbnail fallback needs a full
+                // decode — and that one is uploaded at screen resolution too.
+                if !hasDecodedPreview {
                     isDecodingFullResolution = true
                     // A failed or abandoned upload must not leave the inspector disabled.
                     defer {
@@ -3886,7 +3989,7 @@ struct EditWorkspaceView: View {
                             fullRes,
                             maxPixelSize: previewMaxPixelSize
                         )
-                        let didPublishTexture = await Task.detached(priority: .medium) {
+                        let didPublishTexture = await Task.detached(priority: .userInitiated) {
                             pipeline.uploadSourceImage(
                                 screenRes,
                                 exifOrientation: targetOrientation,
@@ -3917,7 +4020,7 @@ struct EditWorkspaceView: View {
         }
     }
 
-    /// Pre-cache Metal textures for the previous and next RAW images in the background.
+    /// Pre-cache Metal textures for the adjacent RAW images in the user's travel direction.
     /// Uses screen-resolution decode to limit memory (~50MB per texture vs ~260MB at full res).
     /// Runs at low priority so it doesn't compete with the current image's decode.
     private func precacheAdjacentRAWTextures(
@@ -3926,25 +4029,35 @@ struct EditWorkspaceView: View {
     ) {
         let images = browserViewModel.visibleImages
         guard let currentIndex = browserViewModel.urlToVisibleIndex[currentURL] else { return }
+        let movingForward = lastNavigatedVisibleIndex.map { currentIndex >= $0 } ?? true
+        lastNavigatedVisibleIndex = currentIndex
+
+        let screenMaxPx = previewWorkingMaxPixelSize
+        var candidateIndices: [Int] = []
+        if movingForward {
+            if currentIndex < images.count - 1 { candidateIndices.append(currentIndex + 1) }
+            if currentIndex > 0 { candidateIndices.append(currentIndex - 1) }
+        } else {
+            if currentIndex > 0 { candidateIndices.append(currentIndex - 1) }
+            if currentIndex < images.count - 1 { candidateIndices.append(currentIndex + 1) }
+        }
 
         // RAW decode is HDR-state independent (always full EDR headroom), so precached
-        // textures stay valid regardless of each neighbor's HDR edit mode.
+        // textures stay valid regardless of each neighbor's HDR edit mode. Skip neighbors
+        // already parked or cached at the matching orientation & size.
         var adjacentRAWs: [(url: URL, targetOrientation: Int)] = []
-        if currentIndex > 0 {
-            let prev = images[currentIndex - 1]
-            if SupportedImageFormats.isRaw(url: prev.url) {
-                adjacentRAWs.append((prev.url, prev.exifOrientation))
-            }
-        }
-        if currentIndex < images.count - 1 {
-            let next = images[currentIndex + 1]
-            if SupportedImageFormats.isRaw(url: next.url) {
-                adjacentRAWs.append((next.url, next.exifOrientation))
-            }
+        for idx in candidateIndices {
+            let neighbor = images[idx]
+            guard SupportedImageFormats.isRaw(url: neighbor.url),
+                  !pipeline.hasCachedTexture(
+                      for: neighbor.url,
+                      exifOrientation: neighbor.exifOrientation,
+                      decodeMaxPixelSize: screenMaxPx
+                  ) else { continue }
+            adjacentRAWs.append((neighbor.url, neighbor.exifOrientation))
         }
 
         guard !adjacentRAWs.isEmpty else { return }
-        let screenMaxPx = previewWorkingMaxPixelSize
         editLog.info("[\(currentURL.lastPathComponent)] precacheAdjacent: \(adjacentRAWs.map(\.url.lastPathComponent)) at \(Int(screenMaxPx))px")
 
         adjacentRAWPrecacheTask?.cancel()
@@ -4009,6 +4122,7 @@ struct EditWorkspaceView: View {
     /// (whose EXIF tag is rewritten on rotate). Full resolution is dropped and re-fetched
     /// lazily on the next zoom, matching the normal load path.
     private func rotateSourceInPlace(from: Int, to: Int) {
+        lastScreenResRAWSource = nil
         let (rotatedCI, rotatedNS) = DevelopSourceDecodeService.orientedToTarget(
             ciImage: sourceCIImage, nsImage: sourceImage, from: from, to: to
         )
@@ -5033,6 +5147,14 @@ struct EditWorkspaceView: View {
         updateGamutClipMode()
     }
 
+    /// Names the user's current Auto Draft shortcut; it is remappable, so never hard-code it.
+    private var autoDraftHelp: String {
+        guard let chord = KeyboardShortcutProfileRegistry.shared.selectedProfile.chord(for: .autoDraft) else {
+            return "Auto Draft — face-aware exposure, tone, white balance, and color"
+        }
+        return "Auto Draft (\(chord.displayName)) — face-aware exposure, tone, white balance, and color"
+    }
+
     /// Names the user's current Toggle HDR shortcut; it is remappable, so never hard-code it.
     private var hdrToggleHelp: String {
         guard let chord = KeyboardShortcutProfileRegistry.shared.selectedProfile.chord(for: .toggleHDR) else {
@@ -5373,131 +5495,137 @@ struct EditWorkspaceView: View {
 
     @ViewBuilder
     private var colorDevelopSection: some View {
-        // ── Color ──
-        colorSectionHeader
-        Divider()
+        VStack(alignment: .leading, spacing: 4) {
+            // ── Color ──
+            colorSectionHeader
+            Divider()
 
-        if usesIncrementalWhiteBalance {
+            if usesIncrementalWhiteBalance {
+                sliderRow(
+                    "WB Temp",
+                    value: whiteBalanceTemperatureBinding,
+                    range: DevelopWhiteBalanceSessionCoordinator.incrementalTemperatureRange,
+                    step: 1,
+                    gradientColors: [.blue, .yellow],
+                    formatter: signedIntString,
+                    settingsMutator: { settings, value in
+                        settings.whiteBalance = "Custom"
+                        settings.incrementalTemperature = Int(value.rounded())
+                    },
+                    onReset: {
+                        resetWhiteBalanceTemperature()
+                    },
+                    showReset: metadataViewModel.editingMetadata.cameraRaw?.incrementalTemperature != nil
+                )
+            } else {
+                kelvinTemperatureSliderRow
+            }
+
+            if hasUnrepresentableWhiteBalance {
+                Label(
+                    "This image's Adobe Camera Raw white balance is colder than 2000 K, which isn't supported here. It's shown clamped to 2000 K.",
+                    systemImage: "exclamationmark.triangle"
+                )
+                .font(.caption)
+                .foregroundStyle(.orange)
+                .fixedSize(horizontal: false, vertical: true)
+            }
+
             sliderRow(
-                "WB Temp",
-                value: whiteBalanceTemperatureBinding,
-                range: DevelopWhiteBalanceSessionCoordinator.incrementalTemperatureRange,
+                "Tint",
+                value: whiteBalanceTintBinding,
+                range: -150...150,
                 step: 1,
-                gradientColors: [.blue, .yellow],
+                gradientColors: [.green, .pink],
                 formatter: signedIntString,
-                settingsMutator: { settings, value in
-                    settings.whiteBalance = "Custom"
-                    settings.incrementalTemperature = Int(value.rounded())
+                settingsMutator: { [usesIncrementalWhiteBalance] settings, value in
+                    _ = whiteBalanceSession.setDisplayedTint(
+                        value,
+                        usesIncrementalWhiteBalance: usesIncrementalWhiteBalance,
+                        in: &settings
+                    )
                 },
                 onReset: {
-                    resetWhiteBalanceTemperature()
+                    updateCameraRaw { cameraRaw in
+                        whiteBalanceSession.resetTint(
+                            usesIncrementalWhiteBalance: usesIncrementalWhiteBalance,
+                            in: &cameraRaw
+                        )
+                    }
                 },
-                showReset: metadataViewModel.editingMetadata.cameraRaw?.incrementalTemperature != nil
+                showReset: usesIncrementalWhiteBalance
+                    ? metadataViewModel.editingMetadata.cameraRaw?.incrementalTint != nil
+                    : metadataViewModel.editingMetadata.cameraRaw?.tint != nil
             )
-        } else {
-            kelvinTemperatureSliderRow
+
+            sliderRow("Saturation", value: toneSliderBinding(\.saturation), range: -100...100, step: 1, gradientColors: [.gray, .red], formatter: signedIntString, visibility: .saturation, settingsMutator: { $0.saturation = Int($1.rounded()) }, onReset: {
+                toneSliderBinding(\.saturation).wrappedValue = 0
+            })
+            sliderRow("Vibrance", value: toneSliderBinding(\.vibrance), range: -100...100, step: 1, gradientColors: [.gray, .orange], formatter: signedIntString, visibility: .vibrance, settingsMutator: { $0.vibrance = Int($1.rounded()) }, onReset: {
+                toneSliderBinding(\.vibrance).wrappedValue = 0
+            })
+            sliderRow("Density", value: toneSliderBinding(\.globalDensity), range: -100...100, step: 1, gradientColors: [.white, .black], formatter: signedIntString, visibility: .density, settingsMutator: { $0.globalDensity = Int($1.rounded()) }, onReset: {
+                toneSliderBinding(\.globalDensity).wrappedValue = 0
+            })
         }
-
-        if hasUnrepresentableWhiteBalance {
-            Label(
-                "This image's Adobe Camera Raw white balance is colder than 2000 K, which isn't supported here. It's shown clamped to 2000 K.",
-                systemImage: "exclamationmark.triangle"
-            )
-            .font(.caption)
-            .foregroundStyle(.orange)
-            .fixedSize(horizontal: false, vertical: true)
-        }
-
-        sliderRow(
-            "Tint",
-            value: whiteBalanceTintBinding,
-            range: -150...150,
-            step: 1,
-            gradientColors: [.green, .pink],
-            formatter: signedIntString,
-            settingsMutator: { [usesIncrementalWhiteBalance] settings, value in
-                _ = whiteBalanceSession.setDisplayedTint(
-                    value,
-                    usesIncrementalWhiteBalance: usesIncrementalWhiteBalance,
-                    in: &settings
-                )
-            },
-            onReset: {
-                updateCameraRaw { cameraRaw in
-                    whiteBalanceSession.resetTint(
-                        usesIncrementalWhiteBalance: usesIncrementalWhiteBalance,
-                        in: &cameraRaw
-                    )
-                }
-            },
-            showReset: usesIncrementalWhiteBalance
-                ? metadataViewModel.editingMetadata.cameraRaw?.incrementalTint != nil
-                : metadataViewModel.editingMetadata.cameraRaw?.tint != nil
-        )
-
-        sliderRow("Saturation", value: toneSliderBinding(\.saturation), range: -100...100, step: 1, gradientColors: [.gray, .red], formatter: signedIntString, visibility: .saturation, settingsMutator: { $0.saturation = Int($1.rounded()) }, onReset: {
-            toneSliderBinding(\.saturation).wrappedValue = 0
-        })
-        sliderRow("Vibrance", value: toneSliderBinding(\.vibrance), range: -100...100, step: 1, gradientColors: [.gray, .orange], formatter: signedIntString, visibility: .vibrance, settingsMutator: { $0.vibrance = Int($1.rounded()) }, onReset: {
-            toneSliderBinding(\.vibrance).wrappedValue = 0
-        })
-        sliderRow("Density", value: toneSliderBinding(\.globalDensity), range: -100...100, step: 1, gradientColors: [.white, .black], formatter: signedIntString, visibility: .density, settingsMutator: { $0.globalDensity = Int($1.rounded()) }, onReset: {
-            toneSliderBinding(\.globalDensity).wrappedValue = 0
-        })
     }
 
     @ViewBuilder
     private var exposureDevelopSection: some View {
-        // ── Exposure ──
-        exposureSectionHeader
-        Divider()
+        VStack(alignment: .leading, spacing: 4) {
+            // ── Exposure ──
+            exposureSectionHeader
+            Divider()
 
-        sliderRow(
-            "Exposure",
-            value: exposureBinding,
-            range: -5...5,
-            step: 0.01,
-            formatter: { signedDoubleString($0, precision: 2) },
-            settingsMutator: { $0.exposure2012 = ($1 * 100).rounded() / 100 },
-            onReset: {
-                exposureBinding.wrappedValue = 0
-            }
-        )
+            sliderRow(
+                "Exposure",
+                value: exposureBinding,
+                range: -5...5,
+                step: 0.01,
+                formatter: { signedDoubleString($0, precision: 2) },
+                settingsMutator: { $0.exposure2012 = ($1 * 100).rounded() / 100 },
+                onReset: {
+                    exposureBinding.wrappedValue = 0
+                }
+            )
 
-        sliderRow("Contrast", value: toneSliderBinding(\.contrast2012), range: -100...100, step: 1, formatter: signedIntString, visibility: .contrast, settingsMutator: { $0.contrast2012 = Int($1.rounded()) }, onReset: {
-            toneSliderBinding(\.contrast2012).wrappedValue = 0
-        })
-        sliderRow("Highlights", value: toneSliderBinding(\.highlights2012), range: -100...100, step: 1, formatter: signedIntString, visibility: .highlights, settingsMutator: { $0.highlights2012 = Int($1.rounded()) }, onReset: {
-            toneSliderBinding(\.highlights2012).wrappedValue = 0
-        })
-        sliderRow("Shadows", value: toneSliderBinding(\.shadows2012), range: -100...100, step: 1, formatter: signedIntString, visibility: .shadows, settingsMutator: { $0.shadows2012 = Int($1.rounded()) }, onReset: {
-            toneSliderBinding(\.shadows2012).wrappedValue = 0
-        })
-        sliderRow("Whites", value: toneSliderBinding(\.whites2012), range: -100...100, step: 1, formatter: signedIntString, visibility: .whites, settingsMutator: { $0.whites2012 = Int($1.rounded()) }, onReset: {
-            toneSliderBinding(\.whites2012).wrappedValue = 0
-        })
-        sliderRow("Blacks", value: toneSliderBinding(\.blacks2012), range: -100...100, step: 1, formatter: signedIntString, visibility: .blacks, settingsMutator: { $0.blacks2012 = Int($1.rounded()) }, onReset: {
-            toneSliderBinding(\.blacks2012).wrappedValue = 0
-        })
+            sliderRow("Contrast", value: toneSliderBinding(\.contrast2012), range: -100...100, step: 1, formatter: signedIntString, visibility: .contrast, settingsMutator: { $0.contrast2012 = Int($1.rounded()) }, onReset: {
+                toneSliderBinding(\.contrast2012).wrappedValue = 0
+            })
+            sliderRow("Highlights", value: toneSliderBinding(\.highlights2012), range: -100...100, step: 1, formatter: signedIntString, visibility: .highlights, settingsMutator: { $0.highlights2012 = Int($1.rounded()) }, onReset: {
+                toneSliderBinding(\.highlights2012).wrappedValue = 0
+            })
+            sliderRow("Shadows", value: toneSliderBinding(\.shadows2012), range: -100...100, step: 1, formatter: signedIntString, visibility: .shadows, settingsMutator: { $0.shadows2012 = Int($1.rounded()) }, onReset: {
+                toneSliderBinding(\.shadows2012).wrappedValue = 0
+            })
+            sliderRow("Whites", value: toneSliderBinding(\.whites2012), range: -100...100, step: 1, formatter: signedIntString, visibility: .whites, settingsMutator: { $0.whites2012 = Int($1.rounded()) }, onReset: {
+                toneSliderBinding(\.whites2012).wrappedValue = 0
+            })
+            sliderRow("Blacks", value: toneSliderBinding(\.blacks2012), range: -100...100, step: 1, formatter: signedIntString, visibility: .blacks, settingsMutator: { $0.blacks2012 = Int($1.rounded()) }, onReset: {
+                toneSliderBinding(\.blacks2012).wrappedValue = 0
+            })
+        }
     }
 
     @ViewBuilder
     private var detailDevelopSection: some View {
         if settingsViewModel.isDevelopSliderGroupVisible(.detail) {
-            // ── Detail ──
-            sectionHeader("Detail", isMuted: sectionMuteBinding(.detail), hasAdjustments: hasDetailAdjustments, onReset: resetDetailAdjustments)
-                .padding(.top, 2)
-            Divider()
+            VStack(alignment: .leading, spacing: 4) {
+                // ── Detail ──
+                sectionHeader("Detail", isMuted: sectionMuteBinding(.detail), hasAdjustments: hasDetailAdjustments, onReset: resetDetailAdjustments)
+                    .padding(.top, 2)
+                Divider()
 
-            sliderRow("Sharpness", value: toneSliderBinding(\.sharpness), range: 0...150, step: 1, formatter: { "\(Int($0.rounded()))" }, visibility: .sharpness, settingsMutator: { $0.sharpness = Int($1.rounded()) }, onReset: {
-                toneSliderBinding(\.sharpness).wrappedValue = 0
-            })
-            sliderRow("Clarity", value: toneSliderBinding(\.clarity2012), range: -100...100, step: 1, formatter: signedIntString, visibility: .clarity, settingsMutator: { $0.clarity2012 = Int($1.rounded()) }, onReset: {
-                toneSliderBinding(\.clarity2012).wrappedValue = 0
-            })
-            sliderRow("Dehaze", value: toneSliderBinding(\.dehaze), range: -100...100, step: 1, formatter: signedIntString, visibility: .dehaze, settingsMutator: { $0.dehaze = Int($1.rounded()) }, onReset: {
-                toneSliderBinding(\.dehaze).wrappedValue = 0
-            })
+                sliderRow("Sharpness", value: toneSliderBinding(\.sharpness), range: 0...150, step: 1, formatter: { "\(Int($0.rounded()))" }, visibility: .sharpness, settingsMutator: { $0.sharpness = Int($1.rounded()) }, onReset: {
+                    toneSliderBinding(\.sharpness).wrappedValue = 0
+                })
+                sliderRow("Clarity", value: toneSliderBinding(\.clarity2012), range: -100...100, step: 1, formatter: signedIntString, visibility: .clarity, settingsMutator: { $0.clarity2012 = Int($1.rounded()) }, onReset: {
+                    toneSliderBinding(\.clarity2012).wrappedValue = 0
+                })
+                sliderRow("Dehaze", value: toneSliderBinding(\.dehaze), range: -100...100, step: 1, formatter: signedIntString, visibility: .dehaze, settingsMutator: { $0.dehaze = Int($1.rounded()) }, onReset: {
+                    toneSliderBinding(\.dehaze).wrappedValue = 0
+                })
+            }
         }
     }
 
@@ -5533,148 +5661,154 @@ struct EditWorkspaceView: View {
     @ViewBuilder
     private var hslDevelopSection: some View {
         if settingsViewModel.isDevelopSliderVisible(.hsl) {
-            // ── Hue / Saturation / Density ──
-            sectionHeader("Hue / Saturation / Density", isMuted: sectionMuteBinding(.hsl), hasAdjustments: hasHSLAdjustments, onReset: resetHSLAdjustments)
-                .padding(.top, 2)
-            Divider()
+            VStack(alignment: .leading, spacing: 4) {
+                // ── Hue / Saturation / Density ──
+                sectionHeader("Hue / Saturation / Density", isMuted: sectionMuteBinding(.hsl), hasAdjustments: hasHSLAdjustments, onReset: resetHSLAdjustments)
+                    .padding(.top, 2)
+                Divider()
 
-            HSLAdjustmentView(
-                adjustments: hslAdjustmentsBinding,
-                onEditingChanged: { editing in
-                    interactiveRender.setSliderInteraction(active: editing)
-                },
-                onDragChanged: { adjustments in
-                    if let pipeline = metalPipeline, pipeline.hasSourceTexture {
-                        var settings = metadataViewModel.editingMetadata.cameraRaw ?? CameraRawSettings()
-                        settings.hslAdjustments = adjustments.isEmpty ? nil : adjustments
-                        pipeline.updateParams(settingsForPipeline(settings))
-                        metalSession.requestRedraw()
+                HSLAdjustmentView(
+                    adjustments: hslAdjustmentsBinding,
+                    onEditingChanged: { editing in
+                        interactiveRender.setSliderInteraction(active: editing)
+                    },
+                    onDragChanged: { adjustments in
+                        if let pipeline = metalPipeline, pipeline.hasSourceTexture {
+                            var settings = metadataViewModel.editingMetadata.cameraRaw ?? CameraRawSettings()
+                            settings.hslAdjustments = adjustments.isEmpty ? nil : adjustments
+                            pipeline.updateParams(settingsForPipeline(settings))
+                            metalSession.requestRedraw()
+                        }
+                    },
+                    onDragEnded: {
+                        commitEditAdjustments()
                     }
-                },
-                onDragEnded: {
-                    commitEditAdjustments()
-                }
-            )
+                )
+            }
         }
     }
 
     @ViewBuilder
     private var filmDevelopSection: some View {
         if settingsViewModel.isDevelopSliderGroupVisible(.film) {
-            // ── Film Emulation ──
-            sectionHeader(
-                "Film Emulation",
-                isMuted: sectionMuteBinding(.film),
-                hasAdjustments: hasFilmAdjustments,
-                onReset: resetFilmAdjustments
-            )
-            .padding(.top, 2)
-            Divider()
+            VStack(alignment: .leading, spacing: 4) {
+                // ── Film Emulation ──
+                sectionHeader(
+                    "Film Emulation",
+                    isMuted: sectionMuteBinding(.film),
+                    hasAdjustments: hasFilmAdjustments,
+                    onReset: resetFilmAdjustments
+                )
+                .padding(.top, 2)
+                Divider()
 
-            sliderRow(
-                "Film Grain",
-                value: filmSliderBinding(\.grain),
-                range: 0...100,
-                step: 1,
-                formatter: { "\(Int($0.rounded()))" },
-                visibility: .filmGrain,
-                settingsMutator: { setFilmValue(&$0, keyPath: \.grain, value: $1) },
-                onReset: { filmSliderBinding(\.grain).wrappedValue = 0 }
-            )
-            sliderRow(
-                "Grain Size",
-                value: filmGrainCoarsenessBinding,
-                range: 0...100,
-                step: 1,
-                formatter: { "\(Int($0.rounded()))" },
-                visibility: .filmGrainCoarseness,
-                settingsMutator: { setFilmGrainCoarseness(&$0, value: $1) },
-                onReset: { filmGrainCoarsenessBinding.wrappedValue = 35 },
-                showReset: (metadataViewModel.editingMetadata.cameraRaw?.filmEmulation?.grainCoarseness).map { $0 != 35 } ?? false
-            )
-            .disabled((metadataViewModel.editingMetadata.cameraRaw?.filmEmulation?.grain ?? 0) <= 0)
-            sliderRow(
-                "Halation",
-                value: filmSliderBinding(\.halation),
-                range: 0...100,
-                step: 1,
-                formatter: { "\(Int($0.rounded()))" },
-                visibility: .halation,
-                settingsMutator: { setFilmValue(&$0, keyPath: \.halation, value: $1) },
-                onReset: { filmSliderBinding(\.halation).wrappedValue = 0 }
-            )
-            sliderRow(
-                "Bloom",
-                value: filmSliderBinding(\.bloom),
-                range: 0...100,
-                step: 1,
-                formatter: { "\(Int($0.rounded()))" },
-                visibility: .bloom,
-                settingsMutator: { setFilmValue(&$0, keyPath: \.bloom, value: $1) },
-                onReset: { filmSliderBinding(\.bloom).wrappedValue = 0 }
-            )
-            sliderRow(
-                "Vignette",
-                value: filmSliderBinding(\.vignette, range: -100...100),
-                range: -100...100,
-                step: 1,
-                formatter: { "\(Int($0.rounded()))" },
-                visibility: .vignette,
-                settingsMutator: { setFilmValue(&$0, keyPath: \.vignette, value: $1, range: -100...100) },
-                onReset: { filmSliderBinding(\.vignette, range: -100...100).wrappedValue = 0 }
-            )
-            sliderRow(
-                "Edge Blur",
-                value: filmSliderBinding(\.edgeBlur),
-                range: 0...100,
-                step: 1,
-                formatter: { "\(Int($0.rounded()))" },
-                visibility: .edgeBlur,
-                settingsMutator: { setFilmValue(&$0, keyPath: \.edgeBlur, value: $1) },
-                onReset: { filmSliderBinding(\.edgeBlur).wrappedValue = 0 }
-            )
+                sliderRow(
+                    "Film Grain",
+                    value: filmSliderBinding(\.grain),
+                    range: 0...100,
+                    step: 1,
+                    formatter: { "\(Int($0.rounded()))" },
+                    visibility: .filmGrain,
+                    settingsMutator: { setFilmValue(&$0, keyPath: \.grain, value: $1) },
+                    onReset: { filmSliderBinding(\.grain).wrappedValue = 0 }
+                )
+                sliderRow(
+                    "Grain Size",
+                    value: filmGrainCoarsenessBinding,
+                    range: 0...100,
+                    step: 1,
+                    formatter: { "\(Int($0.rounded()))" },
+                    visibility: .filmGrainCoarseness,
+                    settingsMutator: { setFilmGrainCoarseness(&$0, value: $1) },
+                    onReset: { filmGrainCoarsenessBinding.wrappedValue = 35 },
+                    showReset: (metadataViewModel.editingMetadata.cameraRaw?.filmEmulation?.grainCoarseness).map { $0 != 35 } ?? false
+                )
+                .disabled((metadataViewModel.editingMetadata.cameraRaw?.filmEmulation?.grain ?? 0) <= 0)
+                sliderRow(
+                    "Halation",
+                    value: filmSliderBinding(\.halation),
+                    range: 0...100,
+                    step: 1,
+                    formatter: { "\(Int($0.rounded()))" },
+                    visibility: .halation,
+                    settingsMutator: { setFilmValue(&$0, keyPath: \.halation, value: $1) },
+                    onReset: { filmSliderBinding(\.halation).wrappedValue = 0 }
+                )
+                sliderRow(
+                    "Bloom",
+                    value: filmSliderBinding(\.bloom),
+                    range: 0...100,
+                    step: 1,
+                    formatter: { "\(Int($0.rounded()))" },
+                    visibility: .bloom,
+                    settingsMutator: { setFilmValue(&$0, keyPath: \.bloom, value: $1) },
+                    onReset: { filmSliderBinding(\.bloom).wrappedValue = 0 }
+                )
+                sliderRow(
+                    "Vignette",
+                    value: filmSliderBinding(\.vignette, range: -100...100),
+                    range: -100...100,
+                    step: 1,
+                    formatter: { "\(Int($0.rounded()))" },
+                    visibility: .vignette,
+                    settingsMutator: { setFilmValue(&$0, keyPath: \.vignette, value: $1, range: -100...100) },
+                    onReset: { filmSliderBinding(\.vignette, range: -100...100).wrappedValue = 0 }
+                )
+                sliderRow(
+                    "Edge Blur",
+                    value: filmSliderBinding(\.edgeBlur),
+                    range: 0...100,
+                    step: 1,
+                    formatter: { "\(Int($0.rounded()))" },
+                    visibility: .edgeBlur,
+                    settingsMutator: { setFilmValue(&$0, keyPath: \.edgeBlur, value: $1) },
+                    onReset: { filmSliderBinding(\.edgeBlur).wrappedValue = 0 }
+                )
+            }
         }
     }
 
     @ViewBuilder
     private var anonymizerDevelopSection: some View {
         if settingsViewModel.isDevelopSliderGroupVisible(.privacy) {
-            // ── Anonymizer ──
-            HStack(spacing: 6) {
-                Text("Anonymizer")
-                    .font(.subheadline.weight(.medium))
-                    .foregroundStyle(.secondary)
-                    .onTapGesture(count: 2) {
-                        if hasAnonymizerAdjustments { resetAnonymizerAdjustments() }
-                    }
-                Toggle("Enable anonymizer", isOn: anonymizerEnabledBinding)
-                    .labelsHidden()
-                    .controlSize(.mini)
-                    .help("Enable the Redact anonymizer at its default settings")
-                Spacer()
-                Button {
-                    resetAnonymizerAdjustments()
-                } label: {
-                    Image(systemName: "arrow.counterclockwise")
-                        .font(.system(size: 9))
+            VStack(alignment: .leading, spacing: 4) {
+                // ── Anonymizer ──
+                HStack(spacing: 6) {
+                    Text("Anonymizer")
+                        .font(.subheadline.weight(.medium))
                         .foregroundStyle(.secondary)
+                        .onTapGesture(count: 2) {
+                            if hasAnonymizerAdjustments { resetAnonymizerAdjustments() }
+                        }
+                    Toggle("Enable anonymizer", isOn: anonymizerEnabledBinding)
+                        .labelsHidden()
+                        .controlSize(.mini)
+                        .help("Enable the Redact anonymizer at its default settings")
+                    Spacer()
+                    Button {
+                        resetAnonymizerAdjustments()
+                    } label: {
+                        Image(systemName: "arrow.counterclockwise")
+                            .font(.system(size: 9))
+                            .foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(!hasAnonymizerAdjustments)
+                    .help("Reset anonymizer")
+                    .accessibilityLabel("Reset anonymizer")
                 }
-                .buttonStyle(.plain)
-                .disabled(!hasAnonymizerAdjustments)
-                .help("Reset anonymizer")
-                .accessibilityLabel("Reset anonymizer")
-            }
-            .padding(.top, 2)
-            Divider()
+                .padding(.top, 2)
+                Divider()
 
-            if anonymizerEnabledBinding.wrappedValue && !anonymizerBlackOutBinding.wrappedValue {
-                redactAnonymizerControls(.global)
-            }
+                if anonymizerEnabledBinding.wrappedValue && !anonymizerBlackOutBinding.wrappedValue {
+                    redactAnonymizerControls(.global)
+                }
 
-            Toggle("Black out", isOn: anonymizerBlackOutBinding)
-                .toggleStyle(.checkbox)
-                .disabled(!anonymizerEnabledBinding.wrappedValue)
-                .help("Fill this region with solid black instead of the distortion, blur and mosaic layers")
+                Toggle("Black out", isOn: anonymizerBlackOutBinding)
+                    .toggleStyle(.checkbox)
+                    .disabled(!anonymizerEnabledBinding.wrappedValue)
+                    .help("Fill this region with solid black instead of the distortion, blur and mosaic layers")
+            }
         }
     }
 

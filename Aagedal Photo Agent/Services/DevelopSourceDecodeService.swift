@@ -53,7 +53,10 @@ actor DevelopSourceDecodeService {
         self.orientationReader = orientationReader
     }
 
-    func loadEmbeddedRAWPreview(
+    /// Embedded RAW preview extraction uses ImageIO on its own dedicated decode executor, so
+    /// keeping it `nonisolated` prevents foreground Phase 1 previews from head-of-line blocking
+    /// behind slow background `CIRAWFilter` precaching on `renderQueue`.
+    nonisolated func loadEmbeddedRAWPreview(
         from url: URL,
         targetOrientation: Int
     ) async -> Source? {
@@ -115,7 +118,12 @@ actor DevelopSourceDecodeService {
         )
     }
 
-    func loadNonRAWPreview(
+    /// Non-RAW preview decoding runs on ImageIO/Core Image off-pool executors; keeping it
+    /// `nonisolated` avoids queueing behind background RAW precache work on `renderQueue`.
+    /// For the HDR-preserving `CIImage` path, return the oriented `CIImage` directly without
+    /// materializing an intermediate `CGImage` + `CIAreaMaximum` headroom probe (which previously
+    /// decoded the file twice before `MetalEditPipeline.uploadSourceImage` decoded it a third time).
+    nonisolated func loadNonRAWPreview(
         from url: URL,
         maxPixelSize: CGFloat,
         targetOrientation: Int
@@ -131,17 +139,8 @@ actor DevelopSourceDecodeService {
                 to: targetOrientation
             )
             let ciImage = correction == .up ? result.image : result.image.oriented(correction)
-            if let cgImage = CameraRawApproximation.createDisplayCGImage(
-                ciImage,
-                from: ciImage.extent
-            ) {
-                return Source(
-                    image: NSImage(
-                        cgImage: cgImage,
-                        size: NSSize(width: cgImage.width, height: cgImage.height)
-                    ),
-                    ciImage: ciImage
-                )
+            if ciImage.extent.width > 0, ciImage.extent.height > 0 {
+                return Source(image: nil, ciImage: ciImage)
             }
         }
 
@@ -164,16 +163,17 @@ actor DevelopSourceDecodeService {
 
         guard !Task.isCancelled, let image = NSImage(contentsOf: url) else { return nil }
         let ciImage = image.tiffRepresentation.flatMap { CIImage(data: $0) }
+        let fileOrientation = await orientationReader(url)
         let oriented = Self.orientedToTarget(
             ciImage: ciImage,
             nsImage: nil,
-            from: orientationReader(url),
+            from: fileOrientation,
             to: targetOrientation
         )
         return Source(image: image, ciImage: oriented.ciImage)
     }
 
-    func loadNonRAWFullResolution(
+    nonisolated func loadNonRAWFullResolution(
         from url: URL,
         targetOrientation: Int
     ) async -> CIImage? {

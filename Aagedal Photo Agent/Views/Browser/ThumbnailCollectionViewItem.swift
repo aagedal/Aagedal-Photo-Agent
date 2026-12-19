@@ -55,7 +55,9 @@ final class ThumbnailCollectionViewItem: NSCollectionViewItem {
         isSelected: Bool,
         isActive: Bool
     ) {
-        if currentURL != data.url { thumbnailView.updateVoiceMemoStatus(.none) }
+        let urlChanged = currentURL != data.url
+        let downloadBecameAvailable = isICloudDownloadPending && !imageFile.isICloudDownloadPending
+        if urlChanged { thumbnailView.updateVoiceMemoStatus(.none) }
         currentURL = data.url
         isICloudDownloadPending = imageFile.isICloudDownloadPending
         thumbnailView.configure(with: data)
@@ -69,7 +71,12 @@ final class ThumbnailCollectionViewItem: NSCollectionViewItem {
 
         thumbnailLoadTask?.cancel()
         let url = data.url
-        refreshVoiceMemoStatus(checkFilesystem: !imageFile.isICloudDownloadPending)
+        // Only query the voice-memo status service when the cell binds to a new photo or an
+        // iCloud download completes; in-place metadata/rating reconfigures keep the current badge
+        // and transcript notifications refresh it directly.
+        if urlChanged || downloadBecameAvailable || imageFile.isICloudDownloadPending {
+            refreshVoiceMemoStatus(checkFilesystem: !imageFile.isICloudDownloadPending)
+        }
         if imageFile.isICloudDownloadPending {
             thumbnailView.setThumbnailNSImage(nil)
             return

@@ -3,6 +3,7 @@ import CoreGraphics
 import CoreML
 import Foundation
 import Observation
+import os
 import Testing
 @testable import Aagedal_Photo_Agent
 
@@ -1293,6 +1294,82 @@ struct FieldMutationCallerTests {
         await model.waitForPendingFieldMutationWrites()
         let request = try #require(await recorder.captured.first)
         if case .addPersons(let names) = request.mutation { #expect(names == ["Doe, Jane"]) } else { Issue.record("No person mutation") }
+    }
+
+    @Test("Naming a group immediately followed by Apply serializes folder and photo reservations without .busy failures")
+    @MainActor
+    func nameGroupThenImmediateApplyDoesNotSelfContendOnFolderReservation() async throws {
+        let folder = FileManager.default.temporaryDirectory
+            .appendingPathComponent("face-reservation-order-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+
+        let photo = folder.appendingPathComponent("player.png")
+        let bitmap = try #require(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 4, pixelsHigh: 4,
+            bitsPerSample: 8, samplesPerPixel: 3, hasAlpha: false, isPlanar: false,
+            colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+        try #require(bitmap.representation(using: .png, properties: [:])).write(to: photo)
+
+        // Persist an initial face document so `persistWithFolderReservation` has a valid baseline
+        // and actually acquires the exclusive folder lease (`LOCK_EX`) when `nameGroup` saves.
+        let initialData = faceData(folder: folder, urls: [photo], name: "Initial Name")
+        let storage = FaceDataStorageService()
+        try storage.saveFaceData(initialData)
+
+        let loader = FaceDataFolderLoadService(saveFaceData: { data in
+            // Hold the exclusive folder reservation long enough to guarantee overlap if
+            // `enqueuePersonMutations` failed to await `faceDataPersistenceTask`.
+            Thread.sleep(forTimeInterval: 0.08)
+            try FaceDataStorageService().saveFaceData(data)
+        })
+
+        // Writer acquires the real per-photo reservation (`LOCK_SH` on folder + `LOCK_EX` on photo),
+        // matching `MetadataFieldMutationWriteService.write`.
+        let busyFailures = OSAllocatedUnfairLock(initialState: 0)
+        let model = FaceRecognitionViewModel(
+            readService: SwiftExifReadService(),
+            writeEngine: SwiftExifWriteEngine(),
+            folderLoadService: loader,
+            fieldMutationWriter: { request in
+                do {
+                    let lease = try MCPProcessReservation.acquirePhoto(request.imageURL)
+                    defer { lease.release() }
+                    let sidecar = MetadataSidecar(
+                        sourceFile: request.imageURL.lastPathComponent,
+                        pendingChanges: false,
+                        metadata: IPTCMetadata(),
+                        imageMetadataSnapshot: nil,
+                        history: []
+                    )
+                    return MetadataFieldMutationWriteResult(
+                        requestID: request.id,
+                        imageURL: request.imageURL,
+                        installedSidecar: sidecar,
+                        didWriteXMP: true
+                    )
+                } catch {
+                    if (error as? MCPProcessReservationError) == .busy {
+                        busyFailures.withLock { $0 += 1 }
+                    }
+                    return .failed(request: request, message: error.localizedDescription)
+                }
+            }
+        )
+        model.loadFaceData(for: folder, cleanupPolicy: .never)
+        await model.waitForCurrentFaceDataLoad()
+        let groupID = try #require(model.faceData?.groups.first?.id)
+
+        // Exact FaceGroupDetailView.applyName() sequence: nameGroup (LOCK_EX) immediately followed
+        // by applyNameToMetadata (LOCK_SH), then another nameGroup (LOCK_EX) right after.
+        model.nameGroup(groupID, name: "Updated Player")
+        model.applyNameToMetadata(groupID: groupID)
+        model.nameGroup(groupID, name: "Updated Player Again")
+
+        await model.waitForPendingPersonShownWritesAndRecords()
+        #expect(busyFailures.withLock { $0 } == 0)
+        #expect(model.errorMessage == nil)
+        #expect(model.fieldMutationResults.count == 1)
+        #expect(model.fieldMutationResults.first?.completed == true)
     }
 
     @Test("Apply All stays available for named groups from a cancelled or partially failed scan")

@@ -9,6 +9,7 @@ struct ActivityHistoryButton: View {
     var history: ActivityHistoryStore
     var faceViewModel: FaceRecognitionViewModel
     var transcriptionModel: CaptionVoiceMemoBatchTranscriptionModel
+    var panes: BrowserPanesModel? = nil
     var receiptLibrary: DeliveryReceiptLibraryModel
     var workflowActivity: DeliveryWorkflowActivityModel
     let onResumeWorkflow: @MainActor (UUID) async -> Bool
@@ -16,21 +17,56 @@ struct ActivityHistoryButton: View {
     var overallProgress: Double? = nil
     @State private var isShowingHistory = false
 
+    private var activeAutoDraftPanes: [BrowserViewModel] {
+        panes?.panes.filter(\.isRunningAutoDevelopBatch) ?? []
+    }
+
+    private var activeTaskSummaries: [String] {
+        var summaries: [String] = []
+        if faceViewModel.isScanning {
+            let title = faceViewModel.scanningIncludesJerseyNumbers ? "Face & Jersey Scan" : "Face Scan"
+            summaries.append("\(title) \(faceViewModel.scanProgress)")
+        }
+        if transcriptionModel.isRunning {
+            summaries.append("Transcribing \(transcriptionModel.savedDraftImageURLs.count)/\(transcriptionModel.activeImageURLs.count)")
+        }
+        for pane in activeAutoDraftPanes {
+            if let progress = pane.autoDevelopBatchProgress {
+                summaries.append("\(progress.actionName) \(progress.completed)/\(progress.total)")
+            }
+        }
+        return summaries
+    }
+
     var body: some View {
+        let summaries = activeTaskSummaries
         Button {
             isShowingHistory = true
         } label: {
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: 4) {
                 Group {
-                    if faceViewModel.isScanning {
-                        Label("Face Scan \(faceViewModel.scanProgress)", systemImage: "viewfinder")
+                    if summaries.count > 1 {
+                        Label("\(summaries.count) Active Tasks", systemImage: "arrow.trianglehead.2.clockwise.rotate.90")
+                    } else if faceViewModel.isScanning {
+                        let title = faceViewModel.scanningIncludesJerseyNumbers ? "Face & Jersey Scan" : "Face Scan"
+                        Label("\(title) \(faceViewModel.scanProgress)", systemImage: "viewfinder")
                     } else if transcriptionModel.isRunning {
                         Label("Transcribing \(transcriptionModel.savedDraftImageURLs.count)/\(transcriptionModel.activeImageURLs.count)", systemImage: "waveform")
+                    } else if let firstAutoDraft = activeAutoDraftPanes.first?.autoDevelopBatchProgress {
+                        Label("\(firstAutoDraft.actionName) \(firstAutoDraft.completed)/\(firstAutoDraft.total)", systemImage: "wand.and.stars")
                     } else {
                         Label("Activity", systemImage: "clock.arrow.circlepath")
                     }
                 }
                 .font(.callout.weight(.medium))
+                .monospacedDigit()
+                if summaries.count > 1 {
+                    Text(summaries.joined(separator: " · "))
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(2)
+                        .monospacedDigit()
+                }
                 if isWorking {
                     if let overallProgress {
                         ProgressView(value: overallProgress)
@@ -49,6 +85,7 @@ struct ActivityHistoryButton: View {
                 history: history,
                 faceViewModel: faceViewModel,
                 transcriptionModel: transcriptionModel,
+                panes: panes,
                 receiptLibrary: receiptLibrary,
                 workflowActivity: workflowActivity,
                 onResumeWorkflow: onResumeWorkflow
@@ -103,6 +140,7 @@ struct ActivityHistoryView: View {
     var history: ActivityHistoryStore
     var faceViewModel: FaceRecognitionViewModel
     var transcriptionModel: CaptionVoiceMemoBatchTranscriptionModel
+    var panes: BrowserPanesModel? = nil
     @Bindable var receiptLibrary: DeliveryReceiptLibraryModel
     @Bindable var workflowActivity: DeliveryWorkflowActivityModel
     let onResumeWorkflow: @MainActor (UUID) async -> Bool
@@ -112,6 +150,7 @@ struct ActivityHistoryView: View {
         case imports = "Imports"
         case uploads = "Uploads"
         case faceScans = "Face Scans"
+        case autoDrafts = "Auto Draft"
         case transcriptions = "Transcriptions"
         var id: String { rawValue }
     }
@@ -123,12 +162,21 @@ struct ActivityHistoryView: View {
     @State private var isConfirmingClearHistory = false
     @State private var resumeRequest = ActivityWorkflowResumeRequest()
 
+    private var activeAutoDraftPanes: [BrowserViewModel] {
+        panes?.panes.filter(\.isRunningAutoDevelopBatch) ?? []
+    }
+
+    private var hasActiveTasks: Bool {
+        faceViewModel.isScanning || transcriptionModel.isRunning || !activeAutoDraftPanes.isEmpty
+    }
+
     private var filteredEntries: [ActivityEntry] {
         switch filter {
         case .all: return history.entries
         case .imports: return history.entries.filter { $0.kind == .importJob }
         case .uploads: return history.entries.filter { $0.kind == .upload }
         case .faceScans: return history.entries.filter { $0.kind == .faceScan }
+        case .autoDrafts: return history.entries.filter { $0.kind == .autoDraft }
         case .transcriptions: return history.entries.filter { $0.kind == .transcription }
         }
     }
@@ -161,6 +209,13 @@ struct ActivityHistoryView: View {
                 Divider()
             }
 
+            ForEach(activeAutoDraftPanes.map { (id: ObjectIdentifier($0), pane: $0) }, id: \.id) { entry in
+                if let progress = entry.pane.autoDevelopBatchProgress {
+                    ActiveAutoDraftRow(pane: entry.pane, progress: progress)
+                    Divider()
+                }
+            }
+
             if transcriptionModel.isRunning {
                 ActiveTranscriptionRow(model: transcriptionModel)
                 Divider()
@@ -169,7 +224,7 @@ struct ActivityHistoryView: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 4) {
                     if filteredEntries.isEmpty {
-                        Text(faceViewModel.isScanning ? "No completed activity." : "No recent activity.")
+                        Text(hasActiveTasks ? "No completed activity." : "No recent activity.")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                             .frame(maxWidth: .infinity, alignment: .center)
@@ -842,6 +897,7 @@ private struct ActivityEntryRow: View {
         case .upload: "square.and.arrow.up"
         case .faceScan: "viewfinder"
         case .transcription: "waveform"
+        case .autoDraft: "wand.and.stars"
         }
     }
 }
@@ -892,8 +948,9 @@ private struct ActiveTranscriptionRow: View {
     }
 }
 
-private struct ActiveFaceScanRow: View {
-    @Bindable var viewModel: FaceRecognitionViewModel
+private struct ActiveAutoDraftRow: View {
+    var pane: BrowserViewModel
+    let progress: AutoDevelopBatchProgress
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -901,7 +958,59 @@ private struct ActiveFaceScanRow: View {
                 ProgressView()
                     .controlSize(.small)
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(viewModel.isCancellingScan ? "Cancelling face scan…" : "Scanning faces")
+                    Text(progress.actionName)
+                        .font(.caption.weight(.semibold))
+                    let detailParts = [
+                        pane.currentFolderName,
+                        progress.currentFilename.isEmpty ? nil : progress.currentFilename,
+                    ].compactMap { $0 }
+                    if !detailParts.isEmpty {
+                        Text(detailParts.joined(separator: " · "))
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                    }
+                }
+                Spacer()
+                Text("\(progress.completed)/\(progress.total)")
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(.secondary)
+                Button("Cancel") { pane.cancelAutoDevelopBatch() }
+                    .font(.caption)
+                    .buttonStyle(.plain)
+                    .foregroundStyle(.red)
+                    .accessibilityLabel("Cancel Auto Draft")
+                    .accessibilityIdentifier("activity.autoDraft.cancel")
+            }
+            ProgressView(value: progress.fraction)
+        }
+        .padding(.vertical, 2)
+        .accessibilityIdentifier("activity.autoDraft.active")
+    }
+}
+
+private struct ActiveFaceScanRow: View {
+    @Bindable var viewModel: FaceRecognitionViewModel
+
+    private var titleText: String {
+        if viewModel.isCancellingScan {
+            return viewModel.scanningIncludesJerseyNumbers
+                ? "Cancelling face & jersey scan…"
+                : "Cancelling face scan…"
+        }
+        return viewModel.scanningIncludesJerseyNumbers
+            ? "Scanning faces & jerseys"
+            : "Scanning faces"
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                ProgressView()
+                    .controlSize(.small)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(titleText)
                         .font(.caption.weight(.semibold))
                     if let folder = viewModel.scanningFolderURL {
                         Text(folder.lastPathComponent)
@@ -936,7 +1045,7 @@ private struct ActivityFileTable: View {
         VStack(alignment: .leading, spacing: 2) {
             HStack {
                 Text("File").frame(maxWidth: .infinity, alignment: .leading)
-                Text(kind == .transcription ? "Status" : kind == .importJob ? "Folder" : "Destination").frame(maxWidth: .infinity, alignment: .leading)
+                Text((kind == .transcription || kind == .autoDraft) ? "Status" : kind == .importJob ? "Folder" : "Destination").frame(maxWidth: .infinity, alignment: .leading)
                 Text("Verified").frame(width: 56, alignment: .center)
             }
             .font(.caption2.weight(.semibold))

@@ -132,7 +132,11 @@ nonisolated enum RAWSourceDecoder {
             }
             if let maxPixelSize, let longestSide = nativeLongestSide,
                longestSide > maxPixelSize * 1.5 {
-                filter.scaleFactor = Float(maxPixelSize / longestSide)
+                // Request ~4% headroom so CIRAWFilter's active-area border trim and
+                // scaleFactor quantization don't undershoot `maxPixelSize * 0.98` and
+                // trigger an expensive second full-sensor decode (`screenSizedPreview`
+                // caps the final bitmap to `maxPixelSize`).
+                filter.scaleFactor = min(1.0, Float((maxPixelSize * 1.04) / longestSide))
             }
             // Scene-referred highlight recovery is retained regardless of SDR output mode.
             filter.extendedDynamicRangeAmount = 2.0

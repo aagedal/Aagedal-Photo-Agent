@@ -426,6 +426,10 @@ struct ContentView: View {
     @State private var faceRecognitionViewModel: FaceRecognitionViewModel
     @State private var templateViewModel: TemplateViewModel
     @State private var developTemplateViewModel = DevelopTemplateViewModel()
+    /// Reusable Metal live-preview coordinator kept alive across Browser ↔ Develop switches
+    /// so re-entering Develop avoids recompiling pipelines, warming CIContexts, and dropping
+    /// the speculative adjacent-RAW texture cache.
+    @State private var developMetalSession = DevelopMetalPreviewSessionCoordinator()
     @State private var ftpViewModel = FTPViewModel()
     @State private var advancedExportSession: AdvancedExportSession?
     @State private var advancedExportPreparationTask: Task<Void, Never>?
@@ -811,6 +815,7 @@ struct ContentView: View {
                     history: activityHistory,
                     faceViewModel: faceRecognitionViewModel,
                     transcriptionModel: voiceMemoBatchModel,
+                    panes: panes,
                     receiptLibrary: deliveryReceiptLibrary,
                     workflowActivity: deliveryWorkflowActivity,
                     onResumeWorkflow: { workflowIdentifier in
@@ -1031,7 +1036,7 @@ struct ContentView: View {
             }
             .imageDeletionConfirmation(
                 viewModel: browserViewModel,
-                isActiveHost: !browserViewModel.isFullScreen
+                isFullScreenHost: false
             )
             // Sidebar folder dialogs: the folder tree rows act on the sidebar's pane (always the
             // primary one), so these must too — not the active pane, or they never appear in split view.
@@ -1387,15 +1392,26 @@ struct ContentView: View {
     private var contentWithStateHandlers: some View {
         contentWithNotificationHandlers
             .onChange(of: browserViewModel.isFullScreen) { _, isFullScreen in
-                guard isFullScreen else { return }
-                // Sync current editing state (including masks) to the ImageFile so the
-                // fullscreen view has up-to-date local adjustments.
+                guard isFullScreen else {
+                    // Selection may have moved while Full Screen paused hidden inspector reloads.
+                    let selected = browserViewModel.selectedImages
+                    if selected.map(\.url) != metadataViewModel.selectedURLs {
+                        metadataViewModel.loadSelectionMetadata(for: selected, folderURL: browserViewModel.currentFolderURL)
+                        loadTechnicalMetadata()
+                    }
+                    return
+                }
+                // Sync current editing state (including masks) to the ImageFile in place so the
+                // fullscreen view has up-to-date local adjustments without triggering an O(N)
+                // `images.didSet` cascade.
                 if let url = metadataViewModel.selectedURLs.first,
                    metadataViewModel.selectedCount == 1,
                    let index = browserViewModel.urlToImageIndex[url] {
                     let editingCameraRaw = metadataViewModel.editingMetadata.cameraRaw
                     if editingCameraRaw != browserViewModel.images[index].cameraRawSettings {
-                        browserViewModel.images[index].cameraRawSettings = editingCameraRaw
+                        browserViewModel.updateImagesInPlace([url]) { image in
+                            image.cameraRawSettings = editingCameraRaw
+                        }
                     }
                 }
                 guard browserViewModel.fullScreenFaceContext == nil else { return }
@@ -1409,7 +1425,7 @@ struct ContentView: View {
             .fullScreenImagePresenter(
                 viewModel: browserViewModel,
                 scopeViewModel: scopeViewModel,
-                canOpenComparison: fullScreenComparisonImages != nil,
+                canOpenComparison: { fullScreenComparisonImages != nil },
                 onRequestComparison: openComparisonFromFullScreen,
                 onDismissed: { preservedResponderOrSkippedFocus in
                     if opensComparisonAfterFullScreenDismissal {
@@ -1454,6 +1470,27 @@ struct ContentView: View {
                 } else {
                     restoredActiveFolderAwaitingSidebarReveal = activeFolder
                 }
+            }
+            .task {
+                guard !uiTestLaunchConfiguration.isEnabled else { return }
+                // Let initial window presentation and folder loading settle, then compile all
+                // Develop + Scope Metal shaders and CoreImage contexts off-main so the first
+                // entry into Edit/Develop doesn't stall on shader compilation.
+                try? await Task.sleep(for: .milliseconds(800))
+                guard !Task.isCancelled else { return }
+                let scopePipeline = await Task.detached(priority: .utility) { () -> MetalScopePipeline? in
+                    let device = MetalPreviewView.Coordinator.device
+                    let queue = MetalPreviewView.Coordinator.commandQueue
+                    MetalPipelineStateCache.shared.prewarmDevelopAndScopePipelines(device: device)
+                    _ = MetalPreviewView.Coordinator.ciContext
+                    return MetalScopePipeline(device: device, commandQueue: queue)
+                }.value
+                guard !Task.isCancelled else { return }
+                if scopeViewModel.metalScopePipeline == nil, let scopePipeline {
+                    scopeViewModel.metalScopePipeline = scopePipeline
+                    scopeViewModel.metalScopeCoordinator = MetalScopeView.Coordinator(scopePipeline: scopePipeline)
+                }
+                developMetalSession.prewarmPipelineIfNeeded()
             }
             .onAppear {
                 templateViewModel.loadTemplates()
@@ -2761,6 +2798,7 @@ struct ContentView: View {
             settingsViewModel: settingsViewModel,
             scopeViewModel: scopeViewModel,
             cleanFeedController: CleanFeedController.shared,
+            metalSession: developMetalSession,
             isOverlayPresented: isShowingTemplatePalette || isShowingDevelopTemplatePalette,
             onExit: {
                 mainViewMode = .browser
@@ -2791,7 +2829,7 @@ struct ContentView: View {
             } label: {
                 Label("Develop", systemImage: mainViewMode == .editing ? "checkmark" : "slider.horizontal.3")
             }
-            .disabled(browserViewModel.visibleImages.first(where: \.isImageFile) == nil)
+            .disabled(!browserViewModel.hasVisiblePhoto)
 
             Divider()
             Button {
@@ -2802,7 +2840,7 @@ struct ContentView: View {
                     systemImage: mainViewMode == .caption ? "checkmark" : "text.below.photo"
                 )
             }
-            .disabled(browserViewModel.visibleImages.first(where: \.isImageFile) == nil)
+            .disabled(!browserViewModel.hasVisiblePhoto)
 
             if MainViewMode.isDeadlineAvailable {
                 Button {
@@ -2813,7 +2851,7 @@ struct ContentView: View {
                         systemImage: mainViewMode == .deadline ? "checkmark" : "paperplane"
                     )
                 }
-                .disabled(browserViewModel.visibleImages.first(where: \.isImageFile) == nil)
+                .disabled(!browserViewModel.hasVisiblePhoto)
             }
 
             Button {
@@ -3224,7 +3262,7 @@ struct ContentView: View {
                 .accessibilityLabel(mainViewMode == .editing ? "Return to Browser" : "Edit Workspace")
                 .accessibilityIdentifier("toolbar.editWorkspace")
                 .help(mainViewMode == .editing ? "Return to browser workspace" : "Open edit workspace")
-                .disabled(browserViewModel.visibleImages.isEmpty)
+                .disabled(browserViewModel.visibleImageCount == 0)
             }
 
             ToolbarItem(id: "folder-render-save", placement: .secondaryAction) {
@@ -3343,10 +3381,32 @@ struct ContentView: View {
                 )
             },
             onComplete: { [self] result in
+                recordAutoDraftActivity(result)
                 isBatchResultExpanded = false
                 lastBatchResult = result
             }
         )
+    }
+
+    private func recordAutoDraftActivity(_ result: BatchOperationResult) {
+        let failureRecords = result.failures.map { failure in
+            ActivityFileRecord(
+                fileName: failure.filename,
+                destination: result.sourceFolderURL?.lastPathComponent ?? "",
+                succeeded: false,
+                verification: .notApplicable,
+                statusDetail: failure.reason
+            )
+        }
+        activityHistory.record(ActivityEntry(
+            kind: .autoDraft,
+            date: .now,
+            title: result.sourceFolderURL?.lastPathComponent ?? result.title,
+            successCount: result.successCount,
+            totalCount: result.totalCount,
+            wasCancelled: result.outcome == .cancelled,
+            files: failureRecords
+        ))
     }
 
     private func handleImportCompleted(_ notification: NotificationCenter.Publisher.Output) {
@@ -3392,6 +3452,7 @@ struct ContentView: View {
                     )
                 },
                 onComplete: { [self] result in
+                    recordAutoDraftActivity(result)
                     isBatchResultExpanded = false
                     lastBatchResult = result
                     if autoFaceScan, result.outcome != .cancelled {
@@ -3663,6 +3724,7 @@ struct ContentView: View {
                         history: activityHistory,
                         faceViewModel: faceRecognitionViewModel,
                         transcriptionModel: voiceMemoBatchModel,
+                        panes: panes,
                         receiptLibrary: deliveryReceiptLibrary,
                         workflowActivity: deliveryWorkflowActivity,
                         onResumeWorkflow: { workflowIdentifier in
@@ -5578,12 +5640,20 @@ struct ContentViewModifiers: ViewModifier {
                     }
                 }
                 selectionLoadTask?.cancel()
+                // While Full Screen covers the browser window, skip hidden inspector & browse
+                // scope loads so stepping through photos doesn't contend with full-screen decoding.
+                // Selection metadata reconciles once when Full Screen closes.
+                guard !browserViewModel.isFullScreen else { return }
                 let selected = browserViewModel.selectedImages
+                // In Develop mode, single-image navigation benefits from an immediate metadata
+                // load (cancelling any superseded task) instead of waiting 200 ms before unlocking
+                // the inspector and applying HDR preference.
+                let debounceNs: UInt64 = mainViewMode == .editing ? 20_000_000 : selectionDebounceNanoseconds
                 selectionLoadTask = Task {
                     let selectionStart = ContinuousClock.now
                     perfLog.info("[Selection] onChange — \(selected.count) image(s)")
-                    try? await Task.sleep(nanoseconds: selectionDebounceNanoseconds)
-                    guard !Task.isCancelled else { return }
+                    try? await Task.sleep(nanoseconds: debounceNs)
+                    guard !Task.isCancelled, !browserViewModel.isFullScreen else { return }
                     let debounceMs = selectionStart.elapsedMilliseconds()
                     perfLog.info("[Selection] debounce done — \(debounceMs)ms, dispatching loadMetadata")
                     metadataViewModel.loadSelectionMetadata(for: selected, folderURL: browserViewModel.currentFolderURL)

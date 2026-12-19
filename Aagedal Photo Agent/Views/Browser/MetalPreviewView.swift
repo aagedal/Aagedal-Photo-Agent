@@ -124,6 +124,12 @@ struct MetalPreviewView: NSViewRepresentable {
         nonisolated static let device = MTLCreateSystemDefaultDevice()!
         nonisolated static let commandQueue = device.makeCommandQueue()!
         nonisolated static let colorSpace = CGColorSpace(name: CGColorSpace.extendedLinearSRGB)!
+        /// Matches `MTKView.clearColor` (sRGB 0.15 ≈ linear 0.0197) so the CIImage fallback
+        /// paints the full drawable and never leaves a recycled drawable's previous photo in
+        /// the letterbox bars during fast portrait ↔ landscape switching.
+        nonisolated static let clearBackgroundColor = CIColor(
+            red: 0.0197, green: 0.0197, blue: 0.0197, alpha: 1.0, colorSpace: colorSpace
+        )!
         nonisolated static let ciContext = CIContext(mtlDevice: device, options: [
             .workingFormat: CIFormat.RGBAh,
             .workingColorSpace: colorSpace,
@@ -245,6 +251,10 @@ struct MetalPreviewView: NSViewRepresentable {
                 ))
                 .transformed(by: CGAffineTransform(scaleX: scaleX, y: scaleY))
 
+            let drawableRect = CGRect(origin: .zero, size: drawableSize)
+            let background = CIImage(color: Self.clearBackgroundColor).cropped(to: drawableRect)
+            let composited = scaled.composited(over: background)
+
             let destination = CIRenderDestination(
                 width: Int(drawableSize.width),
                 height: Int(drawableSize.height),
@@ -257,8 +267,8 @@ struct MetalPreviewView: NSViewRepresentable {
 
             do {
                 try Self.ciContext.startTask(
-                    toRender: scaled,
-                    from: CGRect(origin: .zero, size: drawableSize),
+                    toRender: composited,
+                    from: drawableRect,
                     to: destination,
                     at: .zero
                 )

@@ -27,6 +27,68 @@ nonisolated final class MetalPipelineStateCache: @unchecked Sendable {
     private var libraries: [UInt64: MTLLibrary] = [:]
     private var computeStates: [ComputeKey: MTLComputePipelineState] = [:]
     private var renderStates: [RenderKey: MTLRenderPipelineState] = [:]
+    private var prewarmedDeviceIDs: Set<UInt64> = []
+    private var inFlightPrewarmDeviceIDs: Set<UInt64> = []
+
+    /// All compute shader entry points required by `MetalEditPipeline` and `MetalScopePipeline`.
+    static let developAndScopeComputeFunctionNames: [String] =
+        ["editAdjustments"]
+        + RedactKernel.allCases.map(\.functionName)
+        + [
+            "maskOverlay",
+            "stampBrush",
+            "clearBrushAlpha",
+            "clearBrushRegion",
+            "compositeBrushStroke",
+            "blitRasterMask",
+            "waveformAccumulate",
+            "paradeAccumulate",
+            "vectorscopeAccumulate",
+            "chromaticityAccumulate",
+            "waveformRender",
+            "paradeRender",
+            "vectorscopeRender",
+            "chromaticityRender",
+            "scopeFindMaxCount",
+        ]
+
+    /// Compiles every Develop and Scope Metal pipeline state off the main thread so the first
+    /// entry into Develop never stalls `@MainActor` on shader compilation. Safe to call from
+    /// any thread and deduplicated per `MTLDevice`.
+    func prewarmDevelopAndScopePipelines(device: MTLDevice) {
+        let id = device.registryID
+        let shouldRun = lock.withLock { () -> Bool in
+            if prewarmedDeviceIDs.contains(id) || inFlightPrewarmDeviceIDs.contains(id) {
+                return false
+            }
+            inFlightPrewarmDeviceIDs.insert(id)
+            return true
+        }
+        guard shouldRun else { return }
+        defer {
+            lock.withLock {
+                inFlightPrewarmDeviceIDs.remove(id)
+            }
+        }
+        _ = defaultLibrary(for: device)
+        for name in Self.developAndScopeComputeFunctionNames {
+            _ = computePipelineState(device: device, functionName: name)
+        }
+        _ = renderPipelineState(
+            device: device,
+            vertexName: "scopeBlitVertex",
+            fragmentName: "scopeBlitFragment",
+            pixelFormat: .bgra8Unorm
+        )
+        MetalEditPipeline.prewarmStaticTables()
+        lock.withLock {
+            prewarmedDeviceIDs.insert(id)
+        }
+    }
+
+    func hasPrewarmedDevelopAndScopePipelines(for device: MTLDevice) -> Bool {
+        lock.withLock { prewarmedDeviceIDs.contains(device.registryID) }
+    }
 
     func defaultLibrary(for device: MTLDevice) -> MTLLibrary? {
         let id = device.registryID
@@ -831,6 +893,18 @@ final class MetalEditPipeline: @unchecked Sendable {
             }
         }
 
+        func contains(
+            url: URL,
+            exifOrientation: Int,
+            decodeMaxPixelSize: CGFloat?
+        ) -> Bool {
+            lock.withLock {
+                guard let wrapper = cache.object(forKey: url as NSURL) else { return false }
+                return wrapper.exifOrientation == exifOrientation
+                    && wrapper.decodeMaxPixelSize == decodeMaxPixelSize
+            }
+        }
+
         func take(for url: URL) -> MTLTextureWrapper? {
             lock.withLock {
                 let key = url as NSURL
@@ -1359,7 +1433,9 @@ final class MetalEditPipeline: @unchecked Sendable {
     /// Frees Core Image's cached programs/intermediates for this engine's contexts.
     nonisolated func clearCoreImageCaches() {
         ciContext.clearCaches()
-        wbCIContext.clearCaches()
+        let (precache, wb) = auxiliaryCIContextLock.withLock { (_precacheCIContext, _wbCIContext) }
+        precache?.clearCaches()
+        wb?.clearCaches()
     }
 
     /// Test seam: number of per-render GPU textures (mask alpha, envelope scratch, AI mattes,
@@ -1750,9 +1826,51 @@ final class MetalEditPipeline: @unchecked Sendable {
     nonisolated private static let maxTextureDimension = 16384
 
     private let ciContext: CIContext
-    /// Separate lightweight CIContext for white balance 1×1 pixel renders.
-    /// Avoids contention with the main ciContext which handles large texture uploads/precaches.
-    private let wbCIContext: CIContext
+    private let auxiliaryCIContextLock = NSLock()
+    nonisolated(unsafe) private var _precacheCIContext: CIContext?
+    nonisolated(unsafe) private var _wbCIContext: CIContext?
+
+    /// Dedicated CIContext for background adjacent-image precaching so slow background RAW
+    /// demosaics never lock-contend with foreground `makeSourceTexture` uploads. Created
+    /// lazily off-main on first precache use instead of blocking MainActor in `init`.
+    nonisolated private var precacheCIContext: CIContext {
+        if let existing = auxiliaryCIContextLock.withLock({ _precacheCIContext }) {
+            return existing
+        }
+        let created = CIContext(mtlDevice: device, options: [
+            .workingFormat: CIFormat.RGBAh,
+            .workingColorSpace: Self.colorSpace,
+            .cacheIntermediates: false,
+        ])
+        return auxiliaryCIContextLock.withLock {
+            if let existing = _precacheCIContext { return existing }
+            _precacheCIContext = created
+            return created
+        }
+    }
+
+    /// Separate lightweight CIContext for white balance 1×1 pixel renders. Created lazily
+    /// (typically during the detached `warmupCIContext()` task) so `init` doesn't pay for
+    /// extra `CIContext` setup synchronously on MainActor.
+    nonisolated private var wbCIContext: CIContext {
+        if let existing = auxiliaryCIContextLock.withLock({ _wbCIContext }) {
+            return existing
+        }
+        let created = CIContext(mtlDevice: device, options: [
+            .workingFormat: CIFormat.RGBAf,
+            .workingColorSpace: Self.colorSpace,
+        ])
+        return auxiliaryCIContextLock.withLock {
+            if let existing = _wbCIContext { return existing }
+            _wbCIContext = created
+            return created
+        }
+    }
+
+    /// Touches static lookup tables off-main so their one-time computation never runs on `@MainActor`.
+    nonisolated static func prewarmStaticTables() {
+        _ = identityColorLUTSliceHalfs
+    }
 
     nonisolated var hasSourceTexture: Bool { sourceTexture != nil }
 
@@ -1880,11 +1998,6 @@ final class MetalEditPipeline: @unchecked Sendable {
             ciOptions[.cacheIntermediates] = false
         }
         self.ciContext = CIContext(mtlDevice: device, options: ciOptions)
-        // Separate CIContext for WB extraction — never blocked by large texture renders
-        self.wbCIContext = CIContext(mtlDevice: device, options: [
-            .workingFormat: CIFormat.RGBAf,
-            .workingColorSpace: Self.colorSpace,
-        ])
         self.paramsBufferHandle = StableMetalHandle(resource: device.makeBuffer(
             length: MemoryLayout<EditParams>.stride,
             options: .storageModeShared
@@ -2108,10 +2221,16 @@ final class MetalEditPipeline: @unchecked Sendable {
             return nil
         }
 
+        // Encode mipmap generation into the same command buffer (single commit + single wait).
+        if texture.mipmapLevelCount > 1,
+           let blit = commandBuffer.makeBlitCommandEncoder() {
+            blit.generateMipmaps(for: texture)
+            blit.endEncoding()
+        }
+
         commandBuffer.commit()
         commandBuffer.waitUntilCompleted()
         guard commandBuffer.status == .completed else { return nil }
-        Self.generateMipmaps(for: texture, commandQueue: sourceUploadQueue)
         return texture
     }
 
@@ -2149,29 +2268,49 @@ final class MetalEditPipeline: @unchecked Sendable {
 
     // MARK: - LUT Upload
 
-    nonisolated private func uploadIdentityColorLUT(slot: Int) {
-        let size = Self.colorLUTSize
+    /// Precomputed 33³ identity color LUT slices in IEEE 754 half-float format, shared across
+    /// all 8 mask slots and all pipeline instances so `init` doesn't compute 287,496 float→half
+    /// entries on the main thread every time a pipeline is created.
+    nonisolated private static let identityColorLUTSliceHalfs: [[UInt16]] = {
+        let size = colorLUTSize
         let maximum = Float(size - 1)
+        var slices: [[UInt16]] = []
+        slices.reserveCapacity(size)
+        var floats = [Float](repeating: 0, count: size * size * 4)
         for blue in 0..<size {
-            var floats = [Float](repeating: 0, count: size * size * 4)
+            let b = Float(blue) / maximum
             for green in 0..<size {
+                let g = Float(green) / maximum
                 for red in 0..<size {
                     let offset = (green * size + red) * 4
                     floats[offset] = Float(red) / maximum
-                    floats[offset + 1] = Float(green) / maximum
-                    floats[offset + 2] = Float(blue) / maximum
+                    floats[offset + 1] = g
+                    floats[offset + 2] = b
                     floats[offset + 3] = 1
                 }
             }
-            var halfs = Self.floatsToHalfs(floats)
-            colorLUTTextureHandle.resource.replace(
-                region: MTLRegionMake2D(0, 0, size, size),
-                mipmapLevel: 0,
-                slice: slot * size + blue,
-                withBytes: &halfs,
-                bytesPerRow: size * 4 * MemoryLayout<UInt16>.size,
-                bytesPerImage: size * size * 4 * MemoryLayout<UInt16>.size
-            )
+            slices.append(floatsToHalfs(floats))
+        }
+        return slices
+    }()
+
+    nonisolated private func uploadIdentityColorLUT(slot: Int) {
+        let size = Self.colorLUTSize
+        let slices = Self.identityColorLUTSliceHalfs
+        let bytesPerRow = size * 4 * MemoryLayout<UInt16>.size
+        let bytesPerImage = size * size * 4 * MemoryLayout<UInt16>.size
+        for blue in 0..<size {
+            slices[blue].withUnsafeBytes { raw in
+                guard let base = raw.baseAddress else { return }
+                colorLUTTextureHandle.resource.replace(
+                    region: MTLRegionMake2D(0, 0, size, size),
+                    mipmapLevel: 0,
+                    slice: slot * size + blue,
+                    withBytes: base,
+                    bytesPerRow: bytesPerRow,
+                    bytesPerImage: bytesPerImage
+                )
+            }
         }
     }
 
@@ -4386,7 +4525,7 @@ final class MetalEditPipeline: @unchecked Sendable {
             for: .developSpeculative,
             sourcePixelSize: sourcePixelSize,
             bytesPerPixel: 8,
-            maximum: 2
+            maximum: 3
         )
         guard prefetchLimit > 0 else {
             speculativeTextureCacheState.removeAll()
@@ -4421,22 +4560,25 @@ final class MetalEditPipeline: @unchecked Sendable {
         ))
 
         do {
-            try ciContext.startTask(
+            try precacheCIContext.startTask(
                 toRender: translated,
                 from: CGRect(x: 0, y: 0, width: width, height: height),
                 to: destination, at: .zero
             )
         } catch { return }
 
+        // Encode mipmaps onto the same command buffer (single commit + single wait).
+        if texture.mipmapLevelCount > 1,
+           let blit = commandBuffer.makeBlitCommandEncoder() {
+            blit.generateMipmaps(for: texture)
+            blit.endEncoding()
+        }
+
         guard !Task.isCancelled, speculativePrecacheGate.isValid(precachePermit) else { return }
         commandBuffer.commit()
         commandBuffer.waitUntilCompleted()
         guard commandBuffer.status == .completed else { return }
         guard !Task.isCancelled, speculativePrecacheGate.isValid(precachePermit) else { return }
-        // Pre-cached textures get promoted to sourceTexture on navigation (applyCachedTexture),
-        // so they need mips too — the Anonymizer effect can't tell a promoted texture apart
-        // from a freshly-uploaded one.
-        Self.generateMipmaps(for: texture, commandQueue: precacheQueue)
         let levelZeroCost = width.multipliedReportingOverflow(by: height).partialValue
             .multipliedReportingOverflow(by: 8).partialValue
         let textureCost = levelZeroCost.multipliedReportingOverflow(by: 4).partialValue / 3
@@ -4453,6 +4595,67 @@ final class MetalEditPipeline: @unchecked Sendable {
                 cost: textureCost
             )
         }
+    }
+
+    /// Parks the outgoing screen-resolution `sourceTexture` into the speculative cache on
+    /// image navigation so stepping backward (`B → A`) is an instant GPU hit and `precacheAdjacent`
+    /// doesn't immediately waste a full RAW decode re-decoding the photo we just left.
+    nonisolated func parkCurrentSourceInSpeculativeCache(
+        for url: URL,
+        neutralTemperature: Float,
+        neutralTint: Float,
+        exifOrientation: Int,
+        decodeMaxPixelSize: CGFloat
+    ) {
+        preconditionOnStateExecutor()
+        guard let texture = sourceTexture,
+              let permit = speculativePrecacheGate.begin() else { return }
+        let width = texture.width
+        let height = texture.height
+        let sourcePixelSize = CGSize(width: width, height: height)
+        let prefetchLimit = imageMemoryCoordinator.prefetchItemLimit(
+            for: .developSpeculative,
+            sourcePixelSize: sourcePixelSize,
+            bytesPerPixel: 8,
+            maximum: 3
+        )
+        guard prefetchLimit > 0 else { return }
+        speculativeTextureCacheState.configure(
+            countLimit: prefetchLimit,
+            totalCostLimit: imageMemoryCoordinator.adaptiveLimit(
+                for: .developSpeculative,
+                sourcePixelSize: sourcePixelSize,
+                bytesPerPixel: 8
+            )
+        )
+        let levelZeroCost = width.multipliedReportingOverflow(by: height).partialValue
+            .multipliedReportingOverflow(by: 8).partialValue
+        let textureCost = levelZeroCost.multipliedReportingOverflow(by: 4).partialValue / 3
+        _ = speculativePrecacheGate.commitIfValid(permit) {
+            speculativeTextureCacheState.insert(
+                MTLTextureWrapper(
+                    texture,
+                    neutralTemperature: neutralTemperature,
+                    neutralTint: neutralTint,
+                    exifOrientation: exifOrientation,
+                    decodeMaxPixelSize: decodeMaxPixelSize
+                ),
+                for: url,
+                cost: textureCost
+            )
+        }
+    }
+
+    nonisolated func hasCachedTexture(
+        for url: URL,
+        exifOrientation: Int = 1,
+        decodeMaxPixelSize: CGFloat? = nil
+    ) -> Bool {
+        speculativeTextureCacheState.contains(
+            url: url,
+            exifOrientation: exifOrientation,
+            decodeMaxPixelSize: decodeMaxPixelSize
+        )
     }
 
     /// Promote a pre-cached texture to sourceTexture. Returns as-shot WB on hit, nil on miss.
@@ -5018,6 +5221,32 @@ final class MetalLivePreviewPipeline {
         decodeMaxPixelSize: CGFloat? = nil
     ) -> (neutralTemperature: Float, neutralTint: Float)? {
         engine.applyCachedTexture(
+            for: url,
+            exifOrientation: exifOrientation,
+            decodeMaxPixelSize: decodeMaxPixelSize
+        )
+    }
+    func parkCurrentSourceInSpeculativeCache(
+        for url: URL,
+        neutralTemperature: Float,
+        neutralTint: Float,
+        exifOrientation: Int,
+        decodeMaxPixelSize: CGFloat
+    ) {
+        engine.parkCurrentSourceInSpeculativeCache(
+            for: url,
+            neutralTemperature: neutralTemperature,
+            neutralTint: neutralTint,
+            exifOrientation: exifOrientation,
+            decodeMaxPixelSize: decodeMaxPixelSize
+        )
+    }
+    nonisolated func hasCachedTexture(
+        for url: URL,
+        exifOrientation: Int = 1,
+        decodeMaxPixelSize: CGFloat? = nil
+    ) -> Bool {
+        engine.hasCachedTexture(
             for: url,
             exifOrientation: exifOrientation,
             decodeMaxPixelSize: decodeMaxPixelSize

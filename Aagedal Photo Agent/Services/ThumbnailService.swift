@@ -158,6 +158,9 @@ final class ThumbnailService {
     /// held arrow key spawns hundreds of QuickLook/ImageIO decodes at once, saturating `thumbnailsd`
     /// and the cooperative pool so the thumbnails actually on screen queue behind off-screen ones.
     private let decodeGate = ThumbnailDecodeGate(limit: 6)
+    /// Separate low-concurrency gate for edited RAW/cropped source decodes so slow
+    /// `CIRAWFilter` demosaics never starve unedited grid thumbnails behind `decodeGate`.
+    private let editedSourceDecodeGate = ThumbnailDecodeGate(limit: 2)
     /// Bounds the post-decode sidecar-orientation stage separately, so a slow volume can't pile
     /// up blocked workers (and decoded images) behind the freed decode slots.
     private let orientationGate = ThumbnailDecodeGate(limit: 6)
@@ -168,8 +171,10 @@ final class ThumbnailService {
     ) {
         self.memoryCoordinator = memoryCoordinator
         self.originalThumbnailLoader = originalThumbnailLoader
-        cache.countLimit = 500
-        editedCache.countLimit = 500
+        // Let `totalCostLimit` govern cache size rather than evicting early at 500 items on
+        // machines with ample RAM.
+        cache.countLimit = 2_500
+        editedCache.countLimit = 2_500
         applyMemoryLimit(memoryCoordinator.policy().thumbnailLimit)
         memoryRegistration = memoryCoordinator.register(
             kind: .thumbnail,
@@ -213,7 +218,10 @@ final class ThumbnailService {
     /// wrong orientation. `orientedToSidecar` rotates the bitmap to the sidecar orientation when it
     /// differs. Reading the sidecar at generation time keeps this correct regardless of when the
     /// in-memory orientation is populated, and is a no-op for files with no sidecar (normal JPEG).
-    func loadThumbnail(for url: URL) async -> NSImage? {
+    func loadThumbnail(
+        for url: URL,
+        priority: ThumbnailDecodeGate.Priority = .visible
+    ) async -> NSImage? {
         if let cached = cache.object(forKey: url as NSURL) {
             return cached
         }
@@ -228,7 +236,7 @@ final class ThumbnailService {
             let requestID = UUID()
             let task = Task<NSImage?, Never> {
                 guard !Task.isCancelled else { return nil }
-                if let oriented = await self.generateOrientedThumbnail(for: url) {
+                if let oriented = await self.generateOrientedThumbnail(for: url, priority: priority) {
                     guard !Task.isCancelled else { return nil }
                     cache.setObject(oriented, forKey: url as NSURL, cost: Self.decodedCost(of: oriented))
                     return oriented
@@ -260,12 +268,18 @@ final class ThumbnailService {
     /// provider probes, ImageIO, sidecar/header reads and orientation materialization each
     /// retain the task on a utility Dispatch worker; QuickLook remains asynchronous.
     @concurrent
-    nonisolated private func generateOrientedThumbnail(for url: URL) async -> NSImage? {
+    nonisolated private func generateOrientedThumbnail(
+        for url: URL,
+        priority: ThumbnailDecodeGate.Priority = .visible
+    ) async -> NSImage? {
         if let originalThumbnailLoader {
             return await originalThumbnailLoader(url)
         }
-        guard await Self.isLocallyAvailableForThumbnail(url) else { return nil }
-        guard await decodeGate.acquire() else { return nil }
+        // Reuse a single render worker across local availability, ImageIO fallback, and
+        // sidecar orientation stages instead of allocating 3 actors/queues per thumbnail.
+        let worker = ThumbnailImageRenderWorker()
+        guard await worker.isLocallyAvailable(url) else { return nil }
+        guard await decodeGate.acquire(priority: priority) else { return nil }
         if Task.isCancelled {
             await decodeGate.release()
             return nil
@@ -274,7 +288,7 @@ final class ThumbnailService {
         if let ql = await generateQLThumbnail(for: url) {
             decoded = ql
         } else if !Task.isCancelled {
-            decoded = await loadCGImageSourceThumbnail(for: url)
+            decoded = await loadCGImageSourceThumbnail(for: url, worker: worker)
         }
         // The gate bounds decodes only. Release the slot before the sidecar lookup (JSON
         // existence checks plus an .xmp read/parse per thumbnail — slow on NAS/SD cards) so
@@ -283,16 +297,21 @@ final class ThumbnailService {
         await decodeGate.release()
         guard !Task.isCancelled, let decoded else { return nil }
         guard SupportedImageFormats.isSupported(url: url) else { return decoded }
-        guard await orientationGate.acquire() else { return nil }
+        guard await orientationGate.acquire(priority: priority) else { return nil }
         let oriented = Task.isCancelled
-            ? nil : await ThumbnailImageRenderWorker().orientedToSidecar(decoded, fileURL: url)
+            ? nil : await worker.orientedToSidecar(decoded, fileURL: url)
         await orientationGate.release()
         return Task.isCancelled ? nil : oriented
     }
 
     /// Renders an edited thumbnail by applying CameraRaw settings to the original thumbnail.
     /// Stores the result in the edited cache. Runs the heavy work at utility priority.
-    func renderEditedThumbnail(for url: URL, settings: CameraRawSettings, exifOrientation: Int) async -> NSImage? {
+    func renderEditedThumbnail(
+        for url: URL,
+        settings: CameraRawSettings,
+        exifOrientation: Int,
+        priority: ThumbnailDecodeGate.Priority = .visible
+    ) async -> NSImage? {
         if let cached = editedCache.object(forKey: url as NSURL) {
             return cached
         }
@@ -324,14 +343,22 @@ final class ThumbnailService {
                 || settings.crop?.isEffectiveCrop == true
             if needsSourceDecode {
                 guard await Self.isLocallyAvailableForThumbnail(url) else { return nil }
-                guard await decodeGate.acquire() else { return nil }
+                // Use the dedicated edited-source gate + per-slot worker so slow RAW demosaics
+                // never starve unedited thumbnails on `decodeGate` or queue behind full-screen
+                // pre-caching on `EditedPreviewRenderWorker.shared`.
+                guard await editedSourceDecodeGate.acquire(priority: priority) else { return nil }
                 if Task.isCancelled {
-                    await decodeGate.release()
+                    await editedSourceDecodeGate.release()
                     return nil
                 }
                 let outputCG = await FullScreenImageCache.decodedEditedPreview(
-                    for: url, settings: settings, orientation: exifOrientation, screenMaxPx: maxPixelSize)
-                await decodeGate.release()
+                    for: url,
+                    settings: settings,
+                    orientation: exifOrientation,
+                    screenMaxPx: maxPixelSize,
+                    isolation: EditedPreviewRenderWorker()
+                )
+                await editedSourceDecodeGate.release()
                 guard let outputCG else { return nil }
                 // Drop the result if a rotation (or other invalidation) cancelled us mid-decode,
                 // so a render for the old orientation can't clobber the rotated cache entry.
@@ -492,9 +519,12 @@ final class ThumbnailService {
         }
     }
 
-    nonisolated private func loadCGImageSourceThumbnail(for url: URL) async -> NSImage? {
+    nonisolated private func loadCGImageSourceThumbnail(
+        for url: URL,
+        worker: ThumbnailImageRenderWorker = ThumbnailImageRenderWorker()
+    ) async -> NSImage? {
         let maxPixelSize = max(thumbnailSize.width, thumbnailSize.height) * 2
-        guard let cgImage = await ThumbnailImageRenderWorker().load(
+        guard let cgImage = await worker.load(
             from: url, maxPixelSize: maxPixelSize
         ) else { return nil }
         return NSImage(cgImage: cgImage, size: NSSize(width: cgImage.width, height: cgImage.height))
@@ -652,22 +682,31 @@ final class ThumbnailService {
     }
 }
 
-/// A small async semaphore bounding how many thumbnail decodes run at once. Plain FIFO: callers
-/// that can't get a permit immediately suspend until one is released, so a burst of requests is
-/// throttled to `limit` concurrent decodes instead of all firing at once.
+/// A small async semaphore bounding how many thumbnail decodes run at once. Two-tier FIFO:
+/// visible cell requests always dequeue ahead of speculative off-screen prefetch requests so
+/// fast scrolling never stalls on-screen thumbnails behind queued prefetch work.
 actor ThumbnailDecodeGate {
+    enum Priority: Sendable {
+        case visible
+        case prefetch
+    }
+
     private let limit: Int
     private var inUse = 0
     private var waiters: [UUID: CheckedContinuation<Bool, Never>] = [:]
-    private var waiterOrder: [UUID] = []
-    private var waiterHead = 0
+    private var visibleWaiterOrder: [UUID] = []
+    private var visibleWaiterHead = 0
+    private var prefetchWaiterOrder: [UUID] = []
+    private var prefetchWaiterHead = 0
 
     init(limit: Int) {
         self.limit = max(1, limit)
     }
 
+    var pendingWaiterCount: Int { waiters.count }
+
     /// Returns false when the caller is canceled before it receives a permit.
-    func acquire() async -> Bool {
+    func acquire(priority: Priority = .visible) async -> Bool {
         guard !Task.isCancelled else { return false }
         if inUse < limit {
             inUse += 1
@@ -680,7 +719,12 @@ actor ThumbnailDecodeGate {
                     continuation.resume(returning: false)
                 } else {
                     waiters[id] = continuation
-                    waiterOrder.append(id)
+                    switch priority {
+                    case .visible:
+                        visibleWaiterOrder.append(id)
+                    case .prefetch:
+                        prefetchWaiterOrder.append(id)
+                    }
                 }
             }
         } onCancel: {
@@ -689,12 +733,21 @@ actor ThumbnailDecodeGate {
     }
 
     func release() {
-        while waiterHead < waiterOrder.count {
-            let id = waiterOrder[waiterHead]
-            waiterHead += 1
+        while visibleWaiterHead < visibleWaiterOrder.count {
+            let id = visibleWaiterOrder[visibleWaiterHead]
+            visibleWaiterHead += 1
             if let continuation = waiters.removeValue(forKey: id) {
                 compactWaiterOrderIfNeeded()
-                // Hand the permit directly to the next live waiter (`inUse` stays the same).
+                // Hand the permit directly to the next live visible waiter (`inUse` stays the same).
+                continuation.resume(returning: true)
+                return
+            }
+        }
+        while prefetchWaiterHead < prefetchWaiterOrder.count {
+            let id = prefetchWaiterOrder[prefetchWaiterHead]
+            prefetchWaiterHead += 1
+            if let continuation = waiters.removeValue(forKey: id) {
+                compactWaiterOrderIfNeeded()
                 continuation.resume(returning: true)
                 return
             }
@@ -709,9 +762,15 @@ actor ThumbnailDecodeGate {
     }
 
     private func compactWaiterOrderIfNeeded(force: Bool = false) {
-        guard waiterHead > 0,
-              force || (waiterHead >= 64 && waiterHead * 2 >= waiterOrder.count) else { return }
-        waiterOrder.removeFirst(waiterHead)
-        waiterHead = 0
+        if visibleWaiterHead > 0,
+           force || (visibleWaiterHead >= 64 && visibleWaiterHead * 2 >= visibleWaiterOrder.count) {
+            visibleWaiterOrder.removeFirst(visibleWaiterHead)
+            visibleWaiterHead = 0
+        }
+        if prefetchWaiterHead > 0,
+           force || (prefetchWaiterHead >= 64 && prefetchWaiterHead * 2 >= prefetchWaiterOrder.count) {
+            prefetchWaiterOrder.removeFirst(prefetchWaiterHead)
+            prefetchWaiterHead = 0
+        }
     }
 }

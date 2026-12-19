@@ -36,6 +36,7 @@ final class CollectionViewGridController: NSViewController, NSCollectionViewDele
     private var lastSnapshotURLs: [URL] = []
     /// Rows as last handed to the data source, in snapshot order.
     private var lastImages: [ImageFile] = []
+    private var lastVisibleOrderVersion: UInt64 = .max
     private var hasAppliedSnapshot = false
     /// `showOriginalThumbnails` as of the last data apply. Flipping it changes no row, so
     /// the row diff alone would leave every visible thumbnail in the old mode.
@@ -371,12 +372,17 @@ final class CollectionViewGridController: NSViewController, NSCollectionViewDele
 
         let newURLs = images.map(\.url)
         let oldStates = Dictionary(lastImages.map { ($0.url, $0) }, uniquingKeysWith: { first, _ in first })
-
-        // Find items that changed properties (need reconfigure, not insert/delete)
+        // Only pass currently visible changed URLs to `snapshot.reloadItems` — off-screen cells
+        // always read fresh data from `viewModel.visibleImages` when they scroll into view.
+        let visibleURLs = Set(
+            collectionView.indexPathsForVisibleItems().compactMap { dataSource.itemIdentifier(for: $0) }
+        )
         var changedURLs: [URL] = []
-        for image in images {
-            if let old = oldStates[image.url], old != image {
-                changedURLs.append(image.url)
+        if !visibleURLs.isEmpty {
+            for image in images where visibleURLs.contains(image.url) {
+                if let old = oldStates[image.url], old != image {
+                    changedURLs.append(image.url)
+                }
             }
         }
 
@@ -416,6 +422,7 @@ final class CollectionViewGridController: NSViewController, NSCollectionViewDele
 
         lastSnapshotURLs = newURLs
         lastImages = images
+        lastVisibleOrderVersion = viewModel.visibleOrderVersion
         hasAppliedSnapshot = true
     }
 
@@ -448,24 +455,30 @@ final class CollectionViewGridController: NSViewController, NSCollectionViewDele
     }
 
     /// Rating/label/badge updates keep order and membership. Rebuilding and diffing an
-    /// n-item snapshot for those is O(n) hashing per update; instead re-run the cell
-    /// configuration for the changed rows that currently have an item. Rows without an
-    /// item are configured from the view model when they scroll in.
+    /// n-item snapshot for those is O(n) hashing per update; instead verify order in O(1)
+    /// via `visibleOrderVersion` and only diff/reconfigure the currently visible cells.
+    /// Off-screen rows read fresh data from `viewModel.visibleImages` when they scroll in.
     private func reconfigureInPlaceIfOrderUnchanged(_ images: [ImageFile]) -> Bool {
         guard images.count == lastImages.count else { return false }
-        var changed: [Int] = []
-        for index in images.indices {
-            let new = images[index], old = lastImages[index]
-            guard new.url == old.url else { return false }
-            if new != old { changed.append(index) }
+        if viewModel.visibleOrderVersion != lastVisibleOrderVersion {
+            for index in images.indices where images[index].url != lastImages[index].url {
+                return false
+            }
+            lastVisibleOrderVersion = viewModel.visibleOrderVersion
+        }
+        let visibleIndexPaths = collectionView.indexPathsForVisibleItems()
+        var reconfiguredAny = false
+        for indexPath in visibleIndexPaths {
+            let index = indexPath.item
+            guard index < images.count, index < lastImages.count else { continue }
+            guard images[index] != lastImages[index],
+                  let item = collectionView.item(at: indexPath) as? ThumbnailCollectionViewItem
+            else { continue }
+            configureItem(item, url: images[index].url)
+            reconfiguredAny = true
         }
         lastImages = images
-        guard !changed.isEmpty else { return true }
-        for index in changed {
-            guard let item = collectionView.item(at: IndexPath(item: index, section: 0))
-                as? ThumbnailCollectionViewItem else { continue }
-            configureItem(item, url: images[index].url)
-        }
+        guard reconfiguredAny else { return true }
         // Same post-update selection reconciliation the snapshot path performs.
         ThumbnailCollectionView.refreshSelection(
             in: Array(collectionView.visibleItems()),
@@ -623,13 +636,13 @@ final class CollectionViewGridController: NSViewController, NSCollectionViewDele
 
             prefetchTasks[url] = Task { [weak self] in
                 if needsOriginal {
-                    _ = await service.loadThumbnail(for: url)
+                    _ = await service.loadThumbnail(for: url, priority: .prefetch)
                 }
                 // Pre-render edited thumbnails for images with develop edits, unless the user
                 // scrolled this item out of the prefetch window in the meantime.
                 if !Task.isCancelled, needsEdited, let settings {
                     _ = await service.renderEditedThumbnail(
-                        for: url, settings: settings, exifOrientation: orientation)
+                        for: url, settings: settings, exifOrientation: orientation, priority: .prefetch)
                 }
                 self?.prefetchTasks.removeValue(forKey: url)
             }

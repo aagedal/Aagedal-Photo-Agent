@@ -391,14 +391,148 @@ private final class CaptionOwnershipTestWindow: NSWindow {
 @Suite("Full-screen native macOS Space compatibility & face preview selection")
 @MainActor
 struct FullScreenWindowSpaceAndFacePreviewTests {
-    @Test("Full-screen preview uses auxiliary Space behavior instead of .fullScreenPrimary")
+    @Test("Full-screen preview uses auxiliary Space behavior and sits above statusBar without eclipsing popups")
     func fullScreenBehaviorAllowsActiveNativeFullScreenSpace() {
         let behavior = FullScreenWindowBehavior.collectionBehavior
         #expect(behavior.contains(.fullScreenAuxiliary))
         #expect(behavior.contains(.moveToActiveSpace))
         #expect(behavior.contains(.ignoresCycle))
         #expect(!behavior.contains(.fullScreenPrimary))
-        #expect(FullScreenWindowBehavior.windowLevel == .mainMenu + 1)
+        #expect(FullScreenWindowBehavior.windowLevel.rawValue > NSWindow.Level.statusBar.rawValue)
+        #expect(FullScreenWindowBehavior.windowLevel.rawValue < NSWindow.Level.popUpMenu.rawValue)
+
+        // Regular Desktop Space: hide menu bar & dock.
+        let desktopOptions = FullScreenWindowBehavior.presentationOptions(for: [])
+        #expect(desktopOptions?.contains(.hideMenuBar) == true)
+        #expect(desktopOptions?.contains(.hideDock) == true)
+
+        // Native macOS Full Screen Space: leave presentation options untouched to avoid AppKit exception.
+        let nativeFullScreenOptions = FullScreenWindowBehavior.presentationOptions(
+            for: [.fullScreen, .autoHideMenuBar, .autoHideDock]
+        )
+        #expect(nativeFullScreenOptions == nil)
+    }
+
+    @Test("Full-screen preview frame stays below the MacBook notch in native macOS Full Screen")
+    func fullScreenWindowFrameRespectsNotchInNativeFullScreen() {
+        let notchedScreen = NSRect(x: 0, y: 0, width: 1512, height: 982)
+        let nativeHostBelowNotch = NSRect(x: 0, y: 0, width: 1512, height: 945)
+
+        // Native Full Screen on a notched MacBook trims the 37 pt notch band so top HUD pills
+        // and the top edge of the photo are never clipped beneath the camera housing.
+        let nativeNotchedFrame = FullScreenWindowBehavior.windowFrame(
+            forScreenFrame: notchedScreen,
+            safeAreaTopInset: 37,
+            hostWindowFrame: nativeHostBelowNotch,
+            isHostNativeFullScreen: true
+        )
+        #expect(nativeNotchedFrame == NSRect(x: 0, y: 0, width: 1512, height: 945))
+
+        // Native Full Screen with a persistent menu bar taller than safeAreaTopInset respects
+        // the host window's top inset so labels clear the menu bar as well.
+        let externalScreen = NSRect(x: 0, y: 0, width: 2560, height: 1440)
+        let hostBelowMenuBar = NSRect(x: 0, y: 0, width: 2560, height: 1416)
+        let persistentMenuBarFrame = FullScreenWindowBehavior.windowFrame(
+            forScreenFrame: externalScreen,
+            safeAreaTopInset: 0,
+            hostWindowFrame: hostBelowMenuBar,
+            isHostNativeFullScreen: true
+        )
+        #expect(persistentMenuBarFrame == NSRect(x: 0, y: 0, width: 2560, height: 1416))
+
+        // Native Full Screen on a non-notched display with auto-hidden menu bar uses full screen.
+        let nonNotchedNativeFrame = FullScreenWindowBehavior.windowFrame(
+            forScreenFrame: externalScreen,
+            safeAreaTopInset: 0,
+            hostWindowFrame: externalScreen,
+            isHostNativeFullScreen: true
+        )
+        #expect(nonNotchedNativeFrame == externalScreen)
+
+        // Regular Desktop Space fills the full screen frame so the areas beside the notch stay black.
+        let desktopHostWindow = NSRect(x: 100, y: 80, width: 1200, height: 760)
+        let desktopFrame = FullScreenWindowBehavior.windowFrame(
+            forScreenFrame: notchedScreen,
+            safeAreaTopInset: 37,
+            hostWindowFrame: desktopHostWindow,
+            isHostNativeFullScreen: false
+        )
+        #expect(desktopFrame == notchedScreen)
+    }
+
+    @Test("FullScreenLoadingIndicatorState surfaces edit rendering progress while placeholders or stale modes are visible")
+    func fullScreenLoadingIndicatorState() {
+        // Cold load with nothing displayed yet -> standard cold overlay, no badge spinner.
+        let cold = FullScreenLoadingIndicatorState.resolve(
+            isVideo: false,
+            hasFailure: false,
+            hasDisplayedCurrentURL: false,
+            isRenderingFullPreview: true,
+            displayedImageMatchesEditMode: false,
+            renderEdits: true,
+            hasEdits: true
+        )
+        #expect(cold == .loadingCold)
+        #expect(cold.centerOverlayText == "Loading…")
+        #expect(!cold.showsBadgeSpinner)
+
+        // Unedited thumbnail shown while edited RAW is still rendering -> both center overlay
+        // ("Rendering edits…") and top-left badge spinner are shown.
+        let stalePlaceholder = FullScreenLoadingIndicatorState.resolve(
+            isVideo: false,
+            hasFailure: false,
+            hasDisplayedCurrentURL: true,
+            isRenderingFullPreview: true,
+            displayedImageMatchesEditMode: false,
+            renderEdits: true,
+            hasEdits: true
+        )
+        #expect(stalePlaceholder == .renderingEdits(showsCenterOverlay: true))
+        #expect(stalePlaceholder.centerOverlayText == "Rendering edits…")
+        #expect(stalePlaceholder.showsBadgeSpinner)
+
+        // Edited thumbnail already on screen while retina RAW sharpens -> no center blocker,
+        // subtle spinner in the top-left badge.
+        let upgradingEditedThumb = FullScreenLoadingIndicatorState.resolve(
+            isVideo: false,
+            hasFailure: false,
+            hasDisplayedCurrentURL: true,
+            isRenderingFullPreview: true,
+            displayedImageMatchesEditMode: true,
+            renderEdits: true,
+            hasEdits: true
+        )
+        #expect(upgradingEditedThumb == .renderingEdits(showsCenterOverlay: false))
+        #expect(upgradingEditedThumb.centerOverlayText == nil)
+        #expect(upgradingEditedThumb.showsBadgeSpinner)
+
+        // Toggled E off while original loads -> center overlay + badge spinner for original.
+        let loadingOriginal = FullScreenLoadingIndicatorState.resolve(
+            isVideo: false,
+            hasFailure: false,
+            hasDisplayedCurrentURL: true,
+            isRenderingFullPreview: true,
+            displayedImageMatchesEditMode: false,
+            renderEdits: false,
+            hasEdits: true
+        )
+        #expect(loadingOriginal == .loadingOriginal(showsCenterOverlay: true))
+        #expect(loadingOriginal.centerOverlayText == "Loading original…")
+        #expect(loadingOriginal.showsBadgeSpinner)
+
+        // Completed retina render -> idle.
+        let complete = FullScreenLoadingIndicatorState.resolve(
+            isVideo: false,
+            hasFailure: false,
+            hasDisplayedCurrentURL: true,
+            isRenderingFullPreview: false,
+            displayedImageMatchesEditMode: true,
+            renderEdits: true,
+            hasEdits: true
+        )
+        #expect(complete == .idle)
+        #expect(complete.centerOverlayText == nil)
+        #expect(!complete.showsBadgeSpinner)
     }
 
     @Test("FaceSelectionState preview target resolves focused face for single and multi-select")

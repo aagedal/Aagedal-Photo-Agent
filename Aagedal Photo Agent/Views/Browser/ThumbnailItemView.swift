@@ -63,6 +63,9 @@ final class ThumbnailItemView: NSView {
     private var currentData: ThumbnailCellData?
     private var currentScale: Double = 1.0
     private var accessibilitySelectedState = false
+    private var isSelectedState = false
+    private var isActiveState = false
+    private var hasAppliedSelection = false
     /// Height reserved below the image for the filename + rating/label row. Must match the
     /// controller's cell-height math (CollectionViewGridController.textAreaHeight).
     static let textAreaHeight: CGFloat = 44
@@ -381,7 +384,6 @@ final class ThumbnailItemView: NSView {
         filenameField.stringValue = data.filename
         setAccessibilityLabel(data.filename)
         setAccessibilityIdentifier(data.url.path)
-        refreshAccessibilityValue()
 
         // Star rating
         if data.starRating != .none {
@@ -414,6 +416,13 @@ final class ThumbnailItemView: NSView {
     // MARK: - Selection
 
     func updateSelection(isSelected: Bool, isActive: Bool) {
+        guard !hasAppliedSelection || isSelected != isSelectedState || isActive != isActiveState else {
+            return
+        }
+        hasAppliedSelection = true
+        isSelectedState = isSelected
+        isActiveState = isActive
+
         CATransaction.begin()
         CATransaction.setDisableActions(true)
 
@@ -431,13 +440,13 @@ final class ThumbnailItemView: NSView {
         let selectionChanged = accessibilitySelectedState != isSelected
         accessibilitySelectedState = isSelected
         setAccessibilitySelected(isSelected)
-        refreshAccessibilityValue()
         if selectionChanged {
             NSAccessibility.post(element: self, notification: .valueChanged)
         }
     }
 
     func updateVoiceMemoStatus(_ status: CaptionVoiceMemoTranscriptionStatus) {
+        guard status != voiceMemoStatus else { return }
         voiceMemoStatus = status
         CATransaction.begin()
         CATransaction.setDisableActions(true)
@@ -445,7 +454,6 @@ final class ThumbnailItemView: NSView {
         configureBadge(voiceMemoBadge, kind: status == .transcribed ? .voiceMemoTranscribed : .voiceMemoUntranscribed)
         CATransaction.commit()
         needsLayout = true
-        refreshAccessibilityValue()
         refreshTooltip()
     }
 
@@ -460,11 +468,14 @@ final class ThumbnailItemView: NSView {
         toolTip = details.isEmpty ? nil : details.joined(separator: "\n")
     }
 
-    private func refreshAccessibilityValue() {
+    /// Computed lazily when VoiceOver / UI testing queries the element instead of formatting
+    /// and joining badge/metadata strings on every configure, selection, and status update.
+    override func accessibilityValue() -> Any? {
+        guard let data = currentData else { return nil }
         let selection = accessibilitySelectedState ? "Selected" : "Not selected"
-        let summary = currentData.map(Self.accessibilitySummary(for:))
+        let summary = Self.accessibilitySummary(for: data)
         let memo = voiceMemoStatus == .none ? nil : voiceMemoStatus.accessibilityDescription
-        setAccessibilityValue([selection, summary, memo].compactMap { $0 }.joined(separator: ", "))
+        return [selection, summary, memo].compactMap { $0 }.joined(separator: ", ")
     }
 
     // MARK: - Thumbnail
@@ -508,10 +519,10 @@ final class ThumbnailItemView: NSView {
         onAccessibilityPress = nil
         downloadStatusField.isHidden = true
         setThumbnail(nil)
+        hasAppliedSelection = false
         updateSelection(isSelected: false, isActive: false)
         toolTip = nil
         setAccessibilityLabel(nil)
-        setAccessibilityValue(nil)
         setAccessibilityIdentifier(nil)
     }
 
