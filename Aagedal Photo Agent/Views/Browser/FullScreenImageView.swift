@@ -48,10 +48,14 @@ private struct ImageDeletionConfirmationModifier: ViewModifier {
     func body(content: Content) -> some View {
         content
             .alert("Move to Trash", isPresented: isPresented) {
-                Button("Cancel", role: .cancel) { }
-                Button("Move to Trash", role: .destructive) {
+                // Omit `role: .destructive` because AppKit's NSAlert clears the Return key
+                // equivalent on destructive buttons; marking "Move to Trash" as the default
+                // action auto-selects it so Enter/Return confirms (and Escape still cancels).
+                Button("Move to Trash") {
                     viewModel.deleteConfirmedImages()
                 }
+                .keyboardShortcut(.defaultAction)
+                Button("Cancel", role: .cancel) { }
             } message: {
                 let count = viewModel.deleteConfirmationCount
                 Text("Are you sure you want to move \(count) \(count == 1 ? "image" : "images") to the Trash?\n\n\(TrashOperationFeedback.recoveryGuidance)")
