@@ -1196,6 +1196,37 @@ struct FullScreenImageCacheTests {
         #expect(preCached != nil)
         #expect(joined === pixels)
     }
+
+    @Test("Invalidating an image while runTrackedPreCache is in flight revokes stale publication")
+    func trackedPreCacheRespectsInFlightInvalidation() async throws {
+        let url = try makeTempPNG()
+        defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+        let pixels = try #require(FullScreenImageCache.loadDownsampled(from: url, maxPixelSize: 256))
+        let cache = FullScreenImageCache(memoryCoordinator: isolatedPrefetchCoordinator())
+
+        let started = AsyncStream<Void>.makeStream()
+        let release = AsyncStream<Void>.makeStream()
+        let preCacheTask = Task {
+            await cache.runTrackedPreCache(
+                for: url,
+                orientation: 1,
+                renderToken: "edited-v1",
+                isEdited: true
+            ) {
+                started.continuation.yield(())
+                for await _ in release.stream { break }
+                return pixels
+            }
+        }
+        for await _ in started.stream { break }
+
+        cache.invalidateImage(for: url)
+        release.continuation.yield(())
+
+        let result = await preCacheTask.value
+        #expect(result == nil)
+        #expect(cache.cachedImage(for: url, orientation: 1, renderToken: "edited-v1", isEdited: true) == nil)
+    }
 }
 
 @Suite("ThumbnailDecodeGate")

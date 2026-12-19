@@ -1372,6 +1372,65 @@ struct FieldMutationCallerTests {
         #expect(model.fieldMutationResults.first?.completed == true)
     }
 
+    @Test("Apply followed immediately by deleteFaces serializes photo and folder reservations without .busy errors")
+    @MainActor
+    func applyFollowedByDeleteFacesDoesNotContendOnFolderReservation() async throws {
+        let folder = FileManager.default.temporaryDirectory
+            .appendingPathComponent("face-delete-reservation-order-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+
+        let photo = folder.appendingPathComponent("player.png")
+        let bitmap = try #require(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 4, pixelsHigh: 4,
+            bitsPerSample: 8, samplesPerPixel: 3, hasAlpha: false, isPlanar: false,
+            colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+        try #require(bitmap.representation(using: .png, properties: [:])).write(to: photo)
+
+        let initialData = faceData(folder: folder, urls: [photo], name: "Named Player")
+        try FaceDataStorageService().saveFaceData(initialData)
+
+        let model = FaceRecognitionViewModel(
+            readService: SwiftExifReadService(),
+            writeEngine: SwiftExifWriteEngine(),
+            folderLoadService: FaceDataFolderLoadService(),
+            fieldMutationWriter: { request in
+                do {
+                    let lease = try MCPProcessReservation.acquirePhoto(request.imageURL)
+                    defer { lease.release() }
+                    try? await Task.sleep(for: .milliseconds(80))
+                    let sidecar = MetadataSidecar(
+                        sourceFile: request.imageURL.lastPathComponent,
+                        pendingChanges: false,
+                        metadata: IPTCMetadata(),
+                        imageMetadataSnapshot: nil,
+                        history: []
+                    )
+                    return MetadataFieldMutationWriteResult(
+                        requestID: request.id,
+                        imageURL: request.imageURL,
+                        installedSidecar: sidecar,
+                        didWriteXMP: true
+                    )
+                } catch {
+                    return .failed(request: request, message: error.localizedDescription)
+                }
+            }
+        )
+        model.loadFaceData(for: folder, cleanupPolicy: .never)
+        await model.waitForCurrentFaceDataLoad()
+        let groupID = try #require(model.faceData?.groups.first?.id)
+        let faceID = try #require(model.faceData?.faces.first?.id)
+
+        model.applyNameToMetadata(groupID: groupID)
+        model.deleteFaces([faceID])
+
+        await model.waitForPendingPersonShownWritesAndRecords()
+        #expect(model.errorMessage == nil)
+        #expect(model.fieldMutationResults.count == 1)
+        #expect(model.fieldMutationResults.first?.completed == true)
+        #expect(model.faceData?.faces.isEmpty == true)
+    }
+
     @Test("Apply All stays available for named groups from a cancelled or partially failed scan")
     @MainActor
     func applyAllAvailableAfterIncompleteScan() async throws {
