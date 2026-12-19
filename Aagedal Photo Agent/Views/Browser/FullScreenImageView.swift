@@ -181,6 +181,60 @@ enum FullScreenLoadingGuidance {
     }
 }
 
+/// Pure presentation state for full-screen preview loading feedback so edited RAW renders
+/// always communicate progress clearly without obscuring already-edited thumbnails.
+enum FullScreenLoadingIndicatorState: Equatable, Sendable {
+    case idle
+    case loadingCold
+    case renderingEdits(showsCenterOverlay: Bool)
+    case loadingOriginal(showsCenterOverlay: Bool)
+
+    static func resolve(
+        isVideo: Bool,
+        hasFailure: Bool,
+        hasDisplayedCurrentURL: Bool,
+        isRenderingFullPreview: Bool,
+        displayedImageMatchesEditMode: Bool,
+        renderEdits: Bool,
+        hasEdits: Bool
+    ) -> Self {
+        guard !isVideo, !hasFailure else { return .idle }
+        if !hasDisplayedCurrentURL {
+            return .loadingCold
+        }
+        guard isRenderingFullPreview else { return .idle }
+        if renderEdits && hasEdits {
+            return .renderingEdits(showsCenterOverlay: !displayedImageMatchesEditMode)
+        }
+        if !renderEdits && hasEdits {
+            return .loadingOriginal(showsCenterOverlay: !displayedImageMatchesEditMode)
+        }
+        return .idle
+    }
+
+    var centerOverlayText: String? {
+        switch self {
+        case .idle:
+            return nil
+        case .loadingCold:
+            return "Loading\u{2026}"
+        case .renderingEdits(let showCenter):
+            return showCenter ? "Rendering edits\u{2026}" : nil
+        case .loadingOriginal(let showCenter):
+            return showCenter ? "Loading original\u{2026}" : nil
+        }
+    }
+
+    var showsBadgeSpinner: Bool {
+        switch self {
+        case .renderingEdits, .loadingOriginal:
+            return true
+        case .idle, .loadingCold:
+            return false
+        }
+    }
+}
+
 struct FullScreenLoadFailure: Equatable, Sendable {
     let url: URL
     let isRenderingEdits: Bool
@@ -506,9 +560,11 @@ struct FullScreenImageView: View {
             let url = file.url
             let isSupportedPhoto = SupportedImageFormats.isSupported(url: url)
             let isEdited = isSupportedPhoto && initialRenderEdits
+            let hasEdits = file.hasDevelopEdits || file.hasCropEdits
             let orientation = file.exifOrientation
             var seededImage: CGImage?
             var seededHiRes = false
+            var seededMatchesEditMode = false
 
             if !isEdited || file.developSettingsLoaded {
                 let cameraRaw = isEdited
@@ -526,12 +582,16 @@ struct FullScreenImageView: View {
                 ) {
                     seededImage = cached
                     seededHiRes = true
+                    seededMatchesEditMode = true
                 }
             }
             if seededImage == nil,
                let thumb = viewModel.thumbnailService.thumbnail(for: url, preferOriginal: !initialRenderEdits),
                let cg = thumb.cgImage(forProposedRect: nil, context: nil, hints: nil) {
                 seededImage = cg
+                seededMatchesEditMode = !initialRenderEdits
+                    || !hasEdits
+                    || viewModel.thumbnailService.hasEditedThumbnail(for: url)
             }
             if let seededImage {
                 _originalCGImage = State(initialValue: seededImage)
@@ -544,6 +604,8 @@ struct FullScreenImageView: View {
                 _displayedImageURL = State(initialValue: url)
                 _lastLoadedOrientation = State(initialValue: orientation)
                 _hiResApplied = State(initialValue: seededHiRes)
+                _displayedImageMatchesEditMode = State(initialValue: seededMatchesEditMode)
+                _isRenderingFullPreview = State(initialValue: !seededHiRes)
             }
         }
     }
@@ -552,6 +614,14 @@ struct FullScreenImageView: View {
     @State private var originalCGImage: CGImage?
     @State private var videoController = FullScreenVideoPlaybackController()
     @State private var isLoading = false
+    /// True while Phase 2 (`fullLoadTask`) is rendering the retina preview for the active
+    /// image/edit mode. Drives loading feedback on edited RAWs instead of disappearing early
+    /// when a low-res or unedited placeholder is on screen.
+    @State private var isRenderingFullPreview = false
+    /// True when the pixels currently displayed match the requested `renderEdits` mode
+    /// (e.g., false when showing an unedited thumbnail while waiting for edited RAW Phase 2,
+    /// or right after toggling `E` before the target mode renders).
+    @State private var displayedImageMatchesEditMode = false
     /// True while the zoom-triggered full-resolution decode is in flight. Drives
     /// the "Loading hires…" overlay, which is shown only while zoomed — the
     /// retina/preview background upgrades stay silent.
@@ -819,6 +889,16 @@ struct FullScreenImageView: View {
                 }
 
                 if !hideOverlays {
+                    let loadingState = FullScreenLoadingIndicatorState.resolve(
+                        isVideo: isCurrentVideo,
+                        hasFailure: loadFailure != nil,
+                        hasDisplayedCurrentURL: currentImageFile.map { displayedImageURL == $0.url } ?? true,
+                        isRenderingFullPreview: isRenderingFullPreview,
+                        displayedImageMatchesEditMode: displayedImageMatchesEditMode,
+                        renderEdits: renderEdits,
+                        hasEdits: currentImageFile.map { $0.hasDevelopEdits || $0.hasCropEdits } ?? false
+                    )
+
                     if isCurrentVideo {
                         if videoController.isLoading {
                             loadingOverlay(text: "Loading video\u{2026}", guidance: nil)
@@ -826,12 +906,9 @@ struct FullScreenImageView: View {
                                   let url = currentImageFile?.url {
                             videoLoadFailureOverlay(message: errorMessage, url: url)
                         }
-                    } else if loadFailure == nil, let url = currentImageFile?.url, displayedImageURL != url {
-                        // Cold load only: while there's nothing on screen yet. Once any
-                        // preview is up, background quality upgrades (retina Phase 2)
-                        // happen silently — no overlay.
+                    } else if let overlayText = loadingState.centerOverlayText {
                         loadingOverlay(
-                            text: "Loading\u{2026}",
+                            text: overlayText,
                             guidance: highResolutionLoadingGuidance
                         )
                     } else if isLoadingHires && zoomScale > 1.0 {
@@ -854,8 +931,20 @@ struct FullScreenImageView: View {
                         if file.hasDevelopEdits || file.hasCropEdits {
                             VStack {
                                 HStack {
-                                    Label(renderEdits ? "Viewing edits" : "Viewing original",
-                                          systemImage: renderEdits ? "slider.horizontal.3" : "photo")
+                                    HStack(spacing: 6) {
+                                        if loadingState.showsBadgeSpinner {
+                                            ProgressView()
+                                                .controlSize(.mini)
+                                                .tint(.white)
+                                        } else {
+                                            Image(systemName: renderEdits ? "slider.horizontal.3" : "photo")
+                                        }
+                                        Text(
+                                            loadingState.showsBadgeSpinner
+                                                ? (renderEdits ? "Rendering edits\u{2026}" : "Loading original\u{2026}")
+                                                : (renderEdits ? "Viewing edits" : "Viewing original")
+                                        )
+                                    }
                                         .font(.caption)
                                         .foregroundStyle(.white)
                                         .padding(.horizontal, 10)
@@ -1091,10 +1180,11 @@ struct FullScreenImageView: View {
             // Cancel stale prefetch (targets may be wrong for the new mode) but
             // keep both caches intact so switching back is instant.
             imageCache.cancelAllPrefetch()
-            // Show loading overlay immediately so the user has feedback
-            // while the new version loads. The old image stays visible as
-            // a placeholder underneath — the .task will replace it.
+            // Show loading feedback immediately while the new edit mode loads.
+            // Keep the previous sharp image visible underneath until the new mode lands.
             isLoading = true
+            isRenderingFullPreview = true
+            displayedImageMatchesEditMode = false
         }
         .onChange(of: currentImageFile?.cameraRawSettings) {
             // Reload only for an in-place edit (e.g. mask adjustments committed in the
@@ -1477,6 +1567,7 @@ struct FullScreenImageView: View {
                 Button("Retry") {
                     loadFailure = nil
                     isLoading = true
+                    isRenderingFullPreview = true
                     Task { await loadImage() }
                 }
                 Button("Reveal in Finder") {
@@ -1551,6 +1642,8 @@ struct FullScreenImageView: View {
             displayedImageURL = nil
             sourcePixelSize = nil
             isLoading = false
+            isRenderingFullPreview = false
+            displayedImageMatchesEditMode = false
             loadFailure = nil
             return
         }
@@ -1563,6 +1656,8 @@ struct FullScreenImageView: View {
             displayedImageURL = url
             sourcePixelSize = nil
             isLoading = false
+            isRenderingFullPreview = false
+            displayedImageMatchesEditMode = true
             videoController.load(url: url)
             triggerPrefetch(for: url)
             return
@@ -1577,6 +1672,7 @@ struct FullScreenImageView: View {
         // facts so cache hits never flash a blurry thumbnail while waiting on the serial actor.
         let isSupportedPhoto = SupportedImageFormats.isSupported(url: url)
         let isEdited = isSupportedPhoto && renderEdits
+        let hasModelEdits = currentImageFile.map { $0.hasDevelopEdits || $0.hasCropEdits } ?? false
         let isNativeHDR = isSupportedPhoto && currentImageFile?.isNativeHDR == true
         let modelCameraRaw = isEdited ? currentImageFile?.cameraRawSettings : nil
 
@@ -1603,19 +1699,28 @@ struct FullScreenImageView: View {
                     currentImage = makeLoadedImage(from: cached)
                     lastLoadedOrientation = fastOrientation
                     displayedImageURL = url
+                    displayedImageMatchesEditMode = true
                     hiResApplied = true
                     isLoading = false
+                    isRenderingFullPreview = false
                 }
             }
-            if fastHit == nil, displayedImageURL != url {
-                if let thumb = viewModel.thumbnailService.thumbnail(for: url, preferOriginal: !renderEdits),
-                   let thumbImage = makeLoadedImage(from: thumb) {
-                    currentImage = thumbImage
-                    lastLoadedOrientation = currentImageFile?.exifOrientation ?? 1
-                    displayedImageURL = url
-                } else {
-                    currentImage = nil
-                    originalCGImage = nil
+            if fastHit == nil {
+                isRenderingFullPreview = true
+                if displayedImageURL != url {
+                    if let thumb = viewModel.thumbnailService.thumbnail(for: url, preferOriginal: !renderEdits),
+                       let thumbImage = makeLoadedImage(from: thumb) {
+                        currentImage = thumbImage
+                        lastLoadedOrientation = currentImageFile?.exifOrientation ?? 1
+                        displayedImageURL = url
+                        displayedImageMatchesEditMode = !renderEdits
+                            || !hasModelEdits
+                            || viewModel.thumbnailService.hasEditedThumbnail(for: url)
+                    } else {
+                        currentImage = nil
+                        originalCGImage = nil
+                        displayedImageMatchesEditMode = false
+                    }
                 }
             }
         }
@@ -1629,6 +1734,8 @@ struct FullScreenImageView: View {
             displayedImageURL = url
             sourcePixelSize = nil
             isLoading = false
+            isRenderingFullPreview = false
+            displayedImageMatchesEditMode = true
             return
         }
 
@@ -1715,15 +1822,22 @@ struct FullScreenImageView: View {
             imageLogger.info("\(filename): Phase 0 cache hit (edited=\(isEdited))")
             currentImage = makeLoadedImage(from: cached)
             displayedImageURL = url
+            displayedImageMatchesEditMode = true
             lastLoadedOrientation = imageOrientation
             hiResApplied = true
             isLoading = false
+            isRenderingFullPreview = false
             triggerPrefetch(for: url)
             loadFullResIfNeeded()
             return
         }
 
-        let displayPreview = imageCache.cachedDisplayPreview(
+        // Fast-path cache hit above didn't satisfy Phase 0's exact resolution/token check, so
+        // Phase 2 is required; clear `hiResApplied` so Phase 0.5 isn't suppressed when applicable.
+        hiResApplied = false
+
+        let isRAW = SupportedImageFormats.isRaw(url: url)
+        let displayPreview = (isRAW && cameraRaw != nil) ? nil : imageCache.cachedDisplayPreview(
             for: url,
             orientation: imageOrientation,
             renderToken: renderToken,
@@ -1732,18 +1846,22 @@ struct FullScreenImageView: View {
         if let displayPreview {
             currentImage = makeLoadedImage(from: displayPreview)
             displayedImageURL = url
+            displayedImageMatchesEditMode = true
             lastLoadedOrientation = imageOrientation
-        } else if let thumb = viewModel.thumbnailService.thumbnail(for: url, preferOriginal: !renderEdits),
+        } else if displayedImageURL != url,
+                  let thumb = viewModel.thumbnailService.thumbnail(for: url, preferOriginal: !renderEdits),
                   let thumbImage = makeLoadedImage(from: thumb) {
             imageLogger.info("\(filename): Phase 0 thumbnail placeholder")
             currentImage = thumbImage
             displayedImageURL = url
+            displayedImageMatchesEditMode = !renderEdits
+                || cameraRaw == nil
+                || viewModel.thumbnailService.hasEditedThumbnail(for: url)
             lastLoadedOrientation = imageOrientation
         }
 
         isLoading = true
-
-        let isRAW = SupportedImageFormats.isRaw(url: url)
+        isRenderingFullPreview = true
         let nativeSize: CGSize?
         if let width = presentationFacts.pixelWidth, let height = presentationFacts.pixelHeight {
             nativeSize = CGSize(width: width, height: height)
@@ -1809,6 +1927,7 @@ struct FullScreenImageView: View {
                         if expectedGeneration == renderGeneration,
                            currentImageFile?.url == url {
                             isLoading = false
+                            isRenderingFullPreview = false
                             loadFailure = FullScreenLoadFailure(
                                 url: url,
                                 isRenderingEdits: isEdited
@@ -1819,12 +1938,14 @@ struct FullScreenImageView: View {
                 }
             }
             if isRAW {
-                image = await FullScreenImageCache.resolvedRAWPreviewAsync(
-                    candidate: image, requiredSize: requiredPixelSize
-                ) {
-                    // Retry at native sensor size if scaling/cropping left too few pixels.
-                    // Never mark an embedded or undersized edited preview as complete.
-                    await FullScreenImageCache.decodedEditedPreview(
+                if let candidate = image,
+                   FullScreenImageCache.hasEnoughPixels(candidate, for: requiredPixelSize) {
+                    image = candidate
+                } else if cameraRaw != nil {
+                    // Retry edited RAW once at full native sensor size. Never discard a
+                    // completed full-sensor CIRAWFilter edited render if a straightened crop
+                    // or active-area border trim is slightly smaller than `requiredPixelSize`.
+                    let nativeRetry = await FullScreenImageCache.decodedEditedPreview(
                         for: url,
                         settings: cameraRaw,
                         orientation: imageOrientation,
@@ -1832,6 +1953,20 @@ struct FullScreenImageView: View {
                         sourceMaxPixelSize: nativeSize.map { max($0.width, $0.height) } ?? sourceDecodeMaxPx,
                         isolation: EditedPreviewRenderWorker()
                     )
+                    image = nativeRetry ?? image
+                } else {
+                    image = await FullScreenImageCache.resolvedRAWPreviewAsync(
+                        candidate: image, requiredSize: requiredPixelSize
+                    ) {
+                        await FullScreenImageCache.decodedEditedPreview(
+                            for: url,
+                            settings: nil,
+                            orientation: imageOrientation,
+                            screenMaxPx: screenMaxPx,
+                            sourceMaxPixelSize: nativeSize.map { max($0.width, $0.height) } ?? sourceDecodeMaxPx,
+                            isolation: EditedPreviewRenderWorker()
+                        )
+                    }
                 }
             }
             guard !Task.isCancelled else { return }
@@ -1840,6 +1975,7 @@ struct FullScreenImageView: View {
                     guard expectedGeneration == renderGeneration,
                           currentImageFile?.url == url else { return }
                     isLoading = false
+                    isRenderingFullPreview = false
                     loadFailure = FullScreenLoadFailure(url: url, isRenderingEdits: isEdited)
                 }
                 return
@@ -1861,9 +1997,11 @@ struct FullScreenImageView: View {
                         currentImage = makeLoadedImage(from: image)
                     }
                     displayedImageURL = url
+                    displayedImageMatchesEditMode = true
                     hiResApplied = true
                     lastLoadedOrientation = imageOrientation
                     isLoading = false
+                    isRenderingFullPreview = false
                     loadFailure = nil
                     imageCache.store(
                         image,
@@ -1883,8 +2021,10 @@ struct FullScreenImageView: View {
         // A cached quick preview already fills this role; avoid rendering it twice.
         // View-only documents (e.g. PSD/PSB) AND unedited SDR photos (JPEG/HEIC/PNG/TIFF)
         // have no RAW/HDR/edit split, so Phase 2 is already the exact same single downsampled
-        // decode — skip Phase 0.5 to avoid decoding the file twice concurrently.
-        guard displayPreview == nil, isSupportedPhoto, (isRAW || needsHDRLoad) else { return }
+        // decode. For edited RAWs (`isRAW && cameraRaw != nil`), skip Phase 0.5 so we don't
+        // run inaccurate RAW Kelvin WB on the embedded camera JPEG (different framing/colors)
+        // or contend with Phase 2 on the serial Metal offscreen queue.
+        guard displayPreview == nil, isSupportedPhoto, (isRAW || needsHDRLoad), !(isRAW && cameraRaw != nil) else { return }
 
         // Phase 0.5: Screen-sized ImageIO preview, independent of speculative/HDR work.
         // Stored so it can be cancelled when the user toggles edit mode or navigates,
@@ -1935,6 +2075,7 @@ struct FullScreenImageView: View {
                 imageLogger.info("\(filename): Phase 0.5 in \(String(format: "%.1f", previewElapsed * 1000))ms (\(preview.width)x\(preview.height))")
                 currentImage = makeLoadedImage(from: preview)
                 displayedImageURL = url
+                displayedImageMatchesEditMode = true
                 lastLoadedOrientation = imageOrientation
             } else {
                 imageLogger.info("\(filename): Phase 0.5 ready but retina already applied — keeping hi-res")

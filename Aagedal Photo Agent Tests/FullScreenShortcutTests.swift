@@ -460,6 +460,81 @@ struct FullScreenWindowSpaceAndFacePreviewTests {
         #expect(desktopFrame == notchedScreen)
     }
 
+    @Test("FullScreenLoadingIndicatorState surfaces edit rendering progress while placeholders or stale modes are visible")
+    func fullScreenLoadingIndicatorState() {
+        // Cold load with nothing displayed yet -> standard cold overlay, no badge spinner.
+        let cold = FullScreenLoadingIndicatorState.resolve(
+            isVideo: false,
+            hasFailure: false,
+            hasDisplayedCurrentURL: false,
+            isRenderingFullPreview: true,
+            displayedImageMatchesEditMode: false,
+            renderEdits: true,
+            hasEdits: true
+        )
+        #expect(cold == .loadingCold)
+        #expect(cold.centerOverlayText == "Loading…")
+        #expect(!cold.showsBadgeSpinner)
+
+        // Unedited thumbnail shown while edited RAW is still rendering -> both center overlay
+        // ("Rendering edits…") and top-left badge spinner are shown.
+        let stalePlaceholder = FullScreenLoadingIndicatorState.resolve(
+            isVideo: false,
+            hasFailure: false,
+            hasDisplayedCurrentURL: true,
+            isRenderingFullPreview: true,
+            displayedImageMatchesEditMode: false,
+            renderEdits: true,
+            hasEdits: true
+        )
+        #expect(stalePlaceholder == .renderingEdits(showsCenterOverlay: true))
+        #expect(stalePlaceholder.centerOverlayText == "Rendering edits…")
+        #expect(stalePlaceholder.showsBadgeSpinner)
+
+        // Edited thumbnail already on screen while retina RAW sharpens -> no center blocker,
+        // subtle spinner in the top-left badge.
+        let upgradingEditedThumb = FullScreenLoadingIndicatorState.resolve(
+            isVideo: false,
+            hasFailure: false,
+            hasDisplayedCurrentURL: true,
+            isRenderingFullPreview: true,
+            displayedImageMatchesEditMode: true,
+            renderEdits: true,
+            hasEdits: true
+        )
+        #expect(upgradingEditedThumb == .renderingEdits(showsCenterOverlay: false))
+        #expect(upgradingEditedThumb.centerOverlayText == nil)
+        #expect(upgradingEditedThumb.showsBadgeSpinner)
+
+        // Toggled E off while original loads -> center overlay + badge spinner for original.
+        let loadingOriginal = FullScreenLoadingIndicatorState.resolve(
+            isVideo: false,
+            hasFailure: false,
+            hasDisplayedCurrentURL: true,
+            isRenderingFullPreview: true,
+            displayedImageMatchesEditMode: false,
+            renderEdits: false,
+            hasEdits: true
+        )
+        #expect(loadingOriginal == .loadingOriginal(showsCenterOverlay: true))
+        #expect(loadingOriginal.centerOverlayText == "Loading original…")
+        #expect(loadingOriginal.showsBadgeSpinner)
+
+        // Completed retina render -> idle.
+        let complete = FullScreenLoadingIndicatorState.resolve(
+            isVideo: false,
+            hasFailure: false,
+            hasDisplayedCurrentURL: true,
+            isRenderingFullPreview: false,
+            displayedImageMatchesEditMode: true,
+            renderEdits: true,
+            hasEdits: true
+        )
+        #expect(complete == .idle)
+        #expect(complete.centerOverlayText == nil)
+        #expect(!complete.showsBadgeSpinner)
+    }
+
     @Test("FaceSelectionState preview target resolves focused face for single and multi-select")
     func faceSelectionPreviewTargetResolution() {
         let state = FaceSelectionState()
