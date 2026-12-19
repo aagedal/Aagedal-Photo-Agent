@@ -23,6 +23,9 @@ final class CollectionViewGridController: NSViewController, NSCollectionViewDele
     var isActivePane = true {
         didSet {
             collectionView?.isActivePane = isActivePane
+            if isActivePane != oldValue {
+                collectionView?.refreshVisibleSelections(scrollToActive: false)
+            }
             guard isActivePane, !oldValue else { return }
             // Activated from pane chrome or the tab bar: keyboard follows the active pane.
             DispatchQueue.main.async { [weak self] in self?.takeKeyboardFocusIfAppropriate() }
@@ -224,7 +227,8 @@ final class CollectionViewGridController: NSViewController, NSCollectionViewDele
             showOriginals: viewModel.showOriginalThumbnails,
             imageFile: imageFile,
             isSelected: isSelected,
-            isActive: isActive
+            isActive: isActive,
+            isActivePane: isActivePane
         )
         item.thumbnailView.onAccessibilityPress = { [weak self] in
             self?.selectItemFromAccessibility(url)

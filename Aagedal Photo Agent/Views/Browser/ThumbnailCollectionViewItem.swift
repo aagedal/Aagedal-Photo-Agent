@@ -62,7 +62,8 @@ final class ThumbnailCollectionViewItem: NSCollectionViewItem {
         showOriginals: Bool,
         imageFile: ImageFile,
         isSelected: Bool,
-        isActive: Bool
+        isActive: Bool,
+        isActivePane: Bool = true
     ) {
         let urlChanged = currentURL != data.url
         let downloadBecameAvailable = isICloudDownloadPending && !imageFile.isICloudDownloadPending
@@ -70,7 +71,7 @@ final class ThumbnailCollectionViewItem: NSCollectionViewItem {
         currentURL = data.url
         isICloudDownloadPending = imageFile.isICloudDownloadPending
         thumbnailView.configure(with: data)
-        thumbnailView.updateSelection(isSelected: isSelected, isActive: isActive)
+        thumbnailView.updateSelection(isSelected: isSelected, isActive: isActive, isActivePane: isActivePane)
         thumbnailView.setAccessibilityElement(true)
         thumbnailView.setAccessibilityRole(.button)
         thumbnailView.setAccessibilityLabel(imageFile.filename)
