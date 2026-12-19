@@ -54,15 +54,24 @@ final class ThumbnailCollectionView: NSCollectionView {
         return direct.ids == selectedIDs && direct.active == activeURL
     }
 
-    /// Synchronously updates selection visuals on all visible cells and scrolls to the anchor.
+    /// Synchronously updates selection visuals on all visible cells and optionally scrolls to the anchor.
     /// Accepts explicit parameters so CALayer updates can happen before @Observable state changes.
-    func refreshVisibleSelections(selectedIDs: Set<URL>, activeURL: URL?) {
+    func refreshVisibleSelections(
+        selectedIDs: Set<URL>,
+        activeURL: URL?,
+        scrollToActive: Bool = true
+    ) {
         guard let viewModel else { return }
 
-        Self.refreshSelection(in: Array(visibleItems()), selectedIDs: selectedIDs, activeURL: activeURL)
+        Self.refreshSelection(
+            in: Array(visibleItems()),
+            selectedIDs: selectedIDs,
+            activeURL: activeURL,
+            isActivePane: isActivePane
+        )
 
         // Scroll to active item if needed
-        if let activeURL, let index = viewModel.urlToVisibleIndex[activeURL] {
+        if scrollToActive, let activeURL, let index = viewModel.urlToVisibleIndex[activeURL] {
             let indexPath = IndexPath(item: index, section: 0)
             scrollToItemIfNeeded(at: indexPath)
         }
@@ -73,7 +82,8 @@ final class ThumbnailCollectionView: NSCollectionView {
     static func refreshSelection(
         in items: [NSCollectionViewItem],
         selectedIDs: Set<URL>,
-        activeURL: URL?
+        activeURL: URL?,
+        isActivePane: Bool = true
     ) {
         for item in items {
             guard let thumbnailItem = item as? ThumbnailCollectionViewItem,
@@ -81,15 +91,20 @@ final class ThumbnailCollectionView: NSCollectionView {
             let isSelected = selectedIDs.contains(url)
             thumbnailItem.thumbnailView.updateSelection(
                 isSelected: isSelected,
-                isActive: isSelected && url == activeURL
+                isActive: isSelected && url == activeURL,
+                isActivePane: isActivePane
             )
         }
     }
 
-    /// Convenience: refresh from current viewModel state (used by observeSelection and context menu).
-    func refreshVisibleSelections() {
+    /// Convenience: refresh from current viewModel state (used by observeSelection, pane activation, and context menu).
+    func refreshVisibleSelections(scrollToActive: Bool = true) {
         guard let viewModel else { return }
-        refreshVisibleSelections(selectedIDs: viewModel.selectedImageIDs, activeURL: viewModel.lastClickedImageURL)
+        refreshVisibleSelections(
+            selectedIDs: viewModel.selectedImageIDs,
+            activeURL: viewModel.lastClickedImageURL,
+            scrollToActive: scrollToActive
+        )
     }
 
     /// Scrolls to the item only if it is more than half outside the visible area.

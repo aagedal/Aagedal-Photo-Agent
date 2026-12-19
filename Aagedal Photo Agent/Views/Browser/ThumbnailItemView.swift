@@ -65,6 +65,7 @@ final class ThumbnailItemView: NSView {
     private var accessibilitySelectedState = false
     private var isSelectedState = false
     private var isActiveState = false
+    private var isActivePaneState = true
     private var hasAppliedSelection = false
     /// Height reserved below the image for the filename + rating/label row. Must match the
     /// controller's cell-height math (CollectionViewGridController.textAreaHeight).
@@ -415,33 +416,73 @@ final class ThumbnailItemView: NSView {
 
     // MARK: - Selection
 
-    func updateSelection(isSelected: Bool, isActive: Bool) {
-        guard !hasAppliedSelection || isSelected != isSelectedState || isActive != isActiveState else {
+    /// Resolves border and background tint colors for a selected thumbnail cell.
+    /// Active panes use the system accent color; inactive split panes desaturate to neutral
+    /// gray so the user can immediately tell which split pane and image is active.
+    static func selectionColors(isActivePane: Bool) -> (border: NSColor, background: NSColor) {
+        if isActivePane {
+            return (
+                border: NSColor.controlAccentColor,
+                background: NSColor.controlAccentColor.withAlphaComponent(0.2)
+            )
+        }
+        let neutralGray = NSColor(name: nil) { appearance in
+            let isDark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            let white: CGFloat = isDark ? 0.56 : 0.50
+            return NSColor(srgbRed: white, green: white, blue: white, alpha: 1.0)
+        }
+        return (
+            border: neutralGray.withAlphaComponent(0.85),
+            background: neutralGray.withAlphaComponent(0.14)
+        )
+    }
+
+    func updateSelection(isSelected: Bool, isActive: Bool, isActivePane: Bool = true) {
+        guard !hasAppliedSelection
+            || isSelected != isSelectedState
+            || isActive != isActiveState
+            || isActivePane != isActivePaneState else {
             return
         }
         hasAppliedSelection = true
         isSelectedState = isSelected
         isActiveState = isActive
+        isActivePaneState = isActivePane
 
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        applySelectionLayerAppearance()
 
-        if isSelected {
-            layer?.backgroundColor = NSColor.controlAccentColor.withAlphaComponent(0.2).cgColor
-            layer?.borderColor = NSColor.controlAccentColor.cgColor
-            layer?.borderWidth = isActive ? 3 : 1
-        } else {
-            layer?.backgroundColor = NSColor.clear.cgColor
-            layer?.borderColor = NSColor.clear.cgColor
-            layer?.borderWidth = 0
-        }
-
-        CATransaction.commit()
         let selectionChanged = accessibilitySelectedState != isSelected
         accessibilitySelectedState = isSelected
         setAccessibilitySelected(isSelected)
         if selectionChanged {
             NSAccessibility.post(element: self, notification: .valueChanged)
+        }
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        if hasAppliedSelection {
+            applySelectionLayerAppearance()
+        }
+    }
+
+    private func applySelectionLayerAppearance() {
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+
+            if isSelectedState {
+                let colors = Self.selectionColors(isActivePane: isActivePaneState)
+                layer?.backgroundColor = colors.background.cgColor
+                layer?.borderColor = colors.border.cgColor
+                layer?.borderWidth = isActiveState ? 3 : 1
+            } else {
+                layer?.backgroundColor = NSColor.clear.cgColor
+                layer?.borderColor = NSColor.clear.cgColor
+                layer?.borderWidth = 0
+            }
+
+            CATransaction.commit()
         }
     }
 
@@ -520,7 +561,7 @@ final class ThumbnailItemView: NSView {
         downloadStatusField.isHidden = true
         setThumbnail(nil)
         hasAppliedSelection = false
-        updateSelection(isSelected: false, isActive: false)
+        updateSelection(isSelected: false, isActive: false, isActivePane: true)
         toolTip = nil
         setAccessibilityLabel(nil)
         setAccessibilityIdentifier(nil)
