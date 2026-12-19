@@ -1433,9 +1433,7 @@ final class MetalEditPipeline: @unchecked Sendable {
     /// Frees Core Image's cached programs/intermediates for this engine's contexts.
     nonisolated func clearCoreImageCaches() {
         ciContext.clearCaches()
-        let (precache, wb) = auxiliaryCIContextLock.withLock { (_precacheCIContext, _wbCIContext) }
-        precache?.clearCaches()
-        wb?.clearCaches()
+        auxiliaryCIContexts.clearCaches()
     }
 
     /// Test seam: number of per-render GPU textures (mask alpha, envelope scratch, AI mattes,
@@ -1825,27 +1823,51 @@ final class MetalEditPipeline: @unchecked Sendable {
     /// family (Apple and Mac2) caps a 2D texture at 16384 px per side, so we use that.
     nonisolated private static let maxTextureDimension = 16384
 
+    nonisolated private final class AuxiliaryCIContextStore: @unchecked Sendable {
+        private let lock = NSLock()
+        private var precache: CIContext?
+        private var wb: CIContext?
+
+        func precacheContext(create: () -> CIContext) -> CIContext {
+            if let existing = lock.withLock({ precache }) { return existing }
+            let created = create()
+            return lock.withLock {
+                if let existing = precache { return existing }
+                precache = created
+                return created
+            }
+        }
+
+        func wbContext(create: () -> CIContext) -> CIContext {
+            if let existing = lock.withLock({ wb }) { return existing }
+            let created = create()
+            return lock.withLock {
+                if let existing = wb { return existing }
+                wb = created
+                return created
+            }
+        }
+
+        func clearCaches() {
+            let (precacheContext, wbContext) = lock.withLock { (precache, wb) }
+            precacheContext?.clearCaches()
+            wbContext?.clearCaches()
+        }
+    }
+
     private let ciContext: CIContext
-    private let auxiliaryCIContextLock = NSLock()
-    nonisolated(unsafe) private var _precacheCIContext: CIContext?
-    nonisolated(unsafe) private var _wbCIContext: CIContext?
+    private let auxiliaryCIContexts = AuxiliaryCIContextStore()
 
     /// Dedicated CIContext for background adjacent-image precaching so slow background RAW
     /// demosaics never lock-contend with foreground `makeSourceTexture` uploads. Created
     /// lazily off-main on first precache use instead of blocking MainActor in `init`.
     nonisolated private var precacheCIContext: CIContext {
-        if let existing = auxiliaryCIContextLock.withLock({ _precacheCIContext }) {
-            return existing
-        }
-        let created = CIContext(mtlDevice: device, options: [
-            .workingFormat: CIFormat.RGBAh,
-            .workingColorSpace: Self.colorSpace,
-            .cacheIntermediates: false,
-        ])
-        return auxiliaryCIContextLock.withLock {
-            if let existing = _precacheCIContext { return existing }
-            _precacheCIContext = created
-            return created
+        auxiliaryCIContexts.precacheContext {
+            CIContext(mtlDevice: device, options: [
+                .workingFormat: CIFormat.RGBAh,
+                .workingColorSpace: Self.colorSpace,
+                .cacheIntermediates: false,
+            ])
         }
     }
 
@@ -1853,17 +1875,11 @@ final class MetalEditPipeline: @unchecked Sendable {
     /// (typically during the detached `warmupCIContext()` task) so `init` doesn't pay for
     /// extra `CIContext` setup synchronously on MainActor.
     nonisolated private var wbCIContext: CIContext {
-        if let existing = auxiliaryCIContextLock.withLock({ _wbCIContext }) {
-            return existing
-        }
-        let created = CIContext(mtlDevice: device, options: [
-            .workingFormat: CIFormat.RGBAf,
-            .workingColorSpace: Self.colorSpace,
-        ])
-        return auxiliaryCIContextLock.withLock {
-            if let existing = _wbCIContext { return existing }
-            _wbCIContext = created
-            return created
+        auxiliaryCIContexts.wbContext {
+            CIContext(mtlDevice: device, options: [
+                .workingFormat: CIFormat.RGBAf,
+                .workingColorSpace: Self.colorSpace,
+            ])
         }
     }
 
