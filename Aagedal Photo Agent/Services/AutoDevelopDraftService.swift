@@ -217,6 +217,10 @@ nonisolated struct AutoDevelopAnalysisSample: Sendable {
     var vlmGuidance: AutoDevelopVLMGuidance?
     let detectedFaceCount: Int
     let primaryFaceCount: Int
+    /// Sum of normalized Vision bounding-box areas for primary face(s) in `0...1`.
+    /// Vision's face box covers the face only (excluding hair/neck/shoulders), so ~0.06 is a
+    /// head-and-shoulders portrait and >= 0.10 is a close-up portrait where the face dominates.
+    let primaryFaceAreaFraction: Float
     let context: AutoDevelopSourceContext
 
     init(
@@ -232,6 +236,7 @@ nonisolated struct AutoDevelopAnalysisSample: Sendable {
         vlmGuidance: AutoDevelopVLMGuidance? = nil,
         detectedFaceCount: Int = 0,
         primaryFaceCount: Int = 0,
+        primaryFaceAreaFraction: Float = 0,
         context: AutoDevelopSourceContext = AutoDevelopSourceContext()
     ) {
         self.width = width
@@ -246,6 +251,7 @@ nonisolated struct AutoDevelopAnalysisSample: Sendable {
         self.vlmGuidance = vlmGuidance
         self.detectedFaceCount = detectedFaceCount
         self.primaryFaceCount = primaryFaceCount
+        self.primaryFaceAreaFraction = primaryFaceAreaFraction
         self.context = context
     }
 }
@@ -461,6 +467,7 @@ nonisolated struct AutoDevelopDraftService: Sendable {
         var scenePrior = AutoDevelopScenePrior()
         var detectedFaceCount = 0
         var primaryFaceCount = 0
+        var primaryFaceAreaFraction: Float = 0
         var sceneImageOut: CGImage?
 
         if options.useFaceDetection || options.adjustTone || options.mode == .advanced {
@@ -482,6 +489,7 @@ nonisolated struct AutoDevelopDraftService: Sendable {
                     )
                     detectedFaceCount = faceExtraction.detectedCount
                     primaryFaceCount = faceExtraction.primaryCount
+                    primaryFaceAreaFraction = faceExtraction.primaryAreaFraction
                     faceSkinPixels = faceExtraction.skinPixels
                     faceHighlightPixels = faceExtraction.highlightPixels
                 }
@@ -523,6 +531,7 @@ nonisolated struct AutoDevelopDraftService: Sendable {
             scenePrior: scenePrior,
             detectedFaceCount: detectedFaceCount,
             primaryFaceCount: primaryFaceCount,
+            primaryFaceAreaFraction: primaryFaceAreaFraction,
             context: context
         )
         return (sample, sceneImageOut)
@@ -633,6 +642,7 @@ nonisolated struct AutoDevelopDraftService: Sendable {
     private struct FaceSkinExtraction {
         var detectedCount: Int
         var primaryCount: Int
+        var primaryAreaFraction: Float
         var skinPixels: [SIMD3<Float>]
         var highlightPixels: [SIMD3<Float>]
     }
@@ -648,10 +658,10 @@ nonisolated struct AutoDevelopDraftService: Sendable {
         do {
             try handler.perform([request])
         } catch {
-            return FaceSkinExtraction(detectedCount: 0, primaryCount: 0, skinPixels: [], highlightPixels: [])
+            return FaceSkinExtraction(detectedCount: 0, primaryCount: 0, primaryAreaFraction: 0, skinPixels: [], highlightPixels: [])
         }
         guard let observations = request.results, !observations.isEmpty else {
-            return FaceSkinExtraction(detectedCount: 0, primaryCount: 0, skinPixels: [], highlightPixels: [])
+            return FaceSkinExtraction(detectedCount: 0, primaryCount: 0, primaryAreaFraction: 0, skinPixels: [], highlightPixels: [])
         }
 
         // Filter out tiny crowd background faces and low-confidence detections.
@@ -676,7 +686,7 @@ nonisolated struct AutoDevelopDraftService: Sendable {
         }
 
         guard let maxWeight = scored.map(\.weight).max(), maxWeight > 0 else {
-            return FaceSkinExtraction(detectedCount: observations.count, primaryCount: 0, skinPixels: [], highlightPixels: [])
+            return FaceSkinExtraction(detectedCount: observations.count, primaryCount: 0, primaryAreaFraction: 0, skinPixels: [], highlightPixels: [])
         }
 
         // Keep primary subject face(s) — prominent faces within 35% of the top face's score.
@@ -687,7 +697,10 @@ nonisolated struct AutoDevelopDraftService: Sendable {
 
         var skinPixels: [SIMD3<Float>] = []
         var highlightPixels: [SIMD3<Float>] = []
+        var primaryAreaFraction: Float = 0
         for item in primaryFaces {
+            let box = item.observation.boundingBox
+            primaryAreaFraction += Float(box.width * box.height)
             let samples = sampleSkinPixels(
                 for: item.observation,
                 linearPixels: linearPixels,
@@ -701,6 +714,7 @@ nonisolated struct AutoDevelopDraftService: Sendable {
         return FaceSkinExtraction(
             detectedCount: observations.count,
             primaryCount: primaryFaces.count,
+            primaryAreaFraction: min(primaryAreaFraction, 1.0),
             skinPixels: skinPixels,
             highlightPixels: highlightPixels
         )
@@ -1175,6 +1189,7 @@ nonisolated struct AutoDevelopDraftService: Sendable {
                 scenePixels: wbScene,
                 facePixels: options.useFaceDetection ? wbFace : [],
                 faceHighlightPixels: options.useFaceDetection ? wbFaceHighlights : [],
+                primaryFaceAreaFraction: options.useFaceDetection ? sample.primaryFaceAreaFraction : 0,
                 salientPixels: wbSalient,
                 foregroundPixels: wbForeground,
                 backgroundPixels: wbBackground,
@@ -1452,8 +1467,9 @@ nonisolated struct AutoDevelopDraftService: Sendable {
 
         let sceneWeight: Float = sceneIlluminant != nil ? min(totalWeight, 1.0) : 0
         let skinWeight: Float = skinAnchor != nil ? 0.55 : 0
-        // Prior trusts camera As Shot unless cues agree on a genuine cast.
-        let priorWeight: Float = 0.08
+        // Gentle regularization toward As Shot so flat/ambiguous scenes stay stable while
+        // genuine multi-cue casts reach neutral cleanly before `dampFactor` applies editorial damping.
+        let priorWeight: Float = 0.015
 
         func cost(_ temp: Double, _ tint: Double) -> Float {
             let m = Self.extractWBMatrix(temperature: temp, tint: tint, reference: reference)
@@ -1557,7 +1573,7 @@ nonisolated struct AutoDevelopDraftService: Sendable {
             let baseMatrix = Self.extractWBMatrix(temperature: dampedTemp, tint: dampedTint, reference: reference)
             if let skinMetric = Self.vectorscopeSkinAngleOffset(for: baseMatrix * skin),
                skinMetric.chromaRadius >= 0.015,
-               skinMetric.angleOffset > -1.1 && skinMetric.angleOffset < 2.2 {
+               skinMetric.angleOffset > -1.45 && skinMetric.angleOffset < 2.2 {
                 let needsGreenCorrection = skinMetric.angleOffset > Self.skinCorridorMaxGreenOffset
                 let needsMagentaCorrection = skinMetric.angleOffset < Self.skinCorridorMaxMagentaOffset
                 if needsGreenCorrection || needsMagentaCorrection {
@@ -1909,6 +1925,7 @@ nonisolated struct AutoDevelopDraftService: Sendable {
         scenePixels: [SIMD3<Float>],
         facePixels: [SIMD3<Float>],
         faceHighlightPixels: [SIMD3<Float>],
+        primaryFaceAreaFraction: Float = 0,
         salientPixels: [SIMD3<Float>],
         foregroundPixels: [SIMD3<Float>] = [],
         backgroundPixels: [SIMD3<Float>] = [],
@@ -2125,6 +2142,19 @@ nonisolated struct AutoDevelopDraftService: Sendable {
             return subjMid < 0.32 && bgP85 > 0.72
         }()
 
+        // Prominent portrait face coverage: Vision's bounding box covers the face only
+        // (excluding hair/neck/shoulders), so ~4–6% is head-and-shoulders and >= 10% is a close-up.
+        // When a face fills a large portion of the frame, it becomes the primary exposure factor
+        // rather than letting small/moderate bright background lights or screens hold the face dark.
+        let faceProminence: Float = useFace
+            ? min(max((primaryFaceAreaFraction - 0.04) / 0.06, 0), 1)
+            : 0
+        let faceIsPrimarySubject = faceProminence >= 0.35 // >= ~6% face bounding-box area
+        let faceHasIsolatedBackgroundLights = useFace
+            && !faceContainsBrightest
+            && initial.p95 < 0.58
+            && initial.p995 >= 0.78
+
         // Clean editorial slider budgets:
         // - Primary shaping is done via Exposure and Contrast.
         // - Highlights & Shadows stay within ±40.
@@ -2137,21 +2167,38 @@ nonisolated struct AutoDevelopDraftService: Sendable {
         // ── Step 2A: Global Exposure (primary brightness / face anchor) ──
         // Allow bright white gallery walls to reach ~94.5% when lifting underexposed light skin,
         // while keeping a tighter ~89% wall ceiling for melanin-rich darker skin.
-        let maxHighlightP95: Float = hasHDRHeadroom ? 0.992 : (0.945 - 0.055 * melaninWeight)
+        // When a prominent face dominates the frame (or isolated ceiling lights sit in a dark room),
+        // prioritize exposing the face cleanly while always protecting the face's own highlights.
+        let baseMaxHighlightP95: Float = hasHDRHeadroom ? 0.992 : (0.945 - 0.055 * melaninWeight)
+        let maxHighlightP95: Float = (melaninWeight < 0.25 && faceProminence > 0)
+            ? baseMaxHighlightP95 + (0.985 - baseMaxHighlightP95) * faceProminence
+            : baseMaxHighlightP95
         let maxHighlightP98: Float = hasHDRHeadroom ? 0.995 : 0.975
         let maxHighlightP99: Float = hasHDRHeadroom ? 0.998 : 0.965
+        let enforceBackgroundPeakGuard = !(faceIsPrimarySubject || faceHasIsolatedBackgroundLights)
+        let enforceBackgroundP95Guard = !(faceProminence >= 0.85 && melaninWeight < 0.25)
+        let maxFaceEV: Double = (faceIsPrimarySubject || faceHasIsolatedBackgroundLights)
+            ? (hasHDRHeadroom ? 2.60 : 2.35)
+            : 1.35
+
+        func faceExposureBlockedByBackground(_ s: LumaStats) -> Bool {
+            if enforceBackgroundP95Guard && s.p95 > maxHighlightP95 { return true }
+            if enforceBackgroundPeakGuard && (s.p98 > maxHighlightP98 || s.p99 > maxHighlightP99) { return true }
+            return false
+        }
+
         if let targetFace = targetFaceLuma {
-            let solvedEV = binarySearch(low: -1.5, high: 1.35, iterations: 12, fallback: 0) { ev in
+            let solvedEV = binarySearch(low: -1.5, high: maxFaceEV, iterations: 12, fallback: 0) { ev in
                 var trial = params
                 trial.exposure = ev
                 let s = measure(trial)
                 guard let f = s.faceLitLuma else { return 0 }
-                // Protect sunlit side-profile faces, forehead hotspots, and large bright surfaces
-                // (e.g. a white gallery wall behind a darker-skinned subject — never blow out 5%
-                // of an SDR frame with global Exposure).
+                // Always protect sunlit side-profile faces and forehead hotspots; also guard
+                // background highlights unless a large primary face or isolated background light
+                // fixtures should yield to exposing the subject's face.
                 if ev > 0 && f < targetFace {
                     if faceHighlightsTooHot(s) { return .infinity }
-                    if s.p95 > maxHighlightP95 || s.p98 > maxHighlightP98 || s.p99 > maxHighlightP99 {
+                    if faceExposureBlockedByBackground(s) {
                         return .infinity
                     }
                 }
@@ -2472,16 +2519,19 @@ nonisolated struct AutoDevelopDraftService: Sendable {
         if let targetFace = targetFaceLuma, let faceNow = afterSh.faceLitLuma,
            abs(faceNow - targetFace) > 0.025 {
             let baseEV = params.exposure
+            let fineMaxEV = (faceIsPrimarySubject || faceHasIsolatedBackgroundLights)
+                ? min(maxFaceEV + 0.25, baseEV + 0.40)
+                : min(1.8, baseEV + 0.40)
             let fineEV = binarySearch(
                 low: max(-1.5, baseEV - 0.40),
-                high: min(1.8, baseEV + 0.40),
+                high: fineMaxEV,
                 iterations: 8,
                 fallback: baseEV
             ) { ev in
                 var trial = params
                 trial.exposure = ev
                 let s = measure(trial)
-                if ev > baseEV && (s.p95 > maxHighlightP95 || s.p98 > maxHighlightP98 || s.p99 > maxHighlightP99 || faceHighlightsTooHot(s)) {
+                if ev > baseEV && (faceExposureBlockedByBackground(s) || faceHighlightsTooHot(s)) {
                     return .infinity
                 }
                 return (s.faceLitLuma ?? targetFace) - targetFace
@@ -2528,7 +2578,7 @@ nonisolated struct AutoDevelopDraftService: Sendable {
             faceToSceneRatio: computedFaceToSceneRatio,
             initialP95: initial.p95,
             clippedFraction: clippedFraction,
-            isUnderexposedWithLightFixtures: isUnderexposedWithLightFixtures
+            isUnderexposedWithLightFixtures: isUnderexposedWithLightFixtures || faceHasIsolatedBackgroundLights
         )
     }
 
