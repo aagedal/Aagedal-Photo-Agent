@@ -102,6 +102,29 @@ struct FullScreenShortcutTests {
         #expect(labelOverlay.contains(".accessibilityIdentifier(\"fullScreen.colorLabel.\\(label.rawValue)\")"))
         #expect(labelOverlay.contains("picker \\(showLabelPicker ? \"expanded\" : \"collapsed\")"))
     }
+
+    @Test("Shared photo deletion alert auto-selects Move to Trash as default action and clears state on Cancel")
+    func photoDeletionAlertDefaultActionContract() throws {
+        let workspace = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let source = try String(
+            contentsOf: workspace.appendingPathComponent(
+                "Aagedal Photo Agent/Views/Browser/FullScreenImageView.swift"
+            ),
+            encoding: .utf8
+        )
+
+        let modifier = try #require(source.slice(
+            from: "private struct ImageDeletionConfirmationModifier",
+            through: "extension View {"
+        ))
+        #expect(modifier.contains("Button(\"Move to Trash\")"))
+        #expect(!modifier.contains("Button(\"Move to Trash\", role: .destructive)"))
+        #expect(modifier.contains(".keyboardShortcut(.defaultAction)"))
+        #expect(modifier.contains("Button(\"Cancel\", role: .cancel)"))
+        #expect(modifier.contains("viewModel.cancelDeleteConfirmation()"))
+    }
 }
 
 private extension String {

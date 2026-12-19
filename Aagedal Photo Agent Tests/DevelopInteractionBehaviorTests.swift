@@ -480,6 +480,33 @@ struct DevelopInteractionBehaviorTests {
         #expect(viewModel.images.isEmpty)
     }
 
+    @Test("Cancelling or leaving full screen clears a pending full-screen deletion target")
+    @MainActor
+    func cancelDeleteConfirmationClearsFullScreenTarget() async {
+        let images = urls.prefix(3).map { ImageFile(url: $0) }
+        let viewModel = BrowserViewModel(imageTrashHandler: TrashStub())
+        viewModel.images = images
+        await Task.yield()
+        viewModel.applySelection(ids: Set(images.map(\.url)), active: images[1].url)
+        viewModel.isFullScreen = true
+
+        viewModel.confirmDeleteFullScreenImage()
+        #expect(viewModel.showDeleteConfirmation)
+        #expect(viewModel.deleteConfirmationCount == 1)
+
+        viewModel.cancelDeleteConfirmation()
+        #expect(!viewModel.showDeleteConfirmation)
+        #expect(viewModel.deleteConfirmationCount == 3)
+
+        // Closing full screen while a full-screen confirmation is active dismisses it instead
+        // of handing a stale full-screen target to the browser window's alert host.
+        viewModel.confirmDeleteFullScreenImage()
+        #expect(viewModel.showDeleteConfirmation)
+        viewModel.isFullScreen = false
+        #expect(!viewModel.showDeleteConfirmation)
+        #expect(viewModel.deleteConfirmationCount == 3)
+    }
+
     @Test("A second file operation waits for the running one instead of cancelling it")
     @MainActor
     func fileOperationsAreSerialized() async {
