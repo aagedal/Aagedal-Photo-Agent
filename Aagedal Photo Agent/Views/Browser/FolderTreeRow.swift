@@ -280,10 +280,8 @@ struct FolderTreeRow: View {
             }
 
         case .favoriteChild, .locationChild:
-            if section == .locationChild {
-                addToFavoritesButton
-                Divider()
-            }
+            addToFavoritesButton
+            Divider()
             Button("Rename...") {
                 viewModel.promptRenameSubfolder(url)
             }
