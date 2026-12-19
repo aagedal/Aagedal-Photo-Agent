@@ -1227,6 +1227,167 @@ struct FullScreenImageCacheTests {
         #expect(result == nil)
         #expect(cache.cachedImage(for: url, orientation: 1, renderToken: "edited-v1", isEdited: true) == nil)
     }
+
+    @Test("prioritizeForegroundNavigation cancels stale prefetches while preserving an active target prefetch")
+    func prioritizeForegroundNavigationCancelsOthersAndKeepsTarget() async throws {
+        let targetURL = try makeTempPNG()
+        let staleURL = try makeTempPNG()
+        defer {
+            try? FileManager.default.removeItem(at: targetURL.deletingLastPathComponent())
+            try? FileManager.default.removeItem(at: staleURL.deletingLastPathComponent())
+        }
+        let pixels = try #require(FullScreenImageCache.loadDownsampled(from: targetURL, maxPixelSize: 256))
+        let targetEntered = AsyncStream<Void>.makeStream()
+        let release = AsyncStream<Void>.makeStream()
+        let cache = FullScreenImageCache(
+            memoryCoordinator: isolatedPrefetchCoordinator(),
+            previewDecoder: { url, _, _, _ in
+                if url == targetURL {
+                    targetEntered.continuation.yield(())
+                }
+                for await _ in release.stream { break }
+                return pixels
+            },
+            prefetchRenderWorker: EditedPreviewRenderWorker()
+        )
+        let placeholder = URL(fileURLWithPath: "/tmp/placeholder-\(UUID().uuidString).jpg")
+        cache.startPrefetch(
+            currentIndex: 0,
+            images: [placeholder, targetURL, staleURL],
+            direction: .forward,
+            screenMaxPx: 256
+        )
+        for await _ in targetEntered.stream { break }
+
+        cache.prioritizeForegroundNavigation(to: targetURL)
+        release.continuation.yield(())
+        release.continuation.finish()
+
+        #expect(await cache.awaitPrefetchedImage(for: targetURL) != nil)
+        #expect(cache.cachedImage(for: staleURL) == nil)
+        targetEntered.continuation.finish()
+    }
+
+    @Test("prioritizeForegroundNavigation drops queued target prefetch when shared worker is occupied by a different URL")
+    func prioritizeForegroundNavigationDropsQueuedTargetBehindOccupiedWorker() async throws {
+        let occupiedURL = try makeTempPNG()
+        let targetURL = try makeTempPNG()
+        defer {
+            try? FileManager.default.removeItem(at: occupiedURL.deletingLastPathComponent())
+            try? FileManager.default.removeItem(at: targetURL.deletingLastPathComponent())
+        }
+        let pixels = try #require(FullScreenImageCache.loadDownsampled(from: targetURL, maxPixelSize: 256))
+        let worker = EditedPreviewRenderWorker()
+        let releaseOccupied = AsyncStream<Void>.makeStream()
+        let targetEntered = AsyncStream<Void>.makeStream()
+        let cache = FullScreenImageCache(
+            memoryCoordinator: isolatedPrefetchCoordinator(),
+            previewDecoder: { url, _, _, _ in
+                if url == targetURL {
+                    targetEntered.continuation.yield(())
+                    for await _ in releaseOccupied.stream { break }
+                }
+                return pixels
+            },
+            prefetchRenderWorker: worker
+        )
+        let placeholder = URL(fileURLWithPath: "/tmp/placeholder-\(UUID().uuidString).jpg")
+        // Simulate an active non-preemptible RAW decode on the shared worker for another photo.
+        let occupiedToken = worker.beginDecode(for: occupiedURL)
+        defer { worker.endDecode(occupiedToken) }
+        #expect(worker.isOccupiedByDifferentURL(than: targetURL))
+        #expect(!worker.isOccupiedByDifferentURL(than: occupiedURL))
+
+        cache.startPrefetch(
+            currentIndex: 0,
+            images: [placeholder, targetURL],
+            direction: .forward,
+            screenMaxPx: 256
+        )
+        for await _ in targetEntered.stream { break }
+
+        // Navigating to targetURL while another URL occupies the shared serial worker drops the
+        // queued target prefetch so foreground decode starts immediately instead of stalling.
+        cache.prioritizeForegroundNavigation(to: targetURL)
+        #expect(await cache.awaitPrefetchedImage(for: targetURL) == nil)
+
+        releaseOccupied.continuation.yield(())
+        releaseOccupied.continuation.finish()
+        targetEntered.continuation.finish()
+    }
+
+    @Test("awaitPrefetchedImage returns promptly on caller cancellation without cancelling the shared prefetch")
+    func awaitPrefetchedImageHonorsCallerCancellation() async throws {
+        let url = try makeTempPNG()
+        defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+        let pixels = try #require(FullScreenImageCache.loadDownsampled(from: url, maxPixelSize: 256))
+        let entered = AsyncStream<Void>.makeStream()
+        let release = AsyncStream<Void>.makeStream()
+        let cache = FullScreenImageCache(
+            memoryCoordinator: isolatedPrefetchCoordinator(),
+            previewDecoder: { _, _, _, _ in
+                entered.continuation.yield(())
+                for await _ in release.stream { break }
+                return pixels
+            }
+        )
+        let placeholder = URL(fileURLWithPath: "/tmp/placeholder-\(UUID().uuidString).jpg")
+        cache.startPrefetch(
+            currentIndex: 0,
+            images: [placeholder, url],
+            direction: .forward,
+            screenMaxPx: 256
+        )
+        for await _ in entered.stream { break }
+
+        let cancelledCaller = Task {
+            await cache.awaitPrefetchedImage(for: url)
+        }
+        let liveCaller = Task {
+            await cache.awaitPrefetchedImage(for: url)
+        }
+        await Task.yield()
+        cancelledCaller.cancel()
+
+        // The cancelled caller must wake up immediately while the prefetch is still blocked.
+        #expect(await cancelledCaller.value == nil)
+
+        // Releasing the prefetch still delivers the decoded image to the live caller.
+        release.continuation.yield(())
+        release.continuation.finish()
+        #expect(await liveCaller.value != nil)
+        entered.continuation.finish()
+    }
+
+    @Test("FullScreenForegroundDecodeGate bounds concurrent decodes and hands permits newest-first")
+    func foregroundDecodeGateBoundsAndPrioritizesNewest() async {
+        let gate = FullScreenForegroundDecodeGate(limit: 2)
+        #expect(await gate.acquire())
+        #expect(await gate.acquire())
+
+        let cancelledIntermediate = Task { await gate.acquire() }
+        let earlierLive = Task { await gate.acquire() }
+        while await gate.pendingWaiterCount < 2 {
+            await Task.yield()
+        }
+        let newestLive = Task { await gate.acquire() }
+        while await gate.pendingWaiterCount < 3 {
+            await Task.yield()
+        }
+
+        cancelledIntermediate.cancel()
+        #expect(await cancelledIntermediate.value == false)
+
+        // Release one slot: the newest navigation target receives it ahead of older waiters.
+        await gate.release()
+        #expect(await newestLive.value == true)
+
+        await gate.release()
+        #expect(await earlierLive.value == true)
+
+        await gate.release()
+        await gate.release()
+    }
 }
 
 @Suite("ThumbnailDecodeGate")
