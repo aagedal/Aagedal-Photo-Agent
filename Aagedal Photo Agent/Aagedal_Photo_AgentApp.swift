@@ -287,6 +287,7 @@ struct Aagedal_Photo_AgentApp: App {
                 Button("Auto Draft") {
                     commandRouter.send(.autoDraftSelected(.all))
                 }
+                .keyboardShortcut(keyboardProfile.menuShortcut(for: .autoDraft))
 
                 Button("Reset All Edits") {
                     commandRouter.send(.resetAllEdits)

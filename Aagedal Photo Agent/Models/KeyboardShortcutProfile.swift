@@ -174,6 +174,7 @@ nonisolated enum KeyboardShortcutCommand: String, CaseIterable, Codable, Sendabl
     case rotateCounterclockwise
     case addNewMask
     case removeOrResetSelectedEditLayer
+    case autoDraft
     case resetAllEdits
     case removeAllIPTC
     case processVariablesSelected
@@ -246,6 +247,7 @@ nonisolated enum KeyboardShortcutCommand: String, CaseIterable, Codable, Sendabl
         case .rotateCounterclockwise: "Rotate Left"
         case .addNewMask: "Add New Mask"
         case .removeOrResetSelectedEditLayer: "Remove or Reset Selected Edit Layer"
+        case .autoDraft: "Auto Draft"
         case .resetAllEdits: "Reset All Edits"
         case .removeAllIPTC: "Remove All IPTC Metadata"
         case .processVariablesSelected: "Process Variables"
@@ -328,6 +330,7 @@ nonisolated enum KeyboardShortcutCommand: String, CaseIterable, Codable, Sendabl
         case .rotateCounterclockwise: .image
         case .addNewMask: .develop
         case .removeOrResetSelectedEditLayer: .develop
+        case .autoDraft: .develop
         case .resetAllEdits: .develop
         case .removeAllIPTC: .metadata
         case .processVariablesSelected: .metadata
@@ -404,6 +407,7 @@ nonisolated enum KeyboardShortcutCommand: String, CaseIterable, Codable, Sendabl
         case .rotateCounterclockwise: "Rotate ↺"
         case .addNewMask: "New Mask"
         case .removeOrResetSelectedEditLayer: "Remove Layer"
+        case .autoDraft: "Auto Draft"
         case .resetAllEdits: "Reset Edits"
         case .removeAllIPTC: "Strip IPTC"
         case .processVariablesSelected: "Variables"
@@ -456,6 +460,7 @@ nonisolated enum KeyboardShortcutCommand: String, CaseIterable, Codable, Sendabl
         case .rotateCounterclockwise: .init(key: "r", modifiers: [.command, .shift])
         case .addNewMask: .init(key: "j", modifiers: .command)
         case .removeOrResetSelectedEditLayer: .init(key: "delete", modifiers: [.control, .option])
+        case .autoDraft: .init(key: "a", modifiers: [.command, .shift])
         case .processVariablesSelected: .init(key: "p", modifiers: .command)
         case .processVariablesAll: .init(key: "p", modifiers: [.command, .shift])
         case .writeAllPendingMetadata: .init(key: "w", modifiers: [.command, .shift])
