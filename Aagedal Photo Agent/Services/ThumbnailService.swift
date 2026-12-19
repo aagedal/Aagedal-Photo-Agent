@@ -146,8 +146,23 @@ final class ThumbnailService {
         let task: Task<NSImage?, Never>
         var consumers: Set<UUID>
     }
+    private struct RetainedFolderThumbnails {
+        let folderKey: String
+        var expiresAt: ContinuousClock.Instant
+        var originals: [URL: NSImage]
+        var edited: [URL: NSImage]
+        var totalCost: Int
+    }
+    /// How long thumbnails from recently left folders stay strongly retained (within the
+    /// coordinator's thumbnail memory budget) so switching back and forth avoids re-decoding
+    /// even if `NSCache` aggressively evicts idle entries.
+    static let defaultRecentFolderRetentionTTL: Duration = .seconds(300)
+    private static let maxRetainedFolders = 4
+
     @ObservationIgnored private var inFlightTasks: [URL: InFlightRequest] = [:]
     @ObservationIgnored private var editedInFlightTasks: [URL: InFlightRequest] = [:]
+    @ObservationIgnored private var retainedFolders: [RetainedFolderThumbnails] = []
+    @ObservationIgnored private var retainedFolderCostLimit: Int = 0
     private let thumbnailSize = CGSize(width: 240, height: 240)
     @ObservationIgnored private let memoryCoordinator: ImageMemoryCoordinator
     @ObservationIgnored private let originalThumbnailLoader: OriginalThumbnailLoader?
@@ -194,19 +209,121 @@ final class ThumbnailService {
         let perVariant = max(0, totalLimit / 2)
         cache.totalCostLimit = perVariant
         editedCache.totalCostLimit = perVariant
+        retainedFolderCostLimit = perVariant
+        trimRetainedFolders()
+    }
+
+    /// Snapshots already-decoded thumbnails for `folderURL` into a short-lived, memory-bounded
+    /// retention store so switching back to this folder within `ttl` reuses them immediately
+    /// without re-decoding even if `NSCache` evicted them in the meantime.
+    func retainFolderThumbnails(
+        for folderURL: URL,
+        urls: [URL],
+        ttl: Duration = defaultRecentFolderRetentionTTL,
+        now: ContinuousClock.Instant = .now
+    ) {
+        pruneExpiredRetainedFolders(now: now)
+        let folderKey = folderURL.resolvingSymlinksInPath().standardizedFileURL.path
+        let existing = retainedFolders.first { $0.folderKey == folderKey }
+        retainedFolders.removeAll { $0.folderKey == folderKey }
+        guard !urls.isEmpty, retainedFolderCostLimit > 0 else { return }
+
+        var originals: [URL: NSImage] = [:]
+        var edited: [URL: NSImage] = [:]
+        var cost = 0
+
+        for url in urls {
+            if let img = cache.object(forKey: url as NSURL) ?? existing?.originals[url] {
+                let c = Self.decodedCost(of: img)
+                if cost + c <= retainedFolderCostLimit {
+                    originals[url] = img
+                    cost += c
+                }
+            }
+            if let img = editedCache.object(forKey: url as NSURL) ?? existing?.edited[url] {
+                let c = Self.decodedCost(of: img)
+                if cost + c <= retainedFolderCostLimit {
+                    edited[url] = img
+                    cost += c
+                }
+            }
+        }
+        guard !originals.isEmpty || !edited.isEmpty else { return }
+
+        retainedFolders.append(RetainedFolderThumbnails(
+            folderKey: folderKey,
+            expiresAt: now + ttl,
+            originals: originals,
+            edited: edited,
+            totalCost: cost
+        ))
+        trimRetainedFolders()
+    }
+
+    /// Number of non-expired folders currently pinned in the recent-folder retention store.
+    func retainedFolderCount(now: ContinuousClock.Instant = .now) -> Int {
+        pruneExpiredRetainedFolders(now: now)
+        return retainedFolders.count
+    }
+
+    private func pruneExpiredRetainedFolders(now: ContinuousClock.Instant = .now) {
+        retainedFolders.removeAll { $0.expiresAt <= now }
+    }
+
+    private func trimRetainedFolders() {
+        while retainedFolders.count > Self.maxRetainedFolders {
+            retainedFolders.removeFirst()
+        }
+        var total = retainedFolders.reduce(0) { $0 + $1.totalCost }
+        while total > retainedFolderCostLimit, !retainedFolders.isEmpty {
+            total -= retainedFolders.removeFirst().totalCost
+        }
+    }
+
+    private func retainedThumbnail(
+        for url: URL,
+        edited: Bool,
+        now: ContinuousClock.Instant = .now
+    ) -> NSImage? {
+        guard !retainedFolders.isEmpty else { return nil }
+        var hasExpired = false
+        var found: NSImage?
+        for entry in retainedFolders.reversed() {
+            if entry.expiresAt <= now {
+                hasExpired = true
+                continue
+            }
+            if let image = edited ? entry.edited[url] : entry.originals[url] {
+                found = image
+                break
+            }
+        }
+        if hasExpired {
+            pruneExpiredRetainedFolders(now: now)
+        }
+        if let found {
+            let cost = Self.decodedCost(of: found)
+            if edited {
+                editedCache.setObject(found, forKey: url as NSURL, cost: cost)
+            } else {
+                cache.setObject(found, forKey: url as NSURL, cost: cost)
+            }
+        }
+        return found
     }
 
     /// Returns the best available thumbnail. Checks editedCache first unless preferOriginal is true.
     func thumbnail(for url: URL, preferOriginal: Bool = false) -> NSImage? {
-        if !preferOriginal, let edited = editedCache.object(forKey: url as NSURL) {
+        if !preferOriginal,
+           let edited = editedCache.object(forKey: url as NSURL) ?? retainedThumbnail(for: url, edited: true) {
             return edited
         }
-        return cache.object(forKey: url as NSURL)
+        return cache.object(forKey: url as NSURL) ?? retainedThumbnail(for: url, edited: false)
     }
 
     /// Checks whether an edited thumbnail exists in cache for the given URL.
     func hasEditedThumbnail(for url: URL) -> Bool {
-        editedCache.object(forKey: url as NSURL) != nil
+        editedCache.object(forKey: url as NSURL) != nil || retainedThumbnail(for: url, edited: true) != nil
     }
 
     /// Loads or generates the original (unedited) thumbnail for a URL.
@@ -222,7 +339,7 @@ final class ThumbnailService {
         for url: URL,
         priority: ThumbnailDecodeGate.Priority = .visible
     ) async -> NSImage? {
-        if let cached = cache.object(forKey: url as NSURL) {
+        if let cached = cache.object(forKey: url as NSURL) ?? retainedThumbnail(for: url, edited: false) {
             return cached
         }
 
@@ -312,7 +429,7 @@ final class ThumbnailService {
         exifOrientation: Int,
         priority: ThumbnailDecodeGate.Priority = .visible
     ) async -> NSImage? {
-        if let cached = editedCache.object(forKey: url as NSURL) {
+        if let cached = editedCache.object(forKey: url as NSURL) ?? retainedThumbnail(for: url, edited: true) {
             return cached
         }
 
@@ -551,6 +668,11 @@ final class ThumbnailService {
     /// Invalidates only the edited thumbnail for a URL (original remains cached).
     func invalidateEditedThumbnail(for url: URL) {
         editedCache.removeObject(forKey: url as NSURL)
+        for index in retainedFolders.indices {
+            if let removed = retainedFolders[index].edited.removeValue(forKey: url) {
+                retainedFolders[index].totalCost = max(0, retainedFolders[index].totalCost - Self.decodedCost(of: removed))
+            }
+        }
         // A URL alone no longer identifies this render after settings/orientation
         // change. Retire the old producer so a replacement cannot join it and its
         // late pixels cannot repopulate the edited cache.
@@ -563,6 +685,14 @@ final class ThumbnailService {
     func invalidateThumbnail(for url: URL) {
         cache.removeObject(forKey: url as NSURL)
         editedCache.removeObject(forKey: url as NSURL)
+        for index in retainedFolders.indices {
+            if let removed = retainedFolders[index].originals.removeValue(forKey: url) {
+                retainedFolders[index].totalCost = max(0, retainedFolders[index].totalCost - Self.decodedCost(of: removed))
+            }
+            if let removed = retainedFolders[index].edited.removeValue(forKey: url) {
+                retainedFolders[index].totalCost = max(0, retainedFolders[index].totalCost - Self.decodedCost(of: removed))
+            }
+        }
         inFlightTasks.removeValue(forKey: url)?.task.cancel()
         editedInFlightTasks.removeValue(forKey: url)?.task.cancel()
     }
@@ -580,18 +710,27 @@ final class ThumbnailService {
         // thumbnail disagreeing with the edit view. (RAW edited renders are the only ones
         // slow enough to lose this race, which is why uncropped/non-RAW files are unaffected.)
         editedInFlightTasks.removeValue(forKey: url)?.task.cancel()
-        if let existing = cache.object(forKey: url as NSURL),
+        if let existing = cache.object(forKey: url as NSURL) ?? retainedThumbnail(for: url, edited: false),
            let rotated = rotateImage90(existing, clockwise: clockwise) {
             cache.setObject(rotated, forKey: url as NSURL, cost: Self.decodedCost(of: rotated))
         } else {
             cache.removeObject(forKey: url as NSURL)
         }
         if !editedHasDisplayFrameArtwork,
-           let existing = editedCache.object(forKey: url as NSURL),
+           let existing = editedCache.object(forKey: url as NSURL) ?? retainedThumbnail(for: url, edited: true),
            let rotated = rotateImage90(existing, clockwise: clockwise) {
             editedCache.setObject(rotated, forKey: url as NSURL, cost: Self.decodedCost(of: rotated))
         } else {
             editedCache.removeObject(forKey: url as NSURL)
+        }
+        // Drop pre-rotation copies from the retained store so a later promotion can't revert it.
+        for index in retainedFolders.indices {
+            if let removed = retainedFolders[index].originals.removeValue(forKey: url) {
+                retainedFolders[index].totalCost = max(0, retainedFolders[index].totalCost - Self.decodedCost(of: removed))
+            }
+            if let removed = retainedFolders[index].edited.removeValue(forKey: url) {
+                retainedFolders[index].totalCost = max(0, retainedFolders[index].totalCost - Self.decodedCost(of: removed))
+            }
         }
     }
 
@@ -628,6 +767,7 @@ final class ThumbnailService {
     func clearCache() {
         cache.removeAllObjects()
         editedCache.removeAllObjects()
+        retainedFolders.removeAll()
         cancelInFlightWork()
     }
 
@@ -635,6 +775,12 @@ final class ThumbnailService {
     /// for changes such as the RAW decode profile that alter every edited render.
     func clearEditedCache() {
         editedCache.removeAllObjects()
+        for index in retainedFolders.indices {
+            let editedCost = retainedFolders[index].edited.values.reduce(0) { $0 + Self.decodedCost(of: $1) }
+            retainedFolders[index].edited.removeAll()
+            retainedFolders[index].totalCost = max(0, retainedFolders[index].totalCost - editedCost)
+        }
+        retainedFolders.removeAll { $0.originals.isEmpty && $0.edited.isEmpty }
         for request in editedInFlightTasks.values {
             request.task.cancel()
         }

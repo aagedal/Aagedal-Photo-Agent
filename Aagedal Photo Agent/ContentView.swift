@@ -463,7 +463,6 @@ struct ContentView: View {
     @State private var isShowingWriteAllC2PAWarning = false
     @State private var isShowingVariableRecovery = false
     @State private var c2paDetailPresentation: C2PADetailPresentation?
-    @State private var c2paValidation: C2PAValidationResult?
     @State private var pendingWriteAllC2PACount = 0
     @State private var saveTemplateName = ""
     @State private var saveDevelopTemplateName = ""
@@ -489,8 +488,7 @@ struct ContentView: View {
     /// full-screen window out, and only then construct the comparison workspace.
     @State private var opensComparisonAfterFullScreenDismissal = false
     @State private var faceSelectionState = FaceSelectionState()
-    @State private var technicalMetadata: TechnicalMetadata?
-    @State private var technicalMetadataCache: [URL: TechnicalMetadata] = [:]
+    @State private var technicalInspectorState = SidebarTechnicalInspectorState()
     @State private var technicalMetadataTask: Task<Void, Never>?
     @State private var technicalMetadataRequestID: UUID?
     @AppStorage(UserDefaultsKeys.scopesExpanded) private var scopesExpanded = true
@@ -634,12 +632,6 @@ struct ContentView: View {
                     onClose: { isShowingDeadlineProfileManager = false }
                 )
             }
-            .onChange(of: browserViewModel.selectedImageIDs) { _, _ in
-                // Closing the inspector cancels its validation task; validation is only
-                // meaningful for the image that opened it.
-                c2paDetailPresentation = nil
-                c2paValidation = nil
-            }
             .onChange(of: KeywordListsBackupService.shared.recoverableKeys.map(\.relativePath)) { _, keys in
                 // A keyword list read empty at launch while a backup exists.
                 // Offer to restore — once per launch, and never auto-write.
@@ -707,8 +699,14 @@ struct ContentView: View {
                 loadTechnicalMetadata: loadTechnicalMetadata,
                 performAfterMetadataFlush: performAfterBrowserEditorCommit,
                 selectAdjacentAnalysisImage: selectAdjacentAnalysisImage(offset:),
-                technicalMetadataCache: $technicalMetadataCache,
-                technicalMetadata: $technicalMetadata
+                onSelectionChanged: {
+                    if c2paDetailPresentation != nil { c2paDetailPresentation = nil }
+                    if technicalInspectorState.c2paValidation != nil {
+                        technicalInspectorState.c2paValidation = nil
+                    }
+                    cancelAdvancedExportPreparation()
+                },
+                technicalInspectorState: technicalInspectorState
             ))
             // Single source of truth for the develop-editor gate (multiple enter/exit sites set
             // `mainViewMode`). While editing, suppress speculative full-screen prefetch — its
@@ -939,8 +937,8 @@ struct ContentView: View {
                     ),
                     onSuccess: { presentation, reassociation in
                         for mapping in presentation.mappings {
-                            technicalMetadataCache.removeValue(forKey: mapping.sourceURL)
-                            technicalMetadataCache.removeValue(forKey: mapping.destinationURL)
+                            technicalInspectorState.technicalMetadataCache.removeValue(forKey: mapping.sourceURL)
+                            technicalInspectorState.technicalMetadataCache.removeValue(forKey: mapping.destinationURL)
                         }
                         let destinations = Dictionary(uniqueKeysWithValues: presentation.mappings.map {
                             ($0.sourceURL.standardizedFileURL, $0.destinationURL.standardizedFileURL)
@@ -973,18 +971,18 @@ struct ContentView: View {
                     },
                     onFailureOrCancellation: { result in
                         for item in request.items {
-                            technicalMetadataCache.removeValue(forKey: item.sourceImageURL)
+                            technicalInspectorState.technicalMetadataCache.removeValue(forKey: item.sourceImageURL)
                         }
                         for bundle in result.bundles {
                             if let destination = bundle.destinationImageURL {
-                                technicalMetadataCache.removeValue(forKey: destination)
+                                technicalInspectorState.technicalMetadataCache.removeValue(forKey: destination)
                             }
                         }
                         for residual in result.residuals {
-                            technicalMetadataCache.removeValue(forKey: residual.expectedSourceURL)
-                            technicalMetadataCache.removeValue(forKey: residual.intendedDestinationURL)
+                            technicalInspectorState.technicalMetadataCache.removeValue(forKey: residual.expectedSourceURL)
+                            technicalInspectorState.technicalMetadataCache.removeValue(forKey: residual.intendedDestinationURL)
                             if let current = residual.currentURL {
-                                technicalMetadataCache.removeValue(forKey: current)
+                                technicalInspectorState.technicalMetadataCache.removeValue(forKey: current)
                             }
                         }
                         browserViewModel.recoverAfterRenameFailure(result, request: request)
@@ -1001,8 +999,8 @@ struct ContentView: View {
                 C2PADetailSheet(
                     imageURL: presentation.imageURL,
                     readService: browserViewModel.metadataReadService,
-                    initialValidation: c2paValidation,
-                    onValidationChanged: { c2paValidation = $0 }
+                    initialValidation: technicalInspectorState.c2paValidation,
+                    onValidationChanged: { technicalInspectorState.c2paValidation = $0 }
                 )
             }
     }
@@ -1272,9 +1270,6 @@ struct ContentView: View {
                      .restoreCaptionEditorFocus:
                     break
                 }
-            }
-            .onChange(of: browserViewModel.selectedImageIDs) {
-                cancelAdvancedExportPreparation()
             }
     }
 
@@ -2612,15 +2607,6 @@ struct ContentView: View {
         }
     }
 
-    /// Same predicate as `selectedAnalysisImage != nil` without scanning (and observing)
-    /// every row: a selected, supported photo that is in the current folder.
-    private var hasAnalyzableSelection: Bool {
-        let indexed = browserViewModel.urlToImageIndex
-        return browserViewModel.selectedImageIDs.contains {
-            indexed[$0] != nil && SupportedImageFormats.isSupported(url: $0)
-        }
-    }
-
     private var selectedAnalysisImage: ImageFile? {
         AnalysisSelectionResolver.image(
             images: browserViewModel.images,
@@ -2740,11 +2726,10 @@ struct ContentView: View {
 
             // Right column: faces-in-image + metadata (full height)
             VStack(spacing: 0) {
-                ImageFacesSection(
+                BrowserImageFacesSection(
                     viewModel: faceRecognitionViewModel,
                     settingsViewModel: settingsViewModel,
-                    selectedImageURL: browserViewModel.lastClickedImageURL,
-                    selectedCount: browserViewModel.selectedImageIDs.count
+                    browserViewModel: browserViewModel
                 )
 
                 MetadataPanel(
@@ -2818,88 +2803,23 @@ struct ContentView: View {
     }
 
     /// Workspace navigation is independent of the browser's saved pane layout.
+    /// Isolated in its own view so selection changes don't invalidate `ContentView.body`.
     private var workspaceMenu: some View {
-        Menu {
-            Button(action: returnToBrowserWorkspace) {
-                Label("Browser", systemImage: mainViewMode == .browser ? "checkmark" : "photo.on.rectangle")
-            }
-
-            Button {
-                openEditWorkspace()
-            } label: {
-                Label("Develop", systemImage: mainViewMode == .editing ? "checkmark" : "slider.horizontal.3")
-            }
-            .disabled(!browserViewModel.hasVisiblePhoto)
-
-            Divider()
-            Button {
-                openCaptionWorkspace()
-            } label: {
-                Label(
-                    "Caption Workspace",
-                    systemImage: mainViewMode == .caption ? "checkmark" : "text.below.photo"
-                )
-            }
-            .disabled(!browserViewModel.hasVisiblePhoto)
-
-            if MainViewMode.isDeadlineAvailable {
-                Button {
-                    openDeadlineWorkspace()
-                } label: {
-                    Label(
-                        "Deadline Workspace",
-                        systemImage: mainViewMode == .deadline ? "checkmark" : "paperplane"
-                    )
-                }
-                .disabled(!browserViewModel.hasVisiblePhoto)
-            }
-
-            Button {
-                openImageAnalysis()
-            } label: {
-                Label(
-                    "Image Analysis",
-                    systemImage: mainViewMode == .imageAnalysis
-                        ? "checkmark"
-                        : "waveform.path.ecg.rectangle"
-                )
-            }
-            .disabled(!hasAnalyzableSelection)
-
-            Button {
-                openComparison()
-            } label: {
-                Label(
-                    "Compare Two Images",
-                    systemImage: mainViewMode == .comparison
-                        ? "checkmark"
-                        : "rectangle.split.2x1"
-                )
-            }
-            .disabled(selectedComparisonImages == nil)
-
-            Button {
+        WorkspaceMenuView(
+            mainViewMode: mainViewMode,
+            browserViewModel: browserViewModel,
+            onSelectBrowser: returnToBrowserWorkspace,
+            onSelectDevelop: openEditWorkspace,
+            onSelectCaption: openCaptionWorkspace,
+            onSelectDeadline: openDeadlineWorkspace,
+            onSelectAnalysis: openImageAnalysis,
+            onSelectComparison: openComparison,
+            onSelectMetadataReview: {
                 leaveEditWorkspaceIfNeeded {
                     mainViewMode = .metadataReview
                 }
-            } label: {
-                Label("Metadata Review", systemImage: mainViewMode == .metadataReview ? "checkmark" : "list.bullet.rectangle")
             }
-        } label: {
-            Label("Workspace", systemImage: {
-                switch mainViewMode {
-                case .caption: "text.below.photo"
-                case .deadline: "paperplane"
-                case .imageAnalysis: "waveform.path.ecg.rectangle"
-                case .comparison: "rectangle.split.2x1"
-                case .metadataReview: "list.bullet.rectangle"
-                case .editing: "slider.horizontal.3"
-                default: "photo.on.rectangle"
-                }
-            }())
-        }
-        .help("Switch workspace")
-        .accessibilityLabel("Workspace")
+        )
     }
 
     /// Layout changes only rearrange the browser panes; they never switch workspaces.
@@ -3766,102 +3686,23 @@ struct ContentView: View {
                     .padding(.vertical, 6)
             }
 
-            if browserViewModel.selectedImageIDs.count == 1,
-               let selectedImage = browserViewModel.selectedImages.first {
-                Divider()
-                VStack(alignment: .leading, spacing: 8) {
-                    ScopeDisplayView(
-                        scopeViewModel: scopeViewModel,
-                        isExpanded: $scopesExpanded
-                    )
-                    .onChange(of: scopesExpanded) { _, expanded in
-                        if expanded { reloadBrowseScopeImage() }
-                    }
-                    Divider()
-                    if let meta = technicalMetadata, meta.hasC2PA {
-                        C2PAMetadataView(metadata: meta, validation: c2paValidation) {
-                            loadC2PADetail()
-                        }
-                        Divider()
-                    }
-                    TechnicalMetadataView(
-                        metadata: technicalMetadata,
-                        fileSize: selectedImage.fileSize,
-                        orientation: selectedImage.exifOrientation,
-                        croppedResolution: croppedResolutionString(
-                            metadata: technicalMetadata,
-                            orientation: selectedImage.exifOrientation
-                        )
-                    )
-                }
-                .contextMenu {
-                    Button("Reveal in Finder") {
-                        revealInFinder(selectedImage.url)
-                    }
-                }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 8)
-                .onReceive(NotificationCenter.default.publisher(for: .scopeSourceImageDidChange)) { notification in
-                    let update = ScopeSourceImageUpdate(notification: notification)
-                    scopeViewModel.updateImage(update?.image)
-                    // Auto-select waveform scale and display gamut from settings
-                    if let isHDR = update?.isHDR {
-                        scopeViewModel.waveformScale = isHDR ? .nits : .percentage
-                        scopeViewModel.displayGamut = isHDR
-                            ? settingsViewModel.exportColorGamutHDR
-                            : settingsViewModel.exportColorGamutSDR
-                    }
-                }
-                .onReceive(NotificationCenter.default.publisher(for: .editSliderDragStateChanged)) { notification in
-                    if let isDragging = notification.userInfo?["isDragging"] as? Bool {
-                        scopeViewModel.isDragMode = isDragging
-                    }
-                }
-                .onChange(of: commandRouter.latestDelivery) { _, delivery in
-                    guard let delivery, !CaptionWorkspaceFlushCoordinator.shared.isTransitioning else { return }
-                    switch delivery.command {
-                    case .setScopeMode(let mode):
-                        scopeViewModel.scopeMode = mode
-                    case .toggleGamutClipping:
-                        scopeViewModel.showClippedGamut.toggle()
-                    case .openFolder, .openRecentFolder, .setRating, .setLabel,
-                         .renderSelected, .advancedExportSelected, .renderAll,
-                         .saveAsJPEG, .saveAsPNG, .archiveRAW,
-                         .selectPreviousImage, .selectNextImage,
-                         .rotateClockwise, .rotateCounterclockwise,
-                         .renameSelected, .duplicateSelected,
-                         .autoDraftSelected, .resetAllEdits, .removeAllIPTC,
-                         .showImport, .showWebImport, .backupEditedFiles, .backupEditedFilesForFolder,
-                         .openInInternalEditor, .openInExternalEditor,
-                         .deleteSelected, .moveRejectedToFolder,
-                         .addNewMask, .removeOrResetSelectedEditLayer, .toggleHDR,
-                         .uploadSelected, .uploadAll,
-                         .processVariablesSelected, .processVariablesAll, .transcribeVoiceMemosSelected,
-                         .showTemplatePalette, .applyTemplateShortcut, .applyDevelopTemplate,
-                         .writeAllPendingMetadata, .openCaptionWorkspace,
-                         .renderAndSignSelected, .copyIPTCMetadata, .pasteIPTCMetadata,
-                         .showVariableReference, .showRawMetadata, .showStructuredKeywords,
-                         .showKnownPeopleDatabase, .revealFolderInSidebar, .browserTab,
-                         .restoreCaptionEditorFocus:
-                        break
-                    }
-                }
-                .onChange(of: settingsViewModel.exportColorGamutSDR) { _, newValue in
-                    if scopeViewModel.waveformScale == .percentage {
-                        scopeViewModel.targetGamut = newValue
-                    }
-                }
-                .onChange(of: settingsViewModel.exportColorGamutHDR) { _, newValue in
-                    if scopeViewModel.waveformScale == .nits {
-                        scopeViewModel.targetGamut = newValue
-                    }
-                }
-                .onChange(of: settingsViewModel.showOriginalThumbnails) { _, newValue in
-                    // A global preference: every split pane follows it, not just the active one.
-                    for pane in panes.panes where pane.showOriginalThumbnails != newValue {
-                        pane.showOriginalThumbnails = newValue
-                    }
-                }
+            SidebarTechnicalInspectorSection(
+                browserViewModel: browserViewModel,
+                inspectorState: technicalInspectorState,
+                scopeViewModel: scopeViewModel,
+                settingsViewModel: settingsViewModel,
+                commandRouter: commandRouter,
+                scopesExpanded: $scopesExpanded,
+                onReloadBrowseScope: reloadBrowseScopeImage,
+                onLoadC2PADetail: loadC2PADetail,
+                onRevealInFinder: revealInFinder,
+                croppedResolutionString: croppedResolutionString(metadata:orientation:)
+            )
+        }
+        .onChange(of: settingsViewModel.showOriginalThumbnails) { _, newValue in
+            // A global preference: every split pane follows it, not just the active one.
+            for pane in panes.panes where pane.showOriginalThumbnails != newValue {
+                pane.showOriginalThumbnails = newValue
             }
         }
         .frame(minWidth: 180)
@@ -4442,7 +4283,7 @@ struct ContentView: View {
 
         guard browserViewModel.selectedImageIDs.count == 1,
               let image = browserViewModel.selectedImages.first else {
-            technicalMetadata = nil
+            technicalInspectorState.technicalMetadata = nil
             loadScopeImage(for: nil)
             return
         }
@@ -4450,8 +4291,8 @@ struct ContentView: View {
         // Load scope for browse mode (edit mode posts its own notification)
         loadBrowseScopeImage(for: image)
 
-        if let cached = technicalMetadataCache[image.url] {
-            technicalMetadata = cached
+        if let cached = technicalInspectorState.technicalMetadataCache[image.url] {
+            technicalInspectorState.technicalMetadata = cached
             return
         }
 
@@ -4459,7 +4300,7 @@ struct ContentView: View {
         let hasC2PA = image.hasC2PA
         let readService = browserViewModel.metadataReadService
         // Do not leave the previous image's inspector values visible while this selection loads.
-        technicalMetadata = nil
+        technicalInspectorState.technicalMetadata = nil
         technicalMetadataTask = Task {
             let fastResult = await TechnicalMetadataFastLoadService.shared.load(
                 imageURL: url,
@@ -4473,7 +4314,7 @@ struct ContentView: View {
                   snapshot.requestID == requestID,
                   snapshot.imageURL == url else { return }
             let fast = snapshot.metadata
-            technicalMetadata = fast
+            technicalInspectorState.technicalMetadata = fast
 
             // Always enrich from SwiftExif for formats ImageIO cannot fully parse and for
             // MakerNote-only fields. The fast path already read native dimensions/profile,
@@ -4486,7 +4327,7 @@ struct ContentView: View {
                   browserViewModel.selectedImages.first?.url == url else {
                 if technicalMetadataRequestID == requestID,
                    browserViewModel.selectedImages.first?.url == url {
-                    technicalMetadataCache[url] = fast
+                    technicalInspectorState.technicalMetadataCache[url] = fast
                 }
                 return
             }
@@ -4495,8 +4336,8 @@ struct ContentView: View {
             let merged = fast.hasCameraInfo
                 ? fast.mergingTechnicalExtras(from: exifMeta)
                 : fast.mergingCameraFields(from: exifMeta)
-            technicalMetadataCache[url] = merged
-            technicalMetadata = merged
+            technicalInspectorState.technicalMetadataCache[url] = merged
+            technicalInspectorState.technicalMetadata = merged
         }
     }
 
@@ -4599,7 +4440,7 @@ struct ContentView: View {
 
     private func loadC2PADetail() {
         guard let image = browserViewModel.selectedImages.first else { return }
-        c2paValidation = nil
+        technicalInspectorState.c2paValidation = nil
         // Present first; the sheet owns its loading and retry lifecycle so a
         // slow or failed C2PA read can never make the user's action go silent.
         c2paDetailPresentation = C2PADetailPresentation(imageURL: image.url)
@@ -5509,12 +5350,12 @@ struct ContentViewModifiers: ViewModifier {
     let performAfterMetadataFlush: (@escaping @MainActor () -> Void) -> Void
     /// Previous/Next Image while Image Analysis is shown (offset -1 or 1).
     let selectAdjacentAnalysisImage: (Int) -> Void
-    @Binding var technicalMetadataCache: [URL: TechnicalMetadata]
-    @Binding var technicalMetadata: TechnicalMetadata?
+    let onSelectionChanged: () -> Void
+    let technicalInspectorState: SidebarTechnicalInspectorState
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.openSettings) private var openSettings
     @State private var selectionLoadTask: Task<Void, Never>?
-    private let selectionDebounceNanoseconds: UInt64 = 200_000_000
+    @State private var lastSelectionChangeInstant: ContinuousClock.Instant?
     private let perfLog = Logger(subsystem: "com.aagedal.photo-agent", category: "MetadataPerf")
 
     private var comparisonFocusedImage: ImageFile? {
@@ -5619,6 +5460,7 @@ struct ContentViewModifiers: ViewModifier {
     func body(content: Content) -> some View {
         let base = content
             .onChange(of: browserViewModel.selectedImageIDs) { oldValue, _ in
+                onSelectionChanged()
                 if !oldValue.isEmpty {
                     MetadataAutomaticSaveBoundary.perform(.selectionChange, in: mainViewMode,
                         viewModel: metadataViewModel, captionFlush: {}) {
@@ -5644,15 +5486,21 @@ struct ContentViewModifiers: ViewModifier {
                 // scope loads so stepping through photos doesn't contend with full-screen decoding.
                 // Selection metadata reconciles once when Full Screen closes.
                 guard !browserViewModel.isFullScreen else { return }
+                let now = ContinuousClock.now
+                let elapsed = lastSelectionChangeInstant.map { $0.duration(to: now) }
+                lastSelectionChangeInstant = now
                 let selected = browserViewModel.selectedImages
-                // In Develop mode, single-image navigation benefits from an immediate metadata
-                // load (cancelling any superseded task) instead of waiting 200 ms before unlocking
-                // the inspector and applying HDR preference.
-                let debounceNs: UInt64 = mainViewMode == .editing ? 20_000_000 : selectionDebounceNanoseconds
+                let debounceNs = BrowserSelectionDebouncePolicy.delayNanoseconds(
+                    isEditing: mainViewMode == .editing,
+                    isEmptySelection: selected.isEmpty,
+                    elapsedSincePreviousChange: elapsed
+                )
                 selectionLoadTask = Task {
                     let selectionStart = ContinuousClock.now
                     perfLog.info("[Selection] onChange — \(selected.count) image(s)")
-                    try? await Task.sleep(nanoseconds: debounceNs)
+                    if debounceNs > 0 {
+                        try? await Task.sleep(nanoseconds: debounceNs)
+                    }
                     guard !Task.isCancelled, !browserViewModel.isFullScreen else { return }
                     let debounceMs = selectionStart.elapsedMilliseconds()
                     perfLog.info("[Selection] debounce done — \(debounceMs)ms, dispatching loadMetadata")
@@ -5742,8 +5590,8 @@ struct ContentViewModifiers: ViewModifier {
                 }
             }
             .onChange(of: browserViewModel.currentFolderURL) {
-                technicalMetadataCache.removeAll()
-                technicalMetadata = nil
+                technicalInspectorState.technicalMetadataCache.removeAll()
+                technicalInspectorState.technicalMetadata = nil
                 if let folderURL = browserViewModel.currentFolderURL {
                     faceRecognitionViewModel.loadFaceData(
                         for: folderURL,
@@ -5985,4 +5833,264 @@ private func discardRAWDecodeCaches(_ browserViewModel: BrowserViewModel) {
 @MainActor
 private final class MainWindowHeightBox {
     var height: CGFloat = 0
+}
+
+/// Isolated observable state for the sidebar's technical-metadata and C2PA inspector so
+/// fast/merged metadata updates don't re-evaluate `ContentView.body` or the sidebar folder tree.
+@Observable
+final class SidebarTechnicalInspectorState {
+    var technicalMetadata: TechnicalMetadata?
+    var c2paValidation: C2PAValidationResult?
+    @ObservationIgnored var technicalMetadataCache: [URL: TechnicalMetadata] = [:]
+}
+
+/// Adaptive debounce for inspector / technical metadata loads after a browser selection change.
+/// Isolated clicks and single arrow taps start loading after one frame (16 ms) so the
+/// selection highlight paints first without a 200 ms stall, while rapid scrubbing / key-repeat
+/// coalesces at 120 ms so intermediate photos don't trigger redundant disk reads.
+nonisolated enum BrowserSelectionDebouncePolicy {
+    static let rapidSelectionThreshold: Duration = .milliseconds(180)
+    static let settledDelayNanoseconds: UInt64 = 16_000_000
+    static let scrubbingDelayNanoseconds: UInt64 = 120_000_000
+    static let editingDelayNanoseconds: UInt64 = 20_000_000
+
+    static func delayNanoseconds(
+        isEditing: Bool,
+        isEmptySelection: Bool,
+        elapsedSincePreviousChange: Duration?
+    ) -> UInt64 {
+        if isEmptySelection { return 0 }
+        if isEditing { return editingDelayNanoseconds }
+        if let elapsed = elapsedSincePreviousChange, elapsed < rapidSelectionThreshold {
+            return scrubbingDelayNanoseconds
+        }
+        return settledDelayNanoseconds
+    }
+}
+
+/// Isolated host for `ImageFacesSection` so reading `lastClickedImageURL` and
+/// `selectedImageCount` does not invalidate `ContentView.body` on every selection change.
+private struct BrowserImageFacesSection: View {
+    let viewModel: FaceRecognitionViewModel
+    let settingsViewModel: SettingsViewModel
+    let browserViewModel: BrowserViewModel
+
+    var body: some View {
+        ImageFacesSection(
+            viewModel: viewModel,
+            settingsViewModel: settingsViewModel,
+            selectedImageURL: browserViewModel.lastClickedImageURL,
+            selectedCount: browserViewModel.selectedImageCount
+        )
+    }
+}
+
+/// Isolated workspace switcher toolbar menu so selection-dependent menu item enablement
+/// doesn't invalidate `ContentView.body` or observe `visibleImages`.
+private struct WorkspaceMenuView: View {
+    let mainViewMode: MainViewMode
+    let browserViewModel: BrowserViewModel
+    let onSelectBrowser: () -> Void
+    let onSelectDevelop: () -> Void
+    let onSelectCaption: () -> Void
+    let onSelectDeadline: () -> Void
+    let onSelectAnalysis: () -> Void
+    let onSelectComparison: () -> Void
+    let onSelectMetadataReview: () -> Void
+
+    private var hasAnalyzableSelection: Bool {
+        guard browserViewModel.selectedImageCount > 0 else { return false }
+        let indexed = browserViewModel.urlToImageIndex
+        return browserViewModel.selectedImageIDs.contains {
+            indexed[$0] != nil && SupportedImageFormats.isSupported(url: $0)
+        }
+    }
+
+    private var canCompareSelection: Bool {
+        guard browserViewModel.selectedImageCount == 2 else { return false }
+        let visible = browserViewModel.urlToVisibleIndex
+        return browserViewModel.selectedImageIDs.allSatisfy {
+            visible[$0] != nil && SupportedImageFormats.isSupported(url: $0)
+        }
+    }
+
+    var body: some View {
+        Menu {
+            Button(action: onSelectBrowser) {
+                Label("Browser", systemImage: mainViewMode == .browser ? "checkmark" : "photo.on.rectangle")
+            }
+
+            Button(action: onSelectDevelop) {
+                Label("Develop", systemImage: mainViewMode == .editing ? "checkmark" : "slider.horizontal.3")
+            }
+            .disabled(!browserViewModel.hasVisiblePhoto)
+
+            Divider()
+            Button(action: onSelectCaption) {
+                Label(
+                    "Caption Workspace",
+                    systemImage: mainViewMode == .caption ? "checkmark" : "text.below.photo"
+                )
+            }
+            .disabled(!browserViewModel.hasVisiblePhoto)
+
+            if MainViewMode.isDeadlineAvailable {
+                Button(action: onSelectDeadline) {
+                    Label(
+                        "Deadline Workspace",
+                        systemImage: mainViewMode == .deadline ? "checkmark" : "paperplane"
+                    )
+                }
+                .disabled(!browserViewModel.hasVisiblePhoto)
+            }
+
+            Button(action: onSelectAnalysis) {
+                Label(
+                    "Image Analysis",
+                    systemImage: mainViewMode == .imageAnalysis
+                        ? "checkmark"
+                        : "waveform.path.ecg.rectangle"
+                )
+            }
+            .disabled(!hasAnalyzableSelection)
+
+            Button(action: onSelectComparison) {
+                Label(
+                    "Compare Two Images",
+                    systemImage: mainViewMode == .comparison
+                        ? "checkmark"
+                        : "rectangle.split.2x1"
+                )
+            }
+            .disabled(!canCompareSelection)
+
+            Button(action: onSelectMetadataReview) {
+                Label("Metadata Review", systemImage: mainViewMode == .metadataReview ? "checkmark" : "list.bullet.rectangle")
+            }
+        } label: {
+            Label("Workspace", systemImage: {
+                switch mainViewMode {
+                case .caption: "text.below.photo"
+                case .deadline: "paperplane"
+                case .imageAnalysis: "waveform.path.ecg.rectangle"
+                case .comparison: "rectangle.split.2x1"
+                case .metadataReview: "list.bullet.rectangle"
+                case .editing: "slider.horizontal.3"
+                default: "photo.on.rectangle"
+                }
+            }())
+        }
+        .help("Switch workspace")
+        .accessibilityLabel("Workspace")
+    }
+}
+
+/// Isolated sidebar bottom inspector (scopes, C2PA badge, technical metadata) so changing
+/// selection or completing fast/merged metadata reads never invalidates `ContentView.body`
+/// or the sidebar's folder tree.
+private struct SidebarTechnicalInspectorSection: View {
+    let browserViewModel: BrowserViewModel
+    let inspectorState: SidebarTechnicalInspectorState
+    let scopeViewModel: ScopeViewModel
+    let settingsViewModel: SettingsViewModel
+    let commandRouter: AppCommandRouter
+    @Binding var scopesExpanded: Bool
+    let onReloadBrowseScope: () -> Void
+    let onLoadC2PADetail: () -> Void
+    let onRevealInFinder: (URL) -> Void
+    let croppedResolutionString: (TechnicalMetadata?, Int) -> String?
+
+    var body: some View {
+        if browserViewModel.selectedImageIDs.count == 1,
+           let selectedImage = browserViewModel.selectedImages.first {
+            Divider()
+            VStack(alignment: .leading, spacing: 8) {
+                ScopeDisplayView(
+                    scopeViewModel: scopeViewModel,
+                    isExpanded: $scopesExpanded
+                )
+                .onChange(of: scopesExpanded) { _, expanded in
+                    if expanded { onReloadBrowseScope() }
+                }
+                Divider()
+                if let meta = inspectorState.technicalMetadata, meta.hasC2PA {
+                    C2PAMetadataView(metadata: meta, validation: inspectorState.c2paValidation) {
+                        onLoadC2PADetail()
+                    }
+                    Divider()
+                }
+                TechnicalMetadataView(
+                    metadata: inspectorState.technicalMetadata,
+                    fileSize: selectedImage.fileSize,
+                    orientation: selectedImage.exifOrientation,
+                    croppedResolution: croppedResolutionString(
+                        inspectorState.technicalMetadata,
+                        selectedImage.exifOrientation
+                    )
+                )
+            }
+            .contextMenu {
+                Button("Reveal in Finder") {
+                    onRevealInFinder(selectedImage.url)
+                }
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .onReceive(NotificationCenter.default.publisher(for: .scopeSourceImageDidChange)) { notification in
+                let update = ScopeSourceImageUpdate(notification: notification)
+                scopeViewModel.updateImage(update?.image)
+                // Auto-select waveform scale and display gamut from settings
+                if let isHDR = update?.isHDR {
+                    scopeViewModel.waveformScale = isHDR ? .nits : .percentage
+                    scopeViewModel.displayGamut = isHDR
+                        ? settingsViewModel.exportColorGamutHDR
+                        : settingsViewModel.exportColorGamutSDR
+                }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .editSliderDragStateChanged)) { notification in
+                if let isDragging = notification.userInfo?["isDragging"] as? Bool {
+                    scopeViewModel.isDragMode = isDragging
+                }
+            }
+            .onChange(of: commandRouter.latestDelivery) { _, delivery in
+                guard let delivery, !CaptionWorkspaceFlushCoordinator.shared.isTransitioning else { return }
+                switch delivery.command {
+                case .setScopeMode(let mode):
+                    scopeViewModel.scopeMode = mode
+                case .toggleGamutClipping:
+                    scopeViewModel.showClippedGamut.toggle()
+                case .openFolder, .openRecentFolder, .setRating, .setLabel,
+                     .renderSelected, .advancedExportSelected, .renderAll,
+                     .saveAsJPEG, .saveAsPNG, .archiveRAW,
+                     .selectPreviousImage, .selectNextImage,
+                     .rotateClockwise, .rotateCounterclockwise,
+                     .renameSelected, .duplicateSelected,
+                     .autoDraftSelected, .resetAllEdits, .removeAllIPTC,
+                     .showImport, .showWebImport, .backupEditedFiles, .backupEditedFilesForFolder,
+                     .openInInternalEditor, .openInExternalEditor,
+                     .deleteSelected, .moveRejectedToFolder,
+                     .addNewMask, .removeOrResetSelectedEditLayer, .toggleHDR,
+                     .uploadSelected, .uploadAll,
+                     .processVariablesSelected, .processVariablesAll, .transcribeVoiceMemosSelected,
+                     .showTemplatePalette, .applyTemplateShortcut, .applyDevelopTemplate,
+                     .writeAllPendingMetadata, .openCaptionWorkspace,
+                     .renderAndSignSelected, .copyIPTCMetadata, .pasteIPTCMetadata,
+                     .showVariableReference, .showRawMetadata, .showStructuredKeywords,
+                     .showKnownPeopleDatabase, .revealFolderInSidebar, .browserTab,
+                     .restoreCaptionEditorFocus:
+                    break
+                }
+            }
+            .onChange(of: settingsViewModel.exportColorGamutSDR) { _, newValue in
+                if scopeViewModel.waveformScale == .percentage {
+                    scopeViewModel.targetGamut = newValue
+                }
+            }
+            .onChange(of: settingsViewModel.exportColorGamutHDR) { _, newValue in
+                if scopeViewModel.waveformScale == .nits {
+                    scopeViewModel.targetGamut = newValue
+                }
+            }
+        }
+    }
 }

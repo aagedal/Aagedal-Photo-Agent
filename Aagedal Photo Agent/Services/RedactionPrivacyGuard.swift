@@ -28,6 +28,8 @@ enum RedactionPrivacyGuard {
         pairedRawMessage + " Export the RAW to share a blurred copy."
     static let externalEditorMessage =
         "The external editor will show the unblurred original — face blurs are app-only settings."
+    static let defaultAppMessage =
+        "The default app will show the unblurred original — face blurs are app-only settings."
     static let analysisExportMessage =
         "This export contains the unblurred original image."
 
@@ -144,6 +146,16 @@ enum RedactionPrivacyPrompt {
         return confirm(
             messageText: images.count == 1 ? "This Photo Has Face Blurs" : "Some Photos Have Face Blurs",
             informativeText: RedactionPrivacyGuard.externalEditorMessage,
+            confirmTitle: "Open Anyway"
+        )
+    }
+
+    /// Opening in the system default app hands the original file to another app.
+    static func confirmDefaultApp(for images: [ImageFile]) -> Bool {
+        guard images.contains(where: { RedactionPrivacyGuard.redactsIncludingSidecar($0) }) else { return true }
+        return confirm(
+            messageText: images.count == 1 ? "This Photo Has Face Blurs" : "Some Photos Have Face Blurs",
+            informativeText: RedactionPrivacyGuard.defaultAppMessage,
             confirmTitle: "Open Anyway"
         )
     }

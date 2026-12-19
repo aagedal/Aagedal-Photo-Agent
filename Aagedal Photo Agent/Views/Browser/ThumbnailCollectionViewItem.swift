@@ -34,12 +34,21 @@ final class ThumbnailCollectionViewItem: NSCollectionViewItem {
             }
     }
 
-    override func prepareForReuse() {
-        super.prepareForReuse()
+    deinit {
+        thumbnailLoadTask?.cancel()
+        voiceMemoStatusTask?.cancel()
+    }
+
+    func cancelTasks() {
         thumbnailLoadTask?.cancel()
         thumbnailLoadTask = nil
         voiceMemoStatusTask?.cancel()
         voiceMemoStatusTask = nil
+    }
+
+    override func prepareForReuse() {
+        super.prepareForReuse()
+        cancelTasks()
         currentURL = nil
         thumbnailView.reset()
         thumbnailView.setAccessibilityLabel(nil)
@@ -66,7 +75,7 @@ final class ThumbnailCollectionViewItem: NSCollectionViewItem {
         thumbnailView.setAccessibilityRole(.button)
         thumbnailView.setAccessibilityLabel(imageFile.filename)
         thumbnailView.setAccessibilityHelp(
-            "Rating \(imageFile.starRating.rawValue) of 5, \(imageFile.colorLabel.displayName) label. Use arrow keys to navigate and Space to open Full Screen."
+            "Rating \(imageFile.starRating.rawValue) of 5, \(imageFile.colorLabel.displayName) label. Use arrow keys to navigate, Space to open Full Screen, and Return to open in the default app."
         )
 
         thumbnailLoadTask?.cancel()

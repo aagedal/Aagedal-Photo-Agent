@@ -373,7 +373,15 @@ struct SettingsView: View {
                 .hidden()
         }
         .navigationSplitViewStyle(.balanced)
-        .frame(minWidth: 720, idealWidth: 760, minHeight: 560, idealHeight: 620)
+        .frame(
+            minWidth: SettingsWindowResizability.minContentSize.width,
+            idealWidth: 760,
+            maxWidth: .infinity,
+            minHeight: SettingsWindowResizability.minContentSize.height,
+            idealHeight: 620,
+            maxHeight: .infinity
+        )
+        .background(SettingsWindowResizabilityEnabler())
         .onAppear {
             applyRequestedDestination()
             if nativeInvocation.pendingReview != nil || nativeInvocation.pendingFaceReview != nil { showDestination(.automation) }
@@ -3087,5 +3095,58 @@ private struct TemplateImportConfirmationView: View {
         }
         .padding(20)
         .frame(width: 420)
+    }
+}
+
+/// Ensures the AppKit Settings window supports free resizing and the green zoom/expand
+/// button, even when SwiftUI's `Settings` scene applies non-resizable defaults.
+@MainActor
+enum SettingsWindowResizability {
+    static let minContentSize = NSSize(width: 720, height: 560)
+
+    static func configure(_ window: NSWindow) {
+        if !window.styleMask.contains(.resizable) {
+            window.styleMask.insert(.resizable)
+        }
+        if let zoomButton = window.standardWindowButton(.zoomButton), !zoomButton.isEnabled {
+            zoomButton.isEnabled = true
+        }
+        if window.collectionBehavior.contains(.fullScreenNone) {
+            window.collectionBehavior.remove(.fullScreenNone)
+        }
+        window.collectionBehavior.insert(.fullScreenPrimary)
+        if window.contentMinSize.width < minContentSize.width || window.contentMinSize.height < minContentSize.height {
+            window.contentMinSize = minContentSize
+        }
+        window.contentMaxSize = NSSize(
+            width: CGFloat.greatestFiniteMagnitude,
+            height: CGFloat.greatestFiniteMagnitude
+        )
+    }
+}
+
+private struct SettingsWindowResizabilityEnabler: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSView {
+        WindowResizabilityObserverView()
+    }
+
+    func updateNSView(_ nsView: NSView, context: Context) {
+        if let window = nsView.window {
+            SettingsWindowResizability.configure(window)
+        }
+    }
+
+    private final class WindowResizabilityObserverView: NSView {
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            guard let window else { return }
+            SettingsWindowResizability.configure(window)
+            // SwiftUI's Settings scene can re-disable the zoom button on the next runloop
+            // tick after first appearance; re-apply once it settles.
+            DispatchQueue.main.async { [weak window] in
+                guard let window else { return }
+                SettingsWindowResizability.configure(window)
+            }
+        }
     }
 }

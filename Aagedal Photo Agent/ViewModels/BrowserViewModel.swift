@@ -346,6 +346,21 @@ final class BrowserViewModel {
         c.countLimit = 20_000
         return c
     }()
+    private struct RecentFolderSnapshotKey: Hashable {
+        let folderPath: String
+        let fileVisibility: BrowserFileVisibility
+    }
+    private struct RecentFolderSnapshot {
+        let key: RecentFolderSnapshotKey
+        let images: [ImageFile]
+        let expiresAt: ContinuousClock.Instant
+    }
+    /// Short-lived metadata snapshots of recently visited folders so switching back and forth
+    /// displays the grid and cached thumbnails on Frame 1 while disk reconciliation runs in
+    /// the background.
+    @ObservationIgnored private var recentFolderSnapshots: [RecentFolderSnapshot] = []
+    private static let maxRecentFolderSnapshots = 6
+    private static let recentFolderSnapshotTTL: Duration = ThumbnailService.defaultRecentFolderRetentionTTL
     private let sidecarService = MetadataSidecarService()
     private let xmpSidecarService = XMPSidecarService()
 
@@ -1309,20 +1324,91 @@ final class BrowserViewModel {
         return true
     }
 
+    private func saveRecentFolderSnapshot(
+        folderURL: URL,
+        images: [ImageFile],
+        now: ContinuousClock.Instant = .now
+    ) {
+        recentFolderSnapshots.removeAll { $0.expiresAt <= now }
+        let key = RecentFolderSnapshotKey(
+            folderPath: folderURL.resolvingSymlinksInPath().standardizedFileURL.path,
+            fileVisibility: fileVisibility
+        )
+        recentFolderSnapshots.removeAll { $0.key == key }
+        guard !images.isEmpty else { return }
+        recentFolderSnapshots.append(RecentFolderSnapshot(
+            key: key,
+            images: images,
+            expiresAt: now + Self.recentFolderSnapshotTTL
+        ))
+        while recentFolderSnapshots.count > Self.maxRecentFolderSnapshots {
+            recentFolderSnapshots.removeFirst()
+        }
+    }
+
+    private func recentFolderSnapshot(
+        for folderURL: URL,
+        now: ContinuousClock.Instant = .now
+    ) -> [ImageFile]? {
+        recentFolderSnapshots.removeAll { $0.expiresAt <= now }
+        let key = RecentFolderSnapshotKey(
+            folderPath: folderURL.resolvingSymlinksInPath().standardizedFileURL.path,
+            fileVisibility: fileVisibility
+        )
+        guard let index = recentFolderSnapshots.firstIndex(where: { $0.key == key }) else {
+            return nil
+        }
+        let entry = recentFolderSnapshots.remove(at: index)
+        recentFolderSnapshots.append(entry)
+        return entry.images
+    }
+
+    private func removeRecentFolderSnapshot(for folderURL: URL) {
+        let path = folderURL.resolvingSymlinksInPath().standardizedFileURL.path
+        recentFolderSnapshots.removeAll { $0.key.folderPath == path }
+    }
+
     func loadFolder(url: URL, revealInSidebar: Bool = true, trackInRecentFolders: Bool = true) {
         AppStartupSignposts.shared.firstFolderLoadStarted()
         cancelCurrentFolderWork()
         deferredRestoredFolderURL = nil
 
+        // Snapshot the departing folder's metadata and retain its already-decoded thumbnails
+        // for a short window so switching back and forth reuses previews immediately.
+        if let previousFolder = currentFolderURL,
+           !isLoading,
+           folderLoadErrorMessage == nil,
+           !images.isEmpty {
+            saveRecentFolderSnapshot(folderURL: previousFolder, images: images)
+            thumbnailService.retainFolderThumbnails(
+                for: previousFolder,
+                urls: images.map(\.url)
+            )
+        }
+
         saveCurrentFilterState()
+
+        let previousSameFolderImages: [ImageFile] =
+            currentFolderURL?.standardizedFileURL.path == url.standardizedFileURL.path
+            ? images : []
+        let cachedImages = recentFolderSnapshot(for: url)
 
         currentFolderURL = url
         currentFolderName = url.lastPathComponent
-        isLoading = true
         clearCurrentFolderState()
         fullScreenImageCache.clearAll()
 
         restoreFilterState(for: url)
+
+        if let cachedImages, !cachedImages.isEmpty {
+            // Returning to a recently visited folder: show the cached grid + retained
+            // thumbnails immediately while the background scan reconciles disk changes.
+            images = cachedImages
+            rebuildNow()
+            isLoading = false
+        } else {
+            isLoading = true
+        }
 
         // Expand the Locations tree down to the folder, whichever entry point opened it (tap,
         // Open Recent, drag-and-drop, import). Favorites (roots and their descendants) already
@@ -1335,29 +1421,59 @@ final class BrowserViewModel {
         // Interrupted embedded writes can leave hidden staging folders behind; clean old ones.
         PrimaryStagingDirectorySweeper.sweepInBackground(folder: url)
 
+        // Track in Recent Folders concurrently so security-scoped bookmark creation never
+        // blocks directory enumeration and placeholder display.
+        if trackInRecentFolders {
+            Task(priority: .utility) {
+                await RecentFoldersStore.shared.track(url)
+            }
+        }
+
+        let seedByURL: [URL: ImageFile] = {
+            let source = cachedImages ?? previousSameFolderImages
+            return Dictionary(source.map { ($0.url, $0) }, uniquingKeysWith: { first, _ in first })
+        }()
+
         loadFolderTask = Task {
             do {
-                // Security-scoped bookmark creation may synchronously contact a file
-                // provider. Keep it ahead of the scan, but behind its serialized actor.
-                if trackInRecentFolders {
-                    await RecentFoldersStore.shared.track(url)
-                }
                 try Task.checkCancellation()
-                // Phase 1: Scan folder and show grid immediately
+                // Phase 1: Scan folder and show placeholder grid immediately
                 let scanResult = try await fileSystemService.scanFolderWithStatus(at: url, includeAllFiles: fileVisibility == .all, includeMedia: fileVisibility == .media)
                 var files = scanResult.files
                 guard !Task.isCancelled, self.currentFolderURL == url else { return }
                 self.iCloudDownloadNotice = scanResult.hasDeferredICloudItems
                     ? Self.iCloudDownloadMessage(for: scanResult.deferredICloudItemCount)
                     : nil
-                // Same-folder reload: carry over already-known display orientations.
-                // scanFolder returns default orientation 1 and the eager/batch reads
-                // that repopulate it are async — without this, a mid-session reload
-                // transiently resets every rotation, and an open edit view re-renders
-                // at the wrong orientation until those passes catch up. (No-op on a
-                // genuine folder switch: no URLs match.)
+                // Reconcile against the recent-folder snapshot (or same-folder reload): carry
+                // over already-loaded metadata/edits/orientations for files whose size, mtime,
+                // and sidecar mtime are unchanged so returning to a folder doesn't flash
+                // unedited thumbnails or re-read unchanged files.
+                var carriedOverMetadataURLs: Set<URL> = []
                 for index in files.indices {
-                    if let existingIndex = self.urlToImageIndex[files[index].url] {
+                    let scanned = files[index]
+                    if let prev = seedByURL[scanned.url] {
+                        let unchanged = !scanned.isICloudDownloadPending
+                            && !prev.isICloudDownloadPending
+                            && Self.thumbnailContentToken(for: prev) == Self.thumbnailContentToken(for: scanned)
+                        if unchanged {
+                            files[index].exifOrientation = prev.exifOrientation
+                            if prev.developSettingsLoaded {
+                                files[index].starRating = prev.starRating
+                                files[index].colorLabel = prev.colorLabel
+                                files[index].hasC2PA = prev.hasC2PA
+                                files[index].hasDevelopEdits = prev.hasDevelopEdits
+                                files[index].hasCropEdits = prev.hasCropEdits
+                                files[index].cropRegion = prev.cropRegion
+                                files[index].cameraRawSettings = prev.cameraRawSettings
+                                files[index].developSettingsLoaded = true
+                                files[index].isNativeHDR = prev.isNativeHDR
+                                files[index].metadata = prev.metadata
+                                files[index].personShown = prev.personShown
+                                files[index].keywords = prev.keywords
+                                carriedOverMetadataURLs.insert(scanned.url)
+                            }
+                        }
+                    } else if let existingIndex = self.urlToImageIndex[scanned.url] {
                         files[index].exifOrientation = self.images[existingIndex].exifOrientation
                     }
                 }
@@ -1403,29 +1519,41 @@ final class BrowserViewModel {
                         updated[i].hasPendingMetadataChanges = true
                         updated[i].pendingFieldNames = extractPendingFieldNames(from: sidecar)
                         applySidecarCropAndDevelopState(to: &updated[i], sidecar: sidecar)
+                    } else {
+                        updated[i].hasPendingMetadataChanges = false
+                        updated[i].pendingFieldNames = []
                     }
                 }
                 guard !Task.isCancelled, self.currentFolderURL == url else { return }
                 self.images = updated
                 self.rebuildNow()
 
-                // Phase 4: Load metadata. Thumbnails and display previews are decoded only
-                // for visible/prefetched items instead of warming the entire folder into
-                // bounded memory caches.
+                // Phase 4: Load metadata for new, changed, or previously incomplete files.
+                // Thumbnails and display previews are decoded only for visible/prefetched
+                // items instead of warming the entire folder into bounded memory caches.
                 let metadataURLs = self.images
-                    .filter { $0.isImageFile && !$0.isICloudDownloadPending }
+                    .filter {
+                        $0.isImageFile
+                            && !$0.isICloudDownloadPending
+                            && !carriedOverMetadataURLs.contains($0.url)
+                    }
                     .map(\.url)
-                await loadBasicMetadata(
-                    for: metadataURLs,
-                    cachedSidecars: allSidecars,
-                    cachedSidecarsJournalGeneration: initialSidecarJournalGeneration,
-                    showsProgress: true
-                )
+                if !metadataURLs.isEmpty {
+                    await loadBasicMetadata(
+                        for: metadataURLs,
+                        cachedSidecars: allSidecars,
+                        cachedSidecarsJournalGeneration: initialSidecarJournalGeneration,
+                        showsProgress: true
+                    )
+                }
             } catch {
                 guard !Task.isCancelled, self.currentFolderURL == url else {
                     AppStartupSignposts.shared.firstFolderLoadFailed()
                     return
                 }
+                self.removeRecentFolderSnapshot(for: url)
+                self.images = []
+                self.rebuildNow()
                 self.folderLoadErrorMessage = Self.folderLoadMessage(for: error)
                 self.isLoading = false
                 AppStartupSignposts.shared.firstFolderLoadFailed()

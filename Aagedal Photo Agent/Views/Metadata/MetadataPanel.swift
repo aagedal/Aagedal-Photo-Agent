@@ -2166,11 +2166,11 @@ struct MetadataPanel: View {
     // MARK: - Develop
 
     private var usesIncrementalWhiteBalance: Bool {
-        // Non-RAW files always use incremental (relative) white balance
-        // Same row as `firstSelectedImage`, resolved without reading `images` so this body
-        // doesn't re-evaluate when any photo's rating or label changes.
-        if let url = browserViewModel.selectedImageIDs.first,
-           browserViewModel.urlToImageIndex[url] != nil,
+        // Non-RAW files always use incremental (relative) white balance.
+        // Resolved from `viewModel.selectedURLs` (the loaded photo) rather than
+        // `browserViewModel.selectedImageIDs` so grid navigation doesn't re-evaluate
+        // the entire metadata panel before the new selection finishes loading.
+        if let url = viewModel.selectedURLs.first,
            !SupportedImageFormats.isRaw(url: url) {
             return true
         }

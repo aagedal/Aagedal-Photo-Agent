@@ -109,6 +109,14 @@ final class CollectionViewGridController: NSViewController, NSCollectionViewDele
             task.cancel()
         }
         prefetchTasks.removeAll()
+        if let collectionView {
+            for item in collectionView.visibleItems() {
+                (item as? ThumbnailCollectionViewItem)?.cancelTasks()
+            }
+            for indexPath in liveIndexPaths() {
+                (collectionView.item(at: indexPath) as? ThumbnailCollectionViewItem)?.cancelTasks()
+            }
+        }
         NotificationCenter.default.removeObserver(self, name: .rawDecodeSettingsDidChange, object: nil)
         NotificationCenter.default.removeObserver(self, name: NSWindow.didEnterFullScreenNotification, object: nil)
         NotificationCenter.default.removeObserver(self, name: NSWindow.didExitFullScreenNotification, object: nil)
@@ -226,9 +234,7 @@ final class CollectionViewGridController: NSViewController, NSCollectionViewDele
 
     private func selectItemFromAccessibility(_ url: URL) {
         onFocus?()
-        viewModel.selectedImageIDs = [url]
-        viewModel.lastClickedImageURL = url
-        updateVisibleSelections(selectedIDs: [url], lastClicked: url)
+        collectionView.applyDirectSelection(ids: [url], active: url)
         view.window?.makeFirstResponder(collectionView)
     }
 
@@ -413,12 +419,30 @@ final class CollectionViewGridController: NSViewController, NSCollectionViewDele
         }
 
         let isStructuralChange = newURLs != lastSnapshotURLs
-        // Only animate when items are added/removed, not when just reordered (sort change).
-        // Animating reorder of hundreds of items causes layout thrashing and constraint conflicts.
-        let itemsAddedOrRemoved = isStructuralChange && Set(newURLs) != Set(lastSnapshotURLs)
+        let oldURLSet = Set(lastSnapshotURLs)
+        let newURLSet = Set(newURLs)
+        // Only animate incremental adds/removes within the same folder. Initial folder loads
+        // and full folder replacements snap placeholders onto screen immediately without
+        // animating hundreds of cell insertions, and immediately cancel stale folder decodes.
+        let isFullReplacement = !hasAppliedSnapshot || oldURLSet.isEmpty || newURLSet.isDisjoint(with: oldURLSet)
+        if isFullReplacement {
+            for (url, task) in prefetchTasks where !newURLSet.contains(url) {
+                task.cancel()
+                prefetchTasks.removeValue(forKey: url)
+            }
+            for item in collectionView.visibleItems() {
+                if let cell = item as? ThumbnailCollectionViewItem,
+                   let currentURL = cell.currentURL,
+                   !newURLSet.contains(currentURL) {
+                    cell.cancelTasks()
+                }
+            }
+        }
+        let itemsAddedOrRemoved = isStructuralChange && newURLSet != oldURLSet
+        let shouldAnimate = hasAppliedSnapshot && itemsAddedOrRemoved && !isFullReplacement
         let keepsActiveInView = hasAppliedSnapshot && isStructuralChange
             && shouldKeepActiveInView(oldURLs: lastSnapshotURLs, userInitiated: userInitiated)
-        dataSource.apply(snapshot, animatingDifferences: itemsAddedOrRemoved) { [weak self] in
+        dataSource.apply(snapshot, animatingDifferences: shouldAnimate) { [weak self] in
             // Diffable-data-source completions can arrive while the surrounding SwiftUI
             // hosting view is still in its layout pass. Forcing AppKit layout here re-enters
             // NSHostingView. Let AppKit finish naturally, then restore the scroll position.
@@ -573,6 +597,9 @@ final class CollectionViewGridController: NSViewController, NSCollectionViewDele
     }
 
     private func updateVisibleSelections(selectedIDs: Set<URL>, lastClicked: URL?) {
+        if collectionView.consumeMatchingDirectSelection(selectedIDs: selectedIDs, activeURL: lastClicked) {
+            return
+        }
         collectionView.refreshVisibleSelections(selectedIDs: selectedIDs, activeURL: lastClicked)
     }
 
