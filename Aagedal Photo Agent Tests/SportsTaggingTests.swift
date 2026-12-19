@@ -893,3 +893,84 @@ struct InlineMatchTeamDraftTests {
         #expect(draft.rosterText == "in-progress unparsed notes\n9 Erling Haaland")
     }
 }
+
+@Suite("Sports review queue photo grouping")
+@MainActor
+struct SportsReviewQueueGroupingTests {
+    @Test("Multiple detections from the same image stay grouped together and consecutive in the queue")
+    func groupsMultipleDetectionsPerImage() {
+        let folder = URL(fileURLWithPath: "/synthetic-sports-review")
+        let photoA = folder.appendingPathComponent("IMG_001.JPG")
+        let photoB = folder.appendingPathComponent("IMG_002.JPG")
+        let photoC = folder.appendingPathComponent("IMG_003.JPG")
+
+        let faceOnA = UUID()
+        let faceOnB = UUID()
+
+        let detA1 = NumberDetection(
+            imageURL: photoA,
+            number: 12,
+            numberConfidence: 0.9,
+            boundingBox: CGRect(x: 0.6, y: 0.2, width: 0.1, height: 0.1),
+            associatedFaceID: faceOnA,
+            resolvedPlayerName: "Player Twelve",
+            claimState: .suggested
+        )
+
+        let detA2 = NumberDetection(
+            imageURL: photoA,
+            number: 7,
+            numberConfidence: 0.9,
+            boundingBox: CGRect(x: 0.2, y: 0.2, width: 0.1, height: 0.1),
+            associatedFaceID: nil,
+            resolvedPlayerName: "Player Seven",
+            claimState: .suggested
+        )
+
+        let detB = NumberDetection(
+            imageURL: photoB,
+            number: 5,
+            numberConfidence: 0.9,
+            boundingBox: CGRect(x: 0.3, y: 0.2, width: 0.1, height: 0.1),
+            associatedFaceID: faceOnB,
+            resolvedPlayerName: "Player Five",
+            claimState: .suggested
+        )
+
+        let detC = NumberDetection(
+            imageURL: photoC,
+            number: 9,
+            numberConfidence: 0.9,
+            boundingBox: CGRect(x: 0.4, y: 0.2, width: 0.1, height: 0.1),
+            associatedFaceID: nil,
+            resolvedPlayerName: "Player Nine",
+            claimState: .suggested
+        )
+
+        let model = FaceRecognitionViewModel(
+            readService: SwiftExifReadService(),
+            writeEngine: SwiftExifWriteEngine()
+        )
+        let data = FolderFaceData(
+            folderURL: folder,
+            faces: [],
+            groups: [],
+            lastScanDate: Date(),
+            scanComplete: true,
+            numberDetections: [detB, detA1, detC, detA2]
+        )
+        model.faceData = data
+
+        let groups = model.sportsReviewPhotoGroups
+        // Photos with a .numberOnly claim (IMG_001 and IMG_003) surface ahead of IMG_002 (.unconfirmedFace only),
+        // ordered by filename; both detections from IMG_001 stay together in one group.
+        #expect(groups.map(\.imageURL) == [photoA, photoC, photoB])
+        #expect(groups[0].items.map(\.detection.number) == [7, 12])
+        #expect(groups[0].items.map(\.reason) == [.numberOnly, .unconfirmedFace])
+        #expect(groups[1].items.map(\.detection.number) == [9])
+        #expect(groups[2].items.map(\.detection.number) == [5])
+
+        // Flat queue used by keyboard navigation matches grouped order so IMG_001's detections stay consecutive.
+        #expect(model.sportsReviewItems.map(\.detection.number) == [7, 12, 9, 5])
+    }
+}

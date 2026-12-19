@@ -1009,3 +1009,343 @@ struct KeyboardPresetFileNormalizationTests {
         #expect(KeyboardShortcutProfiles.reservedTitle(for: .init(key: "+", modifiers: [.command, .shift])) == "Help")
     }
 }
+
+@Suite("Browser selection responsiveness, default-app opening, and expandable Settings")
+@MainActor
+struct BrowserSelectionAndSettingsTests {
+    @Test("Adaptive selection debounce loads single clicks after one frame and coalesces rapid scrubbing")
+    func adaptiveSelectionDebouncePolicy() {
+        #expect(
+            BrowserSelectionDebouncePolicy.delayNanoseconds(
+                isEditing: false,
+                isEmptySelection: true,
+                elapsedSincePreviousChange: .milliseconds(10)
+            ) == 0
+        )
+        #expect(
+            BrowserSelectionDebouncePolicy.delayNanoseconds(
+                isEditing: true,
+                isEmptySelection: false,
+                elapsedSincePreviousChange: nil
+            ) == BrowserSelectionDebouncePolicy.editingDelayNanoseconds
+        )
+        #expect(
+            BrowserSelectionDebouncePolicy.delayNanoseconds(
+                isEditing: false,
+                isEmptySelection: false,
+                elapsedSincePreviousChange: nil
+            ) == BrowserSelectionDebouncePolicy.settledDelayNanoseconds
+        )
+        #expect(
+            BrowserSelectionDebouncePolicy.delayNanoseconds(
+                isEditing: false,
+                isEmptySelection: false,
+                elapsedSincePreviousChange: .milliseconds(250)
+            ) == BrowserSelectionDebouncePolicy.settledDelayNanoseconds
+        )
+        #expect(
+            BrowserSelectionDebouncePolicy.delayNanoseconds(
+                isEditing: false,
+                isEmptySelection: false,
+                elapsedSincePreviousChange: .milliseconds(40)
+            ) == BrowserSelectionDebouncePolicy.scrubbingDelayNanoseconds
+        )
+    }
+
+    @Test("BrowserDefaultAppOpener groups files by default app, respects order, and honors redaction decline")
+    func defaultAppOpenerRouting() {
+        let photo1 = ImageFile(url: URL(fileURLWithPath: "/synthetic-open/a.jpg"), isICloudDownloadPending: true)
+        let doc = ImageFile(url: URL(fileURLWithPath: "/synthetic-open/b.pdf"), isICloudDownloadPending: true)
+        let photo2 = ImageFile(url: URL(fileURLWithPath: "/synthetic-open/c.jpg"), isICloudDownloadPending: true)
+        let unknown = ImageFile(url: URL(fileURLWithPath: "/synthetic-open/d.xyz"), isICloudDownloadPending: true)
+
+        let previewApp = URL(fileURLWithPath: "/System/Applications/Preview.app")
+        let acrobatApp = URL(fileURLWithPath: "/Applications/Reader.app")
+
+        // Single file uses direct openSingle
+        var openedSingles: [URL] = []
+        var openedGroups: [(app: URL, urls: [URL])] = []
+        BrowserDefaultAppOpener.open(
+            [photo1],
+            confirmRedacted: { _ in true },
+            appURLForFile: { _ in previewApp },
+            openWithApp: { urls, app in openedGroups.append((app, urls)) },
+            openSingle: { openedSingles.append($0) }
+        )
+        #expect(openedSingles == [photo1.url])
+        #expect(openedGroups.isEmpty)
+
+        // Multi-selection groups by app in order of first appearance, falling back to openSingle
+        openedSingles.removeAll()
+        openedGroups.removeAll()
+        BrowserDefaultAppOpener.open(
+            [photo1, doc, photo2, unknown],
+            confirmRedacted: { _ in true },
+            appURLForFile: { url in
+                switch url.pathExtension {
+                case "jpg": return previewApp
+                case "pdf": return acrobatApp
+                default: return nil
+                }
+            },
+            openWithApp: { urls, app in openedGroups.append((app, urls)) },
+            openSingle: { openedSingles.append($0) }
+        )
+        #expect(openedGroups.count == 2)
+        #expect(openedGroups[0].app == previewApp.standardizedFileURL)
+        #expect(openedGroups[0].urls == [photo1.url, photo2.url])
+        #expect(openedGroups[1].app == acrobatApp.standardizedFileURL)
+        #expect(openedGroups[1].urls == [doc.url])
+        #expect(openedSingles == [unknown.url])
+
+        // Declining privacy prompt aborts launch
+        openedSingles.removeAll()
+        openedGroups.removeAll()
+        BrowserDefaultAppOpener.open(
+            [photo1, photo2],
+            confirmRedacted: { _ in false },
+            appURLForFile: { _ in previewApp },
+            openWithApp: { urls, app in openedGroups.append((app, urls)) },
+            openSingle: { openedSingles.append($0) }
+        )
+        #expect(openedGroups.isEmpty)
+        #expect(openedSingles.isEmpty)
+    }
+
+    @Test("Browser grid selects on mouseDown, preserves multi-select until mouseUp, and opens default app on double-click and Enter")
+    func browserGridSelectionAndDefaultAppOpening() async throws {
+        let urlA = URL(fileURLWithPath: "/synthetic-grid/01.jpg")
+        let urlB = URL(fileURLWithPath: "/synthetic-grid/02.pdf")
+        let urlC = URL(fileURLWithPath: "/synthetic-grid/03.mp4")
+
+        let viewModel = BrowserViewModel()
+        viewModel.batchUpdate {
+            viewModel.images = [
+                ImageFile(url: urlA, isICloudDownloadPending: true),
+                ImageFile(url: urlB, isICloudDownloadPending: true),
+                ImageFile(url: urlC, isICloudDownloadPending: true),
+            ]
+        }
+        try #require(viewModel.visibleImageCount == 3)
+        let router = AppCommandRouter()
+        let controller = CollectionViewGridController(viewModel: viewModel, commandRouter: router)
+        defer { controller.tearDown() }
+
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 800, height: 600),
+            styleMask: [.titled, .closable, .resizable],
+            backing: .buffered,
+            defer: false
+        )
+        window.contentViewController = controller
+        window.setContentSize(NSSize(width: 800, height: 600))
+        window.layoutIfNeeded()
+        controller.view.layoutSubtreeIfNeeded()
+
+        let scrollView = try #require(controller.view as? NSScrollView)
+        let collectionView = try #require(scrollView.documentView as? ThumbnailCollectionView)
+
+        let deadline = ContinuousClock.now + .seconds(3)
+        while collectionView.numberOfItems(inSection: 0) < 3,
+              ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        try #require(collectionView.numberOfItems(inSection: 0) == 3)
+        window.layoutIfNeeded()
+        collectionView.layoutSubtreeIfNeeded()
+
+        var openedBatches: [[URL]] = []
+        collectionView.openFilesInDefaultAppHandler = { images in
+            openedBatches.append(images.map(\.url))
+        }
+
+        func centerInWindow(forItem index: Int) throws -> NSPoint {
+            let attrs = try #require(
+                collectionView.collectionViewLayout?.layoutAttributesForItem(at: IndexPath(item: index, section: 0))
+            )
+            let localCenter = NSPoint(x: attrs.frame.midX, y: attrs.frame.midY)
+            return collectionView.convert(localCenter, to: nil)
+        }
+
+        // 1. Plain single click selects immediately on mouseDown (before mouseUp)
+        let pointA = try centerInWindow(forItem: 0)
+        let downA = try #require(NSEvent.mouseEvent(
+            with: .leftMouseDown,
+            location: pointA,
+            modifierFlags: [],
+            timestamp: 1,
+            windowNumber: window.windowNumber,
+            context: nil,
+            eventNumber: 1,
+            clickCount: 1,
+            pressure: 1
+        ))
+        collectionView.mouseDown(with: downA)
+        #expect(viewModel.selectedImageIDs == [urlA])
+        #expect(viewModel.lastClickedImageURL == urlA)
+        #expect(collectionView.consumeMatchingDirectSelection(selectedIDs: [urlA], activeURL: urlA))
+        #expect(!collectionView.consumeMatchingDirectSelection(selectedIDs: [urlA], activeURL: urlA))
+
+        let upA = try #require(NSEvent.mouseEvent(
+            with: .leftMouseUp,
+            location: pointA,
+            modifierFlags: [],
+            timestamp: 1.05,
+            windowNumber: window.windowNumber,
+            context: nil,
+            eventNumber: 2,
+            clickCount: 1,
+            pressure: 0
+        ))
+        collectionView.mouseUp(with: upA)
+        #expect(openedBatches.isEmpty)
+
+        // 2. Plain mouseDown on an item inside an existing multi-selection keeps the multi-selection
+        //    (so dragging still drags all items) and collapses to that item on mouseUp without drag.
+        viewModel.applySelection(ids: [urlA, urlB], active: urlB)
+        let pointB = try centerInWindow(forItem: 1)
+        let downB = try #require(NSEvent.mouseEvent(
+            with: .leftMouseDown,
+            location: pointB,
+            modifierFlags: [],
+            timestamp: 2,
+            windowNumber: window.windowNumber,
+            context: nil,
+            eventNumber: 3,
+            clickCount: 1,
+            pressure: 1
+        ))
+        collectionView.mouseDown(with: downB)
+        #expect(viewModel.selectedImageIDs == [urlA, urlB])
+        let upB = try #require(NSEvent.mouseEvent(
+            with: .leftMouseUp,
+            location: pointB,
+            modifierFlags: [],
+            timestamp: 2.05,
+            windowNumber: window.windowNumber,
+            context: nil,
+            eventNumber: 4,
+            clickCount: 1,
+            pressure: 0
+        ))
+        collectionView.mouseUp(with: upB)
+        #expect(viewModel.selectedImageIDs == [urlB])
+        #expect(viewModel.lastClickedImageURL == urlB)
+
+        // 3. Double-click opens in default app instead of Full Screen
+        let doubleDownB = try #require(NSEvent.mouseEvent(
+            with: .leftMouseDown,
+            location: pointB,
+            modifierFlags: [],
+            timestamp: 2.2,
+            windowNumber: window.windowNumber,
+            context: nil,
+            eventNumber: 5,
+            clickCount: 2,
+            pressure: 1
+        ))
+        let doubleUpB = try #require(NSEvent.mouseEvent(
+            with: .leftMouseUp,
+            location: pointB,
+            modifierFlags: [],
+            timestamp: 2.25,
+            windowNumber: window.windowNumber,
+            context: nil,
+            eventNumber: 6,
+            clickCount: 2,
+            pressure: 0
+        ))
+        collectionView.mouseDown(with: doubleDownB)
+        collectionView.mouseUp(with: doubleUpB)
+        #expect(!viewModel.isFullScreen)
+        #expect(openedBatches == [[urlB]])
+
+        // 4. Return and Keypad Enter open selected files in visible order; repeats and modified Return do not
+        viewModel.applySelection(ids: [urlC, urlA], active: urlC)
+        let returnEvent = try #require(NSEvent.keyEvent(
+            with: .keyDown,
+            location: .zero,
+            modifierFlags: [],
+            timestamp: 3,
+            windowNumber: window.windowNumber,
+            context: nil,
+            characters: "\r",
+            charactersIgnoringModifiers: "\r",
+            isARepeat: false,
+            keyCode: 36
+        ))
+        collectionView.keyDown(with: returnEvent)
+        try #require(openedBatches.count == 2)
+        #expect(openedBatches[1] == [urlA, urlC])
+
+        let repeatReturn = try #require(NSEvent.keyEvent(
+            with: .keyDown,
+            location: .zero,
+            modifierFlags: [],
+            timestamp: 3.1,
+            windowNumber: window.windowNumber,
+            context: nil,
+            characters: "\r",
+            charactersIgnoringModifiers: "\r",
+            isARepeat: true,
+            keyCode: 36
+        ))
+        collectionView.keyDown(with: repeatReturn)
+        #expect(openedBatches.count == 2)
+
+        let ctrlReturn = try #require(NSEvent.keyEvent(
+            with: .keyDown,
+            location: .zero,
+            modifierFlags: [.control],
+            timestamp: 3.2,
+            windowNumber: window.windowNumber,
+            context: nil,
+            characters: "\r",
+            charactersIgnoringModifiers: "\r",
+            isARepeat: false,
+            keyCode: 36
+        ))
+        collectionView.keyDown(with: ctrlReturn)
+        #expect(openedBatches.count == 2)
+
+        let keypadEnter = try #require(NSEvent.keyEvent(
+            with: .keyDown,
+            location: .zero,
+            modifierFlags: [],
+            timestamp: 3.3,
+            windowNumber: window.windowNumber,
+            context: nil,
+            characters: "\u{3}",
+            charactersIgnoringModifiers: "\u{3}",
+            isARepeat: false,
+            keyCode: 76
+        ))
+        collectionView.keyDown(with: keypadEnter)
+        try #require(openedBatches.count == 3)
+        #expect(openedBatches[2] == [urlA, urlC])
+    }
+
+    @Test("SettingsWindowResizability enables free resizing, zoom button, and full-screen expansion")
+    func settingsWindowIsExpandable() {
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 760, height: 620),
+            styleMask: [.titled, .closable],
+            backing: .buffered,
+            defer: false
+        )
+        window.collectionBehavior = [.fullScreenNone]
+        window.standardWindowButton(.zoomButton)?.isEnabled = false
+        window.contentMaxSize = NSSize(width: 760, height: 620)
+
+        SettingsWindowResizability.configure(window)
+
+        #expect(window.styleMask.contains(.resizable))
+        #expect(window.standardWindowButton(.zoomButton)?.isEnabled == true)
+        #expect(!window.collectionBehavior.contains(.fullScreenNone))
+        #expect(window.collectionBehavior.contains(.fullScreenPrimary))
+        #expect(window.contentMinSize.width >= SettingsWindowResizability.minContentSize.width)
+        #expect(window.contentMinSize.height >= SettingsWindowResizability.minContentSize.height)
+        #expect(window.contentMaxSize.width > 10_000)
+        #expect(window.contentMaxSize.height > 10_000)
+    }
+}

@@ -47,11 +47,9 @@ struct BrowserView: View {
             }
             .animation(.easeInOut(duration: 0.2), value: viewModel.fileOperationNotice)
             // Selected photos are what Clean Feed shows and what gets dragged out; read their
-            // develop settings now rather than when the folder's metadata batch reaches them.
-            .onChange(of: viewModel.selectedImageIDs) { _, selected in
-                let active = viewModel.lastClickedImageURL.map { [$0] } ?? []
-                viewModel.ensureDevelopSettingsLoaded(for: active + selected.prefix(24))
-            }
+            // develop settings now in an isolated observer so selection changes don't invalidate
+            // `BrowserView.body` or its toolbar items.
+            .background(BrowserSelectionDevelopPrefetchObserver(viewModel: viewModel))
             .sheet(isPresented: $showingDescriptionBatch) {
                 BatchDescriptionAssistantView(urls: descriptionBatchURLs, browser: viewModel)
             }
@@ -549,6 +547,22 @@ private struct BrowserBottomLeftOverlays: View {
         .animation(.easeInOut(duration: 0.2), value: viewModel.metadataLoadingProgress)
         .animation(.easeInOut(duration: 0.2), value: viewModel.autoDevelopBatchProgress)
         .animation(.easeInOut(duration: 0.2), value: viewModel.isPreparingRename)
+    }
+}
+
+/// Isolated observer so selection changes trigger on-demand develop-settings loads
+/// without invalidating `BrowserView.body` or `CollectionViewGridRepresentable`.
+private struct BrowserSelectionDevelopPrefetchObserver: View {
+    var viewModel: BrowserViewModel
+
+    var body: some View {
+        Color.clear
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+            .onChange(of: viewModel.selectedImageIDs) { _, selected in
+                let active = viewModel.lastClickedImageURL.map { [$0] } ?? []
+                viewModel.ensureDevelopSettingsLoaded(for: active + selected.prefix(24))
+            }
     }
 }
 

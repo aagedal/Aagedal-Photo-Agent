@@ -632,4 +632,84 @@ struct FullScreenWindowSpaceAndFacePreviewTests {
         #expect(!FullScreenDismissalPolicy.shouldRestoreSpecificResponder(host, in: host))
         #expect(!FullScreenDismissalPolicy.shouldRestoreSpecificResponder(nil, in: host))
     }
+
+    @Test("Full-screen scroll-wheel zoom uses reduced symmetric step sizes")
+    func fullScreenScrollZoomSensitivity() {
+        #expect(FullScreenZoomBehavior.scrollZoomSensitivity == 0.01)
+
+        let zoomIn = FullScreenZoomBehavior.scrollZoomFactor(forDelta: 10)
+        let zoomOut = FullScreenZoomBehavior.scrollZoomFactor(forDelta: -10)
+        #expect(abs(zoomIn - exp(0.1)) < 0.0001)
+        #expect(abs(zoomIn * zoomOut - 1.0) < 0.0001)
+        #expect(FullScreenZoomBehavior.scrollZoomFactor(forDelta: -500) > 0)
+    }
+
+    @Test("FullScreenWindow holds D to disable edits, ignores repeats/modified/video D, and releases on keyUp or resignKey")
+    func fullScreenHoldDisableEdits() throws {
+        let window = FullScreenWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 400, height: 300),
+            styleMask: [.borderless],
+            backing: .buffered,
+            defer: true
+        )
+        var beginCount = 0
+        var endCount = 0
+        var videoActive = false
+        window.isVideoActive = { videoActive }
+        window.onBeginHoldDisableEdits = { beginCount += 1 }
+        window.onEndHoldDisableEdits = { endCount += 1 }
+
+        func keyEvent(_ type: NSEvent.EventType, modifiers: NSEvent.ModifierFlags = [], isRepeat: Bool = false) throws -> NSEvent {
+            try #require(NSEvent.keyEvent(
+                with: type,
+                location: .zero,
+                modifierFlags: modifiers,
+                timestamp: 1,
+                windowNumber: window.windowNumber,
+                context: nil,
+                characters: "d",
+                charactersIgnoringModifiers: "d",
+                isARepeat: isRepeat,
+                keyCode: 2
+            ))
+        }
+
+        // Initial press begins hold; key repeat does not re-trigger.
+        window.keyDown(with: try keyEvent(.keyDown))
+        window.keyDown(with: try keyEvent(.keyDown, isRepeat: true))
+        #expect(beginCount == 1)
+        #expect(endCount == 0)
+
+        // Release ends hold even if a modifier is held during release.
+        window.keyUp(with: try keyEvent(.keyUp, modifiers: [.shift]))
+        #expect(endCount == 1)
+
+        // Modified Cmd+D does not begin hold.
+        window.keyDown(with: try keyEvent(.keyDown, modifiers: [.command]))
+        #expect(beginCount == 1)
+
+        // Video playback does not begin hold.
+        videoActive = true
+        window.keyDown(with: try keyEvent(.keyDown))
+        #expect(beginCount == 1)
+
+        // Losing key focus always clears any active hold.
+        videoActive = false
+        window.keyDown(with: try keyEvent(.keyDown))
+        #expect(beginCount == 2)
+        window.resignKey()
+        #expect(endCount == 2)
+    }
+
+    @Test("FullScreenImageView persists overlay visibility across sessions")
+    func fullScreenOverlayVisibilityIsPersisted() throws {
+        let root = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let source = try String(
+            contentsOf: root.appendingPathComponent("Aagedal Photo Agent/Views/Browser/FullScreenImageView.swift"),
+            encoding: .utf8
+        )
+        #expect(source.contains("@AppStorage(UserDefaultsKeys.fullScreenHideOverlays) private var hideOverlays = false"))
+    }
 }

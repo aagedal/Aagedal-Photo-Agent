@@ -5,6 +5,7 @@ import Darwin
 import Foundation
 import ImageIO
 import Metal
+import os
 import Testing
 import UniformTypeIdentifiers
 @testable import Aagedal_Photo_Agent
@@ -1349,5 +1350,163 @@ struct LazyCleanFeedPipelineTests {
             #expect(first != nil)
             #expect(first === second)
         }
+    }
+}
+
+@Suite("Recent folder switch caching and stale task cancellation", .serialized)
+@MainActor
+struct RecentFolderSwitchCachingTests {
+    private func makeTestImage() throws -> NSImage {
+        let rep = try #require(NSBitmapImageRep(
+            bitmapDataPlanes: nil,
+            pixelsWide: 16,
+            pixelsHigh: 16,
+            bitsPerSample: 8,
+            samplesPerPixel: 4,
+            hasAlpha: true,
+            isPlanar: false,
+            colorSpaceName: .deviceRGB,
+            bytesPerRow: 0,
+            bitsPerPixel: 0
+        ))
+        let image = NSImage(size: NSSize(width: 16, height: 16))
+        image.addRepresentation(rep)
+        return image
+    }
+
+    private func writeTinyPNG(to url: URL) throws {
+        let rep = try #require(NSBitmapImageRep(
+            bitmapDataPlanes: nil,
+            pixelsWide: 8,
+            pixelsHigh: 8,
+            bitsPerSample: 8,
+            samplesPerPixel: 3,
+            hasAlpha: false,
+            isPlanar: false,
+            colorSpaceName: .deviceRGB,
+            bytesPerRow: 0,
+            bitsPerPixel: 0
+        ))
+        try #require(rep.representation(using: .png, properties: [:])).write(to: url)
+    }
+
+    @Test("ThumbnailService retains recent-folder thumbnails for TTL, honors invalidation, and evicts on clearCache")
+    func thumbnailServiceRetainsRecentFoldersWithTTLAndPressureSafety() async throws {
+        let coordinator = ImageMemoryCoordinator(
+            availableMemory: { 8 * 1_024 * 1_024 * 1_024 },
+            observesSystemPressure: false
+        )
+        let sample = try makeTestImage()
+        let loadCounts = OSAllocatedUnfairLock(initialState: [URL: Int]())
+        let service = ThumbnailService(
+            memoryCoordinator: coordinator,
+            originalThumbnailLoader: { url in
+                loadCounts.withLock { $0[url, default: 0] += 1 }
+                return sample
+            }
+        )
+
+        let folderA = URL(fileURLWithPath: "/synthetic-retain/folderA")
+        let photo1 = folderA.appendingPathComponent("a.jpg")
+        let photo2 = folderA.appendingPathComponent("b.jpg")
+        _ = try #require(await service.loadThumbnail(for: photo1))
+        _ = try #require(await service.loadThumbnail(for: photo2))
+
+        let start = ContinuousClock.now
+        service.retainFolderThumbnails(for: folderA, urls: [photo1, photo2], ttl: .seconds(60), now: start)
+        #expect(service.retainedFolderCount(now: start + .seconds(30)) == 1)
+
+        // Invalidation drops the invalidated file from both NSCache and the retained folder store.
+        service.invalidateThumbnail(for: photo1)
+        #expect(service.thumbnail(for: photo1) == nil)
+        #expect(service.thumbnail(for: photo2) != nil)
+
+        // TTL expiry releases the retained folder.
+        #expect(service.retainedFolderCount(now: start + .seconds(61)) == 0)
+
+        // Critical memory pressure (`clearCache`) drops all retained folders immediately.
+        service.retainFolderThumbnails(for: folderA, urls: [photo2], ttl: .seconds(300), now: start)
+        #expect(service.retainedFolderCount(now: start) == 1)
+        service.clearCache()
+        #expect(service.retainedFolderCount(now: start) == 0)
+        #expect(service.thumbnail(for: photo2) == nil)
+    }
+
+    @Test("Switching Folder A → B → A shows cached Folder A immediately without re-decoding thumbnails and reconciles new files")
+    func folderSwitchReusesCachedSnapshotAndRetainedThumbnails() async throws {
+        let rawRoot = FileManager.default.temporaryDirectory
+            .appendingPathComponent("folder-switch-cache-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: rawRoot, withIntermediateDirectories: true)
+        let root: URL = {
+            if let resolved = realpath(rawRoot.path, nil) {
+                defer { free(resolved) }
+                return URL(fileURLWithPath: String(cString: resolved), isDirectory: true)
+            }
+            return rawRoot
+        }()
+        let folderA = root.appendingPathComponent("A", isDirectory: true)
+        let folderB = root.appendingPathComponent("B", isDirectory: true)
+        try FileManager.default.createDirectory(at: folderA, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: folderB, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let a1 = folderA.appendingPathComponent("a1.png")
+        let b1 = folderB.appendingPathComponent("b1.png")
+        try writeTinyPNG(to: a1)
+        try writeTinyPNG(to: b1)
+
+        let coordinator = ImageMemoryCoordinator(
+            availableMemory: { 8 * 1_024 * 1_024 * 1_024 },
+            observesSystemPressure: false
+        )
+        let sample = try makeTestImage()
+        let loadCounts = OSAllocatedUnfairLock(initialState: [URL: Int]())
+        let service = ThumbnailService(
+            memoryCoordinator: coordinator,
+            originalThumbnailLoader: { url in
+                loadCounts.withLock { $0[url, default: 0] += 1 }
+                return sample
+            }
+        )
+        let viewModel = BrowserViewModel(thumbnailService: service)
+
+        // 1. Load Folder A and decode a1's thumbnail.
+        viewModel.loadFolder(url: folderA, revealInSidebar: false, trackInRecentFolders: false)
+        let deadlineA = ContinuousClock.now + .seconds(5)
+        while (viewModel.isLoading || viewModel.imageCount < 1), ContinuousClock.now < deadlineA {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        try #require(!viewModel.isLoading)
+        try #require(viewModel.images.map { $0.url } == [a1])
+        _ = try #require(await service.loadThumbnail(for: a1))
+        #expect(loadCounts.withLock { $0[a1] } == 1)
+
+        // 2. Switch to Folder B — Folder A's snapshot and thumbnail are retained.
+        viewModel.loadFolder(url: folderB, revealInSidebar: false, trackInRecentFolders: false)
+        let deadlineB = ContinuousClock.now + .seconds(5)
+        while (viewModel.isLoading || viewModel.images.map { $0.url } != [b1]), ContinuousClock.now < deadlineB {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        try #require(viewModel.images.map { $0.url } == [b1])
+        #expect(service.retainedFolderCount() >= 1)
+
+        // Add a new photo to Folder A while away so we verify background reconciliation still picks it up.
+        let a2 = folderA.appendingPathComponent("a2.png")
+        try writeTinyPNG(to: a2)
+
+        // 3. Switch back to Folder A — cached grid appears synchronously (isLoading == false)
+        //    and a1's thumbnail is served without re-decoding.
+        viewModel.loadFolder(url: folderA, revealInSidebar: false, trackInRecentFolders: false)
+        #expect(!viewModel.isLoading)
+        #expect(viewModel.images.map { $0.url } == [a1])
+        _ = try #require(await service.loadThumbnail(for: a1))
+        #expect(loadCounts.withLock { $0[a1] } == 1)
+
+        // Background scan reconciles the newly added file a2.
+        let deadlineReconcile = ContinuousClock.now + .seconds(5)
+        while viewModel.imageCount < 2, ContinuousClock.now < deadlineReconcile {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(Set(viewModel.images.map { $0.url }) == [a1, a2])
     }
 }

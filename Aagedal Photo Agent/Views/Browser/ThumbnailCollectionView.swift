@@ -14,6 +14,8 @@ final class ThumbnailCollectionView: NSCollectionView {
     var isActivePane = true
     var onExtractVideoStills: ((URL) -> Void)?
     var onImproveDescriptions: (() -> Void)?
+    /// Injectable hook for tests; defaults to `BrowserDefaultAppOpener.open`.
+    var openFilesInDefaultAppHandler: (([ImageFile]) -> Void)?
 
     private var isDragging = false
     /// Set at drag start when the dragged photos may not leave the app as original files
@@ -22,12 +24,35 @@ final class ThumbnailCollectionView: NSCollectionView {
     private var outsideDragBlockMessage: String?
     private var outsideDragWasRefused = false
     private var mouseDownLocation: NSPoint?
+    /// Set on a plain `mouseDown` over an item that is already part of a multi-selection so
+    /// dragging keeps the full selection intact; if released without dragging, narrows to this item.
+    private var deferredPlainClickURL: URL?
+    /// Tracks the last selection painted directly by this view so `CollectionViewGridController`'s
+    /// observation loop can skip a duplicate full-cell repaint and scroll check.
+    private var lastDirectSelection: (ids: Set<URL>, active: URL?)?
     private var dropIndicatorLayer: CALayer?
     private var pendingReorderTarget: URL?
     private var pendingInsertBefore = true
     private static var extensionIconCache: [String: NSImage] = [:]
 
     // MARK: - Immediate Selection Update
+
+    /// Paints selection visuals immediately, scrolls if needed, and updates the view model
+    /// while recording the selection so the grid's external observer skips a duplicate pass.
+    func applyDirectSelection(ids: Set<URL>, active: URL?, extending: Bool = false) {
+        guard let viewModel else { return }
+        lastDirectSelection = (ids, active)
+        refreshVisibleSelections(selectedIDs: ids, activeURL: active)
+        viewModel.applySelection(ids: ids, active: active, extending: extending)
+    }
+
+    /// Returns `true` and clears the marker if `selectedIDs`/`activeURL` were already painted
+    /// directly by this view; otherwise clears any stale marker and returns `false`.
+    func consumeMatchingDirectSelection(selectedIDs: Set<URL>, activeURL: URL?) -> Bool {
+        defer { lastDirectSelection = nil }
+        guard let direct = lastDirectSelection else { return false }
+        return direct.ids == selectedIDs && direct.active == activeURL
+    }
 
     /// Synchronously updates selection visuals on all visible cells and scrolls to the anchor.
     /// Accepts explicit parameters so CALayer updates can happen before @Observable state changes.
@@ -65,12 +90,6 @@ final class ThumbnailCollectionView: NSCollectionView {
     func refreshVisibleSelections() {
         guard let viewModel else { return }
         refreshVisibleSelections(selectedIDs: viewModel.selectedImageIDs, activeURL: viewModel.lastClickedImageURL)
-    }
-
-    /// Update the visible cells by source identity even while a snapshot insertion
-    /// is in flight. Looking up the old/new model indexes can select a different cell.
-    private func updateSingleSelection(to newURL: URL) {
-        refreshVisibleSelections(selectedIDs: [newURL], activeURL: newURL)
     }
 
     /// Scrolls to the item only if it is more than half outside the visible area.
@@ -124,9 +143,72 @@ final class ThumbnailCollectionView: NSCollectionView {
 
     override func mouseDown(with event: NSEvent) {
         onFocus?()
+        // Dismiss any active text field before claiming first responder on the grid.
+        if let responder = window?.firstResponder,
+           responder is NSText || responder is NSTextView {
+            window?.makeFirstResponder(nil)
+        }
         window?.makeFirstResponder(self)
-        mouseDownLocation = convert(event.locationInWindow, from: nil)
+
+        let location = convert(event.locationInWindow, from: nil)
+        mouseDownLocation = location
         isDragging = false
+        deferredPlainClickURL = nil
+
+        guard let viewModel else { return }
+
+        guard let indexPath = indexPathForItem(at: location),
+              indexPath.item < viewModel.visibleImages.count else {
+            // Clicked empty area — deselect immediately
+            if !viewModel.selectedImageIDs.isEmpty || viewModel.lastClickedImageURL != nil {
+                applyDirectSelection(ids: [], active: nil)
+            }
+            return
+        }
+
+        let url = viewModel.visibleImages[indexPath.item].url
+        let modifiers = event.modifierFlags
+        let isCommand = modifiers.contains(.command)
+        let isShift = modifiers.contains(.shift)
+
+        if event.clickCount == 2 && !isCommand && !isShift {
+            // Ensure the double-clicked item is selected immediately; opening runs on mouseUp
+            // (when not dragged) so a modal privacy confirmation cannot wedge mouse tracking.
+            if viewModel.selectedImageIDs != [url] || viewModel.lastClickedImageURL != url {
+                applyDirectSelection(ids: [url], active: url)
+            }
+            return
+        }
+
+        if isCommand {
+            var updated = viewModel.selectedImageIDs
+            if updated.contains(url) {
+                updated.remove(url)
+            } else {
+                updated.insert(url)
+            }
+            applyDirectSelection(ids: updated, active: url)
+        } else if isShift {
+            let newIDs: Set<URL>
+            let anchor = viewModel.shiftSelectionAnchorURL
+            if let anchor,
+               let anchorIndex = viewModel.urlToVisibleIndex[anchor],
+               let currentIndex = viewModel.urlToVisibleIndex[url] {
+                let range = min(anchorIndex, currentIndex)...max(anchorIndex, currentIndex)
+                var updated = viewModel.selectedImageIDs
+                updated.reserveCapacity(updated.count + range.count)
+                updated.formUnion(viewModel.visibleImages[range].lazy.map(\.url))
+                newIDs = updated
+            } else {
+                newIDs = [url]
+            }
+            applyDirectSelection(ids: newIDs, active: url, extending: true)
+        } else if viewModel.selectedImageIDs.count > 1 && viewModel.selectedImageIDs.contains(url) {
+            // Keep multi-selection intact until mouseUp in case the user starts dragging it.
+            deferredPlainClickURL = url
+        } else if viewModel.selectedImageIDs != [url] || viewModel.lastClickedImageURL != url {
+            applyDirectSelection(ids: [url], active: url)
+        }
     }
 
     override func mouseDragged(with event: NSEvent) {
@@ -179,7 +261,9 @@ final class ThumbnailCollectionView: NSCollectionView {
 
     override func mouseUp(with event: NSEvent) {
         let location = mouseDownLocation
+        let deferredURL = deferredPlainClickURL
         mouseDownLocation = nil
+        deferredPlainClickURL = nil
 
         guard !isDragging, let viewModel, let location else {
             isDragging = false
@@ -187,69 +271,24 @@ final class ThumbnailCollectionView: NSCollectionView {
         }
         isDragging = false
 
-        // Dismiss any active text field
-        if let responder = window?.firstResponder,
-           responder is NSText || responder is NSTextView {
-            window?.makeFirstResponder(nil)
-        }
-
         guard let indexPath = indexPathForItem(at: location),
               indexPath.item < viewModel.visibleImages.count else {
-            // Clicked empty area — deselect
-            viewModel.selectedImageIDs = []
-            viewModel.lastClickedImageURL = nil
-            refreshVisibleSelections()
             return
         }
 
-        let url = viewModel.visibleImages[indexPath.item].url
+        let imageFile = viewModel.visibleImages[indexPath.item]
+        let url = imageFile.url
         let modifiers = event.modifierFlags
+        let isCommand = modifiers.contains(.command)
+        let isShift = modifiers.contains(.shift)
 
-        if event.clickCount == 2 {
-            // Double-click: apply immediately (FullScreenImageView needs selection on same frame)
-            viewModel.selectedImageIDs = [url]
-            viewModel.lastClickedImageURL = url
-            viewModel.isFullScreen = true
-            refreshVisibleSelections()
-        } else {
-            // Single click: compute new selection, update visuals immediately, defer state
-            let newIDs: Set<URL>
-            let newActive: URL?
-
-            if modifiers.contains(.command) {
-                var updated = viewModel.selectedImageIDs
-                if updated.contains(url) {
-                    updated.remove(url)
-                } else {
-                    updated.insert(url)
-                }
-                newIDs = updated
-                newActive = url
-            } else if modifiers.contains(.shift) {
-                let anchor = viewModel.shiftSelectionAnchorURL
-                if let anchor,
-                   let anchorIndex = viewModel.urlToVisibleIndex[anchor],
-                   let currentIndex = viewModel.urlToVisibleIndex[url] {
-                    let range = min(anchorIndex, currentIndex)...max(anchorIndex, currentIndex)
-                    var updated = viewModel.selectedImageIDs
-                    updated.reserveCapacity(updated.count + range.count)
-                    updated.formUnion(viewModel.visibleImages[range].lazy.map(\.url))
-                    newIDs = updated
-                    newActive = url
-                } else {
-                    newIDs = [url]
-                    newActive = url
-                }
-            } else {
-                newIDs = [url]
-                newActive = url
+        if event.clickCount == 2 && !isCommand && !isShift {
+            if viewModel.selectedImageIDs != [url] || viewModel.lastClickedImageURL != url {
+                applyDirectSelection(ids: [url], active: url)
             }
-
-            let extending = modifiers.contains(.shift) && !modifiers.contains(.command)
-            refreshVisibleSelections(selectedIDs: newIDs, activeURL: newActive)
-            DispatchQueue.main.async { [weak viewModel] in
-                viewModel?.applySelection(ids: newIDs, active: newActive, extending: extending)
-            }
+            openFilesInDefaultApp([imageFile])
+        } else if let deferredURL, deferredURL == url, !isCommand, !isShift {
+            applyDirectSelection(ids: [url], active: url)
         }
     }
 
@@ -288,36 +327,32 @@ final class ThumbnailCollectionView: NSCollectionView {
         switch Int(event.keyCode) {
         case 123: // Left arrow
             guard let sel = viewModel.computePreviousSelection(extending: shift) else { break }
-            if !shift, let newActive = sel.active {
-                updateSingleSelection(to: newActive)
-            } else {
-                refreshVisibleSelections(selectedIDs: sel.ids, activeURL: sel.active)
-            }
-            viewModel.applySelection(ids: sel.ids, active: sel.active, extending: shift)
+            applyDirectSelection(ids: sel.ids, active: sel.active, extending: shift)
         case 124: // Right arrow
             guard let sel = viewModel.computeNextSelection(extending: shift) else { break }
-            if !shift, let newActive = sel.active {
-                updateSingleSelection(to: newActive)
-            } else {
-                refreshVisibleSelections(selectedIDs: sel.ids, activeURL: sel.active)
-            }
-            viewModel.applySelection(ids: sel.ids, active: sel.active, extending: shift)
+            applyDirectSelection(ids: sel.ids, active: sel.active, extending: shift)
         case 125: // Down arrow
             guard let sel = viewModel.computeDownSelection(columns: columnCount, extending: shift) else { break }
-            if !shift, let newActive = sel.active {
-                updateSingleSelection(to: newActive)
-            } else {
-                refreshVisibleSelections(selectedIDs: sel.ids, activeURL: sel.active)
-            }
-            viewModel.applySelection(ids: sel.ids, active: sel.active, extending: shift)
+            applyDirectSelection(ids: sel.ids, active: sel.active, extending: shift)
         case 126: // Up arrow
             guard let sel = viewModel.computeUpSelection(columns: columnCount, extending: shift) else { break }
-            if !shift, let newActive = sel.active {
-                updateSingleSelection(to: newActive)
-            } else {
-                refreshVisibleSelections(selectedIDs: sel.ids, activeURL: sel.active)
+            applyDirectSelection(ids: sel.ids, active: sel.active, extending: shift)
+        case 36, 76: // Return / Keypad Enter
+            let modifiers = event.modifierFlags.intersection([.command, .option, .control, .shift])
+            guard modifiers.isEmpty,
+                  !inputState.textEditorOwnsInput,
+                  !inputState.imeHasMarkedText else {
+                super.keyDown(with: event)
+                return
             }
-            viewModel.applySelection(ids: sel.ids, active: sel.active, extending: shift)
+            let selected = selectedImagesInVisibleOrder(from: viewModel)
+            guard !selected.isEmpty else {
+                super.keyDown(with: event)
+                return
+            }
+            if !event.isARepeat {
+                openFilesInDefaultApp(selected)
+            }
         case 49: // Space
             // Only handle when no text field is focused
             guard viewModel.firstSelectedImage != nil else {
@@ -333,8 +368,7 @@ final class ThumbnailCollectionView: NSCollectionView {
         case 0: // A key
             if cmd {
                 guard let sel = viewModel.computeSelectAll() else { break }
-                refreshVisibleSelections(selectedIDs: sel.ids, activeURL: sel.active)
-                viewModel.applySelection(ids: sel.ids, active: sel.active)
+                applyDirectSelection(ids: sel.ids, active: sel.active)
             } else {
                 super.keyDown(with: event)
             }
@@ -347,6 +381,23 @@ final class ThumbnailCollectionView: NSCollectionView {
         default:
 
             super.keyDown(with: event)
+        }
+    }
+
+    private func selectedImagesInVisibleOrder(from viewModel: BrowserViewModel) -> [ImageFile] {
+        let selected = viewModel.selectedImages
+        guard selected.count > 1 else { return selected }
+        return selected.sorted {
+            (viewModel.urlToVisibleIndex[$0.url] ?? Int.max) < (viewModel.urlToVisibleIndex[$1.url] ?? Int.max)
+        }
+    }
+
+    private func openFilesInDefaultApp(_ images: [ImageFile]) {
+        guard !images.isEmpty else { return }
+        if let openFilesInDefaultAppHandler {
+            openFilesInDefaultAppHandler(images)
+        } else {
+            BrowserDefaultAppOpener.open(images)
         }
     }
 
@@ -376,15 +427,18 @@ final class ThumbnailCollectionView: NSCollectionView {
            indexPath.item < viewModel.visibleImages.count {
             let url = viewModel.visibleImages[indexPath.item].url
             if !viewModel.selectedImageIDs.contains(url) {
-                viewModel.selectedImageIDs = [url]
-                viewModel.lastClickedImageURL = url
-                refreshVisibleSelections()
+                applyDirectSelection(ids: [url], active: url)
             }
         }
 
         // Items carry explicit enablement; AppKit auto-validation would ignore isEnabled.
         let menu = NSMenu()
         menu.autoenablesItems = false
+
+        // Open in Default App
+        let openDefaultItem = NSMenuItem(title: "Open in Default App", action: #selector(contextOpenInDefaultApp(_:)), keyEquivalent: "")
+        openDefaultItem.target = self
+        menu.addItem(openDefaultItem)
 
         // Reveal in Finder
         let revealItem = NSMenuItem(title: "Reveal in Finder", action: #selector(contextRevealInFinder(_:)), keyEquivalent: "")
@@ -629,6 +683,11 @@ final class ThumbnailCollectionView: NSCollectionView {
         commandRouter?.send(.transcribeVoiceMemosSelected)
     }
 
+
+    @objc private func contextOpenInDefaultApp(_ sender: Any?) {
+        guard let viewModel else { return }
+        openFilesInDefaultApp(selectedImagesInVisibleOrder(from: viewModel))
+    }
 
     @objc private func contextRevealInFinder(_ sender: Any?) {
         guard let viewModel else { return }
@@ -946,6 +1005,57 @@ nonisolated enum PhotoDragPasteboardURLs {
         let photoStems = Set(urls.filter { $0.pathExtension.lowercased() != "xmp" }.map(stemKey))
         return urls.filter { url in
             url.pathExtension.lowercased() != "xmp" || !photoStems.contains(stemKey(url))
+        }
+    }
+}
+
+/// Opens browser files in their macOS system default applications. Files that share the
+/// same default app are launched together in one call, while mixed selections (e.g. a photo
+/// and a PDF) each open in their own default app.
+@MainActor
+enum BrowserDefaultAppOpener {
+    static func open(
+        _ images: [ImageFile],
+        confirmRedacted: ([ImageFile]) -> Bool = { RedactionPrivacyPrompt.confirmDefaultApp(for: $0) },
+        appURLForFile: (URL) -> URL? = { NSWorkspace.shared.urlForApplication(toOpen: $0) },
+        openWithApp: ([URL], URL) -> Void = { urls, appURL in
+            NSWorkspace.shared.open(urls, withApplicationAt: appURL, configuration: NSWorkspace.OpenConfiguration())
+        },
+        openSingle: (URL) -> Void = { url in
+            NSWorkspace.shared.open(url)
+        }
+    ) {
+        guard !images.isEmpty else { return }
+        guard confirmRedacted(images) else { return }
+
+        if images.count == 1 {
+            openSingle(images[0].url)
+            return
+        }
+
+        var appOrder: [URL] = []
+        var grouped: [URL: [URL]] = [:]
+        var fallbackURLs: [URL] = []
+
+        for image in images {
+            if let appURL = appURLForFile(image.url)?.standardizedFileURL {
+                if grouped[appURL] == nil {
+                    appOrder.append(appURL)
+                    grouped[appURL] = []
+                }
+                grouped[appURL]?.append(image.url)
+            } else {
+                fallbackURLs.append(image.url)
+            }
+        }
+
+        for appURL in appOrder {
+            if let urls = grouped[appURL], !urls.isEmpty {
+                openWithApp(urls, appURL)
+            }
+        }
+        for url in fallbackURLs {
+            openSingle(url)
         }
     }
 }

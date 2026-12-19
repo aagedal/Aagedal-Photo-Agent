@@ -541,6 +541,8 @@ struct Aagedal_Photo_AgentApp: App {
                 .environment(commandRouter)
                 .environment(knownPeopleInterchangeController)
         }
+        .windowResizability(.contentMinSize)
+        .defaultSize(width: 760, height: 620)
     }
 }
 
