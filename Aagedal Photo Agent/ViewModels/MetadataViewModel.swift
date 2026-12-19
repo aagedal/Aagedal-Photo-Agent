@@ -759,9 +759,6 @@ final class MetadataViewModel {
             }
             return
         }
-        let requestID = UUID()
-        metadataLoadRequestID = requestID
-
         // Snapshot BEFORE overwriting: the "reloading the same image/batch" checks below
         // must compare the new selection against what was previously loaded. Comparing
         // against the just-assigned selectedURLs is always true, which made every
@@ -770,6 +767,9 @@ final class MetadataViewModel {
         // lands on .embedded; the next (sidecar-backed) RAW then kept .embedded and showed
         // empty fields even though its .xmp was intact.
         let previousSelectedURLs = selectedURLs
+        let previousXMPBaseline = editorXMPWriteBaseline
+        let previousSourceBaseline = primaryDevelopSourceBaseline
+        let previousCaptionExpectation = capturedCaptionWriteExpectation
         let selectionSnapshot = Set(images.map(\.url))
         let isReloadingSameBatch = images.count > 1
             && selectionSnapshot == Set(previousSelectedURLs)
@@ -782,16 +782,47 @@ final class MetadataViewModel {
             && (isReloadingSameBatch || isReloadingSameImage)
             && hasUnpersistedEditorChanges
 
+        if let folderURL {
+            currentFolderURL = folderURL
+        }
+        let folderSnapshot = currentFolderURL
+        editorFolderURL = folderSnapshot
+
+        let requestID = UUID()
+        metadataLoadRequestID = requestID
+
+        // A same-image reload keeps the loaded editor visible and saveable (`isShowingLoadPlaceholder`
+        // is false) until the fresh read completes. Preserve its XMP/source/history baselines across
+        // the new `requestID` so a save or selection change while the reload is in flight still has
+        // verified evidence (and `boundaryDraftFallback` still has the matching sidecar history).
+        if isReloadingSameImage, let imageURL = images.first?.url {
+            if let prev = previousXMPBaseline,
+               prev.imageURL == imageURL, prev.folderURL == folderSnapshot {
+                editorXMPWriteBaseline = (imageURL, folderSnapshot, requestID, prev.snapshot, prev.failure)
+            }
+            if let prev = previousSourceBaseline, prev.imageURL == imageURL {
+                primaryDevelopSourceBaseline = (imageURL, requestID, prev.revision)
+            }
+            if let prev = previousCaptionExpectation,
+               prev.request.imageURL == imageURL, prev.request.folderURL == folderSnapshot {
+                capturedCaptionWriteExpectation = (requestID, prev.request)
+            }
+        }
+
         selectedCount = images.count
         selectedURLs = images.map(\.url)
-        hasChanges = preservesUnsavedEdits
-        selectedHavePendingSidecars = false
+        if !(isReloadingSameImage && preservingUnsavedEdits) {
+            hasChanges = preservesUnsavedEdits
+            selectedHavePendingSidecars = false
+        }
         saveError = nil
         variableProcessingStatus = nil
         selectedHasC2PA = images.contains { $0.hasC2PA }
         selectedC2PAURLs = Set(images.filter(\.hasC2PA).map(\.url))
-        descriptionConflict = nil
-        sidecarHistory = []
+        if !isReloadingSameImage {
+            descriptionConflict = nil
+            sidecarHistory = []
+        }
         if !isReloadingSameBatch && !isReloadingSameImage {
             if noticeSurvivesNextSelectionLoad {
                 noticeSurvivesNextSelectionLoad = false
@@ -802,9 +833,13 @@ final class MetadataViewModel {
         // A passive reload that keeps unsaved edits also keeps their diff baseline until the
         // fresh one arrives: a save issued meanwhile must not see "no baseline" and treat every
         // field — including an unchanged crs block — as changed.
-        if !preservesUnsavedEdits { originalImageMetadata = nil }
-        embeddedMetadata = nil
-        xmpMetadata = nil
+        if !(preservingUnsavedEdits && isReloadingSameImage), !preservesUnsavedEdits {
+            originalImageMetadata = nil
+        }
+        if !isReloadingSameImage {
+            embeddedMetadata = nil
+            xmpMetadata = nil
+        }
         // Keep the displayed batch state intact across a redundant reload. Clearing it here
         // made `isReloadingSameBatch` impossible to detect and blanked/replaced fields while
         // the user was typing whenever a folder refresh reloaded the same selection.
@@ -825,12 +860,6 @@ final class MetadataViewModel {
             batchLocationsShownMutation = .untouched
             batchImageSupplierMutation = .untouched
         }
-
-        if let folderURL {
-            currentFolderURL = folderURL
-        }
-        let folderSnapshot = currentFolderURL
-        editorFolderURL = folderSnapshot
 
         guard !images.isEmpty else {
             metadata = nil
@@ -911,6 +940,8 @@ final class MetadataViewModel {
                     if let sourceBefore, let sourceAfter, sourceBefore.canonicalURL == sourceAfter.canonicalURL,
                        sourceBefore.sha256 == sourceAfter.sha256 {
                         self.primaryDevelopSourceBaseline = (imageURL, requestID, sourceAfter)
+                    } else {
+                        self.primaryDevelopSourceBaseline = nil
                     }
                     let xmpMeta = sourceFacts.xmpMetadata
                     // Reconcile embedded vs sidecar: the sidecar is master unless the image
@@ -971,11 +1002,18 @@ final class MetadataViewModel {
                             // A loaded draft still needs an explicit Write (and offers Discard),
                             // as it does for a batch.
                             self.selectedHavePendingSidecars = true
+                        } else {
+                            self.selectedHavePendingSidecars = false
                         }
+                    } else {
+                        self.sidecarHistory = []
+                        self.selectedHavePendingSidecars = false
                     }
-                    // Always update on first load. A same-photo reload keeps unsaved edits and
-                    // only advances the baseline they will be saved (and diffed) against.
-                    if preservesUnsavedEdits, self.hasUnpersistedEditorChanges {
+                    // Always update on first load. A same-photo passive reload keeps unsaved edits
+                    // (including edits started while the reload was in flight) and only advances
+                    // the baseline they will be saved (and diffed) against.
+                    if (preservesUnsavedEdits || (preservingUnsavedEdits && isReloadingSameImage)),
+                       self.hasUnpersistedEditorChanges {
                         self.previousEditingMetadata = newEditingMetadata
                         self.hasChanges = true
                     } else {
@@ -983,6 +1021,9 @@ final class MetadataViewModel {
                             self.editingMetadata = newEditingMetadata
                         }
                         self.previousEditingMetadata = self.editingMetadata
+                        if !self.selectedHavePendingSidecars {
+                            self.hasChanges = false
+                        }
                     }
                     self.metadataLoadGeneration += 1
                     let totalMs = loadStart.elapsedMilliseconds()
@@ -997,8 +1038,18 @@ final class MetadataViewModel {
                           self.currentFolderURL == folderSnapshot,
                           self.selectedURLs == [imageURL] else { return }
                     self.metadata = nil
+                    self.originalImageMetadata = nil
+                    self.embeddedMetadata = nil
+                    self.xmpMetadata = nil
+                    self.editorXMPWriteBaseline = nil
+                    self.primaryDevelopSourceBaseline = nil
+                    self.cleanupBaseline = nil
+                    self.sidecarHistory = []
+                    self.descriptionConflict = nil
                     self.editingMetadata = IPTCMetadata()
                     self.previousEditingMetadata = nil
+                    self.hasChanges = false
+                    self.selectedHavePendingSidecars = false
                     self.saveError = "Failed to load metadata: \(error.localizedDescription)"
                     self.logger.error("[\(imageURL.lastPathComponent, privacy: .private(mask: .hash))] loadMetadata FAILED: \(error.localizedDescription, privacy: .private)")
                 }
@@ -3374,10 +3425,12 @@ final class MetadataViewModel {
         writeTask = Task {
             defer { if writeTaskGeneration == generation { isSaving = false } }
             await priorWrite?.value
-            let matchesSelection = {
+            let sameEditorSession = {
                 self.writeTaskGeneration == generation && self.metadataLoadRequestID == loadID
                     && self.selectedURLs == [imageURL] && self.currentFolderURL == folderURL
-                    && self.editingMetadata == edited
+            }
+            let matchesSelection = {
+                sameEditorSession() && self.editingMetadata == edited
             }
             do {
                 let snapshot = try await sidecarService.captureWriteCompletionSnapshot(
@@ -3393,21 +3446,30 @@ final class MetadataViewModel {
                     replaceDevelopSettings: Self.developSettingsChanged(edited.cameraRaw, previous.cameraRaw),
                     replaceOrientation: edited.exifOrientation != previous.exifOrientation)
                 if result.completed, let installed = result.installedSidecar {
-                    if matchesSelection() {
+                    if sameEditorSession() {
                         cleanupBaseline = (imageURL, folderURL, installed)
                         sidecarHistory = installed.history
                         xmpMetadata = result.writtenXMPMetadata ?? edited
-                        editorXMPWriteBaseline = (imageURL, folderURL, loadID, result.writtenXMPSnapshot, nil)
+                        editorXMPWriteBaseline = (imageURL, folderURL, loadID,
+                            result.writtenXMPSnapshot ?? (result.skippedXMPSidecar ? (try? xmpEvidence.get()) : nil), nil)
                         // A RAW+JPEG pair's stem crs is the RAW's; the JPEG keeps its embedded develop.
-                        editingMetadata.cameraRaw = PhotoSidecarOwnership.stemSidecarDevelopBelongsToRawSibling(of: imageURL)
+                        var persisted = edited
+                        persisted.cameraRaw = PhotoSidecarOwnership.stemSidecarDevelopBelongsToRawSibling(of: imageURL)
                             ? edited.cameraRaw : xmpMetadata?.cameraRaw
-                        editingMetadata.exifOrientation = xmpMetadata?.exifOrientation
-                        previousEditingMetadata = editingMetadata
+                        persisted.exifOrientation = xmpMetadata?.exifOrientation
+                        if editingMetadata == edited {
+                            editingMetadata.cameraRaw = persisted.cameraRaw
+                            editingMetadata.exifOrientation = persisted.exifOrientation
+                            previousEditingMetadata = editingMetadata
+                            hasChanges = false
+                        } else {
+                            previousEditingMetadata = persisted
+                            hasChanges = editingMetadata != persisted
+                        }
                         if metadataReferenceSource == .xmp {
                             metadata = xmpMetadata
                             originalImageMetadata = xmpMetadata
                         }
-                        hasChanges = false
                         selectedHavePendingSidecars = false
                     }
                     onComplete(.succeeded)
@@ -3550,10 +3612,12 @@ final class MetadataViewModel {
         writeTask = Task {
             defer { if writeTaskGeneration == generation { isSaving = false } }
             await priorWrite?.value
-            let matchesSelection = {
+            let sameEditorSession = {
                 self.writeTaskGeneration == generation && self.metadataLoadRequestID == loadID
                     && self.selectedURLs == [imageURL] && self.currentFolderURL == folderURL
-                    && self.editingMetadata == edited
+            }
+            let matchesSelection = {
+                sameEditorSession() && self.editingMetadata == edited
             }
             do {
                 // Capture the exact pending record and companion revision before the image writer.
@@ -3579,6 +3643,7 @@ final class MetadataViewModel {
                     : StructuredWriteData(editorial: EditorialStructuredWriteData(metadata: edited),
                                           listValues: EditorialListWriteData(metadata: edited))
                 try await writeEngine.writeFields(fields, to: [imageURL], structuredData: structuredData)
+                let writtenSource = try? await SourceImageRevision.capture(at: imageURL)
                 let now = Date()
                 let sidecar = MetadataSidecar(sourceFile: imageURL.lastPathComponent,
                     lastModified: now, pendingChanges: false, metadata: edited,
@@ -3590,7 +3655,7 @@ final class MetadataViewModel {
                     replaceDevelopSettings: developChanged,
                     replaceOrientation: edited.exifOrientation != original?.exifOrientation)
                 if result.completed, let installed = result.installedSidecar {
-                    if matchesSelection() {
+                    if sameEditorSession() {
                         cleanupBaseline = (imageURL, folderURL, installed)
                         sidecarHistory = installed.history
                         previousEditingMetadata = edited
@@ -3600,7 +3665,10 @@ final class MetadataViewModel {
                         if result.wroteXMPSidecar { xmpMetadata = result.writtenXMPMetadata ?? edited }
                         editorXMPWriteBaseline = (imageURL, folderURL, loadID,
                             result.writtenXMPSnapshot ?? (result.skippedXMPSidecar ? (try? xmpEvidence.get()) : nil), nil)
-                        hasChanges = false
+                        if let writtenSource, let loadID {
+                            primaryDevelopSourceBaseline = (imageURL, loadID, writtenSource)
+                        }
+                        hasChanges = editingMetadata != edited
                         selectedHavePendingSidecars = false
                     }
                     onComplete(.succeeded)
@@ -5238,7 +5306,16 @@ final class MetadataViewModel {
         do {
             let requestID = UUID()
             let folderSnapshot = currentFolderURL
+            let previousXMPBaseline = editorXMPWriteBaseline
+            let previousSourceBaseline = primaryDevelopSourceBaseline
             metadataLoadRequestID = requestID
+            if let prev = previousXMPBaseline,
+               prev.imageURL == url, prev.folderURL == folderSnapshot {
+                editorXMPWriteBaseline = (url, folderSnapshot, requestID, prev.snapshot, prev.failure)
+            }
+            if let prev = previousSourceBaseline, prev.imageURL == url {
+                primaryDevelopSourceBaseline = (url, requestID, prev.revision)
+            }
             let sourceBefore = try? await SourceImageRevision.capture(at: url)
             let (embedded, conflict) = try await readService.readFullMetadataWithConflictCheck(url: url)
             let sidecarResult = await editorReadService.load(MetadataEditorReadRequest(
@@ -5259,6 +5336,8 @@ final class MetadataViewModel {
             if let sourceBefore, let sourceAfter, sourceBefore.canonicalURL == sourceAfter.canonicalURL,
                sourceBefore.sha256 == sourceAfter.sha256 {
                 self.primaryDevelopSourceBaseline = (url, requestID, sourceAfter)
+            } else {
+                self.primaryDevelopSourceBaseline = nil
             }
             let xmpMeta = sourceFacts.xmpMetadata
             // Preserve the user's current reference source selection after processing
@@ -5556,10 +5635,12 @@ final class MetadataViewModel {
             writeTask = Task {
                 defer { if writeTaskGeneration == generation { isSaving = false } }
                 await priorWrite?.value
-                let matchesSelection = {
+                let sameEditorSession = {
                     self.writeTaskGeneration == generation && self.metadataLoadRequestID == loadID
                         && self.selectedURLs == [imageURL] && self.currentFolderURL == folderURL
-                        && self.editingMetadata == edited
+                }
+                let matchesSelection = {
+                    sameEditorSession() && self.editingMetadata == edited
                 }
                 do {
                     // An intentional editor/technical save may have no editorial history delta.
@@ -5571,15 +5652,23 @@ final class MetadataViewModel {
                         replaceDevelopSettings: Self.developSettingsChanged(edited.cameraRaw, previous.cameraRaw),
                         replaceOrientation: edited.exifOrientation != previous.exifOrientation)
                     if result.completed, let installed = result.installedSidecar {
-                        if matchesSelection() {
+                        if sameEditorSession() {
                             cleanupBaseline = (imageURL, folderURL, installed)
                             sidecarHistory = installed.history
                             xmpMetadata = result.writtenXMPMetadata ?? edited
-                            editorXMPWriteBaseline = (imageURL, folderURL, loadID, result.writtenXMPSnapshot, nil)
-                            editingMetadata.cameraRaw = PhotoSidecarOwnership.stemSidecarDevelopBelongsToRawSibling(of: imageURL)
+                            editorXMPWriteBaseline = (imageURL, folderURL, loadID,
+                                result.writtenXMPSnapshot ?? (result.skippedXMPSidecar ? (try? xmpEvidence.get()) : nil), nil)
+                            var persisted = edited
+                            persisted.cameraRaw = PhotoSidecarOwnership.stemSidecarDevelopBelongsToRawSibling(of: imageURL)
                                 ? edited.cameraRaw : xmpMetadata?.cameraRaw
-                            editingMetadata.exifOrientation = xmpMetadata?.exifOrientation
-                            previousEditingMetadata = editingMetadata
+                            persisted.exifOrientation = xmpMetadata?.exifOrientation
+                            if editingMetadata == edited {
+                                editingMetadata.cameraRaw = persisted.cameraRaw
+                                editingMetadata.exifOrientation = persisted.exifOrientation
+                                previousEditingMetadata = editingMetadata
+                            } else {
+                                previousEditingMetadata = persisted
+                            }
                             hasChanges = true
                             selectedHavePendingSidecars = true
                         }
@@ -6127,6 +6216,7 @@ final class MetadataViewModel {
                     : StructuredWriteData(editorial: EditorialStructuredWriteData(metadata: edited),
                                           listValues: EditorialListWriteData(metadata: edited))
                 let wroteToRawSidecar = SupportedImageFormats.isRaw(url: imageURL)
+                let writtenSource: SourceImageRevision?
                 if wroteToRawSidecar {
                     _ = try await descriptiveWriteBoundary.write(
                         metadata: edited,
@@ -6134,8 +6224,10 @@ final class MetadataViewModel {
                         requestedMode: .writeToFile,
                         semantics: .replace
                     )
+                    writtenSource = nil
                 } else {
                     try await writeEngine.writeFields(fields, to: [imageURL], structuredData: structuredData)
+                    writtenSource = try? await SourceImageRevision.capture(at: imageURL)
                 }
 
                 metadataWasWritten = true
@@ -6180,9 +6272,14 @@ final class MetadataViewModel {
                 self.cleanupBaseline = (imageURL, folderURL, nil)
                 // A RAW write lands in the .xmp; the bytes this write installed are the evidence
                 // the next save in this editor is checked against.
-                self.editorXMPWriteBaseline = (imageURL, folderURL, loadID,
-                    wroteToRawSidecar ? descriptiveWriteBoundary.xmpSnapshot(for: imageURL) : (try? priorXMPEvidence.get()),
-                    nil)
+                let nextXMPSnapshot = wroteToRawSidecar
+                    ? descriptiveWriteBoundary.xmpSnapshot(for: imageURL)
+                    : (try? priorXMPEvidence.get())
+                let nextXMPFailure = nextXMPSnapshot == nil ? editorXMPWriteBaseline?.failure : nil
+                self.editorXMPWriteBaseline = (imageURL, folderURL, loadID, nextXMPSnapshot, nextXMPFailure)
+                if let writtenSource, let loadID {
+                    self.primaryDevelopSourceBaseline = (imageURL, loadID, writtenSource)
+                }
                 self.previousEditingMetadata = edited
                 // The written revision is now the baseline, even if the user typed a newer value
                 // while the writer ran. Preserve that buffer and keep Write & Next on this photo.
@@ -6864,7 +6961,8 @@ final class MetadataViewModel {
                 selectedHavePendingSidecars = true
                 if result.completed {
                     xmpMetadata = editingMetadata
-                    editorXMPWriteBaseline = (imageURL, folderURL, loadID, result.writtenXMPSnapshot, nil)
+                    editorXMPWriteBaseline = (imageURL, folderURL, loadID,
+                        result.writtenXMPSnapshot ?? (result.skippedXMPSidecar ? restoreXMP : nil), nil)
                     if metadataReferenceSource == .xmp {
                         metadata = editingMetadata
                         originalImageMetadata = editingMetadata
