@@ -899,6 +899,154 @@ struct AutoDevelopDraftServiceTests {
         #expect((result.settings.contrast2012 ?? 0) > 0, "Expected post-highlights Contrast recovery to activate")
         #expect(result.diagnostics.blackPointAfter < 0.095)
     }
+
+    @Test("Large close-up face with bright background ceiling lights prioritizes face exposure")
+    func prominentFaceWithBrightBackgroundLightsPrioritizesFaceExposure() {
+        // Models JSK07769.JPG: large close-up portrait (face box ~15% of frame) that is ~2.5 stops
+        // underexposed (face p65 ~18% sRGB, peak ~36% sRGB) against a dark office background with
+        // ~2.5% bright overhead ceiling light panels (~88–94% sRGB).
+        let total = 64 * 64
+        let lightCount = Int(Float(total) * 0.025)
+        let darkCount = total - lightCount
+        var pixels: [SIMD3<Float>] = []
+        pixels.reserveCapacity(total)
+        for i in 0..<darkCount {
+            let t = Float(i) / Float(max(darkCount - 1, 1))
+            let v = 0.01 + 0.27 * powf(t, 1.4)
+            pixels.append(srgbColor(v, v, v))
+        }
+        let ceilingLight = srgbColor(0.92, 0.92, 0.93)
+        for _ in 0..<lightCount {
+            pixels.append(ceilingLight)
+        }
+
+        // Underexposed directional-lit light skin (p65 ~18% sRGB, p99 ~36% sRGB)
+        var faceSkin: [SIMD3<Float>] = []
+        var faceHL: [SIMD3<Float>] = []
+        for i in 0..<120 {
+            let t = Float(i) / 119.0
+            let srgb = 0.09 + 0.17 * t
+            let p = srgbColor(srgb * 1.18, srgb * 0.96, srgb * 0.88)
+            faceSkin.append(p)
+            faceHL.append(p)
+        }
+        for i in 0..<30 {
+            let t = Float(i) / 29.0
+            let srgb = 0.26 + 0.10 * t
+            faceHL.append(srgbColor(srgb * 1.12, srgb * 0.97, srgb * 0.90))
+        }
+
+        let sample = AutoDevelopAnalysisSample(
+            width: 64,
+            height: 64,
+            linearPixels: pixels,
+            faceSkinPixels: faceSkin,
+            faceHighlightPixels: faceHL,
+            detectedFaceCount: 1,
+            primaryFaceCount: 1,
+            primaryFaceAreaFraction: 0.148,
+            context: AutoDevelopSourceContext(usesIncrementalWhiteBalance: true)
+        )
+
+        let result = service.solve(from: sample, options: .toneOnly)
+        let ev = result.settings.exposure2012 ?? 0
+        let faceAfter = result.diagnostics.faceLumaAfter ?? 0
+        let facePeakAfter = result.diagnostics.facePeakAfter ?? 1.0
+
+        // Must NOT stall at +0.55 EV due to the 2.5% background ceiling panels
+        #expect(ev >= 1.80, "Expected strong face exposure lift (>= +1.80 EV), got \(ev)")
+        #expect(faceAfter >= 0.40, "Expected face luma to lift meaningfully, got \(faceAfter)")
+        #expect(facePeakAfter <= 0.95, "Must still protect face highlights, got \(facePeakAfter)")
+    }
+
+    @Test("Large face with bright forehead hotspot still respects face highlight protection")
+    func prominentFaceStillProtectsOwnHighlights() {
+        // Models JSK07767.JPG: portrait face (~7% box area) with bright background screen (~8% of frame)
+        // AND an already-bright lit forehead/cheek highlight (~74% sRGB) that should cap exposure.
+        let total = 64 * 64
+        let screenCount = Int(Float(total) * 0.08)
+        let darkCount = total - screenCount
+        var pixels: [SIMD3<Float>] = []
+        pixels.reserveCapacity(total)
+        for i in 0..<darkCount {
+            let t = Float(i) / Float(max(darkCount - 1, 1))
+            let v = 0.01 + 0.30 * powf(t, 1.5)
+            pixels.append(srgbColor(v, v, v))
+        }
+        let screen = srgbColor(0.86, 0.88, 0.92)
+        for _ in 0..<screenCount { pixels.append(screen) }
+
+        var faceSkin: [SIMD3<Float>] = []
+        var faceHL: [SIMD3<Float>] = []
+        for i in 0..<100 {
+            let t = Float(i) / 99.0
+            let v = 0.16 + 0.32 * t
+            let p = srgbColor(v * 1.12, v * 0.98, v * 0.92)
+            faceSkin.append(p)
+            faceHL.append(p)
+        }
+        for _ in 0..<25 {
+            faceHL.append(srgbColor(0.75, 0.72, 0.70))
+        }
+
+        let sample = AutoDevelopAnalysisSample(
+            width: 64,
+            height: 64,
+            linearPixels: pixels,
+            faceSkinPixels: faceSkin,
+            faceHighlightPixels: faceHL,
+            detectedFaceCount: 1,
+            primaryFaceCount: 1,
+            primaryFaceAreaFraction: 0.07,
+            context: AutoDevelopSourceContext(usesIncrementalWhiteBalance: true)
+        )
+
+        let result = service.solve(from: sample, options: .toneOnly)
+        #expect((result.diagnostics.facePeakAfter ?? 1.0) <= 0.95)
+        #expect((result.settings.exposure2012 ?? 0) <= 1.05)
+    }
+
+    @Test("Cool purple-cast portrait warms temperature and pulls magenta tint toward natural skin")
+    func coolPurpleCastPortraitCorrectsWBMeaningfully() {
+        // Models JSK07767.JPG: cool blue-magenta cast on both neutral surfaces and face skin
+        // (linear B > R > G on skin) where scene and skin cues agree.
+        let total = 48 * 48
+        var pixels: [SIMD3<Float>] = []
+        pixels.reserveCapacity(total)
+        for i in 0..<total {
+            let t = Float(i) / Float(total - 1)
+            if t < 0.70 {
+                let v = 0.005 + 0.03 * (t / 0.70)
+                pixels.append(SIMD3<Float>(v * 0.95, v * 0.92, v * 1.12))
+            } else {
+                let v = 0.12 + 0.30 * ((t - 0.70) / 0.30)
+                pixels.append(SIMD3<Float>(v * 0.94, v * 0.91, v * 1.14))
+            }
+        }
+        let purpleCastSkin = SIMD3<Float>(0.0470, 0.0389, 0.0546)
+        var faceSkin: [SIMD3<Float>] = []
+        for i in 0..<100 {
+            faceSkin.append(purpleCastSkin * (0.85 + 0.30 * (Float(i) / 99.0)))
+        }
+
+        let sample = AutoDevelopAnalysisSample(
+            width: 48,
+            height: 48,
+            linearPixels: pixels,
+            faceSkinPixels: faceSkin,
+            faceHighlightPixels: faceSkin,
+            detectedFaceCount: 1,
+            primaryFaceCount: 1,
+            primaryFaceAreaFraction: 0.068,
+            context: AutoDevelopSourceContext(usesIncrementalWhiteBalance: true)
+        )
+
+        let result = service.solve(from: sample, options: .whiteBalanceOnly)
+        let temp = result.settings.incrementalTemperature ?? 0
+        let tint = result.settings.incrementalTint ?? 0
+        #expect(temp >= 28, "Expected meaningful warming for cool purple cast, got \(temp)")
+        #expect(tint <= -8, "Expected meaningful green shift to remove magenta cast on skin, got \(tint)")
+    }
 }
 
 @Suite("AutoDevelopBatchService")
