@@ -759,6 +759,22 @@ final class MetadataViewModel {
             }
             return
         }
+        // A passive reload of a photo whose single-photo metadata save is still writing would
+        // bump `metadataLoadRequestID` out from under the completing save (preventing it from
+        // advancing baselines) and read pre-save bytes. Wait for the save to finish first.
+        if preservingUnsavedEdits, images.count == 1, let image = images.first,
+           isSaving, selectedURLs == [image.url],
+           let activeSave = supersedableSingleSave,
+           activeSave.generation == writeTaskGeneration,
+           activeSave.imageURL == image.url {
+            metadataLoadTask = Task {
+                await waitForPendingWrites()
+                guard !Task.isCancelled else { return }
+                metadataLoadTask = nil
+                loadMetadata(for: images, folderURL: folderURL, preservingUnsavedEdits: preservingUnsavedEdits)
+            }
+            return
+        }
         // Snapshot BEFORE overwriting: the "reloading the same image/batch" checks below
         // must compare the new selection against what was previously loaded. Comparing
         // against the just-assigned selectedURLs is always true, which made every
@@ -937,86 +953,92 @@ final class MetadataViewModel {
                         self.deferredLoadActions = nil
                         return
                     }
-                    if let sourceBefore, let sourceAfter, sourceBefore.canonicalURL == sourceAfter.canonicalURL,
-                       sourceBefore.sha256 == sourceAfter.sha256 {
-                        self.primaryDevelopSourceBaseline = (imageURL, requestID, sourceAfter)
-                    } else {
-                        self.primaryDevelopSourceBaseline = nil
-                    }
-                    let xmpMeta = sourceFacts.xmpMetadata
-                    // Reconcile embedded vs sidecar: the sidecar is master unless the image
-                    // file was modified more recently and they disagree (e.g. Adobe Bridge
-                    // wrote into the file after the sidecar), in which case the file is the
-                    // trustworthy source. See SidecarReconciliation.
-                    let sidecarIsStale = sourceFacts.reconciliationVerdict == .fileNewerConflict
-                    // Preserve the user's manual reference source selection when
-                    // reloading the same image (e.g. auto-refresh, post-save).
-                    // Only fall back to the default on first load or if the
-                    // previously selected source is no longer available.
-                    let referenceSource: MetadataReferenceSource
-                    if isReloadingSameImage,
-                       !(self.metadataReferenceSource == .xmp && xmpMeta == nil) {
-                        referenceSource = self.metadataReferenceSource
-                    } else if sidecarIsStale {
-                        // Stale sidecar → trust the embedded file by default; the comparison
-                        // sheet lets the user merge per field.
-                        referenceSource = .embedded
-                    } else {
-                        referenceSource = self.defaultReferenceSource(hasXmp: xmpMeta != nil)
-                    }
-                    let baseMeta = self.referenceMetadata(
-                        for: referenceSource,
-                        embedded: embedded,
-                        xmp: xmpMeta,
-                        imageURL: imageURL
-                    ) ?? embedded
-                    guard !Task.isCancelled else { return }
-                    guard self.metadataLoadRequestID == requestID,
-                          self.currentFolderURL == folderSnapshot,
-                          self.selectedURLs.count == 1,
-                          self.selectedURLs.first == imageURL else { return }
-                    self.embeddedMetadata = embedded
-                    // A sidecar-only photo whose XMP sidecar carries the description is not
-                    // affected by its file's internal disagreement — resolving it saves to the
-                    // sidecar, so showing the banner would bring it back on every load.
-                    let sidecarOwnsDescription = referenceSource == .xmp && xmpMeta?.description != nil
-                        && !MetadataWriteMode.current(forC2PA: images[0].hasC2PA,
-                            isRaw: SupportedImageFormats.isRaw(url: imageURL)).writesEmbedded
-                    self.descriptionConflict = sidecarOwnsDescription ? nil : conflict
-                    self.xmpMetadata = xmpMeta
-                    self.editorXMPWriteBaseline = (imageURL, folderSnapshot, requestID,
-                        sourceFacts.xmpWriteSnapshot, sourceFacts.xmpReadFailure)
-                    self.metadataReferenceSource = referenceSource
-                    self.metadata = baseMeta
-                    self.originalImageMetadata = baseMeta
-
-                    self.cleanupBaseline = (imageURL, folderSnapshot, sourceFacts.appSidecar)
-                    var newEditingMetadata = baseMeta
-                    if let sidecar = sourceFacts.appSidecar {
-                        self.sidecarHistory = sidecar.history
-                        self.sidecarHistory.trimToHistoryLimit()
-                        if sidecar.pendingChanges {
-                            newEditingMetadata = EffectiveMetadataResolver.applyingPendingDraft(
-                                sidecar, to: newEditingMetadata)
-                            self.hasChanges = true
-                            // A loaded draft still needs an explicit Write (and offers Discard),
-                            // as it does for a batch.
-                            self.selectedHavePendingSidecars = true
-                        } else {
-                            self.selectedHavePendingSidecars = false
-                        }
-                    } else {
-                        self.sidecarHistory = []
-                        self.selectedHavePendingSidecars = false
-                    }
-                    // Always update on first load. A same-photo passive reload keeps unsaved edits
-                    // (including edits started while the reload was in flight) and only advances
-                    // the baseline they will be saved (and diffed) against.
+                    // A passive same-photo reload must never swap XMP/source/sidecar baselines
+                    // underneath unsaved edits (including edits started mid-reload): adopting a
+                    // newly-read external disk revision while keeping an unsaved buffer derived
+                    // from the prior revision would authorize the next save to overwrite external
+                    // edits (such as ACR Develop changes). Keep the preserved baselines intact.
                     if (preservesUnsavedEdits || (preservingUnsavedEdits && isReloadingSameImage)),
                        self.hasUnpersistedEditorChanges {
-                        self.previousEditingMetadata = newEditingMetadata
+                        guard !Task.isCancelled,
+                              self.metadataLoadRequestID == requestID,
+                              self.currentFolderURL == folderSnapshot,
+                              self.selectedURLs == [imageURL] else { return }
                         self.hasChanges = true
+                        loaded = true
                     } else {
+                        if let sourceBefore, let sourceAfter, sourceBefore.canonicalURL == sourceAfter.canonicalURL,
+                           sourceBefore.sha256 == sourceAfter.sha256 {
+                            self.primaryDevelopSourceBaseline = (imageURL, requestID, sourceAfter)
+                        } else {
+                            self.primaryDevelopSourceBaseline = nil
+                        }
+                        let xmpMeta = sourceFacts.xmpMetadata
+                        // Reconcile embedded vs sidecar: the sidecar is master unless the image
+                        // file was modified more recently and they disagree (e.g. Adobe Bridge
+                        // wrote into the file after the sidecar), in which case the file is the
+                        // trustworthy source. See SidecarReconciliation.
+                        let sidecarIsStale = sourceFacts.reconciliationVerdict == .fileNewerConflict
+                        // Preserve the user's manual reference source selection when
+                        // reloading the same image (e.g. auto-refresh, post-save).
+                        // Only fall back to the default on first load or if the
+                        // previously selected source is no longer available.
+                        let referenceSource: MetadataReferenceSource
+                        if isReloadingSameImage,
+                           !(self.metadataReferenceSource == .xmp && xmpMeta == nil) {
+                            referenceSource = self.metadataReferenceSource
+                        } else if sidecarIsStale {
+                            // Stale sidecar → trust the embedded file by default; the comparison
+                            // sheet lets the user merge per field.
+                            referenceSource = .embedded
+                        } else {
+                            referenceSource = self.defaultReferenceSource(hasXmp: xmpMeta != nil)
+                        }
+                        let baseMeta = self.referenceMetadata(
+                            for: referenceSource,
+                            embedded: embedded,
+                            xmp: xmpMeta,
+                            imageURL: imageURL
+                        ) ?? embedded
+                        guard !Task.isCancelled else { return }
+                        guard self.metadataLoadRequestID == requestID,
+                              self.currentFolderURL == folderSnapshot,
+                              self.selectedURLs.count == 1,
+                              self.selectedURLs.first == imageURL else { return }
+                        self.embeddedMetadata = embedded
+                        // A sidecar-only photo whose XMP sidecar carries the description is not
+                        // affected by its file's internal disagreement — resolving it saves to the
+                        // sidecar, so showing the banner would bring it back on every load.
+                        let sidecarOwnsDescription = referenceSource == .xmp && xmpMeta?.description != nil
+                            && !MetadataWriteMode.current(forC2PA: images[0].hasC2PA,
+                                isRaw: SupportedImageFormats.isRaw(url: imageURL)).writesEmbedded
+                        self.descriptionConflict = sidecarOwnsDescription ? nil : conflict
+                        self.xmpMetadata = xmpMeta
+                        self.editorXMPWriteBaseline = (imageURL, folderSnapshot, requestID,
+                            sourceFacts.xmpWriteSnapshot, sourceFacts.xmpReadFailure)
+                        self.metadataReferenceSource = referenceSource
+                        self.metadata = baseMeta
+                        self.originalImageMetadata = baseMeta
+
+                        self.cleanupBaseline = (imageURL, folderSnapshot, sourceFacts.appSidecar)
+                        var newEditingMetadata = baseMeta
+                        if let sidecar = sourceFacts.appSidecar {
+                            self.sidecarHistory = sidecar.history
+                            self.sidecarHistory.trimToHistoryLimit()
+                            if sidecar.pendingChanges {
+                                newEditingMetadata = EffectiveMetadataResolver.applyingPendingDraft(
+                                    sidecar, to: newEditingMetadata)
+                                self.hasChanges = true
+                                // A loaded draft still needs an explicit Write (and offers Discard),
+                                // as it does for a batch.
+                                self.selectedHavePendingSidecars = true
+                            } else {
+                                self.selectedHavePendingSidecars = false
+                            }
+                        } else {
+                            self.sidecarHistory = []
+                            self.selectedHavePendingSidecars = false
+                        }
                         if self.editingMetadata != newEditingMetadata {
                             self.editingMetadata = newEditingMetadata
                         }
@@ -1024,34 +1046,40 @@ final class MetadataViewModel {
                         if !self.selectedHavePendingSidecars {
                             self.hasChanges = false
                         }
+                        self.metadataLoadGeneration += 1
+                        let totalMs = loadStart.elapsedMilliseconds()
+                        self.perfLog.info("[MetadataVM] loadMetadata DONE — \(imageURL.lastPathComponent, privacy: .private(mask: .hash)) total \(totalMs)ms")
+                        self.logger.info("[\(imageURL.lastPathComponent, privacy: .private(mask: .hash))] loadMetadata result: xmp=\(xmpMeta != nil), stale=\(sidecarIsStale), ref=\(String(describing: referenceSource), privacy: .public), reloadSame=\(isReloadingSameImage), title=\(self.editingMetadata.title ?? "nil", privacy: .private(mask: .hash))")
+                        if self.metadataReferenceSource == .xmp, self.xmpMetadata == nil {
+                            self.metadataReferenceSource = .embedded
+                        }
+                        loaded = true
                     }
-                    self.metadataLoadGeneration += 1
-                    let totalMs = loadStart.elapsedMilliseconds()
-                    self.perfLog.info("[MetadataVM] loadMetadata DONE — \(imageURL.lastPathComponent, privacy: .private(mask: .hash)) total \(totalMs)ms")
-                    self.logger.info("[\(imageURL.lastPathComponent, privacy: .private(mask: .hash))] loadMetadata result: xmp=\(xmpMeta != nil), stale=\(sidecarIsStale), ref=\(String(describing: referenceSource), privacy: .public), reloadSame=\(isReloadingSameImage), title=\(self.editingMetadata.title ?? "nil", privacy: .private(mask: .hash))")
-                    if self.metadataReferenceSource == .xmp, self.xmpMetadata == nil {
-                        self.metadataReferenceSource = .embedded
-                    }
-                    loaded = true
                 } catch {
-                    guard self.metadataLoadRequestID == requestID,
+                    guard !Task.isCancelled, !(error is CancellationError),
+                          self.metadataLoadRequestID == requestID,
                           self.currentFolderURL == folderSnapshot,
                           self.selectedURLs == [imageURL] else { return }
-                    self.metadata = nil
-                    self.originalImageMetadata = nil
-                    self.embeddedMetadata = nil
-                    self.xmpMetadata = nil
-                    self.editorXMPWriteBaseline = nil
-                    self.primaryDevelopSourceBaseline = nil
-                    self.cleanupBaseline = nil
-                    self.sidecarHistory = []
-                    self.descriptionConflict = nil
-                    self.editingMetadata = IPTCMetadata()
-                    self.previousEditingMetadata = nil
-                    self.hasChanges = false
-                    self.selectedHavePendingSidecars = false
-                    self.saveError = "Failed to load metadata: \(error.localizedDescription)"
-                    self.logger.error("[\(imageURL.lastPathComponent, privacy: .private(mask: .hash))] loadMetadata FAILED: \(error.localizedDescription, privacy: .private)")
+                    if (preservesUnsavedEdits || (preservingUnsavedEdits && isReloadingSameImage)),
+                       self.hasUnpersistedEditorChanges {
+                        self.logger.warning("[\(imageURL.lastPathComponent, privacy: .private(mask: .hash))] Passive loadMetadata FAILED while unsaved edits present: \(error.localizedDescription, privacy: .private)")
+                    } else {
+                        self.metadata = nil
+                        self.originalImageMetadata = nil
+                        self.embeddedMetadata = nil
+                        self.xmpMetadata = nil
+                        self.editorXMPWriteBaseline = nil
+                        self.primaryDevelopSourceBaseline = nil
+                        self.cleanupBaseline = nil
+                        self.sidecarHistory = []
+                        self.descriptionConflict = nil
+                        self.editingMetadata = IPTCMetadata()
+                        self.previousEditingMetadata = nil
+                        self.hasChanges = false
+                        self.selectedHavePendingSidecars = false
+                        self.saveError = "Failed to load metadata: \(error.localizedDescription)"
+                        self.logger.error("[\(imageURL.lastPathComponent, privacy: .private(mask: .hash))] loadMetadata FAILED: \(error.localizedDescription, privacy: .private)")
+                    }
                 }
                 guard !Task.isCancelled else { return }
                 guard self.metadataLoadRequestID == requestID,
@@ -1082,7 +1110,7 @@ final class MetadataViewModel {
                 await loadBatchMetadata(
                     for: images,
                     selectionSnapshot: selectionSnapshot,
-                    isReload: preservesUnsavedEdits,
+                    isReload: preservesUnsavedEdits || (preservingUnsavedEdits && isReloadingSameBatch),
                     requestID: requestID,
                     folderURL: folderSnapshot
                 )
@@ -3410,6 +3438,7 @@ final class MetadataViewModel {
             return
         }
 
+        cancelInFlightSamePhotoReload(for: imageURL)
         let edited = editingMetadata
         let previous = previousEditingMetadata ?? IPTCMetadata()
         let existingHistory = sidecarHistory
@@ -3596,6 +3625,7 @@ final class MetadataViewModel {
             return
         }
 
+        cancelInFlightSamePhotoReload(for: imageURL)
         let edited = editingMetadata
         let previous = previousEditingMetadata
         let existingHistory = sidecarHistory
@@ -3665,8 +3695,8 @@ final class MetadataViewModel {
                         if result.wroteXMPSidecar { xmpMetadata = result.writtenXMPMetadata ?? edited }
                         editorXMPWriteBaseline = (imageURL, folderURL, loadID,
                             result.writtenXMPSnapshot ?? (result.skippedXMPSidecar ? (try? xmpEvidence.get()) : nil), nil)
-                        if let writtenSource, let loadID {
-                            primaryDevelopSourceBaseline = (imageURL, loadID, writtenSource)
+                        if let loadID {
+                            primaryDevelopSourceBaseline = writtenSource.map { (imageURL, loadID, $0) }
                         }
                         hasChanges = editingMetadata != edited
                         selectedHavePendingSidecars = false
@@ -4412,6 +4442,19 @@ final class MetadataViewModel {
         )
         // Raised at a navigation boundary: keep it through the load of the next selection.
         noticeSurvivesNextSelectionLoad = true
+    }
+
+    /// Cancels an in-flight same-photo reload before a single-photo save (or Caption draft
+    /// capture) takes ownership of this editor session. The reload was reading the pre-save disk
+    /// state under the same `metadataLoadRequestID`; letting it complete after the save would
+    /// overwrite post-save baselines and revert the UI to pre-save values.
+    private func cancelInFlightSamePhotoReload(for imageURL: URL) {
+        guard isLoading, !isShowingLoadPlaceholder,
+              loadingSelection?.urls == [imageURL],
+              let task = metadataLoadTask else { return }
+        task.cancel()
+        metadataLoadTask = nil
+        isLoading = false
     }
 
     /// The write a new single-photo save must wait for. Saves queue instead of cancelling the
@@ -5618,6 +5661,7 @@ final class MetadataViewModel {
         }
         let generation = writeTaskGeneration + 1
         if selectedCount == 1, let imageURL = selectedURLs.first {
+            cancelInFlightSamePhotoReload(for: imageURL)
             let edited = editingMetadata
             let previous = previousEditingMetadata ?? IPTCMetadata()
             let expectedRecord = currentWriteExpectedRecord
@@ -5741,6 +5785,7 @@ final class MetadataViewModel {
                 "This photo's metadata write is finishing. Your new Caption edits remain in the editor; save them again when it finishes."
             )
         }
+        cancelInFlightSamePhotoReload(for: imageURL)
         var history = baselineHistory + changes
         history.trimToHistoryLimit()
         let sidecar = MetadataSidecar(
@@ -6169,6 +6214,7 @@ final class MetadataViewModel {
             return
         }
 
+        cancelInFlightSamePhotoReload(for: imageURL)
         isSaving = true
         saveError = nil
 
@@ -6277,8 +6323,8 @@ final class MetadataViewModel {
                     : (try? priorXMPEvidence.get())
                 let nextXMPFailure = nextXMPSnapshot == nil ? editorXMPWriteBaseline?.failure : nil
                 self.editorXMPWriteBaseline = (imageURL, folderURL, loadID, nextXMPSnapshot, nextXMPFailure)
-                if let writtenSource, let loadID {
-                    self.primaryDevelopSourceBaseline = (imageURL, loadID, writtenSource)
+                if !wroteToRawSidecar, let loadID {
+                    self.primaryDevelopSourceBaseline = writtenSource.map { (imageURL, loadID, $0) }
                 }
                 self.previousEditingMetadata = edited
                 // The written revision is now the baseline, even if the user typed a newer value
