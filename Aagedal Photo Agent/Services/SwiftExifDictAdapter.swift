@@ -362,6 +362,14 @@ extension ImageMetadata {
             if let v = exif.copyright, dict[MetadataDictKey.copyrightNotice] == nil {
                 dict[MetadataDictKey.copyrightNotice] = v
             }
+            if let v = exif.artist,
+               dict[MetadataDictKey.creator] == nil,
+               dict[MetadataDictKey.byLine] == nil {
+                let artists = IPTCMetadata.creators(fromEditorValue: v)
+                if !artists.isEmpty {
+                    dict[MetadataDictKey.byLine] = artists
+                }
+            }
             if let r = exif.focalLength {
                 dict["FocalLength"] = Double(r.numerator) / Double(max(r.denominator, 1))
             }
