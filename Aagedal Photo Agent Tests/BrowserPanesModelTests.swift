@@ -249,4 +249,112 @@ struct BrowserPanesModelTests {
         #expect(drag.draggedPaneID == nil)
         #expect(drag.target == nil)
     }
+
+    @Test("Technical metadata cache stays warm for open split folders and prunes closed ones")
+    func technicalMetadataCachePrunesOnlyClosedFolders() {
+        let state = SidebarTechnicalInspectorState()
+        let folderA = URL(fileURLWithPath: "/tmp/split-cache-a", isDirectory: true)
+        let folderB = URL(fileURLWithPath: "/tmp/split-cache-b", isDirectory: true)
+        let folderC = URL(fileURLWithPath: "/tmp/split-cache-c", isDirectory: true)
+
+        let urlA = folderA.appendingPathComponent("a.jpg")
+        let urlB = folderB.appendingPathComponent("b.jpg")
+        let urlC = folderC.appendingPathComponent("c.jpg")
+
+        state.technicalMetadataCache[urlA] = TechnicalMetadata(from: ["Model": "Camera A"])
+        state.technicalMetadataCache[urlB] = TechnicalMetadata(from: ["Model": "Camera B"])
+        state.technicalMetadataCache[urlC] = TechnicalMetadata(from: ["Model": "Camera C"])
+
+        state.pruneCache(keepingFolders: [folderA, folderB])
+
+        #expect(state.technicalMetadataCache[urlA]?.camera == "Camera A")
+        #expect(state.technicalMetadataCache[urlB]?.camera == "Camera B")
+        #expect(state.technicalMetadataCache[urlC] == nil)
+    }
+
+    @Test("FaceRecognitionViewModel restores cached folder face data synchronously across split switches")
+    func faceRecognitionWarmCacheRestoresSynchronously() async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("face-warm-cache-\(UUID().uuidString)", isDirectory: true)
+        let folderA = root.appendingPathComponent("folderA", isDirectory: true)
+        let folderB = root.appendingPathComponent("folderB", isDirectory: true)
+        try FileManager.default.createDirectory(at: folderA, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: folderB, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let faceID = UUID()
+        let groupID = UUID()
+        let photoURL = folderA.appendingPathComponent("sample.jpg")
+        let face = DetectedFace(
+            id: faceID,
+            imageURL: photoURL,
+            faceRect: CGRect(x: 0.1, y: 0.1, width: 0.2, height: 0.2),
+            featurePrintData: Data([0, 1, 2, 3]),
+            embeddingProvenance: nil,
+            groupID: groupID,
+            detectedAt: Date(timeIntervalSince1970: 1_700_000_000)
+        )
+        let group = FaceGroup(
+            id: groupID,
+            name: "Ada",
+            representativeFaceID: faceID,
+            faceIDs: [faceID]
+        )
+        let folderAData = FolderFaceData(
+            folderURL: folderA,
+            faces: [face],
+            groups: [group],
+            lastScanDate: Date(timeIntervalSince1970: 1_700_000_000),
+            scanComplete: true
+        )
+        try FaceDataStorageService().saveFaceData(folderAData)
+
+        let viewModel = FaceRecognitionViewModel(
+            readService: SwiftExifReadService(),
+            writeEngine: SwiftExifWriteEngine()
+        )
+        viewModel.loadFaceData(for: folderA, cleanupPolicy: .never)
+        await viewModel.waitForCurrentFaceDataLoad()
+        #expect(viewModel.faceData?.groups.first?.name == "Ada")
+
+        // Switch to folderB (no face data), then back to folderA.
+        viewModel.loadFaceData(for: folderB, cleanupPolicy: .never)
+        await viewModel.waitForCurrentFaceDataLoad()
+        #expect(viewModel.faceData == nil)
+
+        // Switching back to folderA must restore synchronously (before awaiting disk reload).
+        viewModel.loadFaceData(for: folderA, cleanupPolicy: .never)
+        #expect(viewModel.faceData?.groups.first?.name == "Ada")
+        await viewModel.waitForCurrentFaceDataLoad()
+        #expect(viewModel.faceData?.groups.first?.name == "Ada")
+
+        // Pruning closed folders clears the warm cache so a closed folder no longer restores synchronously.
+        viewModel.loadFaceData(for: folderB, cleanupPolicy: .never)
+        await viewModel.waitForCurrentFaceDataLoad()
+        viewModel.pruneWarmFolderCache(keeping: [folderB])
+        viewModel.loadFaceData(for: folderA, cleanupPolicy: .never)
+        #expect(viewModel.faceData == nil)
+        await viewModel.waitForCurrentFaceDataLoad()
+        #expect(viewModel.faceData?.groups.first?.name == "Ada")
+    }
+
+    @Test("DevelopMultiScopeView persists collapsed state and drag-reordered scope order")
+    func developMultiScopeCollapseAndReorderPersistence() {
+        // Collapsing all scopes encodes cleanly and decodes back to empty.
+        let collapsedRaw = DevelopMultiScopeView.encodeModes([])
+        #expect(DevelopMultiScopeView.decodeModes(collapsedRaw).isEmpty)
+
+        // Empty/uninitialized raw falls back to default Waveform + Vectorscope.
+        #expect(DevelopMultiScopeView.decodeModes("") == [.waveform, .vectorscope])
+
+        // Reordering preserves all 4 scopes without duplicates and round-trips through storage.
+        let initial = DevelopMultiScopeView.decodeOrder("")
+        #expect(initial == [.waveform, .vectorscope, .parade, .chromaticity])
+
+        let moved = DevelopMultiScopeView.reordered(initial, moving: .chromaticity, to: .waveform)
+        #expect(moved == [.chromaticity, .waveform, .vectorscope, .parade])
+
+        let encoded = DevelopMultiScopeView.encodeOrder(moved)
+        #expect(DevelopMultiScopeView.decodeOrder(encoded) == moved)
+    }
 }

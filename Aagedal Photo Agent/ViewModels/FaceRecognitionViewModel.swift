@@ -193,7 +193,21 @@ final class FaceRecognitionViewModel {
         cache.countLimit = 500
         return cache
     }()
+    @ObservationIgnored private var cachedThumbnailIDs: Set<UUID> = []
     @ObservationIgnored private var inFlightThumbnailReloadIDs: Set<UUID> = []
+
+    /// Bounded warm cache of recently displayed folders so switching between visible
+    /// split panes restores face data and decoded thumbnails immediately without flashing
+    /// empty or re-decoding every thumbnail on the main actor.
+    private struct WarmFolderFaceEntry {
+        let faceData: FolderFaceData?
+        let scanComplete: Bool
+        let thumbnails: [UUID: FaceThumbnailCacheEntry]
+    }
+    @ObservationIgnored private var warmFolderCache: [String: WarmFolderFaceEntry] = [:]
+    @ObservationIgnored private var warmFolderOrder: [String] = []
+    @ObservationIgnored private var hasCompletedLoadForDisplayedFolder = false
+    private static let maxWarmFolders = 8
     private(set) var thumbnailReloadRevision: UInt64 = 0
     @ObservationIgnored private var mergeSuggestionsTask: Task<Void, Never>?
     @ObservationIgnored private var mergeSuggestionsGeneration: UInt64 = 0
@@ -926,6 +940,7 @@ final class FaceRecognitionViewModel {
     /// A background scan keeps running (its folder is tracked by `scanningFolderURL`).
     func clearDisplayedFolder() {
         guard displayedFolderURL != nil || faceData != nil else { return }
+        stashCurrentFolderInWarmCache()
         matchRosterLoadTask?.cancel()
         matchRosterLoadRequestID = UUID()
         matchRoster = nil
@@ -935,21 +950,115 @@ final class FaceRecognitionViewModel {
         mergeSuggestionsGeneration &+= 1
         faceDataLoadRequestID = UUID()
         displayedFolderURL = nil
+        hasCompletedLoadForDisplayedFolder = false
         faceData = nil
         scanComplete = false
+        clearThumbnailCaches()
+    }
+
+    /// Drops warm-cached face state for folders no longer open in any browser pane.
+    func pruneWarmFolderCache(keeping folderURLs: Set<URL>) {
+        guard !warmFolderCache.isEmpty else { return }
+        let keptPaths = Set(folderURLs.map { $0.standardizedFileURL.path })
+        warmFolderCache = warmFolderCache.filter { keptPaths.contains($0.key) }
+        warmFolderOrder.removeAll { !keptPaths.contains($0) }
+    }
+
+    private func clearThumbnailCaches() {
         thumbnailCache.removeAllObjects()
         thumbnailDataCache.removeAllObjects()
+        cachedThumbnailIDs.removeAll()
         inFlightThumbnailReloadIDs.removeAll()
     }
 
+    private func stashCurrentFolderInWarmCache() {
+        guard hasCompletedLoadForDisplayedFolder,
+              let outgoingURL = displayedFolderURL,
+              !isScanning(folderURL: outgoingURL) else { return }
+        let path = outgoingURL.standardizedFileURL.path
+        guard !stalePhotoDeletionFolders.contains(path) else { return }
+        var thumbnails: [UUID: FaceThumbnailCacheEntry] = [:]
+        thumbnails.reserveCapacity(cachedThumbnailIDs.count)
+        for faceID in cachedThumbnailIDs {
+            if let entry = thumbnailCache.object(forKey: faceID as NSUUID) {
+                thumbnails[faceID] = entry
+            }
+        }
+        warmFolderCache[path] = WarmFolderFaceEntry(
+            faceData: faceData,
+            scanComplete: scanComplete,
+            thumbnails: thumbnails
+        )
+        warmFolderOrder.removeAll { $0 == path }
+        warmFolderOrder.append(path)
+        while warmFolderOrder.count > Self.maxWarmFolders {
+            let evicted = warmFolderOrder.removeFirst()
+            warmFolderCache.removeValue(forKey: evicted)
+        }
+    }
+
+    private func restoreWarmThumbnails(_ thumbnails: [UUID: FaceThumbnailCacheEntry]) {
+        clearThumbnailCaches()
+        for (faceID, entry) in thumbnails {
+            thumbnailDataCache.setObject(entry.data as NSData, forKey: faceID as NSUUID, cost: entry.data.count)
+            thumbnailCache.setObject(entry, forKey: faceID as NSUUID)
+            cachedThumbnailIDs.insert(faceID)
+        }
+    }
+
+    private func hasAllCachedThumbnails(matching thumbnailData: [UUID: Data]) -> Bool {
+        guard cachedThumbnailIDs.count == thumbnailData.count else { return false }
+        for (faceID, data) in thumbnailData {
+            guard let entry = thumbnailCache.object(forKey: faceID as NSUUID),
+                  entry.data == data else {
+                return false
+            }
+        }
+        return true
+    }
+
+    private static func faceDataMatchesForDisplay(_ lhs: FolderFaceData?, _ rhs: FolderFaceData?) -> Bool {
+        switch (lhs, rhs) {
+        case (nil, nil):
+            return true
+        case let (l?, r?):
+            guard l.folderURL.standardizedFileURL == r.folderURL.standardizedFileURL,
+                  l.lastScanDate == r.lastScanDate,
+                  l.scanComplete == r.scanComplete,
+                  l.activeLens == r.activeLens,
+                  l.faces.count == r.faces.count,
+                  l.groups.count == r.groups.count,
+                  (l.numberDetections?.count ?? 0) == (r.numberDetections?.count ?? 0) else {
+                return false
+            }
+            for (lg, rg) in zip(l.groups, r.groups) {
+                if lg.id != rg.id
+                    || lg.name != rg.name
+                    || lg.representativeFaceID != rg.representativeFaceID
+                    || lg.faceIDs != rg.faceIDs
+                    || lg.knownPersonID != rg.knownPersonID
+                    || lg.manualNumber != rg.manualNumber
+                    || lg.excludedFromPersonShown != rg.excludedFromPersonShown {
+                    return false
+                }
+            }
+            return true
+        default:
+            return false
+        }
+    }
+
     func loadFaceData(for folderURL: URL, cleanupPolicy: FaceCleanupPolicy) {
-        let isSameFolder = displayedFolderURL == folderURL.standardizedFileURL
+        let standardizedURL = folderURL.standardizedFileURL
+        let targetPath = standardizedURL.path
+        let isSameFolder = displayedFolderURL == standardizedURL
         if !isSameFolder {
+            stashCurrentFolderInWarmCache()
             matchRosterLoadTask?.cancel()
             matchRosterLoadRequestID = UUID()
             matchRoster = nil
         }
-        displayedFolderURL = folderURL.standardizedFileURL
+        displayedFolderURL = standardizedURL
         lensPrewarmTask?.cancel()
         faceDataLoadTask?.cancel()
         let requestID = UUID()
@@ -958,8 +1067,11 @@ final class FaceRecognitionViewModel {
         // If this folder is currently running an interactive live scan, present its live
         // reconciled snapshot directly rather than contending with the scan's folder reservation.
         if isScanning(folderURL: folderURL), !activeScanUsesRetainedAuthority {
+            warmFolderCache.removeValue(forKey: targetPath)
+            warmFolderOrder.removeAll { $0 == targetPath }
+            hasCompletedLoadForDisplayedFolder = false
             if let live = liveScanFolderData,
-               live.folderURL.standardizedFileURL == folderURL.standardizedFileURL {
+               live.folderURL.standardizedFileURL == standardizedURL {
                 faceData = live
                 scanComplete = false
                 installThumbnails(liveScanThumbnailData)
@@ -973,24 +1085,31 @@ final class FaceRecognitionViewModel {
                 scanComplete = false
                 mergeSuggestionsTask?.cancel()
                 mergeSuggestionsGeneration &+= 1
-                thumbnailCache.removeAllObjects()
-                thumbnailDataCache.removeAllObjects()
-                inFlightThumbnailReloadIDs.removeAll()
+                clearThumbnailCaches()
             }
             return
         }
 
-        // Never present the preceding folder's people or thumbnails while the new immutable
-        // snapshot is being read. Folder identity itself remains synchronous for scan routing.
+        // Restore warm-cached face state synchronously when switching between open split
+        // panes, then verify against disk in the background so expiration cleanup and
+        // external edits still apply without flashing empty or re-decoding thumbnails.
         if !isSameFolder {
             userEditRevision &+= 1
-            faceData = nil
-            scanComplete = false
             mergeSuggestionsTask?.cancel()
             mergeSuggestionsGeneration &+= 1
-            thumbnailCache.removeAllObjects()
-            thumbnailDataCache.removeAllObjects()
-            inFlightThumbnailReloadIDs.removeAll()
+            if !stalePhotoDeletionFolders.contains(targetPath),
+               let warm = warmFolderCache.removeValue(forKey: targetPath) {
+                warmFolderOrder.removeAll { $0 == targetPath }
+                faceData = warm.faceData
+                scanComplete = warm.scanComplete
+                restoreWarmThumbnails(warm.thumbnails)
+                hasCompletedLoadForDisplayedFolder = true
+            } else {
+                faceData = nil
+                scanComplete = false
+                clearThumbnailCaches()
+                hasCompletedLoadForDisplayedFolder = false
+            }
         }
 
         let pendingPersistence = faceDataPersistenceTask
@@ -1009,13 +1128,13 @@ final class FaceRecognitionViewModel {
                 guard let self,
                       !Task.isCancelled,
                       self.faceDataLoadRequestID == requestID,
-                      self.displayedFolderURL == folderURL.standardizedFileURL else { return }
+                      self.displayedFolderURL == standardizedURL else { return }
                 self.errorMessage = "Failed to load face data: \(error.localizedDescription)"
                 return
             }
             guard let self,
                   self.faceDataLoadRequestID == requestID,
-                  self.displayedFolderURL == folderURL.standardizedFileURL else {
+                  self.displayedFolderURL == standardizedURL else {
                 return
             }
 
@@ -1023,15 +1142,23 @@ final class FaceRecognitionViewModel {
             case .cancelled:
                 return
             case .complete(let evidence):
-                self.stalePhotoDeletionFolders.remove(folderURL.standardizedFileURL.path)
+                self.hasCompletedLoadForDisplayedFolder = true
+                self.stalePhotoDeletionFolders.remove(targetPath)
                 // Reload establishes a new authority and invalidates edits queued from the
                 // pre-load presentation. Retire old folders' potentially large embeddings.
-                self.photoDeletionGenerations[folderURL.standardizedFileURL.path, default: 0] &+= 1
+                self.photoDeletionGenerations[targetPath, default: 0] &+= 1
                 self.durableFaceSnapshots.removeAll()
-                self.durableFaceSnapshots[folderURL.standardizedFileURL.path] = evidence.faceData
-                self.faceData = evidence.faceData
-                self.scanComplete = evidence.scanCompleteWithThumbnails
-                self.installThumbnails(evidence.thumbnailData)
+                self.durableFaceSnapshots[targetPath] = evidence.faceData
+                let faceDataUnchanged = Self.faceDataMatchesForDisplay(self.faceData, evidence.faceData)
+                if !faceDataUnchanged {
+                    self.faceData = evidence.faceData
+                }
+                if self.scanComplete != evidence.scanCompleteWithThumbnails {
+                    self.scanComplete = evidence.scanCompleteWithThumbnails
+                }
+                if !faceDataUnchanged || !self.hasAllCachedThumbnails(matching: evidence.thumbnailData) {
+                    self.installThumbnails(evidence.thumbnailData)
+                }
 
                 if case .deletionFailed(let message) = evidence.cleanupDisposition {
                     self.errorMessage = "Failed to remove expired face data: \(message)"
@@ -1090,6 +1217,8 @@ final class FaceRecognitionViewModel {
             guard !self.stalePhotoDeletionFolders.contains(folderIdentity),
                   self.photoDeletionGenerations[folderIdentity, default: 0] == expectedDeletionGeneration else {
                 self.stalePhotoDeletionFolders.insert(folderIdentity)
+                self.warmFolderCache.removeValue(forKey: folderIdentity)
+                self.warmFolderOrder.removeAll { $0 == folderIdentity }
                 if self.faceDataRevision == expectedRevision {
                     self.errorMessage = "Face data changed before this edit could be saved. This edit was not saved. Reload the folder and reapply the edit."
                 }
@@ -1130,13 +1259,15 @@ final class FaceRecognitionViewModel {
             guard let self, self.faceDataRevision == expectedRevision else { return }
             if let failure = result.failureMessage {
                 self.errorMessage = "Failed to delete face data: \(failure)"
-            } else if case .committed = result,
-                      self.displayedFolderURL == folderURL.standardizedFileURL {
-                self.faceData = nil
-                self.thumbnailCache.removeAllObjects()
-                self.thumbnailDataCache.removeAllObjects()
-                self.inFlightThumbnailReloadIDs.removeAll()
-                self.scanComplete = false
+            } else if case .committed = result {
+                let deletedPath = folderURL.standardizedFileURL.path
+                self.warmFolderCache.removeValue(forKey: deletedPath)
+                self.warmFolderOrder.removeAll { $0 == deletedPath }
+                if self.displayedFolderURL == folderURL.standardizedFileURL {
+                    self.faceData = nil
+                    self.clearThumbnailCaches()
+                    self.scanComplete = false
+                }
             }
         }
         faceDataPersistenceTask = task
@@ -1144,13 +1275,12 @@ final class FaceRecognitionViewModel {
     }
 
     private func installThumbnails(_ thumbnailData: [UUID: Data]) {
-        thumbnailCache.removeAllObjects()
-        thumbnailDataCache.removeAllObjects()
-        inFlightThumbnailReloadIDs.removeAll()
+        clearThumbnailCaches()
         for (faceID, data) in thumbnailData {
             thumbnailDataCache.setObject(data as NSData, forKey: faceID as NSUUID, cost: data.count)
             if let image = NSImage(data: data) {
                 thumbnailCache.setObject(FaceThumbnailCacheEntry(image: image, data: data), forKey: faceID as NSUUID)
+                cachedThumbnailIDs.insert(faceID)
             }
         }
     }
@@ -1404,11 +1534,12 @@ final class FaceRecognitionViewModel {
                         resetPersistence: deletion
                     )
                 }
+                let resetPath = folderURL.standardizedFileURL.path
+                self.warmFolderCache.removeValue(forKey: resetPath)
+                self.warmFolderOrder.removeAll { $0 == resetPath }
                 if self.displayedFolderURL == folderURL.standardizedFileURL {
                     self.faceData = nil
-                    self.thumbnailCache.removeAllObjects()
-                    self.thumbnailDataCache.removeAllObjects()
-                    self.inFlightThumbnailReloadIDs.removeAll()
+                    self.clearThumbnailCaches()
                     self.scanComplete = false
                     self.mergeSuggestionsTask?.cancel()
                     self.mergeSuggestionsGeneration &+= 1
@@ -1630,6 +1761,7 @@ final class FaceRecognitionViewModel {
                       let image = NSImage(data: data) else { return }
                 self.thumbnailDataCache.setObject(data as NSData, forKey: faceID as NSUUID, cost: data.count)
                 self.thumbnailCache.setObject(FaceThumbnailCacheEntry(image: image, data: data), forKey: faceID as NSUUID)
+                self.cachedThumbnailIDs.insert(faceID)
             }
             let snapshotLiveState: @MainActor @Sendable () -> (faces: [DetectedFace], groups: [FaceGroup]) = { [self] in
                 guard let live = self.liveScanFolderData else { return ([], []) }
@@ -2202,19 +2334,23 @@ final class FaceRecognitionViewModel {
             }
 
             reservation?.release()
-            self.photoDeletionGenerations[folderURL.standardizedFileURL.path, default: 0] &+= 1
+            let scannedPath = folderURL.standardizedFileURL.path
+            self.warmFolderCache.removeValue(forKey: scannedPath)
+            self.warmFolderOrder.removeAll { $0 == scannedPath }
+            self.photoDeletionGenerations[scannedPath, default: 0] &+= 1
             if isLiveInteractiveScan {
                 if finalDocumentCommitted {
-                    self.durableFaceSnapshots[folderURL.standardizedFileURL.path] = folderData
+                    self.durableFaceSnapshots[scannedPath] = folderData
                 }
             } else if case .complete(let evidence) = thumbnailRefresh,
                       retainedAuthority == nil || completionPersistenceError == nil {
-                self.durableFaceSnapshots[folderURL.standardizedFileURL.path] = evidence.faceData
+                self.durableFaceSnapshots[scannedPath] = evidence.faceData
             }
             let isDisplayedFolder = self.displayedFolderURL == folderURL.standardizedFileURL
             if isDisplayedFolder, retainedAuthority == nil || completionPersistenceError == nil {
                 self.faceData = folderData
                 self.scanComplete = scanSucceeded && finalPersistenceError == nil
+                self.hasCompletedLoadForDisplayedFolder = true
                 if !refreshedThumbnailData.isEmpty || folderData.faces.isEmpty {
                     self.installThumbnails(refreshedThumbnailData)
                 }
@@ -4741,6 +4877,7 @@ final class FaceRecognitionViewModel {
             liveScanThumbnailData.removeValue(forKey: faceID)
             thumbnailCache.removeObject(forKey: faceID as NSUUID)
             thumbnailDataCache.removeObject(forKey: faceID as NSUUID)
+            cachedThumbnailIDs.remove(faceID)
         }
         commitFaceEdit(updated)
     }
@@ -4955,6 +5092,7 @@ final class FaceRecognitionViewModel {
         }
         if let data = cachedThumbnailData(for: faceID), let image = NSImage(data: data) {
             thumbnailCache.setObject(FaceThumbnailCacheEntry(image: image, data: data), forKey: faceID as NSUUID)
+            cachedThumbnailIDs.insert(faceID)
             return image
         }
         guard let folderURL = faceData?.folderURL ?? displayedFolderURL,
@@ -4975,6 +5113,7 @@ final class FaceRecognitionViewModel {
             }
             self.thumbnailDataCache.setObject(data as NSData, forKey: faceID as NSUUID, cost: data.count)
             self.thumbnailCache.setObject(FaceThumbnailCacheEntry(image: image, data: data), forKey: faceID as NSUUID)
+            self.cachedThumbnailIDs.insert(faceID)
             self.thumbnailReloadRevision &+= 1
         }
         return nil

@@ -2868,8 +2868,7 @@ struct ContentView: View {
 
                 BrowserPaneContainer(
                     panes: panes,
-                    activeFaceCount: faceRecognitionViewModel.faceData?.faces.count ?? 0,
-                    activeFaceGroupCount: faceRecognitionViewModel.faceData?.groups.count ?? 0,
+                    faceRecognitionViewModel: faceRecognitionViewModel,
                     selectFileVisibility: { settingsViewModel.fileVisibility = $0 },
                     closeTab: closeBrowserPane,
                     openDroppedFolder: openDroppedFolder
@@ -2913,6 +2912,7 @@ struct ContentView: View {
                 )
             }
             .frame(width: CGFloat(metadataPanelWidth))
+            .clipped()
         }
     }
 
@@ -3111,7 +3111,7 @@ struct ContentView: View {
     /// switcher rather than colliding with the sidebar's built-in flexible space.
     @ToolbarContentBuilder
     private var detailToolbarContent: some ToolbarContent {
-        if mainViewMode == .metadataReview {
+        if mainViewMode == .browser || mainViewMode == .metadataReview {
             ToolbarSpacer(.flexible, placement: .automatic)
 
             ToolbarItemGroup(placement: .automatic) {
@@ -3125,7 +3125,10 @@ struct ContentView: View {
                     .disabled(!browserViewModel.hasImages)
                     .padding(8)
 
-                metadataReviewFilterMenu
+                BrowserFilterMenu(
+                    viewModel: browserViewModel,
+                    includesFileVisibility: mainViewMode == .browser
+                )
             }
 
             ToolbarItemGroup(placement: .automatic) {
@@ -3142,12 +3145,14 @@ struct ContentView: View {
             }
 
             ToolbarItemGroup(placement: .automatic) {
-                metadataReviewSearchField
+                BrowserToolbarSearchField(
+                    viewModel: browserViewModel,
+                    returnsFocusToGrid: mainViewMode == .browser
+                )
             }
         }
 
         // Show filter and sort controls in the toolbar when in Develop, Review, or Deliver
-        // (BrowserView provides these in Organize mode, but isn't in the hierarchy otherwise)
         if mainViewMode == .editing || mainViewMode == .caption || mainViewMode == .deliver {
             ToolbarSpacer(.flexible, placement: .automatic)
 
@@ -3277,32 +3282,6 @@ struct ContentView: View {
                 }
             }
         }
-    }
-
-    private var metadataReviewFilterMenu: some View {
-        BrowserFilterMenu(viewModel: browserViewModel, includesFileVisibility: false)
-    }
-
-    private var metadataReviewSearchField: some View {
-        HStack(spacing: 6) {
-            TextField("Search", text: Bindable(browserViewModel).searchText)
-                .textFieldStyle(.roundedBorder)
-                .frame(width: 200)
-                .accessibilityIdentifier("browser.search")
-            Button {
-                browserViewModel.searchText = ""
-            } label: {
-                Image(systemName: "xmark.circle.fill")
-                    .foregroundStyle(.secondary)
-            }
-            .buttonStyle(.plain)
-            .help("Clear search")
-            .opacity(browserViewModel.searchText.isEmpty ? 0 : 1)
-            .disabled(browserViewModel.searchText.isEmpty)
-            .accessibilityHidden(browserViewModel.searchText.isEmpty)
-            .accessibilityLabel("Clear search")
-        }
-        .disabled(!browserViewModel.hasImages)
     }
 
     private var editFilterMenu: some View {
@@ -5691,8 +5670,16 @@ struct ContentViewModifiers: ViewModifier {
                 }
             }
             .onChange(of: browserViewModel.currentFolderURL) {
-                technicalInspectorState.technicalMetadataCache.removeAll()
-                technicalInspectorState.technicalMetadata = nil
+                let openFolders = Set(panes.panes.compactMap { $0.currentFolderURL?.standardizedFileURL })
+                technicalInspectorState.pruneCache(keepingFolders: openFolders)
+                faceRecognitionViewModel.pruneWarmFolderCache(keeping: openFolders)
+                if browserViewModel.selectedImageIDs.count == 1,
+                   let selectedURL = browserViewModel.selectedImages.first?.url,
+                   let cached = technicalInspectorState.technicalMetadataCache[selectedURL] {
+                    technicalInspectorState.technicalMetadata = cached
+                } else {
+                    technicalInspectorState.technicalMetadata = nil
+                }
                 if let folderURL = browserViewModel.currentFolderURL {
                     faceRecognitionViewModel.loadFaceData(
                         for: folderURL,
@@ -5943,6 +5930,18 @@ final class SidebarTechnicalInspectorState {
     var technicalMetadata: TechnicalMetadata?
     var c2paValidation: C2PAValidationResult?
     @ObservationIgnored var technicalMetadataCache: [URL: TechnicalMetadata] = [:]
+
+    /// Keeps cached technical metadata for folders still open in any browser pane so
+    /// switching between visible split panes stays instant without unbounded memory growth.
+    func pruneCache(keepingFolders openFolders: Set<URL>, maxEntries: Int = 500) {
+        guard !technicalMetadataCache.isEmpty else { return }
+        technicalMetadataCache = technicalMetadataCache.filter { url, _ in
+            openFolders.contains(url.deletingLastPathComponent().standardizedFileURL)
+        }
+        if technicalMetadataCache.count > maxEntries {
+            technicalMetadataCache.removeAll(keepingCapacity: true)
+        }
+    }
 }
 
 /// Adaptive debounce for inspector / technical metadata loads after a browser selection change.
@@ -6122,7 +6121,7 @@ private struct DevelopScopesSidebarSection: View {
             case .setScopeMode(let mode):
                 var current = Set(DevelopMultiScopeView.decodeModes(storedScopeModes))
                 if current.contains(mode) {
-                    if current.count > 1 { current.remove(mode) }
+                    current.remove(mode)
                 } else {
                     current.insert(mode)
                 }

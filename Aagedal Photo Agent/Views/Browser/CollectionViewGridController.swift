@@ -22,8 +22,9 @@ final class CollectionViewGridController: NSViewController, NSCollectionViewDele
     /// keyboard focus; an inactive pane appearing (e.g. a new split) must not steal it.
     var isActivePane = true {
         didSet {
+            let collectionChanged = collectionView?.isActivePane != isActivePane
             collectionView?.isActivePane = isActivePane
-            if isActivePane != oldValue {
+            if isActivePane != oldValue || collectionChanged {
                 collectionView?.refreshVisibleSelections(scrollToActive: false)
             }
             guard isActivePane, !oldValue else { return }

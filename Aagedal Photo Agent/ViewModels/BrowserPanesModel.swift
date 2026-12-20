@@ -156,7 +156,10 @@ final class BrowserPanesModel {
     /// Focus a pane (and bring it to the front of its tab group).
     func activate(_ id: BrowserPaneID) {
         guard setActivePane(id) else { return }
-        notifySessionChanged(debounced: false)
+        // Debounce session persistence so switching between visible split panes never
+        // blocks mouseDown with JSON encoding, UserDefaults writes, and didChange broadcasts.
+        // Window close and app termination call `flushPendingSessionSave()` synchronously.
+        notifySessionChanged(debounced: true)
     }
 
     @discardableResult
