@@ -611,10 +611,17 @@ struct MetadataBatchSelectionTests {
         try await loadSingle(model, url, in: folder, preservingUnsavedEdits: true)
         #expect(model.originalImageMetadata?.title == "On disk")
 
-        // An explicit reload still starts from no baseline.
+        // An explicit same-image reload also keeps the editor live and saveable until the fresh
+        // read arrives, so its diff baseline stays intact across the in-flight reload.
         model.loadMetadata(for: [ImageFile(url: url)], folderURL: folder)
-        #expect(model.originalImageMetadata == nil)
+        #expect(model.originalImageMetadata?.title == "On disk")
         try await loadSingle(model, url, in: folder)
+
+        // Switching to a different photo still clears the previous baseline immediately.
+        let otherURL = try makeJPEG(in: folder, name: "other.jpg")
+        model.loadMetadata(for: [ImageFile(url: otherURL)], folderURL: folder)
+        #expect(model.originalImageMetadata == nil)
+        try await loadSingle(model, otherURL, in: folder)
     }
 
     @Test("a single-photo save right after a batch save waits for the batch instead of cancelling it")

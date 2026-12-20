@@ -4475,7 +4475,7 @@ struct AdvancedExportTests {
             contentsOf: workspace.appendingPathComponent("Aagedal Photo Agent/ContentView.swift"),
             encoding: .utf8
         )
-        let start = try #require(source.range(of: "private func showAdvancedExportSelected()"))
+        let start = try #require(source.range(of: "private func showAdvancedExportSelected("))
         let end = try #require(source.range(
             of: "private func applyAdvancedExportConfiguration(",
             range: start.lowerBound..<source.endIndex
