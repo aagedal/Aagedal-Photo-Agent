@@ -4,6 +4,27 @@ All notable user-visible changes are documented here. Signed, notarized DMGs are
 
 ## Unreleased
 
+## 3.0.0-beta.9 — 2026-12-20
+
+This ninth public beta continues 3.0 testing. See [known limitations](docs/limitations-3.0.md). Back up application data and test with copies of photos: this beta replaces the stable app and shares its data locations, and older versions may not understand data written by 3.0.
+
+### Highlights
+
+- New 6-tab primary workspace navigation (Planning, Organize, Develop, Review, Deliver, and Analysis) with unified transitions and a dedicated Deliver queue for exporting and uploading selected, rated, or all visible photos.
+- Personal Mission Planning calendar and NLE-style timeline: schedule shoots with drag/resize, magnetic snapping, rolling-edit seams, pre-programmed IPTC metadata, prioritized Person Shown suggestions, and live clip title updates when editing Headline.
+- Two-column mission-aware Import suggests matching planned missions from card capture dates and times, populates metadata and Person Shown priority chips, and links optional sports rosters to ingested shoot folders.
+- Develop adds multi-scope live rendering in the sidebar and fixes thin white borders when saving cropped images to JPEG.
+- Faster Browser selection and folder switching, hold D in Full Screen to temporarily preview unedited photos, reliable rapid-navigation HQ loading with a subtle loading pill, fixed browser tab drag-to-split gestures, and a compact face bar that avoids layout shifts.
+- Review Fix and Fix Next scroll to and focus the target metadata field, EXIF Artist is used as a creator fallback when XMP Creator and IPTC By-line are absent, and same-photo reloads safely preserve XMP, Camera Raw, and external edit baselines.
+
+### Changes since 3.0.0-beta.8
+
+- Primary workspace navigation & Deliver workspace: adds Planning, Deliver, and Analysis to the 6-tab toolbar switcher (`Planning`, `Organize`, `Develop`, `Review`, `Deliver`, `Analysis`) with unified workspace transitions that preserve hidden sidebars and avoid redundant flush passes; the Deliver workspace lets you filter by Selected, Rated ★+, or All visible photos, inspect headline/description readiness, and launch Advanced Export, Render Edited, Save As JPEG/PNG, Render & Sign, or FTP upload without clobbering your Organize selection.
+- Personal Mission Planning calendar & timeline: adds an NLE-style multi-day timeline with drag-to-create, drag/resize, magnetic snapping, live rolling-edit seams, clip context menus (duplicate, shift day, color, link to folder), Backspace deletion (safely suppressed while editing text or date pickers), pre-programmed IPTC metadata, prioritized Person Shown lists, private shoot notes/contacts, and automatic clip title sync when editing Headline or applying a Metadata Template; hardens `MissionPlanStore` against startup load/save races, corrupt JSON overwrites, DST transitions, and non-finite GPS inputs.
+- Mission-aware two-column Import: matches memory card date groups against planned missions using local-reanchored EXIF capture timestamps and date keys, safely sanitizes date-sorted and flat mission folder names, attaches mission context and match rosters only to folders with copied files, and surfaces prioritized mission people in the Metadata panel and Caption autocomplete.
+- Browser, Full Screen & Face Bar improvements: speeds up selection and folder switching, keeps the browser tab bar visible, fixes browser tab drag-to-split gesture conflicts and stale geometry frames, centers dragged photo thumbnails on the cursor with preserved aspect ratio, desaturates selection borders in inactive split panes, opens files in their default app, makes Settings resizable (and full-screen safe), adds hold-D edit disable and persisted overlay visibility in Full Screen with halved scroll-wheel zoom speed and reliable rapid-navigation HQ loading, keeps the compact face bar visible on empty folders, skips missing files during face rescan writes, and groups the jersey review queue by photo.
+- Develop, Metadata & Review reliability: adds live multi-scope rendering in the Develop sidebar, fixes thin white borders on cropped JPEG exports, preserves XMP, source, and Camera Raw baselines across same-photo reloads and embedded saves, falls back to EXIF Artist when XMP Creator and IPTC By-line are absent, scrolls to and focuses the target metadata field from Review Fix and Fix Next actions, routes mission person chips safely through load-deferred picks, caches hot-path `DateFormatter`s and regexes thread-safely, clears full-screen deletion targets on cancel/exit, and auto-selects Move to Trash in photo deletion alerts.
+
 ## 3.0.0-beta.8 — 2026-12-19
 
 This eighth public beta continues 3.0 testing. See [known limitations](docs/limitations-3.0.md). Back up application data and test with copies of photos: this beta replaces the stable app and shares its data locations, and older versions may not understand data written by 3.0.
