@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import Testing
 @testable import Aagedal_Photo_Agent
@@ -347,5 +348,54 @@ struct PlannedMissionTests {
         #expect(reloaded.missions.first?.title == "Draft 25")
         #expect(reloaded.hasMissions(onDay: utcDate(2026, 12, 22, 0, 0), calendar: fixedCalendar))
         #expect(!reloaded.hasMissions(onDay: utcDate(2026, 12, 23, 0, 0), calendar: fixedCalendar))
+    }
+
+    @Test("Planning keyboard delete monitor matches Backspace, Forward Delete, and Cmd-Backspace only")
+    func planningDeleteKeyMatcher() {
+        #expect(PlanningKeyboardDeleteMonitor.isDeleteEvent(keyCode: 51, modifiers: []))
+        #expect(PlanningKeyboardDeleteMonitor.isDeleteEvent(keyCode: 117, modifiers: []))
+        #expect(PlanningKeyboardDeleteMonitor.isDeleteEvent(keyCode: 51, modifiers: [.command]))
+        #expect(PlanningKeyboardDeleteMonitor.isDeleteEvent(keyCode: 117, modifiers: [.function]))
+        #expect(!PlanningKeyboardDeleteMonitor.isDeleteEvent(keyCode: 51, modifiers: [.option]))
+        #expect(!PlanningKeyboardDeleteMonitor.isDeleteEvent(keyCode: 51, modifiers: [.control]))
+        #expect(!PlanningKeyboardDeleteMonitor.isDeleteEvent(keyCode: 51, modifiers: [.shift]))
+        #expect(!PlanningKeyboardDeleteMonitor.isDeleteEvent(keyCode: 0, modifiers: []))
+    }
+
+    @Test("Planning clip duplicate and day shift preserve metadata and reset linked folders")
+    func planningClipDuplicateAndShiftActions() {
+        var meta = IPTCMetadata()
+        meta.city = "Oslo"
+        let original = PlannedMission(
+            title: "Press Briefing",
+            startDate: utcDate(2026, 12, 22, 10, 0),
+            endDate: utcDate(2026, 12, 22, 12, 0),
+            colorHex: MissionColorPreset.teal.rawValue,
+            metadata: meta,
+            linkedFolderPaths: ["/tmp/ingested"]
+        )
+
+        let duplicate = PlanningMissionActions.duplicated(original, calendar: fixedCalendar)
+        #expect(duplicate.id != original.id)
+        #expect(duplicate.title == original.title)
+        #expect(duplicate.metadata.city == "Oslo")
+        #expect(duplicate.linkedFolderPaths.isEmpty)
+        #expect(duplicate.startDate == utcDate(2026, 12, 22, 12, 0))
+        #expect(duplicate.endDate == utcDate(2026, 12, 22, 14, 0))
+
+        // Near midnight, duplicating wraps to the same time on the next day.
+        let lateShoot = PlannedMission(
+            title: "Late Concert",
+            startDate: utcDate(2026, 12, 22, 21, 0),
+            endDate: utcDate(2026, 12, 22, 23, 30)
+        )
+        let lateDuplicate = PlanningMissionActions.duplicated(lateShoot, calendar: fixedCalendar)
+        #expect(lateDuplicate.startDate == utcDate(2026, 12, 23, 21, 0))
+        #expect(lateDuplicate.endDate == utcDate(2026, 12, 23, 23, 30))
+
+        let shifted = PlanningMissionActions.shifted(original, byDays: 1, calendar: fixedCalendar)
+        #expect(shifted.id == original.id)
+        #expect(shifted.startDate == utcDate(2026, 12, 23, 10, 0))
+        #expect(shifted.endDate == utcDate(2026, 12, 23, 12, 0))
     }
 }

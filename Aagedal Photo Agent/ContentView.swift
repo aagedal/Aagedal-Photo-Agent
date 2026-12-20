@@ -1590,7 +1590,15 @@ struct ContentView: View {
         case .planning:
             PlanningSidebarView(
                 store: missionPlanStore,
-                state: planningWorkspaceState
+                state: planningWorkspaceState,
+                activeFolderURL: browserViewModel.currentFolderURL,
+                onOpenFolder: { folderURL in
+                    openFolderInActivePane(folderURL, revealInSidebar: true)
+                    setMainViewMode(.browser)
+                },
+                onApplyMissionToCurrentFolder: { mission in
+                    linkMissionToCurrentFolder(mission)
+                }
             )
         case .editing:
             DevelopScopesSidebarSection(
