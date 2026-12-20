@@ -484,8 +484,8 @@ enum CameraRawApproximation {
         let fullCropRect = CGRect(x: x, y: y, width: width, height: height)
 
         guard hasRotation else {
-            let cropRect = fullCropRect.intersection(input.extent)
-            guard !cropRect.isNull, cropRect.width > 1, cropRect.height > 1 else { return input }
+            let cropRect = pixelAlignedCropRect(fullCropRect, within: input.extent)
+            guard !cropRect.isNull, cropRect.width >= 1, cropRect.height >= 1 else { return input }
             return input.cropped(to: cropRect)
         }
 
@@ -493,12 +493,15 @@ enum CameraRawApproximation {
         // 1. Rotate full image around IMAGE center (matches .rotationEffect on the Image view).
         //    CIImage is y-up; SwiftUI is y-down. The y-flip reverses rotation direction,
         //    so we use +angle here to match SwiftUI's .rotationEffect(.degrees(-angle)).
+        //    Clamp edges before rotating so subpixel sampling along an inscribed crop boundary
+        //    never pulls transparent pixels that JPEG encoders composite over white.
         let viewRadians = CGFloat(angle * .pi / 180.0)
         let imageCenter = CGPoint(x: extent.midX, y: extent.midY)
         let transform = CGAffineTransform(translationX: imageCenter.x, y: imageCenter.y)
             .rotated(by: viewRadians)
             .translatedBy(x: -imageCenter.x, y: -imageCenter.y)
-        let rotated = input.transformed(by: transform)
+        let rotatedBounds = input.extent.applying(transform)
+        let rotated = input.clampedToExtent().transformed(by: transform)
 
         // 2. The stored region is the upright crop rectangle, so its dimensions are the actual
         //    (straightened) crop dimensions directly — no projection needed.
@@ -509,15 +512,39 @@ enum CameraRawApproximation {
         let cropCenter = CGPoint(x: fullCropRect.midX, y: fullCropRect.midY)
         let newCenter = cropCenter.applying(transform)
 
-        let actualCropRect = CGRect(
+        let rawCropRect = CGRect(
             x: newCenter.x - actualWidth / 2,
             y: newCenter.y - actualHeight / 2,
             width: actualWidth,
             height: actualHeight
-        ).intersection(rotated.extent)
-        guard !actualCropRect.isNull, actualCropRect.width > 1, actualCropRect.height > 1 else { return input }
+        )
+        let actualCropRect = pixelAlignedCropRect(rawCropRect, within: rotatedBounds)
+        guard !actualCropRect.isNull, actualCropRect.width >= 1, actualCropRect.height >= 1 else { return input }
 
         return rotated.cropped(to: actualCropRect)
+    }
+
+    /// Snaps a crop rectangle to whole pixel coordinates inside `bounds`.
+    /// Cropping a `CIImage` to a fractional `CGRect` leaves partial-alpha edge pixels that
+    /// `CIContext.createCGImage` expands to integer bounds and ImageIO's JPEG encoder then
+    /// composites over white, producing a thin 1 px white border along fractional edges.
+    nonisolated static func pixelAlignedCropRect(_ rect: CGRect, within bounds: CGRect) -> CGRect {
+        let intersected = rect.intersection(bounds)
+        guard !intersected.isNull, intersected.width > 1, intersected.height > 1 else {
+            return .null
+        }
+        let boundMinX = bounds.minX.rounded(.up)
+        let boundMinY = bounds.minY.rounded(.up)
+        let boundMaxX = bounds.maxX.rounded(.down)
+        let boundMaxY = bounds.maxY.rounded(.down)
+        guard boundMaxX > boundMinX, boundMaxY > boundMinY else {
+            return .null
+        }
+        let minX = min(max(intersected.minX.rounded(), boundMinX), boundMaxX - 1)
+        let minY = min(max(intersected.minY.rounded(), boundMinY), boundMaxY - 1)
+        let maxX = max(minX + 1, min(intersected.maxX.rounded(), boundMaxX))
+        let maxY = max(minY + 1, min(intersected.maxY.rounded(), boundMaxY))
+        return CGRect(x: minX, y: minY, width: maxX - minX, height: maxY - minY)
     }
 
     nonisolated private static func applyFilter(named name: String, input: CIImage, values: [String: Any]) -> CIImage? {
