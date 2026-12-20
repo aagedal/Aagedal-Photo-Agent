@@ -1622,13 +1622,43 @@ final class ImportViewModel {
 
     // MARK: - Planned Mission Suggestions (Opt-In)
 
+    private static let utcCaptureCalendar: Calendar = {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(secondsFromGMT: 0)!
+        return cal
+    }()
+
+    /// Re-anchors UTC-stored EXIF camera wall-clock timestamps into the target local calendar so
+    /// mission overlap comparisons match the photographer's local schedule rather than shifting by
+    /// the machine's GMT offset.
+    static func reanchorUTCCaptureTimeToLocal(_ date: Date, calendar: Calendar = .current) -> Date {
+        let components = utcCaptureCalendar.dateComponents(
+            [.year, .month, .day, .hour, .minute, .second],
+            from: date
+        )
+        return calendar.date(from: components) ?? date
+    }
+
+    static func sanitizedMissionFolderComponent(_ rawTitle: String) -> String {
+        let sanitized = rawTitle
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: "/", with: "-")
+            .replacingOccurrences(of: ":", with: "-")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard sanitized != ".", sanitized != ".." else { return "" }
+        return sanitized
+    }
+
     func missionSuggestions(
         for group: ImportDateGroup,
         missions: [PlannedMission]
     ) -> [MissionSuggestion] {
-        MissionSuggestionMatcher.suggestions(
-            forCaptureDateString: group.dateString,
-            captureTimes: Array(group.captureTimes.values),
+        let localCaptureTimes = group.captureTimes.values.map {
+            Self.reanchorUTCCaptureTimeToLocal($0)
+        }
+        return MissionSuggestionMatcher.suggestions(
+            forCaptureDateString: displayDate(for: group),
+            captureTimes: localCaptureTimes,
             missions: missions
         )
     }
@@ -1645,15 +1675,12 @@ final class ImportViewModel {
         guard let idx = dateGroups.firstIndex(where: { $0.id == groupID }) else { return }
         dateGroups[idx].appliedMissionID = mission.id
         dateGroups[idx].dismissedMissionSuggestion = false
-        let sanitizedTitle = mission.title
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-            .replacingOccurrences(of: "/", with: "-")
-            .replacingOccurrences(of: ":", with: "-")
+        let sanitizedTitle = Self.sanitizedMissionFolderComponent(mission.displayTitle)
         if !sanitizedTitle.isEmpty {
             if dateGroups[idx].shootFolderName != nil {
                 dateGroups[idx].shootFolderName = sanitizedTitle
             } else {
-                dateGroups[idx].folderName = "\(dateGroups[idx].dateString) \u{2013} \(sanitizedTitle)"
+                dateGroups[idx].folderName = "\(displayDate(for: dateGroups[idx])) \u{2013} \(sanitizedTitle)"
             }
             ensureUniqueFolderNames()
         }
@@ -1672,9 +1699,9 @@ final class ImportViewModel {
     func applyFlatMission(_ mission: PlannedMission) {
         appliedFlatMissionID = mission.id
         dismissedFlatMissionSuggestion = false
-        let trimmedTitle = mission.title.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !trimmedTitle.isEmpty {
-            configuration.importTitle = trimmedTitle
+        let sanitizedTitle = Self.sanitizedMissionFolderComponent(mission.displayTitle)
+        if !sanitizedTitle.isEmpty {
+            configuration.importTitle = sanitizedTitle
         }
     }
 
@@ -1780,7 +1807,8 @@ final class ImportViewModel {
         }
         let metadata = configuration.metadata
         let missionLibraryByID = Dictionary(
-            uniqueKeysWithValues: MissionPlanStore.shared.missions.map { ($0.id, $0) }
+            MissionPlanStore.shared.missions.map { ($0.id, $0) },
+            uniquingKeysWith: { _, latest in latest }
         )
 
         // Pre-compute file→date-group folder name (and optional year prefix) for O(1) lookup.
@@ -2306,23 +2334,45 @@ final class ImportViewModel {
                         let finishedCancelled = wasCancelled
 
                         // Attach accepted Planned Mission folder context (prioritized people, notes,
-                        // contact) and optional Match Roster to each destination shoot folder.
+                        // contact) and optional Match Roster only to destination shoot folders that
+                        // actually received at least one copied file. Run in an uncancelled child
+                        // task so partial-cancel imports still persist both sidecars consistently.
                         if !plannedFolderMissionsToAttach.isEmpty {
-                            for (folderURL, mission) in plannedFolderMissionsToAttach {
-                                guard FileManager.default.fileExists(atPath: folderURL.path) else { continue }
-                                let context = mission.makeFolderContext()
-                                try? await FolderMissionContextService.shared.save(context, to: folderURL)
-                                if let roster = mission.matchConfiguration?.makeMatchRoster(for: folderURL) {
-                                    _ = try? await MatchRosterService.shared.save(roster, requestID: UUID())
+                            let copiedFolderPaths: Set<String> = Set(results.compactMap { result in
+                                if case .copied(let destFileURL, _, _, _) = result.primary {
+                                    return destFileURL.deletingLastPathComponent().standardizedFileURL.path
                                 }
-                                await MainActor.run {
-                                    MissionPlanStore.shared.recordIngestedFolder(folderURL, for: mission.id)
-                                    NotificationCenter.default.post(
-                                        name: .folderMissionContextDidChange,
-                                        object: folderURL
-                                    )
+                                return nil
+                            })
+                            await Task {
+                                for (folderURL, mission) in plannedFolderMissionsToAttach {
+                                    let standardizedPath = folderURL.standardizedFileURL.path
+                                    guard copiedFolderPaths.contains(standardizedPath),
+                                          FileManager.default.fileExists(atPath: folderURL.path) else {
+                                        continue
+                                    }
+                                    let context = mission.makeFolderContext()
+                                    do {
+                                        try await FolderMissionContextService.shared.save(context, to: folderURL)
+                                        if let roster = mission.matchConfiguration?.makeMatchRoster(for: folderURL) {
+                                            _ = try? await MatchRosterService.shared.save(roster, requestID: UUID())
+                                        }
+                                        await MainActor.run {
+                                            MissionPlanStore.shared.recordIngestedFolder(folderURL, for: mission.id)
+                                            NotificationCenter.default.post(
+                                                name: .folderMissionContextDidChange,
+                                                object: folderURL
+                                            )
+                                        }
+                                    } catch {
+                                        let detail = "Mission context not saved: \(error.localizedDescription)"
+                                        await MainActor.run {
+                                            guard self.importRequestID == requestID else { return }
+                                            self.recordMetadataFailure(source: folderURL, detail: detail)
+                                        }
+                                    }
                                 }
-                            }
+                            }.value
                         }
 
                         // Persist only relationships whose image and memo both survived the copy and

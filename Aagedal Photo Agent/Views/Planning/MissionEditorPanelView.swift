@@ -19,6 +19,7 @@ struct MissionEditorPanelView: View {
     @State private var importPeopleDraft = ""
     @State private var latitudeText = ""
     @State private var longitudeText = ""
+    @State private var isSyncingCoordinates = false
     @State private var showDeleteConfirm = false
 
     private var teams: [Team] { rosterStore.allTeams() }
@@ -49,7 +50,7 @@ struct MissionEditorPanelView: View {
             importPeopleSheet
         }
         .confirmationDialog(
-            "Delete \"\(mission.title)\"?",
+            "Delete \"\(mission.displayTitle)\"?",
             isPresented: $showDeleteConfirm,
             titleVisibility: .visible
         ) {
@@ -110,7 +111,20 @@ struct MissionEditorPanelView: View {
                 selection: Binding(
                     get: { mission.endDate },
                     set: { newEnd in
-                        mission.endDate = max(mission.startDate.addingTimeInterval(15 * 60), newEnd)
+                        let cal = Calendar.current
+                        let timeComponents = cal.dateComponents([.hour, .minute, .second], from: newEnd)
+                        var targetComponents = cal.dateComponents([.year, .month, .day], from: mission.startDate)
+                        targetComponents.hour = timeComponents.hour
+                        targetComponents.minute = timeComponents.minute
+                        targetComponents.second = timeComponents.second
+                        if var anchored = cal.date(from: targetComponents) {
+                            if anchored <= mission.startDate {
+                                anchored = cal.date(byAdding: .day, value: 1, to: anchored) ?? anchored
+                            }
+                            mission.endDate = max(mission.startDate.addingTimeInterval(15 * 60), anchored)
+                        } else {
+                            mission.endDate = max(mission.startDate.addingTimeInterval(15 * 60), newEnd)
+                        }
                     }
                 ),
                 displayedComponents: [.hourAndMinute]
@@ -200,11 +214,17 @@ struct MissionEditorPanelView: View {
                         Spacer()
                         variableInsertMenu { token in
                             let current = mission.metadata.title ?? ""
-                            mission.metadata.title = current.isEmpty ? token : "\(current) \(token)"
+                            mission.updateHeadline(current.isEmpty ? token : "\(current) \(token)")
                         }
                     }
-                    TextField("Defaults to mission title if blank", text: optionalBinding(\.title))
-                        .textFieldStyle(.roundedBorder)
+                    TextField(
+                        "Defaults to mission title if blank",
+                        text: Binding(
+                            get: { mission.metadata.title ?? "" },
+                            set: { mission.updateHeadline($0) }
+                        )
+                    )
+                    .textFieldStyle(.roundedBorder)
                 }
 
                 // Description
@@ -305,12 +325,14 @@ struct MissionEditorPanelView: View {
                             TextField("Latitude (e.g. 59.9139)", text: $latitudeText)
                                 .textFieldStyle(.roundedBorder)
                                 .onChange(of: latitudeText) { _, newValue in
-                                    mission.metadata.latitude = Double(newValue.trimmingCharacters(in: .whitespaces))
+                                    guard !isSyncingCoordinates else { return }
+                                    mission.metadata.latitude = Self.parseCoordinate(newValue, range: -90...90)
                                 }
                             TextField("Longitude (e.g. 10.7522)", text: $longitudeText)
                                 .textFieldStyle(.roundedBorder)
                                 .onChange(of: longitudeText) { _, newValue in
-                                    mission.metadata.longitude = Double(newValue.trimmingCharacters(in: .whitespaces))
+                                    guard !isSyncingCoordinates else { return }
+                                    mission.metadata.longitude = Self.parseCoordinate(newValue, range: -180...180)
                                 }
                         }
                         .font(.caption)
@@ -732,8 +754,21 @@ struct MissionEditorPanelView: View {
     }
 
     private func syncCoordinateFields() {
+        isSyncingCoordinates = true
+        defer { isSyncingCoordinates = false }
         latitudeText = mission.metadata.latitude.map { String(format: "%.5f", $0) } ?? ""
         longitudeText = mission.metadata.longitude.map { String(format: "%.5f", $0) } ?? ""
+    }
+
+    private static func parseCoordinate(_ raw: String, range: ClosedRange<Double>) -> Double? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty,
+              let value = Double(trimmed),
+              value.isFinite,
+              range.contains(value) else {
+            return nil
+        }
+        return value
     }
 
     private func applyMetadataTemplate(_ template: MetadataTemplate) {
@@ -741,7 +776,7 @@ struct MissionEditorPanelView: View {
             let value = field.templateValue.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !value.isEmpty else { continue }
             switch field.fieldKey {
-            case "title": mission.metadata.title = value
+            case "title": mission.updateHeadline(value)
             case "description": mission.metadata.description = value
             case "extendedDescription": mission.metadata.extendedDescription = value
             case "keywords":

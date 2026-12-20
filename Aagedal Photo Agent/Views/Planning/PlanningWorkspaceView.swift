@@ -124,7 +124,9 @@ struct PlanningKeyboardDeleteMonitor: NSViewRepresentable {
                           !self.isHiddenOrHasHiddenAncestor,
                           !(window.firstResponder is NSText),
                           !(window.firstResponder is NSTextField),
-                          !(window.firstResponder is NSComboBox) else {
+                          !(window.firstResponder is NSComboBox),
+                          !(window.firstResponder is NSDatePicker),
+                          !(window.firstResponder is NSSearchField) else {
                         return false
                     }
                     self.onDelete?(window.undoManager)
@@ -247,7 +249,7 @@ struct PlanningSidebarView: View {
                     Circle()
                         .fill(Color(missionHex: mission.colorHex))
                         .frame(width: 8, height: 8)
-                    Text(mission.title.isEmpty ? "Untitled Mission" : mission.title)
+                    Text(mission.displayTitle)
                         .font(.callout.weight(.medium))
                         .lineLimit(1)
                     Spacer(minLength: 2)
@@ -545,17 +547,23 @@ struct PlanningWorkspaceView: View {
     }
 
     private func missionBinding(for id: UUID) -> Binding<PlannedMission>? {
-        guard store.mission(withID: id) != nil else { return nil }
+        guard let existing = store.mission(withID: id) else { return nil }
         return Binding(
-            get: { store.mission(withID: id) ?? PlannedMission(startDate: Date(), endDate: Date().addingTimeInterval(3600)) },
-            set: { updated in store.upsert(updated) }
+            get: { store.mission(withID: id) ?? existing },
+            set: { updated in
+                guard updated.id == id, store.mission(withID: id) != nil else { return }
+                store.upsert(updated)
+            }
         )
     }
 
     private func createMission(onDay day: Date, startMinute: Int, endMinute: Int) {
         let dayStart = calendar.startOfDay(for: day)
-        let startDate = dayStart.addingTimeInterval(TimeInterval(startMinute * 60))
-        let endDate = dayStart.addingTimeInterval(TimeInterval(max(startMinute + 30, endMinute) * 60))
+        let startDate = calendar.date(byAdding: .minute, value: startMinute, to: dayStart)
+            ?? dayStart.addingTimeInterval(TimeInterval(startMinute * 60))
+        let endMinutes = max(startMinute + 30, endMinute)
+        let endDate = calendar.date(byAdding: .minute, value: endMinutes, to: dayStart)
+            ?? dayStart.addingTimeInterval(TimeInterval(endMinutes * 60))
         let colors = MissionColorPreset.allCases
         let color = colors[store.missions.count % colors.count]
         let created = PlannedMission(

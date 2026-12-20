@@ -48,7 +48,7 @@ struct DeliverWorkspaceView: View {
         if hasSelected {
             _scope = State(initialValue: .selected)
         } else {
-            let hasRated = browserViewModel.visibleImages.contains { $0.isImageFile && ($0.metadata?.rating ?? 0) > 0 }
+            let hasRated = browserViewModel.visibleImages.contains { $0.isImageFile && $0.starRating.rawValue > 0 }
             _scope = State(initialValue: hasRated ? .rated : .allVisible)
         }
     }
@@ -67,7 +67,7 @@ struct DeliverWorkspaceView: View {
     private func computeSnapshot() -> QueueSnapshot {
         let allVisible = browserViewModel.visibleImages.filter(\.isImageFile)
         let selected = browserViewModel.selectedImages.filter(\.isImageFile)
-        let rated = allVisible.filter { ($0.metadata?.rating ?? 0) > 0 }
+        let rated = allVisible.filter { $0.starRating.rawValue > 0 }
         let target: [ImageFile]
         switch scope {
         case .selected: target = selected
@@ -167,7 +167,7 @@ struct DeliverWorkspaceView: View {
     private func queueRow(for image: ImageFile) -> some View {
         let headline = image.metadata?.title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let desc = image.metadata?.description?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        let rating = image.metadata?.rating ?? 0
+        let rating = image.starRating.rawValue
         let hasBasics = !headline.isEmpty && !desc.isEmpty
 
         return HStack(spacing: 10) {

@@ -185,6 +185,7 @@ struct MetadataPanel: View {
     @State private var listFilePickerTarget: ListFileTarget = .keywords
     @FocusState private var focusedField: String?
     @State private var programmaticFocusRequest: MetadataProgrammaticFocusRequest?
+    @State private var programmaticFocusTask: Task<Void, Never>?
     @State private var commitDebounceTask: Task<Void, Never>?
     @State private var historyRestoreTask: Task<Void, Never>?
     @State private var showingRawMetadata = false
@@ -407,10 +408,8 @@ struct MetadataPanel: View {
                         MissionFlowChipLayout(spacing: 4) {
                             ForEach(remaining.prefix(12)) { person in
                                 Button {
-                                    if !viewModel.editingMetadata.personShown.contains(person.name) {
-                                        viewModel.editingMetadata.personShown.append(person.name)
-                                        viewModel.markChanged()
-                                        commitEdits()
+                                    applyPickAfterLoad {
+                                        viewModel.appendPersonShown([person.name]) > 0
                                     }
                                 } label: {
                                     HStack(spacing: 3) {
@@ -1487,6 +1486,9 @@ struct MetadataPanel: View {
             )
         }
         .onDisappear {
+            programmaticFocusTask?.cancel()
+            programmaticFocusTask = nil
+            programmaticFocusRequest = nil
             historyRestoreTask?.cancel()
             cancelQuickListCreation()
             viewModel.unregisterVariableRecoveryEditorBarrier(owner: captionFlushOwner)
@@ -1669,6 +1671,7 @@ struct MetadataPanel: View {
     }
 
     private func applyProgrammaticFocus(_ field: MetadataFieldID, scrollProxy: ScrollViewProxy) {
+        programmaticFocusTask?.cancel()
         let wasCollapsed = field == .extendedDescription && !showExtendedDescription
         if wasCollapsed {
             showExtendedDescription = true
@@ -1677,14 +1680,20 @@ struct MetadataPanel: View {
             scrollProxy.scrollTo(field.rawValue, anchor: .center)
         }
         let request = MetadataProgrammaticFocusRequest(key: field.rawValue, id: UUID())
-        let focusBlock = {
+        programmaticFocusTask = Task { @MainActor in
+            if wasCollapsed {
+                try? await Task.sleep(for: .milliseconds(50))
+            } else {
+                await Task.yield()
+            }
+            guard !Task.isCancelled else { return }
             focusedField = field.rawValue
             programmaticFocusRequest = request
-        }
-        if wasCollapsed {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05, execute: focusBlock)
-        } else {
-            DispatchQueue.main.async(execute: focusBlock)
+            await Task.yield()
+            guard !Task.isCancelled else { return }
+            if programmaticFocusRequest?.id == request.id {
+                programmaticFocusRequest = nil
+            }
         }
     }
 

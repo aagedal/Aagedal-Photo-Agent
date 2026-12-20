@@ -837,13 +837,39 @@ struct PlanningTimelineView: View {
         Self.dayHeaderFormatter.string(from: date)
     }
 
+    private func date(onDay dayStart: Date, minuteOffset: Int) -> Date {
+        if minuteOffset == 24 * 60,
+           let nextDay = calendar.date(byAdding: .day, value: 1, to: dayStart) {
+            return nextDay
+        }
+        return calendar.date(byAdding: .minute, value: minuteOffset, to: dayStart)
+            ?? dayStart.addingTimeInterval(TimeInterval(minuteOffset * 60))
+    }
+
     private func updateMissionTimes(missionID: UUID, onDay day: Date, startMinute: Int, endMinute: Int) {
         guard var mission = store.mission(withID: missionID) else { return }
         let dayStart = calendar.startOfDay(for: day)
+        let nextDayStart = calendar.date(byAdding: .day, value: 1, to: dayStart)
+            ?? dayStart.addingTimeInterval(24 * 60 * 60)
         let clampedStart = min(max(0, startMinute), 24 * 60 - 15)
         let clampedEnd = min(24 * 60, max(clampedStart + 15, endMinute))
-        mission.startDate = dayStart.addingTimeInterval(TimeInterval(clampedStart * 60))
-        mission.endDate = dayStart.addingTimeInterval(TimeInterval(clampedEnd * 60))
+        let startsBeforeDay = mission.startDate < dayStart
+        let endsAfterDay = mission.endDate > nextDayStart
+
+        if startsBeforeDay && endsAfterDay {
+            return
+        } else if startsBeforeDay {
+            let newEnd = date(onDay: dayStart, minuteOffset: clampedEnd)
+            mission.endDate = max(mission.startDate.addingTimeInterval(15 * 60), newEnd)
+        } else if endsAfterDay {
+            let newStart = date(onDay: dayStart, minuteOffset: clampedStart)
+            mission.startDate = min(mission.endDate.addingTimeInterval(-15 * 60), newStart)
+        } else {
+            let newStart = date(onDay: dayStart, minuteOffset: clampedStart)
+            let newEnd = date(onDay: dayStart, minuteOffset: clampedEnd)
+            mission.startDate = newStart
+            mission.endDate = max(newStart.addingTimeInterval(15 * 60), newEnd)
+        }
         store.upsert(mission)
     }
 
@@ -851,7 +877,7 @@ struct PlanningTimelineView: View {
         guard let bounds = seam.rollingBounds() else { return }
         let clamped = min(max(bounds.lowerBound, boundaryMinute), bounds.upperBound)
         let dayStart = calendar.startOfDay(for: day)
-        let boundaryDate = dayStart.addingTimeInterval(TimeInterval(clamped * 60))
+        let boundaryDate = date(onDay: dayStart, minuteOffset: clamped)
 
         if var left = store.mission(withID: seam.leftClipID) {
             left.endDate = max(left.startDate.addingTimeInterval(15 * 60), boundaryDate)
@@ -877,6 +903,7 @@ private struct RollingSeamHandleView: View {
 
     @State private var previewBoundaryMinute: Int?
     @State private var isHovering = false
+    @State private var cursorPushed = false
 
     private var activeMinute: Int {
         previewBoundaryMinute ?? seam.indicatorMinute
@@ -928,9 +955,19 @@ private struct RollingSeamHandleView: View {
         .onHover { hovering in
             isHovering = hovering
             if hovering {
-                NSCursor.resizeLeftRight.push()
-            } else {
+                if !cursorPushed {
+                    NSCursor.resizeLeftRight.push()
+                    cursorPushed = true
+                }
+            } else if cursorPushed {
                 NSCursor.pop()
+                cursorPushed = false
+            }
+        }
+        .onDisappear {
+            if cursorPushed {
+                NSCursor.pop()
+                cursorPushed = false
             }
         }
         .help(seam.isOverlapping
@@ -1032,7 +1069,7 @@ private struct TimelineMissionClipView: View {
                 }
 
             VStack(alignment: .leading, spacing: 1) {
-                Text(placed.mission.title.isEmpty ? "Untitled Mission" : placed.mission.title)
+                Text(placed.mission.displayTitle)
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(.white)
                     .lineLimit(1)
@@ -1082,6 +1119,8 @@ private struct TimelineMissionClipView: View {
             DragGesture(minimumDistance: 0, coordinateSpace: .global)
                 .onChanged { value in
                     guard hypot(value.translation.width, value.translation.height) >= 3 else { return }
+                    guard placed.endMinuteInDay > hoursMode.startMinute,
+                          placed.startMinuteInDay < hoursMode.endMinute else { return }
                     if !isSelected {
                         onSelect()
                     }
@@ -1212,22 +1251,26 @@ private struct TimelineMissionClipView: View {
                         let rawDelta = Int((Double(value.translation.width / max(1, laneWidth)) * Double(hoursMode.totalMinutes)).rounded())
                         let minDuration = max(15, snapMinutes)
                         if isLeft {
+                            let maxBound = placed.endMinuteInDay - minDuration
+                            guard hoursMode.startMinute <= maxBound else { return }
                             let snapped = MissionClipSnapper.snapEdge(
                                 rawMinute: placed.startMinuteInDay + rawDelta,
                                 otherClips: otherClips,
                                 snapMinutes: snapMinutes,
                                 minBound: hoursMode.startMinute,
-                                maxBound: placed.endMinuteInDay - minDuration
+                                maxBound: maxBound
                             )
                             previewStartMinute = snapped.minute
                             previewEndMinute = placed.endMinuteInDay
                             onSnapGuideChanged(snapped.snappedGuideMinute)
                         } else {
+                            let minBound = placed.startMinuteInDay + minDuration
+                            guard minBound <= hoursMode.endMinute else { return }
                             let snapped = MissionClipSnapper.snapEdge(
                                 rawMinute: placed.endMinuteInDay + rawDelta,
                                 otherClips: otherClips,
                                 snapMinutes: snapMinutes,
-                                minBound: placed.startMinuteInDay + minDuration,
+                                minBound: minBound,
                                 maxBound: hoursMode.endMinute
                             )
                             previewStartMinute = placed.startMinuteInDay

@@ -28,6 +28,12 @@ nonisolated private struct MissionPlanLibraryDocument: Codable, Sendable {
 
 // MARK: - Off-MainActor Mission Library Persistence Actor
 
+nonisolated enum MissionPlanLoadResult: Sendable {
+    case loaded([PlannedMission])
+    case missing
+    case failed(String)
+}
+
 actor MissionPlanPersistenceService {
     static let shared = MissionPlanPersistenceService()
 
@@ -56,25 +62,35 @@ actor MissionPlanPersistenceService {
             .appendingPathComponent("mission_plans.json")
     }
 
-    func load(from url: URL) -> [PlannedMission] {
+    func load(from url: URL) -> MissionPlanLoadResult {
         guard FileManager.default.fileExists(atPath: url.path) else {
-            return []
+            return .missing
         }
         do {
             let data = try Data(contentsOf: url)
             let decoder = JSONDecoder()
             decoder.dateDecodingStrategy = .iso8601
             let doc = try decoder.decode(MissionPlanLibraryDocument.self, from: data)
-            return doc.missions.sorted { $0.startDate < $1.startDate }
+            return .loaded(doc.missions.sorted { $0.startDate < $1.startDate })
         } catch {
             missionPlanLog.error("Failed to decode mission plans: \(error.localizedDescription, privacy: .private)")
-            return []
+            return .failed(error.localizedDescription)
         }
     }
 
-    func save(_ missions: [PlannedMission], to url: URL) throws {
+    func save(_ missions: [PlannedMission], to url: URL, backupUnreadableExistingFile: Bool = false) throws {
         let directory = url.deletingLastPathComponent()
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        if backupUnreadableExistingFile, FileManager.default.fileExists(atPath: url.path) {
+            let stamp = Int(Date().timeIntervalSince1970)
+            let base = url.deletingPathExtension().lastPathComponent
+            let ext = url.pathExtension
+            let backupName = ext.isEmpty
+                ? "\(base).corrupt-\(stamp)"
+                : "\(base).corrupt-\(stamp).\(ext)"
+            let backupURL = directory.appendingPathComponent(backupName)
+            try? FileManager.default.copyItem(at: url, to: backupURL)
+        }
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         encoder.dateEncodingStrategy = .iso8601
@@ -92,13 +108,16 @@ final class MissionPlanStore {
 
     private(set) var missions: [PlannedMission] = []
     private(set) var isLoaded = false
+    private(set) var lastLoadError: String?
     private(set) var lastSaveError: String?
 
     private let storageURL: URL
     private let persistence: MissionPlanPersistenceService
     private var loadTask: Task<Void, Never>?
     private var saveTask: Task<Void, Never>?
-    private var hasLocalMutations = false
+    private var pendingUpsertsBeforeLoad: [UUID: PlannedMission] = [:]
+    private var pendingDeletedIDsBeforeLoad: Set<UUID> = []
+    private var needsCorruptBackupBeforeNextSave = false
 
     init(
         storageURL: URL = MissionPlanPersistenceService.defaultStorageURL,
@@ -115,11 +134,30 @@ final class MissionPlanStore {
             return
         }
         let task = Task { @MainActor in
-            let loaded = await persistence.load(from: storageURL)
-            // Preserve edits made before the initial disk load completed.
-            if !hasLocalMutations {
-                missions = loaded
+            let result = await persistence.load(from: storageURL)
+            switch result {
+            case .loaded(let loaded):
+                // Merge disk state with any mutations made before initial load finished so
+                // early edits neither discard persisted missions nor get overwritten by disk.
+                var mergedByID: [UUID: PlannedMission] = [:]
+                for mission in loaded where !pendingDeletedIDsBeforeLoad.contains(mission.id) {
+                    mergedByID[mission.id] = mission
+                }
+                for (id, localMission) in pendingUpsertsBeforeLoad {
+                    mergedByID[id] = localMission
+                }
+                missions = mergedByID.values.sorted { $0.startDate < $1.startDate }
+                lastLoadError = nil
+                needsCorruptBackupBeforeNextSave = false
+            case .missing:
+                lastLoadError = nil
+                needsCorruptBackupBeforeNextSave = false
+            case .failed(let message):
+                lastLoadError = message
+                needsCorruptBackupBeforeNextSave = true
             }
+            pendingUpsertsBeforeLoad.removeAll()
+            pendingDeletedIDsBeforeLoad.removeAll()
             isLoaded = true
         }
         loadTask = task
@@ -129,8 +167,22 @@ final class MissionPlanStore {
 
     func reload() async {
         await flushPendingSave()
-        let loaded = await persistence.load(from: storageURL)
-        missions = loaded
+        let result = await persistence.load(from: storageURL)
+        switch result {
+        case .loaded(let loaded):
+            missions = loaded
+            lastLoadError = nil
+            needsCorruptBackupBeforeNextSave = false
+        case .missing:
+            missions = []
+            lastLoadError = nil
+            needsCorruptBackupBeforeNextSave = false
+        case .failed(let message):
+            lastLoadError = message
+            needsCorruptBackupBeforeNextSave = true
+        }
+        pendingUpsertsBeforeLoad.removeAll()
+        pendingDeletedIDsBeforeLoad.removeAll()
         isLoaded = true
     }
 
@@ -140,9 +192,12 @@ final class MissionPlanStore {
 
     @discardableResult
     func upsert(_ mission: PlannedMission) -> PlannedMission {
-        hasLocalMutations = true
         var updated = mission
         updated.updatedAt = Date()
+        if !isLoaded {
+            pendingDeletedIDsBeforeLoad.remove(updated.id)
+            pendingUpsertsBeforeLoad[updated.id] = updated
+        }
         if let idx = missions.firstIndex(where: { $0.id == updated.id }) {
             missions[idx] = updated
         } else {
@@ -156,8 +211,12 @@ final class MissionPlanStore {
     func delete(id: UUID) {
         let before = missions.count
         missions.removeAll { $0.id == id }
-        guard missions.count != before else { return }
-        hasLocalMutations = true
+        if !isLoaded {
+            pendingUpsertsBeforeLoad.removeValue(forKey: id)
+            pendingDeletedIDsBeforeLoad.insert(id)
+        } else if missions.count == before {
+            return
+        }
         persistAsync()
     }
 
@@ -193,29 +252,37 @@ final class MissionPlanStore {
     }
 
     private func persistAsync() {
-        let snapshot = missions
         let destination = storageURL
         let service = persistence
         let previousSave = saveTask
         previousSave?.cancel()
-        saveTask = Task {
+        saveTask = Task { @MainActor in
             // Chain behind the prior save so rapid edits can never write a stale snapshot out of
             // order; intermediate superseded tasks bail out before touching disk.
             await previousSave?.value
             guard !Task.isCancelled else { return }
-            do {
-                try await service.save(snapshot, to: destination)
+            // Wait for initial disk load to finish and merge before ever writing so an early
+            // edit can never clobber persisted missions on disk.
+            if !self.isLoaded {
+                await self.loadIfNeeded()
                 guard !Task.isCancelled else { return }
-                await MainActor.run {
-                    self.lastSaveError = nil
-                    NotificationCenter.default.post(name: .missionPlansDidChange, object: nil)
-                }
+            }
+            let snapshot = self.missions
+            let backupCorrupt = self.needsCorruptBackupBeforeNextSave
+            do {
+                try await service.save(
+                    snapshot,
+                    to: destination,
+                    backupUnreadableExistingFile: backupCorrupt
+                )
+                guard !Task.isCancelled else { return }
+                self.needsCorruptBackupBeforeNextSave = false
+                self.lastSaveError = nil
+                NotificationCenter.default.post(name: .missionPlansDidChange, object: nil)
             } catch is CancellationError {
                 return
             } catch {
-                await MainActor.run {
-                    self.lastSaveError = error.localizedDescription
-                }
+                self.lastSaveError = error.localizedDescription
                 missionPlanLog.error("Failed to save mission plans: \(error.localizedDescription, privacy: .private)")
             }
         }

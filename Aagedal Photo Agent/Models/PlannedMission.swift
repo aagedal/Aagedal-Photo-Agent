@@ -283,6 +283,35 @@ nonisolated struct PlannedMission: Codable, Identifiable, Equatable, Sendable {
         !linkedFolderPaths.isEmpty
     }
 
+    /// User-facing title shown on Planning timeline clips, sidebar rows, and ingest suggestions.
+    /// Uses `title` when explicitly set (other than the default placeholder), otherwise falls back
+    /// to the pre-programmed IPTC Headline, and finally `"Untitled Mission"`.
+    var displayTitle: String {
+        let trimmedTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedHeadline = metadata.title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if !trimmedTitle.isEmpty, trimmedTitle != "New Mission" {
+            return trimmedTitle
+        }
+        if !trimmedHeadline.isEmpty {
+            return trimmedHeadline
+        }
+        return trimmedTitle.isEmpty ? "Untitled Mission" : trimmedTitle
+    }
+
+    /// Updates the pre-programmed IPTC Headline (`metadata.title`) and keeps `title` in sync so
+    /// Planning timeline clips, sidebar rows, and ingest folder names reflect the new headline.
+    mutating func updateHeadline(_ newValue: String) {
+        let trimmed = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        let previousHeadline = metadata.title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let previousTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        metadata.title = trimmed.isEmpty ? nil : newValue
+        if !trimmed.isEmpty {
+            title = trimmed
+        } else if previousTitle == previousHeadline {
+            title = ""
+        }
+    }
+
     var hasPreprogrammedMetadata: Bool {
         let m = effectiveMetadataForIngest()
         return !(m.title?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
@@ -319,7 +348,7 @@ nonisolated struct PlannedMission: Codable, Identifiable, Equatable, Sendable {
     func makeFolderContext() -> FolderMissionContext {
         FolderMissionContext(
             missionID: id,
-            missionTitle: title,
+            missionTitle: displayTitle,
             scheduledStart: startDate,
             scheduledEnd: endDate,
             prioritizedPeople: prioritizedPeople,
@@ -458,10 +487,9 @@ nonisolated enum MissionSuggestionMatcher {
             var score = 0
 
             if let captureInterval {
-                let paddedMission = DateInterval(
-                    start: mission.startDate.addingTimeInterval(-overlapGrace),
-                    end: mission.endDate.addingTimeInterval(overlapGrace)
-                )
+                let paddedStart = mission.startDate.addingTimeInterval(-overlapGrace)
+                let paddedEnd = max(paddedStart, mission.endDate.addingTimeInterval(overlapGrace))
+                let paddedMission = DateInterval(start: paddedStart, end: paddedEnd)
                 if paddedMission.intersects(captureInterval) {
                     let overlapStart = max(paddedMission.start, captureInterval.start)
                     let overlapEnd = min(paddedMission.end, captureInterval.end)
@@ -513,7 +541,7 @@ nonisolated enum MissionSuggestionMatcher {
 
     private static func parseCaptureDateString(_ value: String, calendar: Calendar) -> Date? {
         let prefix = String(value.prefix(10))
-        let parts = prefix.split(separator: "-")
+        let parts = prefix.split { $0 == "-" || $0 == ":" }
         guard parts.count == 3,
               let year = Int(parts[0]),
               let month = Int(parts[1]),
