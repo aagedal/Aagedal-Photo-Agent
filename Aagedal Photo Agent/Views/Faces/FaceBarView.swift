@@ -5,6 +5,7 @@ struct FaceBarView: View {
     @Bindable var viewModel: FaceRecognitionViewModel
     @ObservedObject private var auraFaceComponent = AuraFaceComponentManager.shared
     let folderURL: URL?
+    var hasImages: Bool = true
     /// Read lazily (only by actions) so the bar does not depend on every row edit.
     let images: () -> [ImageFile]
     let settingsViewModel: SettingsViewModel
@@ -405,7 +406,7 @@ struct FaceBarView: View {
     }
 
     private var canStartConfiguredScan: Bool {
-        folderURL != nil && !viewModel.isScanning && viewModel.faceModelAvailability.isAvailable
+        folderURL != nil && hasImages && !viewModel.isScanning && viewModel.faceModelAvailability.isAvailable
             && (scanFacesEnabled || scanJerseysEnabled)
     }
 
@@ -579,6 +580,12 @@ struct FaceBarView: View {
     }
 
     private var scanButtonTooltip: String {
+        if folderURL == nil {
+            return "Open a folder with photos to scan for faces."
+        }
+        if !hasImages {
+            return "No photos in this folder to scan."
+        }
         if viewModel.isScanning {
             return "Another folder is being face-scanned. Follow or cancel it in Activity."
         }
@@ -680,7 +687,7 @@ struct FaceBarView: View {
             guard let folderURL else { return }
             viewModel.scanFolder(imageURLs: imageURLs.filter { SupportedImageFormats.isSupported(url: $0) }, folderURL: folderURL, forceFullScan: true)
         }
-        .disabled(viewModel.isScanning)
+        .disabled(!hasImages || viewModel.isScanning)
         Button("Delete Face Data", role: .destructive) {
             guard let folderURL else { return }
             viewModel.deleteFaceData(for: folderURL)

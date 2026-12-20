@@ -270,7 +270,8 @@ final class ThumbnailCollectionView: NSCollectionView {
             viewModel.ensureDevelopSettingsLoaded(for: urls, limit: 200)
         }
 
-        let items = makeDraggingItems(for: urls)
+        let dragPoint = convert(event.locationInWindow, from: nil)
+        let items = makeDraggingItems(for: urls, centeredAt: dragPoint)
         beginDraggingSession(with: items, event: event, source: self)
     }
 
@@ -938,19 +939,29 @@ final class ThumbnailCollectionView: NSCollectionView {
         CATransaction.commit()
     }
 
-    private func makeDraggingItems(for urls: [URL]) -> [NSDraggingItem] {
+    private func makeDraggingItems(for urls: [URL], centeredAt dragPoint: NSPoint) -> [NSDraggingItem] {
         var items: [NSDraggingItem] = []
-        let iconSize = NSSize(width: 64, height: 64)
-        let baseFrame = NSRect(origin: .zero, size: iconSize)
+        let maxDimension: CGFloat = 72
+        let baseFrame = NSRect(
+            x: dragPoint.x - maxDimension / 2,
+            y: dragPoint.y - maxDimension / 2,
+            width: maxDimension,
+            height: maxDimension
+        )
         let maxVisualItems = 5
 
         for (index, url) in urls.enumerated() {
             let item = NSDraggingItem(pasteboardWriter: url as NSURL)
             if index < maxVisualItems {
                 let icon = dragIcon(for: url)
-                icon.size = iconSize
+                let fittedSize = Self.aspectFitDragSize(for: icon.size, maxDimension: maxDimension)
                 let offset = CGFloat(index) * 6
-                let frame = baseFrame.offsetBy(dx: offset, dy: -offset)
+                let frame = NSRect(
+                    x: dragPoint.x - fittedSize.width / 2 + offset,
+                    y: dragPoint.y - fittedSize.height / 2 + offset,
+                    width: fittedSize.width,
+                    height: fittedSize.height
+                )
                 item.setDraggingFrame(frame, contents: icon)
             } else {
                 item.setDraggingFrame(baseFrame, contents: nil)
@@ -971,6 +982,17 @@ final class ThumbnailCollectionView: NSCollectionView {
             items.append(item)
         }
         return items
+    }
+
+    private static func aspectFitDragSize(for imageSize: NSSize, maxDimension: CGFloat) -> NSSize {
+        guard imageSize.width > 0, imageSize.height > 0 else {
+            return NSSize(width: maxDimension, height: maxDimension)
+        }
+        let scale = maxDimension / max(imageSize.width, imageSize.height)
+        return NSSize(
+            width: max(16, (imageSize.width * scale).rounded()),
+            height: max(16, (imageSize.height * scale).rounded())
+        )
     }
 
     private func dragIcon(for url: URL) -> NSImage {

@@ -395,10 +395,10 @@ struct Aagedal_Photo_AgentApp: App {
                         Button("Deliver") {
                             commandRouter.send(.openDeliverWorkspace)
                         }
-                        Divider()
                         Button("Image Analysis") {
                             commandRouter.send(.openImageAnalysis)
                         }
+                        Divider()
                         Button("Compare Two Images") {
                             commandRouter.send(.openComparison)
                         }
@@ -715,6 +715,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 chooseWhileWaiting: { context in terminationWaitChoice(context) },
                 chooseFailure: { failure in terminationChoice(for: failure) }
             )
+            if shouldTerminate {
+                await MissionPlanStore.shared.flushPendingSave()
+            }
             // Keep Open after a failure leaves nothing running; Cancel Quit may.
             unfinishedTerminationFlush = shouldTerminate ? nil : coordinator.unfinishedAttempt
             guard terminationReplyLatch.finish() else { return }

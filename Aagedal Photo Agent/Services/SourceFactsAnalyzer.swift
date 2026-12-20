@@ -1,6 +1,7 @@
 import CoreGraphics
 import Foundation
 import ImageIO
+import os
 import UniformTypeIdentifiers
 
 struct SourceFactsAnalyzer: AnalysisAnalyzer {
@@ -327,7 +328,7 @@ nonisolated private enum SourceFactsExtractor {
 
     private static func stringValue(_ value: Any) -> String {
         if let date = value as? Date {
-            return ISO8601DateFormatter().string(from: date)
+            return SourceFactsDateFormatters.formatISO8601(date)
         }
         if let array = value as? [Any] {
             return array.map(stringValue).joined(separator: ", ")
@@ -538,14 +539,7 @@ nonisolated enum MetadataConsistencyRuleEngine {
 
     private static func parseCaptureDate(_ value: String?) -> Date? {
         guard let value else { return nil }
-        if let date = ISO8601DateFormatter().date(from: value) { return date }
-        for format in ["yyyy:MM:dd HH:mm:ssXXXXX", "yyyy:MM:dd HH:mm:ssXX"] {
-            let formatter = DateFormatter()
-            formatter.locale = Locale(identifier: "en_US_POSIX")
-            formatter.dateFormat = format
-            if let date = formatter.date(from: value) { return date }
-        }
-        return nil
+        return SourceFactsDateFormatters.parseCaptureDate(value)
     }
 
     private static func conflictFindings(
@@ -601,5 +595,37 @@ nonisolated enum MetadataConsistencyRuleEngine {
 
     private static func normalizedValue(_ value: String) -> String {
         value.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    }
+}
+
+private nonisolated enum SourceFactsDateFormatters {
+    private struct Storage: @unchecked Sendable {
+        let iso8601 = ISO8601DateFormatter()
+        let exifOffsetLong: DateFormatter = {
+            let formatter = DateFormatter()
+            formatter.locale = Locale(identifier: "en_US_POSIX")
+            formatter.dateFormat = "yyyy:MM:dd HH:mm:ssXXXXX"
+            return formatter
+        }()
+        let exifOffsetShort: DateFormatter = {
+            let formatter = DateFormatter()
+            formatter.locale = Locale(identifier: "en_US_POSIX")
+            formatter.dateFormat = "yyyy:MM:dd HH:mm:ssXX"
+            return formatter
+        }()
+    }
+
+    private static let lock = OSAllocatedUnfairLock(initialState: Storage())
+
+    static func formatISO8601(_ date: Date) -> String {
+        lock.withLock { $0.iso8601.string(from: date) }
+    }
+
+    static func parseCaptureDate(_ value: String) -> Date? {
+        lock.withLock { storage in
+            if let date = storage.iso8601.date(from: value) { return date }
+            if let date = storage.exifOffsetLong.date(from: value) { return date }
+            return storage.exifOffsetShort.date(from: value)
+        }
     }
 }

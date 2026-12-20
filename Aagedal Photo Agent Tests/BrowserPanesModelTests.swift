@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 import Observation
 import Testing
@@ -221,5 +222,31 @@ struct BrowserPanesModelTests {
             model.primary.moveFolder(source, into: destination)
             #expect(model.primary.errorMessage == message)
         }
+    }
+
+    @Test func draggingSecondTabToPaneEdgeSplitsGroupInGlobalCoordinates() throws {
+        let model = makeModel()
+        let second = try #require(model.addTab())
+        let secondID = BrowserPaneID(second)
+        let group = try #require(model.tree.groups.first)
+
+        let drag = BrowserPaneDragState()
+        drag.containerFrame = CGRect(x: 200, y: 100, width: 800, height: 600)
+        drag.tabBarFrames[group.id] = CGRect(x: 200, y: 100, width: 800, height: 28)
+        drag.contentFrames[group.id] = CGRect(x: 200, y: 129, width: 800, height: 571)
+
+        // Drag into the right 25% split zone of the pane in global coordinates.
+        drag.update(dragging: secondID, at: CGPoint(x: 920, y: 400), tree: model.tree)
+        #expect(drag.target?.groupID == group.id)
+        #expect(drag.target?.edge == .trailing)
+
+        let target = try #require(drag.finish())
+        model.move(secondID, toGroup: target.groupID, edge: target.edge, tabIndex: target.tabIndex)
+        #expect(model.groupCount == 2)
+
+        drag.update(dragging: secondID, at: CGPoint(x: 920, y: 400), tree: model.tree)
+        drag.cancel()
+        #expect(drag.draggedPaneID == nil)
+        #expect(drag.target == nil)
     }
 }

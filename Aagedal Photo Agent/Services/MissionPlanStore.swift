@@ -96,7 +96,9 @@ final class MissionPlanStore {
 
     private let storageURL: URL
     private let persistence: MissionPlanPersistenceService
+    private var loadTask: Task<Void, Never>?
     private var saveTask: Task<Void, Never>?
+    private var hasLocalMutations = false
 
     init(
         storageURL: URL = MissionPlanPersistenceService.defaultStorageURL,
@@ -108,10 +110,25 @@ final class MissionPlanStore {
 
     func loadIfNeeded() async {
         guard !isLoaded else { return }
-        await reload()
+        if let loadTask {
+            await loadTask.value
+            return
+        }
+        let task = Task { @MainActor in
+            let loaded = await persistence.load(from: storageURL)
+            // Preserve edits made before the initial disk load completed.
+            if !hasLocalMutations {
+                missions = loaded
+            }
+            isLoaded = true
+        }
+        loadTask = task
+        await task.value
+        loadTask = nil
     }
 
     func reload() async {
+        await flushPendingSave()
         let loaded = await persistence.load(from: storageURL)
         missions = loaded
         isLoaded = true
@@ -123,6 +140,7 @@ final class MissionPlanStore {
 
     @discardableResult
     func upsert(_ mission: PlannedMission) -> PlannedMission {
+        hasLocalMutations = true
         var updated = mission
         updated.updatedAt = Date()
         if let idx = missions.firstIndex(where: { $0.id == updated.id }) {
@@ -139,6 +157,7 @@ final class MissionPlanStore {
         let before = missions.count
         missions.removeAll { $0.id == id }
         guard missions.count != before else { return }
+        hasLocalMutations = true
         persistAsync()
     }
 
@@ -155,14 +174,12 @@ final class MissionPlanStore {
         let dayStart = calendar.startOfDay(for: day)
         guard let dayEnd = calendar.date(byAdding: .day, value: 1, to: dayStart) else { return [] }
         return missions.filter { $0.startDate < dayEnd && $0.endDate > dayStart }
-            .sorted { $0.startDate < $1.startDate }
     }
 
     func missions(inDayRange startDay: Date, dayCount: Int, calendar: Calendar = .current) -> [PlannedMission] {
         let rangeStart = calendar.startOfDay(for: startDay)
         guard let rangeEnd = calendar.date(byAdding: .day, value: dayCount, to: rangeStart) else { return [] }
         return missions.filter { $0.startDate < rangeEnd && $0.endDate > rangeStart }
-            .sorted { $0.startDate < $1.startDate }
     }
 
     func hasMissions(onDay day: Date, calendar: Calendar = .current) -> Bool {
@@ -179,14 +196,22 @@ final class MissionPlanStore {
         let snapshot = missions
         let destination = storageURL
         let service = persistence
-        saveTask?.cancel()
+        let previousSave = saveTask
+        previousSave?.cancel()
         saveTask = Task {
+            // Chain behind the prior save so rapid edits can never write a stale snapshot out of
+            // order; intermediate superseded tasks bail out before touching disk.
+            await previousSave?.value
+            guard !Task.isCancelled else { return }
             do {
                 try await service.save(snapshot, to: destination)
+                guard !Task.isCancelled else { return }
                 await MainActor.run {
                     self.lastSaveError = nil
                     NotificationCenter.default.post(name: .missionPlansDidChange, object: nil)
                 }
+            } catch is CancellationError {
+                return
             } catch {
                 await MainActor.run {
                     self.lastSaveError = error.localizedDescription

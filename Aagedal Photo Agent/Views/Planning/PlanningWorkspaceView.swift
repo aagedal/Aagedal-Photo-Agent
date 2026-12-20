@@ -1,4 +1,146 @@
+import AppKit
 import SwiftUI
+
+/// Pure mission-clip transformations shared by timeline/sidebar context menus and keyboard shortcuts.
+enum PlanningMissionActions {
+    /// Creates a copy of `mission` with a fresh ID and no linked folders, placed immediately
+    /// after the original clip (or at the same time on the next day if appending crosses midnight).
+    static func duplicated(
+        _ mission: PlannedMission,
+        calendar: Calendar = .current
+    ) -> PlannedMission {
+        let duration = max(15 * 60, mission.endDate.timeIntervalSince(mission.startDate))
+        let dayStart = calendar.startOfDay(for: mission.startDate)
+        let dayEnd = calendar.date(byAdding: .day, value: 1, to: dayStart)
+            ?? dayStart.addingTimeInterval(24 * 3600)
+
+        let newStart: Date
+        let newEnd: Date
+        if mission.endDate.addingTimeInterval(duration) <= dayEnd {
+            newStart = mission.endDate
+            newEnd = mission.endDate.addingTimeInterval(duration)
+        } else {
+            newStart = calendar.date(byAdding: .day, value: 1, to: mission.startDate)
+                ?? mission.startDate.addingTimeInterval(24 * 3600)
+            newEnd = newStart.addingTimeInterval(duration)
+        }
+
+        return PlannedMission(
+            title: mission.title,
+            startDate: newStart,
+            endDate: newEnd,
+            colorHex: mission.colorHex,
+            metadata: mission.metadata,
+            includeGPS: mission.includeGPS,
+            prioritizedPeople: mission.prioritizedPeople,
+            matchConfiguration: mission.matchConfiguration,
+            shootNotes: mission.shootNotes,
+            contact: mission.contact,
+            linkedFolderPaths: []
+        )
+    }
+
+    /// Shifts a mission forward or backward by whole days while preserving its duration.
+    static func shifted(
+        _ mission: PlannedMission,
+        byDays days: Int,
+        calendar: Calendar = .current
+    ) -> PlannedMission {
+        let duration = max(15 * 60, mission.endDate.timeIntervalSince(mission.startDate))
+        let shiftedStart = calendar.date(byAdding: .day, value: days, to: mission.startDate)
+            ?? mission.startDate.addingTimeInterval(TimeInterval(days) * 24 * 3600)
+        var updated = mission
+        updated.startDate = shiftedStart
+        updated.endDate = shiftedStart.addingTimeInterval(duration)
+        return updated
+    }
+}
+
+/// Window-scoped key monitor for deleting the selected mission clip with Backspace (`⌫`),
+/// Forward Delete (`⌦`), or `⌘⌫`, while never intercepting while a text control is focused.
+struct PlanningKeyboardDeleteMonitor: NSViewRepresentable {
+    let isEnabled: Bool
+    let onDelete: @MainActor (UndoManager?) -> Void
+
+    static func isDeleteEvent(keyCode: UInt16, modifiers: NSEvent.ModifierFlags) -> Bool {
+        guard keyCode == 51 || keyCode == 117 else { return false }
+        let relevant = modifiers
+            .intersection(.deviceIndependentFlagsMask)
+            .subtracting([.capsLock, .numericPad, .function])
+        return relevant.isEmpty || relevant == .command
+    }
+
+    func makeNSView(context: Context) -> MonitorView {
+        let view = MonitorView()
+        view.isEnabled = isEnabled
+        view.onDelete = onDelete
+        return view
+    }
+
+    func updateNSView(_ nsView: MonitorView, context: Context) {
+        nsView.isEnabled = isEnabled
+        nsView.onDelete = onDelete
+    }
+
+    final class MonitorView: NSView {
+        var isEnabled = false
+        var onDelete: (@MainActor (UndoManager?) -> Void)?
+        private nonisolated(unsafe) var monitor: Any?
+
+        deinit {
+            if let monitor {
+                NSEvent.removeMonitor(monitor)
+            }
+        }
+
+        override func viewWillMove(toWindow newWindow: NSWindow?) {
+            if newWindow == nil {
+                removeMonitor()
+            }
+            super.viewWillMove(toWindow: newWindow)
+        }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            removeMonitor()
+            guard window != nil else { return }
+            monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+                guard let self else { return event }
+                let keyCode = event.keyCode
+                let modifiers = event.modifierFlags
+                guard PlanningKeyboardDeleteMonitor.isDeleteEvent(
+                    keyCode: keyCode,
+                    modifiers: modifiers
+                ) else {
+                    return event
+                }
+                let consumed = MainActor.assumeIsolated { () -> Bool in
+                    guard self.isEnabled,
+                          let window = self.window,
+                          event.window === window,
+                          window.isKeyWindow,
+                          window.attachedSheet == nil,
+                          NSApp.modalWindow == nil,
+                          !self.isHiddenOrHasHiddenAncestor,
+                          !(window.firstResponder is NSText),
+                          !(window.firstResponder is NSTextField),
+                          !(window.firstResponder is NSComboBox) else {
+                        return false
+                    }
+                    self.onDelete?(window.undoManager)
+                    return true
+                }
+                return consumed ? nil : event
+            }
+        }
+
+        private func removeMonitor() {
+            guard let monitor else { return }
+            NSEvent.removeMonitor(monitor)
+            self.monitor = nil
+        }
+    }
+}
 
 /// Shared state between `PlanningSidebarView` (in the native NavigationSplitView sidebar)
 /// and `PlanningWorkspaceView` (timeline + mission editor in the detail column).
@@ -18,7 +160,11 @@ final class PlanningWorkspaceState {
 struct PlanningSidebarView: View {
     @Bindable var store: MissionPlanStore
     @Bindable var state: PlanningWorkspaceState
+    var activeFolderURL: URL? = nil
+    var onOpenFolder: ((URL) -> Void)? = nil
+    var onApplyMissionToCurrentFolder: ((PlannedMission) -> Void)? = nil
 
+    @Environment(\.undoManager) private var undoManager
     private let calendar = Calendar.current
 
     private static let sidebarDayFormatter: DateFormatter = {
@@ -93,6 +239,7 @@ struct PlanningSidebarView: View {
     private func sidebarMissionRow(_ mission: PlannedMission) -> some View {
         let isSelected = mission.id == state.selectedMissionID
         return Button {
+            NSApp.keyWindow?.makeFirstResponder(nil)
             state.selectedMissionID = mission.id
         } label: {
             VStack(alignment: .leading, spacing: 2) {
@@ -128,6 +275,91 @@ struct PlanningSidebarView: View {
             )
         }
         .buttonStyle(.plain)
+        .contextMenu {
+            missionContextMenuItems(for: mission)
+        }
+    }
+
+    @ViewBuilder
+    private func missionContextMenuItems(for mission: PlannedMission) -> some View {
+        Button {
+            let copy = PlanningMissionActions.duplicated(mission, calendar: calendar)
+            store.upsert(copy)
+            state.selectedMissionID = copy.id
+        } label: {
+            Label("Duplicate", systemImage: "doc.on.doc")
+        }
+
+        Button {
+            let shifted = PlanningMissionActions.shifted(mission, byDays: -1, calendar: calendar)
+            store.upsert(shifted)
+        } label: {
+            Label("Move to Previous Day", systemImage: "chevron.left")
+        }
+
+        Button {
+            let shifted = PlanningMissionActions.shifted(mission, byDays: 1, calendar: calendar)
+            store.upsert(shifted)
+        } label: {
+            Label("Move to Next Day", systemImage: "chevron.right")
+        }
+
+        Menu {
+            ForEach(MissionColorPreset.allCases) { preset in
+                Button {
+                    var updated = mission
+                    updated.colorHex = preset.rawValue
+                    store.upsert(updated)
+                } label: {
+                    Label(
+                        preset.displayName,
+                        systemImage: mission.colorHex == preset.rawValue ? "checkmark.circle.fill" : "circle.fill"
+                    )
+                }
+            }
+        } label: {
+            Label("Color", systemImage: "paintpalette")
+        }
+
+        if activeFolderURL != nil, let onApplyMissionToCurrentFolder {
+            Button {
+                onApplyMissionToCurrentFolder(mission)
+            } label: {
+                Label("Link to Open Folder", systemImage: "link")
+            }
+        }
+
+        if let folderPath = mission.linkedFolderPaths.last, let onOpenFolder {
+            Button {
+                onOpenFolder(URL(fileURLWithPath: folderPath))
+            } label: {
+                Label("Open Linked Folder", systemImage: "folder")
+            }
+        }
+
+        Divider()
+
+        Button(role: .destructive) {
+            deleteMission(id: mission.id)
+        } label: {
+            Label("Delete Mission", systemImage: "trash")
+        }
+    }
+
+    private func deleteMission(id: UUID) {
+        guard let deleted = store.mission(withID: id) else { return }
+        store.delete(id: id)
+        if state.selectedMissionID == id {
+            state.selectedMissionID = store.missions(inDayRange: state.windowStartDay, dayCount: state.visibleDayCount).first?.id
+                ?? store.missions.first?.id
+        }
+        let storeRef = store
+        let stateRef = state
+        undoManager?.registerUndo(withTarget: storeRef) { target in
+            target.upsert(deleted)
+            stateRef.selectedMissionID = deleted.id
+        }
+        undoManager?.setActionName("Delete Mission")
     }
 
     private func quickPresetButton(
@@ -196,6 +428,7 @@ struct PlanningWorkspaceView: View {
     let onOpenFolder: (URL) -> Void
     let onApplyMissionToCurrentFolder: (PlannedMission) -> Void
 
+    @Environment(\.undoManager) private var undoManager
     private let calendar = Calendar.current
 
     var body: some View {
@@ -207,7 +440,16 @@ struct PlanningWorkspaceView: View {
                 selectedMissionID: $state.selectedMissionID,
                 snapInterval: $state.snapInterval,
                 hoursMode: $state.hoursMode,
-                onCreateMission: createMission(onDay:startMinute:endMinute:)
+                activeFolderURL: activeFolderURL,
+                onCreateMission: createMission(onDay:startMinute:endMinute:),
+                onDuplicateMission: duplicateMission(id:),
+                onShiftMissionDay: shiftMission(id:byDays:),
+                onChangeMissionColor: changeMissionColor(id:colorHex:),
+                onOpenFolder: onOpenFolder,
+                onApplyMissionToCurrentFolder: onApplyMissionToCurrentFolder,
+                onDeleteMission: { id in
+                    deleteMission(id: id, using: undoManager)
+                }
             )
             .frame(minHeight: 240, idealHeight: 420)
 
@@ -215,6 +457,15 @@ struct PlanningWorkspaceView: View {
                 .frame(minHeight: 240, idealHeight: 380)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(
+            PlanningKeyboardDeleteMonitor(
+                isEnabled: state.selectedMissionID != nil,
+                onDelete: { windowUndoManager in
+                    guard let missionID = state.selectedMissionID else { return }
+                    deleteMission(id: missionID, using: windowUndoManager ?? undoManager)
+                }
+            )
+        )
         .task {
             await store.loadIfNeeded()
             if state.selectedMissionID == nil {
@@ -237,9 +488,7 @@ struct PlanningWorkspaceView: View {
                 onOpenFolder: onOpenFolder,
                 onApplyToCurrentFolder: onApplyMissionToCurrentFolder,
                 onDelete: {
-                    store.delete(id: missionID)
-                    state.selectedMissionID = store.missions(inDayRange: state.windowStartDay, dayCount: state.visibleDayCount).first?.id
-                        ?? store.missions.first?.id
+                    deleteMission(id: missionID, using: undoManager)
                 }
             )
         } else {
@@ -258,6 +507,42 @@ struct PlanningWorkspaceView: View {
     }
 
     // MARK: - Helpers
+
+    private func duplicateMission(id: UUID) {
+        guard let original = store.mission(withID: id) else { return }
+        let copy = PlanningMissionActions.duplicated(original, calendar: calendar)
+        store.upsert(copy)
+        state.selectedMissionID = copy.id
+    }
+
+    private func shiftMission(id: UUID, byDays delta: Int) {
+        guard let original = store.mission(withID: id) else { return }
+        let shifted = PlanningMissionActions.shifted(original, byDays: delta, calendar: calendar)
+        store.upsert(shifted)
+        state.selectedMissionID = shifted.id
+    }
+
+    private func changeMissionColor(id: UUID, colorHex: String) {
+        guard var mission = store.mission(withID: id) else { return }
+        mission.colorHex = colorHex
+        store.upsert(mission)
+    }
+
+    private func deleteMission(id: UUID, using targetUndoManager: UndoManager?) {
+        guard let deleted = store.mission(withID: id) else { return }
+        store.delete(id: id)
+        if state.selectedMissionID == id {
+            state.selectedMissionID = store.missions(inDayRange: state.windowStartDay, dayCount: state.visibleDayCount).first?.id
+                ?? store.missions.first?.id
+        }
+        let storeRef = store
+        let stateRef = state
+        targetUndoManager?.registerUndo(withTarget: storeRef) { target in
+            target.upsert(deleted)
+            stateRef.selectedMissionID = deleted.id
+        }
+        targetUndoManager?.setActionName("Delete Mission")
+    }
 
     private func missionBinding(for id: UUID) -> Binding<PlannedMission>? {
         guard store.mission(withID: id) != nil else { return nil }

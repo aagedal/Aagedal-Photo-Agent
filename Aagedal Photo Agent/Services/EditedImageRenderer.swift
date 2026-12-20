@@ -342,13 +342,13 @@ nonisolated enum EditedImageRenderer {
         guard longest.isFinite, longest > maxPixelSize, maxPixelSize > 0 else { return image }
         // One uniform scale; the final `limitedForExport` does the integer sizing.
         let scale = maxPixelSize / longest
+        let width = max(1, (extent.width * scale).rounded())
+        let height = max(1, (extent.height * scale).rounded())
         return image
             .transformed(by: CGAffineTransform(translationX: -extent.minX, y: -extent.minY))
             .clampedToExtent()
             .transformed(by: CGAffineTransform(scaleX: scale, y: scale), highQualityDownsample: true)
-            .cropped(to: CGRect(
-                x: 0, y: 0, width: extent.width * scale, height: extent.height * scale
-            ))
+            .cropped(to: CGRect(x: 0, y: 0, width: width, height: height))
     }
 
     // MARK: - Unified Render

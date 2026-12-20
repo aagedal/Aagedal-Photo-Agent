@@ -1796,6 +1796,76 @@ struct AnalysisCaseTests {
         ) == nil)
     }
 
+    @Test("analysis tab falls back to first visible then folder supported image when selection is empty")
+    func preferredImageFallsBackToVisibleThenFolder() throws {
+        let fixture = try AnalysisFixture(contents: "one")
+        let textURL = fixture.directoryURL.appendingPathComponent("notes.txt")
+        let secondURL = fixture.directoryURL.appendingPathComponent("second.jpg")
+        try Data("notes".utf8).write(to: textURL)
+        try Data("two".utf8).write(to: secondURL)
+        defer { fixture.remove() }
+
+        let note = ImageFile(url: textURL)
+        let first = ImageFile(url: fixture.fileURL)
+        let second = ImageFile(url: secondURL)
+
+        // Selected supported image wins over visible/fallback order.
+        #expect(AnalysisSelectionResolver.preferredImage(
+            images: [note, first, second],
+            visibleImages: [note, first],
+            fallbackImages: [first, second],
+            selectedURLs: [second.url],
+            lastClickedURL: second.url
+        )?.url == second.url)
+
+        // With no selection, first visible supported image is chosen (skipping non-image files).
+        #expect(AnalysisSelectionResolver.preferredImage(
+            images: [note, first, second],
+            visibleImages: [note, second],
+            fallbackImages: [first, second],
+            selectedURLs: [],
+            lastClickedURL: nil
+        )?.url == second.url)
+
+        // When visible images are empty (e.g. active filter), falls back to folder images.
+        #expect(AnalysisSelectionResolver.preferredImage(
+            images: [note, first, second],
+            visibleImages: [],
+            fallbackImages: [first, second],
+            selectedURLs: [],
+            lastClickedURL: nil
+        )?.url == first.url)
+
+        // When folder has no supported images at all, returns nil.
+        #expect(AnalysisSelectionResolver.preferredImage(
+            images: [note],
+            visibleImages: [note],
+            fallbackImages: [],
+            selectedURLs: [],
+            lastClickedURL: nil
+        ) == nil)
+    }
+
+    @Test("clearForEmptySelection resets a clean loaded workspace to idle")
+    @MainActor
+    func clearForEmptySelectionResetsCleanWorkspace() async throws {
+        let fixture = try AnalysisFixture(contents: "source bytes")
+        defer { fixture.remove() }
+
+        let model = AnalysisWorkspaceModel(analyzers: [])
+        model.open(ImageFile(url: fixture.fileURL))
+        for _ in 0..<200 where model.loadState != .ready {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(model.loadState == .ready)
+        #expect(model.sourceURL == fixture.fileURL)
+
+        model.clearForEmptySelection()
+        #expect(model.loadState == .idle)
+        #expect(model.sourceURL == nil)
+        #expect(model.analysisCase == nil)
+    }
+
     @Test("version one shell cases migrate with empty analyzer and annotation collections")
     func migratesVersionOneCase() async throws {
         let fixture = try AnalysisFixture(contents: "legacy source")

@@ -133,8 +133,11 @@ final class BrowserViewModel {
     var currentFolderURL: URL? {
         didSet {
             if oldValue?.standardizedFileURL != currentFolderURL?.standardizedFileURL {
+                activeFolderMissionContext = nil
                 onCurrentFolderChanged?(currentFolderURL)
-                refreshFolderMissionContext()
+                if !hasDeferredFolderLoad {
+                    refreshFolderMissionContext()
+                }
             }
         }
     }
@@ -619,6 +622,7 @@ final class BrowserViewModel {
         imageMutationTask?.cancel()
         metadataReviewMutationPreparationTask?.cancel()
         autoDevelopBatchTask?.cancel()
+        missionContextLoadTask?.cancel()
     }
 
     var selectedImages: [ImageFile] { selectedImagesCache }
@@ -1299,6 +1303,8 @@ final class BrowserViewModel {
         batchReadTask?.cancel()
         folderOrientationTask?.cancel()
         folderOrientationTask = nil
+        missionContextLoadTask?.cancel()
+        missionContextLoadTask = nil
         eagerOrientationPassID = nil
         eagerOrientationAuthoritativeURLs.removeAll()
         folderOrientationLoadRequestID = nil
@@ -1342,6 +1348,7 @@ final class BrowserViewModel {
         guard let url = deferredRestoredFolderURL else { return false }
         deferredRestoredFolderURL = nil
         loadFolder(url: url, revealInSidebar: false, trackInRecentFolders: false)
+        refreshFolderMissionContext()
         return true
     }
 

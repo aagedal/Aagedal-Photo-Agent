@@ -271,8 +271,15 @@ struct PlanningTimelineView: View {
     @Binding var selectedMissionID: UUID?
     @Binding var snapInterval: PlanningSnapInterval
     @Binding var hoursMode: PlanningTimelineHoursMode
+    var activeFolderURL: URL? = nil
 
     let onCreateMission: (Date, Int, Int) -> Void
+    var onDuplicateMission: (UUID) -> Void = { _ in }
+    var onShiftMissionDay: (UUID, Int) -> Void = { _, _ in }
+    var onChangeMissionColor: (UUID, String) -> Void = { _, _ in }
+    var onOpenFolder: (URL) -> Void = { _ in }
+    var onApplyMissionToCurrentFolder: (PlannedMission) -> Void = { _ in }
+    var onDeleteMission: (UUID) -> Void = { _ in }
 
     private struct PendingDragCreation {
         let day: Date
@@ -284,8 +291,15 @@ struct PlanningTimelineView: View {
         var durationMinutes: Int { max(0, endMinute - startMinute) }
     }
 
+    private struct ActiveRollingEdit {
+        let leftClipID: UUID
+        let rightClipID: UUID
+        let boundaryMinute: Int
+    }
+
     @State private var activeSnapGuide: (day: Date, minute: Int)?
     @State private var pendingCreation: PendingDragCreation?
+    @State private var activeRollingEdit: ActiveRollingEdit?
 
     private let calendar = Calendar.current
     private let dayColumnWidth: CGFloat = 92
@@ -580,6 +594,7 @@ struct PlanningTimelineView: View {
                             SpatialTapGesture(count: 2, coordinateSpace: .local)
                                 .onEnded { value in
                                     guard pendingCreation == nil else { return }
+                                    NSApp.keyWindow?.makeFirstResponder(nil)
                                     let step = max(15, snapInterval.rawValue)
                                     let rawMin = rawMinute(forX: value.location.x, laneWidth: laneWidth)
                                     let snapped = (rawMin / step) * step
@@ -588,6 +603,14 @@ struct PlanningTimelineView: View {
                                     onCreateMission(day, startMin, endMin)
                                 }
                         )
+                        .contextMenu {
+                            Button {
+                                NSApp.keyWindow?.makeFirstResponder(nil)
+                                onCreateMission(day, 12 * 60, 15 * 60)
+                            } label: {
+                                Label("Add Mission on \(dayLabel(day))", systemImage: "plus")
+                            }
+                        }
 
                     // Live ghost preview while swipe-creating a new mission range
                     if let draft = pendingCreation, calendar.isDate(draft.day, inSameDayAs: day) {
@@ -602,6 +625,10 @@ struct PlanningTimelineView: View {
                     // Mission clips
                     ForEach(laidOut.clips) { placed in
                         let otherClips = laidOut.clips.filter { $0.mission.id != placed.mission.id }
+                        let rollingStart = activeRollingEdit?.rightClipID == placed.mission.id
+                            ? activeRollingEdit?.boundaryMinute : nil
+                        let rollingEnd = activeRollingEdit?.leftClipID == placed.mission.id
+                            ? activeRollingEdit?.boundaryMinute : nil
                         TimelineMissionClipView(
                             placed: placed,
                             otherClips: otherClips,
@@ -611,7 +638,11 @@ struct PlanningTimelineView: View {
                             hoursMode: hoursMode,
                             snapMinutes: snapInterval.rawValue,
                             isSelected: placed.mission.id == selectedMissionID,
+                            activeFolderURL: activeFolderURL,
+                            rollingPreviewStartMinute: rollingStart,
+                            rollingPreviewEndMinute: rollingEnd,
                             onSelect: {
+                                NSApp.keyWindow?.makeFirstResponder(nil)
                                 selectedMissionID = placed.mission.id
                             },
                             onSnapGuideChanged: { guideMinute in
@@ -629,6 +660,22 @@ struct PlanningTimelineView: View {
                                     startMinute: newStartMin,
                                     endMinute: newEndMin
                                 )
+                            },
+                            onDuplicate: {
+                                onDuplicateMission(placed.mission.id)
+                            },
+                            onShiftDay: { delta in
+                                onShiftMissionDay(placed.mission.id, delta)
+                            },
+                            onChangeColor: { colorHex in
+                                onChangeMissionColor(placed.mission.id, colorHex)
+                            },
+                            onOpenFolder: onOpenFolder,
+                            onApplyToCurrentFolder: {
+                                onApplyMissionToCurrentFolder(placed.mission)
+                            },
+                            onDelete: {
+                                onDeleteMission(placed.mission.id)
                             }
                         )
                     }
@@ -642,7 +689,20 @@ struct PlanningTimelineView: View {
                             trackHeight: trackHeight,
                             hoursMode: hoursMode,
                             snapMinutes: snapInterval.rawValue,
+                            onRollPreview: { previewMinute in
+                                if let previewMinute {
+                                    activeRollingEdit = ActiveRollingEdit(
+                                        leftClipID: seam.leftClipID,
+                                        rightClipID: seam.rightClipID,
+                                        boundaryMinute: previewMinute
+                                    )
+                                } else if activeRollingEdit?.leftClipID == seam.leftClipID,
+                                          activeRollingEdit?.rightClipID == seam.rightClipID {
+                                    activeRollingEdit = nil
+                                }
+                            },
                             onRollCommit: { newBoundaryMinute in
+                                activeRollingEdit = nil
                                 commitRollingEdit(seam: seam, onDay: day, boundaryMinute: newBoundaryMinute)
                             }
                         )
@@ -698,7 +758,7 @@ struct PlanningTimelineView: View {
 
     private var footerHintBar: some View {
         HStack {
-            Text("Drag or double-click empty space to add · Click to select · Drag clips or edges to adjust (\(snapInterval.label) snap)")
+            Text("Drag or double-click empty space to add · Click to select · Right-click for options · ⌫ to delete · Drag clips or edges (\(snapInterval.label) snap)")
                 .font(.caption2)
                 .foregroundStyle(.secondary)
             Spacer()
@@ -812,6 +872,7 @@ private struct RollingSeamHandleView: View {
     let trackHeight: CGFloat
     let hoursMode: PlanningTimelineHoursMode
     let snapMinutes: Int
+    let onRollPreview: (Int?) -> Void
     let onRollCommit: (Int) -> Void
 
     @State private var previewBoundaryMinute: Int?
@@ -847,18 +908,22 @@ private struct RollingSeamHandleView: View {
                 .background(indicatorColor, in: Capsule())
                 .shadow(color: .black.opacity(0.35), radius: 2, y: 1)
                 .offset(y: (trackHeight / 2) - 9)
-
-            if let liveMinute = previewBoundaryMinute {
-                Text(String(format: "%02d:%02d", liveMinute / 60, liveMinute % 60))
-                    .font(.system(size: 9, weight: .bold, design: .monospaced))
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 5)
-                    .padding(.vertical, 2)
-                    .background(Color.black.opacity(0.85), in: RoundedRectangle(cornerRadius: 4))
-                    .offset(y: -18)
-            }
         }
         .frame(width: 22, height: trackHeight)
+        .overlay(alignment: .top) {
+            if let liveMinute = previewBoundaryMinute {
+                Text(String(format: "%02d:%02d", liveMinute / 60, liveMinute % 60))
+                    .font(.system(size: 10, weight: .bold, design: .monospaced))
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+                    .fixedSize()
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(Color.black.opacity(0.88), in: RoundedRectangle(cornerRadius: 4))
+                    .offset(y: -20)
+                    .allowsHitTesting(false)
+            }
+        }
         .contentShape(Rectangle())
         .onHover { hovering in
             isHovering = hovering
@@ -872,17 +937,24 @@ private struct RollingSeamHandleView: View {
               ? "Drag to resolve overlap — adjusts left out-point and right in-point together"
               : "Rolling edit — drag to adjust left out-point and right in-point together")
         .highPriorityGesture(
-            DragGesture(minimumDistance: 1)
+            // Measure drag translation in the stationary global coordinate space so updating
+            // `.offset(x:)` during the drag never feeds back into `translation.width`.
+            DragGesture(minimumDistance: 1, coordinateSpace: .global)
                 .onChanged { value in
                     guard let bounds = seam.rollingBounds() else { return }
                     let rawDelta = Double(value.translation.width / max(1, laneWidth)) * Double(hoursMode.totalMinutes)
                     let rawTarget = seam.indicatorMinute + Int(rawDelta.rounded())
                     let snapped = Int((Double(rawTarget) / Double(snapMinutes)).rounded()) * snapMinutes
-                    previewBoundaryMinute = min(max(bounds.lowerBound, snapped), bounds.upperBound)
+                    let clampedTarget = min(max(bounds.lowerBound, snapped), bounds.upperBound)
+                    if previewBoundaryMinute != clampedTarget {
+                        previewBoundaryMinute = clampedTarget
+                        onRollPreview(clampedTarget)
+                    }
                 }
                 .onEnded { _ in
                     let committed = previewBoundaryMinute
                     previewBoundaryMinute = nil
+                    onRollPreview(nil)
                     if let committed {
                         onRollCommit(committed)
                     }
@@ -915,19 +987,28 @@ private struct TimelineMissionClipView: View {
     let hoursMode: PlanningTimelineHoursMode
     let snapMinutes: Int
     let isSelected: Bool
+    let activeFolderURL: URL?
+    var rollingPreviewStartMinute: Int? = nil
+    var rollingPreviewEndMinute: Int? = nil
     let onSelect: () -> Void
     let onSnapGuideChanged: (Int?) -> Void
     let onCommitTimeChange: (Int, Int) -> Void
+    let onDuplicate: () -> Void
+    let onShiftDay: (Int) -> Void
+    let onChangeColor: (String) -> Void
+    let onOpenFolder: (URL) -> Void
+    let onApplyToCurrentFolder: () -> Void
+    let onDelete: () -> Void
 
     @State private var previewStartMinute: Int?
     @State private var previewEndMinute: Int?
 
     private var displayedStartMin: Int {
-        previewStartMinute ?? placed.startMinuteInDay
+        previewStartMinute ?? rollingPreviewStartMinute ?? placed.startMinuteInDay
     }
 
     private var displayedEndMin: Int {
-        previewEndMinute ?? placed.endMinuteInDay
+        previewEndMinute ?? rollingPreviewEndMinute ?? placed.endMinuteInDay
     }
 
     private var clipColor: Color {
@@ -996,8 +1077,9 @@ private struct TimelineMissionClipView: View {
         .gesture(
             // Match Aagedal FTP Sync: handle selection and move in a single zero-distance drag
             // attached BEFORE `.offset(...)` so the hit box stays aligned with the clip and
-            // clicks never fall through to the empty lane behind it.
-            DragGesture(minimumDistance: 0)
+            // clicks never fall through to the empty lane behind it. Use `.global` coordinates so
+            // shifting `.offset(x:)` during the drag never feeds back into `translation.width`.
+            DragGesture(minimumDistance: 0, coordinateSpace: .global)
                 .onChanged { value in
                     guard hypot(value.translation.width, value.translation.height) >= 3 else { return }
                     if !isSelected {
@@ -1031,6 +1113,64 @@ private struct TimelineMissionClipView: View {
                     }
                 }
         )
+        .contextMenu {
+            Button {
+                onDuplicate()
+            } label: {
+                Label("Duplicate", systemImage: "doc.on.doc")
+            }
+
+            Button {
+                onShiftDay(-1)
+            } label: {
+                Label("Move to Previous Day", systemImage: "chevron.left")
+            }
+
+            Button {
+                onShiftDay(1)
+            } label: {
+                Label("Move to Next Day", systemImage: "chevron.right")
+            }
+
+            Menu {
+                ForEach(MissionColorPreset.allCases) { preset in
+                    Button {
+                        onChangeColor(preset.rawValue)
+                    } label: {
+                        Label(
+                            preset.displayName,
+                            systemImage: placed.mission.colorHex == preset.rawValue ? "checkmark.circle.fill" : "circle.fill"
+                        )
+                    }
+                }
+            } label: {
+                Label("Color", systemImage: "paintpalette")
+            }
+
+            if activeFolderURL != nil {
+                Button {
+                    onApplyToCurrentFolder()
+                } label: {
+                    Label("Link to Open Folder", systemImage: "link")
+                }
+            }
+
+            if let folderPath = placed.mission.linkedFolderPaths.last {
+                Button {
+                    onOpenFolder(URL(fileURLWithPath: folderPath))
+                } label: {
+                    Label("Open Linked Folder", systemImage: "folder")
+                }
+            }
+
+            Divider()
+
+            Button(role: .destructive) {
+                onDelete()
+            } label: {
+                Label("Delete Mission", systemImage: "trash")
+            }
+        }
         .offset(x: xOffset, y: yOffset)
     }
 
@@ -1064,9 +1204,11 @@ private struct TimelineMissionClipView: View {
             .padding(.horizontal, 3)
             .contentShape(Rectangle().inset(by: -4))
             .highPriorityGesture(
-                DragGesture(minimumDistance: 1)
+                DragGesture(minimumDistance: 1, coordinateSpace: .global)
                     .onChanged { value in
-                        onSelect()
+                        if !isSelected {
+                            onSelect()
+                        }
                         let rawDelta = Int((Double(value.translation.width / max(1, laneWidth)) * Double(hoursMode.totalMinutes)).rounded())
                         let minDuration = max(15, snapMinutes)
                         if isLeft {

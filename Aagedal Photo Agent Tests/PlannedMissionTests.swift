@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import Testing
 @testable import Aagedal_Photo_Agent
@@ -297,5 +298,104 @@ struct PlannedMissionTests {
         #expect(seams[1].rightClipID == collidingThird.id)
         #expect(seams[1].isOverlapping == true)
         #expect(seams[1].indicatorMinute == 14 * 60 + 30)
+    }
+
+    @Test("Primary toolbar switcher exposes all 6 main tabs with Analysis 6th")
+    func primaryWorkspaceTabsIncludeAnalysisSixth() {
+        #expect(PrimaryWorkspaceTab.allCases == [
+            .planning, .organize, .develop, .review, .deliver, .analysis
+        ])
+        #expect(PrimaryWorkspaceTab.allCases.map(\.rawValue) == [
+            "Planning", "Organize", "Develop", "Review", "Deliver", "Analysis"
+        ])
+        #expect(MainViewMode.planning.primaryWorkspaceTab == .planning)
+        #expect(MainViewMode.browser.primaryWorkspaceTab == .organize)
+        #expect(MainViewMode.editing.primaryWorkspaceTab == .develop)
+        #expect(MainViewMode.caption.primaryWorkspaceTab == .review)
+        #expect(MainViewMode.deliver.primaryWorkspaceTab == .deliver)
+        #expect(MainViewMode.imageAnalysis.primaryWorkspaceTab == .analysis)
+        #expect(MainViewMode.comparison.primaryWorkspaceTab == nil)
+        #expect(MainViewMode.metadataReview.primaryWorkspaceTab == nil)
+    }
+
+    @Test("MissionPlanStore serializes rapid upserts so the latest snapshot wins on disk")
+    @MainActor
+    func missionPlanStoreSerializesRapidUpserts() async throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("MissionPlanStoreTests-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let storageURL = tempDir.appendingPathComponent("mission_plans.json")
+        let persistence = MissionPlanPersistenceService()
+        let store = MissionPlanStore(storageURL: storageURL, persistence: persistence)
+
+        let id = UUID()
+        for step in 1...25 {
+            let mission = PlannedMission(
+                id: id,
+                title: "Draft \(step)",
+                startDate: utcDate(2026, 12, 22, 10, 0),
+                endDate: utcDate(2026, 12, 22, 12, 0)
+            )
+            store.upsert(mission)
+        }
+        await store.flushPendingSave()
+
+        let reloaded = MissionPlanStore(storageURL: storageURL, persistence: persistence)
+        await reloaded.loadIfNeeded()
+        #expect(reloaded.missions.count == 1)
+        #expect(reloaded.missions.first?.title == "Draft 25")
+        #expect(reloaded.hasMissions(onDay: utcDate(2026, 12, 22, 0, 0), calendar: fixedCalendar))
+        #expect(!reloaded.hasMissions(onDay: utcDate(2026, 12, 23, 0, 0), calendar: fixedCalendar))
+    }
+
+    @Test("Planning keyboard delete monitor matches Backspace, Forward Delete, and Cmd-Backspace only")
+    func planningDeleteKeyMatcher() {
+        #expect(PlanningKeyboardDeleteMonitor.isDeleteEvent(keyCode: 51, modifiers: []))
+        #expect(PlanningKeyboardDeleteMonitor.isDeleteEvent(keyCode: 117, modifiers: []))
+        #expect(PlanningKeyboardDeleteMonitor.isDeleteEvent(keyCode: 51, modifiers: [.command]))
+        #expect(PlanningKeyboardDeleteMonitor.isDeleteEvent(keyCode: 117, modifiers: [.function]))
+        #expect(!PlanningKeyboardDeleteMonitor.isDeleteEvent(keyCode: 51, modifiers: [.option]))
+        #expect(!PlanningKeyboardDeleteMonitor.isDeleteEvent(keyCode: 51, modifiers: [.control]))
+        #expect(!PlanningKeyboardDeleteMonitor.isDeleteEvent(keyCode: 51, modifiers: [.shift]))
+        #expect(!PlanningKeyboardDeleteMonitor.isDeleteEvent(keyCode: 0, modifiers: []))
+    }
+
+    @Test("Planning clip duplicate and day shift preserve metadata and reset linked folders")
+    func planningClipDuplicateAndShiftActions() {
+        var meta = IPTCMetadata()
+        meta.city = "Oslo"
+        let original = PlannedMission(
+            title: "Press Briefing",
+            startDate: utcDate(2026, 12, 22, 10, 0),
+            endDate: utcDate(2026, 12, 22, 12, 0),
+            colorHex: MissionColorPreset.teal.rawValue,
+            metadata: meta,
+            linkedFolderPaths: ["/tmp/ingested"]
+        )
+
+        let duplicate = PlanningMissionActions.duplicated(original, calendar: fixedCalendar)
+        #expect(duplicate.id != original.id)
+        #expect(duplicate.title == original.title)
+        #expect(duplicate.metadata.city == "Oslo")
+        #expect(duplicate.linkedFolderPaths.isEmpty)
+        #expect(duplicate.startDate == utcDate(2026, 12, 22, 12, 0))
+        #expect(duplicate.endDate == utcDate(2026, 12, 22, 14, 0))
+
+        // Near midnight, duplicating wraps to the same time on the next day.
+        let lateShoot = PlannedMission(
+            title: "Late Concert",
+            startDate: utcDate(2026, 12, 22, 21, 0),
+            endDate: utcDate(2026, 12, 22, 23, 30)
+        )
+        let lateDuplicate = PlanningMissionActions.duplicated(lateShoot, calendar: fixedCalendar)
+        #expect(lateDuplicate.startDate == utcDate(2026, 12, 23, 21, 0))
+        #expect(lateDuplicate.endDate == utcDate(2026, 12, 23, 23, 30))
+
+        let shifted = PlanningMissionActions.shifted(original, byDays: 1, calendar: fixedCalendar)
+        #expect(shifted.id == original.id)
+        #expect(shifted.startDate == utcDate(2026, 12, 23, 10, 0))
+        #expect(shifted.endDate == utcDate(2026, 12, 23, 12, 0))
     }
 }

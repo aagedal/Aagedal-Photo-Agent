@@ -3036,6 +3036,75 @@ struct ExportRenderFidelityTests {
         expectColor(quadrantPixels, 8, 28, Self.red, "bottom")
     }
 
+    @Test("Saving a cropped JPEG with fractional normalized edges produces no white border",
+          arguments: [0.0, 2.3])
+    func croppedJPEGSaveHasNoWhiteBorder(angle: Double) async throws {
+        let directory = try makeDirectory("cropped-jpeg-border-\(angle)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let source = directory.appendingPathComponent("dark.jpg")
+
+        // Solid dark 100x100 JPEG; fractional crop edges at 10.9..89.1 previously left
+        // partial-alpha boundary pixels that ImageIO composited over white on JPEG save.
+        let width = 100
+        let height = 100
+        var rawBytes = [UInt8](repeating: 255, count: width * height * 4)
+        for i in stride(from: 0, to: rawBytes.count, by: 4) {
+            rawBytes[i] = 20
+            rawBytes[i + 1] = 20
+            rawBytes[i + 2] = 20
+        }
+        let colorSpace = CGColorSpace(name: CGColorSpace.sRGB)!
+        let cgImage = rawBytes.withUnsafeMutableBytes { ptr -> CGImage in
+            let ctx = CGContext(
+                data: ptr.baseAddress,
+                width: width,
+                height: height,
+                bitsPerComponent: 8,
+                bytesPerRow: width * 4,
+                space: colorSpace,
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            )!
+            return ctx.makeImage()!
+        }
+        try writeJPEG(cgImage, to: source, orientation: 1)
+
+        var settings = CameraRawSettings()
+        settings.crop = CameraRawCrop(
+            top: 0.109,
+            left: 0.109,
+            bottom: 0.891,
+            right: 0.891,
+            angle: angle,
+            hasCrop: true
+        )
+
+        let savedURL = try await EditedImageRenderer.saveAs(
+            from: source,
+            cameraRaw: settings,
+            format: .jpeg,
+            destinationFolder: directory.appendingPathComponent("output")
+        )
+        let saved = try pixels(at: savedURL)
+        #expect(saved.width >= 76 && saved.width <= 80)
+        #expect(saved.height >= 76 && saved.height <= 80)
+
+        // Check every pixel on all four borders: none may be lightened toward white.
+        for x in 0..<saved.width {
+            for y in [0, saved.height - 1] {
+                let p = saved.rgb(x, y)
+                #expect(p.r < 60 && p.g < 60 && p.b < 60,
+                        "Expected dark border pixel at (\(x), \(y)), got (\(p.r), \(p.g), \(p.b))")
+            }
+        }
+        for y in 0..<saved.height {
+            for x in [0, saved.width - 1] {
+                let p = saved.rgb(x, y)
+                #expect(p.r < 60 && p.g < 60 && p.b < 60,
+                        "Expected dark border pixel at (\(x), \(y)), got (\(p.r), \(p.g), \(p.b))")
+            }
+        }
+    }
+
     /// The browse-mode scope source must read the same frame and region full screen shows.
     /// Its loaders bake the FILE orientation; it used to pass the sidecar orientation as the
     /// pixels' frame without rotating, so a sidecar-rotated crop selected the wrong region

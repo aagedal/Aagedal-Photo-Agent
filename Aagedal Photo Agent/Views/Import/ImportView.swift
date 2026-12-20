@@ -686,12 +686,20 @@ struct ImportView: View {
         metadataSection
     }
 
+    private static let missionDayFormatter: DateFormatter = {
+        let fmt = DateFormatter()
+        fmt.dateFormat = "EEE d MMM"
+        return fmt
+    }()
+
+    private static let missionTimeFormatter: DateFormatter = {
+        let fmt = DateFormatter()
+        fmt.dateFormat = "HH:mm"
+        return fmt
+    }()
+
     private func missionTimeRangeLabel(_ mission: PlannedMission) -> String {
-        let dayFmt = DateFormatter()
-        dayFmt.dateFormat = "EEE d MMM"
-        let timeFmt = DateFormatter()
-        timeFmt.dateFormat = "HH:mm"
-        return "\(dayFmt.string(from: mission.startDate)) · \(timeFmt.string(from: mission.startDate))–\(timeFmt.string(from: mission.endDate))"
+        "\(Self.missionDayFormatter.string(from: mission.startDate)) · \(Self.missionTimeFormatter.string(from: mission.startDate))–\(Self.missionTimeFormatter.string(from: mission.endDate))"
     }
 
     @ViewBuilder
