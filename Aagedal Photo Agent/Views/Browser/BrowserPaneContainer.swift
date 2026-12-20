@@ -308,14 +308,11 @@ private struct BrowserPaneGroupView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            // The classic browser: no tab bar until there is something to arrange.
-            if panes.hasMultiplePanes {
-                BrowserPaneTabBar(group: group, context: context)
-                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(BrowserPaneDragState.space)) } action: {
-                        context.drag.tabBarFrames[group.id] = $0
-                    }
-                Divider()
-            }
+            BrowserPaneTabBar(group: group, context: context)
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(BrowserPaneDragState.space)) } action: {
+                    context.drag.tabBarFrames[group.id] = $0
+                }
+            Divider()
             BrowserPaneSlot(
                 paneID: group.selectedPaneID,
                 // With several rectangles on screen, mark the one that is focused.
@@ -364,6 +361,53 @@ private struct BrowserPaneTabBar: View {
             .accessibilityLabel("New tab")
             .padding(.horizontal, 4)
             Spacer(minLength: 0)
+            HStack(spacing: 2) {
+                Button {
+                    panes.activate(group.selectedPaneID)
+                    panes.splitActive(.trailing)
+                } label: {
+                    Image(systemName: "rectangle.split.2x1")
+                        .font(.caption)
+                        .frame(width: 22, height: 22)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.borderless)
+                .foregroundStyle(.secondary)
+                .disabled(!panes.canAddPane)
+                .help("Split Right")
+                .accessibilityLabel("Split right")
+
+                Button {
+                    panes.activate(group.selectedPaneID)
+                    panes.splitActive(.bottom)
+                } label: {
+                    Image(systemName: "rectangle.split.1x2")
+                        .font(.caption)
+                        .frame(width: 22, height: 22)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.borderless)
+                .foregroundStyle(.secondary)
+                .disabled(!panes.canAddPane)
+                .help("Split Down")
+                .accessibilityLabel("Split down")
+
+                if panes.groupCount > 1 {
+                    Button {
+                        panes.mergeAllIntoTabs()
+                    } label: {
+                        Image(systemName: "square.on.square")
+                            .font(.caption)
+                            .frame(width: 22, height: 22)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.borderless)
+                    .foregroundStyle(.secondary)
+                    .help("Merge All Splits into Tabs")
+                    .accessibilityLabel("Merge all splits into tabs")
+                }
+            }
+            .padding(.trailing, 6)
         }
         .frame(height: 28)
         .frame(maxWidth: .infinity, alignment: .leading)

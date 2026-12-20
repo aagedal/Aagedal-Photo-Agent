@@ -65,6 +65,7 @@ final class ThumbnailItemView: NSView {
     private var accessibilitySelectedState = false
     private var isSelectedState = false
     private var isActiveState = false
+    private var isActivePaneState = true
     private var hasAppliedSelection = false
     /// Height reserved below the image for the filename + rating/label row. Must match the
     /// controller's cell-height math (CollectionViewGridController.textAreaHeight).
@@ -415,21 +416,31 @@ final class ThumbnailItemView: NSView {
 
     // MARK: - Selection
 
-    func updateSelection(isSelected: Bool, isActive: Bool) {
-        guard !hasAppliedSelection || isSelected != isSelectedState || isActive != isActiveState else {
+    func updateSelection(isSelected: Bool, isActive: Bool, isActivePane: Bool = true) {
+        guard !hasAppliedSelection
+            || isSelected != isSelectedState
+            || isActive != isActiveState
+            || isActivePane != isActivePaneState else {
             return
         }
         hasAppliedSelection = true
         isSelectedState = isSelected
         isActiveState = isActive
+        isActivePaneState = isActivePane
 
         CATransaction.begin()
         CATransaction.setDisableActions(true)
 
         if isSelected {
-            layer?.backgroundColor = NSColor.controlAccentColor.withAlphaComponent(0.2).cgColor
-            layer?.borderColor = NSColor.controlAccentColor.cgColor
-            layer?.borderWidth = isActive ? 3 : 1
+            if isActivePane {
+                layer?.backgroundColor = NSColor.controlAccentColor.withAlphaComponent(0.2).cgColor
+                layer?.borderColor = NSColor.controlAccentColor.cgColor
+                layer?.borderWidth = isActive ? 3 : 1
+            } else {
+                layer?.backgroundColor = NSColor.unemphasizedSelectedContentBackgroundColor.withAlphaComponent(0.35).cgColor
+                layer?.borderColor = NSColor.secondaryLabelColor.withAlphaComponent(0.55).cgColor
+                layer?.borderWidth = isActive ? 2.5 : 1
+            }
         } else {
             layer?.backgroundColor = NSColor.clear.cgColor
             layer?.borderColor = NSColor.clear.cgColor

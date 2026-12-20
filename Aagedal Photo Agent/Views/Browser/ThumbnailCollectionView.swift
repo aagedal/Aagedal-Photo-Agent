@@ -11,7 +11,17 @@ final class ThumbnailCollectionView: NSCollectionView {
     /// actions) and the full-screen viewer act on the active pane.
     var onFocus: (() -> Void)?
     /// Whether this grid's pane is the active split pane (kept current by the controller).
-    var isActivePane = true
+    var isActivePane = true {
+        didSet {
+            guard isActivePane != oldValue, let viewModel else { return }
+            Self.refreshSelection(
+                in: Array(visibleItems()),
+                selectedIDs: viewModel.selectedImageIDs,
+                activeURL: viewModel.lastClickedImageURL,
+                isActivePane: isActivePane
+            )
+        }
+    }
     var onExtractVideoStills: ((URL) -> Void)?
     var onImproveDescriptions: (() -> Void)?
     /// Injectable hook for tests; defaults to `BrowserDefaultAppOpener.open`.
@@ -59,7 +69,12 @@ final class ThumbnailCollectionView: NSCollectionView {
     func refreshVisibleSelections(selectedIDs: Set<URL>, activeURL: URL?) {
         guard let viewModel else { return }
 
-        Self.refreshSelection(in: Array(visibleItems()), selectedIDs: selectedIDs, activeURL: activeURL)
+        Self.refreshSelection(
+            in: Array(visibleItems()),
+            selectedIDs: selectedIDs,
+            activeURL: activeURL,
+            isActivePane: isActivePane
+        )
 
         // Scroll to active item if needed
         if let activeURL, let index = viewModel.urlToVisibleIndex[activeURL] {
@@ -73,7 +88,8 @@ final class ThumbnailCollectionView: NSCollectionView {
     static func refreshSelection(
         in items: [NSCollectionViewItem],
         selectedIDs: Set<URL>,
-        activeURL: URL?
+        activeURL: URL?,
+        isActivePane: Bool = true
     ) {
         for item in items {
             guard let thumbnailItem = item as? ThumbnailCollectionViewItem,
@@ -81,7 +97,8 @@ final class ThumbnailCollectionView: NSCollectionView {
             let isSelected = selectedIDs.contains(url)
             thumbnailItem.thumbnailView.updateSelection(
                 isSelected: isSelected,
-                isActive: isSelected && url == activeURL
+                isActive: isSelected && url == activeURL,
+                isActivePane: isActivePane
             )
         }
     }

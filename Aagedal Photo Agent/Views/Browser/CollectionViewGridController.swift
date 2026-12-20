@@ -224,7 +224,8 @@ final class CollectionViewGridController: NSViewController, NSCollectionViewDele
             showOriginals: viewModel.showOriginalThumbnails,
             imageFile: imageFile,
             isSelected: isSelected,
-            isActive: isActive
+            isActive: isActive,
+            isActivePane: isActivePane
         )
         item.thumbnailView.onAccessibilityPress = { [weak self] in
             self?.selectItemFromAccessibility(url)
@@ -453,7 +454,8 @@ final class CollectionViewGridController: NSViewController, NSCollectionViewDele
                 ThumbnailCollectionView.refreshSelection(
                     in: Array(self.collectionView.visibleItems()),
                     selectedIDs: self.viewModel.selectedImageIDs,
-                    activeURL: self.viewModel.lastClickedImageURL
+                    activeURL: self.viewModel.lastClickedImageURL,
+                    isActivePane: self.isActivePane
                 )
                 if showOriginalsChanged { self.reconfigureVisibleItems() }
                 self.restoreScrollAnchorIfPossible()
@@ -525,7 +527,8 @@ final class CollectionViewGridController: NSViewController, NSCollectionViewDele
         ThumbnailCollectionView.refreshSelection(
             in: Array(collectionView.visibleItems()),
             selectedIDs: viewModel.selectedImageIDs,
-            activeURL: viewModel.lastClickedImageURL
+            activeURL: viewModel.lastClickedImageURL,
+            isActivePane: isActivePane
         )
         return true
     }
