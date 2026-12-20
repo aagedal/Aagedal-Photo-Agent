@@ -5,18 +5,14 @@ struct BrowserView: View {
     @State private var extractionVideo: ExtractionVideo?
     @State private var descriptionBatchURLs: [URL] = []
     @State private var showingDescriptionBatch = false
-    @FocusState private var searchFieldFocused: Bool
-    var faceCount: Int = 0
-    var faceGroupCount: Int = 0
+    /// Active pane receives the shared face view model so only its isolated bottom-left
+    /// overlay observes face counts without invalidating `ContentView` or inactive panes.
+    var faceRecognitionViewModel: FaceRecognitionViewModel? = nil
     /// Fired when the user clicks into this grid (split-view pane focus).
     var onFocus: (() -> Void)? = nil
     /// Whether this is the active split pane. Only the active pane's grid takes keyboard
     /// focus, since app commands and the full-screen viewer act on the active pane.
     var isActivePane: Bool = true
-    /// Whether this pane contributes the filter/sort/search toolbar items. In split view
-    /// both panes are in the hierarchy, so only the active one provides them — otherwise
-    /// the groups duplicate and overflow into the toolbar's "»" menu.
-    var providesToolbar: Bool = true
     /// Routes a file-visibility change through the app-wide setting (all panes + Settings).
     /// Without it the change applies to this pane only.
     var selectFileVisibility: ((BrowserFileVisibility) -> Void)? = nil
@@ -56,48 +52,6 @@ struct BrowserView: View {
             .sheet(item: $extractionVideo) { video in
                 VideoStillExtractionView(url: video.url) {
                     if let folder = viewModel.currentFolderURL { viewModel.loadFolder(url: folder) }
-                }
-            }
-            .toolbar {
-                if providesToolbar {
-                    ToolbarSpacer(.flexible, placement: .automatic)
-
-                    ToolbarItemGroup(placement: .automatic) {
-                        ColorLabelFilterBar(selectedLabels: $viewModel.selectedColorLabels)
-                            .disabled(!viewModel.hasImages)
-                            .padding(8)
-                    }
-
-
-                    ToolbarItemGroup(placement: .automatic) {
-                        StarRatingFilterBar(minimumRating: $viewModel.minimumStarRating)
-                            .disabled(!viewModel.hasImages)
-                            .padding(8)
-
-                        filterMenu
-
-                    }
-
-                    ToolbarItemGroup(placement: .automatic) {
-
-                        Button {
-                            viewModel.sortReversed.toggle()
-                        } label: {
-                            Image(systemName: viewModel.sortReversed ? "arrow.up" : "arrow.down")
-                        }
-                        .help(viewModel.sortReversed ? "Sort ascending" : "Sort descending")
-                        .accessibilityLabel(
-                            viewModel.sortReversed ? "Sort ascending" : "Sort descending"
-                        )
-                        .disabled(viewModel.sortOrder == .manual)
-
-                        BrowserSortOrderMenu(viewModel: viewModel)
-
-                    }
-
-                    ToolbarItemGroup(placement: .automatic) {
-                        searchField
-                    }
                 }
             }
     }
@@ -183,8 +137,7 @@ struct BrowserView: View {
                 // invalidate `BrowserView.body` or `CollectionViewGridRepresentable`.
                 BrowserBottomLeftOverlays(
                     viewModel: viewModel,
-                    faceCount: faceCount,
-                    faceGroupCount: faceGroupCount
+                    faceRecognitionViewModel: faceRecognitionViewModel
                 )
 
                 // Thumbnail size slider isolated so dragging doesn't re-evaluate `BrowserView.body`.
@@ -279,21 +232,30 @@ struct BrowserView: View {
         .shadow(radius: 5, y: 2)
     }
 
-    private var filterMenu: some View {
-        BrowserFilterMenu(viewModel: viewModel, includesFileVisibility: true)
-    }
+}
 
-    private var searchField: some View {
+/// Toolbar search field isolated from `ContentView.body` and shared across split panes
+/// so switching active split tabs never tears down and recreates `NSToolbar` items.
+struct BrowserToolbarSearchField: View {
+    @Bindable var viewModel: BrowserViewModel
+    var returnsFocusToGrid: Bool = true
+    @FocusState private var isFocused: Bool
+
+    var body: some View {
         HStack(spacing: 6) {
             TextField("Search", text: $viewModel.searchText)
                 .textFieldStyle(.roundedBorder)
                 .frame(width: 200)
-                .focused($searchFieldFocused)
+                .focused($isFocused)
                 .accessibilityIdentifier("browser.search")
                 // Return/Escape hand the keyboard back to the grid so culling keys work
                 // again (metadata panel convention: Escape ends editing, keeps the text).
-                .onSubmit { returnFocusToGrid() }
+                .onSubmit {
+                    guard returnsFocusToGrid else { return }
+                    returnFocusToGrid()
+                }
                 .onKeyPress(.escape) {
+                    guard returnsFocusToGrid else { return .ignored }
                     // Escape cancels an input-method composition; let the text view handle it.
                     if (NSApp.keyWindow?.firstResponder as? NSTextView)?.hasMarkedText() == true { return .ignored }
                     returnFocusToGrid()
@@ -317,10 +279,9 @@ struct BrowserView: View {
     }
 
     private func returnFocusToGrid() {
-        searchFieldFocused = false
+        isFocused = false
         viewModel.shouldRestoreGridFocus = true
     }
-
 }
 
 /// A toolbar-safe sort control with an explicit title. A bound `Picker` can lose its selected
@@ -442,10 +403,11 @@ struct BrowserFilterMenu: View {
 /// updates re-evaluate only this lightweight strip rather than `BrowserView.body` and the grid.
 private struct BrowserBottomLeftOverlays: View {
     var viewModel: BrowserViewModel
-    let faceCount: Int
-    let faceGroupCount: Int
+    var faceRecognitionViewModel: FaceRecognitionViewModel?
 
     var body: some View {
+        let faceCount = faceRecognitionViewModel?.faceData?.faces.count ?? 0
+        let faceGroupCount = faceRecognitionViewModel?.faceData?.groups.count ?? 0
         VStack(alignment: .leading, spacing: 6) {
             if let sortFeedback = viewModel.sortFeedback {
                 Text(sortFeedback)

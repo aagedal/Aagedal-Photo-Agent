@@ -518,9 +518,6 @@ struct AnalysisWorkspaceView: View {
 
     private var workspaceHeader: some View {
         HStack(spacing: 14) {
-            Label("Image Analysis", systemImage: "waveform.path.ecg.rectangle")
-                .font(.headline)
-
             Picker(
                 "Analysis Mode",
                 selection: Binding(
@@ -545,11 +542,13 @@ struct AnalysisWorkspaceView: View {
                     }
                 }
                 .pickerStyle(.menu)
+                .labelsHidden()
+                .accessibilityLabel("Channel")
                 .fixedSize()
                 .disabled(model.analysisCase == nil || pixelViewMode == .alpha)
                 .help("Analyze RGB or an individual channel; Alpha shows source coverage")
 
-                Picker("Pixel View", selection: $pixelViewMode) {
+                Picker("View", selection: $pixelViewMode) {
                     ForEach(AnalysisPixelViewMode.analysisModes, id: \.self) { mode in
                         Text(mode.displayName)
                             .tag(mode)
@@ -651,8 +650,11 @@ struct AnalysisWorkspaceView: View {
                     }
                     .disabled(projectArchiveTask != nil)
                 } label: {
-                    Label("Export…", systemImage: "square.and.arrow.up")
+                    Label("Export", systemImage: "square.and.arrow.up")
+                        .labelStyle(.iconOnly)
                 }
+                .fixedSize()
+                .accessibilityLabel("Export")
                 .help("Export evidence, or export and import a portable Image Analysis Project")
             }
 
@@ -1796,7 +1798,8 @@ struct AnalysisWorkspaceView: View {
                 inspection: pixelInspection,
                 developedRenderToken: model.developedRenderToken,
                 isLoupeEnabled: $isLoupeEnabled,
-                scopeSourceMode: scopeSourceMode,
+                allowsScopeSelection: model.workspaceMode == .pixelAnalysis,
+                scopeSourceMode: $scopeSourceMode,
                 selectedScopeRegion: $selectedScopeRegion,
                 annotations: model.annotations,
                 annotationTool: $photoAnnotationTool,
@@ -4175,7 +4178,8 @@ private struct AnalysisSourceThumbnail: View {
     /// `model.developedRenderToken`; computed once per settings change.
     let developedRenderToken: String?
     @Binding var isLoupeEnabled: Bool
-    let scopeSourceMode: AnalysisScopeSourceMode
+    let allowsScopeSelection: Bool
+    @Binding var scopeSourceMode: AnalysisScopeSourceMode
     @Binding var selectedScopeRegion: CGRect?
     let annotations: [AnalysisAnnotation]
     @Binding var annotationTool: AnalysisAnnotationTool
@@ -4226,6 +4230,7 @@ private struct AnalysisSourceThumbnail: View {
     @State private var scrollEventMonitor: Any?
     @State private var keyEventMonitor: Any?
     @State private var contextClickMonitor: Any?
+    @State private var middleMouseMonitor: Any?
     @State private var isSpaceHandToolActive = false
 
     private let loupeDisplaySize: CGFloat = 198
@@ -4237,6 +4242,7 @@ private struct AnalysisSourceThumbnail: View {
             pointer.hitTestAnnotation = { [self] point in annotationID(atViewportPoint: point) }
             pointer.handleScrollEvent = { [self] event in handleScrollEvent(event) }
             pointer.handleKeyEvent = { [self] event in handleKeyEvent(event) }
+            pointer.handleMiddleMouseEvent = { [self] event in handleMiddleMouseEvent(event) }
         }()
         GeometryReader { geometry in
             ZStack {
@@ -4247,62 +4253,6 @@ private struct AnalysisSourceThumbnail: View {
                     ZStack {
                     if let image {
                     pixelImageContent(image)
-
-
-                    if inspection.hasSample {
-                        PixelInspectionCrosshairLayer(
-                            inspection: inspection,
-                            geometries: inspectionGeometries(
-                                image: image,
-                                containerSize: geometry.size
-                            )
-                        )
-                    }
-
-                    if let region = selectionDraft ?? selectedScopeRegion {
-                        ForEach(
-                            Array(
-                                inspectionGeometries(
-                                    image: image,
-                                    containerSize: geometry.size
-                                ).enumerated()
-                            ),
-                            id: \.offset
-                        ) { _, inspectionGeometry in
-                            ScopeRegionOverlay(
-                                rect: viewRect(
-                                    for: region,
-                                    geometry: inspectionGeometry
-                                ),
-                                isActive: scopeSourceMode == .selectedRegion
-                            )
-                        }
-                    }
-
-                    if let coordinateMapper {
-                        ForEach(
-                            Array(
-                                inspectionGeometries(
-                                    image: image,
-                                    containerSize: geometry.size
-                                ).enumerated()
-                            ),
-                            id: \.offset
-                        ) { _, inspectionGeometry in
-                            AnalysisAnnotationOverlay(
-                                annotations: visibleAnnotations,
-                                draft: draftAnnotation,
-                                selectedAnnotationID: selectedAnnotationID,
-                                geometry: inspectionGeometry,
-                                coordinateMapper: coordinateMapper,
-                                measurementScale: AnalysisMeasurementScale(
-                                    annotations: annotations,
-                                    annotationTransform: coordinateMapper.annotationTransform
-                                ),
-                                zoomScale: zoomScale
-                            )
-                        }
-                    }
 
                     } else if previewFailed {
                         ContentUnavailableView("Analysis Preview Unavailable", systemImage: "photo.badge.exclamationmark",
@@ -4320,7 +4270,7 @@ private struct AnalysisSourceThumbnail: View {
                             if handleAnnotationDragChanged(value, image: image, size: geometry.size) {
                                 return
                             }
-                            guard scopeSourceMode == .selectedRegion,
+                            guard allowsScopeSelection,
                                   annotationTool == .select,
                                   let image,
                                   let inspectionGeometry = inspectionGeometry(
@@ -4332,6 +4282,13 @@ private struct AnalysisSourceThumbnail: View {
                                       ?? inspectionGeometry.normalizedDisplayPoint(
                                           fromViewPoint: value.startLocation
                                       ) else {
+                                return
+                            }
+                            let dragDistance = hypot(
+                                value.location.x - value.startLocation.x,
+                                value.location.y - value.startLocation.y
+                            )
+                            guard selectionDragStart != nil || dragDistance >= 3 * viewPointUnit else {
                                 return
                             }
                             let current = inspectionGeometry.clampedNormalizedDisplayPoint(
@@ -4351,7 +4308,7 @@ private struct AnalysisSourceThumbnail: View {
                             if handleAnnotationDragEnded(value, image: image, size: geometry.size) {
                                 return
                             }
-                            guard scopeSourceMode == .selectedRegion,
+                            guard allowsScopeSelection,
                                   annotationTool == .select,
                                   let image,
                                   let inspectionGeometry = inspectionGeometry(
@@ -4365,10 +4322,13 @@ private struct AnalysisSourceThumbnail: View {
                             let end = inspectionGeometry.clampedNormalizedDisplayPoint(
                                 fromViewPoint: value.location
                             )
-                            selectedScopeRegion = AnalysisScopeSelection.normalizedRect(
+                            if let region = AnalysisScopeSelection.normalizedRect(
                                 from: start,
                                 to: end
-                            )
+                            ) {
+                                selectedScopeRegion = region
+                                scopeSourceMode = .selectedRegion
+                            }
                         }
                 )
             .onContinuousHover(coordinateSpace: .local) { phase in
@@ -4404,6 +4364,7 @@ private struct AnalysisSourceThumbnail: View {
             }
             .accessibilityAction(named: "Select center region for scopes") {
                 selectedScopeRegion = CGRect(x: 0.25, y: 0.25, width: 0.5, height: 0.5)
+                scopeSourceMode = .selectedRegion
             }
             .contextMenu {
                 // Built before the right-click monitor updates the selection, so the items
@@ -4427,6 +4388,58 @@ private struct AnalysisSourceThumbnail: View {
                 }
                 .scaleEffect(zoomScale)
                 .offset(panOffset)
+
+                // Render vector overlays (crosshair, scope selection, and annotations) in the
+                // unscaled viewport coordinate space so Canvas rasterizes at full Retina
+                // resolution at any zoom level instead of scaling up a 1x bitmap.
+                if let image {
+                    let viewportGeometries = viewportInspectionGeometries(
+                        image: image,
+                        viewportSize: geometry.size
+                    )
+
+                    if inspection.hasSample {
+                        PixelInspectionCrosshairLayer(
+                            inspection: inspection,
+                            geometries: viewportGeometries
+                        )
+                    }
+
+                    if let region = selectionDraft ?? selectedScopeRegion {
+                        ForEach(
+                            Array(viewportGeometries.enumerated()),
+                            id: \.offset
+                        ) { _, inspectionGeometry in
+                            ScopeRegionOverlay(
+                                rect: viewRect(
+                                    for: region,
+                                    geometry: inspectionGeometry
+                                ),
+                                isActive: selectionDraft != nil || scopeSourceMode == .selectedRegion
+                            )
+                        }
+                    }
+
+                    if let coordinateMapper {
+                        ForEach(
+                            Array(viewportGeometries.enumerated()),
+                            id: \.offset
+                        ) { _, inspectionGeometry in
+                            AnalysisAnnotationOverlay(
+                                annotations: visibleAnnotations,
+                                draft: draftAnnotation,
+                                selectedAnnotationID: selectedAnnotationID,
+                                geometry: inspectionGeometry,
+                                coordinateMapper: coordinateMapper,
+                                measurementScale: AnalysisMeasurementScale(
+                                    annotations: annotations,
+                                    annotationTransform: coordinateMapper.annotationTransform
+                                ),
+                                zoomScale: 1
+                            )
+                        }
+                    }
+                }
 
                 if isLoupeEnabled, inspection.hasSample {
                     AnalysisTruePixelLoupeLayer(
@@ -4544,11 +4557,13 @@ private struct AnalysisSourceThumbnail: View {
             installScrollEventMonitor()
             installKeyEventMonitor()
             installContextClickMonitor()
+            installMiddleMouseMonitor()
         }
         .onDisappear {
             removeScrollEventMonitor()
             removeKeyEventMonitor()
             removeContextClickMonitor()
+            removeMiddleMouseMonitor()
         }
         .onChange(of: polygonFinishRequestID) {
             finishPolygonDraft()
@@ -5073,6 +5088,72 @@ private struct AnalysisSourceThumbnail: View {
         self.contextClickMonitor = nil
     }
 
+    private func installMiddleMouseMonitor() {
+        guard middleMouseMonitor == nil else { return }
+        let livePointer = pointer
+        middleMouseMonitor = NSEvent.addLocalMonitorForEvents(
+            matching: [.otherMouseDown, .otherMouseDragged, .otherMouseUp]
+        ) { event in
+            livePointer.handleMiddleMouseEvent?(event) ?? event
+        }
+    }
+
+    private func removeMiddleMouseMonitor() {
+        guard let middleMouseMonitor else { return }
+        NSEvent.removeMonitor(middleMouseMonitor)
+        self.middleMouseMonitor = nil
+        pointer.middleMousePanStartInWindow = nil
+    }
+
+    private func handleMiddleMouseEvent(_ event: NSEvent) -> NSEvent? {
+        guard event.buttonNumber == 2 else { return event }
+        guard eventWindow.ownsEvent(in: event.window) else {
+            if pointer.middleMousePanStartInWindow != nil {
+                pointer.middleMousePanStartInWindow = nil
+                panDragStartOffset = nil
+                NSCursor.arrow.set()
+            }
+            return event
+        }
+
+        switch event.type {
+        case .otherMouseDown:
+            guard pointer.location != nil,
+                  viewportSize.width > 0,
+                  viewportSize.height > 0 else {
+                return event
+            }
+            pointer.middleMousePanStartInWindow = event.locationInWindow
+            panDragStartOffset = panOffset
+            NSCursor.closedHand.set()
+            return nil
+
+        case .otherMouseDragged:
+            guard let start = pointer.middleMousePanStartInWindow else { return event }
+            let translation = CGSize(
+                width: event.locationInWindow.x - start.x,
+                height: start.y - event.locationInWindow.y
+            )
+            updatePan(translation, in: viewportSize)
+            NSCursor.closedHand.set()
+            return nil
+
+        case .otherMouseUp:
+            guard pointer.middleMousePanStartInWindow != nil else { return event }
+            pointer.middleMousePanStartInWindow = nil
+            panDragStartOffset = nil
+            if isSpaceHandToolActive || annotationTool == .hand {
+                NSCursor.openHand.set()
+            } else {
+                NSCursor.arrow.set()
+            }
+            return nil
+
+        default:
+            return event
+        }
+    }
+
     /// Hit-tests a point in the fixed viewport (where hover is tracked) against the zoomed
     /// and panned canvas the annotations are drawn in.
     private func annotationID(atViewportPoint point: CGPoint) -> UUID? {
@@ -5109,6 +5190,7 @@ private struct AnalysisSourceThumbnail: View {
         panDragStartOffset = nil
         zoomGestureStartScale = nil
         pointer.location = nil
+        pointer.middleMousePanStartInWindow = nil
     }
 
     private func handleKeyEvent(_ event: NSEvent) -> NSEvent? {
@@ -5121,21 +5203,38 @@ private struct AnalysisSourceThumbnail: View {
         let isKeyDown = event.type == .keyDown
         let isKeyUp = event.type == .keyUp
 
-        // Space is a momentary override: releasing it restores the selected markup tool.
-        // Handle key-up even if the pointer left the viewport during the drag.
-        if event.keyCode == 49, isKeyUp, isSpaceHandToolActive {
-            isSpaceHandToolActive = false
-            panDragStartOffset = nil
-            NSCursor.arrow.set()
-            return nil
-        }
-
         let responder = event.window?.firstResponder
         let textEditorOwnsInput = responder is NSText || responder is NSTextView
+        let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+
+        // Space is a momentary override: handle key-down (including repeats) and key-up
+        // regardless of hover state so dragging or holding Space never triggers system beeps.
+        if event.keyCode == 49 {
+            if isKeyUp {
+                guard isSpaceHandToolActive else { return event }
+                isSpaceHandToolActive = false
+                panDragStartOffset = nil
+                if pointer.middleMousePanStartInWindow == nil {
+                    NSCursor.arrow.set()
+                }
+                return nil
+            }
+            if isKeyDown, !textEditorOwnsInput,
+               modifiers.isDisjoint(with: [.command, .control, .option]) {
+                if !isSpaceHandToolActive {
+                    isSpaceHandToolActive = true
+                    if pointer.location != nil && pointer.middleMousePanStartInWindow == nil {
+                        NSCursor.openHand.set()
+                    }
+                }
+                return nil
+            }
+            return event
+        }
 
         // ⌘0 fits the photo again, wherever the pointer is.
         if isKeyDown, !textEditorOwnsInput, zoomScale > 1,
-           event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command,
+           modifiers == .command,
            event.charactersIgnoringModifiers == "0" {
             resetZoom()
             return nil
@@ -5145,17 +5244,10 @@ private struct AnalysisSourceThumbnail: View {
             return event
         }
 
-        let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
         guard modifiers.isDisjoint(with: [.command, .control, .option]) else { return event }
 
         if isKeyDown, event.charactersIgnoringModifiers?.lowercased() == "z" {
             if !event.isARepeat { isLoupeEnabled.toggle() }
-            return nil
-        }
-
-        if event.keyCode == 49, isKeyDown {
-            isSpaceHandToolActive = true
-            NSCursor.openHand.set()
             return nil
         }
 
@@ -5222,6 +5314,26 @@ private struct AnalysisSourceThumbnail: View {
             try? ImageInspectionGeometry(
                 imagePixelSize: image.size,
                 containerRect: $0
+            )
+        }
+    }
+
+    private func viewportInspectionGeometries(
+        image: NSImage,
+        viewportSize: CGSize
+    ) -> [ImageInspectionGeometry] {
+        let centerX = viewportSize.width / 2
+        let centerY = viewportSize.height / 2
+        return inspectionGeometries(image: image, containerSize: viewportSize).compactMap { base in
+            let scaledRect = CGRect(
+                x: centerX + (base.imageRectInView.minX - centerX) * zoomScale + panOffset.width,
+                y: centerY + (base.imageRectInView.minY - centerY) * zoomScale + panOffset.height,
+                width: base.imageRectInView.width * zoomScale,
+                height: base.imageRectInView.height * zoomScale
+            )
+            return try? ImageInspectionGeometry(
+                imagePixelSize: image.size,
+                containerRect: scaledRect
             )
         }
     }
@@ -5427,7 +5539,7 @@ private struct AnalysisSourceThumbnail: View {
                 value.location.x - value.startLocation.x,
                 value.location.y - value.startLocation.y
             )
-            if scopeSourceMode == .selectedRegion, dragDistance >= 3 * viewPointUnit {
+            if allowsScopeSelection, dragDistance >= 3 * viewPointUnit {
                 return false
             }
             selectedAnnotationID = AnalysisAnnotationHitTester.annotationID(
@@ -5745,6 +5857,8 @@ private final class AnalysisPointerLocation {
     var hitTestAnnotation: ((CGPoint) -> UUID?)?
     var handleScrollEvent: ((NSEvent) -> NSEvent?)?
     var handleKeyEvent: ((NSEvent) -> NSEvent?)?
+    var handleMiddleMouseEvent: ((NSEvent) -> NSEvent?)?
+    var middleMousePanStartInWindow: CGPoint?
     /// The annotation under the pointer when the context menu was opened; the menu's
     /// actions act on it rather than on whatever happened to be selected.
     var contextMenuAnnotationID: UUID?

@@ -417,6 +417,8 @@ struct MetadataPanel: View {
                                             .font(.system(size: 8, weight: .bold))
                                         Text(person.name)
                                             .font(.caption2.weight(.medium))
+                                            .lineLimit(1)
+                                            .truncationMode(.tail)
                                     }
                                     .padding(.horizontal, 6)
                                     .padding(.vertical, 2)
@@ -3245,6 +3247,8 @@ struct KeywordsEditorWithDiff: View {
                     HStack(spacing: 2) {
                         Text(keyword)
                             .font(.caption)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
                             .foregroundStyle(isFlagged ? Color.orange : Color.primary)
                         Button {
                             keywords.removeAll { $0 == keyword }
@@ -3268,7 +3272,7 @@ struct KeywordsEditorWithDiff: View {
                             Capsule().strokeBorder(.orange.opacity(0.4), lineWidth: 0.5)
                         }
                     }
-                    .help(isFlagged ? "Not in approved list" : "")
+                    .help(isFlagged ? "\(keyword) — Not in approved list" : keyword)
                 }
 
                 ForEach(partialKeywords, id: \.self) { keyword in
@@ -3278,6 +3282,8 @@ struct KeywordsEditorWithDiff: View {
                     } label: {
                         Text(keyword)
                             .font(.caption)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
                             .foregroundStyle(.orange)
                     }
                     .buttonStyle(.plain)
@@ -3285,7 +3291,7 @@ struct KeywordsEditorWithDiff: View {
                     .padding(.vertical, 2)
                     .background(.orange.opacity(0.12), in: Capsule())
                     .overlay(Capsule().strokeBorder(.orange.opacity(0.3), lineWidth: 0.5))
-                    .help("Present in some images — click to add to all")
+                    .help("\(keyword) — Present in some images — click to add to all")
                     .popover(isPresented: Binding(
                         get: { promotingKeyword == keyword },
                         set: { if !$0 { promotingKeyword = nil } }
@@ -3293,6 +3299,7 @@ struct KeywordsEditorWithDiff: View {
                         VStack(spacing: 8) {
                             Text("Add \"\(keyword)\" to all \(selectedCount) images?")
                                 .font(.caption)
+                                .fixedSize(horizontal: false, vertical: true)
                             HStack(spacing: 8) {
                                 Button("Cancel") {
                                     promotingKeyword = nil
@@ -3306,6 +3313,7 @@ struct KeywordsEditorWithDiff: View {
                                 .buttonStyle(.borderedProminent)
                             }
                         }
+                        .frame(maxWidth: 320)
                         .padding(10)
                     }
                 }
@@ -4080,37 +4088,63 @@ struct FlowLayout: Layout {
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        let result = arrange(proposal: proposal, subviews: subviews)
-        for (index, position) in result.positions.enumerated() {
+        let layoutProposal = ProposedViewSize(width: bounds.width, height: proposal.height)
+        let result = arrange(proposal: layoutProposal, subviews: subviews)
+        for (index, item) in result.items.enumerated() {
+            let childProposal: ProposedViewSize = item.isConstrained
+                ? ProposedViewSize(width: item.size.width, height: item.size.height)
+                : .unspecified
             subviews[index].place(
-                at: CGPoint(x: bounds.minX + position.x, y: bounds.minY + position.y),
-                proposal: ProposedViewSize(subviews[index].sizeThatFits(.unspecified))
+                at: CGPoint(x: bounds.minX + item.position.x, y: bounds.minY + item.position.y),
+                proposal: childProposal
             )
         }
     }
 
-    private func arrange(proposal: ProposedViewSize, subviews: Subviews) -> (positions: [CGPoint], size: CGSize) {
+    private struct ArrangedItem {
+        let position: CGPoint
+        let size: CGSize
+        let isConstrained: Bool
+    }
+
+    private func arrange(proposal: ProposedViewSize, subviews: Subviews) -> (items: [ArrangedItem], size: CGSize) {
         let maxWidth = proposal.width ?? .infinity
-        var positions: [CGPoint] = []
+        var items: [ArrangedItem] = []
+        items.reserveCapacity(subviews.count)
         var x: CGFloat = 0
         var y: CGFloat = 0
         var rowHeight: CGFloat = 0
-        var maxX: CGFloat = 0
+        var maxRowWidth: CGFloat = 0
 
         for subview in subviews {
-            let size = subview.sizeThatFits(.unspecified)
-            if x + size.width > maxWidth, x > 0 {
+            let naturalSize = subview.sizeThatFits(.unspecified)
+            let size: CGSize
+            let isConstrained: Bool
+            if maxWidth.isFinite && naturalSize.width > maxWidth {
+                let constrained = subview.sizeThatFits(ProposedViewSize(width: maxWidth, height: nil))
+                size = CGSize(width: min(constrained.width, maxWidth), height: constrained.height)
+                isConstrained = true
+            } else {
+                size = naturalSize
+                isConstrained = false
+            }
+
+            if x > 0 && x + size.width > maxWidth {
                 x = 0
                 y += rowHeight + spacing
                 rowHeight = 0
             }
-            positions.append(CGPoint(x: x, y: y))
+
+            items.append(ArrangedItem(position: CGPoint(x: x, y: y), size: size, isConstrained: isConstrained))
             rowHeight = max(rowHeight, size.height)
-            x += size.width + spacing
-            maxX = max(maxX, x)
+            let rowEnd = x + size.width
+            maxRowWidth = max(maxRowWidth, rowEnd)
+            x = rowEnd + spacing
         }
 
-        return (positions, CGSize(width: maxX, height: y + rowHeight))
+        let totalWidth = maxWidth.isFinite ? min(maxRowWidth, maxWidth) : maxRowWidth
+        let totalHeight = subviews.isEmpty ? 0 : y + rowHeight
+        return (items, CGSize(width: totalWidth, height: totalHeight))
     }
 }
 

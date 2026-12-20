@@ -18,6 +18,8 @@ struct KeywordsEditor: View {
                     HStack(spacing: 2) {
                         Text(keyword)
                             .font(.caption)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
                         Button {
                             keywords.removeAll { $0 == keyword }
                             onChange()
@@ -32,6 +34,7 @@ struct KeywordsEditor: View {
                     .padding(.horizontal, 6)
                     .padding(.vertical, 3)
                     .background(.blue.opacity(0.15), in: Capsule())
+                    .help(keyword)
                 }
             }
 

@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct ScopeDisplayView: View {
     let scopeViewModel: ScopeViewModel
@@ -204,96 +205,138 @@ struct ScopeLabelsOverlay: View {
 
 // MARK: - Multi-Scope Develop Sidebar
 
-/// Displays multiple live scopes simultaneously in the Develop left sidebar
-/// (Waveform and Vectorscope enabled by default; Parade and Gamut toggleable alongside them).
+/// Displays collapsible, drag-reorderable live scopes in the Develop left sidebar
+/// (Waveform and Vectorscope expanded by default; RGB Parade and Chromaticity collapsed).
 struct DevelopMultiScopeView: View {
     let scopeViewModel: ScopeViewModel
     @AppStorage(UserDefaultsKeys.developSidebarScopes) private var storedScopeModes = "waveform,vectorscope"
+    @AppStorage(UserDefaultsKeys.developSidebarScopeOrder) private var storedScopeOrder = "waveform,vectorscope,parade,chromaticity"
+    @State private var draggingMode: ScopeViewModel.ScopeMode?
 
-    private var enabledModes: [ScopeViewModel.ScopeMode] {
-        Self.decodeModes(storedScopeModes)
+    private var expandedModes: Set<ScopeViewModel.ScopeMode> {
+        Set(Self.decodeModes(storedScopeModes))
+    }
+
+    private var orderedModes: [ScopeViewModel.ScopeMode] {
+        Self.decodeOrder(storedScopeOrder)
     }
 
     var body: some View {
-        let modes = enabledModes
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 4) {
-                ForEach(ScopeViewModel.ScopeMode.allCases, id: \.self) { mode in
-                    let isEnabled = modes.contains(mode)
-                    Button {
-                        toggleMode(mode)
-                    } label: {
-                        Text(shortLabel(for: mode))
-                            .font(.caption.weight(isEnabled ? .semibold : .regular))
-                            .foregroundStyle(isEnabled ? Color.white : Color.secondary)
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 3)
-                            .background(
-                                isEnabled ? Color.accentColor : Color.primary.opacity(0.08),
-                                in: Capsule()
-                            )
+        let expanded = expandedModes
+        let ordered = orderedModes
+        VStack(alignment: .leading, spacing: 8) {
+            ForEach(ordered, id: \.self) { mode in
+                scopeCard(for: mode, isExpanded: expanded.contains(mode))
+                    .opacity(draggingMode == mode ? 0.45 : 1)
+                    .onDrag {
+                        draggingMode = mode
+                        return NSItemProvider(object: mode.rawValue as NSString)
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("\(fullLabel(for: mode)) scope")
-                    .accessibilityValue(isEnabled ? "Shown" : "Hidden")
-                    .accessibilityAddTraits(isEnabled ? .isSelected : [])
-                }
-
-                Spacer(minLength: 4)
-
-                Text(scopeViewModel.waveformScale == .nits ? "HDR" : "SDR")
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(scopeViewModel.waveformScale == .nits ? Color.orange : Color.secondary)
-                    .padding(.horizontal, 5)
-                    .padding(.vertical, 2)
-                    .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 4))
-            }
-
-            ForEach(modes, id: \.self) { mode in
-                scopeCard(for: mode)
+                    .onDrop(
+                        of: [.plainText],
+                        delegate: DevelopScopeReorderDropDelegate(
+                            targetMode: mode,
+                            draggingMode: $draggingMode,
+                            onMove: { source, destination in
+                                reorder(moving: source, to: destination)
+                            }
+                        )
+                    )
             }
         }
         .onAppear {
-            scopeViewModel.activeMultiScopeModes = Set(enabledModes)
+            scopeViewModel.activeMultiScopeModes = expandedModes
         }
         .onChange(of: storedScopeModes) { _, newValue in
             scopeViewModel.activeMultiScopeModes = Set(Self.decodeModes(newValue))
         }
         .onDisappear {
+            draggingMode = nil
             scopeViewModel.activeMultiScopeModes = []
+        }
+        .onContinuousHover { phase in
+            if case .active = phase, NSEvent.pressedMouseButtons == 0, draggingMode != nil {
+                draggingMode = nil
+            }
         }
     }
 
-    private func scopeCard(for mode: ScopeViewModel.ScopeMode) -> some View {
+    private func scopeCard(for mode: ScopeViewModel.ScopeMode, isExpanded: Bool) -> some View {
         let height = cardHeight(for: mode)
-        return VStack(alignment: .leading, spacing: 4) {
+        return VStack(alignment: .leading, spacing: isExpanded ? 6 : 0) {
             HStack(spacing: 6) {
-                Text(fullLabel(for: mode))
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.secondary)
-                Spacer()
-                if scopeViewModel.showClippedGamut {
+                Button {
+                    withAnimation(.easeInOut(duration: 0.16)) {
+                        toggleMode(mode)
+                    }
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 9, weight: .semibold))
+                            .foregroundStyle(.secondary)
+                            .rotationEffect(.degrees(isExpanded ? 90 : 0))
+                            .frame(width: 10)
+                        Text(fullLabel(for: mode))
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(isExpanded ? .primary : .secondary)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("\(fullLabel(for: mode)) scope")
+                .accessibilityValue(isExpanded ? "Expanded" : "Collapsed")
+                .accessibilityAddTraits(isExpanded ? .isSelected : [])
+
+                Spacer(minLength: 4)
+
+                if isExpanded && scopeViewModel.showClippedGamut {
                     Text("Clipped")
                         .font(.caption2)
                         .foregroundStyle(.orange)
                 }
-            }
 
-            GeometryReader { geo in
-                let content = ScopePresentationSizing.contentSize(
-                    mode: mode,
-                    availableSize: CGSize(width: geo.size.width, height: height)
-                )
-                ZStack {
-                    Color.black
-                    scopeGraphic(for: mode)
-                        .frame(width: content.width, height: content.height)
+                if isExpanded && (mode == .waveform || mode == .parade) {
+                    Text(scopeViewModel.waveformScale == .nits ? "HDR" : "SDR")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(scopeViewModel.waveformScale == .nits ? Color.orange : Color.secondary)
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 1.5)
+                        .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 4))
                 }
-                .frame(width: geo.size.width, height: height)
+
+                Image(systemName: "line.3.horizontal")
+                    .font(.system(size: 10, weight: .medium))
+                    .foregroundStyle(.tertiary)
+                    .help("Drag to reorder scopes")
+                    .accessibilityHidden(true)
             }
-            .frame(height: height)
-            .clipShape(RoundedRectangle(cornerRadius: 6))
+            .padding(.horizontal, 8)
+            .padding(.vertical, 6)
+
+            if isExpanded {
+                GeometryReader { geo in
+                    let content = ScopePresentationSizing.contentSize(
+                        mode: mode,
+                        availableSize: CGSize(width: geo.size.width, height: height)
+                    )
+                    ZStack {
+                        Color.black
+                        scopeGraphic(for: mode)
+                            .frame(width: content.width, height: content.height)
+                    }
+                    .frame(width: geo.size.width, height: height)
+                }
+                .frame(height: height)
+                .clipShape(RoundedRectangle(cornerRadius: 5))
+                .padding(.horizontal, 6)
+                .padding(.bottom, 6)
+            }
         }
+        .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 7))
+        .overlay(
+            RoundedRectangle(cornerRadius: 7)
+                .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5)
+        )
     }
 
     @ViewBuilder
@@ -333,9 +376,8 @@ struct DevelopMultiScopeView: View {
     }
 
     private func toggleMode(_ mode: ScopeViewModel.ScopeMode) {
-        var current = Set(enabledModes)
+        var current = expandedModes
         if current.contains(mode) {
-            guard current.count > 1 else { return }
             current.remove(mode)
         } else {
             current.insert(mode)
@@ -343,20 +385,19 @@ struct DevelopMultiScopeView: View {
         storedScopeModes = Self.encodeModes(current)
     }
 
+    private func reorder(moving source: ScopeViewModel.ScopeMode, to destination: ScopeViewModel.ScopeMode) {
+        let updated = Self.reordered(orderedModes, moving: source, to: destination)
+        guard updated != orderedModes else { return }
+        withAnimation(.snappy(duration: 0.18)) {
+            storedScopeOrder = Self.encodeOrder(updated)
+        }
+    }
+
     private func cardHeight(for mode: ScopeViewModel.ScopeMode) -> CGFloat {
         switch mode {
         case .waveform, .parade: 185
         case .vectorscope: 225
         case .chromaticity: 205
-        }
-    }
-
-    private func shortLabel(for mode: ScopeViewModel.ScopeMode) -> String {
-        switch mode {
-        case .waveform: "Wave"
-        case .parade: "Parade"
-        case .vectorscope: "Vector"
-        case .chromaticity: "Gamut"
         }
     }
 
@@ -369,18 +410,90 @@ struct DevelopMultiScopeView: View {
         }
     }
 
+    private static let emptyModesSentinel = "none"
+    private static let defaultOrder: [ScopeViewModel.ScopeMode] = [
+        .waveform, .vectorscope, .parade, .chromaticity,
+    ]
+
     static func decodeModes(_ raw: String) -> [ScopeViewModel.ScopeMode] {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed == emptyModesSentinel {
+            return []
+        }
         let parsed = Set(
-            raw.split(separator: ",").compactMap { ScopeViewModel.ScopeMode(rawValue: String($0)) }
+            trimmed.split(separator: ",").compactMap { ScopeViewModel.ScopeMode(rawValue: String($0)) }
         )
         let ordered = ScopeViewModel.ScopeMode.allCases.filter { parsed.contains($0) }
         return ordered.isEmpty ? [.waveform, .vectorscope] : ordered
     }
 
     static func encodeModes(_ modes: Set<ScopeViewModel.ScopeMode>) -> String {
-        ScopeViewModel.ScopeMode.allCases
+        guard !modes.isEmpty else { return emptyModesSentinel }
+        return ScopeViewModel.ScopeMode.allCases
             .filter { modes.contains($0) }
             .map(\.rawValue)
             .joined(separator: ",")
+    }
+
+    static func decodeOrder(_ raw: String) -> [ScopeViewModel.ScopeMode] {
+        var seen = Set<ScopeViewModel.ScopeMode>()
+        var result: [ScopeViewModel.ScopeMode] = []
+        for token in raw.split(separator: ",") {
+            guard let mode = ScopeViewModel.ScopeMode(rawValue: String(token)),
+                  seen.insert(mode).inserted else { continue }
+            result.append(mode)
+        }
+        for fallback in defaultOrder where seen.insert(fallback).inserted {
+            result.append(fallback)
+        }
+        return result
+    }
+
+    static func encodeOrder(_ modes: [ScopeViewModel.ScopeMode]) -> String {
+        var seen = Set<ScopeViewModel.ScopeMode>()
+        var normalized: [ScopeViewModel.ScopeMode] = []
+        for mode in modes where seen.insert(mode).inserted {
+            normalized.append(mode)
+        }
+        for fallback in defaultOrder where seen.insert(fallback).inserted {
+            normalized.append(fallback)
+        }
+        return normalized.map(\.rawValue).joined(separator: ",")
+    }
+
+    static func reordered(
+        _ order: [ScopeViewModel.ScopeMode],
+        moving source: ScopeViewModel.ScopeMode,
+        to destination: ScopeViewModel.ScopeMode
+    ) -> [ScopeViewModel.ScopeMode] {
+        guard source != destination,
+              let fromIndex = order.firstIndex(of: source),
+              let toIndex = order.firstIndex(of: destination) else {
+            return order
+        }
+        var updated = order
+        let moved = updated.remove(at: fromIndex)
+        updated.insert(moved, at: toIndex)
+        return updated
+    }
+}
+
+private struct DevelopScopeReorderDropDelegate: DropDelegate {
+    let targetMode: ScopeViewModel.ScopeMode
+    @Binding var draggingMode: ScopeViewModel.ScopeMode?
+    let onMove: (ScopeViewModel.ScopeMode, ScopeViewModel.ScopeMode) -> Void
+
+    func dropEntered(info: DropInfo) {
+        guard let draggingMode, draggingMode != targetMode else { return }
+        onMove(draggingMode, targetMode)
+    }
+
+    func dropUpdated(info: DropInfo) -> DropProposal? {
+        DropProposal(operation: .move)
+    }
+
+    func performDrop(info: DropInfo) -> Bool {
+        draggingMode = nil
+        return true
     }
 }

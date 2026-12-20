@@ -7,10 +7,9 @@ import UniformTypeIdentifiers
 /// stays single and follows `panes.active`.
 struct BrowserPaneContainer: View {
     @Bindable var panes: BrowserPanesModel
-    /// Face counts for the active pane only — face work is active-pane-only, so inactive
-    /// panes show no face badges.
-    var activeFaceCount: Int = 0
-    var activeFaceGroupCount: Int = 0
+    /// Passed only to the active pane's isolated bottom-left overlay so face-data updates
+    /// never invalidate `ContentView`, `BrowserPaneContainer`, or inactive split panes.
+    var faceRecognitionViewModel: FaceRecognitionViewModel? = nil
     /// Forwarded to each pane so its empty-state "Show Videos & Other Media" updates the
     /// app-wide setting instead of only that pane.
     var selectFileVisibility: ((BrowserFileVisibility) -> Void)? = nil
@@ -26,8 +25,7 @@ struct BrowserPaneContainer: View {
         let context = BrowserPaneLayoutContext(
             panes: panes,
             drag: drag,
-            activeFaceCount: activeFaceCount,
-            activeFaceGroupCount: activeFaceGroupCount,
+            faceRecognitionViewModel: faceRecognitionViewModel,
             selectFileVisibility: selectFileVisibility,
             closeTab: closeTab,
             openDroppedFolder: openDroppedFolder
@@ -55,8 +53,7 @@ private nonisolated struct KeyedGeometryFrame<Key: Equatable & Sendable>: Equata
 struct BrowserPaneLayoutContext {
     let panes: BrowserPanesModel
     let drag: BrowserPaneDragState
-    let activeFaceCount: Int
-    let activeFaceGroupCount: Int
+    let faceRecognitionViewModel: FaceRecognitionViewModel?
     let selectFileVisibility: ((BrowserFileVisibility) -> Void)?
     let closeTab: ((BrowserPaneID) -> Void)?
     let openDroppedFolder: ((BrowserPaneID, [NSItemProvider]) -> Bool)?
@@ -321,7 +318,6 @@ private struct BrowserPaneGroupView: View {
     let context: BrowserPaneLayoutContext
 
     private var panes: BrowserPanesModel { context.panes }
-    private var containsActive: Bool { group.paneIDs.contains(panes.activePaneID) }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -553,13 +549,9 @@ private struct BrowserPaneSlot: View {
             let isActive = paneID == panes.activePaneID
             BrowserView(
                 viewModel: pane,
-                faceCount: isActive ? context.activeFaceCount : 0,
-                faceGroupCount: isActive ? context.activeFaceGroupCount : 0,
+                faceRecognitionViewModel: isActive ? context.faceRecognitionViewModel : nil,
                 onFocus: { panes.activate(paneID) },
                 isActivePane: isActive,
-                // Only the active pane contributes toolbar items, else split view
-                // shows them once per pane and overflows into the "»" menu.
-                providesToolbar: isActive,
                 selectFileVisibility: context.selectFileVisibility
             )
             // Bind identity to the pane instance, not the slot. A group's slot shows

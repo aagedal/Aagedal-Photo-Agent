@@ -123,6 +123,7 @@ nonisolated enum UserDefaultsKeys {
     static let scopesExpanded = "scopesExpanded"
     /// Comma-separated `ScopeViewModel.ScopeMode` raw values shown simultaneously in Develop's sidebar.
     static let developSidebarScopes = "developSidebarScopes"
+    static let developSidebarScopeOrder = "developSidebarScopeOrder"
     static let metadataPanelWidth = "metadataPanelWidth"
     /// Local-only saved browser tab/split layout and open folders (with security-scoped bookmarks).
     static let browserPaneSession = "browserPaneSession.v1"

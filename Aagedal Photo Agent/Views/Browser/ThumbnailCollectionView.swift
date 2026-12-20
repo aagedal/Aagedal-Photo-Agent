@@ -130,11 +130,24 @@ final class ThumbnailCollectionView: NSCollectionView {
 
     override var acceptsFirstResponder: Bool { true }
 
+    /// Activates this split pane and flips local active-pane chrome immediately so the
+    /// triggering click or keypress paints in the active accent color on the same frame
+    /// instead of waiting for SwiftUI's update pass.
+    @discardableResult
+    private func activatePaneIfNeeded() -> Bool {
+        guard !isActivePane else { return false }
+        isActivePane = true
+        onFocus?()
+        return true
+    }
+
     override func becomeFirstResponder() -> Bool {
         let accepted = super.becomeFirstResponder()
         // Keyboard focus reaching an inactive pane (Tab, accessibility) activates it, so the
         // shortcuts typed next act on the photos this grid shows.
-        if accepted, !isActivePane { onFocus?() }
+        if accepted, activatePaneIfNeeded() {
+            refreshVisibleSelections(scrollToActive: false)
+        }
         return accepted
     }
 
@@ -157,7 +170,7 @@ final class ThumbnailCollectionView: NSCollectionView {
     // MARK: - Mouse Handling
 
     override func mouseDown(with event: NSEvent) {
-        onFocus?()
+        let activatedNow = activatePaneIfNeeded()
         // Dismiss any active text field before claiming first responder on the grid.
         if let responder = window?.firstResponder,
            responder is NSText || responder is NSTextView {
@@ -177,6 +190,8 @@ final class ThumbnailCollectionView: NSCollectionView {
             // Clicked empty area — deselect immediately
             if !viewModel.selectedImageIDs.isEmpty || viewModel.lastClickedImageURL != nil {
                 applyDirectSelection(ids: [], active: nil)
+            } else if activatedNow {
+                refreshVisibleSelections(scrollToActive: false)
             }
             return
         }
@@ -191,6 +206,8 @@ final class ThumbnailCollectionView: NSCollectionView {
             // (when not dragged) so a modal privacy confirmation cannot wedge mouse tracking.
             if viewModel.selectedImageIDs != [url] || viewModel.lastClickedImageURL != url {
                 applyDirectSelection(ids: [url], active: url)
+            } else if activatedNow {
+                refreshVisibleSelections(scrollToActive: false)
             }
             return
         }
@@ -221,8 +238,13 @@ final class ThumbnailCollectionView: NSCollectionView {
         } else if viewModel.selectedImageIDs.count > 1 && viewModel.selectedImageIDs.contains(url) {
             // Keep multi-selection intact until mouseUp in case the user starts dragging it.
             deferredPlainClickURL = url
+            if activatedNow {
+                refreshVisibleSelections(scrollToActive: false)
+            }
         } else if viewModel.selectedImageIDs != [url] || viewModel.lastClickedImageURL != url {
             applyDirectSelection(ids: [url], active: url)
+        } else if activatedNow {
+            refreshVisibleSelections(scrollToActive: false)
         }
     }
 
@@ -318,7 +340,9 @@ final class ThumbnailCollectionView: NSCollectionView {
         // Culling keys route through the app command router to the active pane, and Space
         // opens the full-screen viewer only for the active pane: the pane with keyboard
         // focus must be that pane.
-        if !isActivePane { onFocus?() }
+        if activatePaneIfNeeded() {
+            refreshVisibleSelections(scrollToActive: false)
+        }
 
         let shift = event.modifierFlags.contains(.shift)
         let cmd = event.modifierFlags.contains(.command)
@@ -434,17 +458,22 @@ final class ThumbnailCollectionView: NSCollectionView {
         guard let viewModel else { return nil }
         // Menu actions route through the command router to the active pane; activate this
         // pane first so they never hit the other pane's selection.
-        onFocus?()
+        let activatedNow = activatePaneIfNeeded()
 
         let location = convert(event.locationInWindow, from: nil)
 
         // If right-clicked item not in selection, select it first
+        var paintedSelection = false
         if let indexPath = indexPathForItem(at: location),
            indexPath.item < viewModel.visibleImages.count {
             let url = viewModel.visibleImages[indexPath.item].url
             if !viewModel.selectedImageIDs.contains(url) {
                 applyDirectSelection(ids: [url], active: url)
+                paintedSelection = true
             }
+        }
+        if activatedNow && !paintedSelection {
+            refreshVisibleSelections(scrollToActive: false)
         }
 
         // Items carry explicit enablement; AppKit auto-validation would ignore isEnabled.
