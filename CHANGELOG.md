@@ -4,6 +4,24 @@ All notable user-visible changes are documented here. Signed, notarized DMGs are
 
 ## Unreleased
 
+## 3.0.0-beta.10 — 2026-12-20
+
+This tenth public beta continues 3.0 testing. See [known limitations](docs/limitations-3.0.md). Back up application data and test with copies of photos: this beta replaces the stable app and shares its data locations, and older versions may not understand data written by 3.0.
+
+### Highlights
+
+- Metadata panel and Mission Planning keyword/person chips now wrap and truncate cleanly inside the sidebar instead of overflowing on long entries.
+- Faster multi-split pane switching in Organize with instant active-pane selection highlights, a shared filter/sort toolbar, warm face and technical metadata caches, and debounced session persistence.
+- Develop sidebar scopes (Waveform, RGB Parade, Vectorscope, Chromaticity) are now individually collapsible to skip hidden render work and drag-reorderable with persisted order.
+- Image Analysis streamlines the top toolbar, eliminates system beeps when holding Space to pan, adds middle-mouse drag panning, allows dragging a scope selection in any mode, and renders annotations, scope regions, and crosshairs at full Retina vector resolution at any zoom level.
+
+### Changes since 3.0.0-beta.9
+
+- Metadata panel & Mission Planning chip overflow: constrains `FlowLayout` and `MissionFlowChipLayout` subviews to the proposed sidebar width, omits trailing spacing from reported width, adds single-line tail truncation with full-text tooltips on keyword and person chips, caps the partial-keyword promotion popover width to `320pt`, and clips the metadata inspector column.
+- Faster multi-split pane switching: moves the Organize filter/sort/search toolbar out of per-pane `BrowserView` into `ContentView` so switching split panes does not rebuild `NSToolbar` items; flips `ThumbnailCollectionView.isActivePane` synchronously on pointer/keyboard activation so selection borders update on frame 0; adds a bounded warm folder cache in `FaceRecognitionViewModel` (with silent background reconciliation and scan/deletion/close invalidation) and retains `technicalMetadataCache` entries for open split folders; isolates face-count observation to the active pane overlay; and debounces `BrowserPanesModel` session persistence on pane activation.
+- Collapsible & reorderable Develop scopes: replaces the top scope toggle pill bar in `DevelopMultiScopeView` with individually collapsible scope cards (`Waveform`, `RGB Parade`, `Vectorscope`, `Chromaticity`) that skip render work when collapsed, and adds drag-and-drop reordering persisted via `UserDefaultsKeys.developSidebarScopeOrder`.
+- Image Analysis polish & Retina overlays: streamlines the top control bar (left-aligned `Pixel Analysis / OSINT` picker, compact `View` label, hidden redundant `Channel` and `Scopes` headers, icon-only Export menu), consumes Space key events to prevent system beeps while panning, adds middle-mouse drag panning, allows dragging a Pixel Analysis scope region directly from `Full Image` mode (auto-switching to `Selection`), and moves `AnalysisAnnotationOverlay`, `ScopeRegionOverlay`, and `PixelInspectionCrosshairLayer` into unscaled viewport coordinates for crisp vector rendering at any zoom level.
+
 ## 3.0.0-beta.9 — 2026-12-20
 
 This ninth public beta continues 3.0 testing. See [known limitations](docs/limitations-3.0.md). Back up application data and test with copies of photos: this beta replaces the stable app and shares its data locations, and older versions may not understand data written by 3.0.
