@@ -1,69 +1,50 @@
 import SwiftUI
 
-/// Personal shoot & metadata planning workspace.
-/// Full-height left sidebar (mini month calendar + window missions + quick templates) paired with
-/// a vertical split on the right: 7-day NLE timeline above an inline Mission Editor.
-struct PlanningWorkspaceView: View {
-    @Bindable var store: MissionPlanStore
-    let templates: [MetadataTemplate]
-    let activeFolderURL: URL?
-    let onOpenFolder: (URL) -> Void
-    let onApplyMissionToCurrentFolder: (PlannedMission) -> Void
+/// Shared state between `PlanningSidebarView` (in the native NavigationSplitView sidebar)
+/// and `PlanningWorkspaceView` (timeline + mission editor in the detail column).
+@MainActor
+@Observable
+final class PlanningWorkspaceState {
+    var displayedMonth: Date = Date()
+    var windowStartDay: Date = Calendar.current.startOfDay(for: Date())
+    var visibleDayCount: Int = 7
+    var selectedMissionID: UUID?
+    var snapInterval: PlanningSnapInterval = .fifteenMinutes
+    var hoursMode: PlanningTimelineHoursMode = .daytime
+}
 
-    @State private var displayedMonth: Date = Date()
-    @State private var windowStartDay: Date = Calendar.current.startOfDay(for: Date())
-    @State private var visibleDayCount: Int = 7
-    @State private var selectedMissionID: UUID?
-    @State private var snapInterval: PlanningSnapInterval = .fifteenMinutes
-    @State private var hoursMode: PlanningTimelineHoursMode = .daytime
+/// Native left-sidebar content for the Planning workspace: mini month calendar,
+/// missions in the visible day window, and quick mission presets.
+struct PlanningSidebarView: View {
+    @Bindable var store: MissionPlanStore
+    @Bindable var state: PlanningWorkspaceState
 
     private let calendar = Calendar.current
 
+    private static let sidebarDayFormatter: DateFormatter = {
+        let fmt = DateFormatter()
+        fmt.dateFormat = "EEE d"
+        return fmt
+    }()
+
+    private static let sidebarTimeFormatter: DateFormatter = {
+        let fmt = DateFormatter()
+        fmt.dateFormat = "HH:mm"
+        return fmt
+    }()
+
     var body: some View {
-        HSplitView {
-            leftSidebar
-                .frame(minWidth: 230, idealWidth: 256, maxWidth: 320)
-
-            VSplitView {
-                PlanningTimelineView(
-                    store: store,
-                    windowStartDay: $windowStartDay,
-                    visibleDayCount: $visibleDayCount,
-                    selectedMissionID: $selectedMissionID,
-                    snapInterval: $snapInterval,
-                    hoursMode: $hoursMode,
-                    onCreateMission: createMission(onDay:startMinute:endMinute:)
-                )
-                .frame(minHeight: 240, idealHeight: 420)
-
-                lowerInspectorPane
-                    .frame(minHeight: 240, idealHeight: 380)
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-        }
-        .task {
-            await store.loadIfNeeded()
-            if selectedMissionID == nil {
-                selectedMissionID = store.missions(inDayRange: windowStartDay, dayCount: visibleDayCount).first?.id
-                    ?? store.missions.first?.id
-            }
-        }
-    }
-
-    // MARK: - Full-Height Left Sidebar
-
-    private var leftSidebar: some View {
         VStack(alignment: .leading, spacing: 14) {
             PlanningMiniMonthCalendarView(
-                displayedMonth: $displayedMonth,
-                windowStartDay: $windowStartDay,
-                visibleDayCount: visibleDayCount,
-                selectedDay: selectedMissionID.flatMap { store.mission(withID: $0)?.startDate },
+                displayedMonth: $state.displayedMonth,
+                windowStartDay: $state.windowStartDay,
+                visibleDayCount: state.visibleDayCount,
+                selectedDay: state.selectedMissionID.flatMap { store.mission(withID: $0)?.startDate },
                 hasMissionsOnDay: { store.hasMissions(onDay: $0, calendar: calendar) },
                 onSelectDay: { day in
-                    windowStartDay = calendar.startOfDay(for: day)
+                    state.windowStartDay = calendar.startOfDay(for: day)
                     if let first = store.missions(onDay: day, calendar: calendar).first {
-                        selectedMissionID = first.id
+                        state.selectedMissionID = first.id
                     }
                 }
             )
@@ -71,13 +52,13 @@ struct PlanningWorkspaceView: View {
             Divider()
 
             VStack(alignment: .leading, spacing: 6) {
-                Text("THIS \(visibleDayCount)-DAY WINDOW")
+                Text("THIS \(state.visibleDayCount)-DAY WINDOW")
                     .font(.caption2.weight(.semibold))
                     .foregroundStyle(.secondary)
 
-                let windowMissions = store.missions(inDayRange: windowStartDay, dayCount: visibleDayCount, calendar: calendar)
+                let windowMissions = store.missions(inDayRange: state.windowStartDay, dayCount: state.visibleDayCount, calendar: calendar)
                 if windowMissions.isEmpty {
-                    Text("No missions planned in this window. Click a day track or + Mission to schedule one.")
+                    Text("No missions planned in this window. Drag across a day track or click + Mission to schedule one.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .padding(.vertical, 4)
@@ -106,13 +87,13 @@ struct PlanningWorkspaceView: View {
             }
         }
         .padding(12)
-        .background(Color(nsColor: .controlBackgroundColor).opacity(0.65))
+        .frame(minWidth: 180, maxHeight: .infinity, alignment: .top)
     }
 
     private func sidebarMissionRow(_ mission: PlannedMission) -> some View {
-        let isSelected = mission.id == selectedMissionID
+        let isSelected = mission.id == state.selectedMissionID
         return Button {
-            selectedMissionID = mission.id
+            state.selectedMissionID = mission.id
         } label: {
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
@@ -156,7 +137,7 @@ struct PlanningWorkspaceView: View {
         keywords: [String]
     ) -> some View {
         Button {
-            let day = calendar.startOfDay(for: windowStartDay)
+            let day = calendar.startOfDay(for: state.windowStartDay)
             let start = day.addingTimeInterval(12 * 3600)
             let end = day.addingTimeInterval(15 * 3600)
             var meta = IPTCMetadata()
@@ -170,7 +151,7 @@ struct PlanningWorkspaceView: View {
                 matchConfiguration: mode.map { MissionMatchConfiguration(mode: $0) }
             )
             store.upsert(created)
-            selectedMissionID = created.id
+            state.selectedMissionID = created.id
         } label: {
             HStack {
                 Circle()
@@ -195,11 +176,59 @@ struct PlanningWorkspaceView: View {
         .buttonStyle(.plain)
     }
 
+    private func sidebarSubtitle(for mission: PlannedMission) -> String {
+        var text = "\(Self.sidebarDayFormatter.string(from: mission.startDate)) · \(Self.sidebarTimeFormatter.string(from: mission.startDate))–\(Self.sidebarTimeFormatter.string(from: mission.endDate))"
+        if let venue = mission.metadata.sublocation?.trimmingCharacters(in: .whitespacesAndNewlines), !venue.isEmpty {
+            text += " · \(venue)"
+        }
+        return text
+    }
+}
+
+/// Personal shoot & metadata planning workspace detail pane:
+/// 7-day NLE timeline above an inline Mission Editor (paired with `PlanningSidebarView`
+/// in the main `NavigationSplitView` sidebar).
+struct PlanningWorkspaceView: View {
+    @Bindable var store: MissionPlanStore
+    @Bindable var state: PlanningWorkspaceState
+    let templates: [MetadataTemplate]
+    let activeFolderURL: URL?
+    let onOpenFolder: (URL) -> Void
+    let onApplyMissionToCurrentFolder: (PlannedMission) -> Void
+
+    private let calendar = Calendar.current
+
+    var body: some View {
+        VSplitView {
+            PlanningTimelineView(
+                store: store,
+                windowStartDay: $state.windowStartDay,
+                visibleDayCount: $state.visibleDayCount,
+                selectedMissionID: $state.selectedMissionID,
+                snapInterval: $state.snapInterval,
+                hoursMode: $state.hoursMode,
+                onCreateMission: createMission(onDay:startMinute:endMinute:)
+            )
+            .frame(minHeight: 240, idealHeight: 420)
+
+            lowerInspectorPane
+                .frame(minHeight: 240, idealHeight: 380)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .task {
+            await store.loadIfNeeded()
+            if state.selectedMissionID == nil {
+                state.selectedMissionID = store.missions(inDayRange: state.windowStartDay, dayCount: state.visibleDayCount).first?.id
+                    ?? store.missions.first?.id
+            }
+        }
+    }
+
     // MARK: - Lower Inline Inspector
 
     @ViewBuilder
     private var lowerInspectorPane: some View {
-        if let missionID = selectedMissionID,
+        if let missionID = state.selectedMissionID,
            let binding = missionBinding(for: missionID) {
             MissionEditorPanelView(
                 mission: binding,
@@ -209,7 +238,7 @@ struct PlanningWorkspaceView: View {
                 onApplyToCurrentFolder: onApplyMissionToCurrentFolder,
                 onDelete: {
                     store.delete(id: missionID)
-                    selectedMissionID = store.missions(inDayRange: windowStartDay, dayCount: visibleDayCount).first?.id
+                    state.selectedMissionID = store.missions(inDayRange: state.windowStartDay, dayCount: state.visibleDayCount).first?.id
                         ?? store.missions.first?.id
                 }
             )
@@ -217,10 +246,10 @@ struct PlanningWorkspaceView: View {
             ContentUnavailableView {
                 Label("No Mission Selected", systemImage: "calendar.badge.plus")
             } description: {
-                Text("Select a mission clip on the timeline above, or click any day track to plan a new shoot and pre-program its metadata.")
+                Text("Select a mission clip on the timeline above, or drag across a day track to plan a new shoot and pre-program its metadata.")
             } actions: {
                 Button("Plan a Mission") {
-                    createMission(onDay: windowStartDay, startMinute: 12 * 60, endMinute: 15 * 60)
+                    createMission(onDay: state.windowStartDay, startMinute: 12 * 60, endMinute: 15 * 60)
                 }
                 .buttonStyle(.borderedProminent)
             }
@@ -251,19 +280,7 @@ struct PlanningWorkspaceView: View {
             colorHex: color.rawValue
         )
         store.upsert(created)
-        selectedMissionID = created.id
-    }
-
-    private func sidebarSubtitle(for mission: PlannedMission) -> String {
-        let dayFmt = DateFormatter()
-        dayFmt.dateFormat = "EEE d"
-        let timeFmt = DateFormatter()
-        timeFmt.dateFormat = "HH:mm"
-        var text = "\(dayFmt.string(from: mission.startDate)) · \(timeFmt.string(from: mission.startDate))–\(timeFmt.string(from: mission.endDate))"
-        if let venue = mission.metadata.sublocation?.trimmingCharacters(in: .whitespacesAndNewlines), !venue.isEmpty {
-            text += " · \(venue)"
-        }
-        return text
+        state.selectedMissionID = created.id
     }
 }
 
@@ -277,18 +294,24 @@ private struct PlanningMiniMonthCalendarView: View {
     let hasMissionsOnDay: (Date) -> Bool
     let onSelectDay: (Date) -> Void
 
-    private var calendar: Calendar {
+    private static let mondayCalendar: Calendar = {
         var cal = Calendar.current
         cal.firstWeekday = 2 // Monday-first, matching Aagedal FTP Sync
         return cal
-    }
+    }()
+
+    private static let monthTitleFormatter: DateFormatter = {
+        let fmt = DateFormatter()
+        fmt.dateFormat = "MMMM yyyy"
+        return fmt
+    }()
+
+    private var calendar: Calendar { Self.mondayCalendar }
 
     private let weekdayHeaders = ["M", "T", "W", "T", "F", "S", "S"]
 
     private var monthTitle: String {
-        let fmt = DateFormatter()
-        fmt.dateFormat = "MMMM yyyy"
-        return fmt.string(from: displayedMonth)
+        Self.monthTitleFormatter.string(from: displayedMonth)
     }
 
     private var monthGridDays: [Date?] {
@@ -337,6 +360,9 @@ private struct PlanningMiniMonthCalendarView: View {
                 .controlSize(.mini)
             }
 
+            let windowStart = calendar.startOfDay(for: windowStartDay)
+            let windowEnd = calendar.date(byAdding: .day, value: visibleDayCount, to: windowStart)
+
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 2), count: 7), spacing: 3) {
                 ForEach(Array(weekdayHeaders.enumerated()), id: \.offset) { _, label in
                     Text(label)
@@ -347,7 +373,7 @@ private struct PlanningMiniMonthCalendarView: View {
 
                 ForEach(Array(monthGridDays.enumerated()), id: \.offset) { _, maybeDate in
                     if let date = maybeDate {
-                        dayCell(for: date)
+                        dayCell(for: date, windowStart: windowStart, windowEnd: windowEnd)
                     } else {
                         Color.clear.frame(height: 24)
                     }
@@ -369,14 +395,13 @@ private struct PlanningMiniMonthCalendarView: View {
         }
     }
 
-    private func dayCell(for date: Date) -> some View {
+    private func dayCell(for date: Date, windowStart: Date, windowEnd: Date?) -> some View {
         let isToday = calendar.isDateInToday(date)
         let isSelected = selectedDay.map { calendar.isDate($0, inSameDayAs: date) } ?? false
         let inWindow: Bool = {
-            let start = calendar.startOfDay(for: windowStartDay)
-            guard let end = calendar.date(byAdding: .day, value: visibleDayCount, to: start) else { return false }
+            guard let windowEnd else { return false }
             let dayStart = calendar.startOfDay(for: date)
-            return dayStart >= start && dayStart < end
+            return dayStart >= windowStart && dayStart < windowEnd
         }()
         let hasMission = hasMissionsOnDay(date)
 

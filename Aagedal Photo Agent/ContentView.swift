@@ -474,6 +474,7 @@ struct ContentView: View {
     @AppStorage(UserDefaultsKeys.metadataPanelWidth) private var metadataPanelWidth: Double = 320
     @State private var mainViewMode: MainViewMode = .browser
     @State private var missionPlanStore = MissionPlanStore.shared
+    @State private var planningWorkspaceState = PlanningWorkspaceState()
     @State private var deadlineProfileLibrary: DeadlineProfileLibraryModel
     @State private var deadlineRenameRecipeLibrary = BatchRenameRecipeLibraryModel()
     @State private var deadlineLiveSnapshot = DeadlinePreflightLiveSnapshotModel()
@@ -485,9 +486,6 @@ struct ContentView: View {
     @State private var lastNonPeopleViewMode: MainViewMode = .browser
     @State private var navigationSplitViewVisibility: NavigationSplitViewVisibility = .all
     @State private var navigationSplitViewVisibilityBeforeAnalysis: NavigationSplitViewVisibility?
-    @State private var expandedWorkspaceBarAnchorX: CGFloat?
-    @State private var collapsedWorkspaceUncompensatedOriginX: CGFloat?
-    @State private var collapsedWorkspaceLeadingSpacerWidth: CGFloat = 0
     /// Defers the Develop transition until the separate full-screen window has
     /// actually been ordered out. Building the editor underneath that key,
     /// always-on-top window can leave AppKit focus handling wedged.
@@ -741,18 +739,26 @@ struct ContentView: View {
                 }
             }
             .onChange(of: mainViewMode) { oldMode, newMode in
-                let oldUsesFocusedWorkspace = oldMode == .planning || oldMode == .caption || oldMode == .imageAnalysis || oldMode == .comparison || oldMode == .deliver
-                let newUsesFocusedWorkspace = newMode == .planning || newMode == .caption || newMode == .imageAnalysis || newMode == .comparison || newMode == .deliver
-                if !oldUsesFocusedWorkspace, newUsesFocusedWorkspace {
+                let oldUsesFocusedWorkspace = Self.usesFocusedWorkspace(oldMode)
+                let newUsesFocusedWorkspace = Self.usesFocusedWorkspace(newMode)
+                if !oldUsesFocusedWorkspace, newUsesFocusedWorkspace, navigationSplitViewVisibility != .detailOnly {
                     navigationSplitViewVisibilityBeforeAnalysis = navigationSplitViewVisibility
-                    navigationSplitViewVisibility = .detailOnly
+                    var transaction = Transaction()
+                    transaction.disablesAnimations = true
+                    withTransaction(transaction) {
+                        navigationSplitViewVisibility = .detailOnly
+                    }
                 } else if oldUsesFocusedWorkspace, !newUsesFocusedWorkspace {
-                    navigationSplitViewVisibility = navigationSplitViewVisibilityBeforeAnalysis ?? .all
+                    let targetVisibility = navigationSplitViewVisibilityBeforeAnalysis ?? .all
                     navigationSplitViewVisibilityBeforeAnalysis = nil
+                    if navigationSplitViewVisibility != targetVisibility {
+                        var transaction = Transaction()
+                        transaction.disablesAnimations = true
+                        withTransaction(transaction) {
+                            navigationSplitViewVisibility = targetVisibility
+                        }
+                    }
                 }
-            }
-            .onChange(of: navigationSplitViewVisibility) { _, newVisibility in
-                syncCollapsedWorkspaceLeadingSpacer(for: newVisibility)
             }
             .onChange(of: importViewModel.isImporting) { _, isImporting in
                 BackgroundOperationMonitor.shared.isImporting = isImporting
@@ -1543,14 +1549,39 @@ struct ContentView: View {
     @ViewBuilder
     private var mainContent: some View {
         NavigationSplitView(columnVisibility: $navigationSplitViewVisibility) {
-            sidebar
+            workspaceSidebar
                 .navigationSplitViewColumnWidth(min: 250, ideal: 320, max: 800)
         } detail: {
             detailContent
+                .toolbar { detailToolbarContent }
         }
         // Kept off the long `base`/`body` modifier chains (type-checker budget).
         .background(MainWindowCloseObserver(onWillClose: handleMainWindowWillClose))
         .background(MainWindowTabCloseKeyMonitor(handleCommandW: handleMainWindowCommandW))
+    }
+
+    @ViewBuilder
+    private var workspaceSidebar: some View {
+        switch mainViewMode {
+        case .planning:
+            PlanningSidebarView(
+                store: missionPlanStore,
+                state: planningWorkspaceState
+            )
+        case .editing:
+            DevelopScopesSidebarSection(
+                browserViewModel: browserViewModel,
+                inspectorState: technicalInspectorState,
+                scopeViewModel: scopeViewModel,
+                settingsViewModel: settingsViewModel,
+                commandRouter: commandRouter,
+                onLoadC2PADetail: loadC2PADetail,
+                onRevealInFinder: revealInFinder,
+                croppedResolutionString: croppedResolutionString(metadata:orientation:)
+            )
+        default:
+            sidebar
+        }
     }
 
     /// ⌘W with browser tabs closes the active tab instead of the window (Safari/Finder/Bridge).
@@ -1600,11 +1631,12 @@ struct ContentView: View {
             case .planning:
                 PlanningWorkspaceView(
                     store: missionPlanStore,
+                    state: planningWorkspaceState,
                     templates: templateViewModel.templates,
                     activeFolderURL: browserViewModel.currentFolderURL,
                     onOpenFolder: { folderURL in
                         openFolderInActivePane(folderURL, revealInSidebar: true)
-                        mainViewMode = .browser
+                        setMainViewMode(.browser)
                     },
                     onApplyMissionToCurrentFolder: { mission in
                         linkMissionToCurrentFolder(mission)
@@ -1664,7 +1696,7 @@ struct ContentView: View {
                     },
                     onClose: {
                         pendingDeadlineCaptionField = nil
-                        mainViewMode = .browser
+                        setMainViewMode(.browser)
                         browserViewModel.shouldRestoreGridFocus = true
                     }
                 )
@@ -1708,11 +1740,11 @@ struct ContentView: View {
                         // Analysis save raises Retry Save / Discard / Cancel before leaving.
                         performAfterAnalysisClose {
                             openFolderInActivePane(folderURL, revealInSidebar: true)
-                            mainViewMode = .browser
+                            setMainViewMode(.browser)
                         }
                     },
                     onClose: {
-                        mainViewMode = .browser
+                        setMainViewMode(.browser)
                         browserViewModel.shouldRestoreGridFocus = true
                     }
                 )
@@ -1744,7 +1776,7 @@ struct ContentView: View {
                         comparisonFocusedURL = nil
                         browserViewModel.selectedImageIDs = sourceURLs
                         browserViewModel.lastClickedImageURL = focusedURL ?? sourceURLs.first
-                        mainViewMode = .browser
+                        setMainViewMode(.browser)
                         if comparisonOrigin == .fullScreen, focusedURL != nil {
                             browserViewModel.shouldRestoreGridFocus = false
                             Task { @MainActor in
@@ -2206,10 +2238,10 @@ struct ContentView: View {
     }
 
     private func openEditWorkspace() {
+        guard mainViewMode != .editing else { return }
         if mainViewMode == .caption || mainViewMode == .metadataReview || mainViewMode == .imageAnalysis {
             leaveEditWorkspaceIfNeeded {
-                mainViewMode = .browser
-                openEditWorkspace()
+                self.activateEditWorkspaceAfterFlush()
             }
             return
         }
@@ -2234,10 +2266,28 @@ struct ContentView: View {
         }
 
         guard mainViewMode == .browser || mainViewMode == .faceManagement else {
-            mainViewMode = .editing
+            setMainViewMode(.editing)
             return
         }
-        performAfterBrowserEditorCommit { mainViewMode = .editing }
+        performAfterBrowserEditorCommit { setMainViewMode(.editing) }
+    }
+
+    private func activateEditWorkspaceAfterFlush() {
+        if browserViewModel.selectedImageIDs.isEmpty,
+           let firstVisible = browserViewModel.visibleImages.first(where: \.isImageFile) {
+            browserViewModel.selectedImageIDs = [firstVisible.url]
+            browserViewModel.lastClickedImageURL = firstVisible.url
+        }
+        guard let selectedURL = browserViewModel.lastClickedImageURL ?? browserViewModel.selectedImageIDs.first,
+              SupportedImageFormats.isSupported(url: selectedURL) else {
+            return
+        }
+        if browserViewModel.isFullScreen {
+            opensEditWorkspaceAfterFullScreenDismissal = true
+            browserViewModel.isFullScreen = false
+            return
+        }
+        setMainViewMode(.editing)
     }
 
     private func prepareSelectedVoiceMemoBatch(imageURLs: [URL]? = nil, languageIdentifier: String? = nil) {
@@ -2308,7 +2358,7 @@ struct ContentView: View {
         guard mainViewMode != .planning else { return }
         performAfterCaptionFlush {
             leaveEditWorkspaceIfNeeded {
-                mainViewMode = .planning
+                setMainViewMode(.planning)
             }
         }
     }
@@ -2317,7 +2367,7 @@ struct ContentView: View {
         guard mainViewMode != .deliver else { return }
         performAfterCaptionFlush {
             leaveEditWorkspaceIfNeeded {
-                mainViewMode = .deliver
+                setMainViewMode(.deliver)
             }
         }
     }
@@ -2350,7 +2400,7 @@ struct ContentView: View {
                 browserViewModel.lastClickedImageURL = firstVisible.url
             }
             guard browserViewModel.selectedImages.contains(where: \.isImageFile) else { return }
-            mainViewMode = .caption
+            setMainViewMode(.caption)
         }
     }
 
@@ -2763,7 +2813,7 @@ struct ContentView: View {
         leaveEditWorkspaceIfNeeded {
             // After a failed save the workspace keeps the unsaved case and asks before reloading.
             analysisWorkspaceModel.requestOpen(image)
-            mainViewMode = .imageAnalysis
+            setMainViewMode(.imageAnalysis)
         }
     }
 
@@ -2781,7 +2831,7 @@ struct ContentView: View {
             comparisonFocusedURL = nil
             comparisonOrigin = .browser
             comparisonInitialLeftRepresentation = nil
-            mainViewMode = .comparison
+            setMainViewMode(.comparison)
         }
     }
 
@@ -2924,9 +2974,10 @@ struct ContentView: View {
     }
 
     private func returnToBrowserWorkspace() {
+        guard mainViewMode != .browser else { return }
         performAfterCaptionFlush {
             leaveEditWorkspaceIfNeeded {
-                mainViewMode = .browser
+                setMainViewMode(.browser)
                 browserViewModel.shouldRestoreGridFocus = true
             }
         }
@@ -3014,65 +3065,44 @@ struct ContentView: View {
         }
     }
 
-    private var isNavigationSidebarCollapsed: Bool {
-        navigationSplitViewVisibility == .detailOnly
+    private static func usesFocusedWorkspace(_ mode: MainViewMode) -> Bool {
+        mode == .caption || mode == .imageAnalysis || mode == .comparison || mode == .deliver
     }
 
-    private func syncCollapsedWorkspaceLeadingSpacer(for visibility: NavigationSplitViewVisibility) {
-        if visibility == .detailOnly {
-            if let anchorX = expandedWorkspaceBarAnchorX,
-               let uncompensatedX = collapsedWorkspaceUncompensatedOriginX {
-                collapsedWorkspaceLeadingSpacerWidth = max(0, anchorX - uncompensatedX)
-            } else if let anchorX = expandedWorkspaceBarAnchorX {
-                collapsedWorkspaceLeadingSpacerWidth = max(0, anchorX - 128)
-            }
+    /// Applies `mainViewMode` and sidebar visibility in one atomic non-animated transaction so
+    /// switching views never lays out the incoming workspace twice or triggers per-frame
+    /// `NSSplitView` resize reflows on the grid/timeline/toolbar.
+    private func setMainViewMode(_ newMode: MainViewMode) {
+        let oldUsesFocused = Self.usesFocusedWorkspace(mainViewMode)
+        let newUsesFocused = Self.usesFocusedWorkspace(newMode)
+        let targetVisibility: NavigationSplitViewVisibility?
+        if !oldUsesFocused, newUsesFocused {
+            navigationSplitViewVisibilityBeforeAnalysis = navigationSplitViewVisibility
+            targetVisibility = .detailOnly
+        } else if oldUsesFocused, !newUsesFocused {
+            let restored = navigationSplitViewVisibilityBeforeAnalysis ?? .all
+            navigationSplitViewVisibilityBeforeAnalysis = nil
+            targetVisibility = restored
         } else {
-            collapsedWorkspaceLeadingSpacerWidth = 0
+            targetVisibility = nil
         }
-    }
 
-    private func handlePrimaryWorkspaceBarWindowX(_ windowX: CGFloat, windowWidth: CGFloat) {
-        guard windowWidth > 0 else { return }
-        if !isNavigationSidebarCollapsed {
-            if collapsedWorkspaceLeadingSpacerWidth != 0 {
-                collapsedWorkspaceLeadingSpacerWidth = 0
-                return
-            }
-            if expandedWorkspaceBarAnchorX == nil || abs((expandedWorkspaceBarAnchorX ?? 0) - windowX) > 0.5 {
-                expandedWorkspaceBarAnchorX = windowX
+        if let targetVisibility {
+            var transaction = Transaction()
+            transaction.disablesAnimations = true
+            withTransaction(transaction) {
+                mainViewMode = newMode
+                navigationSplitViewVisibility = targetVisibility
             }
         } else {
-            let uncompensatedX = windowX - collapsedWorkspaceLeadingSpacerWidth
-            if collapsedWorkspaceUncompensatedOriginX == nil || abs((collapsedWorkspaceUncompensatedOriginX ?? 0) - uncompensatedX) > 0.5 {
-                collapsedWorkspaceUncompensatedOriginX = uncompensatedX
-            }
-            guard let anchorX = expandedWorkspaceBarAnchorX else { return }
-            let maxSafeSpacer = max(0, windowWidth - 460)
-            let targetSpacer = min(maxSafeSpacer, max(0, anchorX - uncompensatedX))
-            if abs(targetSpacer - collapsedWorkspaceLeadingSpacerWidth) > 1.0 {
-                collapsedWorkspaceLeadingSpacerWidth = targetSpacer
-            }
+            mainViewMode = newMode
         }
     }
 
     @ToolbarContentBuilder
     private var toolbarContent: some ToolbarContent {
-        ToolbarItem(id: "workspace-leading-spacer", placement: .navigation) {
-            Color.clear
-                .frame(width: collapsedWorkspaceLeadingSpacerWidth, height: 1)
-                .fixedSize()
-                .allowsHitTesting(false)
-                .accessibilityHidden(true)
-        }
-        .sharedBackgroundVisibility(.hidden)
-
         ToolbarItem(id: "primary-workspaces", placement: .navigation) {
             primaryWorkspaceBar
-                .background(
-                    ToolbarWindowMinXObserver { windowX, windowWidth in
-                        handlePrimaryWorkspaceBarWindowX(windowX, windowWidth: windowWidth)
-                    }
-                )
         }
 
         if mainViewMode == .metadataReview {
@@ -3083,6 +3113,18 @@ struct ContentView: View {
                 .help("Exit Metadata Review and return to the browser")
                 .accessibilityLabel("Exit Metadata Review")
             }
+        }
+
+        folderActionToolbarContent
+    }
+
+    /// Filter, sort, and search controls belong to the `NavigationSplitView` detail column's
+    /// toolbar so `ToolbarSpacer(.flexible)` sits after the split-view separator and view
+    /// switcher rather than colliding with the sidebar's built-in flexible space.
+    @ToolbarContentBuilder
+    private var detailToolbarContent: some ToolbarContent {
+        if mainViewMode == .metadataReview {
+            ToolbarSpacer(.flexible, placement: .automatic)
 
             ToolbarItemGroup(placement: .automatic) {
                 ColorLabelFilterBar(selectedLabels: Bindable(browserViewModel).selectedColorLabels)
@@ -3116,9 +3158,11 @@ struct ContentView: View {
             }
         }
 
-        // Show filter and sort controls in the toolbar when in edit mode
-        // (BrowserView provides these in browser mode, but isn't in the hierarchy during editing)
-        if mainViewMode == .editing {
+        // Show filter and sort controls in the toolbar when in Develop, Review, or Deliver
+        // (BrowserView provides these in Organize mode, but isn't in the hierarchy otherwise)
+        if mainViewMode == .editing || mainViewMode == .caption || mainViewMode == .deliver {
+            ToolbarSpacer(.flexible, placement: .automatic)
+
             ToolbarItemGroup(placement: .automatic) {
                 ColorLabelFilterBar(selectedLabels: Bindable(browserViewModel).selectedColorLabels)
                     .disabled(!browserViewModel.hasImages)
@@ -3146,8 +3190,6 @@ struct ContentView: View {
                 BrowserSortOrderMenu(viewModel: browserViewModel)
             }
         }
-
-        folderActionToolbarContent
     }
 
     /// Give each action a native toolbar identity and explicit accessible name
@@ -5976,6 +6018,7 @@ private struct PrimaryWorkspaceSwitcherView: View {
             tabButton(.review, isDisabled: !browserViewModel.hasVisiblePhoto, action: onSelectReview)
             tabButton(.deliver, isDisabled: false, action: onSelectDeliver)
         }
+        .frame(minHeight: 36, idealHeight: 36, maxHeight: .infinity)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Primary Workspaces")
     }
@@ -5992,12 +6035,13 @@ private struct PrimaryWorkspaceSwitcherView: View {
                         .font(.callout.weight(isSelected ? .semibold : .regular))
                         .foregroundStyle(isSelected ? Color.white : (isDisabled ? Color.secondary.opacity(0.5) : Color.primary))
                 }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 4)
+                .padding(.horizontal, 12)
+                .frame(maxHeight: .infinity)
                 .background(
                     isSelected ? Color.accentColor : Color.clear,
-                    in: RoundedRectangle(cornerRadius: 6)
+                    in: Capsule()
                 )
+                .contentShape(Capsule())
         }
         .buttonStyle(.plain)
         .disabled(isDisabled)
@@ -6005,113 +6049,106 @@ private struct PrimaryWorkspaceSwitcherView: View {
     }
 }
 
-/// Reports the window-space horizontal origin of a toolbar view whenever toolbar layout,
-/// sidebar width, or window size changes so the workspace bar stays locked in place across modes.
-private struct ToolbarWindowMinXObserver: NSViewRepresentable {
-    let onChange: @MainActor (CGFloat, CGFloat) -> Void
+/// Dedicated left-sidebar content for Develop: hides Favorites/Locations and displays
+/// multiple simultaneous live scopes (Waveform + Vectorscope by default) above technical metadata.
+private struct DevelopScopesSidebarSection: View {
+    let browserViewModel: BrowserViewModel
+    let inspectorState: SidebarTechnicalInspectorState
+    let scopeViewModel: ScopeViewModel
+    let settingsViewModel: SettingsViewModel
+    let commandRouter: AppCommandRouter
+    let onLoadC2PADetail: () -> Void
+    let onRevealInFinder: (URL) -> Void
+    let croppedResolutionString: (TechnicalMetadata?, Int) -> String?
+    @AppStorage(UserDefaultsKeys.developSidebarScopes) private var storedScopeModes = "waveform,vectorscope"
 
-    func makeNSView(context: Context) -> ObserverView {
-        let view = ObserverView()
-        view.onChange = onChange
-        return view
-    }
-
-    func updateNSView(_ nsView: ObserverView, context: Context) {
-        nsView.onChange = onChange
-        nsView.scheduleReport()
-    }
-
-    final class ObserverView: NSView {
-        var onChange: (@MainActor (CGFloat, CGFloat) -> Void)?
-        private nonisolated(unsafe) var observers: [NSObjectProtocol] = []
-        private var lastReportedX: CGFloat?
-        private var lastReportedWindowWidth: CGFloat?
-        private var pendingReport = false
-
-        deinit {
-            for observer in observers {
-                NotificationCenter.default.removeObserver(observer)
-            }
+    private var activeSelectedImage: ImageFile? {
+        if let url = browserViewModel.lastClickedImageURL,
+           browserViewModel.selectedImageIDs.contains(url),
+           let match = browserViewModel.images.first(where: { $0.url == url }) {
+            return match
         }
+        return browserViewModel.selectedImages.first
+    }
 
-        override func viewWillMove(toWindow newWindow: NSWindow?) {
-            if newWindow == nil {
-                for observer in observers {
-                    NotificationCenter.default.removeObserver(observer)
+    var body: some View {
+        VStack(spacing: 0) {
+            ScrollView(.vertical) {
+                DevelopMultiScopeView(scopeViewModel: scopeViewModel)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 10)
+            }
+            .frame(maxHeight: .infinity)
+
+            if let selectedImage = activeSelectedImage {
+                Divider()
+                VStack(alignment: .leading, spacing: 8) {
+                    if let meta = inspectorState.technicalMetadata, meta.hasC2PA {
+                        C2PAMetadataView(metadata: meta, validation: inspectorState.c2paValidation) {
+                            onLoadC2PADetail()
+                        }
+                        Divider()
+                    }
+                    TechnicalMetadataView(
+                        metadata: inspectorState.technicalMetadata,
+                        fileSize: selectedImage.fileSize,
+                        orientation: selectedImage.exifOrientation,
+                        croppedResolution: croppedResolutionString(
+                            inspectorState.technicalMetadata,
+                            selectedImage.exifOrientation
+                        )
+                    )
                 }
-                observers.removeAll()
-            }
-            super.viewWillMove(toWindow: newWindow)
-        }
-
-        override func viewDidMoveToWindow() {
-            super.viewDidMoveToWindow()
-            rebindObservers()
-            scheduleReport()
-        }
-
-        override func layout() {
-            super.layout()
-            scheduleReport()
-        }
-
-        private func rebindObservers() {
-            for observer in observers {
-                NotificationCenter.default.removeObserver(observer)
-            }
-            observers.removeAll()
-
-            guard let window else { return }
-
-            let center = NotificationCenter.default
-            var ancestor: NSView? = self
-            var depth = 0
-            while let current = ancestor, depth < 6 {
-                current.postsFrameChangedNotifications = true
-                let token = center.addObserver(
-                    forName: NSView.frameDidChangeNotification,
-                    object: current,
-                    queue: .main
-                ) { [weak self] _ in
-                    MainActor.assumeIsolated {
-                        self?.scheduleReport()
+                .contextMenu {
+                    Button("Reveal in Finder") {
+                        onRevealInFinder(selectedImage.url)
                     }
                 }
-                observers.append(token)
-                ancestor = current.superview
-                depth += 1
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
             }
-
-            let resizeToken = center.addObserver(
-                forName: NSWindow.didResizeNotification,
-                object: window,
-                queue: .main
-            ) { [weak self] _ in
-                MainActor.assumeIsolated {
-                    self?.scheduleReport()
-                }
-            }
-            observers.append(resizeToken)
         }
-
-        func scheduleReport() {
-            guard !pendingReport else { return }
-            pendingReport = true
-            DispatchQueue.main.async { [weak self] in
-                guard let self else { return }
-                self.pendingReport = false
-                guard let window = self.window else { return }
-                let windowX = self.convert(NSPoint.zero, to: nil).x
-                let windowWidth = window.frame.width
-                if let lastX = self.lastReportedX,
-                   let lastW = self.lastReportedWindowWidth,
-                   abs(lastX - windowX) <= 0.5,
-                   abs(lastW - windowWidth) <= 0.5 {
-                    return
+        .frame(minWidth: 180)
+        .onReceive(NotificationCenter.default.publisher(for: .scopeSourceImageDidChange)) { notification in
+            let update = ScopeSourceImageUpdate(notification: notification)
+            scopeViewModel.updateImage(update?.image)
+            if let isHDR = update?.isHDR {
+                scopeViewModel.waveformScale = isHDR ? .nits : .percentage
+                scopeViewModel.displayGamut = isHDR
+                    ? settingsViewModel.exportColorGamutHDR
+                    : settingsViewModel.exportColorGamutSDR
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .editSliderDragStateChanged)) { notification in
+            if let isDragging = notification.userInfo?["isDragging"] as? Bool {
+                scopeViewModel.isDragMode = isDragging
+            }
+        }
+        .onChange(of: commandRouter.latestDelivery) { _, delivery in
+            guard let delivery, !CaptionWorkspaceFlushCoordinator.shared.isTransitioning else { return }
+            switch delivery.command {
+            case .setScopeMode(let mode):
+                var current = Set(DevelopMultiScopeView.decodeModes(storedScopeModes))
+                if current.contains(mode) {
+                    if current.count > 1 { current.remove(mode) }
+                } else {
+                    current.insert(mode)
                 }
-                self.lastReportedX = windowX
-                self.lastReportedWindowWidth = windowWidth
-                self.onChange?(windowX, windowWidth)
+                storedScopeModes = DevelopMultiScopeView.encodeModes(current)
+            case .toggleGamutClipping:
+                scopeViewModel.showClippedGamut.toggle()
+            default:
+                break
+            }
+        }
+        .onChange(of: settingsViewModel.exportColorGamutSDR) { _, newValue in
+            if scopeViewModel.waveformScale == .percentage {
+                scopeViewModel.targetGamut = newValue
+            }
+        }
+        .onChange(of: settingsViewModel.exportColorGamutHDR) { _, newValue in
+            if scopeViewModel.waveformScale == .nits {
+                scopeViewModel.targetGamut = newValue
             }
         }
     }

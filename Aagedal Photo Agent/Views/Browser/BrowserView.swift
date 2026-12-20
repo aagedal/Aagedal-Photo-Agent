@@ -60,6 +60,8 @@ struct BrowserView: View {
             }
             .toolbar {
                 if providesToolbar {
+                    ToolbarSpacer(.flexible, placement: .automatic)
+
                     ToolbarItemGroup(placement: .automatic) {
                         ColorLabelFilterBar(selectedLabels: $viewModel.selectedColorLabels)
                             .disabled(!viewModel.hasImages)
