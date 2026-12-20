@@ -152,14 +152,17 @@ nonisolated struct EditorialDateCreated: Codable, Sendable, Equatable {
         return result
     }
 
+    private static let iimTimeExpression = try! NSRegularExpression(
+        pattern: #"^(\d{2})(\d{2})(\d{2})([+-]\d{4})?$"#
+    )
+
     /// Builds the exact ISO lexical value representable by the paired legacy IIM datasets.
     static func fromIIM(date: String, time: String?) -> Self? {
         guard date.count == 8, date.allSatisfy(\.isNumber) else { return nil }
         var lexical = "\(date.prefix(4))-\(date.dropFirst(4).prefix(2))-\(date.suffix(2))"
         if let time, !time.isEmpty {
-            let expression = try! NSRegularExpression(pattern: #"^(\d{2})(\d{2})(\d{2})([+-]\d{4})?$"#)
             let range = NSRange(time.startIndex..<time.endIndex, in: time)
-            guard let match = expression.firstMatch(in: time, range: range),
+            guard let match = Self.iimTimeExpression.firstMatch(in: time, range: range),
                   let hourRange = Range(match.range(at: 1), in: time),
                   let minuteRange = Range(match.range(at: 2), in: time),
                   let secondRange = Range(match.range(at: 3), in: time) else { return nil }

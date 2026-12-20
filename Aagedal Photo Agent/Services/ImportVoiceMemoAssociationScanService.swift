@@ -1,4 +1,5 @@
 import Foundation
+import os
 import SwiftMediaMetadata
 
 /// Serialized filesystem/metadata boundary for Sony dual-card voice-memo association.
@@ -182,13 +183,18 @@ actor ImportVoiceMemoAssociationScanService {
         }
 
         let signature = [make, model, software, captured, subsecond, offset].joined(separator: "|")
-        let parser = DateFormatter()
-        parser.locale = Locale(identifier: "en_US_POSIX")
-        parser.dateFormat = "yyyy:MM:dd HH:mm:ssXXX"
+        let capturedAt = Self.sonyCaptureDateFormatter.withLock { $0.date(from: captured + offset) }
         return SonyVoiceMemoImageEvidence(
             url: url,
             captureSignature: signature,
-            capturedAt: parser.date(from: captured + offset)
+            capturedAt: capturedAt
         )
     }
+
+    private nonisolated static let sonyCaptureDateFormatter: OSAllocatedUnfairLock<DateFormatter> = {
+        let parser = DateFormatter()
+        parser.locale = Locale(identifier: "en_US_POSIX")
+        parser.dateFormat = "yyyy:MM:dd HH:mm:ssXXX"
+        return OSAllocatedUnfairLock(initialState: parser)
+    }()
 }

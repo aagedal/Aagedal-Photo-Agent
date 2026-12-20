@@ -1,4 +1,5 @@
 import Foundation
+import os
 import SwiftMediaMetadata
 
 /// XMP namespace URI for Adobe Camera Raw Settings.
@@ -430,11 +431,22 @@ extension ImageMetadata {
         if let fileURL,
            let attrs = try? FileManager.default.attributesOfItem(atPath: fileURL.path),
            let modDate = attrs[.modificationDate] as? Date {
-            let formatter = DateFormatter()
-            formatter.dateFormat = "yyyy:MM:dd HH:mm:ssZ"
-            dict["FileModifyDate"] = formatter.string(from: modDate)
+            dict["FileModifyDate"] = SwiftExifFileModifyDateFormatter.format(modDate)
         }
 
         return dict
+    }
+}
+
+private nonisolated enum SwiftExifFileModifyDateFormatter {
+    private static let formatter: OSAllocatedUnfairLock<DateFormatter> = {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyy:MM:dd HH:mm:ssZ"
+        return OSAllocatedUnfairLock(initialState: formatter)
+    }()
+
+    static func format(_ date: Date) -> String {
+        formatter.withLock { $0.string(from: date) }
     }
 }
