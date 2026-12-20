@@ -298,4 +298,54 @@ struct PlannedMissionTests {
         #expect(seams[1].isOverlapping == true)
         #expect(seams[1].indicatorMinute == 14 * 60 + 30)
     }
+
+    @Test("Primary toolbar switcher exposes all 6 main tabs with Analysis 6th")
+    func primaryWorkspaceTabsIncludeAnalysisSixth() {
+        #expect(PrimaryWorkspaceTab.allCases == [
+            .planning, .organize, .develop, .review, .deliver, .analysis
+        ])
+        #expect(PrimaryWorkspaceTab.allCases.map(\.rawValue) == [
+            "Planning", "Organize", "Develop", "Review", "Deliver", "Analysis"
+        ])
+        #expect(MainViewMode.planning.primaryWorkspaceTab == .planning)
+        #expect(MainViewMode.browser.primaryWorkspaceTab == .organize)
+        #expect(MainViewMode.editing.primaryWorkspaceTab == .develop)
+        #expect(MainViewMode.caption.primaryWorkspaceTab == .review)
+        #expect(MainViewMode.deliver.primaryWorkspaceTab == .deliver)
+        #expect(MainViewMode.imageAnalysis.primaryWorkspaceTab == .analysis)
+        #expect(MainViewMode.comparison.primaryWorkspaceTab == nil)
+        #expect(MainViewMode.metadataReview.primaryWorkspaceTab == nil)
+    }
+
+    @Test("MissionPlanStore serializes rapid upserts so the latest snapshot wins on disk")
+    @MainActor
+    func missionPlanStoreSerializesRapidUpserts() async throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("MissionPlanStoreTests-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let storageURL = tempDir.appendingPathComponent("mission_plans.json")
+        let persistence = MissionPlanPersistenceService()
+        let store = MissionPlanStore(storageURL: storageURL, persistence: persistence)
+
+        let id = UUID()
+        for step in 1...25 {
+            let mission = PlannedMission(
+                id: id,
+                title: "Draft \(step)",
+                startDate: utcDate(2026, 12, 22, 10, 0),
+                endDate: utcDate(2026, 12, 22, 12, 0)
+            )
+            store.upsert(mission)
+        }
+        await store.flushPendingSave()
+
+        let reloaded = MissionPlanStore(storageURL: storageURL, persistence: persistence)
+        await reloaded.loadIfNeeded()
+        #expect(reloaded.missions.count == 1)
+        #expect(reloaded.missions.first?.title == "Draft 25")
+        #expect(reloaded.hasMissions(onDay: utcDate(2026, 12, 22, 0, 0), calendar: fixedCalendar))
+        #expect(!reloaded.hasMissions(onDay: utcDate(2026, 12, 23, 0, 0), calendar: fixedCalendar))
+    }
 }

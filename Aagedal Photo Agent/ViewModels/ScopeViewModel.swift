@@ -93,9 +93,19 @@ final class ScopeViewModel {
                 multiScopeTasks[mode] = nil
                 multiScopeImages[mode] = nil
             }
-            if !activeMultiScopeModes.isEmpty, let image = lastCGImage {
-                renderMultiScopes(image)
-            } else if activeMultiScopeModes.isEmpty, let image = lastCGImage {
+            if !activeMultiScopeModes.isEmpty {
+                computeTask?.cancel()
+                computeTask = nil
+                isComputing = false
+                if let image = lastCGImage {
+                    let modesToRender = activeMultiScopeModes.filter {
+                        multiScopeImages[$0] == nil && multiScopeTasks[$0] == nil
+                    }
+                    if !modesToRender.isEmpty {
+                        renderMultiScopes(image, modes: modesToRender)
+                    }
+                }
+            } else if let image = lastCGImage {
                 render(image)
             }
         }
@@ -277,8 +287,8 @@ final class ScopeViewModel {
         }
     }
 
-    private func renderMultiScopes(_ cgImage: CGImage) {
-        let modes = activeMultiScopeModes
+    private func renderMultiScopes(_ cgImage: CGImage, modes requestedModes: Set<ScopeMode>? = nil) {
+        let modes = requestedModes ?? activeMultiScopeModes
         let scale = waveformScale
         let clipped = showClippedGamut
         let gamut = targetGamut
@@ -296,16 +306,17 @@ final class ScopeViewModel {
                 targetGamut: gamut,
                 displayGamut: dispGamut
             )
-            multiScopeTasks[mode] = Task(priority: .utility) {
+            multiScopeTasks[mode] = Task(priority: .utility) { [weak self] in
                 let result = await svc.render(request, from: cgImage)
-                guard !Task.isCancelled else { return }
+                guard !Task.isCancelled, let self else { return }
+                self.multiScopeTasks[mode] = nil
                 if let result {
-                    multiScopeImages[mode] = NSImage(
+                    self.multiScopeImages[mode] = NSImage(
                         cgImage: result,
                         size: NSSize(width: result.width, height: result.height)
                     )
                 } else {
-                    multiScopeImages[mode] = nil
+                    self.multiScopeImages[mode] = nil
                 }
             }
         }
@@ -331,20 +342,20 @@ final class ScopeViewModel {
             displayGamut: dispGamut
         )
 
-        computeTask = Task(priority: .utility) {
+        computeTask = Task(priority: .utility) { [weak self] in
             let result = await svc.render(request, from: cgImage)
 
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled, let self else { return }
 
             if let result {
-                scopeImage = NSImage(
+                self.scopeImage = NSImage(
                     cgImage: result,
                     size: NSSize(width: result.width, height: result.height)
                 )
             } else {
-                scopeImage = nil
+                self.scopeImage = nil
             }
-            isComputing = false
+            self.isComputing = false
         }
     }
 }
