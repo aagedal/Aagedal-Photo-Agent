@@ -291,8 +291,15 @@ struct PlanningTimelineView: View {
         var durationMinutes: Int { max(0, endMinute - startMinute) }
     }
 
+    private struct ActiveRollingEdit {
+        let leftClipID: UUID
+        let rightClipID: UUID
+        let boundaryMinute: Int
+    }
+
     @State private var activeSnapGuide: (day: Date, minute: Int)?
     @State private var pendingCreation: PendingDragCreation?
+    @State private var activeRollingEdit: ActiveRollingEdit?
 
     private let calendar = Calendar.current
     private let dayColumnWidth: CGFloat = 92
@@ -618,6 +625,10 @@ struct PlanningTimelineView: View {
                     // Mission clips
                     ForEach(laidOut.clips) { placed in
                         let otherClips = laidOut.clips.filter { $0.mission.id != placed.mission.id }
+                        let rollingStart = activeRollingEdit?.rightClipID == placed.mission.id
+                            ? activeRollingEdit?.boundaryMinute : nil
+                        let rollingEnd = activeRollingEdit?.leftClipID == placed.mission.id
+                            ? activeRollingEdit?.boundaryMinute : nil
                         TimelineMissionClipView(
                             placed: placed,
                             otherClips: otherClips,
@@ -628,6 +639,8 @@ struct PlanningTimelineView: View {
                             snapMinutes: snapInterval.rawValue,
                             isSelected: placed.mission.id == selectedMissionID,
                             activeFolderURL: activeFolderURL,
+                            rollingPreviewStartMinute: rollingStart,
+                            rollingPreviewEndMinute: rollingEnd,
                             onSelect: {
                                 NSApp.keyWindow?.makeFirstResponder(nil)
                                 selectedMissionID = placed.mission.id
@@ -676,7 +689,20 @@ struct PlanningTimelineView: View {
                             trackHeight: trackHeight,
                             hoursMode: hoursMode,
                             snapMinutes: snapInterval.rawValue,
+                            onRollPreview: { previewMinute in
+                                if let previewMinute {
+                                    activeRollingEdit = ActiveRollingEdit(
+                                        leftClipID: seam.leftClipID,
+                                        rightClipID: seam.rightClipID,
+                                        boundaryMinute: previewMinute
+                                    )
+                                } else if activeRollingEdit?.leftClipID == seam.leftClipID,
+                                          activeRollingEdit?.rightClipID == seam.rightClipID {
+                                    activeRollingEdit = nil
+                                }
+                            },
                             onRollCommit: { newBoundaryMinute in
+                                activeRollingEdit = nil
                                 commitRollingEdit(seam: seam, onDay: day, boundaryMinute: newBoundaryMinute)
                             }
                         )
@@ -846,6 +872,7 @@ private struct RollingSeamHandleView: View {
     let trackHeight: CGFloat
     let hoursMode: PlanningTimelineHoursMode
     let snapMinutes: Int
+    let onRollPreview: (Int?) -> Void
     let onRollCommit: (Int) -> Void
 
     @State private var previewBoundaryMinute: Int?
@@ -881,18 +908,22 @@ private struct RollingSeamHandleView: View {
                 .background(indicatorColor, in: Capsule())
                 .shadow(color: .black.opacity(0.35), radius: 2, y: 1)
                 .offset(y: (trackHeight / 2) - 9)
-
-            if let liveMinute = previewBoundaryMinute {
-                Text(String(format: "%02d:%02d", liveMinute / 60, liveMinute % 60))
-                    .font(.system(size: 9, weight: .bold, design: .monospaced))
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 5)
-                    .padding(.vertical, 2)
-                    .background(Color.black.opacity(0.85), in: RoundedRectangle(cornerRadius: 4))
-                    .offset(y: -18)
-            }
         }
         .frame(width: 22, height: trackHeight)
+        .overlay(alignment: .top) {
+            if let liveMinute = previewBoundaryMinute {
+                Text(String(format: "%02d:%02d", liveMinute / 60, liveMinute % 60))
+                    .font(.system(size: 10, weight: .bold, design: .monospaced))
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+                    .fixedSize()
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(Color.black.opacity(0.88), in: RoundedRectangle(cornerRadius: 4))
+                    .offset(y: -20)
+                    .allowsHitTesting(false)
+            }
+        }
         .contentShape(Rectangle())
         .onHover { hovering in
             isHovering = hovering
@@ -914,11 +945,16 @@ private struct RollingSeamHandleView: View {
                     let rawDelta = Double(value.translation.width / max(1, laneWidth)) * Double(hoursMode.totalMinutes)
                     let rawTarget = seam.indicatorMinute + Int(rawDelta.rounded())
                     let snapped = Int((Double(rawTarget) / Double(snapMinutes)).rounded()) * snapMinutes
-                    previewBoundaryMinute = min(max(bounds.lowerBound, snapped), bounds.upperBound)
+                    let clampedTarget = min(max(bounds.lowerBound, snapped), bounds.upperBound)
+                    if previewBoundaryMinute != clampedTarget {
+                        previewBoundaryMinute = clampedTarget
+                        onRollPreview(clampedTarget)
+                    }
                 }
                 .onEnded { _ in
                     let committed = previewBoundaryMinute
                     previewBoundaryMinute = nil
+                    onRollPreview(nil)
                     if let committed {
                         onRollCommit(committed)
                     }
@@ -952,6 +988,8 @@ private struct TimelineMissionClipView: View {
     let snapMinutes: Int
     let isSelected: Bool
     let activeFolderURL: URL?
+    var rollingPreviewStartMinute: Int? = nil
+    var rollingPreviewEndMinute: Int? = nil
     let onSelect: () -> Void
     let onSnapGuideChanged: (Int?) -> Void
     let onCommitTimeChange: (Int, Int) -> Void
@@ -966,11 +1004,11 @@ private struct TimelineMissionClipView: View {
     @State private var previewEndMinute: Int?
 
     private var displayedStartMin: Int {
-        previewStartMinute ?? placed.startMinuteInDay
+        previewStartMinute ?? rollingPreviewStartMinute ?? placed.startMinuteInDay
     }
 
     private var displayedEndMin: Int {
-        previewEndMinute ?? placed.endMinuteInDay
+        previewEndMinute ?? rollingPreviewEndMinute ?? placed.endMinuteInDay
     }
 
     private var clipColor: Color {
