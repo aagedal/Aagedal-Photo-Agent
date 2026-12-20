@@ -10,7 +10,7 @@ enum DeliverSelectionScope: String, CaseIterable, Identifiable {
     var id: String { rawValue }
 }
 
-/// Unified Delivery workspace (View 5 of 5): inspect the export/upload queue, verify required
+/// Unified Delivery workspace (View 5 of 6): inspect the export/upload queue, verify required
 /// IPTC metadata, reference the linked mission's private contact & filing notes, and trigger
 /// local export or FTP upload.
 struct DeliverWorkspaceView: View {
@@ -344,8 +344,13 @@ struct DeliverWorkspaceView: View {
                                         let cleanEmail = contact.email.trimmingCharacters(in: .whitespacesAndNewlines)
                                         if !cleanEmail.isEmpty {
                                             Button {
-                                                let encoded = context.missionTitle.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""
-                                                if let url = URL(string: "mailto:\(cleanEmail)?subject=\(encoded)") {
+                                                var components = URLComponents()
+                                                components.scheme = "mailto"
+                                                components.path = cleanEmail
+                                                components.queryItems = [
+                                                    URLQueryItem(name: "subject", value: context.missionTitle)
+                                                ]
+                                                if let url = components.url {
                                                     NSWorkspace.shared.open(url)
                                                 }
                                             } label: {

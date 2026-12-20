@@ -282,7 +282,31 @@ enum TemplateCommandTarget: Equatable {
     case develop
 }
 
+enum PrimaryWorkspaceTab: String, CaseIterable, Identifiable {
+    case planning = "Planning"
+    case organize = "Organize"
+    case develop = "Develop"
+    case review = "Review"
+    case deliver = "Deliver"
+    case analysis = "Analysis"
+
+    var id: String { rawValue }
+}
+
 extension MainViewMode {
+    /// Primary toolbar tab highlighted for this workspace, or `nil` for secondary views.
+    var primaryWorkspaceTab: PrimaryWorkspaceTab? {
+        switch self {
+        case .planning: .planning
+        case .browser: .organize
+        case .editing: .develop
+        case .caption: .review
+        case .deliver: .deliver
+        case .imageAnalysis: .analysis
+        default: nil
+        }
+    }
+
     /// Develop owns the shared template shortcuts only while its workspace is
     /// active. Every other view intentionally falls back to metadata templates.
     var templateCommandTarget: TemplateCommandTarget {
@@ -1406,7 +1430,7 @@ struct ContentView: View {
                 case .openMetadataReview:
                     performAfterCaptionFlush {
                         leaveEditWorkspaceIfNeeded {
-                            mainViewMode = .metadataReview
+                            setMainViewMode(.metadataReview)
                         }
                     }
                 case .renderAndSignSelected:
@@ -1470,7 +1494,7 @@ struct ContentView: View {
                 onDismissed: { preservedResponderOrSkippedFocus in
                     if opensComparisonAfterFullScreenDismissal {
                         opensComparisonAfterFullScreenDismissal = false
-                        mainViewMode = .comparison
+                        setMainViewMode(.comparison)
                         return
                     }
                     if opensEditWorkspaceAfterFullScreenDismissal {
@@ -1715,7 +1739,7 @@ struct ContentView: View {
                         }
                     },
                     onClose: {
-                        mainViewMode = .browser
+                        setMainViewMode(.browser)
                         browserViewModel.shouldRestoreGridFocus = true
                     }
                 )
@@ -1804,7 +1828,7 @@ struct ContentView: View {
                         browserViewModel.selectedImageIDs = urls
                         browserViewModel.setLabel(label)
                     },
-                    onClose: { mainViewMode = .browser },
+                    onClose: { setMainViewMode(.browser) },
                     onPhotosDeleted: { trashedURLs in
                         browserViewModel.images.removeAll { trashedURLs.contains($0.url) }
                         browserViewModel.selectedImageIDs.subtract(trashedURLs)
@@ -1876,19 +1900,21 @@ struct ContentView: View {
         if mainViewMode != .peopleDatabase {
             lastNonPeopleViewMode = mainViewMode
         }
-        mainViewMode = .peopleDatabase
+        setMainViewMode(.peopleDatabase)
     }
 
     private func closePeopleDatabase() {
-        mainViewMode = lastNonPeopleViewMode
+        setMainViewMode(lastNonPeopleViewMode)
     }
 
     private func togglePeopleDatabase() {
         if mainViewMode == .peopleDatabase {
             closePeopleDatabase()
         } else {
-            leaveEditWorkspaceIfNeeded {
-                openPeopleDatabase()
+            performAfterCaptionFlush {
+                leaveEditWorkspaceIfNeeded {
+                    openPeopleDatabase()
+                }
             }
         }
     }
@@ -1896,7 +1922,7 @@ struct ContentView: View {
     private func toggleEditWorkspace() {
         if mainViewMode == .editing {
             leaveEditWorkspaceIfNeeded {
-                mainViewMode = .browser
+                setMainViewMode(.browser)
                 browserViewModel.shouldRestoreGridFocus = true
             }
             return
@@ -2239,13 +2265,15 @@ struct ContentView: View {
 
     private func openEditWorkspace() {
         guard mainViewMode != .editing else { return }
-        if mainViewMode == .caption || mainViewMode == .metadataReview || mainViewMode == .imageAnalysis {
+        performAfterCaptionFlush {
             leaveEditWorkspaceIfNeeded {
                 self.activateEditWorkspaceAfterFlush()
             }
-            return
         }
-        if browserViewModel.selectedImageIDs.isEmpty,
+    }
+
+    private func activateEditWorkspaceAfterFlush() {
+        if !browserViewModel.selectedImages.contains(where: \.isImageFile),
            let firstVisible = browserViewModel.visibleImages.first(where: \.isImageFile) {
             browserViewModel.selectedImageIDs = [firstVisible.url]
             browserViewModel.lastClickedImageURL = firstVisible.url
@@ -2255,33 +2283,9 @@ struct ContentView: View {
               SupportedImageFormats.isSupported(url: selectedURL) else {
             return
         }
-
         // Full screen is a separate key, always-on-top NSWindow. Tear it down before
         // constructing Develop so the editor cannot activate behind it and contend for
         // focus/event monitors. FullScreenPresenter calls us back after orderOut.
-        if browserViewModel.isFullScreen {
-            opensEditWorkspaceAfterFullScreenDismissal = true
-            browserViewModel.isFullScreen = false
-            return
-        }
-
-        guard mainViewMode == .browser || mainViewMode == .faceManagement else {
-            setMainViewMode(.editing)
-            return
-        }
-        performAfterBrowserEditorCommit { setMainViewMode(.editing) }
-    }
-
-    private func activateEditWorkspaceAfterFlush() {
-        if browserViewModel.selectedImageIDs.isEmpty,
-           let firstVisible = browserViewModel.visibleImages.first(where: \.isImageFile) {
-            browserViewModel.selectedImageIDs = [firstVisible.url]
-            browserViewModel.lastClickedImageURL = firstVisible.url
-        }
-        guard let selectedURL = browserViewModel.lastClickedImageURL ?? browserViewModel.selectedImageIDs.first,
-              SupportedImageFormats.isSupported(url: selectedURL) else {
-            return
-        }
         if browserViewModel.isFullScreen {
             opensEditWorkspaceAfterFullScreenDismissal = true
             browserViewModel.isFullScreen = false
@@ -2376,44 +2380,57 @@ struct ContentView: View {
         guard let folderURL = browserViewModel.currentFolderURL else { return }
         Task {
             let context = mission.makeFolderContext()
-            try? await FolderMissionContextService.shared.save(context, to: folderURL)
-            if let roster = mission.matchConfiguration?.makeMatchRoster(for: folderURL) {
-                _ = try? await MatchRosterService.shared.save(roster, requestID: UUID())
-            }
-            await MainActor.run {
-                missionPlanStore.recordIngestedFolder(folderURL, for: mission.id)
-                browserViewModel.refreshFolderMissionContext()
-                browserViewModel.fileOperationNotice = FileOperationNotice(
-                    message: "Linked mission \"\(mission.title)\" to \(folderURL.lastPathComponent).",
-                    systemImage: "calendar.badge.checkmark"
-                )
+            do {
+                try await FolderMissionContextService.shared.save(context, to: folderURL)
+                if let roster = mission.matchConfiguration?.makeMatchRoster(for: folderURL) {
+                    _ = try await MatchRosterService.shared.save(roster, requestID: UUID())
+                }
+                await MainActor.run {
+                    missionPlanStore.recordIngestedFolder(folderURL, for: mission.id)
+                    browserViewModel.refreshFolderMissionContext()
+                    browserViewModel.fileOperationNotice = FileOperationNotice(
+                        message: "Linked mission \"\(mission.title)\" to \(folderURL.lastPathComponent).",
+                        systemImage: "calendar.badge.checkmark"
+                    )
+                }
+            } catch {
+                await MainActor.run {
+                    browserViewModel.fileOperationNotice = FileOperationNotice(
+                        message: "Could not link mission to \(folderURL.lastPathComponent): \(error.localizedDescription)",
+                        systemImage: "exclamationmark.triangle"
+                    )
+                }
             }
         }
     }
 
     private func openCaptionWorkspace() {
         guard mainViewMode != .caption else { return }
-        leaveEditWorkspaceIfNeeded {
-            if !browserViewModel.selectedImages.contains(where: \.isImageFile),
-               let firstVisible = browserViewModel.visibleImages.first(where: \.isImageFile) {
-                browserViewModel.selectedImageIDs = [firstVisible.url]
-                browserViewModel.lastClickedImageURL = firstVisible.url
+        performAfterCaptionFlush {
+            leaveEditWorkspaceIfNeeded {
+                if !browserViewModel.selectedImages.contains(where: \.isImageFile),
+                   let firstVisible = browserViewModel.visibleImages.first(where: \.isImageFile) {
+                    browserViewModel.selectedImageIDs = [firstVisible.url]
+                    browserViewModel.lastClickedImageURL = firstVisible.url
+                }
+                guard browserViewModel.selectedImages.contains(where: \.isImageFile) else { return }
+                setMainViewMode(.caption)
             }
-            guard browserViewModel.selectedImages.contains(where: \.isImageFile) else { return }
-            setMainViewMode(.caption)
         }
     }
 
     private func openDeadlineWorkspace() {
         guard MainViewMode.isDeadlineAvailable, mainViewMode != .deadline else { return }
-        leaveEditWorkspaceIfNeeded {
-            if !browserViewModel.selectedImages.contains(where: \.isImageFile),
-               let firstVisible = browserViewModel.visibleImages.first(where: \.isImageFile) {
-                browserViewModel.selectedImageIDs = [firstVisible.url]
-                browserViewModel.lastClickedImageURL = firstVisible.url
+        performAfterCaptionFlush {
+            leaveEditWorkspaceIfNeeded {
+                if !browserViewModel.selectedImages.contains(where: \.isImageFile),
+                   let firstVisible = browserViewModel.visibleImages.first(where: \.isImageFile) {
+                    browserViewModel.selectedImageIDs = [firstVisible.url]
+                    browserViewModel.lastClickedImageURL = firstVisible.url
+                }
+                guard browserViewModel.selectedImages.contains(where: \.isImageFile) else { return }
+                setMainViewMode(.deadline)
             }
-            guard browserViewModel.selectedImages.contains(where: \.isImageFile) else { return }
-            mainViewMode = .deadline
         }
     }
 
@@ -2511,12 +2528,12 @@ struct ContentView: View {
             }
             pendingDeadlineCaptionField = field
             guard selectDeadlineRemediationImages(imageURL) else { return }
-            mainViewMode = .caption
+            setMainViewMode(.caption)
 
         case let .sourceImage(imageURL):
             pendingDeadlineCaptionField = nil
             guard selectDeadlineRemediationImages(imageURL) else { return }
-            mainViewMode = .browser
+            setMainViewMode(.browser)
             browserViewModel.shouldRestoreGridFocus = true
 
         case .profileSettings:
@@ -2786,8 +2803,10 @@ struct ContentView: View {
     }
 
     private var selectedAnalysisImage: ImageFile? {
-        AnalysisSelectionResolver.image(
+        AnalysisSelectionResolver.preferredImage(
             images: browserViewModel.images,
+            visibleImages: browserViewModel.visibleImages,
+            fallbackImages: browserViewModel.imageOnlySortedImages,
             selectedURLs: browserViewModel.selectedImageIDs,
             lastClickedURL: browserViewModel.lastClickedImageURL
         )
@@ -2796,8 +2815,8 @@ struct ContentView: View {
     /// Previous/Next Image in Analysis step through the workspace's own photo rail (the same
     /// list and open path as clicking a rail thumbnail) instead of the hidden Browser selection.
     private func selectAdjacentAnalysisImage(offset: Int) {
-        let images = browserViewModel.sortedImages.filter {
-            $0.isImageFile && SupportedImageFormats.isSupported(url: $0.url)
+        let images = browserViewModel.imageOnlySortedImages.filter {
+            SupportedImageFormats.isSupported(url: $0.url)
         }
         guard let current = analysisWorkspaceModel.sourceURL?.standardizedFileURL,
               let index = images.firstIndex(where: { $0.url.standardizedFileURL == current }),
@@ -2809,11 +2828,17 @@ struct ContentView: View {
     }
 
     private func openImageAnalysis() {
-        guard let image = selectedAnalysisImage else { return }
-        leaveEditWorkspaceIfNeeded {
-            // After a failed save the workspace keeps the unsaved case and asks before reloading.
-            analysisWorkspaceModel.requestOpen(image)
-            setMainViewMode(.imageAnalysis)
+        guard mainViewMode != .imageAnalysis else { return }
+        performAfterCaptionFlush {
+            leaveEditWorkspaceIfNeeded {
+                if let image = selectedAnalysisImage {
+                    // After a failed save the workspace keeps the unsaved case and asks before reloading.
+                    analysisWorkspaceModel.requestOpen(image)
+                } else {
+                    analysisWorkspaceModel.clearForEmptySelection()
+                }
+                setMainViewMode(.imageAnalysis)
+            }
         }
     }
 
@@ -2825,13 +2850,15 @@ struct ContentView: View {
     }
 
     private func openComparison() {
-        guard let selectedComparisonImages else { return }
-        leaveEditWorkspaceIfNeeded {
-            comparisonImages = selectedComparisonImages
-            comparisonFocusedURL = nil
-            comparisonOrigin = .browser
-            comparisonInitialLeftRepresentation = nil
-            setMainViewMode(.comparison)
+        guard mainViewMode != .comparison, let selectedComparisonImages else { return }
+        performAfterCaptionFlush {
+            leaveEditWorkspaceIfNeeded {
+                comparisonImages = selectedComparisonImages
+                comparisonFocusedURL = nil
+                comparisonOrigin = .browser
+                comparisonInitialLeftRepresentation = nil
+                setMainViewMode(.comparison)
+            }
         }
     }
 
@@ -2964,7 +2991,7 @@ struct ContentView: View {
             metalSession: developMetalSession,
             isOverlayPresented: isShowingTemplatePalette || isShowingDevelopTemplatePalette,
             onExit: {
-                mainViewMode = .browser
+                setMainViewMode(.browser)
                 browserViewModel.shouldRestoreGridFocus = true
             },
             onPendingStatusChanged: {
@@ -2991,7 +3018,8 @@ struct ContentView: View {
             onSelectOrganize: returnToBrowserWorkspace,
             onSelectDevelop: openEditWorkspace,
             onSelectReview: openCaptionWorkspace,
-            onSelectDeliver: openDeliverWorkspace
+            onSelectDeliver: openDeliverWorkspace,
+            onSelectAnalysis: openImageAnalysis
         )
     }
 
@@ -5979,7 +6007,7 @@ private struct BrowserImageFacesSection: View {
     }
 }
 
-/// Five-stage primary toolbar switcher: Planning · Organize · Develop · Review · Deliver.
+/// Six-stage primary toolbar switcher: Planning · Organize · Develop · Review · Deliver · Analysis.
 private struct PrimaryWorkspaceSwitcherView: View {
     let mainViewMode: MainViewMode
     let browserViewModel: BrowserViewModel
@@ -5988,26 +6016,10 @@ private struct PrimaryWorkspaceSwitcherView: View {
     let onSelectDevelop: () -> Void
     let onSelectReview: () -> Void
     let onSelectDeliver: () -> Void
+    let onSelectAnalysis: () -> Void
 
-    private enum PrimaryTab: String, CaseIterable, Identifiable {
-        case planning = "Planning"
-        case organize = "Organize"
-        case develop = "Develop"
-        case review = "Review"
-        case deliver = "Deliver"
-
-        var id: String { rawValue }
-    }
-
-    private var activeTab: PrimaryTab? {
-        switch mainViewMode {
-        case .planning: return .planning
-        case .browser: return .organize
-        case .editing: return .develop
-        case .caption: return .review
-        case .deliver: return .deliver
-        default: return nil
-        }
+    private var activeTab: PrimaryWorkspaceTab? {
+        mainViewMode.primaryWorkspaceTab
     }
 
     var body: some View {
@@ -6017,13 +6029,14 @@ private struct PrimaryWorkspaceSwitcherView: View {
             tabButton(.develop, isDisabled: !browserViewModel.hasVisiblePhoto, action: onSelectDevelop)
             tabButton(.review, isDisabled: !browserViewModel.hasVisiblePhoto, action: onSelectReview)
             tabButton(.deliver, isDisabled: false, action: onSelectDeliver)
+            tabButton(.analysis, isDisabled: false, action: onSelectAnalysis)
         }
         .frame(minHeight: 36, idealHeight: 36, maxHeight: .infinity)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Primary Workspaces")
     }
 
-    private func tabButton(_ tab: PrimaryTab, isDisabled: Bool, action: @escaping () -> Void) -> some View {
+    private func tabButton(_ tab: PrimaryWorkspaceTab, isDisabled: Bool, action: @escaping () -> Void) -> some View {
         let isSelected = activeTab == tab
         return Button(action: action) {
             // Reserve semibold metrics so selecting a tab never shifts sibling labels horizontally.
@@ -6065,7 +6078,7 @@ private struct DevelopScopesSidebarSection: View {
     private var activeSelectedImage: ImageFile? {
         if let url = browserViewModel.lastClickedImageURL,
            browserViewModel.selectedImageIDs.contains(url),
-           let match = browserViewModel.images.first(where: { $0.url == url }) {
+           let match = browserViewModel.image(at: url) {
             return match
         }
         return browserViewModel.selectedImages.first

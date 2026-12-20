@@ -705,13 +705,23 @@ struct AnalysisWorkspaceView: View {
     private var workspaceDetail: some View {
         switch model.loadState {
         case .idle:
-            // Reached when the open case was invalidated (for example by a failed rename);
-            // nothing is loading, so offer a way out instead of an endless spinner.
+            // Reached when opened with no photo in the folder or when the open case was
+            // invalidated (for example by a failed rename); offer clear actions instead of a spinner.
             ContentUnavailableView {
                 Label("No Photo Selected", systemImage: "photo")
             } description: {
-                Text("Choose a photo in the rail to analyze it, or close Image Analysis.")
+                Text(
+                    folderImages.isEmpty
+                        ? "Open a folder with photos in Organize, or import an Image Analysis Project (.pint)."
+                        : "Choose a photo in the rail to analyze it, or close Image Analysis."
+                )
             } actions: {
+                if folderImages.isEmpty {
+                    Button("Import Project…") {
+                        chooseProjectArchiveAndImport()
+                    }
+                    .disabled(projectArchiveTask != nil)
+                }
                 Button("Close", action: requestClose)
             }
 

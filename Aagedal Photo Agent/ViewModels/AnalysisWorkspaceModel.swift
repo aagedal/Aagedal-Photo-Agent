@@ -661,6 +661,34 @@ final class AnalysisWorkspaceModel {
         loadTask?.cancel()
     }
 
+    /// Clears the loaded photo when opening Analysis with no analyzable photo in the active folder.
+    /// Pending saves are allowed to finish; failed saves are preserved so they are never dropped.
+    func clearForEmptySelection() {
+        guard saveError == nil, !isExportRunning, sourceURL != nil || loadState != .idle else { return }
+        workspaceGeneration = UUID()
+        loadTask?.cancel()
+        loadTask = nil
+        repository = nil
+        openedImage = nil
+        sourceURL = nil
+        developSettings = nil
+        sourceOrientation = 1
+        hasDevelopedRepresentation = false
+        currentRevision = nil
+        analysisCase = nil
+        unpersistedCaseID = nil
+        sourceChanged = false
+        photoAnnotationHistory.removeAll()
+        mapAnnotationHistory.removeAll()
+        globalMapAnnotationHistory.removeAll()
+        folderAnalysisCases = []
+        folderMapDocument = .create()
+        caseStorage = nil
+        folderMapStorage = nil
+        analysisRunner.configure(existingRuns: [])
+        loadState = .idle
+    }
+
     /// Sidebar navigation keeps the current tab, including while a previous image is loading.
     func openImageInCurrentWorkspace(_ image: ImageFile) {
         open(image, preferredWorkspaceMode: workspaceMode)
@@ -2029,5 +2057,31 @@ enum AnalysisSelectionResolver {
         return images.first {
             selectedURLs.contains($0.url) && SupportedImageFormats.isSupported(url: $0.url)
         }
+    }
+
+    /// Resolves the active selection first, then falls back to the first visible or folder photo
+    /// so opening the Analysis tab from the toolbar immediately shows an image when one exists.
+    static func preferredImage(
+        images: [ImageFile],
+        visibleImages: [ImageFile],
+        fallbackImages: [ImageFile],
+        selectedURLs: Set<URL>,
+        lastClickedURL: URL?
+    ) -> ImageFile? {
+        if let selected = image(
+            images: images,
+            selectedURLs: selectedURLs,
+            lastClickedURL: lastClickedURL
+        ) {
+            return selected
+        }
+        if let firstVisible = visibleImages.first(where: {
+            $0.isImageFile && SupportedImageFormats.isSupported(url: $0.url)
+        }) {
+            return firstVisible
+        }
+        return fallbackImages.first(where: {
+            $0.isImageFile && SupportedImageFormats.isSupported(url: $0.url)
+        })
     }
 }
