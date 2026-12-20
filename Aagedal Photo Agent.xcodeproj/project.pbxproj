@@ -86,6 +86,7 @@
 		AB2300000000000000000002 /* WatermarkRenderingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB2300000000000000000001 /* WatermarkRenderingTests.swift */; };
 		AB5300000000000000000002 /* RedactAnonymizerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB5300000000000000000001 /* RedactAnonymizerTests.swift */; };
 		AB5400000000000000000002 /* BrowserPaneTreeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB5400000000000000000001 /* BrowserPaneTreeTests.swift */; };
+		F10A1A000000000000000002 /* FlowLayoutOverflowTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F10A1A000000000000000001 /* FlowLayoutOverflowTests.swift */; };
 		AB5500000000000000000002 /* BrowserPanesModelTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB5500000000000000000001 /* BrowserPanesModelTests.swift */; };
 		AB9800000000000000000002 /* BrowserPaneSessionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB9800000000000000000001 /* BrowserPaneSessionTests.swift */; };
 		AB2400000000000000000002 /* DevelopInteractionBehaviorTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB2400000000000000000001 /* DevelopInteractionBehaviorTests.swift */; };
@@ -403,6 +404,7 @@
 		AB2300000000000000000001 /* WatermarkRenderingTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = WatermarkRenderingTests.swift; sourceTree = "<group>"; };
 		AB5300000000000000000001 /* RedactAnonymizerTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = RedactAnonymizerTests.swift; sourceTree = "<group>"; };
 		AB5400000000000000000001 /* BrowserPaneTreeTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = BrowserPaneTreeTests.swift; sourceTree = "<group>"; };
+		F10A1A000000000000000001 /* FlowLayoutOverflowTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = FlowLayoutOverflowTests.swift; sourceTree = "<group>"; };
 		AB5500000000000000000001 /* BrowserPanesModelTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = BrowserPanesModelTests.swift; sourceTree = "<group>"; };
 		AB9800000000000000000001 /* BrowserPaneSessionTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = BrowserPaneSessionTests.swift; sourceTree = "<group>"; };
 		AB2400000000000000000001 /* DevelopInteractionBehaviorTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = DevelopInteractionBehaviorTests.swift; sourceTree = "<group>"; };
@@ -771,6 +773,7 @@
 				AB2300000000000000000001 /* WatermarkRenderingTests.swift */,
 				AB5300000000000000000001 /* RedactAnonymizerTests.swift */,
 				AB5400000000000000000001 /* BrowserPaneTreeTests.swift */,
+				F10A1A000000000000000001 /* FlowLayoutOverflowTests.swift */,
 				AB5500000000000000000001 /* BrowserPanesModelTests.swift */,
 				AB9800000000000000000001 /* BrowserPaneSessionTests.swift */,
 				AB2400000000000000000001 /* DevelopInteractionBehaviorTests.swift */,
@@ -1286,6 +1289,7 @@
 				AB2300000000000000000002 /* WatermarkRenderingTests.swift in Sources */,
 				AB5300000000000000000002 /* RedactAnonymizerTests.swift in Sources */,
 				AB5400000000000000000002 /* BrowserPaneTreeTests.swift in Sources */,
+				F10A1A000000000000000002 /* FlowLayoutOverflowTests.swift in Sources */,
 				AB5500000000000000000002 /* BrowserPanesModelTests.swift in Sources */,
 				AB9800000000000000000002 /* BrowserPaneSessionTests.swift in Sources */,
 				AB2400000000000000000002 /* DevelopInteractionBehaviorTests.swift in Sources */,
