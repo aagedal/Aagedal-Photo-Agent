@@ -3335,7 +3335,7 @@ struct EditWorkspaceView: View {
         metadataViewModel.developAllowsExternalReload = nil
         lastScreenResRAWSource = nil
         metalSession.endWorkspace()
-        scopeViewModel.metalScopeCoordinator?.stopContinuousRendering()
+        scopeViewModel.stopMetalScopeContinuousRendering()
         scopeViewModel.detachMetalEditPipeline()
         interactiveRender.endWorkspace()
         workspaceInput.endWorkspace()
@@ -4382,19 +4382,19 @@ struct EditWorkspaceView: View {
             // params and scope crop to Metal so Frame 1 never renders with the previous image's
             // stale parameters.
             if let pipeline = metalPipeline, pipeline.hasSourceTexture {
-                if let coordinator = scopeViewModel.metalScopeCoordinator {
-                    let crop = activeCrop
-                    coordinator.cropLeft = Float(crop.left)
-                    coordinator.cropTop = Float(crop.top)
-                    coordinator.cropRight = Float(crop.right)
-                    coordinator.cropBottom = Float(crop.bottom)
-                }
+                let crop = activeCrop
+                scopeViewModel.updateMetalScopeCrop(
+                    left: Float(crop.left),
+                    top: Float(crop.top),
+                    right: Float(crop.right),
+                    bottom: Float(crop.bottom)
+                )
                 if !interactiveRender.isSliderInteractionActive {
                     pipeline.updateParams(settings)
                     syncViewportToMetal()
                     pipeline.updateOverlayParams(geometry: nil, visible: false)
                     metalSession.requestRedraw()
-                    scopeViewModel.metalScopeCoordinator?.requestRedraw()
+                    scopeViewModel.requestMetalScopeRedraw()
                 }
             }
             previewRender.publishWithoutImage(
@@ -4408,14 +4408,15 @@ struct EditWorkspaceView: View {
             scheduleDevelopComparisonRender()
         }
 
-        // Keep Metal scope coordinator's crop region up to date
-        if decision.shouldUpdateScopeCrop,
-           let coordinator = scopeViewModel.metalScopeCoordinator {
+        // Keep Metal scope coordinators' crop region up to date
+        if decision.shouldUpdateScopeCrop {
             let crop = activeCrop
-            coordinator.cropLeft = Float(crop.left)
-            coordinator.cropTop = Float(crop.top)
-            coordinator.cropRight = Float(crop.right)
-            coordinator.cropBottom = Float(crop.bottom)
+            scopeViewModel.updateMetalScopeCrop(
+                left: Float(crop.left),
+                top: Float(crop.top),
+                right: Float(crop.right),
+                bottom: Float(crop.bottom)
+            )
         }
 
         // During drag: Metal update already handled by EditSlider.onDragValueChanged
@@ -4442,7 +4443,7 @@ struct EditWorkspaceView: View {
             // Metal overlay is only used during active drags — SwiftUI handles static display
             pipeline.updateOverlayParams(geometry: nil, visible: false)
             if decision.shouldRequestMetalScopeRedraw {
-                scopeViewModel.metalScopeCoordinator?.requestRedraw()
+                scopeViewModel.requestMetalScopeRedraw()
             }
         }
         if decision.workPath == .cropInteraction {

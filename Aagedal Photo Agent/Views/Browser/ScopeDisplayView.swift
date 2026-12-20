@@ -201,3 +201,186 @@ struct ScopeLabelsOverlay: View {
         }
     }
 }
+
+// MARK: - Multi-Scope Develop Sidebar
+
+/// Displays multiple live scopes simultaneously in the Develop left sidebar
+/// (Waveform and Vectorscope enabled by default; Parade and Gamut toggleable alongside them).
+struct DevelopMultiScopeView: View {
+    let scopeViewModel: ScopeViewModel
+    @AppStorage(UserDefaultsKeys.developSidebarScopes) private var storedScopeModes = "waveform,vectorscope"
+
+    private var enabledModes: [ScopeViewModel.ScopeMode] {
+        Self.decodeModes(storedScopeModes)
+    }
+
+    var body: some View {
+        let modes = enabledModes
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 4) {
+                ForEach(ScopeViewModel.ScopeMode.allCases, id: \.self) { mode in
+                    let isEnabled = modes.contains(mode)
+                    Button {
+                        toggleMode(mode)
+                    } label: {
+                        Text(shortLabel(for: mode))
+                            .font(.caption.weight(isEnabled ? .semibold : .regular))
+                            .foregroundStyle(isEnabled ? Color.white : Color.secondary)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
+                            .background(
+                                isEnabled ? Color.accentColor : Color.primary.opacity(0.08),
+                                in: Capsule()
+                            )
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("\(fullLabel(for: mode)) scope")
+                    .accessibilityValue(isEnabled ? "Shown" : "Hidden")
+                    .accessibilityAddTraits(isEnabled ? .isSelected : [])
+                }
+
+                Spacer(minLength: 4)
+
+                Text(scopeViewModel.waveformScale == .nits ? "HDR" : "SDR")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(scopeViewModel.waveformScale == .nits ? Color.orange : Color.secondary)
+                    .padding(.horizontal, 5)
+                    .padding(.vertical, 2)
+                    .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 4))
+            }
+
+            ForEach(modes, id: \.self) { mode in
+                scopeCard(for: mode)
+            }
+        }
+        .onAppear {
+            scopeViewModel.activeMultiScopeModes = Set(enabledModes)
+        }
+        .onChange(of: storedScopeModes) { _, newValue in
+            scopeViewModel.activeMultiScopeModes = Set(Self.decodeModes(newValue))
+        }
+        .onDisappear {
+            scopeViewModel.activeMultiScopeModes = []
+        }
+    }
+
+    private func scopeCard(for mode: ScopeViewModel.ScopeMode) -> some View {
+        let height = cardHeight(for: mode)
+        return VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 6) {
+                Text(fullLabel(for: mode))
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                Spacer()
+                if scopeViewModel.showClippedGamut {
+                    Text("Clipped")
+                        .font(.caption2)
+                        .foregroundStyle(.orange)
+                }
+            }
+
+            GeometryReader { geo in
+                let content = ScopePresentationSizing.contentSize(
+                    mode: mode,
+                    availableSize: CGSize(width: geo.size.width, height: height)
+                )
+                ZStack {
+                    Color.black
+                    scopeGraphic(for: mode)
+                        .frame(width: content.width, height: content.height)
+                }
+                .frame(width: geo.size.width, height: height)
+            }
+            .frame(height: height)
+            .clipShape(RoundedRectangle(cornerRadius: 6))
+        }
+    }
+
+    @ViewBuilder
+    private func scopeGraphic(for mode: ScopeViewModel.ScopeMode) -> some View {
+        ZStack {
+            if scopeViewModel.isMetalScopeActive,
+               let scopePipeline = scopeViewModel.metalScopePipeline,
+               let editPipeline = scopeViewModel.metalEditPipeline {
+                MetalScopeView(
+                    scopePipeline: scopePipeline,
+                    editPipeline: editPipeline,
+                    mode: mode,
+                    waveformScale: scopeViewModel.waveformScale,
+                    showClippedGamut: scopeViewModel.showClippedGamut,
+                    targetGamut: scopeViewModel.targetGamut.shaderIndex,
+                    displayGamut: scopeViewModel.displayGamut.shaderIndex,
+                    isContinuouslyRendering: scopeViewModel.isDragMode,
+                    coordinator: nil,
+                    onRegisterCoordinator: { scopeViewModel.registerMetalCoordinator($0) },
+                    onUnregisterCoordinator: { scopeViewModel.unregisterMetalCoordinator($0) }
+                )
+                .id(mode)
+            } else if let image = scopeViewModel.multiScopeImages[mode] {
+                Image(nsImage: image)
+                    .resizable()
+                    .interpolation(.high)
+            } else if scopeViewModel.isComputing {
+                ProgressView()
+                    .controlSize(.small)
+            }
+
+            if mode != .vectorscope && mode != .chromaticity {
+                ScopeLabelsOverlay(scale: scopeViewModel.waveformScale)
+                    .allowsHitTesting(false)
+            }
+        }
+    }
+
+    private func toggleMode(_ mode: ScopeViewModel.ScopeMode) {
+        var current = Set(enabledModes)
+        if current.contains(mode) {
+            guard current.count > 1 else { return }
+            current.remove(mode)
+        } else {
+            current.insert(mode)
+        }
+        storedScopeModes = Self.encodeModes(current)
+    }
+
+    private func cardHeight(for mode: ScopeViewModel.ScopeMode) -> CGFloat {
+        switch mode {
+        case .waveform, .parade: 185
+        case .vectorscope: 225
+        case .chromaticity: 205
+        }
+    }
+
+    private func shortLabel(for mode: ScopeViewModel.ScopeMode) -> String {
+        switch mode {
+        case .waveform: "Wave"
+        case .parade: "Parade"
+        case .vectorscope: "Vector"
+        case .chromaticity: "Gamut"
+        }
+    }
+
+    private func fullLabel(for mode: ScopeViewModel.ScopeMode) -> String {
+        switch mode {
+        case .waveform: "Waveform"
+        case .parade: "RGB Parade"
+        case .vectorscope: "Vectorscope"
+        case .chromaticity: "Chromaticity"
+        }
+    }
+
+    static func decodeModes(_ raw: String) -> [ScopeViewModel.ScopeMode] {
+        let parsed = Set(
+            raw.split(separator: ",").compactMap { ScopeViewModel.ScopeMode(rawValue: String($0)) }
+        )
+        let ordered = ScopeViewModel.ScopeMode.allCases.filter { parsed.contains($0) }
+        return ordered.isEmpty ? [.waveform, .vectorscope] : ordered
+    }
+
+    static func encodeModes(_ modes: Set<ScopeViewModel.ScopeMode>) -> String {
+        ScopeViewModel.ScopeMode.allCases
+            .filter { modes.contains($0) }
+            .map(\.rawValue)
+            .joined(separator: ",")
+    }
+}

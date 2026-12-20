@@ -43,6 +43,9 @@ final class ScopeViewModel {
 
     deinit {
         computeTask?.cancel()
+        for task in multiScopeTasks.values {
+            task.cancel()
+        }
     }
 
     var waveformScale: WaveformScale = .percentage {
@@ -61,14 +64,16 @@ final class ScopeViewModel {
 
     var targetGamut: TargetColorGamut = .sRGB {
         didSet {
-            guard targetGamut != oldValue, scopeMode == .chromaticity else { return }
+            guard targetGamut != oldValue,
+                  scopeMode == .chromaticity || activeMultiScopeModes.contains(.chromaticity) else { return }
             rerender()
         }
     }
 
     var displayGamut: TargetColorGamut = .sRGB {
         didSet {
-            guard displayGamut != oldValue, scopeMode == .chromaticity else { return }
+            guard displayGamut != oldValue,
+                  scopeMode == .chromaticity || activeMultiScopeModes.contains(.chromaticity) else { return }
             rerender()
         }
     }
@@ -77,14 +82,100 @@ final class ScopeViewModel {
     var isComputing = false
     private(set) var outputPixelSize: CGSize
 
+    /// Active modes rendered simultaneously when in Develop's multi-scope sidebar.
+    /// Empty when using the single-scope browser display.
+    var activeMultiScopeModes: Set<ScopeMode> = [] {
+        didSet {
+            guard activeMultiScopeModes != oldValue else { return }
+            let removed = oldValue.subtracting(activeMultiScopeModes)
+            for mode in removed {
+                multiScopeTasks[mode]?.cancel()
+                multiScopeTasks[mode] = nil
+                multiScopeImages[mode] = nil
+            }
+            if !activeMultiScopeModes.isEmpty, let image = lastCGImage {
+                renderMultiScopes(image)
+            } else if activeMultiScopeModes.isEmpty, let image = lastCGImage {
+                render(image)
+            }
+        }
+    }
+    var multiScopeImages: [ScopeMode: NSImage] = [:]
+
     var isDragMode = false
 
     // MARK: - Metal Scope
+
+    private final class WeakCoordinatorBox {
+        weak var coordinator: MetalScopeView.Coordinator?
+        init(_ coordinator: MetalScopeView.Coordinator) {
+            self.coordinator = coordinator
+        }
+    }
 
     /// Set by EditWorkspaceView when entering edit mode.
     @ObservationIgnored var metalScopePipeline: MetalScopePipeline?
     @ObservationIgnored var metalEditPipeline: MetalLivePreviewPipeline?
     @ObservationIgnored var metalScopeCoordinator: MetalScopeView.Coordinator?
+    @ObservationIgnored private var registeredMetalCoordinators: [WeakCoordinatorBox] = []
+    @ObservationIgnored private var metalCropLeft: Float = 0
+    @ObservationIgnored private var metalCropTop: Float = 0
+    @ObservationIgnored private var metalCropRight: Float = 1
+    @ObservationIgnored private var metalCropBottom: Float = 1
+
+    func registerMetalCoordinator(_ coordinator: MetalScopeView.Coordinator) {
+        registeredMetalCoordinators.removeAll { $0.coordinator == nil }
+        if !registeredMetalCoordinators.contains(where: { $0.coordinator === coordinator }) {
+            registeredMetalCoordinators.append(WeakCoordinatorBox(coordinator))
+        }
+        coordinator.cropLeft = metalCropLeft
+        coordinator.cropTop = metalCropTop
+        coordinator.cropRight = metalCropRight
+        coordinator.cropBottom = metalCropBottom
+    }
+
+    func unregisterMetalCoordinator(_ coordinator: MetalScopeView.Coordinator) {
+        registeredMetalCoordinators.removeAll { $0.coordinator == nil || $0.coordinator === coordinator }
+    }
+
+    private func allMetalCoordinators() -> [MetalScopeView.Coordinator] {
+        registeredMetalCoordinators.removeAll { $0.coordinator == nil }
+        var result: [MetalScopeView.Coordinator] = []
+        if let primary = metalScopeCoordinator {
+            result.append(primary)
+        }
+        for box in registeredMetalCoordinators {
+            if let coord = box.coordinator, !result.contains(where: { $0 === coord }) {
+                result.append(coord)
+            }
+        }
+        return result
+    }
+
+    func updateMetalScopeCrop(left: Float, top: Float, right: Float, bottom: Float) {
+        metalCropLeft = left
+        metalCropTop = top
+        metalCropRight = right
+        metalCropBottom = bottom
+        for coordinator in allMetalCoordinators() {
+            coordinator.cropLeft = left
+            coordinator.cropTop = top
+            coordinator.cropRight = right
+            coordinator.cropBottom = bottom
+        }
+    }
+
+    func requestMetalScopeRedraw() {
+        for coordinator in allMetalCoordinators() {
+            coordinator.requestRedraw()
+        }
+    }
+
+    func stopMetalScopeContinuousRendering() {
+        for coordinator in allMetalCoordinators() {
+            coordinator.stopContinuousRendering()
+        }
+    }
 
     /// Keep the live Metal renderer as the scope presentation throughout edit mode.
     /// `MetalScopeView` pauses itself between adjustments and redraws only when needed,
@@ -134,6 +225,7 @@ final class ScopeViewModel {
     // MARK: - CPU Scope
 
     @ObservationIgnored private var computeTask: Task<Void, Never>?
+    @ObservationIgnored private var multiScopeTasks: [ScopeMode: Task<Void, Never>] = [:]
     @ObservationIgnored private let service = ScopeRenderWorker.shared
     @ObservationIgnored private var lastCGImage: CGImage?
     @ObservationIgnored private let persistsScopeMode: Bool
@@ -147,12 +239,21 @@ final class ScopeViewModel {
 
         guard let cgImage else {
             computeTask?.cancel()
+            for task in multiScopeTasks.values {
+                task.cancel()
+            }
+            multiScopeTasks.removeAll()
             scopeImage = nil
+            multiScopeImages.removeAll()
             isComputing = false
             return
         }
 
-        render(cgImage)
+        if !activeMultiScopeModes.isEmpty {
+            renderMultiScopes(cgImage)
+        } else {
+            render(cgImage)
+        }
     }
 
     func setOutputPixelSize(_ proposedSize: CGSize) {
@@ -169,7 +270,45 @@ final class ScopeViewModel {
 
     private func rerender() {
         guard let image = lastCGImage else { return }
-        render(image)
+        if !activeMultiScopeModes.isEmpty {
+            renderMultiScopes(image)
+        } else {
+            render(image)
+        }
+    }
+
+    private func renderMultiScopes(_ cgImage: CGImage) {
+        let modes = activeMultiScopeModes
+        let scale = waveformScale
+        let clipped = showClippedGamut
+        let gamut = targetGamut
+        let dispGamut = displayGamut
+        let svc = service
+        let outputSize = outputPixelSize
+
+        for mode in modes {
+            multiScopeTasks[mode]?.cancel()
+            let request = ScopeRenderRequest(
+                mode: mode,
+                outputSize: outputSize,
+                waveformScale: scale,
+                showClippedGamut: clipped,
+                targetGamut: gamut,
+                displayGamut: dispGamut
+            )
+            multiScopeTasks[mode] = Task(priority: .utility) {
+                let result = await svc.render(request, from: cgImage)
+                guard !Task.isCancelled else { return }
+                if let result {
+                    multiScopeImages[mode] = NSImage(
+                        cgImage: result,
+                        size: NSSize(width: result.width, height: result.height)
+                    )
+                } else {
+                    multiScopeImages[mode] = nil
+                }
+            }
+        }
     }
 
     private func render(_ cgImage: CGImage) {
