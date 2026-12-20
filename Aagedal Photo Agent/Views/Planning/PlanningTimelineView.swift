@@ -296,13 +296,21 @@ struct PlanningTimelineView: View {
         return (0..<visibleDayCount).compactMap { calendar.date(byAdding: .day, value: $0, to: start) }
     }
 
+    private static let dayHeaderFormatter: DateFormatter = {
+        let fmt = DateFormatter()
+        fmt.dateFormat = "EEE d"
+        return fmt
+    }()
+
+    private static let rangeEndFormatter: DateFormatter = {
+        let fmt = DateFormatter()
+        fmt.dateFormat = "EEE d MMM yyyy"
+        return fmt
+    }()
+
     private var dateRangeTitle: String {
         guard let first = visibleDays.first, let last = visibleDays.last else { return "" }
-        let startFmt = DateFormatter()
-        startFmt.dateFormat = "EEE d"
-        let endFmt = DateFormatter()
-        endFmt.dateFormat = "EEE d MMM yyyy"
-        return "\(startFmt.string(from: first)) – \(endFmt.string(from: last))"
+        return "\(Self.dayHeaderFormatter.string(from: first)) – \(Self.rangeEndFormatter.string(from: last))"
     }
 
     var body: some View {
@@ -484,14 +492,25 @@ struct PlanningTimelineView: View {
                     // Hourly grid lines
                     gridBackground(width: laneWidth, height: trackHeight)
 
-                    // Click or drag across empty area to create a mission (single swipe sets in & out)
+                    // Drag horizontally or double-click empty lane space to create a mission.
+                    // Single clicks never create clips (calibrated to Aagedal FTP Sync).
                     Color.clear
                         .contentShape(Rectangle())
                         .gesture(
-                            DragGesture(minimumDistance: 0, coordinateSpace: .local)
+                            DragGesture(minimumDistance: 6, coordinateSpace: .local)
                                 .onChanged { value in
-                                    let dragDistance = abs(value.translation.width)
-                                    guard dragDistance >= 6 else { return }
+                                    let horizontalDistance = abs(value.translation.width)
+                                    let verticalDistance = abs(value.translation.height)
+                                    if pendingCreation == nil {
+                                        guard horizontalDistance >= 6,
+                                              horizontalDistance >= verticalDistance else { return }
+                                    } else if horizontalDistance < 6 {
+                                        pendingCreation = nil
+                                        if activeSnapGuide?.day == day {
+                                            activeSnapGuide = nil
+                                        }
+                                        return
+                                    }
 
                                     let rawAnchor = rawMinute(forX: value.startLocation.x, laneWidth: laneWidth)
                                     let rawCurrent = rawMinute(forX: value.location.x, laneWidth: laneWidth)
@@ -544,21 +563,29 @@ struct PlanningTimelineView: View {
                                     if activeSnapGuide?.day == day {
                                         activeSnapGuide = nil
                                     }
-                                    if let draft = pendingCreation, calendar.isDate(draft.day, inSameDayAs: day) {
+                                    guard let draft = pendingCreation,
+                                          calendar.isDate(draft.day, inSameDayAs: day),
+                                          abs(value.translation.width) >= 6 else {
                                         pendingCreation = nil
-                                        let step = max(15, snapInterval.rawValue)
-                                        let startMin = min(max(hoursMode.startMinute, draft.startMinute), hoursMode.endMinute - step)
-                                        let endMin = min(hoursMode.endMinute, max(startMin + step, draft.endMinute))
-                                        onCreateMission(day, startMin, endMin)
-                                    } else {
-                                        pendingCreation = nil
-                                        let ratio = min(max(0, value.startLocation.x / laneWidth), 0.92)
-                                        let rawMin = hoursMode.startMinute + Int(ratio * Double(hoursMode.totalMinutes))
-                                        let snapped = (rawMin / snapInterval.rawValue) * snapInterval.rawValue
-                                        let clampedStart = min(max(hoursMode.startMinute, snapped), 23 * 60)
-                                        let endMin = min(24 * 60, clampedStart + 180)
-                                        onCreateMission(day, clampedStart, endMin)
+                                        return
                                     }
+                                    pendingCreation = nil
+                                    let step = max(15, snapInterval.rawValue)
+                                    let startMin = min(max(hoursMode.startMinute, draft.startMinute), hoursMode.endMinute - step)
+                                    let endMin = min(hoursMode.endMinute, max(startMin + step, draft.endMinute))
+                                    onCreateMission(day, startMin, endMin)
+                                }
+                        )
+                        .simultaneousGesture(
+                            SpatialTapGesture(count: 2, coordinateSpace: .local)
+                                .onEnded { value in
+                                    guard pendingCreation == nil else { return }
+                                    let step = max(15, snapInterval.rawValue)
+                                    let rawMin = rawMinute(forX: value.location.x, laneWidth: laneWidth)
+                                    let snapped = (rawMin / step) * step
+                                    let startMin = min(max(hoursMode.startMinute, snapped), hoursMode.endMinute - step)
+                                    let endMin = min(hoursMode.endMinute, startMin + 120)
+                                    onCreateMission(day, startMin, endMin)
                                 }
                         )
 
@@ -671,7 +698,7 @@ struct PlanningTimelineView: View {
 
     private var footerHintBar: some View {
         HStack {
-            Text("Click or drag any lane to add · Drag clips to move or resize edges (\(snapInterval.label) snap)")
+            Text("Drag or double-click empty space to add · Click to select · Drag clips or edges to adjust (\(snapInterval.label) snap)")
                 .font(.caption2)
                 .foregroundStyle(.secondary)
             Spacer()
@@ -747,9 +774,7 @@ struct PlanningTimelineView: View {
     }
 
     private func dayLabel(_ date: Date) -> String {
-        let fmt = DateFormatter()
-        fmt.dateFormat = "EEE d"
-        return fmt.string(from: date)
+        Self.dayHeaderFormatter.string(from: date)
     }
 
     private func updateMissionTimes(missionID: UUID, onDay day: Date, startMinute: Int, endMinute: Int) {
@@ -835,8 +860,6 @@ private struct RollingSeamHandleView: View {
         }
         .frame(width: 22, height: trackHeight)
         .contentShape(Rectangle())
-        .offset(x: xCenter - 11)
-        .zIndex(20)
         .onHover { hovering in
             isHovering = hovering
             if hovering {
@@ -848,8 +871,8 @@ private struct RollingSeamHandleView: View {
         .help(seam.isOverlapping
               ? "Drag to resolve overlap — adjusts left out-point and right in-point together"
               : "Rolling edit — drag to adjust left out-point and right in-point together")
-        .gesture(
-            DragGesture(minimumDistance: 2)
+        .highPriorityGesture(
+            DragGesture(minimumDistance: 1)
                 .onChanged { value in
                     guard let bounds = seam.rollingBounds() else { return }
                     let rawDelta = Double(value.translation.width / max(1, laneWidth)) * Double(hoursMode.totalMinutes)
@@ -865,6 +888,8 @@ private struct RollingSeamHandleView: View {
                     }
                 }
         )
+        .offset(x: xCenter - 11)
+        .zIndex(20)
     }
 }
 
@@ -967,15 +992,17 @@ private struct TimelineMissionClipView: View {
             }
         }
         .frame(width: min(width, max(56, laneWidth - xOffset)), height: subLaneHeight - 8)
-        .offset(x: xOffset, y: yOffset)
-        .contentShape(Rectangle())
-        .onTapGesture {
-            onSelect()
-        }
+        .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
         .gesture(
-            DragGesture(minimumDistance: 4)
+            // Match Aagedal FTP Sync: handle selection and move in a single zero-distance drag
+            // attached BEFORE `.offset(...)` so the hit box stays aligned with the clip and
+            // clicks never fall through to the empty lane behind it.
+            DragGesture(minimumDistance: 0)
                 .onChanged { value in
-                    onSelect()
+                    guard hypot(value.translation.width, value.translation.height) >= 3 else { return }
+                    if !isSelected {
+                        onSelect()
+                    }
                     let rawDelta = Int((Double(value.translation.width / max(1, laneWidth)) * Double(hoursMode.totalMinutes)).rounded())
                     let duration = placed.endMinuteInDay - placed.startMinuteInDay
                     let snapped = MissionClipSnapper.snapMove(
@@ -990,17 +1017,21 @@ private struct TimelineMissionClipView: View {
                     previewEndMinute = snapped.start + duration
                     onSnapGuideChanged(snapped.snappedGuideMinute)
                 }
-                .onEnded { _ in
+                .onEnded { value in
+                    let distance = hypot(value.translation.width, value.translation.height)
                     let finalStart = previewStartMinute ?? placed.startMinuteInDay
                     let finalEnd = previewEndMinute ?? placed.endMinuteInDay
                     previewStartMinute = nil
                     previewEndMinute = nil
                     onSnapGuideChanged(nil)
-                    if finalStart != placed.startMinuteInDay || finalEnd != placed.endMinuteInDay {
+                    if distance < 3 {
+                        onSelect()
+                    } else if finalStart != placed.startMinuteInDay || finalEnd != placed.endMinuteInDay {
                         onCommitTimeChange(finalStart, finalEnd)
                     }
                 }
         )
+        .offset(x: xOffset, y: yOffset)
     }
 
     private var secondLineText: String {
@@ -1031,9 +1062,9 @@ private struct TimelineMissionClipView: View {
             .fill(Color.white.opacity(0.55))
             .frame(width: 3, height: subLaneHeight - 20)
             .padding(.horizontal, 3)
-            .contentShape(Rectangle().size(width: 12, height: subLaneHeight - 8))
-            .gesture(
-                DragGesture(minimumDistance: 2)
+            .contentShape(Rectangle().inset(by: -4))
+            .highPriorityGesture(
+                DragGesture(minimumDistance: 1)
                     .onChanged { value in
                         onSelect()
                         let rawDelta = Int((Double(value.translation.width / max(1, laneWidth)) * Double(hoursMode.totalMinutes)).rounded())
