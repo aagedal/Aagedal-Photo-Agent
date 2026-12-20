@@ -373,10 +373,11 @@ struct MetadataPanel: View {
     @ViewBuilder
     private var personShownEditor: some View {
         let quickList = settingsViewModel.loadPersonShownList()
-        // Names come from every source the app already maintains: the quick
-        // list, the structured Person Shown tree, and Known People from face
-        // recognition.
+        let missionPeople = browserViewModel.activeFolderMissionContext?.prioritizedPersonNames ?? []
+        // Names come from the active folder's linked mission first (highest priority),
+        // followed by the quick list, structured Person Shown tree, and Known People.
         let candidates = personSuggestionMemo.merged([
+            missionPeople,
             quickList,
             StructuredKeywordService.personShown.allSearchableNames(),
             KnownPeopleNameSuggestions.shared.currentNames
@@ -385,50 +386,92 @@ struct MetadataPanel: View {
             ? nil
             : { prefix in ApprovedListService.suggestions(prefix: prefix, in: candidates) }
 
-        KeywordsEditorWithDiff(
-            label: "Person Shown",
-            keywords: loadSafeListBinding(\.personShown),
-            differs: viewModel.personShownDiffer(),
-            hasMultipleValues: viewModel.isBatchEdit && viewModel.fieldHasMultipleValues("personShown"),
-            partialKeywords: viewModel.isBatchEdit ? viewModel.visibleBatchPartialPersonShown : [],
-            selectedCount: viewModel.selectedCount,
-            onPromotePartial: { person in
-                viewModel.promotePartialPerson(person)
-            },
-            placeholder: "Add name",
-            onChange: { viewModel.markChanged() },
-            onCommit: { commitEdits() },
-            showPresetSelectionIndicator: true,
-            allowsPresetToggleRemoval: true,
-            onAddCurrentToQuickList: {
-                addCurrentToQuickList(type: .personShown, values: viewModel.editingMetadata.personShown)
-            },
-            presetList: quickList,
-            onChooseListFile: {
-                listFilePickerTarget = .personShown
-                showingListFilePicker = true
-            },
-            focusKey: "personShown",
-            focusedField: $focusedField,
-            suggestionProvider: suggestionProvider,
-            // Names from the structured tree expand to include their alternate
-            // spellings, same as the picker. Quick-list and Known People names
-            // fall back to the plain name.
-            suggestionExpander: { name in
-                StructuredKeywordService.personShown.activation(forName: name)
-            },
-            onSuggestionExpansionCommit: { activation in
-                guard viewModel.isEditorLoading else {
-                    return addStructuredPersonSideKeywords(for: activation)
+        VStack(alignment: .leading, spacing: 6) {
+            if let missionContext = browserViewModel.activeFolderMissionContext,
+               !missionContext.prioritizedPeople.isEmpty {
+                let existing = Set(viewModel.editingMetadata.personShown.map { $0.lowercased() })
+                let remaining = missionContext.prioritizedPeople.filter { !existing.contains($0.name.lowercased()) }
+                if !remaining.isEmpty {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Mission priority · \(missionContext.missionTitle)")
+                            .font(.caption2.weight(.medium))
+                            .foregroundStyle(.secondary)
+                        MissionFlowChipLayout(spacing: 4) {
+                            ForEach(remaining.prefix(12)) { person in
+                                Button {
+                                    if !viewModel.editingMetadata.personShown.contains(person.name) {
+                                        viewModel.editingMetadata.personShown.append(person.name)
+                                        viewModel.markChanged()
+                                        commitEdits()
+                                    }
+                                } label: {
+                                    HStack(spacing: 3) {
+                                        Image(systemName: "plus")
+                                            .font(.system(size: 8, weight: .bold))
+                                        Text(person.name)
+                                            .font(.caption2.weight(.medium))
+                                    }
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 2)
+                                    .background(Color.accentColor.opacity(0.12), in: RoundedRectangle(cornerRadius: 4))
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 4)
+                                            .stroke(Color.accentColor.opacity(0.30), lineWidth: 1)
+                                    )
+                                }
+                                .buttonStyle(.plain)
+                                .help(person.displayLabel)
+                            }
+                        }
+                    }
                 }
-                applyPickAfterLoad { addStructuredPersonSideKeywords(for: activation) }
-                return false
-            },
-            onShowStructuredKeywords: {
-                showingStructuredPersonShown = true
-            },
-            structuredPickerHelp: "Open Structured Person Shown picker"
-        )
+            }
+
+            KeywordsEditorWithDiff(
+                label: "Person Shown",
+                keywords: loadSafeListBinding(\.personShown),
+                differs: viewModel.personShownDiffer(),
+                hasMultipleValues: viewModel.isBatchEdit && viewModel.fieldHasMultipleValues("personShown"),
+                partialKeywords: viewModel.isBatchEdit ? viewModel.visibleBatchPartialPersonShown : [],
+                selectedCount: viewModel.selectedCount,
+                onPromotePartial: { person in
+                    viewModel.promotePartialPerson(person)
+                },
+                placeholder: "Add name",
+                onChange: { viewModel.markChanged() },
+                onCommit: { commitEdits() },
+                showPresetSelectionIndicator: true,
+                allowsPresetToggleRemoval: true,
+                onAddCurrentToQuickList: {
+                    addCurrentToQuickList(type: .personShown, values: viewModel.editingMetadata.personShown)
+                },
+                presetList: quickList,
+                onChooseListFile: {
+                    listFilePickerTarget = .personShown
+                    showingListFilePicker = true
+                },
+                focusKey: "personShown",
+                focusedField: $focusedField,
+                suggestionProvider: suggestionProvider,
+                // Names from the structured tree expand to include their alternate
+                // spellings, same as the picker. Quick-list and Known People names
+                // fall back to the plain name.
+                suggestionExpander: { name in
+                    StructuredKeywordService.personShown.activation(forName: name)
+                },
+                onSuggestionExpansionCommit: { activation in
+                    guard viewModel.isEditorLoading else {
+                        return addStructuredPersonSideKeywords(for: activation)
+                    }
+                    applyPickAfterLoad { addStructuredPersonSideKeywords(for: activation) }
+                    return false
+                },
+                onShowStructuredKeywords: {
+                    showingStructuredPersonShown = true
+                },
+                structuredPickerHelp: "Open Structured Person Shown picker"
+            )
+        }
         .sheet(isPresented: $showingStructuredPersonShown) {
             StructuredKeywordsPicker(
                 onAddKeywords: { expanded in
@@ -811,6 +854,16 @@ struct MetadataPanel: View {
                 )
             }
         } else if field == .personShown {
+            if let missionPeople = browserViewModel.activeFolderMissionContext?.prioritizedPeople {
+                seeds += missionPeople.map { person in
+                    CaptionAutocompleteSeed(
+                        field: field,
+                        displayValue: person.name,
+                        insertionValues: [person.name],
+                        provenance: .plannedMission
+                    )
+                }
+            }
             seeds += StructuredKeywordService.personShown.allSearchableNames().map { name in
                 let insertion = StructuredKeywordService.personShown.activation(forName: name)?.values ?? [name]
                 return CaptionAutocompleteSeed(

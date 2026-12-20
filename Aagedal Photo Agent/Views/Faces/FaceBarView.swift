@@ -31,9 +31,13 @@ struct FaceBarView: View {
     @State private var didRefine = false
     @State private var isHoveringDone = false
     @State private var isHoveringCollapsedBar = false
+    @State private var isHoveringExpandBar = false
+    @State private var isHoveringHideBar = false
+    @State private var scanFacesEnabled = true
+    @State private var scanJerseysEnabled = false
 
-    /// Height of the face bar
-    private let barHeight: CGFloat = 100
+    /// Compact height of the face bar strip
+    private var barHeight: CGFloat { isExpanded ? 96 : 80 }
 
     private var imageURLs: [URL] {
         images().map(\.url)
@@ -134,182 +138,289 @@ struct FaceBarView: View {
         let unnamedGroups = viewModel.unnamedGroups
         let canApplyAllNames = viewModel.canApplyAllNames && !isScanningCurrentFolder && !isApplyingAllNames
 
-        HStack(spacing: 6) {
-            // Scan button (rescan/reset lives in its context menu and the expanded view's overflow menu)
-            HStack(spacing: 2) {
-                scanButton
-                jerseyScanButton
-
-                Button {
-                    applyAllNamesToMetadata()
-                } label: {
-                    VStack(spacing: 1) {
-                        if isApplyingAllNames {
-                            ProgressView()
-                                .controlSize(.small)
-                        } else {
-                            Image(systemName: "person.badge.plus")
-                                .font(.system(size: 16))
-                        }
-                        Text("Apply")
-                            .font(.system(size: 9))
-                    }
-                    .frame(width: 40, height: 48)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .disabled(!canApplyAllNames)
-                .help(isScanningCurrentFolder
-                      ? "Wait for the face scan to finish, then click Apply to write names to photos"
-                      : "Apply all named faces to metadata")
-
-                // Expand/collapse button
-                if viewModel.canShowExpandedFaceManagement {
-                    Button {
-                        selectedGroup = nil
-                        onToggleExpanded?()
-                    } label: {
-                        VStack(spacing: 1) {
-                            Image(systemName: isExpanded ? "rectangle.compress.vertical" : "rectangle.expand.vertical")
-                                .font(.system(size: 16))
-                            Text(isExpanded ? "Less" : "More")
-                                .font(.system(size: 9))
-                        }
-                        .frame(width: 36, height: 48)
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .help(isExpanded ? "Collapse face manager" : "Expand face manager")
-                }
-            }
-
-            Divider()
-                .frame(height: 58)
-
-            // Face group thumbnails: live interactive groups during normal scans,
-            // non-interactive intermediate preview only when editing is paused (retained MCP scan).
-            let editingPaused = viewModel.faceEditingPausedForScan(folderURL: folderURL)
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 2) {
-                    if editingPaused {
-                        // Exclusive scan: show intermediate groups (non-interactive)
-                        ForEach(viewModel.scanningGroups) { group in
-                            FaceGroupThumbnail(
-                                group: group,
-                                image: viewModel.thumbnailImage(for: group.representativeFaceID),
-                                isMultiSelected: false
-                            )
-                            .opacity(0.7)
-                        }
-                    } else {
-                        // Named groups first (interactive with drop targets)
-                        ForEach(namedGroups) { group in
-                            faceGroupThumbnailWithActions(group: group)
-                        }
-
-                        // Divider between named and unnamed groups
-                        if !namedGroups.isEmpty && !unnamedGroups.isEmpty {
-                            Divider()
-                                .frame(height: 70)
-                        }
-
-                        // Unnamed groups after divider
-                        ForEach(unnamedGroups) { group in
-                            faceGroupThumbnailWithActions(group: group)
-                        }
-                    }
-                }
-                .padding(.horizontal, 4)
-            }
-            .allowsHitTesting(!editingPaused)
-
-            // Multi-select action bar
-            if isMultiSelecting {
-                Divider()
-                    .frame(height: 58)
-
-                VStack(spacing: 4) {
-                    Button {
-                        viewModel.mergeMultipleGroups(multiSelectedGroupIDs)
-                        multiSelectedGroupIDs.removeAll()
-                    } label: {
-                        VStack(spacing: 1) {
-                            Image(systemName: "arrow.triangle.merge")
-                                .font(.system(size: 14))
-                            Text("Merge")
-                                .font(.system(size: 9))
-                        }
-                        .frame(width: 52, height: 28)
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-
-                    Button {
-                        viewModel.ungroupMultiple(multiSelectedGroupIDs)
-                        multiSelectedGroupIDs.removeAll()
-                    } label: {
-                        VStack(spacing: 1) {
-                            Image(systemName: "arrow.triangle.branch")
-                                .font(.system(size: 14))
-                            Text("Unmerge")
-                                .font(.system(size: 9))
-                        }
-                        .frame(width: 52, height: 28)
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(!canUnmergeSelection)
-                }
-
-                Text("\(multiSelectedGroupIDs.count)")
-                    .font(.system(size: 10))
-                    .foregroundStyle(.secondary)
-            }
-
-            if let message = viewModel.errorMessage {
+        VStack(spacing: 0) {
+            HStack(spacing: 6) {
+                // Compact scan cluster: main Scan button + vertically stacked Face/Jersey icon toggles
                 HStack(spacing: 4) {
+                    scanButton
+                    scanTargetToggles
+
                     Button {
-                        OperationIssueDetailsPresenter.present(title: "Face Operation Needs Attention", message: message)
+                        applyAllNamesToMetadata()
                     } label: {
-                        Label("Details", systemImage: "exclamationmark.triangle.fill")
-                            .foregroundStyle(.orange)
+                        VStack(spacing: 1) {
+                            if isApplyingAllNames {
+                                ProgressView()
+                                    .controlSize(.small)
+                            } else {
+                                Image(systemName: "person.badge.plus")
+                                    .font(.system(size: 15))
+                            }
+                            Text("Append\nNames")
+                                .font(.system(size: 9))
+                                .multilineTextAlignment(.center)
+                                .lineSpacing(-1)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        .frame(width: 44, height: 52)
+                        .contentShape(Rectangle())
                     }
-                    .help("Review the complete face-operation error and any partial writes.")
-                    .accessibilityLabel("Face operation needs attention: show complete details")
-                    .accessibilityIdentifier("face.operationDetails")
-                    Button {
-                        if viewModel.errorMessage == message { viewModel.errorMessage = nil }
-                    } label: { Image(systemName: "xmark") }
                     .buttonStyle(.plain)
-                    .accessibilityLabel("Dismiss face operation notice")
-                }
-            }
+                    .disabled(!canApplyAllNames)
+                    .help(isScanningCurrentFolder
+                          ? "Wait for the scan to finish, then click Append Names to write names to photos"
+                          : "Append all named faces to photo metadata (Person Shown)")
 
-            Spacer()
-
-            if !isExpanded {
-                Button {
-                    setCollapsed(true)
-                } label: {
-                    VStack(spacing: 1) {
-                        Image(systemName: "chevron.up")
-                            .font(.system(size: 14))
-                        Text("Hide")
-                            .font(.system(size: 9))
+                    if let onOpenPeopleDatabase {
+                        Button {
+                            onOpenPeopleDatabase()
+                        } label: {
+                            VStack(spacing: 2) {
+                                Image(systemName: "person.text.rectangle")
+                                    .font(.system(size: 15))
+                                Text("People")
+                                    .font(.system(size: 9))
+                            }
+                            .frame(width: 40, height: 48)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("People Database")
+                        .accessibilityIdentifier("toolbar.peopleDatabase")
+                        .help("Open Known People database")
                     }
-                    .frame(width: 36, height: 48)
-                    .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
-                .help("Hide face group bar")
-                .accessibilityLabel("Hide face group bar")
-                .accessibilityIdentifier("face.hideBrowseBar")
+
+                Divider()
+                    .frame(height: 52)
+
+                // Face group thumbnails: live interactive groups during normal scans,
+                // non-interactive intermediate preview only when editing is paused (retained MCP scan).
+                let editingPaused = viewModel.faceEditingPausedForScan(folderURL: folderURL)
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 4) {
+                        if editingPaused {
+                            // Exclusive scan: show intermediate groups (non-interactive)
+                            ForEach(viewModel.scanningGroups) { group in
+                                FaceGroupThumbnail(
+                                    group: group,
+                                    image: viewModel.thumbnailImage(for: group.representativeFaceID),
+                                    isMultiSelected: false,
+                                    isExpanded: isExpanded
+                                )
+                                .opacity(0.7)
+                            }
+                        } else {
+                            // Named groups first (interactive with drop targets)
+                            ForEach(namedGroups) { group in
+                                faceGroupThumbnailWithActions(group: group)
+                            }
+
+                            // Divider between named and unnamed groups
+                            if !namedGroups.isEmpty && !unnamedGroups.isEmpty {
+                                Divider()
+                                    .frame(height: 56)
+                            }
+
+                            // Unnamed groups after divider
+                            ForEach(unnamedGroups) { group in
+                                faceGroupThumbnailWithActions(group: group)
+                            }
+                        }
+                    }
+                    .padding(.horizontal, 4)
+                }
+                .allowsHitTesting(!editingPaused)
+
+                // Multi-select action bar
+                if isMultiSelecting {
+                    Divider()
+                        .frame(height: 52)
+
+                    VStack(spacing: 4) {
+                        Button {
+                            viewModel.mergeMultipleGroups(multiSelectedGroupIDs)
+                            multiSelectedGroupIDs.removeAll()
+                        } label: {
+                            VStack(spacing: 1) {
+                                Image(systemName: "arrow.triangle.merge")
+                                    .font(.system(size: 14))
+                                Text("Merge")
+                                    .font(.system(size: 9))
+                            }
+                            .frame(width: 52, height: 28)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+
+                        Button {
+                            viewModel.ungroupMultiple(multiSelectedGroupIDs)
+                            multiSelectedGroupIDs.removeAll()
+                        } label: {
+                            VStack(spacing: 1) {
+                                Image(systemName: "arrow.triangle.branch")
+                                    .font(.system(size: 14))
+                                Text("Unmerge")
+                                    .font(.system(size: 9))
+                            }
+                            .frame(width: 52, height: 28)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(!canUnmergeSelection)
+                    }
+
+                    Text("\(multiSelectedGroupIDs.count)")
+                        .font(.system(size: 10))
+                        .foregroundStyle(.secondary)
+                }
+
+                if let message = viewModel.errorMessage {
+                    HStack(spacing: 4) {
+                        Button {
+                            OperationIssueDetailsPresenter.present(title: "Face Operation Needs Attention", message: message)
+                        } label: {
+                            Label("Details", systemImage: "exclamationmark.triangle.fill")
+                                .foregroundStyle(.orange)
+                        }
+                        .help("Review the complete face-operation error and any partial writes.")
+                        .accessibilityLabel("Face operation needs attention: show complete details")
+                        .accessibilityIdentifier("face.operationDetails")
+                        Button {
+                            if viewModel.errorMessage == message { viewModel.errorMessage = nil }
+                        } label: { Image(systemName: "xmark") }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Dismiss face operation notice")
+                    }
+                }
+
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 3)
+            .frame(height: barHeight)
+
+            // Full-width slim disclosure strip directly below faces and above the browser
+            if viewModel.canShowExpandedFaceManagement || !isExpanded {
+                Divider()
+                HStack(spacing: 0) {
+                    Spacer(minLength: 0)
+
+                    if viewModel.canShowExpandedFaceManagement {
+                        Button {
+                            selectedGroup = nil
+                            onToggleExpanded?()
+                        } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: isExpanded ? "chevron.up" : "chevron.down")
+                                Text(isExpanded ? "Collapse" : "Expand")
+                            }
+                            .font(.system(size: 10, weight: .medium))
+                            .foregroundStyle(isHoveringExpandBar ? Color.accentColor : Color.secondary)
+                            .padding(.horizontal, 12)
+                            .frame(height: 18)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .background(Color.primary.opacity(isHoveringExpandBar ? 0.07 : 0))
+                        .onHover { isHoveringExpandBar = $0 }
+                        .onDisappear { isHoveringExpandBar = false }
+                        .help(isExpanded ? "Collapse face manager" : "Expand face manager")
+                        .accessibilityLabel(isExpanded ? "Collapse face manager" : "Expand face manager")
+                    }
+
+                    if viewModel.canShowExpandedFaceManagement && !isExpanded {
+                        Divider()
+                            .frame(height: 10)
+                    }
+
+                    if !isExpanded {
+                        Button {
+                            setCollapsed(true)
+                        } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: "chevron.up")
+                                Text("Hide")
+                            }
+                            .font(.system(size: 10, weight: .medium))
+                            .foregroundStyle(isHoveringHideBar ? Color.accentColor : Color.secondary)
+                            .padding(.horizontal, 12)
+                            .frame(height: 18)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .background(Color.primary.opacity(isHoveringHideBar ? 0.07 : 0))
+                        .onHover { isHoveringHideBar = $0 }
+                        .onDisappear { isHoveringHideBar = false }
+                        .help("Hide face group bar")
+                        .accessibilityLabel("Hide face group bar")
+                        .accessibilityIdentifier("face.hideBrowseBar")
+                    }
+
+                    Spacer(minLength: 0)
+                }
+                .frame(height: 18)
             }
         }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 4)
-        .frame(height: barHeight)
         .background(.bar)
+    }
+
+    private var scanTargetToggles: some View {
+        VStack(spacing: 4) {
+            Button {
+                scanFacesEnabled.toggle()
+            } label: {
+                Image(systemName: "person.crop.circle")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(scanFacesEnabled ? Color.white : Color.secondary)
+                    .frame(width: 22, height: 22)
+                    .background(
+                        scanFacesEnabled ? Color.accentColor : Color.primary.opacity(0.08),
+                        in: RoundedRectangle(cornerRadius: 5)
+                    )
+            }
+            .buttonStyle(.plain)
+            .disabled(viewModel.isScanning)
+            .help(scanFacesEnabled ? "Face scanning enabled (click to toggle)" : "Face scanning disabled (click to enable)")
+            .accessibilityLabel("Toggle face scanning")
+            .accessibilityValue(scanFacesEnabled ? "On" : "Off")
+
+            Button {
+                scanJerseysEnabled.toggle()
+            } label: {
+                Image(systemName: "tshirt")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(scanJerseysEnabled ? Color.white : Color.secondary)
+                    .frame(width: 22, height: 22)
+                    .background(
+                        scanJerseysEnabled ? Color.accentColor : Color.primary.opacity(0.08),
+                        in: RoundedRectangle(cornerRadius: 5)
+                    )
+            }
+            .buttonStyle(.plain)
+            .disabled(viewModel.isScanning)
+            .help(scanJerseysEnabled ? "Jersey/bib OCR enabled (click to toggle)" : "Jersey/bib OCR disabled (click to enable)")
+            .accessibilityLabel("Toggle jersey scanning")
+            .accessibilityValue(scanJerseysEnabled ? "On" : "Off")
+        }
+    }
+
+    private var canStartConfiguredScan: Bool {
+        folderURL != nil && !viewModel.isScanning && viewModel.faceModelAvailability.isAvailable
+            && (scanFacesEnabled || scanJerseysEnabled)
+    }
+
+    private func triggerConfiguredScan() {
+        guard let folderURL else { return }
+        if scanJerseysEnabled {
+            confirmFaceAndJerseyScan(viewModel: viewModel, imageURLs: imageURLs, folderURL: folderURL)
+        } else if scanFacesEnabled {
+            let forceFullScan = NSEvent.modifierFlags.contains(.option)
+            viewModel.scanFolder(
+                imageURLs: imageURLs.filter { SupportedImageFormats.isSupported(url: $0) },
+                folderURL: folderURL,
+                forceFullScan: forceFullScan
+            )
+        }
     }
 
     // MARK: - Face Group Thumbnail with Actions
@@ -321,7 +432,7 @@ struct FaceBarView: View {
             image: viewModel.thumbnailImage(for: thumbnailFaceID(for: group)),
             isMultiSelected: multiSelectedGroupIDs.contains(group.id),
             isHighlighted: highlightedGroupID == group.id,
-            isExpanded: true
+            isExpanded: isExpanded
         )
         .onTapGesture {
             if NSEvent.modifierFlags.contains(.command) {
@@ -446,50 +557,38 @@ struct FaceBarView: View {
         .accessibilityValue(viewModel.scanProgress)
     }
 
-    /// Not scanned yet → camera scan button.
+    /// Not scanned yet → general scan button (uses Face / Jersey toggles beside it).
     private var scanCameraButton: some View {
         Button {
-            guard let folderURL else { return }
-            let forceFullScan = NSEvent.modifierFlags.contains(.option)
-            viewModel.scanFolder(imageURLs: imageURLs.filter { SupportedImageFormats.isSupported(url: $0) }, folderURL: folderURL, forceFullScan: forceFullScan)
+            triggerConfiguredScan()
         } label: {
             VStack(spacing: 2) {
                 Image(systemName: "camera.viewfinder")
-                    .font(.system(size: 20))
-                Text("Faces")
-                    .font(.system(size: 10))
+                    .font(.system(size: 18))
+                Text("Scan")
+                    .font(.system(size: 9.5))
             }
-            .frame(width: 56, height: 56)
+            .frame(width: 44, height: 48)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier("scanFaces")
-        .disabled(viewModel.isScanning)
-        .help(viewModel.isScanning
-              ? "Another folder is being face-scanned. Follow or cancel it in Activity."
-              : "Scan faces in new images without jersey OCR. Option+click to force a full face rescan.")
+        .disabled(!canStartConfiguredScan)
+        .help(scanButtonTooltip)
         .contextMenu { rescanMenuItems }
     }
 
-    private var jerseyScanButton: some View {
-        Button {
-            guard let folderURL else { return }
-            confirmFaceAndJerseyScan(viewModel: viewModel, imageURLs: imageURLs, folderURL: folderURL)
-        } label: {
-            VStack(spacing: 2) {
-                Image(systemName: "tshirt")
-                    .font(.system(size: 20))
-                Text("Faces + Jerseys")
-                    .font(.system(size: 9))
-            }
-            .frame(width: 82, height: 56)
-            .contentShape(Rectangle())
+    private var scanButtonTooltip: String {
+        if viewModel.isScanning {
+            return "Another folder is being face-scanned. Follow or cancel it in Activity."
         }
-        .buttonStyle(.plain)
-        .disabled(folderURL == nil || viewModel.isScanning || !viewModel.faceModelAvailability.isAvailable)
-        .help("Scan this folder for faces and jersey numbers. Jersey OCR takes longer than a face-only scan.")
-        .accessibilityLabel("Scan faces and jersey numbers")
-        .accessibilityIdentifier("scanFacesAndJerseys")
+        if !scanFacesEnabled && !scanJerseysEnabled {
+            return "Enable Faces or Jerseys next to Scan to start."
+        }
+        if scanJerseysEnabled {
+            return "Scan this folder for faces and jersey numbers (jersey OCR takes longer)."
+        }
+        return "Scan faces in new images. Option+click to force a full face rescan."
     }
 
     /// Scan done with both named & unnamed groups → Refine. Auto-merges confident matches,
@@ -535,12 +634,10 @@ struct FaceBarView: View {
     }
 
     /// Refine complete (or nothing to refine) → green checkmark. Hover reveals a Rescan
-    /// affordance; clicking scans for new images (Option-click forces a full rescan).
+    /// affordance; clicking scans according to the Face/Jersey toggles (Option-click forces a full rescan).
     private var doneButton: some View {
         Button {
-            guard let folderURL else { return }
-            let forceFullScan = NSEvent.modifierFlags.contains(.option)
-            viewModel.scanFolder(imageURLs: imageURLs.filter { SupportedImageFormats.isSupported(url: $0) }, folderURL: folderURL, forceFullScan: forceFullScan)
+            triggerConfiguredScan()
         } label: {
             ZStack {
                 if refinementCount > 0 {
@@ -551,27 +648,25 @@ struct FaceBarView: View {
                         .padding(.vertical, 2)
                         .background(Color.green)
                         .clipShape(Capsule())
-                        .offset(x: 16, y: -16)
+                        .offset(x: 14, y: -14)
                 }
                 VStack(spacing: 2) {
                     Image(systemName: isHoveringDone ? "arrow.clockwise.circle" : "checkmark.circle.fill")
-                        .font(.system(size: 20))
+                        .font(.system(size: 18))
                         .foregroundStyle(isHoveringDone ? Color.accentColor : .green)
-                    Text(isHoveringDone ? "Rescan" : "Done")
-                        .font(.system(size: 10))
+                    Text(isHoveringDone ? "Scan" : "Done")
+                        .font(.system(size: 9.5))
                         .foregroundStyle(isHoveringDone ? Color.accentColor : .secondary)
                 }
-                .frame(width: 56, height: 56)
+                .frame(width: 44, height: 48)
             }
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .onHover { isHoveringDone = $0 }
         .accessibilityIdentifier("face.scanComplete")
-        .disabled(viewModel.isScanning)
-        .help(viewModel.isScanning
-              ? "Another folder is being face-scanned. Follow or cancel it in Activity."
-              : "Scan faces in new images without jersey OCR. Option+click to force a full face rescan.")
+        .disabled(!canStartConfiguredScan)
+        .help(scanButtonTooltip)
         .contextMenu { rescanMenuItems }
     }
 

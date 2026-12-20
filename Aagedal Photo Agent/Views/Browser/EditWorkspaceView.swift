@@ -1205,6 +1205,8 @@ struct EditWorkspaceView: View {
                  .processVariablesSelected, .processVariablesAll, .transcribeVoiceMemosSelected,
                  .showTemplatePalette, .applyTemplateShortcut,
                  .writeAllPendingMetadata, .openCaptionWorkspace,
+                 .openPlanningWorkspace, .openDeliverWorkspace,
+                 .openImageAnalysis, .openComparison, .openMetadataReview,
                  .renderAndSignSelected, .copyIPTCMetadata, .pasteIPTCMetadata,
                  .showVariableReference, .showRawMetadata, .showStructuredKeywords,
                  .showKnownPeopleDatabase, .revealFolderInSidebar, .browserTab,

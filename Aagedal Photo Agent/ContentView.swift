@@ -11,13 +11,15 @@ enum MainViewMode {
     /// Deadline UI is deferred to 3.1; keep its implementation and saved data intact.
     static let isDeadlineAvailable = false
 
-    case browser           // Normal photo browsing
-    case caption           // Keyboard-first, sidecar-safe captioning workspace
+    case planning          // Personal mission & metadata planning calendar/timeline
+    case browser           // Organize (default): photo browsing + batch rating & metadata
+    case caption           // Review: single-image focus with per-photo metadata on the right
     case deadline          // Delivery preflight and fix-next workspace
+    case deliver           // Export files & optional FTP upload workspace
     case metadataReview    // Folder-wide metadata comparison list
     case imageAnalysis     // Source-bound evidence and OSINT workspace
     case comparison        // Revision-bound two-image comparison workspace
-    case editing           // Dedicated image editing workspace
+    case editing           // Develop: dedicated GPU image editing workspace
     case faceManagement    // Expanded face management (existing)
     case peopleDatabase    // Known People database view
 }
@@ -291,7 +293,7 @@ extension MainViewMode {
     /// that would trash, move, rename, rotate, or rewrite the files of that hidden selection (and
     /// so remove the evidence or change its source bytes) are ignored while Analysis is shown.
     func suppressesHiddenSelectionCommand(_ command: AppCommand) -> Bool {
-        guard self == .imageAnalysis else { return false }
+        guard self == .imageAnalysis || self == .planning else { return false }
         switch command {
         case .deleteSelected, .moveRejectedToFolder,
              .rotateClockwise, .rotateCounterclockwise,
@@ -370,6 +372,8 @@ private struct SafetyAndCullingHandlers: ViewModifier {
                      .processVariablesSelected, .processVariablesAll, .transcribeVoiceMemosSelected,
                      .showTemplatePalette, .applyTemplateShortcut, .applyDevelopTemplate,
                      .writeAllPendingMetadata, .openCaptionWorkspace,
+                     .openPlanningWorkspace, .openDeliverWorkspace,
+                     .openImageAnalysis, .openComparison, .openMetadataReview,
                      .renderAndSignSelected, .copyIPTCMetadata, .pasteIPTCMetadata,
                      .showVariableReference, .showRawMetadata, .showStructuredKeywords,
                      .showKnownPeopleDatabase, .revealFolderInSidebar, .browserTab,
@@ -469,6 +473,7 @@ struct ContentView: View {
     @State private var saveDevelopTemplateIncludesCrop = true
     @AppStorage(UserDefaultsKeys.metadataPanelWidth) private var metadataPanelWidth: Double = 320
     @State private var mainViewMode: MainViewMode = .browser
+    @State private var missionPlanStore = MissionPlanStore.shared
     @State private var deadlineProfileLibrary: DeadlineProfileLibraryModel
     @State private var deadlineRenameRecipeLibrary = BatchRenameRecipeLibraryModel()
     @State private var deadlineLiveSnapshot = DeadlinePreflightLiveSnapshotModel()
@@ -480,6 +485,9 @@ struct ContentView: View {
     @State private var lastNonPeopleViewMode: MainViewMode = .browser
     @State private var navigationSplitViewVisibility: NavigationSplitViewVisibility = .all
     @State private var navigationSplitViewVisibilityBeforeAnalysis: NavigationSplitViewVisibility?
+    @State private var expandedWorkspaceBarAnchorX: CGFloat?
+    @State private var collapsedWorkspaceUncompensatedOriginX: CGFloat?
+    @State private var collapsedWorkspaceLeadingSpacerWidth: CGFloat = 0
     /// Defers the Develop transition until the separate full-screen window has
     /// actually been ordered out. Building the editor underneath that key,
     /// always-on-top window can leave AppKit focus handling wedged.
@@ -687,6 +695,7 @@ struct ContentView: View {
                 }
             )
             .toolbar { toolbarContent }
+            .toolbar(removing: .title)
             .navigationTitle(browserViewModel.currentFolderName ?? "Aagedal Photo Agent")
             .modifier(ContentViewModifiers(
                 panes: panes,
@@ -732,8 +741,8 @@ struct ContentView: View {
                 }
             }
             .onChange(of: mainViewMode) { oldMode, newMode in
-                let oldUsesFocusedWorkspace = oldMode == .caption || oldMode == .imageAnalysis || oldMode == .comparison
-                let newUsesFocusedWorkspace = newMode == .caption || newMode == .imageAnalysis || newMode == .comparison
+                let oldUsesFocusedWorkspace = oldMode == .planning || oldMode == .caption || oldMode == .imageAnalysis || oldMode == .comparison || oldMode == .deliver
+                let newUsesFocusedWorkspace = newMode == .planning || newMode == .caption || newMode == .imageAnalysis || newMode == .comparison || newMode == .deliver
                 if !oldUsesFocusedWorkspace, newUsesFocusedWorkspace {
                     navigationSplitViewVisibilityBeforeAnalysis = navigationSplitViewVisibility
                     navigationSplitViewVisibility = .detailOnly
@@ -741,6 +750,9 @@ struct ContentView: View {
                     navigationSplitViewVisibility = navigationSplitViewVisibilityBeforeAnalysis ?? .all
                     navigationSplitViewVisibilityBeforeAnalysis = nil
                 }
+            }
+            .onChange(of: navigationSplitViewVisibility) { _, newVisibility in
+                syncCollapsedWorkspaceLeadingSpacer(for: newVisibility)
             }
             .onChange(of: importViewModel.isImporting) { _, isImporting in
                 BackgroundOperationMonitor.shared.isImporting = isImporting
@@ -1267,6 +1279,8 @@ struct ContentView: View {
                      .processVariablesSelected, .processVariablesAll, .transcribeVoiceMemosSelected,
                      .showTemplatePalette, .applyTemplateShortcut, .applyDevelopTemplate,
                      .writeAllPendingMetadata, .openCaptionWorkspace,
+                     .openPlanningWorkspace, .openDeliverWorkspace,
+                     .openImageAnalysis, .openComparison, .openMetadataReview,
                      .renderAndSignSelected, .copyIPTCMetadata, .pasteIPTCMetadata,
                      .showVariableReference, .showRawMetadata, .showStructuredKeywords,
                      .showKnownPeopleDatabase, .revealFolderInSidebar,
@@ -1299,6 +1313,14 @@ struct ContentView: View {
             .onReceive(NotificationCenter.default.publisher(for: .templatesStorageDidChange)) { _ in
                 templateViewModel.loadTemplates()
                 developTemplateViewModel.loadTemplates()
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .folderMissionContextDidChange)) { notification in
+                if let changedFolder = notification.object as? URL,
+                   changedFolder.standardizedFileURL == browserViewModel.currentFolderURL?.standardizedFileURL {
+                    browserViewModel.refreshFolderMissionContext()
+                } else if notification.object == nil {
+                    browserViewModel.refreshFolderMissionContext()
+                }
             }
             .onChange(of: commandRouter.latestDelivery) { _, delivery in
                 guard let delivery, !CaptionWorkspaceFlushCoordinator.shared.isTransitioning,
@@ -1367,6 +1389,20 @@ struct ContentView: View {
                     prepareSelectedVoiceMemoBatch()
                 case .openCaptionWorkspace:
                     openCaptionWorkspace()
+                case .openPlanningWorkspace:
+                    openPlanningWorkspace()
+                case .openDeliverWorkspace:
+                    openDeliverWorkspace()
+                case .openImageAnalysis:
+                    openImageAnalysis()
+                case .openComparison:
+                    openComparison()
+                case .openMetadataReview:
+                    performAfterCaptionFlush {
+                        leaveEditWorkspaceIfNeeded {
+                            mainViewMode = .metadataReview
+                        }
+                    }
                 case .renderAndSignSelected:
                     renderAndSignSelected()
                 case .copyIPTCMetadata:
@@ -1561,8 +1597,60 @@ struct ContentView: View {
             }
 
             switch mainViewMode {
+            case .planning:
+                PlanningWorkspaceView(
+                    store: missionPlanStore,
+                    templates: templateViewModel.templates,
+                    activeFolderURL: browserViewModel.currentFolderURL,
+                    onOpenFolder: { folderURL in
+                        openFolderInActivePane(folderURL, revealInSidebar: true)
+                        mainViewMode = .browser
+                    },
+                    onApplyMissionToCurrentFolder: { mission in
+                        linkMissionToCurrentFolder(mission)
+                    }
+                )
             case .browser:
                 browserAndMetadataPanel
+            case .deliver:
+                DeliverWorkspaceView(
+                    browserViewModel: browserViewModel,
+                    onAdvancedExport: { urls in
+                        guard !urls.isEmpty else { return }
+                        browserViewModel.selectedImageIDs = Set(urls)
+                        showAdvancedExportSelected()
+                    },
+                    onRenderEdited: { urls in
+                        guard !urls.isEmpty else { return }
+                        renderAndSaveEditedFolder(urls: urls)
+                    },
+                    onSaveAsJPEG: { urls in
+                        guard !urls.isEmpty else { return }
+                        browserViewModel.selectedImageIDs = Set(urls)
+                        saveSelectedAs(format: .jpeg)
+                    },
+                    onSaveAsPNG: { urls in
+                        guard !urls.isEmpty else { return }
+                        browserViewModel.selectedImageIDs = Set(urls)
+                        saveSelectedAs(format: .png)
+                    },
+                    onRenderAndSign: { urls in
+                        guard !urls.isEmpty else { return }
+                        browserViewModel.selectedImageIDs = Set(urls)
+                        renderAndSignSelected()
+                    },
+                    onUploadFTP: { urls in
+                        guard !urls.isEmpty else { return }
+                        performAfterMetadataFileOperation {
+                            ftpUploadItem = FTPUploadItem(urls: urls)
+                        }
+                    },
+                    onInspectInReview: { imageURL in
+                        browserViewModel.selectedImageIDs = [imageURL]
+                        browserViewModel.lastClickedImageURL = imageURL
+                        openCaptionWorkspace()
+                    }
+                )
             case .caption:
                 CaptionWorkspaceView(
                     metadataViewModel: metadataViewModel,
@@ -2216,6 +2304,43 @@ struct ContentView: View {
         }
     }
 
+    private func openPlanningWorkspace() {
+        guard mainViewMode != .planning else { return }
+        performAfterCaptionFlush {
+            leaveEditWorkspaceIfNeeded {
+                mainViewMode = .planning
+            }
+        }
+    }
+
+    private func openDeliverWorkspace() {
+        guard mainViewMode != .deliver else { return }
+        performAfterCaptionFlush {
+            leaveEditWorkspaceIfNeeded {
+                mainViewMode = .deliver
+            }
+        }
+    }
+
+    private func linkMissionToCurrentFolder(_ mission: PlannedMission) {
+        guard let folderURL = browserViewModel.currentFolderURL else { return }
+        Task {
+            let context = mission.makeFolderContext()
+            try? await FolderMissionContextService.shared.save(context, to: folderURL)
+            if let roster = mission.matchConfiguration?.makeMatchRoster(for: folderURL) {
+                _ = try? await MatchRosterService.shared.save(roster, requestID: UUID())
+            }
+            await MainActor.run {
+                missionPlanStore.recordIngestedFolder(folderURL, for: mission.id)
+                browserViewModel.refreshFolderMissionContext()
+                browserViewModel.fileOperationNotice = FileOperationNotice(
+                    message: "Linked mission \"\(mission.title)\" to \(folderURL.lastPathComponent).",
+                    systemImage: "calendar.badge.checkmark"
+                )
+            }
+        }
+    }
+
     private func openCaptionWorkspace() {
         guard mainViewMode != .caption else { return }
         leaveEditWorkspaceIfNeeded {
@@ -2799,75 +2924,24 @@ struct ContentView: View {
     }
 
     private func returnToBrowserWorkspace() {
-        leaveEditWorkspaceIfNeeded {
-            mainViewMode = .browser
-            browserViewModel.shouldRestoreGridFocus = true
+        performAfterCaptionFlush {
+            leaveEditWorkspaceIfNeeded {
+                mainViewMode = .browser
+                browserViewModel.shouldRestoreGridFocus = true
+            }
         }
     }
 
-    /// Workspace navigation is independent of the browser's saved pane layout.
-    /// Isolated in its own view so selection changes don't invalidate `ContentView.body`.
-    private var workspaceMenu: some View {
-        WorkspaceMenuView(
+    private var primaryWorkspaceBar: some View {
+        PrimaryWorkspaceSwitcherView(
             mainViewMode: mainViewMode,
             browserViewModel: browserViewModel,
-            onSelectBrowser: returnToBrowserWorkspace,
+            onSelectPlanning: openPlanningWorkspace,
+            onSelectOrganize: returnToBrowserWorkspace,
             onSelectDevelop: openEditWorkspace,
-            onSelectCaption: openCaptionWorkspace,
-            onSelectDeadline: openDeadlineWorkspace,
-            onSelectAnalysis: openImageAnalysis,
-            onSelectComparison: openComparison,
-            onSelectMetadataReview: {
-                leaveEditWorkspaceIfNeeded {
-                    mainViewMode = .metadataReview
-                }
-            }
+            onSelectReview: openCaptionWorkspace,
+            onSelectDeliver: openDeliverWorkspace
         )
-    }
-
-    /// Layout changes only rearrange the browser panes; they never switch workspaces.
-    /// Tabs can also be dragged onto any pane edge to split it (BrowserPaneContainer).
-    private var paneLayoutMenu: some View {
-        Menu {
-            Button {
-                panes.addTab()
-            } label: {
-                Label("New Tab", systemImage: "plus.square.on.square")
-            }
-            .disabled(!panes.canAddPane)
-            Button {
-                panes.splitActive(.trailing)
-            } label: {
-                Label("Split Right", systemImage: "rectangle.split.2x1")
-            }
-            .disabled(!panes.canAddPane)
-            Button {
-                panes.splitActive(.bottom)
-            } label: {
-                Label("Split Down", systemImage: "rectangle.split.1x2")
-            }
-            .disabled(!panes.canAddPane)
-            Divider()
-            Button {
-                panes.mergeAllIntoTabs()
-            } label: {
-                Label("Merge All into Tabs", systemImage: "square.on.square")
-            }
-            .disabled(panes.groupCount < 2)
-            Button(action: collapseToSinglePane) {
-                Label("Single Pane", systemImage: "rectangle")
-            }
-            .disabled(!panes.hasMultiplePanes)
-        } label: {
-            Label("Layout", systemImage: paneLayoutIcon)
-        }
-        .help("Arrange browser panes — drag a tab onto the edge of a pane to split it")
-        .accessibilityLabel("Layout")
-    }
-
-    private var paneLayoutIcon: String {
-        if panes.groupCount > 1 { return "rectangle.split.2x1" }
-        return panes.hasMultiplePanes ? "square.on.square" : "rectangle"
     }
 
     /// The editor follows the active pane only; other tabs close directly.
@@ -2940,8 +3014,67 @@ struct ContentView: View {
         }
     }
 
+    private var isNavigationSidebarCollapsed: Bool {
+        navigationSplitViewVisibility == .detailOnly
+    }
+
+    private func syncCollapsedWorkspaceLeadingSpacer(for visibility: NavigationSplitViewVisibility) {
+        if visibility == .detailOnly {
+            if let anchorX = expandedWorkspaceBarAnchorX,
+               let uncompensatedX = collapsedWorkspaceUncompensatedOriginX {
+                collapsedWorkspaceLeadingSpacerWidth = max(0, anchorX - uncompensatedX)
+            } else if let anchorX = expandedWorkspaceBarAnchorX {
+                collapsedWorkspaceLeadingSpacerWidth = max(0, anchorX - 128)
+            }
+        } else {
+            collapsedWorkspaceLeadingSpacerWidth = 0
+        }
+    }
+
+    private func handlePrimaryWorkspaceBarWindowX(_ windowX: CGFloat, windowWidth: CGFloat) {
+        guard windowWidth > 0 else { return }
+        if !isNavigationSidebarCollapsed {
+            if collapsedWorkspaceLeadingSpacerWidth != 0 {
+                collapsedWorkspaceLeadingSpacerWidth = 0
+                return
+            }
+            if expandedWorkspaceBarAnchorX == nil || abs((expandedWorkspaceBarAnchorX ?? 0) - windowX) > 0.5 {
+                expandedWorkspaceBarAnchorX = windowX
+            }
+        } else {
+            let uncompensatedX = windowX - collapsedWorkspaceLeadingSpacerWidth
+            if collapsedWorkspaceUncompensatedOriginX == nil || abs((collapsedWorkspaceUncompensatedOriginX ?? 0) - uncompensatedX) > 0.5 {
+                collapsedWorkspaceUncompensatedOriginX = uncompensatedX
+            }
+            guard let anchorX = expandedWorkspaceBarAnchorX else { return }
+            let maxSafeSpacer = max(0, windowWidth - 460)
+            let targetSpacer = min(maxSafeSpacer, max(0, anchorX - uncompensatedX))
+            if abs(targetSpacer - collapsedWorkspaceLeadingSpacerWidth) > 1.0 {
+                collapsedWorkspaceLeadingSpacerWidth = targetSpacer
+            }
+        }
+    }
+
     @ToolbarContentBuilder
     private var toolbarContent: some ToolbarContent {
+        ToolbarItem(id: "workspace-leading-spacer", placement: .navigation) {
+            Color.clear
+                .frame(width: collapsedWorkspaceLeadingSpacerWidth, height: 1)
+                .fixedSize()
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+        }
+        .sharedBackgroundVisibility(.hidden)
+
+        ToolbarItem(id: "primary-workspaces", placement: .navigation) {
+            primaryWorkspaceBar
+                .background(
+                    ToolbarWindowMinXObserver { windowX, windowWidth in
+                        handlePrimaryWorkspaceBarWindowX(windowX, windowWidth: windowWidth)
+                    }
+                )
+        }
+
         if mainViewMode == .metadataReview {
             ToolbarItem(placement: .navigation) {
                 Button(action: returnToBrowserWorkspace) {
@@ -3011,24 +3144,6 @@ struct ContentView: View {
                 .accessibilityLabel(browserViewModel.sortReversed ? "Sort ascending" : "Sort descending")
 
                 BrowserSortOrderMenu(viewModel: browserViewModel)
-            }
-        }
-
-        ToolbarItem(placement: .automatic) {
-            if mainViewMode == .browser
-                || mainViewMode == .caption
-                || mainViewMode == .deadline
-                || mainViewMode == .metadataReview
-                || mainViewMode == .imageAnalysis
-                || mainViewMode == .comparison
-                || mainViewMode == .editing {
-                workspaceMenu
-            }
-        }
-
-        ToolbarItem(placement: .automatic) {
-            if mainViewMode == .browser {
-                paneLayoutMenu
             }
         }
 
@@ -3130,74 +3245,6 @@ struct ContentView: View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
-            }
-        } else {
-            ToolbarItem(id: "folder-write-pending", placement: .secondaryAction) {
-                Button {
-                    requestWriteAllPendingMetadata()
-                } label: {
-                    Label("Write All Pending", systemImage: "square.and.arrow.down.on.square")
-                }
-                .accessibilityLabel("Write All Pending")
-                .accessibilityIdentifier("toolbar.writeAllPending")
-                .help("Write all pending sidecar changes to image files")
-                .disabled(!browserViewModel.hasImages)
-            }
-
-            ToolbarItem(id: "folder-process-variables", placement: .secondaryAction) {
-                Button {
-                    performAfterCaptionFlush {
-                        metadataViewModel.processVariablesInFolder(images: browserViewModel.images)
-                    }
-                } label: {
-                    Label("Process Variables in Folder", systemImage: "curlybraces")
-                }
-                .accessibilityLabel("Process Variables in Folder")
-                .accessibilityIdentifier("toolbar.processVariables")
-                .help("Resolve placeholders across this folder and save the resulting metadata using your configured write mode, including other pending editorial changes.")
-                .disabled(!browserViewModel.hasImages)
-            }
-
-            ToolbarItem(id: "folder-people-database", placement: .secondaryAction) {
-                Button {
-                    togglePeopleDatabase()
-                } label: {
-                    Label("People Database", systemImage: "person.text.rectangle")
-                        .labelStyle(.iconOnly)
-                }
-                .accessibilityLabel("People Database")
-                .accessibilityIdentifier("toolbar.peopleDatabase")
-                .help("Open Known People database")
-            }
-
-            ToolbarItem(id: "folder-edit-workspace", placement: .secondaryAction) {
-                Button {
-                    toggleEditWorkspace()
-                } label: {
-                    Label(
-                        mainViewMode == .editing ? "Return to Browser" : "Edit Workspace",
-                        systemImage: mainViewMode == .editing
-                            ? "xmark.circle.fill"
-                            : "slider.horizontal.3"
-                    )
-                    .labelStyle(.iconOnly)
-                }
-                .accessibilityLabel(mainViewMode == .editing ? "Return to Browser" : "Edit Workspace")
-                .accessibilityIdentifier("toolbar.editWorkspace")
-                .help(mainViewMode == .editing ? "Return to browser workspace" : "Open edit workspace")
-                .disabled(browserViewModel.visibleImageCount == 0)
-            }
-
-            ToolbarItem(id: "folder-render-save", placement: .secondaryAction) {
-                Button {
-                    renderAndSaveEditedFolder()
-                } label: {
-                    Label("Render and Save Folder", systemImage: "photo.badge.arrow.down")
-                }
-                .accessibilityLabel("Render and Save Folder")
-                .accessibilityIdentifier("toolbar.renderAndSave")
-                .help("Render every photo in the folder with the export format, size and location set in Settings")
-                .disabled(!browserViewModel.hasImages || isRenderingEditedFolder)
             }
         }
     }
@@ -5452,6 +5499,8 @@ struct ContentViewModifiers: ViewModifier {
              .processVariablesSelected, .processVariablesAll, .transcribeVoiceMemosSelected,
              .showTemplatePalette, .applyTemplateShortcut, .applyDevelopTemplate,
              .writeAllPendingMetadata, .openCaptionWorkspace,
+             .openPlanningWorkspace, .openDeliverWorkspace,
+             .openImageAnalysis, .openComparison, .openMetadataReview,
              .renderAndSignSelected, .copyIPTCMetadata, .pasteIPTCMetadata,
              .showVariableReference, .showRawMetadata, .showStructuredKeywords,
              .showKnownPeopleDatabase, .revealFolderInSidebar, .browserTab,
@@ -5888,103 +5937,183 @@ private struct BrowserImageFacesSection: View {
     }
 }
 
-/// Isolated workspace switcher toolbar menu so selection-dependent menu item enablement
-/// doesn't invalidate `ContentView.body` or observe `visibleImages`.
-private struct WorkspaceMenuView: View {
+/// Five-stage primary toolbar switcher: Planning · Organize · Develop · Review · Deliver.
+private struct PrimaryWorkspaceSwitcherView: View {
     let mainViewMode: MainViewMode
     let browserViewModel: BrowserViewModel
-    let onSelectBrowser: () -> Void
+    let onSelectPlanning: () -> Void
+    let onSelectOrganize: () -> Void
     let onSelectDevelop: () -> Void
-    let onSelectCaption: () -> Void
-    let onSelectDeadline: () -> Void
-    let onSelectAnalysis: () -> Void
-    let onSelectComparison: () -> Void
-    let onSelectMetadataReview: () -> Void
+    let onSelectReview: () -> Void
+    let onSelectDeliver: () -> Void
 
-    private var hasAnalyzableSelection: Bool {
-        guard browserViewModel.selectedImageCount > 0 else { return false }
-        let indexed = browserViewModel.urlToImageIndex
-        return browserViewModel.selectedImageIDs.contains {
-            indexed[$0] != nil && SupportedImageFormats.isSupported(url: $0)
-        }
+    private enum PrimaryTab: String, CaseIterable, Identifiable {
+        case planning = "Planning"
+        case organize = "Organize"
+        case develop = "Develop"
+        case review = "Review"
+        case deliver = "Deliver"
+
+        var id: String { rawValue }
     }
 
-    private var canCompareSelection: Bool {
-        guard browserViewModel.selectedImageCount == 2 else { return false }
-        let visible = browserViewModel.urlToVisibleIndex
-        return browserViewModel.selectedImageIDs.allSatisfy {
-            visible[$0] != nil && SupportedImageFormats.isSupported(url: $0)
+    private var activeTab: PrimaryTab? {
+        switch mainViewMode {
+        case .planning: return .planning
+        case .browser: return .organize
+        case .editing: return .develop
+        case .caption: return .review
+        case .deliver: return .deliver
+        default: return nil
         }
     }
 
     var body: some View {
-        Menu {
-            Button(action: onSelectBrowser) {
-                Label("Browser", systemImage: mainViewMode == .browser ? "checkmark" : "photo.on.rectangle")
-            }
-
-            Button(action: onSelectDevelop) {
-                Label("Develop", systemImage: mainViewMode == .editing ? "checkmark" : "slider.horizontal.3")
-            }
-            .disabled(!browserViewModel.hasVisiblePhoto)
-
-            Divider()
-            Button(action: onSelectCaption) {
-                Label(
-                    "Caption Workspace",
-                    systemImage: mainViewMode == .caption ? "checkmark" : "text.below.photo"
-                )
-            }
-            .disabled(!browserViewModel.hasVisiblePhoto)
-
-            if MainViewMode.isDeadlineAvailable {
-                Button(action: onSelectDeadline) {
-                    Label(
-                        "Deadline Workspace",
-                        systemImage: mainViewMode == .deadline ? "checkmark" : "paperplane"
-                    )
-                }
-                .disabled(!browserViewModel.hasVisiblePhoto)
-            }
-
-            Button(action: onSelectAnalysis) {
-                Label(
-                    "Image Analysis",
-                    systemImage: mainViewMode == .imageAnalysis
-                        ? "checkmark"
-                        : "waveform.path.ecg.rectangle"
-                )
-            }
-            .disabled(!hasAnalyzableSelection)
-
-            Button(action: onSelectComparison) {
-                Label(
-                    "Compare Two Images",
-                    systemImage: mainViewMode == .comparison
-                        ? "checkmark"
-                        : "rectangle.split.2x1"
-                )
-            }
-            .disabled(!canCompareSelection)
-
-            Button(action: onSelectMetadataReview) {
-                Label("Metadata Review", systemImage: mainViewMode == .metadataReview ? "checkmark" : "list.bullet.rectangle")
-            }
-        } label: {
-            Label("Workspace", systemImage: {
-                switch mainViewMode {
-                case .caption: "text.below.photo"
-                case .deadline: "paperplane"
-                case .imageAnalysis: "waveform.path.ecg.rectangle"
-                case .comparison: "rectangle.split.2x1"
-                case .metadataReview: "list.bullet.rectangle"
-                case .editing: "slider.horizontal.3"
-                default: "photo.on.rectangle"
-                }
-            }())
+        HStack(spacing: 2) {
+            tabButton(.planning, isDisabled: false, action: onSelectPlanning)
+            tabButton(.organize, isDisabled: false, action: onSelectOrganize)
+            tabButton(.develop, isDisabled: !browserViewModel.hasVisiblePhoto, action: onSelectDevelop)
+            tabButton(.review, isDisabled: !browserViewModel.hasVisiblePhoto, action: onSelectReview)
+            tabButton(.deliver, isDisabled: false, action: onSelectDeliver)
         }
-        .help("Switch workspace")
-        .accessibilityLabel("Workspace")
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Primary Workspaces")
+    }
+
+    private func tabButton(_ tab: PrimaryTab, isDisabled: Bool, action: @escaping () -> Void) -> some View {
+        let isSelected = activeTab == tab
+        return Button(action: action) {
+            // Reserve semibold metrics so selecting a tab never shifts sibling labels horizontally.
+            Text(tab.rawValue)
+                .font(.callout.weight(.semibold))
+                .hidden()
+                .overlay {
+                    Text(tab.rawValue)
+                        .font(.callout.weight(isSelected ? .semibold : .regular))
+                        .foregroundStyle(isSelected ? Color.white : (isDisabled ? Color.secondary.opacity(0.5) : Color.primary))
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 4)
+                .background(
+                    isSelected ? Color.accentColor : Color.clear,
+                    in: RoundedRectangle(cornerRadius: 6)
+                )
+        }
+        .buttonStyle(.plain)
+        .disabled(isDisabled)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+}
+
+/// Reports the window-space horizontal origin of a toolbar view whenever toolbar layout,
+/// sidebar width, or window size changes so the workspace bar stays locked in place across modes.
+private struct ToolbarWindowMinXObserver: NSViewRepresentable {
+    let onChange: @MainActor (CGFloat, CGFloat) -> Void
+
+    func makeNSView(context: Context) -> ObserverView {
+        let view = ObserverView()
+        view.onChange = onChange
+        return view
+    }
+
+    func updateNSView(_ nsView: ObserverView, context: Context) {
+        nsView.onChange = onChange
+        nsView.scheduleReport()
+    }
+
+    final class ObserverView: NSView {
+        var onChange: (@MainActor (CGFloat, CGFloat) -> Void)?
+        private nonisolated(unsafe) var observers: [NSObjectProtocol] = []
+        private var lastReportedX: CGFloat?
+        private var lastReportedWindowWidth: CGFloat?
+        private var pendingReport = false
+
+        deinit {
+            for observer in observers {
+                NotificationCenter.default.removeObserver(observer)
+            }
+        }
+
+        override func viewWillMove(toWindow newWindow: NSWindow?) {
+            if newWindow == nil {
+                for observer in observers {
+                    NotificationCenter.default.removeObserver(observer)
+                }
+                observers.removeAll()
+            }
+            super.viewWillMove(toWindow: newWindow)
+        }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            rebindObservers()
+            scheduleReport()
+        }
+
+        override func layout() {
+            super.layout()
+            scheduleReport()
+        }
+
+        private func rebindObservers() {
+            for observer in observers {
+                NotificationCenter.default.removeObserver(observer)
+            }
+            observers.removeAll()
+
+            guard let window else { return }
+
+            let center = NotificationCenter.default
+            var ancestor: NSView? = self
+            var depth = 0
+            while let current = ancestor, depth < 6 {
+                current.postsFrameChangedNotifications = true
+                let token = center.addObserver(
+                    forName: NSView.frameDidChangeNotification,
+                    object: current,
+                    queue: .main
+                ) { [weak self] _ in
+                    MainActor.assumeIsolated {
+                        self?.scheduleReport()
+                    }
+                }
+                observers.append(token)
+                ancestor = current.superview
+                depth += 1
+            }
+
+            let resizeToken = center.addObserver(
+                forName: NSWindow.didResizeNotification,
+                object: window,
+                queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    self?.scheduleReport()
+                }
+            }
+            observers.append(resizeToken)
+        }
+
+        func scheduleReport() {
+            guard !pendingReport else { return }
+            pendingReport = true
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.pendingReport = false
+                guard let window = self.window else { return }
+                let windowX = self.convert(NSPoint.zero, to: nil).x
+                let windowWidth = window.frame.width
+                if let lastX = self.lastReportedX,
+                   let lastW = self.lastReportedWindowWidth,
+                   abs(lastX - windowX) <= 0.5,
+                   abs(lastW - windowWidth) <= 0.5 {
+                    return
+                }
+                self.lastReportedX = windowX
+                self.lastReportedWindowWidth = windowWidth
+                self.onChange?(windowX, windowWidth)
+            }
+        }
     }
 }
 
@@ -6077,6 +6206,8 @@ private struct SidebarTechnicalInspectorSection: View {
                      .processVariablesSelected, .processVariablesAll, .transcribeVoiceMemosSelected,
                      .showTemplatePalette, .applyTemplateShortcut, .applyDevelopTemplate,
                      .writeAllPendingMetadata, .openCaptionWorkspace,
+                     .openPlanningWorkspace, .openDeliverWorkspace,
+                     .openImageAnalysis, .openComparison, .openMetadataReview,
                      .renderAndSignSelected, .copyIPTCMetadata, .pasteIPTCMetadata,
                      .showVariableReference, .showRawMetadata, .showStructuredKeywords,
                      .showKnownPeopleDatabase, .revealFolderInSidebar, .browserTab,
