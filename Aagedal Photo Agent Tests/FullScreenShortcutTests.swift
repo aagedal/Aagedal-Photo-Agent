@@ -174,6 +174,55 @@ struct FullScreenLoadingRecoveryTests {
         let originalFailure = FullScreenLoadFailure(url: url, isRenderingEdits: false)
         #expect(originalFailure.details.contains("Preview mode: Original"))
     }
+
+    @Test("FullScreenLoadRequest rejects pre-cancelled or superseded navigation tasks before touching state")
+    func loadRequestGuardsRapidNavigation() {
+        let photoA = URL(fileURLWithPath: "/tmp/photo-a.cr3")
+        let photoB = URL(fileURLWithPath: "/tmp/photo-b.cr3")
+
+        let reqAEdited = FullScreenLoadRequest(url: photoA, renderEdits: true)
+        let reqBEdited = FullScreenLoadRequest(url: photoB, renderEdits: true)
+        let reqAOriginal = FullScreenLoadRequest(url: photoA, renderEdits: false)
+
+        #expect(FullScreenLoadRequest.shouldStart(requested: reqAEdited, current: reqAEdited, isTaskCancelled: false))
+        // Pre-cancelled task targeting the same photo (e.g. A -> B -> A) must never clobber the live task.
+        #expect(!FullScreenLoadRequest.shouldStart(requested: reqAEdited, current: reqAEdited, isTaskCancelled: true))
+        // Superseded navigation target (B arrived before A's task ran) must be rejected.
+        #expect(!FullScreenLoadRequest.shouldStart(requested: reqAEdited, current: reqBEdited, isTaskCancelled: false))
+        // Superseded edit-mode toggle must be rejected.
+        #expect(!FullScreenLoadRequest.shouldStart(requested: reqAEdited, current: reqAOriginal, isTaskCancelled: false))
+    }
+
+    @Test("FullScreenImageView binds Phase 2 cancellation and guards pre-cancelled loadImage calls")
+    func rapidNavigationLoadLifecycleContract() throws {
+        let workspace = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let source = try String(
+            contentsOf: workspace.appendingPathComponent(
+                "Aagedal Photo Agent/Views/Browser/FullScreenImageView.swift"
+            ),
+            encoding: .utf8
+        )
+
+        #expect(source.contains(".onChange(of: loadRequest)"))
+        #expect(source.contains("imageCache.prioritizeForegroundNavigation(to: newURL)"))
+        #expect(source.contains(".task(id: loadRequest)"))
+        #expect(source.contains("FullScreenLoadRequest.shouldStart("))
+
+        let loadImageSection = try #require(source.slice(
+            from: "private func loadImage() async",
+            through: "private func loadFullResIfNeeded()"
+        ))
+        // Entry cancellation check runs before bumping renderGeneration or cancelling fullLoadTask.
+        let entryGuard = try #require(loadImageSection.range(of: "guard !Task.isCancelled else { return }"))
+        let generationBump = try #require(loadImageSection.range(of: "renderGeneration += 1"))
+        #expect(entryGuard.lowerBound < generationBump.lowerBound)
+        // Phase 2 is structurally bound to loadImage's cancellation so edited RAWs cancel on nav.
+        #expect(loadImageSection.contains("await withTaskCancellationHandler"))
+        #expect(loadImageSection.contains("phase2Task.cancel()"))
+        #expect(loadImageSection.contains("decodedForegroundEditedPreview("))
+    }
 }
 
 @Suite("Profile-derived rating and label menu shortcuts")
@@ -556,6 +605,70 @@ struct FullScreenWindowSpaceAndFacePreviewTests {
         #expect(complete == .idle)
         #expect(complete.centerOverlayText == nil)
         #expect(!complete.showsBadgeSpinner)
+        #expect(complete.compactStatusText == nil)
+
+        // Unedited thumbnail while high-resolution image is still loading -> compact corner indicator only.
+        let uneditedHiRes = FullScreenLoadingIndicatorState.resolve(
+            isVideo: false,
+            hasFailure: false,
+            hasDisplayedCurrentURL: true,
+            isRenderingFullPreview: true,
+            displayedImageMatchesEditMode: true,
+            renderEdits: true,
+            hasEdits: false
+        )
+        #expect(uneditedHiRes == .loadingHighResolution)
+        #expect(uneditedHiRes.centerOverlayText == nil)
+        #expect(uneditedHiRes.showsBadgeSpinner)
+        #expect(uneditedHiRes.compactStatusText == "Loading high-res…")
+
+        // Hidden-overlay loading feedback stays active for edited, unedited, zoom hires, and video loads,
+        // and disappears cleanly once the sharp image is loaded.
+        #expect(
+            FullScreenLoadingIndicatorState.hiddenOverlayLoadingText(
+                isVideo: false,
+                isVideoLoading: false,
+                imageState: upgradingEditedThumb,
+                isLoadingHires: false,
+                zoomScale: 1.0
+            ) == "Rendering edits…"
+        )
+        #expect(
+            FullScreenLoadingIndicatorState.hiddenOverlayLoadingText(
+                isVideo: false,
+                isVideoLoading: false,
+                imageState: uneditedHiRes,
+                isLoadingHires: false,
+                zoomScale: 1.0
+            ) == "Loading high-res…"
+        )
+        #expect(
+            FullScreenLoadingIndicatorState.hiddenOverlayLoadingText(
+                isVideo: false,
+                isVideoLoading: false,
+                imageState: complete,
+                isLoadingHires: true,
+                zoomScale: 2.0
+            ) == "Loading hires…"
+        )
+        #expect(
+            FullScreenLoadingIndicatorState.hiddenOverlayLoadingText(
+                isVideo: false,
+                isVideoLoading: false,
+                imageState: complete,
+                isLoadingHires: false,
+                zoomScale: 1.0
+            ) == nil
+        )
+        #expect(
+            FullScreenLoadingIndicatorState.hiddenOverlayLoadingText(
+                isVideo: true,
+                isVideoLoading: true,
+                imageState: .idle,
+                isLoadingHires: false,
+                zoomScale: 1.0
+            ) == "Loading video…"
+        )
     }
 
     @Test("FaceSelectionState preview target resolves focused face for single and multi-select")

@@ -86,6 +86,53 @@ struct AccessibilityKeyboardAuditTests {
         #expect(view.accessibilityValue() as? String == "Not selected, Unrated, Pending metadata changes")
     }
 
+    @Test("Inactive split-pane thumbnails desaturate their selection border while preserving active border width")
+    func inactivePaneSelectionBorderIsDesaturated() throws {
+        let url = URL(fileURLWithPath: "/synthetic-split/selected.png")
+        let image = ImageFile(url: url, isICloudDownloadPending: true)
+        let service = ThumbnailService()
+        let item = ThumbnailCollectionViewItem()
+        _ = item.view
+        item.configure(
+            with: ThumbnailCellData(from: image),
+            thumbnailService: service,
+            showOriginals: true,
+            imageFile: image,
+            isSelected: true,
+            isActive: true,
+            isActivePane: true
+        )
+
+        let activeBorder = try #require(item.thumbnailView.layer?.borderColor)
+        #expect(item.thumbnailView.layer?.borderWidth == 3)
+        let expectedActive = ThumbnailItemView.selectionColors(isActivePane: true).border.cgColor
+        #expect(activeBorder == expectedActive)
+
+        // Switching focus to another split pane desaturates the border on this inactive pane's cell.
+        ThumbnailCollectionView.refreshSelection(
+            in: [item],
+            selectedIDs: [url],
+            activeURL: url,
+            isActivePane: false
+        )
+        let inactiveBorder = try #require(item.thumbnailView.layer?.borderColor)
+        let expectedInactive = ThumbnailItemView.selectionColors(isActivePane: false).border.cgColor
+        #expect(inactiveBorder == expectedInactive)
+        #expect(item.thumbnailView.layer?.borderWidth == 3)
+        let inactiveSRGB = try #require(NSColor(cgColor: inactiveBorder)?.usingColorSpace(.sRGB))
+        #expect(abs(inactiveSRGB.redComponent - inactiveSRGB.greenComponent) < 0.01)
+        #expect(abs(inactiveSRGB.greenComponent - inactiveSRGB.blueComponent) < 0.01)
+
+        // Re-activating this pane restores the accent selection border.
+        ThumbnailCollectionView.refreshSelection(
+            in: [item],
+            selectedIDs: [url],
+            activeURL: url,
+            isActivePane: true
+        )
+        #expect(item.thumbnailView.layer?.borderColor == expectedActive)
+    }
+
     @Test("shared announcements are typed fixed copy with no private interpolation surface")
     func privacySafeAccessibilityAnnouncements() throws {
         let announcements = AppAccessibilityAnnouncement.allFixedCopy

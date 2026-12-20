@@ -197,13 +197,15 @@ enum FullScreenLoadingGuidance {
     }
 }
 
-/// Pure presentation state for full-screen preview loading feedback so edited RAW renders
-/// always communicate progress clearly without obscuring already-edited thumbnails.
+/// Pure presentation state for full-screen preview loading feedback so edited and unedited
+/// high-resolution renders always communicate progress clearly — including when overlays are hidden —
+/// without obscuring already-displayed thumbnails.
 enum FullScreenLoadingIndicatorState: Equatable, Sendable {
     case idle
     case loadingCold
     case renderingEdits(showsCenterOverlay: Bool)
     case loadingOriginal(showsCenterOverlay: Bool)
+    case loadingHighResolution
 
     static func resolve(
         isVideo: Bool,
@@ -225,12 +227,12 @@ enum FullScreenLoadingIndicatorState: Equatable, Sendable {
         if !renderEdits && hasEdits {
             return .loadingOriginal(showsCenterOverlay: !displayedImageMatchesEditMode)
         }
-        return .idle
+        return .loadingHighResolution
     }
 
     var centerOverlayText: String? {
         switch self {
-        case .idle:
+        case .idle, .loadingHighResolution:
             return nil
         case .loadingCold:
             return "Loading\u{2026}"
@@ -243,11 +245,64 @@ enum FullScreenLoadingIndicatorState: Equatable, Sendable {
 
     var showsBadgeSpinner: Bool {
         switch self {
-        case .renderingEdits, .loadingOriginal:
+        case .renderingEdits, .loadingOriginal, .loadingHighResolution:
             return true
         case .idle, .loadingCold:
             return false
         }
+    }
+
+    /// Compact corner indicator text shown while loading when overlays are hidden (or for
+    /// unedited high-resolution upgrades that do not display the edit-mode badge).
+    var compactStatusText: String? {
+        switch self {
+        case .idle:
+            return nil
+        case .loadingCold:
+            return "Loading\u{2026}"
+        case .renderingEdits:
+            return "Rendering edits\u{2026}"
+        case .loadingOriginal:
+            return "Loading original\u{2026}"
+        case .loadingHighResolution:
+            return "Loading high-res\u{2026}"
+        }
+    }
+
+    static func hiddenOverlayLoadingText(
+        isVideo: Bool,
+        isVideoLoading: Bool,
+        imageState: Self,
+        isLoadingHires: Bool,
+        zoomScale: CGFloat
+    ) -> String? {
+        if isVideo {
+            return isVideoLoading ? "Loading video\u{2026}" : nil
+        }
+        if let text = imageState.compactStatusText {
+            return text
+        }
+        if isLoadingHires && zoomScale > 1.0 {
+            return "Loading hires\u{2026}"
+        }
+        return nil
+    }
+}
+
+struct FullScreenLoadRequest: Equatable, Sendable {
+    let url: URL?
+    let renderEdits: Bool
+
+    /// A `.task(id:)` invocation may only mutate viewer state and start a load if it has not
+    /// already been cancelled and still targets the currently selected photo and edit mode.
+    /// Checking this before bumping `renderGeneration` prevents a late-running cancelled task
+    /// from cancelling the active photo's `fullLoadTask` during rapid navigation.
+    static func shouldStart(
+        requested: Self,
+        current: Self,
+        isTaskCancelled: Bool
+    ) -> Bool {
+        !isTaskCancelled && requested == current
     }
 }
 
@@ -718,6 +773,7 @@ struct FullScreenImageView: View {
     @State private var renderGeneration: Int = 0
     @State private var presentationFactsRequestID: UUID?
     @State private var settingsReloadTask: Task<Void, Never>?
+    @State private var manualReloadTask: Task<Void, Never>?
 
     // Face overlay state
     @State private var showFaceRectangles: Bool = false
@@ -764,6 +820,7 @@ struct FullScreenImageView: View {
     @State private var lastDecodedSettings: CameraRawSettings?
     /// Shared linear/nearest-neighbor scaling toggle (View menu + Option+S).
     @ObservedObject private var scaling = ImageScalingController.shared
+    @State private var lastTaskURL: URL?
     @State private var lastOrientationURL: URL?
     /// Display orientation already baked into `currentImage`. This is deliberately
     /// the target display orientation, not the embedded file tag: cache hits and
@@ -779,6 +836,13 @@ struct FullScreenImageView: View {
     /// Narrow read: edits to other rows of `images` don't re-evaluate the viewer.
     private var currentImageFile: ImageFile? {
         viewModel.fullScreenImage
+    }
+
+    private var currentLoadRequest: FullScreenLoadRequest {
+        FullScreenLoadRequest(
+            url: currentImageFile?.url,
+            renderEdits: effectiveRenderEdits
+        )
     }
 
     private var isCurrentVideo: Bool {
@@ -905,6 +969,7 @@ struct FullScreenImageView: View {
     }
 
     var body: some View {
+        let loadRequest = currentLoadRequest
         GeometryReader { geometry in
             ZStack {
                 Color.black
@@ -952,23 +1017,44 @@ struct FullScreenImageView: View {
                     }
                 }
 
-                if !hideOverlays {
-                    let loadingState = FullScreenLoadingIndicatorState.resolve(
-                        isVideo: isCurrentVideo,
-                        hasFailure: loadFailure != nil,
-                        hasDisplayedCurrentURL: currentImageFile.map { displayedImageURL == $0.url } ?? true,
-                        isRenderingFullPreview: isRenderingFullPreview,
-                        displayedImageMatchesEditMode: displayedImageMatchesEditMode,
-                        renderEdits: effectiveRenderEdits,
-                        hasEdits: currentImageFile.map { $0.hasDevelopEdits || $0.hasCropEdits } ?? false
-                    )
+                let loadingState = FullScreenLoadingIndicatorState.resolve(
+                    isVideo: isCurrentVideo,
+                    hasFailure: loadFailure != nil,
+                    hasDisplayedCurrentURL: currentImageFile.map { displayedImageURL == $0.url } ?? true,
+                    isRenderingFullPreview: isRenderingFullPreview,
+                    displayedImageMatchesEditMode: displayedImageMatchesEditMode,
+                    renderEdits: effectiveRenderEdits,
+                    hasEdits: currentImageFile.map { $0.hasDevelopEdits || $0.hasCropEdits } ?? false
+                )
 
+                // Load failures remain visible even when overlays are hidden so the user
+                // always sees recovery actions instead of a silent stalled thumbnail.
+                if isCurrentVideo {
+                    if let errorMessage = videoController.loadErrorMessage,
+                       let url = currentImageFile?.url {
+                        videoLoadFailureOverlay(message: errorMessage, url: url)
+                    }
+                } else if let loadFailure {
+                    loadFailureOverlay(loadFailure)
+                }
+
+                if hideOverlays {
+                    // When overlays are hidden, keep a minimal corner pill only while a
+                    // high-resolution or edited render is actively in progress; it vanishes
+                    // as soon as the sharp image lands.
+                    if let statusText = FullScreenLoadingIndicatorState.hiddenOverlayLoadingText(
+                        isVideo: isCurrentVideo,
+                        isVideoLoading: videoController.isLoading,
+                        imageState: loadingState,
+                        isLoadingHires: isLoadingHires,
+                        zoomScale: zoomScale
+                    ) {
+                        minimalLoadingCornerPill(text: statusText)
+                    }
+                } else {
                     if isCurrentVideo {
                         if videoController.isLoading {
                             loadingOverlay(text: "Loading video\u{2026}", guidance: nil)
-                        } else if let errorMessage = videoController.loadErrorMessage,
-                                  let url = currentImageFile?.url {
-                            videoLoadFailureOverlay(message: errorMessage, url: url)
                         }
                     } else if let overlayText = loadingState.centerOverlayText {
                         loadingOverlay(
@@ -985,13 +1071,10 @@ struct FullScreenImageView: View {
                         )
                     }
 
-                    if !isCurrentVideo, let loadFailure {
-                        loadFailureOverlay(loadFailure)
-                    }
-
                     if let file = currentImageFile {
                         // Top-left: viewing-mode badge (original vs edited). Only meaningful when the
-                        // image actually has edits — otherwise both modes render identically, so hide it.
+                        // image actually has edits — otherwise show a compact loading pill only while
+                        // the high-resolution image is still loading.
                         if file.hasDevelopEdits || file.hasCropEdits {
                             VStack {
                                 HStack {
@@ -1020,6 +1103,9 @@ struct FullScreenImageView: View {
                                 }
                                 Spacer()
                             }
+                        } else if loadingState == .loadingHighResolution,
+                                  let statusText = loadingState.compactStatusText {
+                            minimalLoadingCornerPill(text: statusText)
                         }
 
                         // Top-right: crop / edit / C2PA badges
@@ -1207,6 +1293,7 @@ struct FullScreenImageView: View {
             phase05Task?.cancel()
             fullResTask?.cancel()
             settingsReloadTask?.cancel()
+            manualReloadTask?.cancel()
             videoController.stop()
             imageCache.cancelAllPrefetch()
         }
@@ -1228,10 +1315,44 @@ struct FullScreenImageView: View {
             viewModel.stepFullScreen(by: 1)
             return .handled
         }
-        .task(id: "\(currentImageFile?.url.absoluteString ?? "nil")|\(effectiveRenderEdits)") {
+        .onChange(of: loadRequest) { oldRequest, newRequest in
+            // Synchronously cancel superseded tasks on the same tick the navigation target
+            // changes instead of waiting for the next `.task(id:)` turn to start.
             settingsReloadTask?.cancel()
             settingsReloadTask = nil
-            let urlChanged = currentImageFile?.url != lastOrientationURL
+            manualReloadTask?.cancel()
+            manualReloadTask = nil
+            fullLoadTask?.cancel()
+            fullLoadTask = nil
+            phase05Task?.cancel()
+            phase05Task = nil
+            fullResTask?.cancel()
+            fullResTask = nil
+            isFullResLoaded = false
+            isLoadingHires = false
+            if oldRequest.url != newRequest.url {
+                zoomScale = 1.0
+                lastZoomScale = 1.0
+                offset = .zero
+                lastOffset = .zero
+                isZoomedTo100 = false
+                sourcePixelSize = nil
+                if let newURL = newRequest.url {
+                    imageCache.prioritizeForegroundNavigation(to: newURL)
+                }
+            }
+        }
+        .task(id: loadRequest) {
+            guard FullScreenLoadRequest.shouldStart(
+                requested: loadRequest,
+                current: currentLoadRequest,
+                isTaskCancelled: Task.isCancelled
+            ) else { return }
+            settingsReloadTask?.cancel()
+            settingsReloadTask = nil
+            manualReloadTask?.cancel()
+            manualReloadTask = nil
+            let urlChanged = loadRequest.url != lastTaskURL
             if urlChanged {
                 // Reset zoom/pan only when navigating to a different image
                 zoomScale = 1.0
@@ -1239,6 +1360,8 @@ struct FullScreenImageView: View {
                 offset = .zero
                 lastOffset = .zero
                 isZoomedTo100 = false
+                sourcePixelSize = nil
+                lastTaskURL = loadRequest.url
             }
             isFullResLoaded = false
             isLoadingHires = false
@@ -1246,7 +1369,7 @@ struct FullScreenImageView: View {
             fullResTask = nil
             phase05Task?.cancel()
             phase05Task = nil
-            lastOrientationURL = currentImageFile?.url
+            lastOrientationURL = loadRequest.url
             await loadImage()
         }
         .onChange(of: effectiveRenderEdits) {
@@ -1401,24 +1524,6 @@ struct FullScreenImageView: View {
         }
     }
 
-    /// Apply CameraRaw adjustments + crop to a CGImage, preserving HDR color space.
-    /// When `fileOrientation` differs from `exifOrientation`, the image pixels have
-    /// the file's orientation baked in (e.g. C2PA images where the file wasn't modified).
-    /// The pixels are rotated to `exifOrientation` before the edit, which then runs in the
-    /// display frame like Develop and export (`FullScreenImageCache.applyEditsInDisplayFrame`),
-    /// so watermarks stay upright on sidecar-rotated files.
-    nonisolated private static func applyCameraRaw(to cgImage: CGImage, settings: CameraRawSettings?, exifOrientation: Int = 1, fileOrientation: Int = 0) -> CGImage {
-        guard let settings else {
-            return applyOrientationCorrection(cgImage, fileOrientation: fileOrientation, targetOrientation: exifOrientation)
-        }
-        return FullScreenImageCache.applyCameraRaw(
-            to: cgImage,
-            settings: settings,
-            fileOrientation: fileOrientation > 0 ? fileOrientation : exifOrientation,
-            displayOrientation: exifOrientation
-        )
-    }
-
     /// Apply gamut clipping to a CGImage by rendering through a target color space CGContext.
     nonisolated private static func gamutClipped(_ cgImage: CGImage, targetGamut: TargetColorGamut) -> CGImage {
         let targetCS: CGColorSpace
@@ -1460,9 +1565,46 @@ struct FullScreenImageView: View {
     /// SDR-clipped (it runs through the shader) while the *unedited* one stays HDR (it bypasses
     /// the shader entirely). Only fills an unset flag, so an explicit HDR-off (`0`) is honored.
     nonisolated private static func hdrNormalized(_ settings: CameraRawSettings?, isNativeHDR: Bool) -> CameraRawSettings? {
-        guard isNativeHDR, var s = settings, s.hdrEditMode == nil else { return settings }
-        s.hdrEditMode = 1
-        return s
+        FullScreenImageCache.hdrNormalized(settings, isNativeHDR: isNativeHDR)
+    }
+
+    nonisolated private static func applyCameraRawAsync(
+        to cgImage: CGImage,
+        settings: CameraRawSettings?,
+        exifOrientation: Int = 1,
+        fileOrientation: Int = 0
+    ) async -> CGImage? {
+        guard !Task.isCancelled else { return nil }
+        guard let settings else {
+            return applyOrientationCorrection(cgImage, fileOrientation: fileOrientation, targetOrientation: exifOrientation)
+        }
+        return await FullScreenImageCache.applyCameraRawAsync(
+            to: cgImage,
+            settings: settings,
+            fileOrientation: fileOrientation > 0 ? fileOrientation : exifOrientation,
+            displayOrientation: exifOrientation
+        )
+    }
+
+    nonisolated private static func applyCameraRawAsync(
+        to ciImage: CIImage,
+        settings: CameraRawSettings?,
+        exifOrientation: Int = 1,
+        fileOrientation: Int = 0
+    ) async -> CGImage? {
+        guard !Task.isCancelled else { return nil }
+        return await RedactionPlaceholderTracking.track {
+            let processed = await FullScreenImageCache.applyEditsInDisplayFrameAsync(
+                to: ciImage,
+                settings: settings,
+                fileOrientation: fileOrientation > 0 ? fileOrientation : exifOrientation,
+                displayOrientation: exifOrientation
+            )
+            guard !Task.isCancelled else { return nil }
+            let extent = processed.extent
+            guard extent.width > 0, extent.height > 0 else { return nil }
+            return CameraRawApproximation.createDisplayCGImage(processed, from: extent)
+        }
     }
 
     /// Apply CameraRaw adjustments + crop to a CIImage source, preserving HDR float values.
@@ -1603,6 +1745,32 @@ struct FullScreenImageView: View {
     }
 
     @ViewBuilder
+    private func minimalLoadingCornerPill(text: String) -> some View {
+        VStack {
+            HStack {
+                HStack(spacing: 6) {
+                    ProgressView()
+                        .controlSize(.mini)
+                        .tint(.white)
+                    Text(text)
+                }
+                .font(.caption)
+                .foregroundStyle(.white)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .background(.black.opacity(0.6), in: Capsule())
+                .padding(.leading, 20)
+                .padding(.top, 20)
+                Spacer()
+            }
+            Spacer()
+        }
+        .allowsHitTesting(false)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(text)
+    }
+
+    @ViewBuilder
     private func loadingOverlay(text: String, guidance: String?) -> some View {
         VStack(spacing: 8) {
             ProgressView()
@@ -1644,7 +1812,8 @@ struct FullScreenImageView: View {
                     loadFailure = nil
                     isLoading = true
                     isRenderingFullPreview = true
-                    Task { await loadImage() }
+                    manualReloadTask?.cancel()
+                    manualReloadTask = Task { await loadImage() }
                 }
                 Button("Reveal in Finder") {
                     NSWorkspace.shared.activateFileViewerSelecting([failure.url])
@@ -1688,17 +1857,22 @@ struct FullScreenImageView: View {
     }
 
     private func loadImage() async {
+        guard !Task.isCancelled else { return }
+
         let filename = currentImageFile?.url.lastPathComponent ?? "nil"
         imageLogger.info("loadImage called for \(filename)")
-
-        // Guarantee isLoading is cleared when loadImage returns, regardless of
-        // exit path (cache hit, cancellation, Phase 0.5 completion).
-        // Phase 2 runs as a detached background task and does NOT need to manage isLoading.
-        defer { isLoading = false }
 
         // Bump generation so any in-flight Phase 2 detached tasks discard their results
         renderGeneration += 1
         let expectedGeneration = renderGeneration
+        let requestedRenderEdits = effectiveRenderEdits
+        // Guarantee isLoading is cleared when this load returns, without clobbering
+        // a newer generation's loading state if this task was superseded.
+        defer {
+            if renderGeneration == expectedGeneration {
+                isLoading = false
+            }
+        }
         // New load: no retina result applied yet for this generation.
         hiResApplied = false
 
@@ -1824,13 +1998,18 @@ struct FullScreenImageView: View {
         guard self.presentationFactsRequestID == presentationFactsRequestID,
               renderGeneration == expectedGeneration,
               currentImageFile?.url == url,
+              effectiveRenderEdits == requestedRenderEdits,
               !Task.isCancelled else { return }
         guard case .loaded(let presentationFacts) = presentationFactsResult else { return }
 
         let sidecarCameraRaw = isEdited && modelCameraRaw == nil
             ? presentationFacts.sidecarCameraRaw
             : nil
-        let cameraRaw = Self.hdrNormalized(modelCameraRaw ?? sidecarCameraRaw, isNativeHDR: isNativeHDR)
+        let resolvedCameraRaw = modelCameraRaw ?? sidecarCameraRaw
+        if isEdited {
+            lastDecodedSettings = resolvedCameraRaw
+        }
+        let cameraRaw = Self.hdrNormalized(resolvedCameraRaw, isNativeHDR: isNativeHDR)
         let renderToken = FullScreenImageCache.renderToken(settings: cameraRaw, isEdited: isEdited)
         let needsHDRLoad = cameraRaw != nil || isNativeHDR
         let maskCount = cameraRaw?.localAdjustments?.count ?? 0
@@ -1953,11 +2132,11 @@ struct FullScreenImageView: View {
 
         imageLogger.info("\(filename): isRAW=\(isRAW)")
 
-        // Launch Phase 2 immediately (fire-and-forget) so it runs in parallel with Phase 0.5.
-        // Phase 0.5 provides a quick preview; Phase 2 replaces it with retina resolution.
+        // Launch Phase 2 in parallel with Phase 0.5 and bind both to this task's cancellation
+        // so navigating away cancels Phase 2 immediately even when Phase 0.5 is skipped (e.g. edited RAWs).
         let fullStart = CFAbsoluteTimeGetCurrent()
         imageLogger.info("\(filename): Phase 2 starting (retina resolution, parallel with Phase 0.5)")
-        fullLoadTask = Task.detached(priority: .userInitiated) {
+        let phase2Task = Task.detached(priority: .userInitiated) {
             guard !Task.isCancelled else { return }
             // Reuse an in-flight prefetch decode rather than decoding this exact
             // image a second time concurrently (fast navigation).
@@ -1968,15 +2147,16 @@ struct FullScreenImageView: View {
                 isEdited: isEdited,
                 minimumPixelSize: requiredPixelSize
             )
+            guard !Task.isCancelled else { return }
             if image == nil, cameraRaw != nil {
-                // Use the same crop-aware render as browser warming and prefetch. A
-                // foreground worker keeps the selected image ahead of queued thumbnails.
-                image = await FullScreenImageCache.decodedEditedPreview(
+                // Use the same crop-aware render as browser warming and prefetch, bounded by
+                // the foreground decode gate so rapid navigation across many edited RAWs
+                // never piles up dozens of simultaneous non-preemptible sensor decodes.
+                image = await FullScreenImageCache.decodedForegroundEditedPreview(
                     for: url,
                     settings: cameraRaw,
                     orientation: imageOrientation,
-                    screenMaxPx: screenMaxPx,
-                    isolation: EditedPreviewRenderWorker()
+                    screenMaxPx: screenMaxPx
                 )
             } else if image == nil, needsHDRLoad {
                 if let result = await FullScreenImageCache.loadHDRPreviewOffPoolWithOrientation(
@@ -1989,7 +2169,7 @@ struct FullScreenImageView: View {
             if image == nil {
                 if let result = await FullScreenImageCache.loadDownsampledOffPoolWithOrientation(from: url, maxPixelSize: sourceDecodeMaxPx) {
                     guard !Task.isCancelled else { return }
-                    let loaded = Self.applyCameraRaw(to: result.image, settings: cameraRaw, exifOrientation: imageOrientation, fileOrientation: result.orientation)
+                    let loaded = await Self.applyCameraRawAsync(to: result.image, settings: cameraRaw, exifOrientation: imageOrientation, fileOrientation: result.orientation)
                     image = loaded
                 } else if !isSupportedPhoto,
                           let qlPreview = await FullScreenImageCache.loadQuickLookPreview(
@@ -2001,7 +2181,8 @@ struct FullScreenImageView: View {
                     imageLogger.error("\(filename, privacy: .private): Phase 2 failed — could not decode image")
                     await MainActor.run {
                         if expectedGeneration == renderGeneration,
-                           currentImageFile?.url == url {
+                           currentImageFile?.url == url,
+                           effectiveRenderEdits == requestedRenderEdits {
                             isLoading = false
                             isRenderingFullPreview = false
                             loadFailure = FullScreenLoadFailure(
@@ -2013,6 +2194,7 @@ struct FullScreenImageView: View {
                     return
                 }
             }
+            guard !Task.isCancelled else { return }
             if isRAW {
                 if let candidate = image,
                    FullScreenImageCache.hasEnoughPixels(candidate, for: requiredPixelSize) {
@@ -2021,26 +2203,24 @@ struct FullScreenImageView: View {
                     // Retry edited RAW once at full native sensor size. Never discard a
                     // completed full-sensor CIRAWFilter edited render if a straightened crop
                     // or active-area border trim is slightly smaller than `requiredPixelSize`.
-                    let nativeRetry = await FullScreenImageCache.decodedEditedPreview(
+                    let nativeRetry = await FullScreenImageCache.decodedForegroundEditedPreview(
                         for: url,
                         settings: cameraRaw,
                         orientation: imageOrientation,
                         screenMaxPx: screenMaxPx,
-                        sourceMaxPixelSize: nativeSize.map { max($0.width, $0.height) } ?? sourceDecodeMaxPx,
-                        isolation: EditedPreviewRenderWorker()
+                        sourceMaxPixelSize: nativeSize.map { max($0.width, $0.height) } ?? sourceDecodeMaxPx
                     )
                     image = nativeRetry ?? image
                 } else {
                     image = await FullScreenImageCache.resolvedRAWPreviewAsync(
                         candidate: image, requiredSize: requiredPixelSize
                     ) {
-                        await FullScreenImageCache.decodedEditedPreview(
+                        await FullScreenImageCache.decodedForegroundEditedPreview(
                             for: url,
                             settings: nil,
                             orientation: imageOrientation,
                             screenMaxPx: screenMaxPx,
-                            sourceMaxPixelSize: nativeSize.map { max($0.width, $0.height) } ?? sourceDecodeMaxPx,
-                            isolation: EditedPreviewRenderWorker()
+                            sourceMaxPixelSize: nativeSize.map { max($0.width, $0.height) } ?? sourceDecodeMaxPx
                         )
                     }
                 }
@@ -2049,7 +2229,8 @@ struct FullScreenImageView: View {
             guard let image else {
                 await MainActor.run {
                     guard expectedGeneration == renderGeneration,
-                          currentImageFile?.url == url else { return }
+                          currentImageFile?.url == url,
+                          effectiveRenderEdits == requestedRenderEdits else { return }
                     isLoading = false
                     isRenderingFullPreview = false
                     loadFailure = FullScreenLoadFailure(url: url, isRenderingEdits: isEdited)
@@ -2066,7 +2247,7 @@ struct FullScreenImageView: View {
                     imageLogger.info("\(filename): Phase 2 done but generation stale, discarding")
                     return
                 }
-                if currentImageFile?.url == url {
+                if currentImageFile?.url == url, effectiveRenderEdits == requestedRenderEdits {
                     imageLogger.info("\(filename): Phase 2 done in \(String(format: "%.1f", fullElapsed * 1000))ms (\(image.width)x\(image.height))")
                     // A zoom decode can finish first; never replace it with fewer pixels.
                     if !isFullResLoaded {
@@ -2093,6 +2274,7 @@ struct FullScreenImageView: View {
                 }
             }
         }
+        fullLoadTask = phase2Task
 
         // A cached quick preview already fills this role; avoid rendering it twice.
         // View-only documents (e.g. PSD/PSB) AND unedited SDR photos (JPEG/HEIC/PNG/TIFF)
@@ -2100,65 +2282,79 @@ struct FullScreenImageView: View {
         // decode. For edited RAWs (`isRAW && cameraRaw != nil`), skip Phase 0.5 so we don't
         // run inaccurate RAW Kelvin WB on the embedded camera JPEG (different framing/colors)
         // or contend with Phase 2 on the serial Metal offscreen queue.
-        guard displayPreview == nil, isSupportedPhoto, (isRAW || needsHDRLoad), !(isRAW && cameraRaw != nil) else { return }
-
-        // Phase 0.5: Screen-sized ImageIO preview, independent of speculative/HDR work.
-        // Stored so it can be cancelled when the user toggles edit mode or navigates,
-        // preventing orphaned tasks from exhausting the cooperative thread pool.
         let previewStart = CFAbsoluteTimeGetCurrent()
-        let p05 = Task.detached(priority: .medium) { () -> CGImage? in
-            guard !Task.isCancelled else { return nil }
-            if isRAW {
-                // Sidecar-rotated RAWs can have embedded camera previews whose pixel
-                // orientation does not match the full CIRAWFilter decode. Showing/caching
-                // that fast JPEG causes the loupe to flash, or get stuck after rapid
-                // navigation, at 90 degrees while Phase 2 later renders the correct 180.
-                // Keep the thumbnail placeholder up and let Phase 2 be the first RAW
-                // bitmap for these files.
-                guard fileOrientation == imageOrientation else {
-                    imageLogger.info("\(filename): Phase 0.5 skipped for sidecar-rotated RAW (fileOrientation=\(fileOrientation), displayOrientation=\(imageOrientation))")
-                    return nil
-                }
-                guard let raw = await FullScreenImageCache.extractEmbeddedPreviewOffPoolWithOrientation(from: url) else { return nil }
+        let p05: Task<CGImage?, Never>?
+        if displayPreview == nil && isSupportedPhoto && (isRAW || needsHDRLoad) && !(isRAW && cameraRaw != nil) {
+            // Phase 0.5: Screen-sized ImageIO preview, independent of speculative/HDR work.
+            let task = Task.detached(priority: .medium) { () -> CGImage? in
                 guard !Task.isCancelled else { return nil }
-                return Self.applyCameraRaw(to: raw.image, settings: cameraRaw, exifOrientation: imageOrientation, fileOrientation: raw.orientation)
+                if isRAW {
+                    // Sidecar-rotated RAWs can have embedded camera previews whose pixel
+                    // orientation does not match the full CIRAWFilter decode. Showing/caching
+                    // that fast JPEG causes the loupe to flash, or get stuck after rapid
+                    // navigation, at 90 degrees while Phase 2 later renders the correct 180.
+                    // Keep the thumbnail placeholder up and let Phase 2 be the first RAW
+                    // bitmap for these files.
+                    guard fileOrientation == imageOrientation else {
+                        imageLogger.info("\(filename): Phase 0.5 skipped for sidecar-rotated RAW (fileOrientation=\(fileOrientation), displayOrientation=\(imageOrientation))")
+                        return nil
+                    }
+                    guard let raw = await FullScreenImageCache.extractEmbeddedPreviewOffPoolWithOrientation(from: url) else { return nil }
+                    guard !Task.isCancelled else { return nil }
+                    return await Self.applyCameraRawAsync(to: raw.image, settings: cameraRaw, exifOrientation: imageOrientation, fileOrientation: raw.orientation)
+                }
+                // ImageIO can downsample JPEGs before applying edits. Opening them through
+                // Core Image first leaves a full source/gain-map decode in the render graph.
+                // Use the fast SDR bitmap here; Phase 2 preserves HDR for the final image.
+                guard !Task.isCancelled else { return nil }
+                guard let raw = await FullScreenImageCache.loadDownsampledOffPoolWithOrientation(from: url, maxPixelSize: sourceDecodeMaxPx) else { return nil }
+                guard !Task.isCancelled else { return nil }
+                return await Self.applyCameraRawAsync(to: raw.image, settings: cameraRaw, exifOrientation: imageOrientation, fileOrientation: raw.orientation)
             }
-            // ImageIO can downsample JPEGs before applying edits. Opening them through
-            // Core Image first leaves a full source/gain-map decode in the render graph.
-            // Use the fast SDR bitmap here; Phase 2 preserves HDR for the final image.
-            guard !Task.isCancelled else { return nil }
-            guard let raw = await FullScreenImageCache.loadDownsampledOffPoolWithOrientation(from: url, maxPixelSize: sourceDecodeMaxPx) else { return nil }
-            guard !Task.isCancelled else { return nil }
-            return Self.applyCameraRaw(to: raw.image, settings: cameraRaw, exifOrientation: imageOrientation, fileOrientation: raw.orientation)
+            phase05Task = task
+            p05 = task
+        } else {
+            p05 = nil
         }
-        phase05Task = p05
-        let preview = await p05.value
-        let previewElapsed = CFAbsoluteTimeGetCurrent() - previewStart
-        guard !Task.isCancelled else { return }
-        if let preview,
-           expectedGeneration == renderGeneration,
-           currentImageFile?.url == url {
-            // Always cache the preview, but only show it if Phase 2 (retina) hasn't
-            // already won the race — otherwise we'd downgrade a sharp image.
-            imageCache.storeDisplayPreview(
-                preview,
-                for: url,
-                orientation: imageOrientation,
-                renderToken: renderToken,
-                isEdited: isEdited
-            )
-            if !hiResApplied {
-                imageLogger.info("\(filename): Phase 0.5 in \(String(format: "%.1f", previewElapsed * 1000))ms (\(preview.width)x\(preview.height))")
-                currentImage = makeLoadedImage(from: preview)
-                displayedImageURL = url
-                displayedImageMatchesEditMode = true
-                lastLoadedOrientation = imageOrientation
-            } else {
-                imageLogger.info("\(filename): Phase 0.5 ready but retina already applied — keeping hi-res")
+
+        await withTaskCancellationHandler {
+            if let p05 {
+                let preview = await p05.value
+                let previewElapsed = CFAbsoluteTimeGetCurrent() - previewStart
+                if !Task.isCancelled,
+                   let preview,
+                   expectedGeneration == renderGeneration,
+                   currentImageFile?.url == url,
+                   effectiveRenderEdits == requestedRenderEdits {
+                    // Always cache the preview, but only show it if Phase 2 (retina) hasn't
+                    // already won the race — otherwise we'd downgrade a sharp image.
+                    imageCache.storeDisplayPreview(
+                        preview,
+                        for: url,
+                        orientation: imageOrientation,
+                        renderToken: renderToken,
+                        isEdited: isEdited
+                    )
+                    if !hiResApplied {
+                        imageLogger.info("\(filename): Phase 0.5 in \(String(format: "%.1f", previewElapsed * 1000))ms (\(preview.width)x\(preview.height))")
+                        currentImage = makeLoadedImage(from: preview)
+                        displayedImageURL = url
+                        displayedImageMatchesEditMode = true
+                        lastLoadedOrientation = imageOrientation
+                    } else {
+                        imageLogger.info("\(filename): Phase 0.5 ready but retina already applied — keeping hi-res")
+                    }
+                }
             }
+            await phase2Task.value
+        } onCancel: {
+            p05?.cancel()
+            phase2Task.cancel()
         }
-        // defer { isLoading = false } at function entry handles clearing the loading overlay.
-        // Phase 2 upgrades quality silently in the background.
+        if renderGeneration == expectedGeneration {
+            if fullLoadTask == phase2Task { fullLoadTask = nil }
+            if phase05Task == p05 { phase05Task = nil }
+        }
     }
 
     /// Lazily loads full source resolution when the user zooms in far enough that
@@ -2188,6 +2384,7 @@ struct FullScreenImageView: View {
         let readsSidecarCameraRaw = isSupportedPhoto && effectiveRenderEdits && modelCameraRaw == nil
         let isRAWFile = SupportedImageFormats.isRaw(url: url)
         let expectedGeneration = renderGeneration
+        let requestedRenderEdits = effectiveRenderEdits
         let requestID = UUID()
         imageLogger.info("\(filename): Loading full resolution for zoom")
         // Hi-res overlay (not the cold-load overlay): the fit-view image is
@@ -2203,7 +2400,8 @@ struct FullScreenImageView: View {
                   !Task.isCancelled else {
                 await MainActor.run {
                     guard expectedGeneration == renderGeneration,
-                          currentImageFile?.url == url else { return }
+                          currentImageFile?.url == url,
+                          effectiveRenderEdits == requestedRenderEdits else { return }
                     isLoadingHires = false
                     fullResTask = nil
                 }
@@ -2229,31 +2427,33 @@ struct FullScreenImageView: View {
                         settings?.asShotNeutralTemperature = Double(rawResult.neutralTemperature)
                         settings?.asShotNeutralTint = Double(rawResult.neutralTint)
                         settings?.sourceHasHDRHeadroom = true
-                        image = Self.applyCameraRaw(to: rawResult.image, settings: settings, exifOrientation: orientation, fileOrientation: rawFileOrientation)
+                        image = await Self.applyCameraRawAsync(to: rawResult.image, settings: settings, exifOrientation: orientation, fileOrientation: rawFileOrientation)
                     }
                 } else {
                     if let result = await FullScreenImageCache.loadHDRFullResolutionOffPoolWithOrientation(from: url), !Task.isCancelled {
-                        image = Self.applyCameraRaw(to: result.image, settings: cameraRaw, exifOrientation: orientation, fileOrientation: result.orientation)
+                        image = await Self.applyCameraRawAsync(to: result.image, settings: cameraRaw, exifOrientation: orientation, fileOrientation: result.orientation)
                     }
                 }
             }
             if image == nil, !Task.isCancelled,
                let result = await FullScreenImageCache.loadFullResolutionOffPoolWithOrientation(from: url),
                !Task.isCancelled {
-                image = Self.applyCameraRaw(to: result.image, settings: cameraRaw, exifOrientation: orientation, fileOrientation: result.orientation)
+                image = await Self.applyCameraRawAsync(to: result.image, settings: cameraRaw, exifOrientation: orientation, fileOrientation: result.orientation)
             }
             let elapsed = CFAbsoluteTimeGetCurrent() - fullStart
             // Always hop to main to clear the overlay, even on cancel/failure, so
             // "Loading hires…" can never get stuck.
             await MainActor.run {
                 guard expectedGeneration == renderGeneration,
-                      currentImageFile?.url == url else { return }
+                      currentImageFile?.url == url,
+                      effectiveRenderEdits == requestedRenderEdits else { return }
                 isLoadingHires = false
                 fullResTask = nil
                 guard let image else { return }
                 imageLogger.info("\(filename): Full resolution loaded in \(String(format: "%.1f", elapsed * 1000))ms (\(image.width)x\(image.height))")
                 currentImage = makeLoadedImage(from: image)
                 displayedImageURL = url
+                displayedImageMatchesEditMode = true
                 lastLoadedOrientation = orientation
                 isFullResLoaded = true
                 hiResApplied = true
@@ -2310,7 +2510,7 @@ struct FullScreenImageView: View {
             return dict
         }()
 
-        if renderEdits {
+        if effectiveRenderEdits {
             imageCache.startPrefetch(
                 currentIndex: windowIndex,
                 images: imageURLs,

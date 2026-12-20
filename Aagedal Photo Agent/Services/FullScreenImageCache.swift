@@ -1,6 +1,7 @@
 import AppKit
 import CoreImage
 import QuickLookThumbnailing
+import os
 import os.log
 
 nonisolated private let cacheLogger = Logger(subsystem: "com.aagedal.photo-agent", category: "FullScreenCache")
@@ -279,6 +280,7 @@ final class FullScreenImageCache: @unchecked Sendable {
     private let memoryCoordinator: ImageMemoryCoordinator
     private let previewDecoder: @Sendable (URL, CameraRawSettings?, Int, CGFloat) async -> CGImage?
     private let prefetchPreparationService: FullScreenPrefetchPreparationService
+    private let prefetchRenderWorker: EditedPreviewRenderWorker
     nonisolated(unsafe) private var memoryRegistrations: [ImageMemoryCoordinator.Registration] = []
     /// NSCache cannot enumerate or remove keys by URL. Track the exact variants written
     /// to each cache so invalidating one image does not flush every edited preview.
@@ -301,14 +303,20 @@ final class FullScreenImageCache: @unchecked Sendable {
 
     init(
         memoryCoordinator: ImageMemoryCoordinator = .shared,
-        previewDecoder: @escaping @Sendable (URL, CameraRawSettings?, Int, CGFloat) async -> CGImage? = {
-            await FullScreenImageCache.decodedEditedPreview(
-                for: $0, settings: $1, orientation: $2, screenMaxPx: $3
-            )
-        },
-        prefetchPreparationService: FullScreenPrefetchPreparationService = FullScreenPrefetchPreparationService()
+        previewDecoder: (@Sendable (URL, CameraRawSettings?, Int, CGFloat) async -> CGImage?)? = nil,
+        prefetchPreparationService: FullScreenPrefetchPreparationService = FullScreenPrefetchPreparationService(),
+        prefetchRenderWorker: EditedPreviewRenderWorker = .shared
     ) {
-        self.previewDecoder = previewDecoder
+        self.prefetchRenderWorker = prefetchRenderWorker
+        self.previewDecoder = previewDecoder ?? {
+            await FullScreenImageCache.decodedEditedPreview(
+                for: $0,
+                settings: $1,
+                orientation: $2,
+                screenMaxPx: $3,
+                isolation: prefetchRenderWorker
+            )
+        }
         self.prefetchPreparationService = prefetchPreparationService
         self.memoryCoordinator = memoryCoordinator
         memoryRegistrations = [
@@ -812,6 +820,7 @@ final class FullScreenImageCache: @unchecked Sendable {
         isEdited: Bool = false,
         minimumPixelSize: CGFloat = 0
     ) async -> CGImage? {
+        guard !Task.isCancelled else { return nil }
         let key = PrefetchKey(
             url: url,
             orientation: orientation,
@@ -824,7 +833,11 @@ final class FullScreenImageCache: @unchecked Sendable {
         let preparations = lock.withLock {
             prefetchPreparationTasks.filter { $0.key.url == url && $0.key.isEdited == isEdited }.values.map(\.task)
         }
-        for preparation in preparations { await preparation.value }
+        for preparation in preparations {
+            guard !Task.isCancelled else { return nil }
+            await Self.awaitTaskOrCallerCancellation(preparation)
+        }
+        guard !Task.isCancelled else { return nil }
         // A fast decode may publish and remove its task between independent cache and task
         // reads. Snapshot both under the publication lock so foreground reuse cannot miss it.
         let ready = lock.withLock {
@@ -833,8 +846,79 @@ final class FullScreenImageCache: @unchecked Sendable {
         }
         if let cached = ready.0 { return cached }
         guard let task = ready.1 else { return nil }
-        await task.task.value
+        await Self.awaitTaskOrCallerCancellation(task.task)
+        guard !Task.isCancelled else { return nil }
         return cachedImage(for: url, orientation: orientation, renderToken: renderToken, isEdited: isEdited, minimumPixelSize: minimumPixelSize)
+    }
+
+    /// Awaits `task` until either `task` completes or the calling task is cancelled.
+    /// Does not cancel `task` itself so concurrent readers or return navigation can still reuse it.
+    nonisolated private static func awaitTaskOrCallerCancellation(_ task: Task<Void, Never>) async {
+        guard !Task.isCancelled else { return }
+        let state = OSAllocatedUnfairLock<(continuation: CheckedContinuation<Void, Never>?, completed: Bool)>(
+            initialState: (nil, false)
+        )
+        await withTaskCancellationHandler {
+            await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+                let shouldResumeImmediately = state.withLock { current -> Bool in
+                    if current.completed { return true }
+                    current.continuation = continuation
+                    return false
+                }
+                if shouldResumeImmediately {
+                    continuation.resume()
+                    return
+                }
+                Task.detached(priority: .userInitiated) {
+                    await task.value
+                    let pending = state.withLock { current -> CheckedContinuation<Void, Never>? in
+                        guard !current.completed else { return nil }
+                        current.completed = true
+                        let continuation = current.continuation
+                        current.continuation = nil
+                        return continuation
+                    }
+                    pending?.resume()
+                }
+            }
+        } onCancel: {
+            let pending = state.withLock { current -> CheckedContinuation<Void, Never>? in
+                guard !current.completed else { return nil }
+                current.completed = true
+                let continuation = current.continuation
+                current.continuation = nil
+                return continuation
+            }
+            pending?.resume()
+        }
+    }
+
+    /// Cancels background prefetch and post-Develop warm tasks for other URLs immediately when
+    /// foreground navigation lands on `targetURL`, rather than waiting for `targetURL` to finish
+    /// Phase 2. If the shared serial prefetch worker is currently blocked inside a non-preemptible
+    /// decode for a different photo, also drops queued prefetch work for `targetURL` itself so the
+    /// foreground decode starts immediately on its own worker instead of stalling behind stale work.
+    nonisolated func prioritizeForegroundNavigation(to targetURL: URL) {
+        let dropQueuedTarget = prefetchRenderWorker.isOccupiedByDifferentURL(than: targetURL)
+        let tasksToCancel = lock.withLock { () -> [Task<Void, Never>] in
+            var toCancel: [Task<Void, Never>] = Array(warmEditedTasks.values)
+            warmEditedTasks.removeAll()
+
+            let prefetchKeys = prefetchTasks.keys.filter { dropQueuedTarget || $0.url != targetURL }
+            for key in prefetchKeys {
+                if let request = prefetchTasks.removeValue(forKey: key) {
+                    toCancel.append(request.task)
+                }
+            }
+            let preparationKeys = prefetchPreparationTasks.keys.filter { dropQueuedTarget || $0.url != targetURL }
+            for key in preparationKeys {
+                if let request = prefetchPreparationTasks.removeValue(forKey: key) {
+                    toCancel.append(request.task)
+                }
+            }
+            return toCancel
+        }
+        for task in tasksToCancel { task.cancel() }
     }
 
     /// Proactively re-render edited screen-res previews for specific URLs into the edited cache,
@@ -1048,6 +1132,36 @@ final class FullScreenImageCache: @unchecked Sendable {
         return image
     }
 
+    /// Async sibling of `applyCameraRaw` that suspends on the dedicated Metal render queue
+    /// instead of blocking a cooperative-pool thread with synchronous `queue.sync` waits, and
+    /// drops cancelled work cleanly during rapid navigation.
+    nonisolated static func applyCameraRawAsync(
+        to cgImage: CGImage,
+        settings: CameraRawSettings,
+        fileOrientation: Int,
+        displayOrientation: Int
+    ) async -> CGImage? {
+        guard !Task.isCancelled else { return nil }
+        return await RedactionPlaceholderTracking.track {
+            let processed = await applyEditsInDisplayFrameAsync(
+                to: CIImage(cgImage: cgImage),
+                settings: settings,
+                fileOrientation: fileOrientation,
+                displayOrientation: displayOrientation
+            )
+            guard !Task.isCancelled else { return nil }
+            func unedited() -> CGImage {
+                CameraRawApproximation.fallbackCanReproduce(settings)
+                    ? cgImage
+                    : CameraRawApproximation.redactionSafePlaceholderCGImage(
+                        width: cgImage.width, height: cgImage.height) ?? cgImage
+            }
+            let extent = processed.extent
+            guard extent.width > 0, extent.height > 0 else { return unedited() }
+            return CameraRawApproximation.createDisplayCGImage(processed, from: extent) ?? unedited()
+        }
+    }
+
     /// Browse-mode scope source for `url`: a small decode, edited (with crop) when `settings`
     /// is non-nil, in `displayOrientation` — the same frame and region full screen shows.
     /// Both loaders bake the FILE orientation into their pixels, so edited and unedited
@@ -1127,6 +1241,38 @@ final class FullScreenImageCache: @unchecked Sendable {
         }
     }
 
+    /// Bounds concurrent foreground full-screen edited decodes so rapid key-repeat navigation
+    /// across many edited RAWs never piles up dozens of simultaneous non-preemptible
+    /// `CIRAWFilter` decodes, while still letting a normal 1-step navigation start immediately
+    /// without waiting for the outgoing photo's cancelling decode.
+    static let foregroundDecodeGate = FullScreenForegroundDecodeGate(limit: 2)
+
+    static func decodedForegroundEditedPreview(
+        for url: URL,
+        settings: CameraRawSettings?,
+        orientation: Int,
+        screenMaxPx: CGFloat,
+        sourceMaxPixelSize: CGFloat? = nil,
+        gate: FullScreenForegroundDecodeGate = foregroundDecodeGate
+    ) async -> CGImage? {
+        guard await gate.acquire() else { return nil }
+        let result: CGImage?
+        if Task.isCancelled {
+            result = nil
+        } else {
+            result = await decodedEditedPreview(
+                for: url,
+                settings: settings,
+                orientation: orientation,
+                screenMaxPx: screenMaxPx,
+                sourceMaxPixelSize: sourceMaxPixelSize,
+                isolation: EditedPreviewRenderWorker()
+            )
+        }
+        await gate.release()
+        return result
+    }
+
     private static func decodedEditedPreviewRender(
         for url: URL,
         settings: CameraRawSettings?,
@@ -1136,6 +1282,8 @@ final class FullScreenImageCache: @unchecked Sendable {
         isolation: isolated EditedPreviewRenderWorker
     ) async -> CGImage? {
         guard !Task.isCancelled else { return nil }
+        let decodeToken = isolation.beginDecode(for: url)
+        defer { isolation.endDecode(decodeToken) }
         var settings = settings
         var image: CGImage?
         let isRAW = isRawFile(url)
@@ -1211,12 +1359,13 @@ final class FullScreenImageCache: @unchecked Sendable {
             guard !Task.isCancelled else { return nil }
             let correction = ImageFile.orientationCorrection(from: loadedOrientation, to: orientation)
             if let settings {
-                loaded = applyCameraRaw(
+                guard let rendered = await applyCameraRawAsync(
                     to: loaded,
                     settings: settings,
                     fileOrientation: loadedOrientation,
                     displayOrientation: orientation
-                )
+                ) else { return nil }
+                loaded = rendered
             } else if correction != .up {
                 let rotated = CIImage(cgImage: loaded).oriented(correction)
                 if let cg = CameraRawApproximation.createDisplayCGImage(rotated, from: rotated.extent) {
@@ -1910,6 +2059,7 @@ actor EditedPreviewRenderWorker {
     }
 
     private let orientationReader: @Sendable (URL) -> Int
+    private let activeDecodes = OSAllocatedUnfairLock<[UUID: URL]>(initialState: [:])
 
     init(
         orientationReader: @escaping @Sendable (URL) -> Int = {
@@ -1925,5 +2075,81 @@ actor EditedPreviewRenderWorker {
 
     func fileOrientation(at url: URL) -> Int {
         orientationReader(url)
+    }
+
+    nonisolated func beginDecode(for url: URL) -> UUID {
+        let token = UUID()
+        activeDecodes.withLock { $0[token] = url }
+        return token
+    }
+
+    nonisolated func endDecode(_ token: UUID) {
+        activeDecodes.withLock { _ = $0.removeValue(forKey: token) }
+    }
+
+    /// True when this worker has an active decode for a photo other than `targetURL` and has
+    /// not yet started decoding `targetURL` itself.
+    nonisolated func isOccupiedByDifferentURL(than targetURL: URL) -> Bool {
+        activeDecodes.withLock { active in
+            guard !active.isEmpty else { return false }
+            let standardizedTarget = targetURL.standardizedFileURL
+            if active.values.contains(where: { $0.standardizedFileURL == standardizedTarget }) {
+                return false
+            }
+            return true
+        }
+    }
+}
+
+/// Bounds concurrent foreground full-screen decodes with newest-navigation-first handoff.
+/// Cancelled waiters exit immediately without consuming permits so rapid arrow-key stepping
+/// never queues stale decodes ahead of the photo the user stops on.
+actor FullScreenForegroundDecodeGate {
+    private let limit: Int
+    private var inUse = 0
+    private var waiters: [UUID: CheckedContinuation<Bool, Never>] = [:]
+    private var waiterOrder: [UUID] = []
+
+    init(limit: Int = 2) {
+        self.limit = max(1, limit)
+    }
+
+    var pendingWaiterCount: Int { waiters.count }
+
+    func acquire() async -> Bool {
+        guard !Task.isCancelled else { return false }
+        if inUse < limit {
+            inUse += 1
+            return true
+        }
+        let id = UUID()
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                if Task.isCancelled {
+                    continuation.resume(returning: false)
+                } else {
+                    waiters[id] = continuation
+                    waiterOrder.append(id)
+                }
+            }
+        } onCancel: {
+            Task { await self.cancelWaiter(id) }
+        }
+    }
+
+    func release() {
+        // LIFO handoff so the newest navigation target always wins if multiple waiters remain.
+        while let id = waiterOrder.popLast() {
+            if let continuation = waiters.removeValue(forKey: id) {
+                continuation.resume(returning: true)
+                return
+            }
+        }
+        inUse = max(0, inUse - 1)
+    }
+
+    private func cancelWaiter(_ id: UUID) {
+        guard let continuation = waiters.removeValue(forKey: id) else { return }
+        continuation.resume(returning: false)
     }
 }
