@@ -1128,6 +1128,8 @@ final class FullScreenImageCache: @unchecked Sendable {
         if flag.isSet {
             RedactionPlaceholderTracking.register(image)
             outer?.set()
+        } else if image !== cgImage {
+            RedactionPlaceholderTracking.unregister(image)
         }
         return image
     }

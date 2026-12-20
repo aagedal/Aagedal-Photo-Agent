@@ -7079,6 +7079,13 @@ struct RedactionFailClosedTests {
         #expect(!RedactionPlaceholderTracking.isPlaceholder(real))
         cache.store(real, for: url, orientation: 1, renderToken: "g", isEdited: true)
         #expect(cache.cachedImage(for: url, orientation: 1, renderToken: "g", isEdited: true) != nil)
+
+        // A clean tracked render clears any stale placeholder registration at a reused address.
+        RedactionPlaceholderTracking.register(real)
+        #expect(RedactionPlaceholderTracking.isPlaceholder(real))
+        let tracked = RedactionPlaceholderTracking.trackSync { real }
+        #expect(tracked === real)
+        #expect(!RedactionPlaceholderTracking.isPlaceholder(real))
     }
 
     @Test("An unreadable embedded block refuses a redacted render but not a never-redacted one")

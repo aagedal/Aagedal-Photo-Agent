@@ -39,13 +39,20 @@ nonisolated enum RedactionPlaceholderTracking {
         }
     }
 
+    static func unregister(_ image: CGImage) {
+        let id = ObjectIdentifier(image)
+        registry.withLock { ids in
+            ids.removeAll { $0 == id }
+        }
+    }
+
     static func isPlaceholder(_ image: CGImage) -> Bool {
         let id = ObjectIdentifier(image)
         return registry.withLock { $0.contains(id) }
     }
 
     /// Runs a CGImage-producing preview render; registers its result when a placeholder was
-    /// produced anywhere inside it.
+    /// produced anywhere inside it, or clears any stale reused address when the render is clean.
     static func trackSync(_ body: () -> CGImage?) -> CGImage? {
         let outer = flag
         let inner = RedactionPlaceholderFlag()
@@ -53,6 +60,8 @@ nonisolated enum RedactionPlaceholderTracking {
         if inner.isSet {
             if let image { register(image) }
             outer?.set()
+        } else if let image {
+            unregister(image)
         }
         return image
     }
@@ -67,6 +76,8 @@ nonisolated enum RedactionPlaceholderTracking {
         if inner.isSet {
             if let image { register(image) }
             outer?.set()
+        } else if let image {
+            unregister(image)
         }
         return image
     }
