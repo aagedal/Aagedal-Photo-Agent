@@ -2905,13 +2905,10 @@ struct ContentView: View {
         HStack(spacing: 0) {
             // Left column: face bar + browser
             VStack(spacing: 0) {
-                // Keep the bar through a folder change: loadFolder clears `images` before the
-                // new scan lands, and gating on emptiness alone makes the bar blink out.
-                // `isLoading` spans that window, so it stays put.
-                if browserViewModel.hasImages || browserViewModel.isLoading {
-                    faceBar
-                    Divider()
-                }
+                // Keep the face bar mounted even on empty folders so switching between empty and
+                // populated folders never shifts the browser tab bar or grid vertically.
+                faceBar
+                Divider()
 
                 BrowserPaneContainer(
                     panes: panes,
@@ -2968,6 +2965,7 @@ struct ContentView: View {
         FaceBarView(
             viewModel: faceRecognitionViewModel,
             folderURL: browserViewModel.currentFolderURL,
+            hasImages: browserViewModel.hasImages,
             images: { browserViewModel.images },
             settingsViewModel: settingsViewModel,
             isExpanded: mainViewMode == .faceManagement,
