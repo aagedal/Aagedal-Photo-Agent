@@ -97,8 +97,6 @@ struct AnalysisScopeWorkspace: View {
     var body: some View {
         VStack(spacing: 8) {
             HStack {
-                Label("Scopes", systemImage: "waveform.path.ecg")
-                    .font(.caption.weight(.semibold))
                 Picker("Scope source", selection: $sourceMode) {
                     ForEach(AnalysisScopeSourceMode.allCases, id: \.self) { mode in
                         Text(mode.label).tag(mode)
