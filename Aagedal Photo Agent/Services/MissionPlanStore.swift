@@ -166,7 +166,9 @@ final class MissionPlanStore {
     }
 
     func hasMissions(onDay day: Date, calendar: Calendar = .current) -> Bool {
-        !missions(onDay: day, calendar: calendar).isEmpty
+        let dayStart = calendar.startOfDay(for: day)
+        guard let dayEnd = calendar.date(byAdding: .day, value: 1, to: dayStart) else { return false }
+        return missions.contains { $0.startDate < dayEnd && $0.endDate > dayStart }
     }
 
     func flushPendingSave() async {

@@ -119,6 +119,45 @@ struct OrderedCreatorDateIntegrationTests {
         #expect(fractional?.iimTimeValue == nil)
     }
 
+    @Test("EXIF Artist falls back to Creator only when XMP creator and IPTC By-line are absent")
+    func exifArtistFallback() {
+        func imageWithExifArtist(_ artist: String) -> ImageMetadata {
+            var image = ImageMetadata()
+            let artistData = Data((artist + "\0").utf8)
+            var exif = ExifData(byteOrder: .littleEndian)
+            exif.ifd0 = IFD(entries: [
+                IFDEntry(
+                    tag: 0x013B, // EXIF Artist
+                    type: .ascii,
+                    count: UInt32(artistData.count),
+                    valueData: artistData
+                )
+            ])
+            image.exif = exif
+            return image
+        }
+
+        let singleArtist = iptcMetadataFromDict(imageWithExifArtist("Vegard Bakke / TV 2").asMetadataDict())
+        #expect(singleArtist.creators == ["Vegard Bakke / TV 2"])
+        #expect(singleArtist.creator == "Vegard Bakke / TV 2")
+
+        let multipleArtists = iptcMetadataFromDict(imageWithExifArtist("First Photographer; Second Photographer").asMetadataDict())
+        #expect(multipleArtists.creators == ["First Photographer", "Second Photographer"])
+
+        let blankArtist = iptcMetadataFromDict(imageWithExifArtist("   ").asMetadataDict())
+        #expect(blankArtist.creators.isEmpty)
+
+        var withIIM = imageWithExifArtist("Camera Artist")
+        withIIM.iptc.bylines = ["IIM Creator"]
+        #expect(iptcMetadataFromDict(withIIM.asMetadataDict()).creators == ["IIM Creator"])
+
+        var withXMP = imageWithExifArtist("Camera Artist")
+        var xmp = XMPData()
+        XMPDataBuilder.applyDescriptive(IPTCMetadata(creators: ["XMP Creator"]), into: &xmp)
+        withXMP.xmp = xmp
+        #expect(iptcMetadataFromDict(withXMP.asMetadataDict()).creators == ["XMP Creator"])
+    }
+
     @Test("history and explicit mutations preserve creator order and validate Date Created")
     func historyAndMutations() throws {
         var metadata = IPTCMetadata(creators: ["First", "Second"])

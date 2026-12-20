@@ -23,76 +23,99 @@ struct DeliverWorkspaceView: View {
     let onUploadFTP: ([URL]) -> Void
     let onInspectInReview: (URL) -> Void
 
-    @State private var scope: DeliverSelectionScope = .selected
+    @State private var scope: DeliverSelectionScope
 
-    private var allVisibleImages: [ImageFile] {
-        browserViewModel.visibleImages.filter(\.isImageFile)
+    init(
+        browserViewModel: BrowserViewModel,
+        onAdvancedExport: @escaping ([URL]) -> Void,
+        onRenderEdited: @escaping ([URL]) -> Void,
+        onSaveAsJPEG: @escaping ([URL]) -> Void,
+        onSaveAsPNG: @escaping ([URL]) -> Void,
+        onRenderAndSign: @escaping ([URL]) -> Void,
+        onUploadFTP: @escaping ([URL]) -> Void,
+        onInspectInReview: @escaping (URL) -> Void
+    ) {
+        self.browserViewModel = browserViewModel
+        self.onAdvancedExport = onAdvancedExport
+        self.onRenderEdited = onRenderEdited
+        self.onSaveAsJPEG = onSaveAsJPEG
+        self.onSaveAsPNG = onSaveAsPNG
+        self.onRenderAndSign = onRenderAndSign
+        self.onUploadFTP = onUploadFTP
+        self.onInspectInReview = onInspectInReview
+
+        let hasSelected = browserViewModel.selectedImages.contains(where: \.isImageFile)
+        if hasSelected {
+            _scope = State(initialValue: .selected)
+        } else {
+            let hasRated = browserViewModel.visibleImages.contains { $0.isImageFile && ($0.metadata?.rating ?? 0) > 0 }
+            _scope = State(initialValue: hasRated ? .rated : .allVisible)
+        }
     }
 
-    private var selectedImages: [ImageFile] {
-        browserViewModel.selectedImages.filter(\.isImageFile)
+    private struct QueueSnapshot {
+        let selectedCount: Int
+        let ratedCount: Int
+        let allVisibleCount: Int
+        let targetImages: [ImageFile]
+        let missingMetadataCount: Int
+        let firstMissingImage: ImageFile?
+
+        var targetURLs: [URL] { targetImages.map(\.url) }
     }
 
-    private var ratedImages: [ImageFile] {
-        allVisibleImages.filter { ($0.metadata?.rating ?? 0) > 0 }
-    }
-
-    private var targetImages: [ImageFile] {
+    private func computeSnapshot() -> QueueSnapshot {
+        let allVisible = browserViewModel.visibleImages.filter(\.isImageFile)
+        let selected = browserViewModel.selectedImages.filter(\.isImageFile)
+        let rated = allVisible.filter { ($0.metadata?.rating ?? 0) > 0 }
+        let target: [ImageFile]
         switch scope {
-        case .selected:
-            return selectedImages
-        case .rated:
-            return ratedImages
-        case .allVisible:
-            return allVisibleImages
+        case .selected: target = selected
+        case .rated: target = rated
+        case .allVisible: target = allVisible
         }
-    }
-
-    private var targetURLs: [URL] {
-        targetImages.map(\.url)
-    }
-
-    private var missingMetadataImages: [(image: ImageFile, missing: [String])] {
-        targetImages.compactMap { image in
-            var missing: [String] = []
+        var missingCount = 0
+        var firstMissing: ImageFile?
+        for image in target {
             let meta = image.metadata
-            if (meta?.title?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true) {
-                missing.append("Headline")
+            let missingHeadline = meta?.title?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true
+            let missingDescription = meta?.description?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true
+            if missingHeadline || missingDescription {
+                missingCount += 1
+                if firstMissing == nil { firstMissing = image }
             }
-            if (meta?.description?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true) {
-                missing.append("Description")
-            }
-            return missing.isEmpty ? nil : (image, missing)
         }
+        return QueueSnapshot(
+            selectedCount: selected.count,
+            ratedCount: rated.count,
+            allVisibleCount: allVisible.count,
+            targetImages: target,
+            missingMetadataCount: missingCount,
+            firstMissingImage: firstMissing
+        )
     }
 
     var body: some View {
+        let snapshot = computeSnapshot()
         HSplitView {
-            queuePane
+            queuePane(snapshot: snapshot)
                 .frame(minWidth: 400, maxWidth: .infinity, maxHeight: .infinity)
 
-            deliveryInspectorPane
+            deliveryInspectorPane(snapshot: snapshot)
                 .frame(minWidth: 300, idealWidth: 340, maxWidth: 420, maxHeight: .infinity)
         }
         .background(Color(nsColor: .windowBackgroundColor))
-        .onAppear {
-            if selectedImages.isEmpty {
-                scope = ratedImages.isEmpty ? .allVisible : .rated
-            } else {
-                scope = .selected
-            }
-        }
     }
 
     // MARK: - Left Queue Pane
 
-    private var queuePane: some View {
+    private func queuePane(snapshot: QueueSnapshot) -> some View {
         VStack(spacing: 0) {
             HStack(spacing: 12) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Deliver")
                         .font(.title2.weight(.semibold))
-                    Text(queueSubtitle)
+                    Text(queueSubtitle(count: snapshot.targetImages.count))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -100,9 +123,9 @@ struct DeliverWorkspaceView: View {
                 Spacer()
 
                 Picker("Scope", selection: $scope) {
-                    Text("Selected (\(selectedImages.count))").tag(DeliverSelectionScope.selected)
-                    Text("Rated ★+ (\(ratedImages.count))").tag(DeliverSelectionScope.rated)
-                    Text("All (\(allVisibleImages.count))").tag(DeliverSelectionScope.allVisible)
+                    Text("Selected (\(snapshot.selectedCount))").tag(DeliverSelectionScope.selected)
+                    Text("Rated ★+ (\(snapshot.ratedCount))").tag(DeliverSelectionScope.rated)
+                    Text("All (\(snapshot.allVisibleCount))").tag(DeliverSelectionScope.allVisible)
                 }
                 .pickerStyle(.segmented)
                 .labelsHidden()
@@ -114,7 +137,7 @@ struct DeliverWorkspaceView: View {
 
             Divider()
 
-            if targetImages.isEmpty {
+            if snapshot.targetImages.isEmpty {
                 ContentUnavailableView {
                     Label("No Photos in Delivery Queue", systemImage: "paperplane")
                 } description: {
@@ -126,7 +149,7 @@ struct DeliverWorkspaceView: View {
             } else {
                 ScrollView(.vertical) {
                     LazyVStack(spacing: 6) {
-                        ForEach(targetImages, id: \.url) { image in
+                        ForEach(snapshot.targetImages, id: \.url) { image in
                             queueRow(for: image)
                         }
                     }
@@ -136,8 +159,7 @@ struct DeliverWorkspaceView: View {
         }
     }
 
-    private var queueSubtitle: String {
-        let count = targetImages.count
+    private func queueSubtitle(count: Int) -> String {
         let folder = browserViewModel.currentFolderName ?? "No folder open"
         return "\(count) \(count == 1 ? "photo" : "photos") queued · \(folder)"
     }
@@ -196,34 +218,36 @@ struct DeliverWorkspaceView: View {
 
     // MARK: - Right Inspector Pane
 
-    private var deliveryInspectorPane: some View {
-        ScrollView(.vertical) {
+    private func deliveryInspectorPane(snapshot: QueueSnapshot) -> some View {
+        let targetURLs = snapshot.targetURLs
+        let targetCount = snapshot.targetImages.count
+        return ScrollView(.vertical) {
             VStack(alignment: .leading, spacing: 14) {
                 // Metadata Readiness Card
                 GroupBox("Metadata Readiness") {
                     VStack(alignment: .leading, spacing: 8) {
-                        if targetImages.isEmpty {
+                        if targetCount == 0 {
                             Text("No photos queued.")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
-                        } else if missingMetadataImages.isEmpty {
+                        } else if snapshot.missingMetadataCount == 0 {
                             Label(
-                                "All \(targetImages.count) queued \(targetImages.count == 1 ? "photo has" : "photos have") Headline & Description.",
+                                "All \(targetCount) queued \(targetCount == 1 ? "photo has" : "photos have") Headline & Description.",
                                 systemImage: "checkmark.seal.fill"
                             )
                             .font(.caption)
                             .foregroundStyle(.green)
                         } else {
                             Label(
-                                "\(missingMetadataImages.count) of \(targetImages.count) missing Headline or Description.",
+                                "\(snapshot.missingMetadataCount) of \(targetCount) missing Headline or Description.",
                                 systemImage: "exclamationmark.triangle.fill"
                             )
                             .font(.caption)
                             .foregroundStyle(.orange)
 
-                            if let first = missingMetadataImages.first {
-                                Button("Fix First in Review (\(first.image.filename))") {
-                                    onInspectInReview(first.image.url)
+                            if let first = snapshot.firstMissingImage {
+                                Button("Fix First in Review (\(first.filename))") {
+                                    onInspectInReview(first.url)
                                 }
                                 .buttonStyle(.bordered)
                                 .controlSize(.small)

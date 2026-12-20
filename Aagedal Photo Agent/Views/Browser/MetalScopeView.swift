@@ -19,6 +19,8 @@ struct MetalScopeView: NSViewRepresentable {
     var displayGamut: UInt32 = 0
     var isContinuouslyRendering = false
     var coordinator: Coordinator?
+    var onRegisterCoordinator: ((Coordinator) -> Void)? = nil
+    var onUnregisterCoordinator: ((Coordinator) -> Void)? = nil
 
     func makeCoordinator() -> Coordinator {
         coordinator ?? Coordinator(scopePipeline: scopePipeline)
@@ -33,6 +35,13 @@ struct MetalScopeView: NSViewRepresentable {
         mtkView.layer?.isOpaque = true
         context.coordinator.mtkView = mtkView
         context.coordinator.editPipeline = editPipeline
+        context.coordinator.mode = mode
+        context.coordinator.waveformScale = waveformScale
+        context.coordinator.clipMode = showClippedGamut
+        context.coordinator.targetGamut = targetGamut
+        context.coordinator.displayGamut = displayGamut
+        context.coordinator.onUnregister = onUnregisterCoordinator
+        onRegisterCoordinator?(context.coordinator)
 
         // Idle scopes render on demand; active adjustments switch to display-rate rendering.
         context.coordinator.setContinuousRendering(isContinuouslyRendering)
@@ -66,6 +75,8 @@ struct MetalScopeView: NSViewRepresentable {
     }
 
     static func dismantleNSView(_ mtkView: MTKView, coordinator: Coordinator) {
+        coordinator.onUnregister?(coordinator)
+        coordinator.onUnregister = nil
         coordinator.stopContinuousRendering()
         mtkView.delegate = nil
         coordinator.mtkView = nil
@@ -74,6 +85,7 @@ struct MetalScopeView: NSViewRepresentable {
     class Coordinator: NSObject, MTKViewDelegate {
         let scopePipeline: MetalScopePipeline
         var editPipeline: MetalLivePreviewPipeline?
+        var onUnregister: ((Coordinator) -> Void)?
         var mode: ScopeViewModel.ScopeMode = .waveform
         var waveformScale: WaveformScale = .percentage
         var clipMode: Bool = false
