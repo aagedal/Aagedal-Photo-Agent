@@ -846,10 +846,10 @@ final class MetadataViewModel {
                 notice = nil
             }
         }
-        // A passive reload that keeps unsaved edits also keeps their diff baseline until the
-        // fresh one arrives: a save issued meanwhile must not see "no baseline" and treat every
-        // field — including an unchanged crs block — as changed.
-        if !(preservingUnsavedEdits && isReloadingSameImage), !preservesUnsavedEdits {
+        // Any same-image reload keeps the editor live and saveable until the fresh read completes,
+        // so keep its diff baseline intact across the reload: a save issued meanwhile must not see
+        // "no baseline" and treat every field — including an unchanged crs block — as changed.
+        if !isReloadingSameImage, !preservesUnsavedEdits {
             originalImageMetadata = nil
         }
         if !isReloadingSameImage {

@@ -762,28 +762,6 @@ struct ContentView: View {
                     reloadBrowseScopeImage()
                 }
             }
-            .onChange(of: mainViewMode) { oldMode, newMode in
-                let oldUsesFocusedWorkspace = Self.usesFocusedWorkspace(oldMode)
-                let newUsesFocusedWorkspace = Self.usesFocusedWorkspace(newMode)
-                if !oldUsesFocusedWorkspace, newUsesFocusedWorkspace, navigationSplitViewVisibility != .detailOnly {
-                    navigationSplitViewVisibilityBeforeAnalysis = navigationSplitViewVisibility
-                    var transaction = Transaction()
-                    transaction.disablesAnimations = true
-                    withTransaction(transaction) {
-                        navigationSplitViewVisibility = .detailOnly
-                    }
-                } else if oldUsesFocusedWorkspace, !newUsesFocusedWorkspace {
-                    let targetVisibility = navigationSplitViewVisibilityBeforeAnalysis ?? .all
-                    navigationSplitViewVisibilityBeforeAnalysis = nil
-                    if navigationSplitViewVisibility != targetVisibility {
-                        var transaction = Transaction()
-                        transaction.disablesAnimations = true
-                        withTransaction(transaction) {
-                            navigationSplitViewVisibility = targetVisibility
-                        }
-                    }
-                }
-            }
             .onChange(of: importViewModel.isImporting) { _, isImporting in
                 BackgroundOperationMonitor.shared.isImporting = isImporting
             }
@@ -1428,10 +1406,8 @@ struct ContentView: View {
                 case .openComparison:
                     openComparison()
                 case .openMetadataReview:
-                    performAfterCaptionFlush {
-                        leaveEditWorkspaceIfNeeded {
-                            setMainViewMode(.metadataReview)
-                        }
+                    leaveEditWorkspaceIfNeeded {
+                        setMainViewMode(.metadataReview)
                     }
                 case .renderAndSignSelected:
                     renderAndSignSelected()
@@ -1681,8 +1657,7 @@ struct ContentView: View {
                     browserViewModel: browserViewModel,
                     onAdvancedExport: { urls in
                         guard !urls.isEmpty else { return }
-                        browserViewModel.selectedImageIDs = Set(urls)
-                        showAdvancedExportSelected()
+                        showAdvancedExportSelected(urls: urls)
                     },
                     onRenderEdited: { urls in
                         guard !urls.isEmpty else { return }
@@ -1690,18 +1665,15 @@ struct ContentView: View {
                     },
                     onSaveAsJPEG: { urls in
                         guard !urls.isEmpty else { return }
-                        browserViewModel.selectedImageIDs = Set(urls)
-                        saveSelectedAs(format: .jpeg)
+                        saveSelectedAs(format: .jpeg, urls: urls)
                     },
                     onSaveAsPNG: { urls in
                         guard !urls.isEmpty else { return }
-                        browserViewModel.selectedImageIDs = Set(urls)
-                        saveSelectedAs(format: .png)
+                        saveSelectedAs(format: .png, urls: urls)
                     },
                     onRenderAndSign: { urls in
                         guard !urls.isEmpty else { return }
-                        browserViewModel.selectedImageIDs = Set(urls)
-                        renderAndSignSelected()
+                        renderAndSignSelected(urls: urls)
                     },
                     onUploadFTP: { urls in
                         guard !urls.isEmpty else { return }
@@ -1919,10 +1891,8 @@ struct ContentView: View {
         if mainViewMode == .peopleDatabase {
             closePeopleDatabase()
         } else {
-            performAfterCaptionFlush {
-                leaveEditWorkspaceIfNeeded {
-                    openPeopleDatabase()
-                }
+            leaveEditWorkspaceIfNeeded {
+                openPeopleDatabase()
             }
         }
     }
@@ -2148,7 +2118,7 @@ struct ContentView: View {
             )
             pendingDeadlineResumeWorkflowIdentifier = identifier
             isShowingDeadlineStagingActivity = false
-            mainViewMode = .deadline
+            setMainViewMode(.deadline)
             return true
         } catch is CancellationError {
             return false
@@ -2273,10 +2243,8 @@ struct ContentView: View {
 
     private func openEditWorkspace() {
         guard mainViewMode != .editing else { return }
-        performAfterCaptionFlush {
-            leaveEditWorkspaceIfNeeded {
-                self.activateEditWorkspaceAfterFlush()
-            }
+        leaveEditWorkspaceIfNeeded {
+            self.activateEditWorkspaceAfterFlush()
         }
     }
 
@@ -2368,19 +2336,15 @@ struct ContentView: View {
 
     private func openPlanningWorkspace() {
         guard mainViewMode != .planning else { return }
-        performAfterCaptionFlush {
-            leaveEditWorkspaceIfNeeded {
-                setMainViewMode(.planning)
-            }
+        leaveEditWorkspaceIfNeeded {
+            setMainViewMode(.planning)
         }
     }
 
     private func openDeliverWorkspace() {
         guard mainViewMode != .deliver else { return }
-        performAfterCaptionFlush {
-            leaveEditWorkspaceIfNeeded {
-                setMainViewMode(.deliver)
-            }
+        leaveEditWorkspaceIfNeeded {
+            setMainViewMode(.deliver)
         }
     }
 
@@ -2414,31 +2378,27 @@ struct ContentView: View {
 
     private func openCaptionWorkspace() {
         guard mainViewMode != .caption else { return }
-        performAfterCaptionFlush {
-            leaveEditWorkspaceIfNeeded {
-                if !browserViewModel.selectedImages.contains(where: \.isImageFile),
-                   let firstVisible = browserViewModel.visibleImages.first(where: \.isImageFile) {
-                    browserViewModel.selectedImageIDs = [firstVisible.url]
-                    browserViewModel.lastClickedImageURL = firstVisible.url
-                }
-                guard browserViewModel.selectedImages.contains(where: \.isImageFile) else { return }
-                setMainViewMode(.caption)
+        leaveEditWorkspaceIfNeeded {
+            if !browserViewModel.selectedImages.contains(where: \.isImageFile),
+               let firstVisible = browserViewModel.visibleImages.first(where: \.isImageFile) {
+                browserViewModel.selectedImageIDs = [firstVisible.url]
+                browserViewModel.lastClickedImageURL = firstVisible.url
             }
+            guard browserViewModel.selectedImages.contains(where: \.isImageFile) else { return }
+            setMainViewMode(.caption)
         }
     }
 
     private func openDeadlineWorkspace() {
         guard MainViewMode.isDeadlineAvailable, mainViewMode != .deadline else { return }
-        performAfterCaptionFlush {
-            leaveEditWorkspaceIfNeeded {
-                if !browserViewModel.selectedImages.contains(where: \.isImageFile),
-                   let firstVisible = browserViewModel.visibleImages.first(where: \.isImageFile) {
-                    browserViewModel.selectedImageIDs = [firstVisible.url]
-                    browserViewModel.lastClickedImageURL = firstVisible.url
-                }
-                guard browserViewModel.selectedImages.contains(where: \.isImageFile) else { return }
-                setMainViewMode(.deadline)
+        leaveEditWorkspaceIfNeeded {
+            if !browserViewModel.selectedImages.contains(where: \.isImageFile),
+               let firstVisible = browserViewModel.visibleImages.first(where: \.isImageFile) {
+                browserViewModel.selectedImageIDs = [firstVisible.url]
+                browserViewModel.lastClickedImageURL = firstVisible.url
             }
+            guard browserViewModel.selectedImages.contains(where: \.isImageFile) else { return }
+            setMainViewMode(.deadline)
         }
     }
 
@@ -2837,16 +2797,14 @@ struct ContentView: View {
 
     private func openImageAnalysis() {
         guard mainViewMode != .imageAnalysis else { return }
-        performAfterCaptionFlush {
-            leaveEditWorkspaceIfNeeded {
-                if let image = selectedAnalysisImage {
-                    // After a failed save the workspace keeps the unsaved case and asks before reloading.
-                    analysisWorkspaceModel.requestOpen(image)
-                } else {
-                    analysisWorkspaceModel.clearForEmptySelection()
-                }
-                setMainViewMode(.imageAnalysis)
+        leaveEditWorkspaceIfNeeded {
+            if let image = selectedAnalysisImage {
+                // After a failed save the workspace keeps the unsaved case and asks before reloading.
+                analysisWorkspaceModel.requestOpen(image)
+            } else {
+                analysisWorkspaceModel.clearForEmptySelection()
             }
+            setMainViewMode(.imageAnalysis)
         }
     }
 
@@ -2859,14 +2817,12 @@ struct ContentView: View {
 
     private func openComparison() {
         guard mainViewMode != .comparison, let selectedComparisonImages else { return }
-        performAfterCaptionFlush {
-            leaveEditWorkspaceIfNeeded {
-                comparisonImages = selectedComparisonImages
-                comparisonFocusedURL = nil
-                comparisonOrigin = .browser
-                comparisonInitialLeftRepresentation = nil
-                setMainViewMode(.comparison)
-            }
+        leaveEditWorkspaceIfNeeded {
+            comparisonImages = selectedComparisonImages
+            comparisonFocusedURL = nil
+            comparisonOrigin = .browser
+            comparisonInitialLeftRepresentation = nil
+            setMainViewMode(.comparison)
         }
     }
 
@@ -2978,7 +2934,7 @@ struct ContentView: View {
                 browserViewModel.selectedImageIDs.subtract(trashedURLs)
             },
             onToggleExpanded: {
-                mainViewMode = mainViewMode == .faceManagement ? .browser : .faceManagement
+                setMainViewMode(mainViewMode == .faceManagement ? .browser : .faceManagement)
             },
             onOpenPeopleDatabase: {
                 togglePeopleDatabase()
@@ -3008,11 +2964,9 @@ struct ContentView: View {
 
     private func returnToBrowserWorkspace() {
         guard mainViewMode != .browser else { return }
-        performAfterCaptionFlush {
-            leaveEditWorkspaceIfNeeded {
-                setMainViewMode(.browser)
-                browserViewModel.shouldRestoreGridFocus = true
-            }
+        leaveEditWorkspaceIfNeeded {
+            setMainViewMode(.browser)
+            browserViewModel.shouldRestoreGridFocus = true
         }
     }
 
@@ -3938,23 +3892,25 @@ struct ContentView: View {
         )
     }
 
-    private func showAdvancedExportSelected() {
-        performAfterMetadataFileOperation { showAdvancedExportSelectedAfterMetadataFlush() }
+    private func showAdvancedExportSelected(urls explicitURLs: [URL]? = nil) {
+        performAfterMetadataFileOperation {
+            showAdvancedExportSelectedAfterMetadataFlush(explicitURLs: explicitURLs)
+        }
     }
 
-    private func showAdvancedExportSelectedAfterMetadataFlush() {
+    private func showAdvancedExportSelectedAfterMetadataFlush(explicitURLs: [URL]? = nil) {
         guard !isRenderingEditedFolder else { return }
 
         // A Set backs selection, so derive the queue from visibleImages to preserve
         // the exact order the user sees in the browser.
-        let selectedIDs = browserViewModel.selectedImageIDs
+        let targetIDs = explicitURLs.map(Set.init) ?? browserViewModel.selectedImageIDs
         // Videos and other non-image files in an "All media" view can't be rendered.
         let orderedImages = AdvancedExportQueueBuilder.orderedSelection(
             from: browserViewModel.visibleImages,
-            selectedIDs: selectedIDs
+            selectedIDs: targetIDs
         ).filter(\.isImageFile)
         guard !orderedImages.isEmpty else {
-            browserViewModel.errorMessage = selectedIDs.isEmpty
+            browserViewModel.errorMessage = targetIDs.isEmpty
                 ? "No images selected"
                 : "The selection has no photos that can be exported"
             return
@@ -3985,7 +3941,7 @@ struct ContentView: View {
             guard case .complete(let snapshot) = result else { return }
             let currentOrderedURLs = AdvancedExportQueueBuilder.orderedSelection(
                 from: browserViewModel.visibleImages,
-                selectedIDs: browserViewModel.selectedImageIDs
+                selectedIDs: explicitURLs.map(Set.init) ?? browserViewModel.selectedImageIDs
             ).filter(\.isImageFile).map(\.url)
             guard currentOrderedURLs == snapshot.requestedURLs else { return }
             advancedExportSession = AdvancedExportSession(items: snapshot.preparedItems)
@@ -4029,19 +3985,28 @@ struct ContentView: View {
     }
 
     /// See `RedactionPrivacyPrompt.confirmPairedJPEGs`.
-    private func confirmPairedJPEGRedaction(allImages: Bool) -> Bool {
-        RedactionPrivacyPrompt.confirmPairedJPEGs(
-            in: allImages ? browserViewModel.images : browserViewModel.selectedImages,
+    private func confirmPairedJPEGRedaction(allImages: Bool, explicitURLs: [URL]? = nil) -> Bool {
+        let targets: [ImageFile]
+        if let explicitURLs {
+            let targetSet = Set(explicitURLs)
+            targets = browserViewModel.images.filter { targetSet.contains($0.url) }
+        } else {
+            targets = allImages ? browserViewModel.images : browserViewModel.selectedImages
+        }
+        return RedactionPrivacyPrompt.confirmPairedJPEGs(
+            in: targets,
             candidates: browserViewModel.images
         )
     }
 
-    private func renderAndSignSelected() {
-        guard confirmPairedJPEGRedaction(allImages: false) else { return }
-        performAfterMetadataFileOperation { renderAndSignSelectedAfterMetadataFlush() }
+    private func renderAndSignSelected(urls explicitURLs: [URL]? = nil) {
+        guard confirmPairedJPEGRedaction(allImages: false, explicitURLs: explicitURLs) else { return }
+        performAfterMetadataFileOperation {
+            renderAndSignSelectedAfterMetadataFlush(explicitURLs: explicitURLs)
+        }
     }
 
-    private func renderAndSignSelectedAfterMetadataFlush() {
+    private func renderAndSignSelectedAfterMetadataFlush(explicitURLs: [URL]? = nil) {
         guard C2PASigningService.isAvailable else {
             browserViewModel.errorMessage = "Content Credentials aren't available in this copy of the app. Reinstall Photo Agent."
             return
@@ -4063,7 +4028,13 @@ struct ContentView: View {
             return
         }
 
-        let selected = browserViewModel.selectedImages
+        let selected: [ImageFile]
+        if let explicitURLs {
+            let targetSet = Set(explicitURLs)
+            selected = browserViewModel.visibleImages.filter { targetSet.contains($0.url) }
+        } else {
+            selected = browserViewModel.selectedImages
+        }
         guard !selected.isEmpty else {
             browserViewModel.errorMessage = "No images selected"
             return
@@ -4754,13 +4725,15 @@ struct ContentView: View {
         }
     }
 
-    private func saveSelectedAs(format: EditedImageRenderer.SaveAsFormat) {
-        performAfterMetadataFileOperation { saveSelectedAsAfterMetadataFlush(format: format) }
+    private func saveSelectedAs(format: EditedImageRenderer.SaveAsFormat, urls explicitURLs: [URL]? = nil) {
+        performAfterMetadataFileOperation {
+            saveSelectedAsAfterMetadataFlush(format: format, explicitURLs: explicitURLs)
+        }
     }
 
-    private func saveSelectedAsAfterMetadataFlush(format: EditedImageRenderer.SaveAsFormat) {
+    private func saveSelectedAsAfterMetadataFlush(format: EditedImageRenderer.SaveAsFormat, explicitURLs: [URL]? = nil) {
         guard !isRenderingEditedFolder else { return }
-        let urls = browserViewModel.selectedImages.map(\.url)
+        let urls = explicitURLs ?? browserViewModel.selectedImages.map(\.url)
         guard !urls.isEmpty else { return }
 
         let locationMode = EditedImageRenderer.currentLocationMode

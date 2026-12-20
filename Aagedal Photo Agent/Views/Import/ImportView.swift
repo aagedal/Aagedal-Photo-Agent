@@ -260,7 +260,8 @@ struct ImportView: View {
     }
 
     private func applyMissionToActiveTarget(_ mission: PlannedMission) {
-        if viewModel.sortByDate, let group = activeTargetGroup {
+        if viewModel.sortByDate {
+            guard let group = activeTargetGroup else { return }
             viewModel.applyMission(mission, toGroupID: group.id)
         } else {
             viewModel.applyFlatMission(mission)
@@ -268,7 +269,8 @@ struct ImportView: View {
     }
 
     private func clearMissionFromActiveTarget() {
-        if viewModel.sortByDate, let group = activeTargetGroup {
+        if viewModel.sortByDate {
+            guard let group = activeTargetGroup else { return }
             viewModel.clearMission(forGroupID: group.id)
         } else {
             viewModel.clearFlatMission()
@@ -309,7 +311,7 @@ struct ImportView: View {
                                                     .font(.system(size: 10))
                                                     .foregroundStyle(isSelected ? .white : .green)
                                             }
-                                            Text(group.shootFolderName ?? group.dateString)
+                                            Text(group.shootFolderName ?? viewModel.displayDate(for: group))
                                                 .font(.caption.weight(isSelected ? .semibold : .regular))
                                                 .lineLimit(1)
                                             Text("(\(group.files.count))")
@@ -449,7 +451,8 @@ struct ImportView: View {
                         if query.isEmpty && suggestedIDs.contains(mission.id) { return false }
                         if !showIngestedMissions && mission.isIngested { return false }
                         guard !query.isEmpty else { return true }
-                        return mission.title.lowercased().contains(query)
+                        return mission.displayTitle.lowercased().contains(query)
+                            || (mission.metadata.title?.lowercased().contains(query) ?? false)
                             || (mission.metadata.description?.lowercased().contains(query) ?? false)
                             || (mission.metadata.city?.lowercased().contains(query) ?? false)
                             || mission.metadata.keywords.contains(where: { $0.lowercased().contains(query) })
@@ -496,7 +499,7 @@ struct ImportView: View {
                             .font(.caption2.weight(.semibold))
                             .foregroundStyle(.green)
                     }
-                    Text(mission.title)
+                    Text(mission.displayTitle)
                         .font(.callout.weight(.semibold))
                     Text(missionTimeRangeLabel(mission))
                         .font(.caption2)
@@ -604,7 +607,7 @@ struct ImportView: View {
                     .padding(.top, 5)
 
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(mission.title)
+                    Text(mission.displayTitle)
                         .font(.callout.weight(.semibold))
                         .lineLimit(1)
                     Text(missionTimeRangeLabel(mission))
@@ -620,6 +623,7 @@ struct ImportView: View {
                 .buttonStyle(.borderedProminent)
                 .tint(isHighlightedSuggestion ? .accentColor : .secondary)
                 .controlSize(.small)
+                .disabled(viewModel.sortByDate && activeTargetGroup == nil)
             }
 
             HStack(spacing: 6) {
@@ -675,7 +679,7 @@ struct ImportView: View {
             HStack(spacing: 8) {
                 Image(systemName: "info.circle.fill")
                     .foregroundStyle(Color.accentColor)
-                Text("Planned mission \"\(applied.title)\" is attached. Its pre-programmed fields merge on top of any base metadata below.")
+                Text("Planned mission \"\(applied.displayTitle)\" is attached. Its pre-programmed fields merge on top of any base metadata below.")
                     .font(.caption2)
                     .foregroundStyle(.secondary)
             }
@@ -711,7 +715,7 @@ struct ImportView: View {
                 Circle()
                     .fill(Color(missionHex: applied.colorHex))
                     .frame(width: 6, height: 6)
-                Text("Mission: \(applied.title)")
+                Text("Mission: \(applied.displayTitle)")
                     .font(.caption2.weight(.semibold))
                     .lineLimit(1)
                 Button {
@@ -736,7 +740,7 @@ struct ImportView: View {
                 HStack(spacing: 4) {
                     Image(systemName: "sparkles")
                         .font(.system(size: 9))
-                    Text("Suggested: \(best.mission.title)")
+                    Text("Suggested: \(best.mission.displayTitle)")
                         .font(.caption2.weight(.medium))
                         .lineLimit(1)
                     Image(systemName: "arrow.right")

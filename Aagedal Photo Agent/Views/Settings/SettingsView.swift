@@ -3111,10 +3111,12 @@ enum SettingsWindowResizability {
         if let zoomButton = window.standardWindowButton(.zoomButton), !zoomButton.isEnabled {
             zoomButton.isEnabled = true
         }
-        if window.collectionBehavior.contains(.fullScreenNone) {
-            window.collectionBehavior.remove(.fullScreenNone)
+        var behavior = window.collectionBehavior
+        behavior.remove([.fullScreenNone, .fullScreenAuxiliary])
+        behavior.insert(.fullScreenPrimary)
+        if window.collectionBehavior != behavior {
+            window.collectionBehavior = behavior
         }
-        window.collectionBehavior.insert(.fullScreenPrimary)
         if window.contentMinSize.width < minContentSize.width || window.contentMinSize.height < minContentSize.height {
             window.contentMinSize = minContentSize
         }

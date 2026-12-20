@@ -398,4 +398,176 @@ struct PlannedMissionTests {
         #expect(shifted.startDate == utcDate(2026, 12, 23, 10, 0))
         #expect(shifted.endDate == utcDate(2026, 12, 23, 12, 0))
     }
+
+    @Test("MissionPlanStore preserves existing missions on disk when upserted before initial load")
+    @MainActor
+    func missionPlanStoreMergesPreLoadUpsertWithDisk() async throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("MissionPlanPreLoadTests-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let storageURL = tempDir.appendingPathComponent("mission_plans.json")
+        let persistence = MissionPlanPersistenceService()
+
+        let existing = PlannedMission(
+            title: "Existing Mission",
+            startDate: utcDate(2026, 12, 21, 10, 0),
+            endDate: utcDate(2026, 12, 21, 12, 0)
+        )
+        try await persistence.save([existing], to: storageURL)
+
+        let freshStore = MissionPlanStore(storageURL: storageURL, persistence: persistence)
+        let addedEarly = PlannedMission(
+            title: "Early New Mission",
+            startDate: utcDate(2026, 12, 22, 14, 0),
+            endDate: utcDate(2026, 12, 22, 16, 0)
+        )
+        // Mutate before loadIfNeeded() is called.
+        freshStore.upsert(addedEarly)
+        await freshStore.flushPendingSave()
+
+        let verified = MissionPlanStore(storageURL: storageURL, persistence: persistence)
+        await verified.loadIfNeeded()
+        #expect(verified.missions.count == 2)
+        #expect(Set(verified.missions.map(\.id)) == [existing.id, addedEarly.id])
+    }
+
+    @Test("MissionPlanStore backs up unreadable JSON before overwriting on subsequent save")
+    @MainActor
+    func missionPlanStoreBacksUpCorruptFile() async throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("MissionPlanCorruptTests-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let storageURL = tempDir.appendingPathComponent("mission_plans.json")
+        try Data("{ invalid json".utf8).write(to: storageURL)
+
+        let persistence = MissionPlanPersistenceService()
+        let store = MissionPlanStore(storageURL: storageURL, persistence: persistence)
+        await store.loadIfNeeded()
+        #expect(store.lastLoadError != nil)
+        #expect(store.missions.isEmpty)
+
+        let replacement = PlannedMission(
+            title: "Recovered Entry",
+            startDate: utcDate(2026, 12, 22, 10, 0),
+            endDate: utcDate(2026, 12, 22, 12, 0)
+        )
+        store.upsert(replacement)
+        await store.flushPendingSave()
+
+        let files = try FileManager.default.contentsOfDirectory(atPath: tempDir.path)
+        let backups = files.filter { $0.hasPrefix("mission_plans.corrupt-") && $0.hasSuffix(".json") }
+        #expect(backups.count == 1)
+    }
+
+    @Test("Date-sorted and flat mission folder sanitization produces valid SafePathComponents")
+    @MainActor
+    func missionFolderNameSanitization() throws {
+        #expect(ImportViewModel.sanitizedMissionFolderComponent("Kickoff 18:00 / Final") == "Kickoff 18-00 - Final")
+        #expect(ImportViewModel.sanitizedMissionFolderComponent("..") == "")
+        #expect(ImportViewModel.sanitizedMissionFolderComponent(".") == "")
+
+        let viewModel = ImportViewModel(
+            readService: SwiftExifReadService(),
+            writeEngine: SwiftExifWriteEngine()
+        )
+        let group = ImportDateGroup(
+            dateString: "2026:12:20",
+            folderName: "2026-12-20",
+            files: [],
+            captureTimes: [:]
+        )
+        viewModel.dateGroups = [group]
+
+        let mission = PlannedMission(
+            title: "Derby 18:00 / Oslo",
+            startDate: utcDate(2026, 12, 20, 18, 0),
+            endDate: utcDate(2026, 12, 20, 20, 0)
+        )
+        viewModel.applyMission(mission, toGroupID: group.id)
+        let folderName = try #require(viewModel.dateGroups.first?.folderName)
+        #expect(!folderName.contains(":"))
+        #expect(!folderName.contains("/"))
+        #expect(folderName.hasPrefix("2026-12-20"))
+        _ = try SafePathComponent.validate(folderName, label: "Date folder name")
+
+        viewModel.applyFlatMission(mission)
+        #expect(!viewModel.configuration.importTitle.contains(":"))
+        #expect(!viewModel.configuration.importTitle.contains("/"))
+    }
+
+    @Test("Updating mission headline keeps Planning clip title and displayTitle in sync")
+    func headlineUpdatesMissionTitleAndDisplayTitle() {
+        var mission = PlannedMission(
+            title: "New Mission",
+            startDate: utcDate(2026, 12, 20, 10, 0),
+            endDate: utcDate(2026, 12, 20, 12, 0)
+        )
+        #expect(mission.displayTitle == "New Mission")
+
+        mission.updateHeadline("City Hall Press Conference")
+        #expect(mission.metadata.title == "City Hall Press Conference")
+        #expect(mission.title == "City Hall Press Conference")
+        #expect(mission.displayTitle == "City Hall Press Conference")
+
+        // Subsequent headline edits keep updating the clip title.
+        mission.updateHeadline("City Hall Budget Vote")
+        #expect(mission.title == "City Hall Budget Vote")
+        #expect(mission.displayTitle == "City Hall Budget Vote")
+
+        // Clearing a synced headline clears the title instead of leaving stale text.
+        mission.updateHeadline("")
+        #expect(mission.metadata.title == nil)
+        #expect(mission.title.isEmpty)
+        #expect(mission.displayTitle == "Untitled Mission")
+
+        // Existing saved missions with default "New Mission" title still surface their Headline.
+        var legacyMeta = IPTCMetadata()
+        legacyMeta.title = "Saved Headline"
+        let legacyMission = PlannedMission(
+            title: "New Mission",
+            startDate: utcDate(2026, 12, 20, 10, 0),
+            endDate: utcDate(2026, 12, 20, 12, 0),
+            metadata: legacyMeta
+        )
+        #expect(legacyMission.displayTitle == "Saved Headline")
+    }
+
+    @Test("Suggestion matcher handles EXIF colon date strings and UTC wall-clock re-anchoring")
+    @MainActor
+    func suggestionMatcherColonDateAndReanchor() {
+        var osloCal = Calendar(identifier: .gregorian)
+        osloCal.timeZone = TimeZone(identifier: "Europe/Oslo")!
+
+        let missionStart = osloCal.date(from: DateComponents(year: 2026, month: 12, day: 20, hour: 18, minute: 0))!
+        let missionEnd = osloCal.date(from: DateComponents(year: 2026, month: 12, day: 20, hour: 20, minute: 0))!
+        let mission = PlannedMission(title: "Evening Match", startDate: missionStart, endDate: missionEnd)
+
+        // EXIF scanner parses 18:30 local wall-clock as 18:30 UTC.
+        let exifUTCWallClock = utcDate(2026, 12, 20, 18, 30)
+        let reanchored = ImportViewModel.reanchorUTCCaptureTimeToLocal(exifUTCWallClock, calendar: osloCal)
+        let comps = osloCal.dateComponents([.year, .month, .day, .hour, .minute], from: reanchored)
+        #expect(comps.hour == 18 && comps.minute == 30)
+
+        let suggestionsWithTimes = MissionSuggestionMatcher.suggestions(
+            forCaptureDateString: "2026:12:20",
+            captureTimes: [reanchored],
+            missions: [mission],
+            calendar: osloCal
+        )
+        #expect(suggestionsWithTimes.first?.reason == .timeWindowOverlap)
+
+        // Fallback when captureTimes is empty still parses EXIF yyyy:MM:dd.
+        let suggestionsDateOnly = MissionSuggestionMatcher.suggestions(
+            forCaptureDateString: "2026:12:20",
+            captureTimes: [],
+            missions: [mission],
+            referenceDate: utcDate(2026, 12, 25, 12, 0),
+            calendar: osloCal
+        )
+        #expect(suggestionsDateOnly.first?.reason == .sameCaptureDay)
+    }
 }

@@ -1543,13 +1543,18 @@ final class BrowserViewModel {
                 for i in updated.indices {
                     let sidecar = allSidecars[updated[i].url]
                         ?? allSidecarsByCanonicalPath[updated[i].url.resolvingSymlinksInPath().standardizedFileURL.path]
+                    let hadPendingMetadataChanges = seedByURL[updated[i].url]?.hasPendingMetadataChanges == true
                     if let sidecar, sidecar.pendingChanges {
                         updated[i].hasPendingMetadataChanges = true
                         updated[i].pendingFieldNames = extractPendingFieldNames(from: sidecar)
                         applySidecarCropAndDevelopState(to: &updated[i], sidecar: sidecar)
+                        carriedOverMetadataURLs.remove(updated[i].url)
                     } else {
                         updated[i].hasPendingMetadataChanges = false
                         updated[i].pendingFieldNames = []
+                        if hadPendingMetadataChanges {
+                            carriedOverMetadataURLs.remove(updated[i].url)
+                        }
                     }
                 }
                 guard !Task.isCancelled, self.currentFolderURL == url else { return }
