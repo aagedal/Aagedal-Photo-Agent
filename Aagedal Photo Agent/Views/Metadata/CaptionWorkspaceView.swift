@@ -72,6 +72,7 @@ struct CaptionWorkspaceView: View {
     /// outside the crop are absent. The names readout and Faces toggle use the full list.
     @State private var confirmedFaceOverlays: [CaptionConfirmedPerson] = []
     @State private var requestedFocusedField: MetadataFieldID?
+    @State private var focusRequestToken = 0
     @State private var pendingWriteAndNextURL: URL?
     @State private var captionAdvanceShortcuts = CaptionAdvanceShortcutRegistry.shared
     @State private var captionShortcutMonitor: Any?
@@ -206,6 +207,7 @@ struct CaptionWorkspaceView: View {
                             browserViewModel: browserViewModel,
                             settingsViewModel: settingsViewModel,
                             initialFocusedField: requestedFocusedField,
+                            focusRequestToken: focusRequestToken,
                             onApplyTemplate: { applyTemplateAfterFlush(mode: nil) },
                             onSaveTemplate: nil,
                             onPendingStatusChanged: browserViewModel.refreshPendingStatus,
@@ -1374,18 +1376,29 @@ struct CaptionWorkspaceView: View {
     }
 
     private func focusNextValidationIssue() {
-        guard let issue = nextVisibleValidationIssue else { return }
-        requestFocus(issue.field)
+        let actionableFields = Set(fieldLayout.priority + fieldLayout.secondary)
+        let actionableIssues = validationReport.issues.filter { actionableFields.contains($0.field) }
+        let prioritized = actionableIssues.filter { $0.severity == .blocker }
+            + actionableIssues.filter { $0.severity != .blocker }
+        var orderedFields: [MetadataFieldID] = []
+        for issue in prioritized where !orderedFields.contains(issue.field) {
+            orderedFields.append(issue.field)
+        }
+        guard !orderedFields.isEmpty else { return }
+        if let active = activeEditorField,
+           let idx = orderedFields.firstIndex(of: active),
+           orderedFields.count > 1 {
+            requestFocus(orderedFields[(idx + 1) % orderedFields.count])
+        } else {
+            requestFocus(orderedFields[0])
+        }
     }
 
     private func requestFocus(_ field: MetadataFieldID) {
         guard !isEditorTransitioning else { return }
         focusedAction = nil
-        requestedFocusedField = nil
-        DispatchQueue.main.async {
-            guard !isEditorTransitioning else { return }
-            requestedFocusedField = field
-        }
+        requestedFocusedField = field
+        focusRequestToken &+= 1
     }
 
     private func restoreLastEditorFocus() {

@@ -133,12 +133,18 @@ private struct MetadataEditorCurrentLoadIDReader: Equatable {
     }
 }
 
+private struct MetadataProgrammaticFocusRequest: Equatable {
+    let key: String
+    let id: UUID
+}
+
 private extension EnvironmentValues {
     @Entry var metadataEditorBuffers: MetadataEditorBufferRegistry? = nil
     /// The photos the editor holds; a chip editor's typed token never carries to another photo.
     @Entry var metadataEditorSelection: [URL] = []
     @Entry var metadataEditorBufferLoadID: UUID? = nil
     @Entry var metadataEditorCurrentLoadID: MetadataEditorCurrentLoadIDReader? = nil
+    @Entry var metadataProgrammaticFocusRequest: MetadataProgrammaticFocusRequest? = nil
 }
 
 struct MetadataPanel: View {
@@ -148,6 +154,7 @@ struct MetadataPanel: View {
     let browserViewModel: BrowserViewModel
     let settingsViewModel: SettingsViewModel
     var initialFocusedField: MetadataFieldID? = nil
+    var focusRequestToken: Int = 0
     var onApplyTemplate: (() -> Void)?
     var onSaveTemplate: (() -> Void)?
     var onPendingStatusChanged: (() -> Void)?
@@ -177,6 +184,7 @@ struct MetadataPanel: View {
     @State private var showingListFilePicker = false
     @State private var listFilePickerTarget: ListFileTarget = .keywords
     @FocusState private var focusedField: String?
+    @State private var programmaticFocusRequest: MetadataProgrammaticFocusRequest?
     @State private var commitDebounceTask: Task<Void, Never>?
     @State private var historyRestoreTask: Task<Void, Never>?
     @State private var showingRawMetadata = false
@@ -1382,6 +1390,16 @@ struct MetadataPanel: View {
                                 }
                             }
                         }
+                        .onAppear {
+                            if let initialFocusedField {
+                                applyProgrammaticFocus(initialFocusedField, scrollProxy: scrollProxy)
+                            }
+                        }
+                        .onChange(of: ProgrammaticFocusTrigger(field: initialFocusedField, token: focusRequestToken)) { _, trigger in
+                            if let field = trigger.field {
+                                applyProgrammaticFocus(field, scrollProxy: scrollProxy)
+                            }
+                        }
                     }
                 }
             }
@@ -1393,6 +1411,7 @@ struct MetadataPanel: View {
         .environment(\.metadataEditorSelection, viewModel.selectedURLs)
         .environment(\.metadataEditorBufferLoadID, viewModel.editorBufferLoadID)
         .environment(\.metadataEditorCurrentLoadID, MetadataEditorCurrentLoadIDReader(viewModel: viewModel))
+        .environment(\.metadataProgrammaticFocusRequest, programmaticFocusRequest)
         .sheet(isPresented: $isShowingVariableReference) {
             VariableReferenceView(
                 isPresented: $isShowingVariableReference,
@@ -1466,17 +1485,6 @@ struct MetadataPanel: View {
                 },
                 handler: { try flushCaptionEditorBuffer() }
             )
-            if let initialFocusedField {
-                DispatchQueue.main.async {
-                    focusedField = initialFocusedField.rawValue
-                }
-            }
-        }
-        .onChange(of: initialFocusedField) { _, field in
-            guard let field else { return }
-            DispatchQueue.main.async {
-                focusedField = field.rawValue
-            }
         }
         .onDisappear {
             historyRestoreTask?.cancel()
@@ -1653,6 +1661,31 @@ struct MetadataPanel: View {
     /// so a rating/label change on any photo re-evaluates only this row, not the full panel.
     private var ratingAndLabelSection: some View {
         MetadataRatingAndLabelRow(browserViewModel: browserViewModel)
+    }
+
+    private struct ProgrammaticFocusTrigger: Equatable {
+        let field: MetadataFieldID?
+        let token: Int
+    }
+
+    private func applyProgrammaticFocus(_ field: MetadataFieldID, scrollProxy: ScrollViewProxy) {
+        let wasCollapsed = field == .extendedDescription && !showExtendedDescription
+        if wasCollapsed {
+            showExtendedDescription = true
+        }
+        withAnimation(.easeInOut(duration: 0.2)) {
+            scrollProxy.scrollTo(field.rawValue, anchor: .center)
+        }
+        let request = MetadataProgrammaticFocusRequest(key: field.rawValue, id: UUID())
+        let focusBlock = {
+            focusedField = field.rawValue
+            programmaticFocusRequest = request
+        }
+        if wasCollapsed {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05, execute: focusBlock)
+        } else {
+            DispatchQueue.main.async(execute: focusBlock)
+        }
     }
 
     // MARK: - Priority Fields
@@ -2121,20 +2154,23 @@ struct MetadataPanel: View {
         }
 
         if field == .imageSupplier {
-            if viewModel.isBatchEdit {
-                BatchImageSupplierMetadataEditor(
-                    selection: viewModel.batchListSelectionSummary.imageSuppliers,
-                    onMutation: { mutation in
-                        try? viewModel.setBatchImageSupplierMutation(mutation)
-                    }
-                )
-            } else {
-                ImageSupplierMetadataEditor(
-                    suppliers: $viewModel.editingMetadata.imageSuppliers,
-                    onChange: { viewModel.markChanged() },
-                    onCommit: { commitEdits() }
-                )
+            Group {
+                if viewModel.isBatchEdit {
+                    BatchImageSupplierMetadataEditor(
+                        selection: viewModel.batchListSelectionSummary.imageSuppliers,
+                        onMutation: { mutation in
+                            try? viewModel.setBatchImageSupplierMutation(mutation)
+                        }
+                    )
+                } else {
+                    ImageSupplierMetadataEditor(
+                        suppliers: $viewModel.editingMetadata.imageSuppliers,
+                        onChange: { viewModel.markChanged() },
+                        onCommit: { commitEdits() }
+                    )
+                }
             }
+            .metadataField(.imageSupplier)
         }
 
         if field == .jobId {
@@ -2181,6 +2217,7 @@ struct MetadataPanel: View {
                 ),
                 differs: viewModel.fieldDiffers(\.dateCreated),
                 hasMultipleValues: viewModel.isBatchEdit && viewModel.fieldHasMultipleValues("dateCreated"),
+                focusedField: $focusedField,
                 onCommit: { commitEdits() }
             )
             .metadataField(.dateCreated)
@@ -2729,6 +2766,7 @@ struct MetadataPanel: View {
                 }
                 .pickerStyle(.menu)
                 .labelsHidden()
+                .focused($focusedField, equals: MetadataFieldID.countryCode.rawValue)
             }
             .metadataField(.countryCode)
         }
@@ -3326,6 +3364,7 @@ struct KeywordsEditorWithDiff: View {
                 text: $inputText,
                 placeholder: placeholder,
                 isFocused: $inputIsFocused,
+                focusKey: focusKey,
                 onSubmit: { addKeywords(useHighlightedSuggestion: true) },
                 onArrowDown: { moveHighlight(by: 1) },
                 onArrowUp: { moveHighlight(by: -1) },
@@ -3572,9 +3611,11 @@ struct KeywordsEditorWithDiff: View {
 // MARK: - Typeahead Text Field (NSTextField wrapper for arrow-key support)
 
 struct TypeaheadTextField: NSViewRepresentable {
+    @Environment(\.metadataProgrammaticFocusRequest) private var programmaticFocusRequest
     @Binding var text: String
     let placeholder: String
     @Binding var isFocused: Bool
+    var focusKey: String? = nil
     let onSubmit: () -> Void
     let onArrowDown: () -> Void
     let onArrowUp: () -> Void
@@ -3606,10 +3647,24 @@ struct TypeaheadTextField: NSViewRepresentable {
             nsView.stringValue = text
         }
         nsView.placeholderString = placeholder
+
+        if let focusKey,
+           let request = programmaticFocusRequest,
+           request.key == focusKey,
+           context.coordinator.lastHandledFocusRequestID != request.id {
+            context.coordinator.lastHandledFocusRequestID = request.id
+            DispatchQueue.main.async {
+                guard let window = nsView.window else { return }
+                if window.firstResponder !== nsView.currentEditor() && window.firstResponder !== nsView {
+                    window.makeFirstResponder(nsView)
+                }
+            }
+        }
     }
 
     final class Coordinator: NSObject, NSTextFieldDelegate {
         var parent: TypeaheadTextField
+        var lastHandledFocusRequestID: UUID?
 
         init(_ parent: TypeaheadTextField) {
             self.parent = parent
@@ -4165,6 +4220,7 @@ private struct EditorialDateCreatedEditor: View {
     @Binding var lexicalValue: String
     let differs: Bool
     let hasMultipleValues: Bool
+    let focusedField: FocusState<String?>.Binding
     let onCommit: () -> Void
     @State private var draft: String
 
@@ -4172,11 +4228,13 @@ private struct EditorialDateCreatedEditor: View {
         lexicalValue: Binding<String>,
         differs: Bool,
         hasMultipleValues: Bool,
+        focusedField: FocusState<String?>.Binding,
         onCommit: @escaping () -> Void
     ) {
         _lexicalValue = lexicalValue
         self.differs = differs
         self.hasMultipleValues = hasMultipleValues
+        self.focusedField = focusedField
         self.onCommit = onCommit
         _draft = State(initialValue: lexicalValue.wrappedValue)
     }
@@ -4195,6 +4253,7 @@ private struct EditorialDateCreatedEditor: View {
                 if hasMultipleValues { MultipleValuesIndicator() }
             }
             TextField("YYYY-MM-DD or ISO 8601 date/time", text: $draft)
+                .focused(focusedField, equals: MetadataFieldID.dateCreated.rawValue)
                 .onSubmit { commitIfValid() }
                 .accessibilityIdentifier("metadata.dateCreated.editor")
 
