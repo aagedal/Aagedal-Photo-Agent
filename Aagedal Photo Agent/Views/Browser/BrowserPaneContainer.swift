@@ -37,8 +37,17 @@ struct BrowserPaneContainer: View {
         BrowserPaneNodeView(node: panes.tree.root, context: context)
             .overlay { BrowserPaneDropOverlay(panes: panes, drag: drag) }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .coordinateSpace(.named(BrowserPaneDragState.space))
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: {
+                drag.containerFrame = $0
+            }
     }
+}
+
+/// Pairs an owner identity with its geometry so `onGeometryChange` re-publishes even when
+/// a new group or tab takes over the exact same `CGRect` as a previous one.
+private nonisolated struct KeyedGeometryFrame<Key: Equatable & Sendable>: Equatable, Sendable {
+    let key: Key
+    let frame: CGRect
 }
 
 /// What every node of the recursive layout needs. Passed down rather than read from the
@@ -77,6 +86,7 @@ final class BrowserPaneDragState {
     private(set) var location: CGPoint = .zero
     private(set) var target: Target?
 
+    @ObservationIgnored var containerFrame: CGRect = .zero
     @ObservationIgnored var contentFrames: [UUID: CGRect] = [:]
     @ObservationIgnored var tabBarFrames: [UUID: CGRect] = [:]
     @ObservationIgnored var tabFrames: [BrowserPaneID: CGRect] = [:]
@@ -98,6 +108,11 @@ final class BrowserPaneDragState {
             target = nil
         }
         return target
+    }
+
+    func cancel() {
+        draggedPaneID = nil
+        target = nil
     }
 
     private func resolveTarget(for pane: BrowserPaneID, at point: CGPoint, tree: BrowserPaneTree) -> Target? {
@@ -165,19 +180,21 @@ private struct BrowserPaneDropOverlay: View {
     let drag: BrowserPaneDragState
 
     var body: some View {
+        let origin = drag.containerFrame.origin
         ZStack(alignment: .topLeading) {
             Color.clear
             if let target = drag.target {
+                let localHighlight = target.highlight.offsetBy(dx: -origin.x, dy: -origin.y)
                 RoundedRectangle(cornerRadius: 6)
                     .fill(Color.accentColor.opacity(0.18))
                     .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.accentColor, lineWidth: 2))
-                    .frame(width: max(target.highlight.width - 8, 0), height: max(target.highlight.height - 8, 0))
-                    .offset(x: target.highlight.minX + 4, y: target.highlight.minY + 4)
+                    .frame(width: max(localHighlight.width - 8, 0), height: max(localHighlight.height - 8, 0))
+                    .offset(x: localHighlight.minX + 4, y: localHighlight.minY + 4)
                 if let x = target.insertionX, let bar = drag.tabBarFrames[target.groupID] {
                     Rectangle()
                         .fill(Color.accentColor)
-                        .frame(width: 2, height: bar.height - 6)
-                        .offset(x: x - 1, y: bar.minY + 3)
+                        .frame(width: 2, height: max(bar.height - 6, 0))
+                        .offset(x: x - origin.x - 1, y: bar.minY - origin.y + 3)
                 }
             }
             if let id = drag.draggedPaneID, let pane = panes.pane(withID: id) {
@@ -189,7 +206,7 @@ private struct BrowserPaneDropOverlay: View {
                     .background(.regularMaterial, in: Capsule())
                     .shadow(radius: 3)
                     .fixedSize()
-                    .offset(x: drag.location.x + 12, y: drag.location.y + 8)
+                    .offset(x: drag.location.x - origin.x + 12, y: drag.location.y - origin.y + 8)
             }
         }
         .allowsHitTesting(false)
@@ -309,8 +326,10 @@ private struct BrowserPaneGroupView: View {
     var body: some View {
         VStack(spacing: 0) {
             BrowserPaneTabBar(group: group, context: context)
-                .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(BrowserPaneDragState.space)) } action: {
-                    context.drag.tabBarFrames[group.id] = $0
+                .onGeometryChange(for: KeyedGeometryFrame<UUID>.self) {
+                    KeyedGeometryFrame(key: group.id, frame: $0.frame(in: .global))
+                } action: {
+                    context.drag.tabBarFrames[$0.key] = $0.frame
                 }
             Divider()
             BrowserPaneSlot(
@@ -319,8 +338,10 @@ private struct BrowserPaneGroupView: View {
                 showsActiveChrome: panes.groupCount > 1,
                 context: context
             )
-            .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(BrowserPaneDragState.space)) } action: {
-                context.drag.contentFrames[group.id] = $0
+            .onGeometryChange(for: KeyedGeometryFrame<UUID>.self) {
+                KeyedGeometryFrame(key: group.id, frame: $0.frame(in: .global))
+            } action: {
+                context.drag.contentFrames[$0.key] = $0.frame
             }
         }
     }
@@ -423,6 +444,7 @@ private struct BrowserPaneTab: View {
     let context: BrowserPaneLayoutContext
 
     @State private var isHovered = false
+    @State private var isDraggingTab = false
 
     private var id: BrowserPaneID { BrowserPaneID(pane) }
     private var title: String { pane.currentFolderName ?? "No Folder" }
@@ -472,20 +494,42 @@ private struct BrowserPaneTab: View {
         }
         .contentShape(Rectangle())
         .onHover { isHovered = $0 }
-        .onTapGesture { context.panes.activate(id) }
         .gesture(
-            DragGesture(minimumDistance: 6, coordinateSpace: .named(BrowserPaneDragState.space))
+            // Handle click-to-activate and drag-to-split in one zero-distance DragGesture so
+            // an inner TapGesture never competes with or swallows tab drags, while keeping
+            // `.gesture` priority below the inner Close button.
+            DragGesture(minimumDistance: 0, coordinateSpace: .global)
                 .onChanged { value in
+                    if !isDraggingTab {
+                        guard hypot(value.translation.width, value.translation.height) >= 6 else { return }
+                        isDraggingTab = true
+                    }
                     context.drag.update(dragging: id, at: value.location, tree: context.panes.tree)
                 }
                 .onEnded { _ in
-                    if let target = context.drag.finish() {
-                        context.panes.move(id, toGroup: target.groupID, edge: target.edge, tabIndex: target.tabIndex)
+                    let wasDragging = isDraggingTab
+                    isDraggingTab = false
+                    if wasDragging {
+                        if let target = context.drag.finish() {
+                            context.panes.move(id, toGroup: target.groupID, edge: target.edge, tabIndex: target.tabIndex)
+                        }
+                    } else {
+                        context.panes.activate(id)
                     }
                 }
         )
-        .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(BrowserPaneDragState.space)) } action: {
-            context.drag.tabFrames[id] = $0
+        .onDisappear {
+            if isDraggingTab {
+                isDraggingTab = false
+                if context.drag.draggedPaneID == id {
+                    context.drag.cancel()
+                }
+            }
+        }
+        .onGeometryChange(for: KeyedGeometryFrame<BrowserPaneID>.self) {
+            KeyedGeometryFrame(key: id, frame: $0.frame(in: .global))
+        } action: {
+            context.drag.tabFrames[$0.key] = $0.frame
         }
         .help(pane.currentFolderURL?.path ?? "Empty tab — click a folder in the sidebar to open it here")
         .accessibilityElement(children: .contain)
