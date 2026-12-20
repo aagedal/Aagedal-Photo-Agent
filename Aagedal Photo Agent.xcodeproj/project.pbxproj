@@ -148,6 +148,7 @@
 		C0DE21000000000000000002 /* CodeReplacementTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0DE21000000000000000001 /* CodeReplacementTests.swift */; };
 		C0DE22000000000000000002 /* CaptionCodeReplacementCoordinatorTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0DE22000000000000000001 /* CaptionCodeReplacementCoordinatorTests.swift */; };
 		C0DEA1000000000000000002 /* CaptionAutocompleteServiceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0DEA1000000000000000001 /* CaptionAutocompleteServiceTests.swift */; };
+		F1A4E0010000000000000002 /* PlannedMissionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1A4E0010000000000000001 /* PlannedMissionTests.swift */; };
 		C10500000000000000000002 /* MCPIPTCPatchXMPRecoveryStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = C10500000000000000000001 /* MCPIPTCPatchXMPRecoveryStore.swift */; };
 		C10800000000000000000002 /* MCPNativeReviewRequestStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = C10800000000000000000001 /* MCPNativeReviewRequestStore.swift */; };
 		C10800000000000000000102 /* MCPNativeReviewRequestStoreTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C10800000000000000000101 /* MCPNativeReviewRequestStoreTests.swift */; };
@@ -464,6 +465,7 @@
 		C0DE21000000000000000001 /* CodeReplacementTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = CodeReplacementTests.swift; sourceTree = "<group>"; };
 		C0DE22000000000000000001 /* CaptionCodeReplacementCoordinatorTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = CaptionCodeReplacementCoordinatorTests.swift; sourceTree = "<group>"; };
 		C0DEA1000000000000000001 /* CaptionAutocompleteServiceTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = CaptionAutocompleteServiceTests.swift; sourceTree = "<group>"; };
+		F1A4E0010000000000000001 /* PlannedMissionTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = PlannedMissionTests.swift; sourceTree = "<group>"; };
 		C10500000000000000000001 /* MCPIPTCPatchXMPRecoveryStore.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = MCPIPTCPatchXMPRecoveryStore.swift; path = "Aagedal Photo Agent/Services/Automation/MCPIPTCPatchXMPRecoveryStore.swift"; sourceTree = SOURCE_ROOT; };
 		C10800000000000000000001 /* MCPNativeReviewRequestStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = MCPNativeReviewRequestStore.swift; path = "Aagedal Photo Agent/Services/Automation/MCPNativeReviewRequestStore.swift"; sourceTree = SOURCE_ROOT; };
 		C10800000000000000000101 /* MCPNativeReviewRequestStoreTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MCPNativeReviewRequestStoreTests.swift; sourceTree = "<group>"; };
@@ -866,6 +868,7 @@
 				C0DE21000000000000000001 /* CodeReplacementTests.swift */,
 				C0DE22000000000000000001 /* CaptionCodeReplacementCoordinatorTests.swift */,
 				C0DEA1000000000000000001 /* CaptionAutocompleteServiceTests.swift */,
+				F1A4E0010000000000000001 /* PlannedMissionTests.swift */,
 				C0D3A1000000000000000001 /* IPTCMetadataVerificationTests.swift */,
 				C0D3A2000000000000000001 /* DescriptiveMetadataWriteBoundaryTests.swift */,
 				CF0EB0010000000000000001 /* WebMediaImportTests.swift */,
@@ -1380,6 +1383,7 @@
 				C0DE21000000000000000002 /* CodeReplacementTests.swift in Sources */,
 				C0DE22000000000000000002 /* CaptionCodeReplacementCoordinatorTests.swift in Sources */,
 				C0DEA1000000000000000002 /* CaptionAutocompleteServiceTests.swift in Sources */,
+				F1A4E0010000000000000002 /* PlannedMissionTests.swift in Sources */,
 				C0D3A1000000000000000002 /* IPTCMetadataVerificationTests.swift in Sources */,
 				C0D3A2000000000000000002 /* DescriptiveMetadataWriteBoundaryTests.swift in Sources */,
 				CF0EB0010000000000000002 /* WebMediaImportTests.swift in Sources */,
