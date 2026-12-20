@@ -134,10 +134,31 @@ final class BrowserViewModel {
         didSet {
             if oldValue?.standardizedFileURL != currentFolderURL?.standardizedFileURL {
                 onCurrentFolderChanged?(currentFolderURL)
+                refreshFolderMissionContext()
             }
         }
     }
     var currentFolderName: String?
+    /// Private mission context linked to the active folder (prioritized people, notes, contact).
+    var activeFolderMissionContext: FolderMissionContext?
+    @ObservationIgnored private var missionContextLoadTask: Task<Void, Never>?
+
+    func refreshFolderMissionContext() {
+        missionContextLoadTask?.cancel()
+        guard let folderURL = currentFolderURL?.standardizedFileURL else {
+            activeFolderMissionContext = nil
+            return
+        }
+        missionContextLoadTask = Task { [weak self] in
+            let loaded = await FolderMissionContextService.shared.load(for: folderURL)
+            guard !Task.isCancelled else { return }
+            await MainActor.run {
+                guard let self,
+                      self.currentFolderURL?.standardizedFileURL == folderURL else { return }
+                self.activeFolderMissionContext = loaded
+            }
+        }
+    }
     /// Fired whenever `currentFolderURL` changes to a different standardized path so
     /// `BrowserPanesModel` can persist the updated open-folder session.
     @ObservationIgnored var onCurrentFolderChanged: ((URL?) -> Void)?

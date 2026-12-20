@@ -3,6 +3,7 @@ import Foundation
 /// The origin of a Caption Workspace suggestion. Provenance is display-only: Known People and
 /// structured-roster candidates deliberately carry no face, group, or roster identity mutation.
 nonisolated enum CaptionAutocompleteProvenance: Hashable, Sendable {
+    case plannedMission
     case approvedList
     case structuredKeywords
     case structuredPersonShown
@@ -12,6 +13,7 @@ nonisolated enum CaptionAutocompleteProvenance: Hashable, Sendable {
 
     var displayName: String {
         switch self {
+        case .plannedMission: return "Planned mission"
         case .approvedList: return "Approved list"
         case .structuredKeywords: return "Structured keywords"
         case .structuredPersonShown: return "Structured people"
@@ -23,11 +25,12 @@ nonisolated enum CaptionAutocompleteProvenance: Hashable, Sendable {
 
     fileprivate var priority: Int {
         switch self {
-        case .approvedList: return 0
-        case .structuredKeywords, .structuredPersonShown: return 1
-        case .knownPeople: return 2
-        case .currentFolder: return 3
-        case .utf8TextList: return 4
+        case .plannedMission: return 0
+        case .approvedList: return 1
+        case .structuredKeywords, .structuredPersonShown: return 2
+        case .knownPeople: return 3
+        case .currentFolder: return 4
+        case .utf8TextList: return 5
         }
     }
 }

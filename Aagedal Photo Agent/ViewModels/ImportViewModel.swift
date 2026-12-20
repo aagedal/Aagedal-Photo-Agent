@@ -348,6 +348,10 @@ struct ImportDateGroup: Identifiable {
     /// chronological ordering, evenly-spread thumbnail sampling, and gap detection —
     /// never persisted, so it is safe to anchor parsing to UTC.
     var captureTimes: [URL: Date] = [:]
+    /// Planned mission explicitly accepted by the user for this capture-date group/shoot.
+    var appliedMissionID: UUID? = nil
+    /// Whether the user dismissed the auto-suggested mission banner for this group.
+    var dismissedMissionSuggestion: Bool = false
 
     /// Files ordered by capture time. Files without a timestamp fall back to a stable
     /// filename ordering and sort after timestamped files of equal standing.
@@ -764,6 +768,10 @@ final class ImportViewModel {
     var dateGroups: [ImportDateGroup] = [] {
         didSet { refreshSelectedSourceFiles() }
     }
+    /// Planned mission explicitly accepted for a flat (non-date-sorted) import.
+    var appliedFlatMissionID: UUID? = nil
+    /// Whether the user dismissed the auto-suggested mission banner for a flat import.
+    var dismissedFlatMissionSuggestion: Bool = false
     /// Whether the user wants to sort files into per-date folders.
     var sortByDate: Bool = false {
         didSet {
@@ -1612,6 +1620,68 @@ final class ImportViewModel {
         configuration.metadata = metadata
     }
 
+    // MARK: - Planned Mission Suggestions (Opt-In)
+
+    func missionSuggestions(
+        for group: ImportDateGroup,
+        missions: [PlannedMission]
+    ) -> [MissionSuggestion] {
+        MissionSuggestionMatcher.suggestions(
+            forCaptureDateString: group.dateString,
+            captureTimes: Array(group.captureTimes.values),
+            missions: missions
+        )
+    }
+
+    func flatMissionSuggestions(missions: [PlannedMission]) -> [MissionSuggestion] {
+        MissionSuggestionMatcher.suggestions(
+            forCaptureDateString: nil,
+            captureTimes: [],
+            missions: missions
+        )
+    }
+
+    func applyMission(_ mission: PlannedMission, toGroupID groupID: UUID) {
+        guard let idx = dateGroups.firstIndex(where: { $0.id == groupID }) else { return }
+        dateGroups[idx].appliedMissionID = mission.id
+        dateGroups[idx].dismissedMissionSuggestion = false
+        let sanitizedTitle = mission.title
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: "/", with: "-")
+            .replacingOccurrences(of: ":", with: "-")
+        if !sanitizedTitle.isEmpty {
+            if dateGroups[idx].shootFolderName != nil {
+                dateGroups[idx].shootFolderName = sanitizedTitle
+            } else {
+                dateGroups[idx].folderName = "\(dateGroups[idx].dateString) \u{2013} \(sanitizedTitle)"
+            }
+            ensureUniqueFolderNames()
+        }
+    }
+
+    func clearMission(forGroupID groupID: UUID) {
+        guard let idx = dateGroups.firstIndex(where: { $0.id == groupID }) else { return }
+        dateGroups[idx].appliedMissionID = nil
+    }
+
+    func dismissMissionSuggestion(forGroupID groupID: UUID) {
+        guard let idx = dateGroups.firstIndex(where: { $0.id == groupID }) else { return }
+        dateGroups[idx].dismissedMissionSuggestion = true
+    }
+
+    func applyFlatMission(_ mission: PlannedMission) {
+        appliedFlatMissionID = mission.id
+        dismissedFlatMissionSuggestion = false
+        let trimmedTitle = mission.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmedTitle.isEmpty {
+            configuration.importTitle = trimmedTitle
+        }
+    }
+
+    func clearFlatMission() {
+        appliedFlatMissionID = nil
+    }
+
     // MARK: - Import Execution
 
     func startImport() {
@@ -1709,14 +1779,23 @@ final class ImportViewModel {
             configuration.metadata.title = trimmedTitle
         }
         let metadata = configuration.metadata
+        let missionLibraryByID = Dictionary(
+            uniqueKeysWithValues: MissionPlanStore.shared.missions.map { ($0.id, $0) }
+        )
 
         // Pre-compute file→date-group folder name (and optional year prefix) for O(1) lookup.
         var fileDateFolder: [URL: String] = [:]
         var fileDateGroupingFolders: [URL: [String]] = [:]
         var fileShootFolder: [URL: String] = [:]
         var fileImportDate: [URL: String] = [:]
+        var fileMissionMetadata: [URL: IPTCMetadata] = [:]
+        var fileAppliedMissionID: [URL: UUID] = [:]
         if sortByDate {
             for group in dateGroups where group.isIncluded {
+                let groupMission = group.appliedMissionID.flatMap { missionLibraryByID[$0] }
+                let groupMissionMeta = groupMission?.hasPreprogrammedMetadata == true
+                    ? groupMission?.effectiveMetadataForIngest()
+                    : nil
                 for file in group.files {
                     fileDateFolder[file] = group.folderName
                     fileDateGroupingFolders[file] = folderGroupingComponents(for: group, grouping: dateFolderGrouping)
@@ -1724,9 +1803,32 @@ final class ImportViewModel {
                     if let shoot = group.shootFolderName?.trimmingCharacters(in: .whitespaces), !shoot.isEmpty {
                         fileShootFolder[file] = shoot
                     }
+                    if let groupMissionMeta {
+                        fileMissionMetadata[file] = applyMetadata
+                            ? metadata.merged(preferring: groupMissionMeta)
+                            : groupMissionMeta
+                    }
+                    if let groupMission {
+                        fileAppliedMissionID[file] = groupMission.id
+                    }
                 }
             }
+        } else if let flatMissionID = appliedFlatMissionID,
+                  let flatMission = missionLibraryByID[flatMissionID] {
+            let flatMissionMeta = flatMission.hasPreprogrammedMetadata
+                ? flatMission.effectiveMetadataForIngest()
+                : nil
+            for file in filesToCopy {
+                if let flatMissionMeta {
+                    fileMissionMetadata[file] = applyMetadata
+                        ? metadata.merged(preferring: flatMissionMeta)
+                        : flatMissionMeta
+                }
+                fileAppliedMissionID[file] = flatMission.id
+            }
         }
+        let hasAnyMetadataToApply = applyMetadata || !fileMissionMetadata.isEmpty
+        var folderMissionsToAttach: [URL: PlannedMission] = [:]
         // Capture times known from the date scan: they order `{seq}` and tag ledger entries.
         var fileCaptureTimes: [URL: Date] = [:]
         for group in dateGroups {
@@ -1773,6 +1875,10 @@ final class ImportViewModel {
             }
             allRevealFolders.insert(shootBaseFolder)
             allDestFolders.insert(primaryFolder)
+            if let missionID = fileAppliedMissionID[file],
+               let mission = missionLibraryByID[missionID] {
+                folderMissionsToAttach[shootBaseFolder] = mission
+            }
 
             let canonicalImage = canonicalVoiceMemoImageURL(for: file)
             let memoSource = voiceMemoByImage[canonicalImage]
@@ -1863,6 +1969,8 @@ final class ImportViewModel {
         let plannedBundleRequests = bundleRequests
         let plannedPreviousImportCandidates = previousImportCandidates
         let plannedCaptureTimes = fileCaptureTimes
+        let plannedFileMissionMetadata = fileMissionMetadata
+        let plannedFolderMissionsToAttach = folderMissionsToAttach
         let requestID = UUID()
         let executionSecurityScopeService = self.executionSecurityScopeService
         let initialSecurityScopeRequest = ImportExecutionSecurityScopeRequest(
@@ -2071,7 +2179,7 @@ final class ImportViewModel {
 
                         // `{seq}` numbers exposures (a RAW+JPEG pair shares one number) in
                         // capture-time order, counting only exposures this import will copy.
-                        let sequenceByExposure: [UUID: Int] = applyMetadata && processVariables
+                        let sequenceByExposure: [UUID: Int] = hasAnyMetadataToApply && processVariables
                             ? Self.sequenceNumbersByExposure(
                                 jobs: jobsToRun,
                                 contexts: frozenJobContexts,
@@ -2079,7 +2187,9 @@ final class ImportViewModel {
                             )
                             : [:]
                         let metadataJobCount = jobsToRun.filter {
-                            $0.preflightSkipReason == nil && frozenJobContexts[$0.id]?.isImage == true
+                            $0.preflightSkipReason == nil
+                                && frozenJobContexts[$0.id]?.isImage == true
+                                && (applyMetadata || plannedFileMissionMetadata[$0.source] != nil)
                         }.count
 
                         let writeModes = await MainActor.run { () -> ImportMetadataWriteModes? in
@@ -2088,12 +2198,12 @@ final class ImportViewModel {
                             self.copyStartedAt = Date()
                             self.activeImportFolder = folderToOpen
                             self.unfinishedImportCopies.removeAll()
-                            if applyMetadata {
+                            if hasAnyMetadataToApply {
                                 self.metadataTotalFiles = metadataJobCount
                                 self.metadataProcessedFiles = 0
                             }
                             NotificationCenter.default.post(name: .importStarted, object: folderToOpen)
-                            return applyMetadata ? ImportMetadataWriteModes.current : nil
+                            return hasAnyMetadataToApply ? ImportMetadataWriteModes.current : nil
                         }
 
                         // Copying never waits on finishing. Each verified copy is recorded in the
@@ -2112,16 +2222,18 @@ final class ImportViewModel {
                         let (finisherQueue, finisherInput) = AsyncStream.makeStream(of: ImportFinishItem.self)
                         let finisher = Task {
                             for await item in finisherQueue {
+                                let itemMissionMetadata = plannedFileMissionMetadata[item.result.source]
+                                let shouldWriteItemMetadata = applyMetadata || itemMissionMetadata != nil
                                 await self.finishCopiedImage(
                                     item,
                                     requestID: requestID,
                                     ledgerRoot: baseURL,
                                     policy: conflictPolicy,
                                     runState: runState,
-                                    writeModes: writeModes,
+                                    writeModes: shouldWriteItemMetadata ? writeModes : nil,
                                     boundary: boundary,
                                     c2paDetector: c2paDetector,
-                                    metadata: metadata,
+                                    metadata: itemMissionMetadata ?? metadata,
                                     processVariables: processVariables,
                                     interpolator: interpolator,
                                     placeLookup: placeLookup
@@ -2182,7 +2294,7 @@ final class ImportViewModel {
                             throw error
                         }
                         finisherInput.finish()
-                        if applyMetadata {
+                        if hasAnyMetadataToApply {
                             await MainActor.run {
                                 guard self.importRequestID == requestID,
                                       self.metadataProcessedFiles < self.metadataTotalFiles else { return }
@@ -2192,6 +2304,26 @@ final class ImportViewModel {
                         await finisher.value
                         let results = runState.results
                         let finishedCancelled = wasCancelled
+
+                        // Attach accepted Planned Mission folder context (prioritized people, notes,
+                        // contact) and optional Match Roster to each destination shoot folder.
+                        if !plannedFolderMissionsToAttach.isEmpty {
+                            for (folderURL, mission) in plannedFolderMissionsToAttach {
+                                guard FileManager.default.fileExists(atPath: folderURL.path) else { continue }
+                                let context = mission.makeFolderContext()
+                                try? await FolderMissionContextService.shared.save(context, to: folderURL)
+                                if let roster = mission.matchConfiguration?.makeMatchRoster(for: folderURL) {
+                                    _ = try? await MatchRosterService.shared.save(roster, requestID: UUID())
+                                }
+                                await MainActor.run {
+                                    MissionPlanStore.shared.recordIngestedFolder(folderURL, for: mission.id)
+                                    NotificationCenter.default.post(
+                                        name: .folderMissionContextDidChange,
+                                        object: folderURL
+                                    )
+                                }
+                            }
+                        }
 
                         // Persist only relationships whose image and memo both survived the copy and
                         // verification boundary. Each relationship commits on its own, so one failed
@@ -3542,6 +3674,8 @@ final class ImportViewModel {
         overwritePreflight = nil
         confirmedOverwriteSignature = nil
         dateGroups = []
+        appliedFlatMissionID = nil
+        dismissedFlatMissionSuggestion = false
         sortByDate = preservedSortByDate
         isScanningDates = false
         scanTask?.cancel()

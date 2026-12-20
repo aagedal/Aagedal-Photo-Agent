@@ -9,12 +9,23 @@ struct ImportView: View {
     var maxSheetHeight: CGFloat?
     var onDismiss: () -> Void
 
+    private enum RightPaneTab: String, CaseIterable, Identifiable {
+        case missions = "Planned Missions"
+        case metadata = "IPTC Metadata"
+        var id: String { rawValue }
+    }
+
     @State private var showAdditionalFields = false
     @State private var showAdvancedOptions = false
     /// Date group currently being edited in the shoot-split sheet.
     @State private var splitTarget: ImportDateGroup?
     @State private var prefetchImportThumbnails = true
     @State private var showSlowThumbnailWarning = false
+    @State private var missionStore = MissionPlanStore.shared
+    @State private var selectedMissionGroupID: UUID?
+    @State private var rightPaneTab: RightPaneTab = .missions
+    @State private var missionSearchText = ""
+    @State private var showIngestedMissions = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -27,8 +38,11 @@ struct ImportView: View {
                 formContent
             }
         }
-        .frame(minWidth: 680, minHeight: 480)
+        .frame(minWidth: 1020, idealWidth: 1120, minHeight: 580)
         .frame(maxHeight: maxSheetHeight)
+        .task {
+            await missionStore.loadIfNeeded()
+        }
         .alert("Thumbnail previews are slow", isPresented: $showSlowThumbnailWarning) {
             Button("OK") { }
         } message: {
@@ -62,29 +76,94 @@ struct ImportView: View {
 
     // MARK: - Form Content
 
+    private var includedDateGroups: [ImportDateGroup] {
+        viewModel.dateGroups.filter(\.isIncluded)
+    }
+
+    private var activeTargetGroup: ImportDateGroup? {
+        guard viewModel.sortByDate else { return nil }
+        if let selectedID = selectedMissionGroupID,
+           let matched = includedDateGroups.first(where: { $0.id == selectedID }) {
+            return matched
+        }
+        return includedDateGroups.first
+    }
+
+    private var attachedMissionsCount: Int {
+        if viewModel.sortByDate {
+            return includedDateGroups.filter { $0.appliedMissionID != nil }.count
+        }
+        return viewModel.appliedFlatMissionID != nil ? 1 : 0
+    }
+
     @ViewBuilder
     private var formContent: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
+        // Sheet title header spanning both columns
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 2) {
                 Text("Import Photos")
                     .font(.title2.bold())
                     .accessibilityIdentifier("import.workspace")
-
-                importNameSection
-                sourceSection
-                destinationSection
-                dateSortingSection
-                fileTypeSection
-                autoDraftSection
-                advancedOptionsSection
-
-                if let error = viewModel.errorMessage {
-                    Text(error)
-                        .foregroundStyle(.red)
+                if !viewModel.allSourceImages.isEmpty {
+                    let photoCount = viewModel.selectedSourceFiles.count
+                    let memoCount = viewModel.selectedVoiceMemoCount
+                    Text("\(photoCount) photo\(photoCount == 1 ? "" : "s")"
+                         + (memoCount == 0 ? "" : " · \(memoCount) voice memo\(memoCount == 1 ? "" : "s")")
+                         + " ready to ingest")
                         .font(.caption)
+                        .foregroundStyle(.secondary)
+                } else {
+                    Text("Select a memory card or folder, then optionally attach a planned mission.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                 }
             }
-            .padding()
+
+            Spacer()
+
+            if attachedMissionsCount > 0 {
+                Label(
+                    "\(attachedMissionsCount) planned \(attachedMissionsCount == 1 ? "mission" : "missions") attached",
+                    systemImage: "checkmark.circle.fill"
+                )
+                .font(.caption.weight(.medium))
+                .foregroundStyle(.green)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5)
+                .background(Color.green.opacity(0.12), in: Capsule())
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 12)
+
+        Divider()
+
+        // Two-column split: left = card, folders & ingest setup; right = planned missions & metadata
+        HStack(spacing: 0) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    importNameSection
+                    sourceSection
+                    destinationSection
+                    dateSortingSection
+                    fileTypeSection
+                    autoDraftSection
+                    advancedOptionsSection
+
+                    if let error = viewModel.errorMessage {
+                        Text(error)
+                            .foregroundStyle(.red)
+                            .font(.caption)
+                    }
+                }
+                .padding(16)
+            }
+            .frame(minWidth: 540, maxWidth: .infinity)
+
+            Divider()
+
+            missionAndMetadataColumn
+                .frame(width: 410)
         }
 
         Divider()
@@ -155,6 +234,517 @@ struct ImportView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
+
+    // MARK: - Right Column: Planned Missions & Metadata
+
+    private var activeAppliedMissionID: UUID? {
+        if viewModel.sortByDate {
+            return activeTargetGroup?.appliedMissionID
+        }
+        return viewModel.appliedFlatMissionID
+    }
+
+    private var activeAppliedMission: PlannedMission? {
+        guard let id = activeAppliedMissionID else { return nil }
+        return missionStore.missions.first(where: { $0.id == id })
+    }
+
+    private var activeSuggestions: [MissionSuggestion] {
+        let allMissions = missionStore.missions
+        guard !allMissions.isEmpty else { return [] }
+        if viewModel.sortByDate {
+            guard let group = activeTargetGroup else { return [] }
+            return viewModel.missionSuggestions(for: group, missions: allMissions)
+        }
+        return viewModel.flatMissionSuggestions(missions: allMissions)
+    }
+
+    private func applyMissionToActiveTarget(_ mission: PlannedMission) {
+        if viewModel.sortByDate, let group = activeTargetGroup {
+            viewModel.applyMission(mission, toGroupID: group.id)
+        } else {
+            viewModel.applyFlatMission(mission)
+        }
+    }
+
+    private func clearMissionFromActiveTarget() {
+        if viewModel.sortByDate, let group = activeTargetGroup {
+            viewModel.clearMission(forGroupID: group.id)
+        } else {
+            viewModel.clearFlatMission()
+        }
+    }
+
+    @ViewBuilder
+    private var missionAndMetadataColumn: some View {
+        VStack(spacing: 0) {
+            VStack(alignment: .leading, spacing: 10) {
+                Picker("Right panel mode", selection: $rightPaneTab) {
+                    ForEach(RightPaneTab.allCases) { tab in
+                        Text(tab.rawValue).tag(tab)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+
+                if viewModel.sortByDate && !includedDateGroups.isEmpty {
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text(includedDateGroups.count == 1
+                             ? "Target shoot"
+                             : "Assigning mission & metadata for shoot:")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(.secondary)
+
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 6) {
+                                ForEach(includedDateGroups) { group in
+                                    let isSelected = activeTargetGroup?.id == group.id
+                                    let hasMission = group.appliedMissionID != nil
+                                    Button {
+                                        selectedMissionGroupID = group.id
+                                    } label: {
+                                        HStack(spacing: 5) {
+                                            if hasMission {
+                                                Image(systemName: "checkmark.circle.fill")
+                                                    .font(.system(size: 10))
+                                                    .foregroundStyle(isSelected ? .white : .green)
+                                            }
+                                            Text(group.shootFolderName ?? group.dateString)
+                                                .font(.caption.weight(isSelected ? .semibold : .regular))
+                                                .lineLimit(1)
+                                            Text("(\(group.files.count))")
+                                                .font(.caption2)
+                                                .foregroundStyle(isSelected ? Color.white.opacity(0.85) : Color.secondary)
+                                        }
+                                        .padding(.horizontal, 9)
+                                        .padding(.vertical, 4)
+                                        .background(
+                                            isSelected ? Color.accentColor : Color.primary.opacity(0.07),
+                                            in: Capsule()
+                                        )
+                                        .foregroundStyle(isSelected ? .white : .primary)
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            .padding(14)
+
+            Divider()
+
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    switch rightPaneTab {
+                    case .missions:
+                        plannedMissionsRightPane
+                    case .metadata:
+                        manualMetadataRightPane
+                    }
+                }
+                .padding(14)
+            }
+        }
+        .background(Color(nsColor: .controlBackgroundColor).opacity(0.42))
+    }
+
+    @ViewBuilder
+    private var plannedMissionsRightPane: some View {
+        let allMissions = missionStore.missions
+        if allMissions.isEmpty {
+            VStack(alignment: .leading, spacing: 8) {
+                Label("No Planned Missions Yet", systemImage: "calendar.badge.plus")
+                    .font(.headline)
+                Text("Switch to the Planning workspace to schedule shoots and pre-program headlines, keywords, locations, prioritized people, and match rosters. Matching missions will appear here automatically on ingest.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            .padding(14)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 8))
+        } else {
+            if let applied = activeAppliedMission {
+                appliedMissionDetailCard(applied)
+            }
+
+            let suggested = activeSuggestions.filter { $0.mission.id != activeAppliedMissionID }
+            if !suggested.isEmpty {
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack {
+                        Label("Suggested Matches", systemImage: "sparkles")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        Text("Opt-in · Click Apply")
+                            .font(.caption2)
+                            .foregroundStyle(.tertiary)
+                    }
+
+                    ForEach(suggested) { suggestion in
+                        missionSelectionCard(
+                            mission: suggestion.mission,
+                            badgeText: suggestion.reason.badgeText,
+                            isHighlightedSuggestion: true
+                        )
+                    }
+                }
+            } else if activeAppliedMission == nil {
+                HStack(spacing: 8) {
+                    Image(systemName: "calendar.badge.clock")
+                        .foregroundStyle(.secondary)
+                    Text(viewModel.allSourceImages.isEmpty
+                         ? "Choose a memory card to match capture dates automatically, or pick any planned mission below."
+                         : "No exact date match found. Pick any planned mission below if you're ingesting a shoot from another day.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                .padding(10)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 8))
+            }
+
+            // Browse & search all planned missions
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    Text("All Planned Missions")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Toggle("Show ingested", isOn: $showIngestedMissions)
+                        .toggleStyle(.checkbox)
+                        .controlSize(.mini)
+                        .font(.caption2)
+                }
+
+                HStack(spacing: 6) {
+                    Image(systemName: "magnifyingglass")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    TextField("Search planned missions…", text: $missionSearchText)
+                        .textFieldStyle(.plain)
+                        .font(.caption)
+                    if !missionSearchText.isEmpty {
+                        Button {
+                            missionSearchText = ""
+                        } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 5)
+                .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 6))
+                .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.primary.opacity(0.12), lineWidth: 1))
+
+                let suggestedIDs = Set(suggested.map(\.mission.id))
+                let query = missionSearchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                let browsable = allMissions
+                    .filter { mission in
+                        if mission.id == activeAppliedMissionID { return false }
+                        if query.isEmpty && suggestedIDs.contains(mission.id) { return false }
+                        if !showIngestedMissions && mission.isIngested { return false }
+                        guard !query.isEmpty else { return true }
+                        return mission.title.lowercased().contains(query)
+                            || (mission.metadata.description?.lowercased().contains(query) ?? false)
+                            || (mission.metadata.city?.lowercased().contains(query) ?? false)
+                            || mission.metadata.keywords.contains(where: { $0.lowercased().contains(query) })
+                            || mission.prioritizedPeople.contains(where: { $0.name.lowercased().contains(query) })
+                    }
+                    .sorted { $0.startDate > $1.startDate }
+
+                if browsable.isEmpty {
+                    Text(query.isEmpty
+                         ? "No other upcoming or un-ingested missions."
+                         : "No missions match \"\(missionSearchText)\".")
+                        .font(.caption)
+                        .foregroundStyle(.tertiary)
+                        .padding(.vertical, 6)
+                } else {
+                    ForEach(browsable) { mission in
+                        missionSelectionCard(
+                            mission: mission,
+                            badgeText: mission.isIngested ? "Already ingested" : nil,
+                            isHighlightedSuggestion: false
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func appliedMissionDetailCard(_ mission: PlannedMission) -> some View {
+        let meta = mission.effectiveMetadataForIngest()
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .top, spacing: 8) {
+                Circle()
+                    .fill(Color(missionHex: mission.colorHex))
+                    .frame(width: 9, height: 9)
+                    .padding(.top, 4)
+
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 5) {
+                        Image(systemName: "checkmark.circle.fill")
+                            .font(.caption)
+                            .foregroundStyle(.green)
+                        Text("Applied to Ingest")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(.green)
+                    }
+                    Text(mission.title)
+                        .font(.callout.weight(.semibold))
+                    Text(missionTimeRangeLabel(mission))
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
+
+                Spacer()
+
+                Button("Remove") {
+                    clearMissionFromActiveTarget()
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.mini)
+            }
+
+            Divider()
+
+            VStack(alignment: .leading, spacing: 5) {
+                if let headline = meta.title, !headline.isEmpty {
+                    missionPreviewRow(label: "Headline", value: headline)
+                }
+                if let desc = meta.description, !desc.isEmpty {
+                    missionPreviewRow(label: "Description", value: desc, lineLimit: 2)
+                }
+                let locationParts = [meta.sublocation, meta.city, meta.country]
+                    .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
+                    .filter { !$0.isEmpty }
+                if !locationParts.isEmpty || (mission.includeGPS && meta.latitude != nil && meta.longitude != nil) {
+                    let locText = locationParts.joined(separator: ", ")
+                    let gpsTag = (mission.includeGPS && meta.latitude != nil && meta.longitude != nil)
+                        ? (locText.isEmpty ? "GPS coordinates included" : "\(locText) · GPS")
+                        : locText
+                    missionPreviewRow(label: "Location", value: gpsTag)
+                }
+                if !meta.keywords.isEmpty {
+                    missionPreviewRow(
+                        label: "Keywords",
+                        value: meta.keywords.prefix(8).joined(separator: ", ")
+                            + (meta.keywords.count > 8 ? " +\(meta.keywords.count - 8) more" : "")
+                    )
+                }
+                if !mission.prioritizedPeople.isEmpty {
+                    let previewNames = mission.prioritizedPeople.prefix(4).map(\.name).joined(separator: ", ")
+                    let extra = mission.prioritizedPeople.count > 4 ? " +\(mission.prioritizedPeople.count - 4) more" : ""
+                    missionPreviewRow(
+                        label: "Priority People",
+                        value: "\(previewNames)\(extra) (Person Shown auto-suggest)"
+                    )
+                }
+                if let matchLabel = mission.matchConfiguration?.summaryLabel {
+                    missionPreviewRow(label: "Match Roster", value: matchLabel)
+                }
+            }
+
+            if !mission.shootNotes.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !mission.contact.isEmpty {
+                Divider()
+                VStack(alignment: .leading, spacing: 3) {
+                    Label("Private Shoot Notes (not written to IPTC)", systemImage: "lock.fill")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                    if !mission.contact.isEmpty {
+                        Text("Contact: \(mission.contact.displaySummary)")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
+                    if !mission.shootNotes.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        Text(mission.shootNotes)
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(3)
+                    }
+                }
+            }
+        }
+        .padding(12)
+        .background(Color.green.opacity(0.09), in: RoundedRectangle(cornerRadius: 8))
+        .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.green.opacity(0.35), lineWidth: 1))
+    }
+
+    @ViewBuilder
+    private func missionPreviewRow(label: String, value: String, lineLimit: Int = 1) -> some View {
+        HStack(alignment: .top, spacing: 6) {
+            Text(label)
+                .font(.caption2.weight(.semibold))
+                .foregroundStyle(.secondary)
+                .frame(width: 82, alignment: .leading)
+            Text(value)
+                .font(.caption2)
+                .foregroundStyle(.primary)
+                .lineLimit(lineLimit)
+        }
+    }
+
+    @ViewBuilder
+    private func missionSelectionCard(
+        mission: PlannedMission,
+        badgeText: String?,
+        isHighlightedSuggestion: Bool
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .top, spacing: 8) {
+                Circle()
+                    .fill(Color(missionHex: mission.colorHex))
+                    .frame(width: 8, height: 8)
+                    .padding(.top, 5)
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(mission.title)
+                        .font(.callout.weight(.semibold))
+                        .lineLimit(1)
+                    Text(missionTimeRangeLabel(mission))
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
+
+                Spacer(minLength: 6)
+
+                Button("Apply") {
+                    applyMissionToActiveTarget(mission)
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(isHighlightedSuggestion ? .accentColor : .secondary)
+                .controlSize(.small)
+            }
+
+            HStack(spacing: 6) {
+                if let badgeText {
+                    Text(badgeText)
+                        .font(.system(size: 10, weight: .semibold))
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(
+                            (isHighlightedSuggestion ? Color.accentColor : Color.secondary).opacity(0.16),
+                            in: Capsule()
+                        )
+                        .foregroundStyle(isHighlightedSuggestion ? Color.accentColor : Color.secondary)
+                }
+
+                Text(mission.ingestCapabilitySummary)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+
+            let trimmedNotes = mission.shootNotes.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmedNotes.isEmpty {
+                HStack(spacing: 4) {
+                    Image(systemName: "lock.fill")
+                        .font(.system(size: 8))
+                    Text(trimmedNotes)
+                        .lineLimit(1)
+                }
+                .font(.caption2)
+                .foregroundStyle(.tertiary)
+            }
+        }
+        .padding(10)
+        .background(
+            isHighlightedSuggestion
+                ? Color.accentColor.opacity(0.08)
+                : Color(nsColor: .textBackgroundColor).opacity(0.65),
+            in: RoundedRectangle(cornerRadius: 8)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 8)
+                .stroke(
+                    isHighlightedSuggestion ? Color.accentColor.opacity(0.32) : Color.primary.opacity(0.09),
+                    lineWidth: 1
+                )
+        )
+    }
+
+    @ViewBuilder
+    private var manualMetadataRightPane: some View {
+        if let applied = activeAppliedMission {
+            HStack(spacing: 8) {
+                Image(systemName: "info.circle.fill")
+                    .foregroundStyle(Color.accentColor)
+                Text("Planned mission \"\(applied.title)\" is attached. Its pre-programmed fields merge on top of any base metadata below.")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            }
+            .padding(9)
+            .background(Color.accentColor.opacity(0.08), in: RoundedRectangle(cornerRadius: 7))
+        }
+
+        metadataSection
+    }
+
+    private func missionTimeRangeLabel(_ mission: PlannedMission) -> String {
+        let dayFmt = DateFormatter()
+        dayFmt.dateFormat = "EEE d MMM"
+        let timeFmt = DateFormatter()
+        timeFmt.dateFormat = "HH:mm"
+        return "\(dayFmt.string(from: mission.startDate)) · \(timeFmt.string(from: mission.startDate))–\(timeFmt.string(from: mission.endDate))"
+    }
+
+    @ViewBuilder
+    private func compactGroupMissionChip(for group: ImportDateGroup) -> some View {
+        let allMissions = missionStore.missions
+        if let appliedID = group.appliedMissionID,
+           let applied = allMissions.first(where: { $0.id == appliedID }) {
+            HStack(spacing: 5) {
+                Circle()
+                    .fill(Color(missionHex: applied.colorHex))
+                    .frame(width: 6, height: 6)
+                Text("Mission: \(applied.title)")
+                    .font(.caption2.weight(.semibold))
+                    .lineLimit(1)
+                Button {
+                    viewModel.clearMission(forGroupID: group.id)
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 8, weight: .bold))
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(.secondary)
+                .help("Remove mission from this shoot")
+            }
+            .padding(.horizontal, 7)
+            .padding(.vertical, 3)
+            .background(Color.green.opacity(0.14), in: Capsule())
+            .foregroundStyle(.green)
+        } else if let best = viewModel.missionSuggestions(for: group, missions: allMissions).first {
+            Button {
+                selectedMissionGroupID = group.id
+                rightPaneTab = .missions
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: "sparkles")
+                        .font(.system(size: 9))
+                    Text("Suggested: \(best.mission.title)")
+                        .font(.caption2.weight(.medium))
+                        .lineLimit(1)
+                    Image(systemName: "arrow.right")
+                        .font(.system(size: 8))
+                }
+                .padding(.horizontal, 7)
+                .padding(.vertical, 3)
+                .background(Color.accentColor.opacity(0.12), in: Capsule())
+                .foregroundStyle(Color.accentColor)
+            }
+            .buttonStyle(.plain)
+            .help("Inspect and apply suggested mission in the right column")
+        }
+    }
+
+    // MARK: - Source Section
 
     @ViewBuilder
     private var sourceSection: some View {
@@ -553,18 +1143,46 @@ struct ImportView: View {
                                 }
                                 .opacity(group.isIncluded ? 1 : 0.55)
 
-                                // Full destination preview for this group.
-                                HStack(spacing: 4) {
-                                    Image(systemName: group.isIncluded ? "folder" : "nosign")
-                                    Text(group.isIncluded ? viewModel.folderPathPreview(for: group) : "Skipped")
-                                        .lineLimit(1)
-                                        .truncationMode(.middle)
+                                // Full destination preview & compact mission status for this group.
+                                HStack(spacing: 8) {
+                                    HStack(spacing: 4) {
+                                        Image(systemName: group.isIncluded ? "folder" : "nosign")
+                                        Text(group.isIncluded ? viewModel.folderPathPreview(for: group) : "Skipped")
+                                            .lineLimit(1)
+                                            .truncationMode(.middle)
+                                    }
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+
+                                    if group.isIncluded && !missionStore.missions.isEmpty {
+                                        compactGroupMissionChip(for: group)
+                                    }
                                 }
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
                                 .padding(.leading, 132)
                             }
-                            .padding(.vertical, 4)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 6)
+                            .background(
+                                activeTargetGroup?.id == group.id
+                                    ? Color.accentColor.opacity(0.08)
+                                    : Color.clear,
+                                in: RoundedRectangle(cornerRadius: 7)
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 7)
+                                    .stroke(
+                                        activeTargetGroup?.id == group.id
+                                            ? Color.accentColor.opacity(0.35)
+                                            : Color.clear,
+                                        lineWidth: 1
+                                    )
+                            )
+                            .contentShape(Rectangle())
+                            .onTapGesture {
+                                if group.isIncluded {
+                                    selectedMissionGroupID = group.id
+                                }
+                            }
                         }
 
                         Text("Re-scanning dates rebuilds these groups and discards manual shoot splits.")
@@ -705,7 +1323,6 @@ struct ImportView: View {
                 VStack(alignment: .leading, spacing: 16) {
                     conflictSection
                     verificationSection
-                    metadataSection
                 }
                 .padding(.top, 12)
             } label: {
@@ -722,8 +1339,7 @@ struct ImportView: View {
     }
 
     private var advancedOptionsSummary: String {
-        let metadata = viewModel.configuration.applyMetadata ? "On" : "Off"
-        return "Conflicts: \(viewModel.configuration.conflictPolicy.displayName) · Verification: \(viewModel.configuration.verificationMode.displayName) · Metadata: \(metadata)"
+        return "Conflicts: \(viewModel.configuration.conflictPolicy.displayName) · Verification: \(viewModel.configuration.verificationMode.displayName)"
     }
 
     @ViewBuilder
@@ -1140,6 +1756,17 @@ struct ImportView: View {
                     .foregroundStyle(.secondary)
                     .lineLimit(2)
                     .accessibilityLabel("Import unavailable. \(reason)")
+            } else if attachedMissionsCount > 0 {
+                Label(
+                    "Ready · \(attachedMissionsCount) planned \(attachedMissionsCount == 1 ? "mission" : "missions") will be applied on ingest",
+                    systemImage: "checkmark.circle.fill"
+                )
+                .font(.caption)
+                .foregroundStyle(.green)
+            } else if viewModel.configuration.applyMetadata {
+                Label("Ready · Manual IPTC metadata will be applied", systemImage: "tag.fill")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
 
             Spacer()
@@ -1158,7 +1785,8 @@ struct ImportView: View {
             .keyboardShortcut(.defaultAction)
             .disabled(viewModel.importBlockingReason != nil)
         }
-        .padding()
+        .padding(.horizontal, 16)
+        .padding(.vertical, 12)
     }
 
     // MARK: - Progress Content
