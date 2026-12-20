@@ -385,6 +385,8 @@ struct CaptionWorkspaceView: View {
                  .processVariablesSelected, .processVariablesAll, .transcribeVoiceMemosSelected,
                  .showTemplatePalette, .applyTemplateShortcut, .applyDevelopTemplate,
                  .writeAllPendingMetadata, .openCaptionWorkspace,
+                 .openPlanningWorkspace, .openDeliverWorkspace,
+                 .openImageAnalysis, .openComparison, .openMetadataReview,
                  .renderAndSignSelected, .copyIPTCMetadata, .pasteIPTCMetadata,
                  .showVariableReference, .showRawMetadata, .showStructuredKeywords,
                  .showKnownPeopleDatabase, .revealFolderInSidebar, .browserTab:

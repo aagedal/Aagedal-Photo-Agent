@@ -48,6 +48,11 @@ enum AppCommand: Equatable, Sendable {
     case applyDevelopTemplate(DevelopTemplate)
     case writeAllPendingMetadata
     case openCaptionWorkspace
+    case openPlanningWorkspace
+    case openDeliverWorkspace
+    case openImageAnalysis
+    case openComparison
+    case openMetadataReview
     case renderAndSignSelected
     case copyIPTCMetadata
     case pasteIPTCMetadata

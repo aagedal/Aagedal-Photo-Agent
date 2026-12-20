@@ -388,6 +388,25 @@ struct Aagedal_Photo_AgentApp: App {
                     }
                     .keyboardShortcut(keyboardProfile.menuShortcut(for: .openCaptionWorkspace))
 
+                    Section("Workspaces") {
+                        Button("Planning") {
+                            commandRouter.send(.openPlanningWorkspace)
+                        }
+                        Button("Deliver") {
+                            commandRouter.send(.openDeliverWorkspace)
+                        }
+                        Divider()
+                        Button("Image Analysis") {
+                            commandRouter.send(.openImageAnalysis)
+                        }
+                        Button("Compare Two Images") {
+                            commandRouter.send(.openComparison)
+                        }
+                        Button("Metadata Review") {
+                            commandRouter.send(.openMetadataReview)
+                        }
+                    }
+
                     Divider()
 
                     Button("Previous Image") {
