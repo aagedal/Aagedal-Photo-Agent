@@ -1,0 +1,1082 @@
+import AppKit
+import SwiftUI
+
+// MARK: - Color Hex Helper
+
+extension Color {
+    init(missionHex hex: String) {
+        let cleaned = hex.trimmingCharacters(in: CharacterSet.alphanumerics.inverted)
+        var int: UInt64 = 0
+        Scanner(string: cleaned).scanHexInt64(&int)
+        let r, g, b: Double
+        switch cleaned.count {
+        case 6:
+            r = Double((int >> 16) & 0xFF) / 255.0
+            g = Double((int >> 8) & 0xFF) / 255.0
+            b = Double(int & 0xFF) / 255.0
+        default:
+            r = 0.145; g = 0.388; b = 0.922
+        }
+        self.init(red: r, green: g, blue: b)
+    }
+}
+
+// MARK: - Timeline Snap & Day Range Configuration
+
+enum PlanningSnapInterval: Int, CaseIterable, Identifiable {
+    case fifteenMinutes = 15
+    case thirtyMinutes = 30
+    case sixtyMinutes = 60
+
+    var id: Int { rawValue }
+
+    var label: String {
+        switch self {
+        case .fifteenMinutes: return "15 min"
+        case .thirtyMinutes: return "30 min"
+        case .sixtyMinutes: return "1 hr"
+        }
+    }
+}
+
+enum PlanningTimelineHoursMode: String, CaseIterable, Identifiable {
+    case daytime = "06:00–24:00"
+    case fullDay = "00:00–24:00"
+
+    var id: String { rawValue }
+
+    var startMinute: Int {
+        switch self {
+        case .daytime: return 6 * 60
+        case .fullDay: return 0
+        }
+    }
+
+    var endMinute: Int { 24 * 60 }
+    var totalMinutes: Int { endMinute - startMinute }
+
+    var rulerHours: [Int] {
+        switch self {
+        case .daytime: return [6, 9, 12, 15, 18, 21]
+        case .fullDay: return [0, 3, 6, 9, 12, 15, 18, 21]
+        }
+    }
+}
+
+// MARK: - Overlap Stacking Layout Helper
+
+nonisolated struct PlacedMissionClip: Identifiable, Sendable {
+    var id: UUID { mission.id }
+    let mission: PlannedMission
+    let subLaneIndex: Int
+    let startMinuteInDay: Int
+    let endMinuteInDay: Int
+}
+
+/// A shared boundary between two adjacent (flush) or colliding/overlapping clips on the same day,
+/// allowing a single NLE rolling-edit drag to move the left clip's out-point and right clip's in-point together.
+nonisolated struct MissionClipSeam: Identifiable, Equatable, Sendable {
+    let leftClipID: UUID
+    let rightClipID: UUID
+    let leftStartMinute: Int
+    let leftEndMinute: Int
+    let rightStartMinute: Int
+    let rightEndMinute: Int
+    let isOverlapping: Bool
+
+    var id: String { "\(leftClipID.uuidString)-\(rightClipID.uuidString)" }
+
+    /// The anchor minute where the sliding indicator sits (exact cut when flush, overlap midpoint when colliding).
+    var indicatorMinute: Int {
+        isOverlapping ? (leftEndMinute + rightStartMinute) / 2 : leftEndMinute
+    }
+
+    /// Valid range for a rolling edit that keeps both clips at least `minDuration` minutes long.
+    func rollingBounds(minDuration: Int = 15) -> ClosedRange<Int>? {
+        let lower = leftStartMinute + minDuration
+        let upper = rightEndMinute - minDuration
+        guard lower <= upper else { return nil }
+        return lower...upper
+    }
+}
+
+/// Magnetic edge snapper: makes accidental overlap harder by sticking to neighboring clip
+/// edges within a magnetic threshold, while still allowing intentional overlap when dragging further.
+nonisolated enum MissionClipSnapper {
+    static func magneticThreshold(snapMinutes: Int) -> Int {
+        max(20, snapMinutes)
+    }
+
+    static func snapMove(
+        rawStart: Int,
+        duration: Int,
+        otherClips: [PlacedMissionClip],
+        snapMinutes: Int,
+        minMinute: Int,
+        maxMinute: Int
+    ) -> (start: Int, snappedGuideMinute: Int?) {
+        let step = max(1, snapMinutes)
+        let quantized = Int((Double(rawStart) / Double(step)).rounded()) * step
+        let clampedBase = min(max(minMinute, quantized), max(minMinute, maxMinute - duration))
+        let threshold = magneticThreshold(snapMinutes: step)
+
+        var bestStart = clampedBase
+        var bestDistance = threshold + 1
+        var bestGuide: Int?
+
+        for other in otherClips {
+            // Snap moving clip's start flush to neighbor's end
+            let startCandidate = other.endMinuteInDay
+            let startDist = abs(rawStart - startCandidate)
+            if startDist <= threshold, startDist < bestDistance,
+               startCandidate >= minMinute, startCandidate + duration <= maxMinute {
+                bestDistance = startDist
+                bestStart = startCandidate
+                bestGuide = startCandidate
+            }
+
+            // Snap moving clip's end flush to neighbor's start
+            let endCandidateStart = other.startMinuteInDay - duration
+            let endDist = abs((rawStart + duration) - other.startMinuteInDay)
+            if endDist <= threshold, endDist < bestDistance,
+               endCandidateStart >= minMinute, endCandidateStart + duration <= maxMinute {
+                bestDistance = endDist
+                bestStart = endCandidateStart
+                bestGuide = other.startMinuteInDay
+            }
+        }
+
+        return (bestStart, bestGuide)
+    }
+
+    static func snapEdge(
+        rawMinute: Int,
+        otherClips: [PlacedMissionClip],
+        snapMinutes: Int,
+        minBound: Int,
+        maxBound: Int
+    ) -> (minute: Int, snappedGuideMinute: Int?) {
+        let step = max(1, snapMinutes)
+        let quantized = Int((Double(rawMinute) / Double(step)).rounded()) * step
+        let clampedBase = min(max(minBound, quantized), maxBound)
+        let threshold = magneticThreshold(snapMinutes: step)
+
+        var bestMinute = clampedBase
+        var bestDistance = threshold + 1
+        var bestGuide: Int?
+
+        for other in otherClips {
+            for target in [other.startMinuteInDay, other.endMinuteInDay] {
+                let dist = abs(rawMinute - target)
+                if dist <= threshold, dist < bestDistance, target >= minBound, target <= maxBound {
+                    bestDistance = dist
+                    bestMinute = target
+                    bestGuide = target
+                }
+            }
+        }
+
+        return (bestMinute, bestGuide)
+    }
+}
+
+nonisolated enum MissionTrackLayouter {
+    /// Places clips on a given day into non-overlapping horizontal sub-lanes.
+    static func layout(
+        missions: [PlannedMission],
+        onDay day: Date,
+        calendar: Calendar = .current
+    ) -> (clips: [PlacedMissionClip], laneCount: Int) {
+        let dayStart = calendar.startOfDay(for: day)
+        guard let dayEnd = calendar.date(byAdding: .day, value: 1, to: dayStart) else {
+            return ([], 1)
+        }
+
+        let sorted = missions.sorted { lhs, rhs in
+            if lhs.startDate != rhs.startDate { return lhs.startDate < rhs.startDate }
+            return lhs.endDate < rhs.endDate
+        }
+
+        var laneEndMinutes: [Int] = []
+        var placed: [PlacedMissionClip] = []
+
+        for mission in sorted {
+            let clampedStart = max(mission.startDate, dayStart)
+            let clampedEnd = min(mission.endDate, dayEnd)
+            let startMin = max(0, Int(clampedStart.timeIntervalSince(dayStart) / 60))
+            let endMin = min(24 * 60, max(startMin + 15, Int(clampedEnd.timeIntervalSince(dayStart) / 60)))
+
+            var assignedLane: Int?
+            for (idx, laneEnd) in laneEndMinutes.enumerated() where laneEnd <= startMin {
+                assignedLane = idx
+                laneEndMinutes[idx] = endMin
+                break
+            }
+            if assignedLane == nil {
+                assignedLane = laneEndMinutes.count
+                laneEndMinutes.append(endMin)
+            }
+            placed.append(PlacedMissionClip(
+                mission: mission,
+                subLaneIndex: assignedLane ?? 0,
+                startMinuteInDay: startMin,
+                endMinuteInDay: endMin
+            ))
+        }
+
+        return (placed, max(1, laneEndMinutes.count))
+    }
+
+    /// Finds flush or colliding adjacent clip pairs on a day so a rolling-edit slider can adjust
+    /// the left clip's out-point and right clip's in-point simultaneously.
+    static func seams(in clips: [PlacedMissionClip]) -> [MissionClipSeam] {
+        guard clips.count >= 2 else { return [] }
+        let ordered = clips.sorted {
+            if $0.startMinuteInDay != $1.startMinuteInDay { return $0.startMinuteInDay < $1.startMinuteInDay }
+            return $0.endMinuteInDay < $1.endMinuteInDay
+        }
+        var result: [MissionClipSeam] = []
+        for idx in 0..<(ordered.count - 1) {
+            let left = ordered[idx]
+            let right = ordered[idx + 1]
+            let isFlush = left.endMinuteInDay == right.startMinuteInDay
+            let isColliding = left.endMinuteInDay > right.startMinuteInDay
+                && left.startMinuteInDay < right.startMinuteInDay
+                && left.endMinuteInDay < right.endMinuteInDay
+            if isFlush || isColliding {
+                let seam = MissionClipSeam(
+                    leftClipID: left.mission.id,
+                    rightClipID: right.mission.id,
+                    leftStartMinute: left.startMinuteInDay,
+                    leftEndMinute: left.endMinuteInDay,
+                    rightStartMinute: right.startMinuteInDay,
+                    rightEndMinute: right.endMinuteInDay,
+                    isOverlapping: isColliding
+                )
+                if seam.rollingBounds() != nil {
+                    result.append(seam)
+                }
+            }
+        }
+        return result
+    }
+}
+
+// MARK: - Planning Timeline View
+
+struct PlanningTimelineView: View {
+    @Bindable var store: MissionPlanStore
+    @Binding var windowStartDay: Date
+    @Binding var visibleDayCount: Int
+    @Binding var selectedMissionID: UUID?
+    @Binding var snapInterval: PlanningSnapInterval
+    @Binding var hoursMode: PlanningTimelineHoursMode
+
+    let onCreateMission: (Date, Int, Int) -> Void
+
+    private struct PendingDragCreation {
+        let day: Date
+        let anchorMinute: Int
+        let currentMinute: Int
+
+        var startMinute: Int { min(anchorMinute, currentMinute) }
+        var endMinute: Int { max(anchorMinute, currentMinute) }
+        var durationMinutes: Int { max(0, endMinute - startMinute) }
+    }
+
+    @State private var activeSnapGuide: (day: Date, minute: Int)?
+    @State private var pendingCreation: PendingDragCreation?
+
+    private let calendar = Calendar.current
+    private let dayColumnWidth: CGFloat = 92
+    private let baseTrackHeight: CGFloat = 56
+
+    private var visibleDays: [Date] {
+        let start = calendar.startOfDay(for: windowStartDay)
+        return (0..<visibleDayCount).compactMap { calendar.date(byAdding: .day, value: $0, to: start) }
+    }
+
+    private var dateRangeTitle: String {
+        guard let first = visibleDays.first, let last = visibleDays.last else { return "" }
+        let startFmt = DateFormatter()
+        startFmt.dateFormat = "EEE d"
+        let endFmt = DateFormatter()
+        endFmt.dateFormat = "EEE d MMM yyyy"
+        return "\(startFmt.string(from: first)) – \(endFmt.string(from: last))"
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            controlsBar
+            Divider()
+            rulerRow
+            Divider()
+
+            ScrollView(.vertical) {
+                LazyVStack(spacing: 0) {
+                    ForEach(visibleDays, id: \.self) { day in
+                        dayTrackRow(for: day)
+                        Divider()
+                    }
+                }
+            }
+            .background(Color(nsColor: .textBackgroundColor).opacity(0.25))
+
+            footerHintBar
+        }
+    }
+
+    // MARK: - Header Controls
+
+    private var controlsBar: some View {
+        HStack(spacing: 8) {
+            HStack(spacing: 4) {
+                Button {
+                    shiftWindow(byDays: -1)
+                } label: {
+                    Image(systemName: "chevron.left")
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .help("Previous day")
+
+                Text(dateRangeTitle)
+                    .font(.headline)
+                    .frame(minWidth: 190, alignment: .center)
+
+                Button {
+                    shiftWindow(byDays: 1)
+                } label: {
+                    Image(systemName: "chevron.right")
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .help("Next day")
+
+                Button("Today") {
+                    windowStartDay = calendar.startOfDay(for: Date())
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+            }
+
+            Spacer()
+
+            Picker("Span", selection: $visibleDayCount) {
+                Text("5 Days").tag(5)
+                Text("7 Days").tag(7)
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .frame(width: 132)
+            .controlSize(.small)
+
+            Picker("Hours", selection: $hoursMode) {
+                ForEach(PlanningTimelineHoursMode.allCases) { mode in
+                    Text(mode.rawValue).tag(mode)
+                }
+            }
+            .labelsHidden()
+            .controlSize(.small)
+            .frame(width: 112)
+
+            Picker("Snap", selection: $snapInterval) {
+                ForEach(PlanningSnapInterval.allCases) { interval in
+                    Text("Snap \(interval.label)").tag(interval)
+                }
+            }
+            .labelsHidden()
+            .controlSize(.small)
+            .frame(width: 112)
+
+            Button {
+                let targetDay = selectedMissionID
+                    .flatMap { store.mission(withID: $0)?.startDate }
+                    .map { calendar.startOfDay(for: $0) }
+                    ?? calendar.startOfDay(for: windowStartDay)
+                onCreateMission(targetDay, 12 * 60, 15 * 60)
+            } label: {
+                Label("Mission", systemImage: "plus")
+            }
+            .buttonStyle(.borderedProminent)
+            .controlSize(.small)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(Color(nsColor: .windowBackgroundColor))
+    }
+
+    // MARK: - Time Ruler
+
+    private var rulerRow: some View {
+        HStack(spacing: 0) {
+            Text("Day")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.secondary)
+                .frame(width: dayColumnWidth, alignment: .leading)
+                .padding(.leading, 10)
+
+            Divider()
+
+            GeometryReader { geo in
+                let hours = hoursMode.rulerHours
+                let colWidth = geo.size.width / CGFloat(max(1, hours.count))
+                ZStack(alignment: .leading) {
+                    ForEach(Array(hours.enumerated()), id: \.offset) { idx, hour in
+                        HStack(spacing: 0) {
+                            if idx > 0 {
+                                Rectangle()
+                                    .fill(Color.primary.opacity(0.08))
+                                    .frame(width: 1)
+                            }
+                            Text(String(format: "%02d:00", hour))
+                                .font(.caption2.monospacedDigit())
+                                .foregroundStyle(.secondary)
+                                .padding(.leading, 4)
+                            Spacer(minLength: 0)
+                        }
+                        .frame(width: colWidth, alignment: .leading)
+                        .offset(x: CGFloat(idx) * colWidth)
+                    }
+                }
+            }
+            .frame(height: 24)
+        }
+        .frame(height: 24)
+        .background(Color(nsColor: .controlBackgroundColor).opacity(0.65))
+    }
+
+    // MARK: - Day Track Row
+
+    private func dayTrackRow(for day: Date) -> some View {
+        let dayMissions = store.missions(onDay: day, calendar: calendar)
+        let laidOut = MissionTrackLayouter.layout(missions: dayMissions, onDay: day, calendar: calendar)
+        let isToday = calendar.isDateInToday(day)
+        let trackHeight = CGFloat(laidOut.laneCount) * baseTrackHeight
+
+        return HStack(spacing: 0) {
+            // Day label column
+            VStack(alignment: .leading, spacing: 2) {
+                Text(dayLabel(day))
+                    .font(.callout.weight(.semibold))
+                    .lineLimit(1)
+                if isToday {
+                    Text("Today")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(Color.accentColor)
+                } else {
+                    Text(dayMissions.isEmpty ? "Open" : "\(dayMissions.count) planned")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .frame(width: dayColumnWidth - 10, alignment: .leading)
+            .padding(.leading, 10)
+            .frame(maxHeight: .infinity)
+            .background(isToday ? Color.accentColor.opacity(0.10) : Color(nsColor: .controlBackgroundColor).opacity(0.45))
+
+            Divider()
+
+            // Interactive timeline lane
+            GeometryReader { geo in
+                let laneWidth = max(1, geo.size.width)
+                ZStack(alignment: .topLeading) {
+                    // Hourly grid lines
+                    gridBackground(width: laneWidth, height: trackHeight)
+
+                    // Click or drag across empty area to create a mission (single swipe sets in & out)
+                    Color.clear
+                        .contentShape(Rectangle())
+                        .gesture(
+                            DragGesture(minimumDistance: 0, coordinateSpace: .local)
+                                .onChanged { value in
+                                    let dragDistance = abs(value.translation.width)
+                                    guard dragDistance >= 6 else { return }
+
+                                    let rawAnchor = rawMinute(forX: value.startLocation.x, laneWidth: laneWidth)
+                                    let rawCurrent = rawMinute(forX: value.location.x, laneWidth: laneWidth)
+                                    let step = max(15, snapInterval.rawValue)
+
+                                    let anchorSnap = MissionClipSnapper.snapEdge(
+                                        rawMinute: rawAnchor,
+                                        otherClips: laidOut.clips,
+                                        snapMinutes: snapInterval.rawValue,
+                                        minBound: hoursMode.startMinute,
+                                        maxBound: hoursMode.endMinute
+                                    )
+                                    let currentSnap = MissionClipSnapper.snapEdge(
+                                        rawMinute: rawCurrent,
+                                        otherClips: laidOut.clips,
+                                        snapMinutes: snapInterval.rawValue,
+                                        minBound: hoursMode.startMinute,
+                                        maxBound: hoursMode.endMinute
+                                    )
+
+                                    var startEdge = anchorSnap.minute
+                                    var endEdge = currentSnap.minute
+                                    if endEdge == startEdge {
+                                        if value.translation.width >= 0 {
+                                            endEdge = min(hoursMode.endMinute, startEdge + step)
+                                            if endEdge == startEdge {
+                                                startEdge = max(hoursMode.startMinute, endEdge - step)
+                                            }
+                                        } else {
+                                            endEdge = max(hoursMode.startMinute, startEdge - step)
+                                            if endEdge == startEdge {
+                                                startEdge = min(hoursMode.endMinute, endEdge + step)
+                                            }
+                                        }
+                                    }
+
+                                    pendingCreation = PendingDragCreation(
+                                        day: day,
+                                        anchorMinute: startEdge,
+                                        currentMinute: endEdge
+                                    )
+
+                                    if let guide = currentSnap.snappedGuideMinute ?? anchorSnap.snappedGuideMinute {
+                                        activeSnapGuide = (day: day, minute: guide)
+                                    } else if activeSnapGuide?.day == day {
+                                        activeSnapGuide = nil
+                                    }
+                                }
+                                .onEnded { value in
+                                    if activeSnapGuide?.day == day {
+                                        activeSnapGuide = nil
+                                    }
+                                    if let draft = pendingCreation, calendar.isDate(draft.day, inSameDayAs: day) {
+                                        pendingCreation = nil
+                                        let step = max(15, snapInterval.rawValue)
+                                        let startMin = min(max(hoursMode.startMinute, draft.startMinute), hoursMode.endMinute - step)
+                                        let endMin = min(hoursMode.endMinute, max(startMin + step, draft.endMinute))
+                                        onCreateMission(day, startMin, endMin)
+                                    } else {
+                                        pendingCreation = nil
+                                        let ratio = min(max(0, value.startLocation.x / laneWidth), 0.92)
+                                        let rawMin = hoursMode.startMinute + Int(ratio * Double(hoursMode.totalMinutes))
+                                        let snapped = (rawMin / snapInterval.rawValue) * snapInterval.rawValue
+                                        let clampedStart = min(max(hoursMode.startMinute, snapped), 23 * 60)
+                                        let endMin = min(24 * 60, clampedStart + 180)
+                                        onCreateMission(day, clampedStart, endMin)
+                                    }
+                                }
+                        )
+
+                    // Live ghost preview while swipe-creating a new mission range
+                    if let draft = pendingCreation, calendar.isDate(draft.day, inSameDayAs: day) {
+                        pendingCreationPreview(draft: draft, laneWidth: laneWidth, trackHeight: trackHeight)
+                    }
+
+                    // Current time marker on Today
+                    if isToday {
+                        nowIndicator(width: laneWidth, height: trackHeight)
+                    }
+
+                    // Mission clips
+                    ForEach(laidOut.clips) { placed in
+                        let otherClips = laidOut.clips.filter { $0.mission.id != placed.mission.id }
+                        TimelineMissionClipView(
+                            placed: placed,
+                            otherClips: otherClips,
+                            day: day,
+                            laneWidth: laneWidth,
+                            subLaneHeight: baseTrackHeight,
+                            hoursMode: hoursMode,
+                            snapMinutes: snapInterval.rawValue,
+                            isSelected: placed.mission.id == selectedMissionID,
+                            onSelect: {
+                                selectedMissionID = placed.mission.id
+                            },
+                            onSnapGuideChanged: { guideMinute in
+                                if let guideMinute {
+                                    activeSnapGuide = (day: day, minute: guideMinute)
+                                } else if activeSnapGuide?.day == day {
+                                    activeSnapGuide = nil
+                                }
+                            },
+                            onCommitTimeChange: { newStartMin, newEndMin in
+                                activeSnapGuide = nil
+                                updateMissionTimes(
+                                    missionID: placed.mission.id,
+                                    onDay: day,
+                                    startMinute: newStartMin,
+                                    endMinute: newEndMin
+                                )
+                            }
+                        )
+                    }
+
+                    // Rolling-edit sliding seam indicators between touching or colliding clips
+                    let seams = MissionTrackLayouter.seams(in: laidOut.clips)
+                    ForEach(seams) { seam in
+                        RollingSeamHandleView(
+                            seam: seam,
+                            laneWidth: laneWidth,
+                            trackHeight: trackHeight,
+                            hoursMode: hoursMode,
+                            snapMinutes: snapInterval.rawValue,
+                            onRollCommit: { newBoundaryMinute in
+                                commitRollingEdit(seam: seam, onDay: day, boundaryMinute: newBoundaryMinute)
+                            }
+                        )
+                    }
+
+                    // Magnetic snap guide line when sticking to a neighbor edge
+                    if let guide = activeSnapGuide,
+                       calendar.isDate(guide.day, inSameDayAs: day),
+                       guide.minute >= hoursMode.startMinute,
+                       guide.minute <= hoursMode.endMinute {
+                        let ratio = CGFloat(guide.minute - hoursMode.startMinute) / CGFloat(max(1, hoursMode.totalMinutes))
+                        Rectangle()
+                            .fill(Color.cyan)
+                            .frame(width: 2, height: trackHeight)
+                            .offset(x: ratio * laneWidth)
+                            .allowsHitTesting(false)
+                    }
+                }
+            }
+            .frame(height: trackHeight)
+        }
+        .frame(height: trackHeight)
+    }
+
+    private func gridBackground(width: CGFloat, height: CGFloat) -> some View {
+        let hourCount = hoursMode.totalMinutes / 60
+        let hourWidth = width / CGFloat(max(1, hourCount))
+        return ZStack(alignment: .leading) {
+            ForEach(1..<hourCount, id: \.self) { hourIdx in
+                let isMajor = (hoursMode.startMinute / 60 + hourIdx) % 3 == 0
+                Rectangle()
+                    .fill(Color.primary.opacity(isMajor ? 0.09 : 0.04))
+                    .frame(width: 1, height: height)
+                    .offset(x: CGFloat(hourIdx) * hourWidth)
+            }
+        }
+        .allowsHitTesting(false)
+    }
+
+    @ViewBuilder
+    private func nowIndicator(width: CGFloat, height: CGFloat) -> some View {
+        let comps = calendar.dateComponents([.hour, .minute], from: Date())
+        let nowMin = (comps.hour ?? 0) * 60 + (comps.minute ?? 0)
+        if nowMin >= hoursMode.startMinute && nowMin <= hoursMode.endMinute {
+            let ratio = CGFloat(nowMin - hoursMode.startMinute) / CGFloat(hoursMode.totalMinutes)
+            Rectangle()
+                .fill(Color.orange)
+                .frame(width: 1.5, height: height)
+                .offset(x: ratio * width)
+                .allowsHitTesting(false)
+        }
+    }
+
+    private var footerHintBar: some View {
+        HStack {
+            Text("Click or drag any lane to add · Drag clips to move or resize edges (\(snapInterval.label) snap)")
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+            Spacer()
+            Text("\(store.missions.count) \(store.missions.count == 1 ? "mission" : "missions") planned")
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 5)
+        .background(Color(nsColor: .controlBackgroundColor).opacity(0.6))
+    }
+
+    // MARK: - Helpers
+
+    private func rawMinute(forX x: CGFloat, laneWidth: CGFloat) -> Int {
+        let ratio = min(max(0, x / max(1, laneWidth)), 1.0)
+        return hoursMode.startMinute + Int((ratio * Double(hoursMode.totalMinutes)).rounded())
+    }
+
+    private func formatMinute(_ minute: Int) -> String {
+        let clamped = min(max(0, minute), 24 * 60)
+        return String(format: "%02d:%02d", clamped / 60, clamped % 60)
+    }
+
+    private func formatDuration(_ minutes: Int) -> String {
+        let h = minutes / 60
+        let m = minutes % 60
+        if h > 0 && m > 0 { return "\(h)h \(m)m" }
+        if h > 0 { return "\(h)h" }
+        return "\(m)m"
+    }
+
+    @ViewBuilder
+    private func pendingCreationPreview(draft: PendingDragCreation, laneWidth: CGFloat, trackHeight: CGFloat) -> some View {
+        let span = max(1, hoursMode.totalMinutes)
+        let clampedStart = max(hoursMode.startMinute, draft.startMinute)
+        let clampedEnd = min(hoursMode.endMinute, draft.endMinute)
+        let startX = CGFloat(clampedStart - hoursMode.startMinute) / CGFloat(span) * laneWidth
+        let width = max(18, CGFloat(clampedEnd - clampedStart) / CGFloat(span) * laneWidth)
+
+        ZStack(alignment: .leading) {
+            RoundedRectangle(cornerRadius: 6)
+                .fill(Color.accentColor.opacity(0.26))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 6)
+                        .strokeBorder(
+                            Color.accentColor,
+                            style: StrokeStyle(lineWidth: 1.5, dash: [4, 3])
+                        )
+                )
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text("New Mission")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+                Text("\(formatMinute(draft.startMinute)) – \(formatMinute(draft.endMinute)) · \(formatDuration(draft.durationMinutes))")
+                    .font(.system(size: 10, weight: .medium, design: .monospaced))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            .padding(.horizontal, 8)
+        }
+        .frame(width: width, height: max(36, baseTrackHeight - 6))
+        .offset(x: startX, y: 3)
+        .allowsHitTesting(false)
+    }
+
+    private func shiftWindow(byDays delta: Int) {
+        if let shifted = calendar.date(byAdding: .day, value: delta, to: windowStartDay) {
+            windowStartDay = shifted
+        }
+    }
+
+    private func dayLabel(_ date: Date) -> String {
+        let fmt = DateFormatter()
+        fmt.dateFormat = "EEE d"
+        return fmt.string(from: date)
+    }
+
+    private func updateMissionTimes(missionID: UUID, onDay day: Date, startMinute: Int, endMinute: Int) {
+        guard var mission = store.mission(withID: missionID) else { return }
+        let dayStart = calendar.startOfDay(for: day)
+        let clampedStart = min(max(0, startMinute), 24 * 60 - 15)
+        let clampedEnd = min(24 * 60, max(clampedStart + 15, endMinute))
+        mission.startDate = dayStart.addingTimeInterval(TimeInterval(clampedStart * 60))
+        mission.endDate = dayStart.addingTimeInterval(TimeInterval(clampedEnd * 60))
+        store.upsert(mission)
+    }
+
+    private func commitRollingEdit(seam: MissionClipSeam, onDay day: Date, boundaryMinute: Int) {
+        guard let bounds = seam.rollingBounds() else { return }
+        let clamped = min(max(bounds.lowerBound, boundaryMinute), bounds.upperBound)
+        let dayStart = calendar.startOfDay(for: day)
+        let boundaryDate = dayStart.addingTimeInterval(TimeInterval(clamped * 60))
+
+        if var left = store.mission(withID: seam.leftClipID) {
+            left.endDate = max(left.startDate.addingTimeInterval(15 * 60), boundaryDate)
+            store.upsert(left)
+        }
+        if var right = store.mission(withID: seam.rightClipID) {
+            right.startDate = min(right.endDate.addingTimeInterval(-15 * 60), boundaryDate)
+            store.upsert(right)
+        }
+    }
+}
+
+// MARK: - NLE Rolling-Edit Seam Indicator (simultaneous out-point / in-point slider)
+
+private struct RollingSeamHandleView: View {
+    let seam: MissionClipSeam
+    let laneWidth: CGFloat
+    let trackHeight: CGFloat
+    let hoursMode: PlanningTimelineHoursMode
+    let snapMinutes: Int
+    let onRollCommit: (Int) -> Void
+
+    @State private var previewBoundaryMinute: Int?
+    @State private var isHovering = false
+
+    private var activeMinute: Int {
+        previewBoundaryMinute ?? seam.indicatorMinute
+    }
+
+    var body: some View {
+        let span = max(1, hoursMode.totalMinutes)
+        let clamped = min(max(hoursMode.startMinute, activeMinute), hoursMode.endMinute)
+        let xCenter = CGFloat(clamped - hoursMode.startMinute) / CGFloat(span) * laneWidth
+        let indicatorColor: Color = seam.isOverlapping ? .orange : .cyan
+
+        ZStack(alignment: .top) {
+            // Vertical seam line spanning the day track
+            Rectangle()
+                .fill(indicatorColor.opacity(previewBoundaryMinute != nil || isHovering ? 1.0 : 0.8))
+                .frame(width: previewBoundaryMinute != nil || isHovering ? 2.5 : 1.5, height: trackHeight)
+
+            // Top downward triangle handle (matching Aagedal FTP Sync's clip seam pointer)
+            SeamPointerTriangle()
+                .fill(indicatorColor)
+                .frame(width: 10, height: 6)
+
+            // Center sliding grip pill
+            Image(systemName: "arrow.left.and.right")
+                .font(.system(size: 8, weight: .bold))
+                .foregroundStyle(.white)
+                .padding(.horizontal, 4)
+                .padding(.vertical, 3)
+                .background(indicatorColor, in: Capsule())
+                .shadow(color: .black.opacity(0.35), radius: 2, y: 1)
+                .offset(y: (trackHeight / 2) - 9)
+
+            if let liveMinute = previewBoundaryMinute {
+                Text(String(format: "%02d:%02d", liveMinute / 60, liveMinute % 60))
+                    .font(.system(size: 9, weight: .bold, design: .monospaced))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 5)
+                    .padding(.vertical, 2)
+                    .background(Color.black.opacity(0.85), in: RoundedRectangle(cornerRadius: 4))
+                    .offset(y: -18)
+            }
+        }
+        .frame(width: 22, height: trackHeight)
+        .contentShape(Rectangle())
+        .offset(x: xCenter - 11)
+        .zIndex(20)
+        .onHover { hovering in
+            isHovering = hovering
+            if hovering {
+                NSCursor.resizeLeftRight.push()
+            } else {
+                NSCursor.pop()
+            }
+        }
+        .help(seam.isOverlapping
+              ? "Drag to resolve overlap — adjusts left out-point and right in-point together"
+              : "Rolling edit — drag to adjust left out-point and right in-point together")
+        .gesture(
+            DragGesture(minimumDistance: 2)
+                .onChanged { value in
+                    guard let bounds = seam.rollingBounds() else { return }
+                    let rawDelta = Double(value.translation.width / max(1, laneWidth)) * Double(hoursMode.totalMinutes)
+                    let rawTarget = seam.indicatorMinute + Int(rawDelta.rounded())
+                    let snapped = Int((Double(rawTarget) / Double(snapMinutes)).rounded()) * snapMinutes
+                    previewBoundaryMinute = min(max(bounds.lowerBound, snapped), bounds.upperBound)
+                }
+                .onEnded { _ in
+                    let committed = previewBoundaryMinute
+                    previewBoundaryMinute = nil
+                    if let committed {
+                        onRollCommit(committed)
+                    }
+                }
+        )
+    }
+}
+
+nonisolated private struct SeamPointerTriangle: Shape {
+    func path(in rect: CGRect) -> Path {
+        var path = Path()
+        path.move(to: CGPoint(x: rect.minX, y: rect.minY))
+        path.addLine(to: CGPoint(x: rect.maxX, y: rect.minY))
+        path.addLine(to: CGPoint(x: rect.midX, y: rect.maxY))
+        path.closeSubpath()
+        return path
+    }
+}
+
+// MARK: - Draggable & Resizable Mission Clip
+
+private struct TimelineMissionClipView: View {
+    let placed: PlacedMissionClip
+    let otherClips: [PlacedMissionClip]
+    let day: Date
+    let laneWidth: CGFloat
+    let subLaneHeight: CGFloat
+    let hoursMode: PlanningTimelineHoursMode
+    let snapMinutes: Int
+    let isSelected: Bool
+    let onSelect: () -> Void
+    let onSnapGuideChanged: (Int?) -> Void
+    let onCommitTimeChange: (Int, Int) -> Void
+
+    @State private var previewStartMinute: Int?
+    @State private var previewEndMinute: Int?
+
+    private var displayedStartMin: Int {
+        previewStartMinute ?? placed.startMinuteInDay
+    }
+
+    private var displayedEndMin: Int {
+        previewEndMinute ?? placed.endMinuteInDay
+    }
+
+    private var clipColor: Color {
+        Color(missionHex: placed.mission.colorHex)
+    }
+
+    var body: some View {
+        let visibleStart = max(hoursMode.startMinute, displayedStartMin)
+        let visibleEnd = min(hoursMode.endMinute, displayedEndMin)
+        let span = max(1, hoursMode.totalMinutes)
+        let xOffset = CGFloat(visibleStart - hoursMode.startMinute) / CGFloat(span) * laneWidth
+        let width = max(56, CGFloat(max(15, visibleEnd - visibleStart)) / CGFloat(span) * laneWidth)
+        let yOffset = CGFloat(placed.subLaneIndex) * subLaneHeight + 4
+
+        ZStack {
+            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                .fill(clipColor.opacity(isSelected ? 0.85 : 0.68))
+                .overlay {
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .strokeBorder(isSelected ? Color.white : clipColor, lineWidth: isSelected ? 2 : 1.2)
+                }
+
+            VStack(alignment: .leading, spacing: 1) {
+                Text(placed.mission.title.isEmpty ? "Untitled Mission" : placed.mission.title)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+
+                Text(secondLineText)
+                    .font(.caption2)
+                    .foregroundStyle(.white.opacity(0.86))
+                    .lineLimit(1)
+
+                if width >= 96 {
+                    HStack(spacing: 4) {
+                        if !placed.mission.prioritizedPeople.isEmpty {
+                            clipBadge("\(placed.mission.prioritizedPeople.count) ppl")
+                        }
+                        if let match = placed.mission.matchConfiguration, match.isConfigured {
+                            clipBadge(match.mode == .team ? "Match" : "Bibs")
+                        }
+                        if placed.mission.includeGPS,
+                           placed.mission.metadata.latitude != nil,
+                           placed.mission.metadata.longitude != nil {
+                            clipBadge("GPS")
+                        }
+                        if placed.mission.isIngested {
+                            clipBadge("✓ Ingested")
+                        }
+                    }
+                }
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 3)
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            // Left & right resize handles
+            HStack {
+                resizeHandle(isLeft: true)
+                Spacer(minLength: 0)
+                resizeHandle(isLeft: false)
+            }
+        }
+        .frame(width: min(width, max(56, laneWidth - xOffset)), height: subLaneHeight - 8)
+        .offset(x: xOffset, y: yOffset)
+        .contentShape(Rectangle())
+        .onTapGesture {
+            onSelect()
+        }
+        .gesture(
+            DragGesture(minimumDistance: 4)
+                .onChanged { value in
+                    onSelect()
+                    let rawDelta = Int((Double(value.translation.width / max(1, laneWidth)) * Double(hoursMode.totalMinutes)).rounded())
+                    let duration = placed.endMinuteInDay - placed.startMinuteInDay
+                    let snapped = MissionClipSnapper.snapMove(
+                        rawStart: placed.startMinuteInDay + rawDelta,
+                        duration: duration,
+                        otherClips: otherClips,
+                        snapMinutes: snapMinutes,
+                        minMinute: hoursMode.startMinute,
+                        maxMinute: hoursMode.endMinute
+                    )
+                    previewStartMinute = snapped.start
+                    previewEndMinute = snapped.start + duration
+                    onSnapGuideChanged(snapped.snappedGuideMinute)
+                }
+                .onEnded { _ in
+                    let finalStart = previewStartMinute ?? placed.startMinuteInDay
+                    let finalEnd = previewEndMinute ?? placed.endMinuteInDay
+                    previewStartMinute = nil
+                    previewEndMinute = nil
+                    onSnapGuideChanged(nil)
+                    if finalStart != placed.startMinuteInDay || finalEnd != placed.endMinuteInDay {
+                        onCommitTimeChange(finalStart, finalEnd)
+                    }
+                }
+        )
+    }
+
+    private var secondLineText: String {
+        let timeStr = "\(formatMinutes(displayedStartMin))–\(formatMinutes(displayedEndMin))"
+        let venue = placed.mission.metadata.sublocation?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if !venue.isEmpty {
+            return "\(timeStr) · \(venue)"
+        }
+        let city = placed.mission.metadata.city?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if !city.isEmpty {
+            return "\(timeStr) · \(city)"
+        }
+        return timeStr
+    }
+
+    private func clipBadge(_ text: String) -> some View {
+        Text(text)
+            .font(.system(size: 9, weight: .semibold))
+            .foregroundStyle(.white)
+            .padding(.horizontal, 4)
+            .padding(.vertical, 1)
+            .background(Color.black.opacity(0.32), in: RoundedRectangle(cornerRadius: 3))
+            .lineLimit(1)
+    }
+
+    private func resizeHandle(isLeft: Bool) -> some View {
+        RoundedRectangle(cornerRadius: 2)
+            .fill(Color.white.opacity(0.55))
+            .frame(width: 3, height: subLaneHeight - 20)
+            .padding(.horizontal, 3)
+            .contentShape(Rectangle().size(width: 12, height: subLaneHeight - 8))
+            .gesture(
+                DragGesture(minimumDistance: 2)
+                    .onChanged { value in
+                        onSelect()
+                        let rawDelta = Int((Double(value.translation.width / max(1, laneWidth)) * Double(hoursMode.totalMinutes)).rounded())
+                        let minDuration = max(15, snapMinutes)
+                        if isLeft {
+                            let snapped = MissionClipSnapper.snapEdge(
+                                rawMinute: placed.startMinuteInDay + rawDelta,
+                                otherClips: otherClips,
+                                snapMinutes: snapMinutes,
+                                minBound: hoursMode.startMinute,
+                                maxBound: placed.endMinuteInDay - minDuration
+                            )
+                            previewStartMinute = snapped.minute
+                            previewEndMinute = placed.endMinuteInDay
+                            onSnapGuideChanged(snapped.snappedGuideMinute)
+                        } else {
+                            let snapped = MissionClipSnapper.snapEdge(
+                                rawMinute: placed.endMinuteInDay + rawDelta,
+                                otherClips: otherClips,
+                                snapMinutes: snapMinutes,
+                                minBound: placed.startMinuteInDay + minDuration,
+                                maxBound: hoursMode.endMinute
+                            )
+                            previewStartMinute = placed.startMinuteInDay
+                            previewEndMinute = snapped.minute
+                            onSnapGuideChanged(snapped.snappedGuideMinute)
+                        }
+                    }
+                    .onEnded { _ in
+                        let finalStart = previewStartMinute ?? placed.startMinuteInDay
+                        let finalEnd = previewEndMinute ?? placed.endMinuteInDay
+                        previewStartMinute = nil
+                        previewEndMinute = nil
+                        onSnapGuideChanged(nil)
+                        if finalStart != placed.startMinuteInDay || finalEnd != placed.endMinuteInDay {
+                            onCommitTimeChange(finalStart, finalEnd)
+                        }
+                    }
+            )
+    }
+
+    private func formatMinutes(_ minutes: Int) -> String {
+        let clamped = min(max(0, minutes), 24 * 60)
+        return String(format: "%02d:%02d", clamped / 60, clamped % 60)
+    }
+}

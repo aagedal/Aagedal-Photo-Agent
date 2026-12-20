@@ -1,0 +1,523 @@
+import Foundation
+
+// MARK: - Mission Person
+
+/// A person expected on a planned shoot. Used to prioritize "Person Shown" autocomplete
+/// and face-naming suggestions without blindly stamping everyone onto every imported photo.
+nonisolated struct MissionPerson: Codable, Identifiable, Hashable, Sendable {
+    var id: UUID
+    var name: String
+    var role: String?
+    var knownPersonID: UUID?
+
+    init(
+        id: UUID = UUID(),
+        name: String,
+        role: String? = nil,
+        knownPersonID: UUID? = nil
+    ) {
+        self.id = id
+        self.name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedRole = role?.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.role = (trimmedRole?.isEmpty == true) ? nil : trimmedRole
+        self.knownPersonID = knownPersonID
+    }
+
+    var displayLabel: String {
+        if let role, !role.isEmpty {
+            return "\(name) — \(role)"
+        }
+        return name
+    }
+}
+
+/// Deterministic parser for pasting or importing a list of people for a planned mission.
+/// Accepts one person per line in forms like:
+/// - `Henrik Bjørdal`
+/// - `Henrik Bjørdal — Vålerenga` (or `-`, `–`, `,`, `;`, `\t`)
+nonisolated enum MissionPeopleListImporter {
+    static func parse(_ text: String, mergingInto existing: [MissionPerson] = []) -> [MissionPerson] {
+        var result = existing
+        var seenNormalizedNames = Set(
+            existing.map { normalizedKey($0.name) }
+        )
+
+        let cleanedText = text.hasPrefix("\u{FEFF}") ? String(text.dropFirst()) : text
+        for rawLine in cleanedText.split(whereSeparator: \.isNewline) {
+            let line = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !line.isEmpty else { continue }
+            if line.hasPrefix("#") { continue }
+
+            let (name, role) = splitNameAndRole(from: line)
+            guard !name.isEmpty else { continue }
+            let key = normalizedKey(name)
+            if seenNormalizedNames.contains(key) {
+                // If an existing entry lacks a role and the imported line provides one, enrich it.
+                if let role,
+                   let idx = result.firstIndex(where: { normalizedKey($0.name) == key }),
+                   result[idx].role == nil {
+                    result[idx].role = role
+                }
+                continue
+            }
+            seenNormalizedNames.insert(key)
+            result.append(MissionPerson(name: name, role: role))
+        }
+        return result
+    }
+
+    private static func splitNameAndRole(from line: String) -> (String, String?) {
+        // Explicit multi-character separators first so hyphenated names ("Anne-Marie") stay intact.
+        for separator in [" — ", " – ", " - ", "\t", ";", ","] {
+            if let range = line.range(of: separator) {
+                let name = String(line[..<range.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines)
+                let role = String(line[range.upperBound...]).trimmingCharacters(in: .whitespacesAndNewlines)
+                if !name.isEmpty {
+                    return (name, role.isEmpty ? nil : role)
+                }
+            }
+        }
+        return (line, nil)
+    }
+
+    private static func normalizedKey(_ value: String) -> String {
+        value.trimmingCharacters(in: .whitespacesAndNewlines)
+            .folding(options: [.caseInsensitive, .diacriticInsensitive], locale: .current)
+    }
+}
+
+// MARK: - Mission Contact (Private — never written to IPTC/XMP)
+
+nonisolated struct MissionContact: Codable, Equatable, Hashable, Sendable {
+    var name: String
+    var role: String
+    var phone: String
+    var email: String
+
+    init(name: String = "", role: String = "", phone: String = "", email: String = "") {
+        self.name = name
+        self.role = role
+        self.phone = phone
+        self.email = email
+    }
+
+    var isEmpty: Bool {
+        name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && role.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && phone.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && email.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    var displaySummary: String {
+        let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedRole = role.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmedName.isEmpty, !trimmedRole.isEmpty {
+            return "\(trimmedName) (\(trimmedRole))"
+        }
+        if !trimmedName.isEmpty { return trimmedName }
+        if !trimmedRole.isEmpty { return trimmedRole }
+        let trimmedEmail = email.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmedEmail.isEmpty { return trimmedEmail }
+        return phone.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+}
+
+// MARK: - Optional Sports / Event Match Setup
+
+nonisolated struct MissionMatchConfiguration: Codable, Equatable, Sendable {
+    var mode: MatchMode
+    var homeTeamID: UUID?
+    var awayTeamID: UUID?
+    var homeTeamSnapshot: Team?
+    var awayTeamSnapshot: Team?
+
+    static func == (lhs: MissionMatchConfiguration, rhs: MissionMatchConfiguration) -> Bool {
+        lhs.mode == rhs.mode
+            && lhs.homeTeamID == rhs.homeTeamID
+            && lhs.awayTeamID == rhs.awayTeamID
+            && lhs.homeTeamSnapshot?.id == rhs.homeTeamSnapshot?.id
+            && lhs.homeTeamSnapshot?.name == rhs.homeTeamSnapshot?.name
+            && lhs.awayTeamSnapshot?.id == rhs.awayTeamSnapshot?.id
+            && lhs.awayTeamSnapshot?.name == rhs.awayTeamSnapshot?.name
+    }
+
+    init(
+        mode: MatchMode = .team,
+        homeTeamID: UUID? = nil,
+        awayTeamID: UUID? = nil,
+        homeTeamSnapshot: Team? = nil,
+        awayTeamSnapshot: Team? = nil
+    ) {
+        self.mode = mode
+        self.homeTeamID = homeTeamID
+        self.awayTeamID = awayTeamID
+        self.homeTeamSnapshot = homeTeamSnapshot
+        self.awayTeamSnapshot = awayTeamSnapshot
+    }
+
+    var isConfigured: Bool {
+        homeTeamSnapshot != nil || awayTeamSnapshot != nil
+    }
+
+    var summaryLabel: String? {
+        switch mode {
+        case .team:
+            if let home = homeTeamSnapshot?.name, let away = awayTeamSnapshot?.name {
+                return "\(home) vs \(away)"
+            }
+            return homeTeamSnapshot?.name ?? awayTeamSnapshot?.name
+        case .event:
+            return homeTeamSnapshot?.name
+        }
+    }
+
+    /// Builds a per-folder `MatchRoster` ready to be saved via `MatchRosterService`.
+    func makeMatchRoster(for folderURL: URL) -> MatchRoster? {
+        guard isConfigured else { return nil }
+        return MatchRoster(
+            folderURL: folderURL,
+            homeTeamID: homeTeamID,
+            awayTeamID: mode == .team ? awayTeamID : nil,
+            homeTeamSnapshot: homeTeamSnapshot,
+            awayTeamSnapshot: mode == .team ? awayTeamSnapshot : nil,
+            mode: mode
+        )
+    }
+}
+
+// MARK: - Mission Color Palette
+
+nonisolated enum MissionColorPreset: String, CaseIterable, Codable, Sendable, Identifiable {
+    case blue = "#2563EB"
+    case teal = "#0D9488"
+    case indigo = "#6366F1"
+    case purple = "#9333EA"
+    case amber = "#D97706"
+    case rose = "#E11D48"
+    case emerald = "#059669"
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .blue: return "Blue"
+        case .teal: return "Teal"
+        case .indigo: return "Indigo"
+        case .purple: return "Purple"
+        case .amber: return "Amber"
+        case .rose: return "Rose"
+        case .emerald: return "Emerald"
+        }
+    }
+}
+
+// MARK: - Planned Mission
+
+/// A personal scheduled shoot/assignment with pre-programmed IPTC metadata,
+/// prioritized people for "Person Shown" auto-suggest, optional sports/event match setup,
+/// and private shoot notes & contact info.
+nonisolated struct PlannedMission: Codable, Identifiable, Equatable, Sendable {
+    static let currentSchemaVersion = 1
+
+    var schemaVersion: Int
+    var id: UUID
+    var title: String
+    var startDate: Date
+    var endDate: Date
+    var colorHex: String
+
+    /// Pre-programmed IPTC metadata suggested at ingest.
+    var metadata: IPTCMetadata
+    /// When true and `metadata.latitude`/`longitude` are set, GPS coordinates are included on ingest.
+    var includeGPS: Bool
+
+    /// Prioritized people list used for "Person Shown" autocomplete and face naming.
+    var prioritizedPeople: [MissionPerson]
+    /// Optional two-team match or event startlist to seed `.face_data/match_roster.json` on ingest.
+    var matchConfiguration: MissionMatchConfiguration?
+
+    /// Private shoot notes (parking, accreditation, brief, embargo). Never written to IPTC/XMP.
+    var shootNotes: String
+    /// Private contact person for this assignment. Never written to IPTC/XMP.
+    var contact: MissionContact
+
+    /// Folders where this mission has already been applied on ingest or manually linked.
+    var linkedFolderPaths: [String]
+    var createdAt: Date
+    var updatedAt: Date
+
+    init(
+        id: UUID = UUID(),
+        title: String = "New Mission",
+        startDate: Date,
+        endDate: Date,
+        colorHex: String = MissionColorPreset.blue.rawValue,
+        metadata: IPTCMetadata = IPTCMetadata(),
+        includeGPS: Bool = false,
+        prioritizedPeople: [MissionPerson] = [],
+        matchConfiguration: MissionMatchConfiguration? = nil,
+        shootNotes: String = "",
+        contact: MissionContact = MissionContact(),
+        linkedFolderPaths: [String] = [],
+        createdAt: Date = Date(),
+        updatedAt: Date = Date()
+    ) {
+        self.schemaVersion = Self.currentSchemaVersion
+        self.id = id
+        self.title = title
+        self.startDate = startDate
+        self.endDate = max(endDate, startDate.addingTimeInterval(15 * 60))
+        self.colorHex = colorHex
+        self.metadata = metadata
+        self.includeGPS = includeGPS
+        self.prioritizedPeople = prioritizedPeople
+        self.matchConfiguration = matchConfiguration
+        self.shootNotes = shootNotes
+        self.contact = contact
+        self.linkedFolderPaths = linkedFolderPaths
+        self.createdAt = createdAt
+        self.updatedAt = updatedAt
+    }
+
+    var isIngested: Bool {
+        !linkedFolderPaths.isEmpty
+    }
+
+    var hasPreprogrammedMetadata: Bool {
+        let m = effectiveMetadataForIngest()
+        return !(m.title?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+            || !(m.description?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+            || !m.keywords.isEmpty
+            || !(m.city?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+            || !(m.sublocation?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+            || !(m.country?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+            || !(m.event?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+            || !(m.jobId?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+            || !(m.credit?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+            || !(m.copyright?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+            || !(m.creator?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+            || !m.personShown.isEmpty
+            || (m.latitude != nil && m.longitude != nil)
+    }
+
+    /// Returns the IPTC metadata that should be applied when the user accepts this mission.
+    /// Private fields (`shootNotes`, `contact`) are never included, and GPS is stripped unless `includeGPS` is enabled.
+    func effectiveMetadataForIngest() -> IPTCMetadata {
+        var copy = metadata
+        if !includeGPS {
+            copy.latitude = nil
+            copy.longitude = nil
+        }
+        if (copy.title?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true),
+           !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            copy.title = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        return copy
+    }
+
+    /// Builds the private folder sidecar context for a linked/ingested folder.
+    func makeFolderContext() -> FolderMissionContext {
+        FolderMissionContext(
+            missionID: id,
+            missionTitle: title,
+            scheduledStart: startDate,
+            scheduledEnd: endDate,
+            prioritizedPeople: prioritizedPeople,
+            shootNotes: shootNotes,
+            contact: contact.isEmpty ? nil : contact,
+            linkedAt: Date()
+        )
+    }
+
+    /// Short human-readable summary of what applying this mission will attach.
+    var ingestCapabilitySummary: String {
+        var parts: [String] = []
+        if hasPreprogrammedMetadata { parts.append("Metadata") }
+        if !metadata.keywords.isEmpty { parts.append("\(metadata.keywords.count) kw") }
+        if includeGPS, metadata.latitude != nil, metadata.longitude != nil { parts.append("GPS") }
+        if let matchSummary = matchConfiguration?.summaryLabel {
+            parts.append("Match: \(matchSummary)")
+        }
+        if !prioritizedPeople.isEmpty {
+            parts.append("\(prioritizedPeople.count) priority \(prioritizedPeople.count == 1 ? "person" : "people")")
+        }
+        return parts.isEmpty ? "Folder title & shoot link" : parts.joined(separator: " · ")
+    }
+}
+
+// MARK: - Folder Mission Context (Private sidecar at <folder>/.face_data/mission_context.json)
+
+/// Lightweight private context attached to a photo folder when a planned mission is applied.
+/// Stored alongside `.face_data/match_roster.json` and NEVER written into IPTC/XMP metadata.
+nonisolated struct FolderMissionContext: Codable, Equatable, Sendable {
+    static let currentSchemaVersion = 1
+
+    var schemaVersion: Int
+    var missionID: UUID
+    var missionTitle: String
+    var scheduledStart: Date?
+    var scheduledEnd: Date?
+    var prioritizedPeople: [MissionPerson]
+    var shootNotes: String
+    var contact: MissionContact?
+    var linkedAt: Date
+
+    init(
+        missionID: UUID,
+        missionTitle: String,
+        scheduledStart: Date? = nil,
+        scheduledEnd: Date? = nil,
+        prioritizedPeople: [MissionPerson] = [],
+        shootNotes: String = "",
+        contact: MissionContact? = nil,
+        linkedAt: Date = Date()
+    ) {
+        self.schemaVersion = Self.currentSchemaVersion
+        self.missionID = missionID
+        self.missionTitle = missionTitle
+        self.scheduledStart = scheduledStart
+        self.scheduledEnd = scheduledEnd
+        self.prioritizedPeople = prioritizedPeople
+        self.shootNotes = shootNotes
+        self.contact = contact
+        self.linkedAt = linkedAt
+    }
+
+    var prioritizedPersonNames: [String] {
+        prioritizedPeople.map(\.name).filter { !$0.isEmpty }
+    }
+}
+
+// MARK: - Ingest Mission Suggestion Matcher
+
+nonisolated enum MissionSuggestionMatchReason: Equatable, Sendable {
+    case timeWindowOverlap
+    case sameCaptureDay
+    case nearbyDay(dayDelta: Int)
+
+    var badgeText: String {
+        switch self {
+        case .timeWindowOverlap:
+            return "Exact time match"
+        case .sameCaptureDay:
+            return "Same day"
+        case .nearbyDay(let delta):
+            if delta == -1 { return "Day before" }
+            if delta == 1 { return "Day after" }
+            return delta < 0 ? "\(-delta) days earlier" : "\(delta) days later"
+        }
+    }
+}
+
+nonisolated struct MissionSuggestion: Identifiable, Equatable, Sendable {
+    var id: UUID { mission.id }
+    let mission: PlannedMission
+    let reason: MissionSuggestionMatchReason
+    let score: Int
+}
+
+/// Pure, deterministic matcher that ranks planned missions for an import batch or capture-date group.
+/// Suggestions are always opt-in: this matcher never mutates files or metadata.
+nonisolated enum MissionSuggestionMatcher {
+    /// Matches planned missions against a capture date string (`yyyy-MM-dd`) and optional EXIF capture timestamps.
+    static func suggestions(
+        forCaptureDateString dateString: String?,
+        captureTimes: [Date],
+        missions: [PlannedMission],
+        referenceDate: Date = Date(),
+        calendar: Calendar = .current,
+        nearbyDayTolerance: Int = 2,
+        limit: Int = 5
+    ) -> [MissionSuggestion] {
+        guard !missions.isEmpty, limit > 0 else { return [] }
+
+        let anchorDay: Date
+        let captureInterval: DateInterval?
+        if let minTime = captureTimes.min(), let maxTime = captureTimes.max() {
+            anchorDay = calendar.startOfDay(for: minTime)
+            captureInterval = DateInterval(start: minTime, end: max(minTime, maxTime))
+        } else if let dateString, let parsedDay = parseCaptureDateString(dateString, calendar: calendar) {
+            anchorDay = calendar.startOfDay(for: parsedDay)
+            captureInterval = nil
+        } else {
+            anchorDay = calendar.startOfDay(for: referenceDate)
+            captureInterval = nil
+        }
+
+        // Allow 45 minutes of clock-skew / early-arrival buffer when testing time overlap.
+        let overlapGrace: TimeInterval = 45 * 60
+        var ranked: [MissionSuggestion] = []
+
+        for mission in missions {
+            let missionStartDay = calendar.startOfDay(for: mission.startDate)
+            let missionEndDay = calendar.startOfDay(for: mission.endDate)
+            let dayDelta = calendar.dateComponents([.day], from: anchorDay, to: missionStartDay).day ?? 999
+
+            let spansAnchorDay = anchorDay >= missionStartDay && anchorDay <= missionEndDay
+            var matchedReason: MissionSuggestionMatchReason?
+            var score = 0
+
+            if let captureInterval {
+                let paddedMission = DateInterval(
+                    start: mission.startDate.addingTimeInterval(-overlapGrace),
+                    end: mission.endDate.addingTimeInterval(overlapGrace)
+                )
+                if paddedMission.intersects(captureInterval) {
+                    let overlapStart = max(paddedMission.start, captureInterval.start)
+                    let overlapEnd = min(paddedMission.end, captureInterval.end)
+                    let overlapMinutes = Int(max(0, overlapEnd.timeIntervalSince(overlapStart)) / 60)
+                    matchedReason = .timeWindowOverlap
+                    score = 10_000 + min(overlapMinutes, 1_440)
+                }
+            }
+
+            if matchedReason == nil, spansAnchorDay {
+                matchedReason = .sameCaptureDay
+                // Prefer missions whose start time is closest to the capture timestamps if known.
+                let proximityBonus: Int
+                if let firstCapture = captureTimes.min() {
+                    let hoursApart = abs(firstCapture.timeIntervalSince(mission.startDate)) / 3600
+                    proximityBonus = max(0, 500 - Int(hoursApart * 20))
+                } else {
+                    proximityBonus = 0
+                }
+                score = 5_000 + proximityBonus
+            }
+
+            if matchedReason == nil, abs(dayDelta) <= nearbyDayTolerance {
+                matchedReason = .nearbyDay(dayDelta: dayDelta)
+                // Slightly prefer missions before/on capture day over future ones when ingesting late.
+                let directionPenalty = dayDelta > 0 ? 50 : 0
+                score = 1_000 - abs(dayDelta) * 200 - directionPenalty
+            }
+
+            if let reason = matchedReason {
+                // Slightly prefer un-ingested missions over already-ingested ones on tie.
+                let uningestedBonus = mission.isIngested ? 0 : 25
+                ranked.append(MissionSuggestion(
+                    mission: mission,
+                    reason: reason,
+                    score: score + uningestedBonus
+                ))
+            }
+        }
+
+        return ranked
+            .sorted { lhs, rhs in
+                if lhs.score != rhs.score { return lhs.score > rhs.score }
+                return lhs.mission.startDate < rhs.mission.startDate
+            }
+            .prefix(limit)
+            .map { $0 }
+    }
+
+    private static func parseCaptureDateString(_ value: String, calendar: Calendar) -> Date? {
+        let prefix = String(value.prefix(10))
+        let parts = prefix.split(separator: "-")
+        guard parts.count == 3,
+              let year = Int(parts[0]),
+              let month = Int(parts[1]),
+              let day = Int(parts[2]) else { return nil }
+        return calendar.date(from: DateComponents(year: year, month: month, day: day))
+    }
+}
