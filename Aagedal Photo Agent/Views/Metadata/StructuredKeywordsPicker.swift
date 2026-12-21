@@ -20,6 +20,11 @@ struct StructuredKeywordsPicker: View {
     /// Called with the full activation payload. When nil, activation falls back
     /// to `onAddKeywords` with only the primary values.
     var onActivate: ((StructuredKeywordActivation) -> Void)? = nil
+    /// Enables searching and adding entire categories (containers), e.g. adding every person
+    /// in a political party or team in Planning.
+    var allowsCategorySelection: Bool = false
+    /// Called when the user adds an entire category while `allowsCategorySelection` is enabled.
+    var onAddCategory: ((StructuredKeywordCategoryActivation) -> Void)? = nil
 
     /// Optional dismiss handler used by the modal-sheet presentation.
     var onClose: (() -> Void)? = nil
@@ -216,14 +221,25 @@ struct StructuredKeywordsPicker: View {
             }
             Group {
                 if row.node.isContainer {
-                    Text(row.node.name).italic().foregroundStyle(.secondary)
+                    HStack(spacing: 4) {
+                        if allowsCategorySelection {
+                            Image(systemName: "folder")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        Text(row.node.name).italic().foregroundStyle(.secondary)
+                    }
                 } else {
                     Text(row.node.name)
                 }
             }
             // Double-click adds the keyword; VoiceOver gets the same action on the name.
             .accessibilityAddTraits(isFocused ? [.isButton, .isSelected] : .isButton)
-            .accessibilityHint(row.node.isContainer ? "Category" : "Add keyword")
+            .accessibilityHint(
+                row.node.isContainer
+                    ? (allowsCategorySelection ? "Category. Activate to add all members." : "Category")
+                    : "Add keyword"
+            )
             .accessibilityAction {
                 focusedIndex = index
                 activate(row.node, ancestors: row.ancestors)
@@ -241,6 +257,21 @@ struct StructuredKeywordsPicker: View {
                     .foregroundStyle(.tertiary)
             }
             Spacer()
+            if allowsCategorySelection, row.node.isContainer {
+                let memberCount = service.descendantEntries(in: row.node, parentCategoryName: row.node.name).count
+                if memberCount > 0 {
+                    Button {
+                        focusedIndex = index
+                        activateCategory(row.node, ancestors: row.ancestors)
+                    } label: {
+                        Label("Add \(memberCount)", systemImage: "plus.circle")
+                            .font(.caption2.weight(.medium))
+                    }
+                    .buttonStyle(.borderless)
+                    .help("Add all \(memberCount) people in \(row.node.name)")
+                    .accessibilityLabel("Add all \(memberCount) people in \(row.node.name)")
+                }
+            }
         }
         .padding(.vertical, 1)
         .contentShape(Rectangle())
@@ -253,7 +284,16 @@ struct StructuredKeywordsPicker: View {
             focusedIndex = index
         }
         .contextMenu {
-            if !row.node.isContainer {
+            if row.node.isContainer {
+                if allowsCategorySelection {
+                    let memberCount = service.descendantEntries(in: row.node, parentCategoryName: row.node.name).count
+                    if memberCount > 0 {
+                        Button("Add All \(memberCount) in \(row.node.name)") {
+                            activateCategory(row.node, ancestors: row.ancestors)
+                        }
+                    }
+                }
+            } else {
                 Button("Add Keyword + Ancestors + Synonyms") {
                     activate(row.node, ancestors: row.ancestors)
                 }
@@ -267,7 +307,7 @@ struct StructuredKeywordsPicker: View {
     }
 
     private var searchResultsView: some View {
-        let results = service.search(searchText)
+        let results = service.search(searchText, includeContainers: allowsCategorySelection)
         return Group {
             if results.isEmpty {
                 VStack(spacing: 8) {
@@ -324,19 +364,43 @@ struct StructuredKeywordsPicker: View {
         let isFocused = (focusedIndex == index)
         return VStack(alignment: .leading, spacing: 2) {
             HStack(spacing: 6) {
-                Text(hit.node.name)
-                Spacer()
-                if !hit.node.synonyms.isEmpty {
-                    Text(hit.node.synonyms.joined(separator: ", "))
+                if hit.node.isContainer {
+                    Image(systemName: "folder")
                         .font(.caption)
-                        .foregroundStyle(.tertiary)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                }
-                if supportsRelatedKeywords, !hit.node.relatedKeywords.isEmpty {
-                    Text("\(hit.node.relatedKeywords.count) #")
+                        .foregroundStyle(Color.accentColor)
+                    Text(hit.node.name)
+                        .fontWeight(.medium)
+                    let memberCount = service.descendantEntries(in: hit.node, parentCategoryName: hit.node.name).count
+                    Text("Category · \(memberCount)")
                         .font(.caption2)
-                        .foregroundStyle(.tertiary)
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 1)
+                        .background(Color.accentColor.opacity(0.12), in: Capsule())
+                    Spacer()
+                    Button {
+                        focusedIndex = index
+                        activateCategory(hit.node, ancestors: hit.ancestors)
+                    } label: {
+                        Label("Add all", systemImage: "plus.circle")
+                            .font(.caption2.weight(.medium))
+                    }
+                    .buttonStyle(.borderless)
+                } else {
+                    Text(hit.node.name)
+                    Spacer()
+                    if !hit.node.synonyms.isEmpty {
+                        Text(hit.node.synonyms.joined(separator: ", "))
+                            .font(.caption)
+                            .foregroundStyle(.tertiary)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                    }
+                    if supportsRelatedKeywords, !hit.node.relatedKeywords.isEmpty {
+                        Text("\(hit.node.relatedKeywords.count) #")
+                            .font(.caption2)
+                            .foregroundStyle(.tertiary)
+                    }
                 }
             }
             if !hit.ancestors.isEmpty {
@@ -422,7 +486,7 @@ struct StructuredKeywordsPicker: View {
 
     private func visibleRowCount() -> Int {
         if !searchText.trimmingCharacters(in: .whitespaces).isEmpty {
-            return service.search(searchText).count
+            return service.search(searchText, includeContainers: allowsCategorySelection).count
         }
         return flattenedRows().count
     }
@@ -475,7 +539,7 @@ struct StructuredKeywordsPicker: View {
 
     private func activateFocused() -> KeyPress.Result {
         if !searchText.trimmingCharacters(in: .whitespaces).isEmpty {
-            let results = service.search(searchText)
+            let results = service.search(searchText, includeContainers: allowsCategorySelection)
             guard let i = focusedIndex, results.indices.contains(i) else { return .ignored }
             activate(results[i].node, ancestors: results[i].ancestors)
             return .handled
@@ -484,7 +548,11 @@ struct StructuredKeywordsPicker: View {
         guard let i = focusedIndex, rows.indices.contains(i) else { return .ignored }
         let row = rows[i]
         if row.node.isContainer {
-            toggleExpanded(row.node.id)
+            if allowsCategorySelection {
+                activateCategory(row.node, ancestors: row.ancestors)
+            } else {
+                toggleExpanded(row.node.id)
+            }
             return .handled
         }
         activate(row.node, ancestors: row.ancestors)
@@ -493,7 +561,31 @@ struct StructuredKeywordsPicker: View {
 
     // MARK: - Actions
 
+    private func activateCategory(_ node: StructuredKeyword, ancestors: [StructuredKeyword]) {
+        guard allowsCategorySelection, node.isContainer else { return }
+        let path = StructuredKeywordPath(ancestors: ancestors, node: node)
+        let category = service.categoryActivation(for: path)
+        guard !category.isEmpty else {
+            feedback = Feedback(message: "No entries inside \(node.name)", kind: .noAction)
+            return
+        }
+        if let onAddCategory {
+            onAddCategory(category)
+        } else {
+            onAddKeywords(category.entries.map(\.name))
+        }
+        let count = category.entries.count
+        let noun = count == 1 ? "person" : "people"
+        feedback = Feedback(message: "Added \(count) \(noun) from \(category.categoryName)", kind: .added)
+    }
+
     private func activate(_ node: StructuredKeyword, ancestors: [StructuredKeyword]) {
+        if node.isContainer {
+            if allowsCategorySelection {
+                activateCategory(node, ancestors: ancestors)
+            }
+            return
+        }
         guard node.isKeyword else { return }
         let path = StructuredKeywordPath(ancestors: ancestors, node: node)
         let activation = service.activation(path)

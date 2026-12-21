@@ -30,6 +30,20 @@ struct StructuredKeywordActivation: Hashable {
     }
 }
 
+/// Descendant people/keywords produced by activating a category (container) node.
+struct StructuredKeywordCategoryActivation: Hashable {
+    struct Entry: Hashable {
+        let name: String
+        let parentCategoryName: String?
+    }
+
+    let categoryName: String
+    let entries: [Entry]
+    let relatedKeywords: [String]
+
+    var isEmpty: Bool { entries.isEmpty }
+}
+
 @Observable
 final class StructuredKeywordService {
     /// Keyword tree: activation includes keyword-ancestors + node + synonyms.
@@ -71,6 +85,12 @@ final class StructuredKeywordService {
         let path: StructuredKeywordPath
         let normalizedNames: [String]
     }
+    private struct CategoryLookupEntry {
+        let path: StructuredKeywordPath
+        let normalizedName: String
+        let label: String
+        let entries: [StructuredKeywordCategoryActivation.Entry]
+    }
     private struct LookupIndex {
         let snapshotVersion: Int
         let libraryVersion: Int?
@@ -84,6 +104,11 @@ final class StructuredKeywordService {
         var disambiguatedSearchableNames: [String] = []
         /// Normalized disambiguation label → entry, so accepting a label expands that path.
         var entryByLabel: [String: Int] = [:]
+        /// Container categories that contain at least one descendant keyword/person.
+        var categoryEntries: [CategoryLookupEntry] = []
+        var categoryLabels: [String] = []
+        var categoryEntryByLabel: [String: Int] = [:]
+        var firstCategoryEntryByName: [String: Int] = [:]
     }
 
     /// Surfaced to Settings if the loaded file failed to parse. nil = no error.
@@ -356,19 +381,108 @@ final class StructuredKeywordService {
         return index.entries[entry].path.node.name
     }
 
-    /// Case-insensitive substring search returning up to `limit` matching keyword (not
-    /// container) nodes along with their ancestor paths.
-    func search(_ query: String, limit: Int = 200) -> [StructuredKeywordPath] {
+    /// Case-insensitive substring search returning up to `limit` matching nodes along with
+    /// their ancestor paths. Set `includeContainers: true` to also include non-empty category
+    /// nodes ahead of individual leaves (used by Planning so entire groups of people can be added).
+    func search(
+        _ query: String,
+        limit: Int = 200,
+        includeContainers: Bool = false
+    ) -> [StructuredKeywordPath] {
         let needle = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard !needle.isEmpty, limit > 0 else { return [] }
+        let index = lookupIndex()
         var results: [StructuredKeywordPath] = []
-        for entry in lookupIndex().entries {
+        if includeContainers {
+            for category in index.categoryEntries where category.normalizedName.contains(needle) {
+                results.append(category.path)
+                if results.count >= limit { return results }
+            }
+        }
+        for entry in index.entries {
             if entry.normalizedNames.contains(where: { $0.contains(needle) }) {
                 results.append(entry.path)
                 if results.count >= limit { break }
             }
         }
         return results
+    }
+
+    /// Recursively collects all descendant keyword/person names under `node` in tree order,
+    /// de-duplicated case-insensitively, carrying each entry's immediate parent category name.
+    func descendantEntries(
+        in node: StructuredKeyword,
+        parentCategoryName: String? = nil
+    ) -> [StructuredKeywordCategoryActivation.Entry] {
+        var result: [StructuredKeywordCategoryActivation.Entry] = []
+        var seen = Set<String>()
+        func collect(_ current: StructuredKeyword, currentCategory: String?) {
+            for child in current.children {
+                if child.isKeyword {
+                    let trimmed = child.name.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !trimmed.isEmpty, seen.insert(trimmed.lowercased()).inserted {
+                        result.append(.init(name: trimmed, parentCategoryName: currentCategory))
+                    }
+                    if child.hasChildren {
+                        collect(child, currentCategory: currentCategory)
+                    }
+                } else {
+                    let nextCategory = child.name.trimmingCharacters(in: .whitespacesAndNewlines)
+                    collect(child, currentCategory: nextCategory.isEmpty ? currentCategory : nextCategory)
+                }
+            }
+        }
+        let initialCategory = parentCategoryName?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let fallback = node.isContainer ? node.name.trimmingCharacters(in: .whitespacesAndNewlines) : nil
+        collect(node, currentCategory: (initialCategory?.isEmpty == false ? initialCategory : nil) ?? fallback)
+        return result
+    }
+
+    /// Builds a category activation containing all descendant people/keywords in `path.node`.
+    func categoryActivation(for path: StructuredKeywordPath) -> StructuredKeywordCategoryActivation {
+        let entries = descendantEntries(in: path.node, parentCategoryName: path.node.name)
+        return StructuredKeywordCategoryActivation(
+            categoryName: path.node.name,
+            entries: entries,
+            relatedKeywords: path.node.relatedKeywords
+        )
+    }
+
+    /// Typeahead labels for all non-empty categories (containers), formatted so typing the
+    /// category name is a prefix match (e.g. `"Arbeiderpartiet — Category (12)"`).
+    func allSearchableCategoryLabels() -> [String] {
+        lookupIndex().categoryLabels
+    }
+
+    /// Resolves a category suggestion label (exact match) to its `StructuredKeywordCategoryActivation`.
+    func categoryActivation(forLabel label: String) -> StructuredKeywordCategoryActivation? {
+        let needle = label.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !needle.isEmpty else { return nil }
+        let index = lookupIndex()
+        guard let pos = index.categoryEntryByLabel[needle] else { return nil }
+        let entry = index.categoryEntries[pos]
+        return StructuredKeywordCategoryActivation(
+            categoryName: entry.path.node.name,
+            entries: entry.entries,
+            relatedKeywords: entry.path.node.relatedKeywords
+        )
+    }
+
+    /// Resolves either a category suggestion label or a bare category name (case-insensitive)
+    /// to its `StructuredKeywordCategoryActivation`.
+    func categoryActivation(forNameOrLabel nameOrLabel: String) -> StructuredKeywordCategoryActivation? {
+        let needle = nameOrLabel.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !needle.isEmpty else { return nil }
+        let index = lookupIndex()
+        guard let pos = index.categoryEntryByLabel[needle] ?? index.firstCategoryEntryByName[needle] else {
+            return nil
+        }
+        let entry = index.categoryEntries[pos]
+        return StructuredKeywordCategoryActivation(
+            categoryName: entry.path.node.name,
+            entries: entry.entries,
+            relatedKeywords: entry.path.node.relatedKeywords
+        )
     }
 
     /// All keyword-node names (excluding container categories and synonyms),
@@ -419,9 +533,25 @@ final class StructuredKeywordService {
         let rootsAreGroups = library != nil
         var isIPTCEntry: [Bool] = []
         var entriesByName: [String: [Int]] = [:]
+        var rawCategories: [(path: StructuredKeywordPath, entries: [StructuredKeywordCategoryActivation.Entry])] = []
         for root in roots {
             let isIPTC = rootsAreGroups && root.id == StructuredKeywordLibrary.iptcGroupID
             walk(root, ancestors: []) { node, ancestors in
+                if node.isContainer {
+                    // Skip synthetic library group headers; index real user categories that hold entries.
+                    let isSyntheticGroup = rootsAreGroups && ancestors.isEmpty
+                    let trimmedName = node.name.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !isSyntheticGroup, !trimmedName.isEmpty {
+                        let descendants = descendantEntries(in: node, parentCategoryName: trimmedName)
+                        if !descendants.isEmpty {
+                            rawCategories.append((
+                                path: StructuredKeywordPath(ancestors: ancestors, node: node),
+                                entries: descendants
+                            ))
+                        }
+                    }
+                    return true
+                }
                 guard node.isKeyword else { return true }
                 let names = [node.name] + node.synonyms
                 let normalized = names.map { $0.lowercased() }
@@ -454,8 +584,53 @@ final class StructuredKeywordService {
         }
         buildDisambiguation(into: &index, entriesByName: entriesByName,
                             isIPTCEntry: isIPTCEntry, rootsAreGroups: rootsAreGroups)
+        buildCategoryIndex(into: &index, rawCategories: rawCategories, rootsAreGroups: rootsAreGroups)
         cachedLookup = index
         return index
+    }
+
+    private func buildCategoryIndex(
+        into index: inout LookupIndex,
+        rawCategories: [(path: StructuredKeywordPath, entries: [StructuredKeywordCategoryActivation.Entry])],
+        rootsAreGroups: Bool
+    ) {
+        var countsByName: [String: Int] = [:]
+        for item in rawCategories {
+            let key = item.path.node.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            countsByName[key, default: 0] += 1
+        }
+        var seenLabels = Set<String>()
+        for item in rawCategories {
+            let name = item.path.node.name.trimmingCharacters(in: .whitespacesAndNewlines)
+            let normalized = name.lowercased()
+            let count = item.entries.count
+            let countSuffix = "(\(count))"
+            let label: String
+            if (countsByName[normalized] ?? 0) > 1 {
+                let ancestors = rootsAreGroups ? Array(item.path.ancestors.dropFirst()) : item.path.ancestors
+                let parentContext = ancestors.map(\.name).joined(separator: " > ")
+                label = parentContext.isEmpty
+                    ? "\(name) — Category \(countSuffix)"
+                    : "\(name) — \(parentContext) · Category \(countSuffix)"
+            } else {
+                label = "\(name) — Category \(countSuffix)"
+            }
+            let normalizedLabel = label.lowercased()
+            let position = index.categoryEntries.count
+            index.categoryEntries.append(CategoryLookupEntry(
+                path: item.path,
+                normalizedName: normalized,
+                label: label,
+                entries: item.entries
+            ))
+            if index.firstCategoryEntryByName[normalized] == nil {
+                index.firstCategoryEntryByName[normalized] = position
+            }
+            if seenLabels.insert(normalizedLabel).inserted {
+                index.categoryEntryByLabel[normalizedLabel] = position
+                index.categoryLabels.append(label)
+            }
+        }
     }
 
     private func buildDisambiguation(

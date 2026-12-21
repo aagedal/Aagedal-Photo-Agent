@@ -212,6 +212,70 @@ struct StructuredKeywordServiceTests {
         }
     }
 
+    @Test("Category search and activation expand all descendant people with immediate parent categories")
+    func categorySearchAndActivation() async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("structured-category-search-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let treeText = """
+        [Politics]
+        \t[Arbeiderpartiet]
+        \t\tJonas Gahr Støre
+        \t\tTonje Brenna
+        \t[Høyre]
+        \t\tErna Solberg
+        \t\t[Youth Wing]
+        \t\t\tOla Nordmann
+        [Sports]
+        \t[Empty Team]
+        \t[Youth Wing]
+        \t\tKari Nordmann
+        """
+
+        try await KeywordListsStoreStorageOverride.$current.withValue(root) {
+            let service = StructuredKeywordService(key: .structuredPersonShown, includesAncestors: false)
+            let parsed = StructuredKeywordParser.parseString(treeText)
+            _ = try await service.saveTree(parsed)
+
+            // Empty categories are excluded from searchable labels; duplicate names are disambiguated.
+            let labels = service.allSearchableCategoryLabels()
+            #expect(labels.contains("Politics — Category (4)"))
+            #expect(labels.contains("Arbeiderpartiet — Category (2)"))
+            #expect(labels.contains("Høyre — Category (2)"))
+            #expect(labels.contains("Youth Wing — Politics > Høyre · Category (1)"))
+            #expect(labels.contains("Youth Wing — Sports · Category (1)"))
+            #expect(!labels.contains { $0.contains("Empty Team") })
+
+            // Prefix matching via ApprovedListService finds categories immediately.
+            let suggestions = ApprovedListService.suggestions(prefix: "arbeider", in: labels)
+            #expect(suggestions.first?.canonical == "Arbeiderpartiet — Category (2)")
+            #expect(suggestions.first?.matchKind == .prefix)
+
+            // Activating a parent category recursively returns all nested members with immediate parent roles.
+            let politics = try #require(service.categoryActivation(forNameOrLabel: "Politics"))
+            #expect(politics.entries.map(\.name) == [
+                "Jonas Gahr Støre", "Tonje Brenna", "Erna Solberg", "Ola Nordmann",
+            ])
+            #expect(politics.entries.map(\.parentCategoryName) == [
+                "Arbeiderpartiet", "Arbeiderpartiet", "Høyre", "Youth Wing",
+            ])
+
+            // Disambiguated label activates the exact matching branch.
+            let sportsYouth = try #require(
+                service.categoryActivation(forLabel: "Youth Wing — Sports · Category (1)")
+            )
+            #expect(sportsYouth.entries.map(\.name) == ["Kari Nordmann"])
+
+            // Search with includeContainers returns matching categories; default search stays leaf-only.
+            let withContainers = service.search("arbeider", includeContainers: true)
+            #expect(withContainers.first?.node.isContainer == true)
+            #expect(withContainers.first?.node.name == "Arbeiderpartiet")
+            let leavesOnly = service.search("arbeider")
+            #expect(leavesOnly.isEmpty)
+        }
+    }
+
     @Test("Settings picker source owns cancellable async import tasks")
     func settingsPickerSourceContract() throws {
         let workspace = URL(fileURLWithPath: #filePath)
