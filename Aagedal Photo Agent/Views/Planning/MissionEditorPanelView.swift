@@ -12,8 +12,11 @@ struct MissionEditorPanelView: View {
     let onApplyToCurrentFolder: (PlannedMission) -> Void
     let onDelete: () -> Void
 
+    static let collapsedPrioritizedPeopleLimit = 20
+
     @State private var rosterStore = RosterStore.shared
     @State private var newPersonInput = ""
+    @State private var showAllPrioritizedPeople = false
     @State private var showMoreIPTCFields = false
     @State private var showImportPeopleSheet = false
     @State private var importPeopleDraft = ""
@@ -69,6 +72,12 @@ struct MissionEditorPanelView: View {
             newPersonInput = ""
             personSuggestions = []
             personHighlightedIndex = nil
+            showAllPrioritizedPeople = false
+        }
+        .onChange(of: mission.prioritizedPeople.count) { _, count in
+            if count <= Self.collapsedPrioritizedPeopleLimit {
+                showAllPrioritizedPeople = false
+            }
         }
         .onDisappear {
             geocodingTask?.cancel()
@@ -821,10 +830,21 @@ struct MissionEditorPanelView: View {
         let popoverActive = personInputFocused && !personSuggestions.isEmpty
 
         VStack(alignment: .leading, spacing: 5) {
+            let totalPeople = mission.prioritizedPeople.count
+            let hiddenPeopleCount = max(0, totalPeople - Self.collapsedPrioritizedPeopleLimit)
+            let visiblePeople = showAllPrioritizedPeople
+                ? mission.prioritizedPeople
+                : Array(mission.prioritizedPeople.prefix(Self.collapsedPrioritizedPeopleLimit))
+
             HStack(spacing: 6) {
-                Text("Prioritized People (boosted in Person Shown & Caption autocomplete)")
+                Text(
+                    totalPeople > 0
+                        ? "Prioritized People (\(totalPeople))"
+                        : "Prioritized People (boosted in Person Shown & Caption autocomplete)"
+                )
                     .font(.caption)
                     .foregroundStyle(.secondary)
+                    .help("Boosted in Person Shown & Caption autocomplete")
                 Spacer(minLength: 4)
 
                 Button {
@@ -886,7 +906,7 @@ struct MissionEditorPanelView: View {
 
             if !mission.prioritizedPeople.isEmpty {
                 MissionFlowChipLayout(spacing: 5) {
-                    ForEach(mission.prioritizedPeople) { person in
+                    ForEach(visiblePeople) { person in
                         HStack(spacing: 4) {
                             Text(person.name)
                                 .font(.caption.weight(.medium))
@@ -914,6 +934,40 @@ struct MissionEditorPanelView: View {
                         .overlay(
                             RoundedRectangle(cornerRadius: 5)
                                 .stroke(Color.accentColor.opacity(0.32), lineWidth: 1)
+                        )
+                    }
+
+                    if hiddenPeopleCount > 0 {
+                        Button {
+                            withAnimation(.easeInOut(duration: 0.16)) {
+                                showAllPrioritizedPeople.toggle()
+                            }
+                        } label: {
+                            HStack(spacing: 4) {
+                                Text(showAllPrioritizedPeople ? "Show less" : "Show \(hiddenPeopleCount) more")
+                                    .font(.caption.weight(.medium))
+                                Image(systemName: showAllPrioritizedPeople ? "chevron.up" : "chevron.down")
+                                    .font(.system(size: 8, weight: .semibold))
+                            }
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 3)
+                            .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 5))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 5)
+                                    .stroke(Color.primary.opacity(0.14), lineWidth: 1)
+                            )
+                        }
+                        .buttonStyle(.plain)
+                        .help(
+                            showAllPrioritizedPeople
+                                ? "Show only the first \(Self.collapsedPrioritizedPeopleLimit) prioritized people"
+                                : "Show all \(totalPeople) prioritized people"
+                        )
+                        .accessibilityLabel(
+                            showAllPrioritizedPeople
+                                ? "Show fewer prioritized people"
+                                : "Show \(hiddenPeopleCount) more prioritized people"
                         )
                     }
                 }
