@@ -569,6 +569,29 @@ final class SettingsViewModel {
         )
     }
 
+    static func iptcMetadataFieldOrder(
+        _ order: [MetadataFieldID],
+        moving field: MetadataFieldID,
+        after target: MetadataFieldID
+    ) -> [MetadataFieldID] {
+        guard field != target,
+              let source = order.firstIndex(of: field),
+              order.contains(target) else { return order }
+        var result = order
+        result.remove(at: source)
+        guard let destination = result.firstIndex(of: target) else { return order }
+        result.insert(field, at: destination + 1)
+        return result
+    }
+
+    func moveIPTCMetadataField(_ field: MetadataFieldID, after target: MetadataFieldID) {
+        orderedIPTCMetadataFields = Self.iptcMetadataFieldOrder(
+            orderedIPTCMetadataFields,
+            moving: field,
+            after: target
+        )
+    }
+
     func resetIPTCMetadataFieldOrder() {
         orderedIPTCMetadataFields = MetadataFieldID.editorFields
     }

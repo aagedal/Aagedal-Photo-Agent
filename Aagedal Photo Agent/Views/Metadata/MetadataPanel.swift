@@ -496,7 +496,7 @@ struct MetadataPanel: View {
                 supportsRelatedKeywords: true,
                 searchPrompt: "Search names or alternate spellings…",
                 emptyTitle: "No structured Person Shown file loaded",
-                emptySubtitle: "Build or import a name tree in Settings → Metadata → Structured Person Shown."
+                emptySubtitle: "Build or import a name tree in Settings → Structured Person Shown."
             )
         }
     }
@@ -3179,7 +3179,9 @@ struct KeywordsEditorWithDiff: View {
     @State private var quickListPopoverShown: Bool = false
 
     private var typeaheadEnabled: Bool { suggestionProvider != nil }
-    private var quickListMenuVisible: Bool { onChooseListFile != nil && !hideQuickListMenu }
+    private var quickListMenuVisible: Bool {
+        (onChooseListFile != nil || onEditQuickList != nil || !presetList.isEmpty) && !hideQuickListMenu
+    }
     private var popoverIsActive: Bool { typeaheadEnabled && inputIsFocused && !visibleSuggestions.isEmpty }
 
     var body: some View {

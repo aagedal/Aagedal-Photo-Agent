@@ -2953,6 +2953,22 @@ struct FieldKeyTests {
         ) == [.headline, .creator, .description, .keywords])
     }
 
+    @Test("dropping below a target places the field immediately after it including the last row")
+    @MainActor
+    func afterTargetFieldReordering() {
+        let order: [MetadataFieldID] = [.headline, .description, .keywords, .creator]
+        #expect(SettingsViewModel.iptcMetadataFieldOrder(
+            order,
+            moving: .headline,
+            after: .creator
+        ) == [.description, .keywords, .creator, .headline])
+        #expect(SettingsViewModel.iptcMetadataFieldOrder(
+            order,
+            moving: .creator,
+            after: .headline
+        ) == [.headline, .creator, .description, .keywords])
+    }
+
     @Test("saving field customization preserves unknown future field state")
     func futureFieldCustomizationRemainsRecoverable() {
         let order = MetadataFieldID.persistedEditorFieldOrder(

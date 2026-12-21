@@ -1,5 +1,7 @@
+import AppKit
 import Combine
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// One customization surface for field order, visibility, and requirement severity. Requirement
 /// state deliberately remains backed by `MetadataRequirements`, independent of whether the editor
@@ -8,6 +10,9 @@ struct RequiredMetadataFieldsSection: View {
     @Bindable var settingsViewModel: SettingsViewModel
     @State private var levels: MetadataRequirements.Levels = MetadataRequirements.load(from: AppDefaults.store)
     @State private var minimumLengths = MetadataRequirements.loadMinimumLengths(from: AppDefaults.store)
+    @State private var draggingField: MetadataFieldID?
+    @State private var dropInsertion: MetadataFieldDropInsertion?
+    @State private var rowHeights: [MetadataFieldID: CGFloat] = [:]
 
     var body: some View {
         Section("Metadata Fields") {
@@ -15,18 +20,56 @@ struct RequiredMetadataFieldsSection: View {
                 .font(.caption)
                 .foregroundStyle(.secondary)
 
+            let orderedFields = settingsViewModel.orderedIPTCMetadataFields
             ForEach(
-                Array(settingsViewModel.orderedIPTCMetadataFields.enumerated()),
+                Array(orderedFields.enumerated()),
                 id: \.element
             ) { index, field in
                 fieldRow(field, at: index)
-                    .draggable(field.rawValue)
-                    .dropDestination(for: String.self) { rawValues, _ in
-                        guard let rawValue = rawValues.first,
-                              let source = MetadataFieldID(rawValue: rawValue) else { return false }
-                        settingsViewModel.moveIPTCMetadataField(source, before: field)
-                        return true
+                    .opacity(draggingField == field ? 0.45 : 1)
+                    .background(
+                        GeometryReader { geo in
+                            Color.clear
+                                .onAppear { rowHeights[field] = geo.size.height }
+                                .onChange(of: geo.size.height) { _, newHeight in
+                                    rowHeights[field] = newHeight
+                                }
+                        }
+                    )
+                    .overlay(alignment: .top) {
+                        if dropInsertion == MetadataFieldDropInsertion(target: field, edge: .above) {
+                            MetadataFieldInsertionIndicator()
+                                .offset(y: -4)
+                        }
                     }
+                    .overlay(alignment: .bottom) {
+                        if dropInsertion == MetadataFieldDropInsertion(target: field, edge: .below) {
+                            MetadataFieldInsertionIndicator()
+                                .offset(y: 4)
+                        }
+                    }
+                    .onDrag {
+                        draggingField = field
+                        return NSItemProvider(object: field.rawValue as NSString)
+                    }
+                    .onDrop(
+                        of: [.plainText],
+                        delegate: MetadataFieldDropDelegate(
+                            targetField: field,
+                            rowHeight: rowHeights[field] ?? 28,
+                            orderedFields: orderedFields,
+                            draggingField: $draggingField,
+                            dropInsertion: $dropInsertion,
+                            onCommitMove: { source, insertion in
+                                switch insertion.edge {
+                                case .above:
+                                    settingsViewModel.moveIPTCMetadataField(source, before: insertion.target)
+                                case .below:
+                                    settingsViewModel.moveIPTCMetadataField(source, after: insertion.target)
+                                }
+                            }
+                        )
+                    )
             }
 
             ForEach(StructuredEditorialSection.allCases, id: \.self) { section in
@@ -67,6 +110,17 @@ struct RequiredMetadataFieldsSection: View {
                         && settingsViewModel.hiddenStructuredEditorialSections.isEmpty
                 )
             }
+        }
+        .onContinuousHover { phase in
+            if case .active = phase, NSEvent.pressedMouseButtons == 0,
+               draggingField != nil || dropInsertion != nil {
+                draggingField = nil
+                dropInsertion = nil
+            }
+        }
+        .onDisappear {
+            draggingField = nil
+            dropInsertion = nil
         }
         // Levels and minimum lengths sync between Macs: show a synced change, and never save
         // a stale copy over it.
@@ -133,6 +187,7 @@ struct RequiredMetadataFieldsSection: View {
             .help("Move \(field.displayName) down")
             .accessibilityLabel("Move \(field.displayName) down")
         }
+        .contentShape(Rectangle())
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("metadata.fieldCustomization.\(field.rawValue)")
     }
@@ -147,6 +202,7 @@ struct RequiredMetadataFieldsSection: View {
             }
         )
     }
+
     private func minimumLengthField(for field: MetadataFieldID) -> some View {
         HStack(spacing: 8) {
             Text("Characters")
@@ -166,5 +222,98 @@ struct RequiredMetadataFieldsSection: View {
             .multilineTextAlignment(.trailing)
         }
         .fixedSize(horizontal: true, vertical: false)
+    }
+}
+
+private enum MetadataFieldDropEdge: Equatable, Sendable {
+    case above
+    case below
+}
+
+private struct MetadataFieldDropInsertion: Equatable, Sendable {
+    let target: MetadataFieldID
+    let edge: MetadataFieldDropEdge
+}
+
+private struct MetadataFieldInsertionIndicator: View {
+    var body: some View {
+        HStack(spacing: 0) {
+            Circle()
+                .fill(Color.accentColor)
+                .frame(width: 6, height: 6)
+            Rectangle()
+                .fill(Color.accentColor)
+                .frame(height: 2)
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+}
+
+private struct MetadataFieldDropDelegate: DropDelegate {
+    let targetField: MetadataFieldID
+    let rowHeight: CGFloat
+    let orderedFields: [MetadataFieldID]
+    @Binding var draggingField: MetadataFieldID?
+    @Binding var dropInsertion: MetadataFieldDropInsertion?
+    let onCommitMove: @MainActor @Sendable (MetadataFieldID, MetadataFieldDropInsertion) -> Void
+
+    func dropEntered(info: DropInfo) {
+        updateInsertion(info: info)
+    }
+
+    func dropUpdated(info: DropInfo) -> DropProposal? {
+        updateInsertion(info: info)
+        return DropProposal(operation: .move)
+    }
+
+    func dropExited(info: DropInfo) {
+        if dropInsertion?.target == targetField {
+            dropInsertion = nil
+        }
+    }
+
+    func performDrop(info: DropInfo) -> Bool {
+        let insertion = resolvedInsertion(for: info)
+        defer {
+            draggingField = nil
+            dropInsertion = nil
+        }
+        if let source = draggingField, let insertion {
+            onCommitMove(source, insertion)
+            return true
+        }
+        guard let provider = info.itemProviders(for: [.plainText]).first else { return false }
+        let target = targetField
+        let edge = insertion?.edge ?? .above
+        let commit = onCommitMove
+        provider.loadObject(ofClass: NSString.self) { object, _ in
+            guard let raw = object as? String,
+                  let source = MetadataFieldID(rawValue: raw) else { return }
+            Task { @MainActor in
+                commit(source, MetadataFieldDropInsertion(target: target, edge: edge))
+            }
+        }
+        return true
+    }
+
+    private func updateInsertion(info: DropInfo) {
+        dropInsertion = resolvedInsertion(for: info)
+    }
+
+    private func resolvedInsertion(for info: DropInfo) -> MetadataFieldDropInsertion? {
+        let edge: MetadataFieldDropEdge = info.location.y < max(1, rowHeight) * 0.5 ? .above : .below
+        if let source = draggingField {
+            if source == targetField {
+                return nil
+            }
+            if let sourceIndex = orderedFields.firstIndex(of: source),
+               let targetIndex = orderedFields.firstIndex(of: targetField) {
+                // Suppress no-op indicators directly adjacent to the dragged row's current slot.
+                if edge == .above && targetIndex == sourceIndex + 1 { return nil }
+                if edge == .below && targetIndex == sourceIndex - 1 { return nil }
+            }
+        }
+        return MetadataFieldDropInsertion(target: targetField, edge: edge)
     }
 }
