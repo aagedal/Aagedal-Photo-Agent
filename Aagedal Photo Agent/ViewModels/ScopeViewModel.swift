@@ -9,6 +9,15 @@ final class ScopeViewModel {
         case parade
         case vectorscope
         case chromaticity
+
+        var fullDisplayName: String {
+            switch self {
+            case .waveform: "Waveform"
+            case .parade: "RGB Parade"
+            case .vectorscope: "Vectorscope"
+            case .chromaticity: "Chromaticity"
+            }
+        }
     }
 
     var scopeMode: ScopeMode = .waveform {
@@ -240,12 +249,22 @@ final class ScopeViewModel {
     @ObservationIgnored private var lastCGImage: CGImage?
     @ObservationIgnored private let persistsScopeMode: Bool
 
+    /// Bumped whenever `lastCGImage` changes so detached scope windows in CPU fallback mode
+    /// observe new source images without polling.
+    private(set) var sourceImageRevision = 0
+
+    var currentSourceImage: CGImage? {
+        _ = sourceImageRevision
+        return lastCGImage
+    }
+
     func updateImage(_ cgImage: CGImage?) {
         // During active drag, Metal handles scope rendering
         if isDragMode, metalScopePipeline != nil { return }
 
         guard cgImage !== lastCGImage else { return }
         lastCGImage = cgImage
+        sourceImageRevision &+= 1
 
         guard let cgImage else {
             computeTask?.cancel()

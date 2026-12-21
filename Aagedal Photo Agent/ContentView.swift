@@ -1487,6 +1487,9 @@ struct ContentView: View {
                 }
             )
             .cleanFeedPresenter(controller: CleanFeedController.shared, panes: panes)
+            .onDisappear {
+                DetachedScopeWindowManager.shared.closeAll(in: .develop)
+            }
             .task {
                 await sidebarViewModel.loadFavorites()
                 guard !Task.isCancelled else { return }
