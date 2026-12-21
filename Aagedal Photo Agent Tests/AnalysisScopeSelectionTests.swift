@@ -4,21 +4,132 @@ import Testing
 
 @Suite("Analysis scope selection")
 struct AnalysisScopeSelectionTests {
-    @Test("workspace state retains its layout and active scope choices")
-    func workspaceStateRetention() {
-        var state = AnalysisScopeWorkspaceState()
-        state.layout = .four
-        state.waveformPresentation = .image
-        state.paradePresentation = .chromaticity
-        state.vectorscopePresentation = .waveform
-        state.chromaticityPresentation = .parade
+    @Test("analysis scopes default to all four expanded and persist collapse and reorder state")
+    func analysisScopeCollapseAndReorderPersistence() {
+        // Empty/uninitialized raw falls back to all four scopes expanded.
+        #expect(
+            AnalysisScopeWorkspace.decodeModes("") == [
+                .waveform, .vectorscope, .parade, .chromaticity,
+            ]
+        )
 
-        let restoredState = state
-        #expect(restoredState.layout == .four)
-        #expect(restoredState.waveformPresentation == .image)
-        #expect(restoredState.paradePresentation == .chromaticity)
-        #expect(restoredState.vectorscopePresentation == .waveform)
-        #expect(restoredState.chromaticityPresentation == .parade)
+        // Collapsing all scopes encodes cleanly and decodes back to empty.
+        let collapsedRaw = AnalysisScopeWorkspace.encodeModes([])
+        #expect(AnalysisScopeWorkspace.decodeModes(collapsedRaw).isEmpty)
+
+        // Partial expanded set round-trips cleanly.
+        let partialRaw = AnalysisScopeWorkspace.encodeModes([.waveform, .chromaticity])
+        #expect(Set(AnalysisScopeWorkspace.decodeModes(partialRaw)) == [.waveform, .chromaticity])
+
+        // Reordering preserves all four scopes without duplicates and round-trips through storage.
+        let initial = AnalysisScopeWorkspace.decodeOrder("")
+        #expect(initial == [.waveform, .vectorscope, .parade, .chromaticity])
+
+        let moved = AnalysisScopeWorkspace.reordered(
+            initial,
+            moving: .parade,
+            to: .waveform
+        )
+        #expect(moved == [.parade, .waveform, .vectorscope, .chromaticity])
+
+        let encoded = AnalysisScopeWorkspace.encodeOrder(moved)
+        #expect(AnalysisScopeWorkspace.decodeOrder(encoded) == moved)
+    }
+
+    @Test("detached scope sizing keeps vectorscope and chromaticity square while waveforms fill")
+    func detachedScopeSizing() {
+        let available = CGSize(width: 900, height: 500)
+        #expect(
+            DetachedScopeSizing.contentSize(mode: .waveform, availableSize: available)
+                == available
+        )
+        #expect(
+            DetachedScopeSizing.contentSize(mode: .parade, availableSize: available)
+                == available
+        )
+        #expect(
+            DetachedScopeSizing.contentSize(mode: .vectorscope, availableSize: available)
+                == CGSize(width: 500, height: 500)
+        )
+        #expect(
+            DetachedScopeSizing.contentSize(mode: .chromaticity, availableSize: available)
+                == CGSize(width: 500, height: 500)
+        )
+    }
+
+    @MainActor
+    @Test("analysis detached scope source tracks full image and selection crop updates")
+    func detachedSourceTracking() throws {
+        let colorSpace = try #require(CGColorSpace(name: CGColorSpace.sRGB))
+        let context = try #require(
+            CGContext(
+                data: nil,
+                width: 80,
+                height: 60,
+                bitsPerComponent: 8,
+                bytesPerRow: 80 * 4,
+                space: colorSpace,
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            )
+        )
+        let image = try #require(context.makeImage())
+        let source = AnalysisDetachedScopeSource()
+
+        source.update(fullImage: image, selectedRegion: nil)
+        #expect(source.fullImage === image)
+        #expect(source.selectedImage == nil)
+        let revAfterFull = source.fullImageRevision
+        let selRevBeforeCrop = source.selectedImageRevision
+
+        source.update(
+            fullImage: image,
+            selectedRegion: CGRect(x: 0.25, y: 0.25, width: 0.5, height: 0.5)
+        )
+        #expect(source.fullImageRevision == revAfterFull)
+        #expect(source.selectedImageRevision > selRevBeforeCrop)
+        #expect(source.selectedImage?.width == 40)
+        #expect(source.selectedImage?.height == 30)
+
+        source.update(fullImage: image, selectedRegion: nil)
+        #expect(source.selectedImage == nil)
+
+        source.clear()
+        #expect(source.fullImage == nil)
+        #expect(source.selectedImage == nil)
+    }
+
+    @MainActor
+    @Test("detached scope window manager tracks open and close state per context")
+    func detachedScopeWindowManagerLifecycle() {
+        let manager = DetachedScopeWindowManager(persistsWindowFrames: false)
+        let scopeVM = ScopeViewModel(scopeMode: .waveform, persistsScopeMode: false)
+        let analysisSource = AnalysisDetachedScopeSource()
+
+        let developID = DetachedScopeWindowID(context: .develop, mode: .waveform)
+        let analysisID = DetachedScopeWindowID(context: .analysisFullImage, mode: .vectorscope)
+        let selectionID = DetachedScopeWindowID(context: .analysisSelection, mode: .waveform)
+
+        #expect(!manager.isOpen(developID))
+
+        manager.openDevelopScope(mode: .waveform, scopeViewModel: scopeVM)
+        manager.openAnalysisScope(mode: .vectorscope, isSelection: false, source: analysisSource)
+        manager.openAnalysisScope(mode: .waveform, isSelection: true, source: analysisSource)
+
+        #expect(manager.isOpen(developID))
+        #expect(manager.isOpen(analysisID))
+        #expect(manager.isOpen(selectionID))
+
+        manager.closeAll(in: .analysisSelection)
+        #expect(!manager.isOpen(selectionID))
+        #expect(manager.isOpen(analysisID))
+        #expect(manager.isOpen(developID))
+
+        manager.close(developID)
+        #expect(!manager.isOpen(developID))
+        #expect(manager.isOpen(analysisID))
+
+        manager.closeAll()
+        #expect(manager.openWindowIDs.isEmpty)
     }
 
     @Test("drag selection is direction independent and clamped")

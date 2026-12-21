@@ -272,10 +272,16 @@ struct PlanningTimelineView: View {
     @Binding var snapInterval: PlanningSnapInterval
     @Binding var hoursMode: PlanningTimelineHoursMode
     var activeFolderURL: URL? = nil
+    /// Maximum vertical height for the day-tracks scroll viewport. The viewport automatically
+    /// shrinks to the exact height of the visible days so no empty gap ever appears below them.
+    var maxTracksViewportHeight: CGFloat? = nil
 
     let onCreateMission: (Date, Int, Int) -> Void
     var onDuplicateMission: (UUID) -> Void = { _ in }
+    var onCopyMissionDay: (UUID, Int) -> Void = { _, _ in }
     var onShiftMissionDay: (UUID, Int) -> Void = { _, _ in }
+    var onCopyDayMissions: (Date, Int) -> Void = { _, _ in }
+    var onShiftDayMissions: (Date, Int) -> Void = { _, _ in }
     var onChangeMissionColor: (UUID, String) -> Void = { _, _ in }
     var onOpenFolder: (URL) -> Void = { _ in }
     var onApplyMissionToCurrentFolder: (PlannedMission) -> Void = { _ in }
@@ -301,13 +307,47 @@ struct PlanningTimelineView: View {
     @State private var pendingCreation: PendingDragCreation?
     @State private var activeRollingEdit: ActiveRollingEdit?
 
+    static let defaultBaseTrackHeight: CGFloat = 56
     private let calendar = Calendar.current
     private let dayColumnWidth: CGFloat = 92
-    private let baseTrackHeight: CGFloat = 56
+    private let baseTrackHeight: CGFloat = PlanningTimelineView.defaultBaseTrackHeight
 
     private var visibleDays: [Date] {
         let start = calendar.startOfDay(for: windowStartDay)
         return (0..<visibleDayCount).compactMap { calendar.date(byAdding: .day, value: $0, to: start) }
+    }
+
+    @MainActor
+    static func totalTracksHeight(
+        store: MissionPlanStore,
+        windowStartDay: Date,
+        visibleDayCount: Int,
+        baseTrackHeight: CGFloat = defaultBaseTrackHeight,
+        calendar: Calendar = .current
+    ) -> CGFloat {
+        let start = calendar.startOfDay(for: windowStartDay)
+        let days = (0..<visibleDayCount).compactMap { calendar.date(byAdding: .day, value: $0, to: start) }
+        guard !days.isEmpty else { return baseTrackHeight }
+        let rowsHeight = days.reduce(CGFloat(0)) { sum, day in
+            let dayMissions = store.missions(onDay: day, calendar: calendar)
+            let laneCount = MissionTrackLayouter.layout(
+                missions: dayMissions,
+                onDay: day,
+                calendar: calendar
+            ).laneCount
+            return sum + CGFloat(laneCount) * baseTrackHeight
+        }
+        return rowsHeight + CGFloat(max(0, days.count - 1))
+    }
+
+    private var totalDayTracksHeight: CGFloat {
+        Self.totalTracksHeight(
+            store: store,
+            windowStartDay: windowStartDay,
+            visibleDayCount: visibleDayCount,
+            baseTrackHeight: baseTrackHeight,
+            calendar: calendar
+        )
     }
 
     private static let dayHeaderFormatter: DateFormatter = {
@@ -328,6 +368,11 @@ struct PlanningTimelineView: View {
     }
 
     var body: some View {
+        let naturalTracksHeight = totalDayTracksHeight
+        let viewportHeight = maxTracksViewportHeight.map {
+            min(naturalTracksHeight, max(baseTrackHeight, $0))
+        } ?? naturalTracksHeight
+
         VStack(spacing: 0) {
             controlsBar
             Divider()
@@ -336,14 +381,18 @@ struct PlanningTimelineView: View {
 
             ScrollView(.vertical) {
                 LazyVStack(spacing: 0) {
-                    ForEach(visibleDays, id: \.self) { day in
+                    ForEach(Array(visibleDays.enumerated()), id: \.element) { idx, day in
                         dayTrackRow(for: day)
-                        Divider()
+                        if idx < visibleDays.count - 1 {
+                            Divider()
+                        }
                     }
                 }
             }
+            .frame(height: viewportHeight)
             .background(Color(nsColor: .textBackgroundColor).opacity(0.25))
 
+            Divider()
             footerHintBar
         }
     }
@@ -385,13 +434,14 @@ struct PlanningTimelineView: View {
             Spacer()
 
             Picker("Span", selection: $visibleDayCount) {
-                Text("5 Days").tag(5)
-                Text("7 Days").tag(7)
+                ForEach(PlanningDaySpanOption.allCases) { option in
+                    Text(option.label).tag(option.rawValue)
+                }
             }
-            .pickerStyle(.segmented)
             .labelsHidden()
-            .frame(width: 132)
             .controlSize(.small)
+            .frame(width: 86)
+            .help("Number of days visible in the planner")
 
             Picker("Hours", selection: $hoursMode) {
                 ForEach(PlanningTimelineHoursMode.allCases) { mode in
@@ -496,6 +546,10 @@ struct PlanningTimelineView: View {
             .padding(.leading, 10)
             .frame(maxHeight: .infinity)
             .background(isToday ? Color.accentColor.opacity(0.10) : Color(nsColor: .controlBackgroundColor).opacity(0.45))
+            .contentShape(Rectangle())
+            .contextMenu {
+                dayContextMenuItems(for: day, dayMissions: dayMissions)
+            }
 
             Divider()
 
@@ -604,12 +658,7 @@ struct PlanningTimelineView: View {
                                 }
                         )
                         .contextMenu {
-                            Button {
-                                NSApp.keyWindow?.makeFirstResponder(nil)
-                                onCreateMission(day, 12 * 60, 15 * 60)
-                            } label: {
-                                Label("Add Mission on \(dayLabel(day))", systemImage: "plus")
-                            }
+                            dayContextMenuItems(for: day, dayMissions: dayMissions)
                         }
 
                     // Live ghost preview while swipe-creating a new mission range
@@ -663,6 +712,9 @@ struct PlanningTimelineView: View {
                             },
                             onDuplicate: {
                                 onDuplicateMission(placed.mission.id)
+                            },
+                            onCopyDay: { delta in
+                                onCopyMissionDay(placed.mission.id, delta)
                             },
                             onShiftDay: { delta in
                                 onShiftMissionDay(placed.mission.id, delta)
@@ -725,6 +777,45 @@ struct PlanningTimelineView: View {
             .frame(height: trackHeight)
         }
         .frame(height: trackHeight)
+    }
+
+    @ViewBuilder
+    private func dayContextMenuItems(for day: Date, dayMissions: [PlannedMission]) -> some View {
+        Button {
+            NSApp.keyWindow?.makeFirstResponder(nil)
+            onCreateMission(day, 12 * 60, 15 * 60)
+        } label: {
+            Label("Add Mission on \(dayLabel(day))", systemImage: "plus")
+        }
+
+        if !dayMissions.isEmpty {
+            let countLabel = dayMissions.count == 1 ? "Mission" : "\(dayMissions.count) Missions"
+            Divider()
+
+            Button {
+                onCopyDayMissions(day, 1)
+            } label: {
+                Label("Copy \(countLabel) to Next Day", systemImage: "plus.square.on.square")
+            }
+
+            Button {
+                onCopyDayMissions(day, -1)
+            } label: {
+                Label("Copy \(countLabel) to Previous Day", systemImage: "plus.square.on.square")
+            }
+
+            Button {
+                onShiftDayMissions(day, 1)
+            } label: {
+                Label("Move \(countLabel) to Next Day", systemImage: "chevron.right")
+            }
+
+            Button {
+                onShiftDayMissions(day, -1)
+            } label: {
+                Label("Move \(countLabel) to Previous Day", systemImage: "chevron.left")
+            }
+        }
     }
 
     private func gridBackground(width: CGFloat, height: CGFloat) -> some View {
@@ -1031,6 +1122,7 @@ private struct TimelineMissionClipView: View {
     let onSnapGuideChanged: (Int?) -> Void
     let onCommitTimeChange: (Int, Int) -> Void
     let onDuplicate: () -> Void
+    let onCopyDay: (Int) -> Void
     let onShiftDay: (Int) -> Void
     let onChangeColor: (String) -> Void
     let onOpenFolder: (URL) -> Void
@@ -1158,6 +1250,20 @@ private struct TimelineMissionClipView: View {
             } label: {
                 Label("Duplicate", systemImage: "doc.on.doc")
             }
+
+            Button {
+                onCopyDay(1)
+            } label: {
+                Label("Copy to Next Day", systemImage: "plus.square.on.square")
+            }
+
+            Button {
+                onCopyDay(-1)
+            } label: {
+                Label("Copy to Previous Day", systemImage: "plus.square.on.square")
+            }
+
+            Divider()
 
             Button {
                 onShiftDay(-1)

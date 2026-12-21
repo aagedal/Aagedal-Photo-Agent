@@ -46,9 +46,8 @@ struct AnalysisWorkspaceView: View {
     /// do not re-evaluate the whole workspace body.
     @State private var pixelInspection = AnalysisPixelInspectionState()
     @State private var displayedScopeImage: CGImage?
-    @State private var scopeSourceMode: AnalysisScopeSourceMode = .fullImage
     @State private var selectedScopeRegion: CGRect?
-    @State private var scopeWorkspaceState = AnalysisScopeWorkspaceState()
+    @State private var analysisDetachedScopeSource = AnalysisDetachedScopeSource()
     @State private var pixelViewMode: AnalysisPixelViewMode = .normal
     @State private var pixelChannel: AnalysisPixelChannel = .rgb
     @State private var levelSweepCenter = 128.0
@@ -271,6 +270,9 @@ struct AnalysisWorkspaceView: View {
             model.isExportRunning = running
         }
         .onDisappear {
+            DetachedScopeWindowManager.shared.closeAll(in: .analysisFullImage)
+            DetachedScopeWindowManager.shared.closeAll(in: .analysisSelection)
+            analysisDetachedScopeSource.clear()
             model.isExportRunning = false
             model.keepExportRunning()
             reportExportTask?.cancel()
@@ -344,6 +346,21 @@ struct AnalysisWorkspaceView: View {
             selectedAnnotationID = nil
             selectedMapAnnotationID = nil
         }
+        .onChange(of: displayedScopeImage.map(ObjectIdentifier.init), initial: true) {
+            analysisDetachedScopeSource.update(
+                fullImage: displayedScopeImage,
+                selectedRegion: selectedScopeRegion
+            )
+        }
+        .onChange(of: selectedScopeRegion) { _, newRegion in
+            analysisDetachedScopeSource.update(
+                fullImage: displayedScopeImage,
+                selectedRegion: newRegion
+            )
+            if newRegion == nil {
+                DetachedScopeWindowManager.shared.closeAll(in: .analysisSelection)
+            }
+        }
     }
 
     private var workspaceContent: some View {
@@ -383,7 +400,6 @@ struct AnalysisWorkspaceView: View {
         pixelInspection.update(nil)
         displayedScopeImage = nil
         selectedScopeRegion = nil
-        scopeSourceMode = .fullImage
         pixelViewMode = .normal
         pixelChannel = .rgb
         comparisonPixelMode = nil
@@ -443,6 +459,10 @@ struct AnalysisWorkspaceView: View {
         if selectedAnnotationID != nil || selectedMapAnnotationID != nil {
             selectedAnnotationID = nil
             selectedMapAnnotationID = nil
+            return true
+        }
+        if selectedScopeRegion != nil {
+            selectedScopeRegion = nil
             return true
         }
         // Closing cancels running exports, so Escape only closes an otherwise idle workspace.
@@ -1279,9 +1299,8 @@ struct AnalysisWorkspaceView: View {
             case .scopes:
                 AnalysisScopeWorkspace(
                     sourceImage: displayedScopeImage,
-                    sourceMode: $scopeSourceMode,
                     selectedRegion: $selectedScopeRegion,
-                    state: $scopeWorkspaceState
+                    detachedSource: analysisDetachedScopeSource
                 )
                 .frame(minHeight: 300)
             case .layers:
@@ -1799,7 +1818,6 @@ struct AnalysisWorkspaceView: View {
                 developedRenderToken: model.developedRenderToken,
                 isLoupeEnabled: $isLoupeEnabled,
                 allowsScopeSelection: model.workspaceMode == .pixelAnalysis,
-                scopeSourceMode: $scopeSourceMode,
                 selectedScopeRegion: $selectedScopeRegion,
                 annotations: model.annotations,
                 annotationTool: $photoAnnotationTool,
@@ -4179,7 +4197,6 @@ private struct AnalysisSourceThumbnail: View {
     let developedRenderToken: String?
     @Binding var isLoupeEnabled: Bool
     let allowsScopeSelection: Bool
-    @Binding var scopeSourceMode: AnalysisScopeSourceMode
     @Binding var selectedScopeRegion: CGRect?
     let annotations: [AnalysisAnnotation]
     @Binding var annotationTool: AnalysisAnnotationTool
@@ -4327,7 +4344,6 @@ private struct AnalysisSourceThumbnail: View {
                                 to: end
                             ) {
                                 selectedScopeRegion = region
-                                scopeSourceMode = .selectedRegion
                             }
                         }
                 )
@@ -4364,7 +4380,6 @@ private struct AnalysisSourceThumbnail: View {
             }
             .accessibilityAction(named: "Select center region for scopes") {
                 selectedScopeRegion = CGRect(x: 0.25, y: 0.25, width: 0.5, height: 0.5)
-                scopeSourceMode = .selectedRegion
             }
             .contextMenu {
                 // Built before the right-click monitor updates the selection, so the items
@@ -4415,7 +4430,7 @@ private struct AnalysisSourceThumbnail: View {
                                     for: region,
                                     geometry: inspectionGeometry
                                 ),
-                                isActive: selectionDraft != nil || scopeSourceMode == .selectedRegion
+                                isActive: true
                             )
                         }
                     }

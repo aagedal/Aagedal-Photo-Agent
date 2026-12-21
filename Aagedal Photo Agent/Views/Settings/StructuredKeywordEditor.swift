@@ -32,6 +32,12 @@ struct StructuredKeywordEditor: View {
     var exportFilename: String = "Structured Keywords.txt"
     /// Enables `#keyword` side payload editing for Person Shown trees.
     var supportsRelatedKeywords: Bool = false
+    /// When true, renders directly inside a Settings pane (no modal sheet sizing or dismiss on Save/Cancel).
+    var isEmbedded: Bool = false
+    /// Bumped by an embedded host when the underlying list is externally imported or cleared.
+    var reloadTrigger: Int = 0
+    /// Notifies an embedded host whenever the dirty state changes.
+    var onUnsavedChangesChanged: ((Bool) -> Void)? = nil
 
     private var leafNounLower: String { leafNoun.lowercased() }
 
@@ -79,13 +85,24 @@ struct StructuredKeywordEditor: View {
             Divider()
             footer
         }
-        .frame(minWidth: 540, idealWidth: 680, minHeight: 520, idealHeight: 620)
-        .task {
+        .frame(
+            minWidth: isEmbedded ? 0 : 540,
+            idealWidth: isEmbedded ? nil : 680,
+            maxWidth: isEmbedded ? .infinity : nil,
+            minHeight: isEmbedded ? 260 : 520,
+            idealHeight: isEmbedded ? nil : 620,
+            maxHeight: isEmbedded ? .infinity : nil
+        )
+        .task(id: reloadTrigger) {
+            isLoading = true
             if initialTree == nil { await service.reload() }
             guard !Task.isCancelled else { return }
             load()
             feedback = initialTree == nil ? service.loadError : nil
             isLoading = false
+        }
+        .onChange(of: hasUnsavedChanges) { _, dirty in
+            onUnsavedChangesChanged?(dirty)
         }
         .onDisappear {
             saveTask?.cancel()
@@ -189,20 +206,43 @@ struct StructuredKeywordEditor: View {
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
                     .truncationMode(.middle)
+            } else if isEmbedded, hasUnsavedChanges {
+                Text("Unsaved changes")
+                    .font(.caption)
+                    .foregroundStyle(.orange)
             }
             Spacer()
-            Button("Cancel") { requestCancel() }
-                .keyboardShortcut(.cancelAction)
-            Button(isSaving ? "Saving…" : "Save") { save() }
-                .disabled(isLoading || isSaving || (initialTree == nil && service.hasReadFailure))
-                .keyboardShortcut(.defaultAction)
-                .buttonStyle(.borderedProminent)
+            if isEmbedded {
+                Button("Revert") { requestCancel() }
+                    .disabled(!hasUnsavedChanges || isLoading || isSaving)
+                Button(isSaving ? "Saving…" : "Save") { save() }
+                    .disabled(
+                        !hasUnsavedChanges
+                            || isLoading
+                            || isSaving
+                            || (initialTree == nil && service.hasReadFailure)
+                    )
+                    .buttonStyle(.borderedProminent)
+            } else {
+                Button("Cancel") { requestCancel() }
+                    .keyboardShortcut(.cancelAction)
+                Button(isSaving ? "Saving…" : "Save") { save() }
+                    .disabled(isLoading || isSaving || (initialTree == nil && service.hasReadFailure))
+                    .keyboardShortcut(.defaultAction)
+                    .buttonStyle(.borderedProminent)
+            }
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 10)
         .alert("Discard Changes?", isPresented: $showingDiscardConfirmation) {
             Button("Keep Editing", role: .cancel) {}
-            Button("Discard", role: .destructive) { dismiss() }
+            Button("Discard", role: .destructive) {
+                if isEmbedded {
+                    reloadDiscardingEdits()
+                } else {
+                    dismiss()
+                }
+            }
         } message: {
             Text("Your unsaved changes to \u{201C}\(title)\u{201D} will be lost.")
         }
@@ -226,9 +266,9 @@ struct StructuredKeywordEditor: View {
     private func reloadDiscardingEdits() {
         isLoading = true
         Task {
-            await service.reload()
+            if initialTree == nil { await service.reload() }
             load()
-            feedback = service.loadError
+            feedback = initialTree == nil ? service.loadError : nil
             isLoading = false
         }
     }
@@ -568,7 +608,7 @@ struct StructuredKeywordEditor: View {
         }
         if hasUnsavedChanges {
             showingDiscardConfirmation = true
-        } else {
+        } else if !isEmbedded {
             dismiss()
         }
     }
@@ -688,7 +728,16 @@ struct StructuredKeywordEditor: View {
                 let saved: Bool
                 if let saveHandler { saved = try await saveHandler(cleaned) }
                 else { saved = try await service.saveTree(cleaned, expectedText: expectedText) }
-                if saved, !Task.isCancelled { dismiss() }
+                if saved, !Task.isCancelled {
+                    if isEmbedded {
+                        let serialized = StructuredKeywordSerializer.serialize(cleaned)
+                        savedText = serialized
+                        baselineText = initialTree == nil ? service.loadedText : nil
+                        feedback = "Saved"
+                    } else {
+                        dismiss()
+                    }
+                }
             } catch is KeywordListBaselineConflictError {
                 guard !Task.isCancelled else { return }
                 showingSaveConflict = true

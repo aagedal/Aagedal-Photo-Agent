@@ -46,9 +46,10 @@ struct SettingsSearchTests {
 
     @Test("Search opens the category that actually shows the control")
     func controlsLiveInTheirCategory() {
-        #expect(Section.knownPeople.matches("Structured Person Shown"))
+        #expect(Section.structuredPersonShown.matches("Structured Person Shown"))
+        #expect(!Section.knownPeople.matches("Structured Person Shown"))
         #expect(!Section.keywordLists.matches("Structured Person Shown"))
-        #expect(Section.knownPeople.matches("category names"))
+        #expect(Section.structuredPersonShown.matches("category names"))
         #expect(Section.keywordLists.matches("restore backup"))
         #expect(!Section.quickLists.matches("backup"))
         #expect(Section.faceRecognition.matches("min face size"))

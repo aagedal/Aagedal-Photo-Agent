@@ -234,7 +234,7 @@ struct DevelopMultiScopeView: View {
                     }
                     .onDrop(
                         of: [.plainText],
-                        delegate: DevelopScopeReorderDropDelegate(
+                        delegate: ScopeReorderDropDelegate(
                             targetMode: mode,
                             draggingMode: $draggingMode,
                             onMove: { source, destination in
@@ -303,6 +303,16 @@ struct DevelopMultiScopeView: View {
                         .padding(.vertical, 1.5)
                         .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 4))
                 }
+
+                DetachedScopeWindowButton(
+                    windowID: DetachedScopeWindowID(context: .develop, mode: mode),
+                    onOpen: {
+                        DetachedScopeWindowManager.shared.openDevelopScope(
+                            mode: mode,
+                            scopeViewModel: scopeViewModel
+                        )
+                    }
+                )
 
                 Image(systemName: "line.3.horizontal")
                     .font(.system(size: 10, weight: .medium))
@@ -402,20 +412,18 @@ struct DevelopMultiScopeView: View {
     }
 
     private func fullLabel(for mode: ScopeViewModel.ScopeMode) -> String {
-        switch mode {
-        case .waveform: "Waveform"
-        case .parade: "RGB Parade"
-        case .vectorscope: "Vectorscope"
-        case .chromaticity: "Chromaticity"
-        }
+        mode.fullDisplayName
     }
 
     private static let emptyModesSentinel = "none"
-    private static let defaultOrder: [ScopeViewModel.ScopeMode] = [
+    static let defaultOrder: [ScopeViewModel.ScopeMode] = [
         .waveform, .vectorscope, .parade, .chromaticity,
     ]
 
-    static func decodeModes(_ raw: String) -> [ScopeViewModel.ScopeMode] {
+    static func decodeModes(
+        _ raw: String,
+        defaultExpanded: [ScopeViewModel.ScopeMode] = [.waveform, .vectorscope]
+    ) -> [ScopeViewModel.ScopeMode] {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed == emptyModesSentinel {
             return []
@@ -424,7 +432,7 @@ struct DevelopMultiScopeView: View {
             trimmed.split(separator: ",").compactMap { ScopeViewModel.ScopeMode(rawValue: String($0)) }
         )
         let ordered = ScopeViewModel.ScopeMode.allCases.filter { parsed.contains($0) }
-        return ordered.isEmpty ? [.waveform, .vectorscope] : ordered
+        return ordered.isEmpty ? defaultExpanded : ordered
     }
 
     static func encodeModes(_ modes: Set<ScopeViewModel.ScopeMode>) -> String {
@@ -478,7 +486,7 @@ struct DevelopMultiScopeView: View {
     }
 }
 
-private struct DevelopScopeReorderDropDelegate: DropDelegate {
+struct ScopeReorderDropDelegate: DropDelegate {
     let targetMode: ScopeViewModel.ScopeMode
     @Binding var draggingMode: ScopeViewModel.ScopeMode?
     let onMove: (ScopeViewModel.ScopeMode, ScopeViewModel.ScopeMode) -> Void

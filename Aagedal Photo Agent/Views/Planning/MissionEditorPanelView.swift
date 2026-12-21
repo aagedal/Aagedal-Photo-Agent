@@ -6,21 +6,40 @@ import UniformTypeIdentifiers
 struct MissionEditorPanelView: View {
     @Binding var mission: PlannedMission
     let templates: [MetadataTemplate]
+    let settingsViewModel: SettingsViewModel
     let activeFolderURL: URL?
     let onOpenFolder: (URL) -> Void
     let onApplyToCurrentFolder: (PlannedMission) -> Void
     let onDelete: () -> Void
 
+    static let collapsedPrioritizedPeopleLimit = 20
+
     @State private var rosterStore = RosterStore.shared
-    @State private var newKeyword = ""
     @State private var newPersonInput = ""
+    @State private var showAllPrioritizedPeople = false
     @State private var showMoreIPTCFields = false
     @State private var showImportPeopleSheet = false
     @State private var importPeopleDraft = ""
-    @State private var latitudeText = ""
-    @State private var longitudeText = ""
-    @State private var isSyncingCoordinates = false
     @State private var showDeleteConfirm = false
+    @State private var showingStructuredKeywords = false
+    @State private var showingKeywordsQuickListEditor = false
+    @State private var showingStructuredPersonShown = false
+    @State private var showingPersonShownQuickListEditor = false
+    @State private var personQuickListPopoverShown = false
+    @State private var personSuggestions: [ApprovedListSuggestion] = []
+    @State private var personHighlightedIndex: Int?
+    @State private var personInputFocused = false
+    @State private var keywordNoticeMessage: String?
+    @State private var quickListAppendTask: Task<Void, Never>?
+    @State private var isReverseGeocoding = false
+    @State private var geocodingError: String?
+    @State private var geocodingTask: Task<Void, Never>?
+    @State private var geocodingRequestID = 0
+    @State private var keywordSuggestionMemo = MissionSuggestionCandidateMemo()
+    @State private var personSuggestionMemo = MissionSuggestionCandidateMemo()
+    @FocusState private var focusedField: String?
+
+    private let geocodingService = GeocodingService()
 
     private var teams: [Team] { rosterStore.allTeams() }
 
@@ -44,10 +63,72 @@ struct MissionEditorPanelView: View {
             }
         }
         .background(Color(nsColor: .windowBackgroundColor))
-        .onAppear { syncCoordinateFields() }
-        .onChange(of: mission.id) { _, _ in syncCoordinateFields() }
+        .onChange(of: mission.id) { _, _ in
+            geocodingTask?.cancel()
+            geocodingTask = nil
+            isReverseGeocoding = false
+            geocodingError = nil
+            keywordNoticeMessage = nil
+            newPersonInput = ""
+            personSuggestions = []
+            personHighlightedIndex = nil
+            showAllPrioritizedPeople = false
+        }
+        .onChange(of: mission.prioritizedPeople.count) { _, count in
+            if count <= Self.collapsedPrioritizedPeopleLimit {
+                showAllPrioritizedPeople = false
+            }
+        }
+        .onDisappear {
+            geocodingTask?.cancel()
+            quickListAppendTask?.cancel()
+        }
         .sheet(isPresented: $showImportPeopleSheet) {
             importPeopleSheet
+        }
+        .sheet(isPresented: $showingStructuredKeywords) {
+            StructuredKeywordsPicker(
+                onAddKeywords: { expanded in
+                    addStructuredKeywords(expanded)
+                },
+                onClose: {
+                    showingStructuredKeywords = false
+                }
+            )
+        }
+        .sheet(isPresented: $showingKeywordsQuickListEditor) {
+            KeywordListEditor(
+                title: "Keywords Quick List",
+                storeKey: .quick(.keywords)
+            )
+        }
+        .sheet(isPresented: $showingStructuredPersonShown) {
+            StructuredKeywordsPicker(
+                onAddKeywords: { expanded in
+                    addStructuredPeople(expanded)
+                },
+                onActivate: { activation in
+                    addStructuredPeople(activation.values, activation: activation)
+                },
+                allowsCategorySelection: true,
+                onAddCategory: { category in
+                    addStructuredPersonCategory(category)
+                },
+                onClose: {
+                    showingStructuredPersonShown = false
+                },
+                service: .personShown,
+                supportsRelatedKeywords: true,
+                searchPrompt: "Search people, categories, or alternate spellings…",
+                emptyTitle: "No structured Person Shown file loaded",
+                emptySubtitle: "Build or import a name tree in Settings → Structured Person Shown."
+            )
+        }
+        .sheet(isPresented: $showingPersonShownQuickListEditor) {
+            KeywordListEditor(
+                title: "Person Shown Quick List",
+                storeKey: .quick(.personShown)
+            )
         }
         .confirmationDialog(
             "Delete \"\(mission.displayTitle)\"?",
@@ -247,41 +328,8 @@ struct MissionEditorPanelView: View {
                         .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.primary.opacity(0.12)))
                 }
 
-                // Keywords
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("Keywords")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-
-                    if !mission.metadata.keywords.isEmpty {
-                        MissionFlowChipLayout(spacing: 5) {
-                            ForEach(mission.metadata.keywords, id: \.self) { kw in
-                                HStack(spacing: 4) {
-                                    Text(kw)
-                                        .font(.caption)
-                                        .lineLimit(1)
-                                        .truncationMode(.tail)
-                                    Button {
-                                        mission.metadata.keywords.removeAll { $0 == kw }
-                                    } label: {
-                                        Image(systemName: "xmark")
-                                            .font(.system(size: 8, weight: .bold))
-                                    }
-                                    .buttonStyle(.plain)
-                                    .foregroundStyle(.secondary)
-                                }
-                                .padding(.horizontal, 7)
-                                .padding(.vertical, 3)
-                                .background(Color.primary.opacity(0.08), in: RoundedRectangle(cornerRadius: 5))
-                                .help(kw)
-                            }
-                        }
-                    }
-
-                    TextField("Add keyword (comma or Return)…", text: $newKeyword)
-                        .textFieldStyle(.roundedBorder)
-                        .onSubmit { commitNewKeywords() }
-                }
+                // Keywords (matching Organize's MetadataPanel suggestions, quick list, and structured tree)
+                missionKeywordsEditor
 
                 // Location fields
                 HStack(spacing: 8) {
@@ -318,28 +366,35 @@ struct MissionEditorPanelView: View {
                     }
                 }
 
-                // Optional GPS
+                // GPS Map & Coordinates (matching Organize's MetadataPanel)
                 VStack(alignment: .leading, spacing: 6) {
                     Toggle("Attach pinned GPS coordinates on ingest", isOn: $mission.includeGPS)
                         .controlSize(.small)
 
-                    if mission.includeGPS {
-                        HStack(spacing: 8) {
-                            TextField("Latitude (e.g. 59.9139)", text: $latitudeText)
-                                .textFieldStyle(.roundedBorder)
-                                .onChange(of: latitudeText) { _, newValue in
-                                    guard !isSyncingCoordinates else { return }
-                                    mission.metadata.latitude = Self.parseCoordinate(newValue, range: -90...90)
-                                }
-                            TextField("Longitude (e.g. 10.7522)", text: $longitudeText)
-                                .textFieldStyle(.roundedBorder)
-                                .onChange(of: longitudeText) { _, newValue in
-                                    guard !isSyncingCoordinates else { return }
-                                    mission.metadata.longitude = Self.parseCoordinate(newValue, range: -180...180)
-                                }
-                        }
-                        .font(.caption)
-                    }
+                    GPSSectionView(
+                        latitude: Binding(
+                            get: { mission.metadata.latitude },
+                            set: { mission.metadata.latitude = $0 }
+                        ),
+                        longitude: Binding(
+                            get: { mission.metadata.longitude },
+                            set: { mission.metadata.longitude = $0 }
+                        ),
+                        onChanged: {
+                            let hasCoords = mission.metadata.latitude != nil && mission.metadata.longitude != nil
+                            mission.includeGPS = hasCoords
+                            geocodingError = nil
+                        },
+                        focusKey: "planning.gps",
+                        focusedField: $focusedField,
+                        isReverseGeocoding: isReverseGeocoding,
+                        geocodingError: geocodingError,
+                        onReverseGeocode: {
+                            reverseGeocodeMissionLocation()
+                        },
+                        collapseStorageKey: "planningGpsLocationCollapsed"
+                    )
+                    .id(mission.id)
                 }
 
                 // Additional IPTC fields disclosure
@@ -410,80 +465,7 @@ struct MissionEditorPanelView: View {
                 }
 
                 // Prioritized People List
-                VStack(alignment: .leading, spacing: 5) {
-                    HStack {
-                        Text("Prioritized People (boosted in Person Shown & Caption autocomplete)")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                        Spacer()
-                        Button("Import List…") {
-                            importPeopleDraft = ""
-                            showImportPeopleSheet = true
-                        }
-                        .buttonStyle(.bordered)
-                        .controlSize(.mini)
-                    }
-
-                    if !mission.prioritizedPeople.isEmpty {
-                        MissionFlowChipLayout(spacing: 5) {
-                            ForEach(mission.prioritizedPeople) { person in
-                                HStack(spacing: 4) {
-                                    Text(person.name)
-                                        .font(.caption.weight(.medium))
-                                        .lineLimit(1)
-                                        .truncationMode(.tail)
-                                    if let role = person.role {
-                                        Text(role)
-                                            .font(.caption2)
-                                            .lineLimit(1)
-                                            .truncationMode(.tail)
-                                            .foregroundStyle(.secondary)
-                                    }
-                                    Button {
-                                        mission.prioritizedPeople.removeAll { $0.id == person.id }
-                                    } label: {
-                                        Image(systemName: "xmark")
-                                            .font(.system(size: 8, weight: .bold))
-                                    }
-                                    .buttonStyle(.plain)
-                                    .foregroundStyle(.secondary)
-                                }
-                                .padding(.horizontal, 7)
-                                .padding(.vertical, 3)
-                                .background(Color.accentColor.opacity(0.12), in: RoundedRectangle(cornerRadius: 5))
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 5)
-                                        .stroke(Color.accentColor.opacity(0.32), lineWidth: 1)
-                                )
-                            }
-                        }
-                    }
-
-                    HStack(spacing: 6) {
-                        TextField("Add person (e.g. Henrik Bjørdal — Vålerenga)…", text: $newPersonInput)
-                            .textFieldStyle(.roundedBorder)
-                            .onSubmit { addTypedPerson() }
-
-                        let knownNames = KnownPeopleNameSuggestions.shared.currentNames
-                        if !knownNames.isEmpty {
-                            Menu {
-                                ForEach(knownNames.prefix(40), id: \.self) { name in
-                                    Button(name) {
-                                        mission.prioritizedPeople = MissionPeopleListImporter.parse(
-                                            name,
-                                            mergingInto: mission.prioritizedPeople
-                                        )
-                                    }
-                                }
-                            } label: {
-                                Image(systemName: "person.crop.circle.badge.plus")
-                            }
-                            .menuStyle(.borderlessButton)
-                            .fixedSize()
-                            .help("Add from Known People database")
-                        }
-                    }
-                }
+                missionPrioritizedPeopleEditor
 
                 Divider()
 
@@ -739,44 +721,503 @@ struct MissionEditorPanelView: View {
         .fixedSize()
     }
 
-    private func commitNewKeywords() {
-        let pieces = newKeyword
-            .components(separatedBy: CharacterSet(charactersIn: ",;"))
-            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-            .filter { !$0.isEmpty }
-        for piece in pieces where !mission.metadata.keywords.contains(piece) {
-            mission.metadata.keywords.append(piece)
+    @ViewBuilder
+    private var missionKeywordsEditor: some View {
+        let approved = settingsViewModel.approvedLists
+        let approvedActive = approved.isActive(for: .keywords)
+        let approvedMode = approved.mode(for: .keywords)
+        let quickList = settingsViewModel.loadKeywordsList()
+
+        let suggestionProvider: ((String) -> [ApprovedListSuggestion])? = {
+            if approvedActive {
+                return { prefix in approved.suggestions(prefix: prefix, in: .keywords) }
+            }
+            let candidates = keywordSuggestionMemo.merged([
+                quickList,
+                StructuredKeywordService.shared.allDisambiguatedSearchableNames(),
+            ])
+            guard !candidates.isEmpty else { return nil }
+            return { prefix in ApprovedListService.suggestions(prefix: prefix, in: candidates) }
+        }()
+
+        let suggestionExpander: ((String) -> StructuredKeywordActivation?)? = approvedActive
+            ? nil
+            : { name in StructuredKeywordService.shared.activation(forName: name) }
+
+        let validator: ((String) -> KeywordValidation)? = approvedActive
+            ? { value in approved.validate(value, in: .keywords) }
+            : nil
+
+        let flagged: Set<String> = {
+            guard approvedActive, approvedMode != .suggest else { return [] }
+            return Set(mission.metadata.keywords.filter { !approved.contains($0, in: .keywords) })
+        }()
+
+        VStack(alignment: .leading, spacing: 4) {
+            KeywordsEditorWithDiff(
+                label: "Keywords",
+                keywords: $mission.metadata.keywords,
+                placeholder: "Add keyword (comma or Return)…",
+                onChange: { keywordNoticeMessage = nil },
+                showPresetSelectionIndicator: true,
+                allowsPresetToggleRemoval: true,
+                onAddCurrentToQuickList: {
+                    addCurrentKeywordsToQuickList(mission.metadata.keywords)
+                },
+                presetList: quickList,
+                focusKey: "planning.keywords",
+                focusedField: $focusedField,
+                suggestionProvider: suggestionProvider,
+                validator: validator,
+                suggestionExpander: suggestionExpander,
+                flaggedKeywords: flagged,
+                hideQuickListMenu: false,
+                autoHighlightFirstSuggestion: approvedActive && approvedMode != .suggest,
+                onValidationReject: { rejected in
+                    let count = rejected.count
+                    let word = count == 1 ? "keyword" : "keywords"
+                    let sample = rejected.prefix(3).joined(separator: ", ")
+                    keywordNoticeMessage = "\(count) \(word) not added (not in approved list): \(sample)"
+                },
+                onShowStructuredKeywords: {
+                    showingStructuredKeywords = true
+                },
+                onEditQuickList: {
+                    showingKeywordsQuickListEditor = true
+                }
+            )
+            .id(mission.id)
+
+            if let keywordNoticeMessage {
+                Text(keywordNoticeMessage)
+                    .font(.caption2)
+                    .foregroundStyle(.orange)
+            }
         }
-        newKeyword = ""
     }
 
-    private func addTypedPerson() {
+    private func addStructuredKeywords(_ expanded: [String]) {
+        let validated = ApprovedListService.shared.validateBulk(
+            expanded,
+            in: .keywords,
+            source: .structuredTree
+        )
+        if !validated.rejected.isEmpty {
+            let count = validated.rejected.count
+            let word = count == 1 ? "keyword" : "keywords"
+            let sample = validated.rejected.prefix(3).joined(separator: ", ")
+            keywordNoticeMessage = "\(count) \(word) not added (not in approved list): \(sample)"
+        } else {
+            keywordNoticeMessage = nil
+        }
+        for kw in validated.accepted where !mission.metadata.keywords.contains(kw) {
+            mission.metadata.keywords.append(kw)
+        }
+    }
+
+    @ViewBuilder
+    private var missionPrioritizedPeopleEditor: some View {
+        let quickList = settingsViewModel.loadPersonShownList()
+        let structuredCategories = StructuredKeywordService.personShown.allSearchableCategoryLabels()
+        let structuredNames = StructuredKeywordService.personShown.allSearchableNames()
+        let knownNames = KnownPeopleNameSuggestions.shared.currentNames
+        let candidates = personSuggestionMemo.merged([
+            structuredCategories,
+            quickList,
+            structuredNames,
+            knownNames,
+        ])
+        let popoverActive = personInputFocused && !personSuggestions.isEmpty
+
+        VStack(alignment: .leading, spacing: 5) {
+            let totalPeople = mission.prioritizedPeople.count
+            let hiddenPeopleCount = max(0, totalPeople - Self.collapsedPrioritizedPeopleLimit)
+            let visiblePeople = showAllPrioritizedPeople
+                ? mission.prioritizedPeople
+                : Array(mission.prioritizedPeople.prefix(Self.collapsedPrioritizedPeopleLimit))
+
+            HStack(spacing: 6) {
+                Text(
+                    totalPeople > 0
+                        ? "Prioritized People (\(totalPeople))"
+                        : "Prioritized People (boosted in Person Shown & Caption autocomplete)"
+                )
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .help("Boosted in Person Shown & Caption autocomplete")
+                Spacer(minLength: 4)
+
+                Button {
+                    personQuickListPopoverShown.toggle()
+                } label: {
+                    Image(systemName: "list.bullet")
+                        .font(.caption)
+                        .foregroundStyle(quickList.isEmpty ? .secondary : .primary)
+                }
+                .buttonStyle(.borderless)
+                .help("Choose from Person Shown Quick List")
+                .accessibilityLabel("Choose prioritized people from Quick List")
+                .instantPopover(isPresented: $personQuickListPopoverShown, arrowEdge: .bottom) {
+                    QuickListPicker(
+                        presetList: quickList,
+                        currentValues: Set(mission.prioritizedPeople.map(\.name)),
+                        allowsMultiple: true,
+                        allowsToggleRemoval: true,
+                        appliedBadge: "in mission",
+                        onPick: { name in
+                            addPersonNameWithOptionalStructuredExpansion(name)
+                        },
+                        onRemove: { name in
+                            mission.prioritizedPeople.removeAll {
+                                $0.name.caseInsensitiveCompare(name) == .orderedSame
+                            }
+                        },
+                        onAddCurrentToQuickList: {
+                            addCurrentEntriesToQuickList(
+                                type: .personShown,
+                                values: mission.prioritizedPeople.map(\.name)
+                            )
+                        },
+                        onEditQuickList: {
+                            personQuickListPopoverShown = false
+                            showingPersonShownQuickListEditor = true
+                        },
+                        onClose: { personQuickListPopoverShown = false }
+                    )
+                }
+
+                Button {
+                    showingStructuredPersonShown = true
+                } label: {
+                    Image(systemName: "list.bullet.indent")
+                        .font(.caption)
+                }
+                .buttonStyle(.borderless)
+                .help("Open Structured Person Shown picker")
+                .accessibilityLabel("Choose prioritized people from Structured Person Shown")
+
+                Button("Import List…") {
+                    importPeopleDraft = ""
+                    showImportPeopleSheet = true
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.mini)
+            }
+
+            if !mission.prioritizedPeople.isEmpty {
+                MissionFlowChipLayout(spacing: 5) {
+                    ForEach(visiblePeople) { person in
+                        HStack(spacing: 4) {
+                            Text(person.name)
+                                .font(.caption.weight(.medium))
+                                .lineLimit(1)
+                                .truncationMode(.tail)
+                            if let role = person.role {
+                                Text(role)
+                                    .font(.caption2)
+                                    .lineLimit(1)
+                                    .truncationMode(.tail)
+                                    .foregroundStyle(.secondary)
+                            }
+                            Button {
+                                mission.prioritizedPeople.removeAll { $0.id == person.id }
+                            } label: {
+                                Image(systemName: "xmark")
+                                    .font(.system(size: 8, weight: .bold))
+                            }
+                            .buttonStyle(.plain)
+                            .foregroundStyle(.secondary)
+                        }
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 3)
+                        .background(Color.accentColor.opacity(0.12), in: RoundedRectangle(cornerRadius: 5))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 5)
+                                .stroke(Color.accentColor.opacity(0.32), lineWidth: 1)
+                        )
+                    }
+
+                    if hiddenPeopleCount > 0 {
+                        Button {
+                            withAnimation(.easeInOut(duration: 0.16)) {
+                                showAllPrioritizedPeople.toggle()
+                            }
+                        } label: {
+                            HStack(spacing: 4) {
+                                Text(showAllPrioritizedPeople ? "Show less" : "Show \(hiddenPeopleCount) more")
+                                    .font(.caption.weight(.medium))
+                                Image(systemName: showAllPrioritizedPeople ? "chevron.up" : "chevron.down")
+                                    .font(.system(size: 8, weight: .semibold))
+                            }
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 3)
+                            .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 5))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 5)
+                                    .stroke(Color.primary.opacity(0.14), lineWidth: 1)
+                            )
+                        }
+                        .buttonStyle(.plain)
+                        .help(
+                            showAllPrioritizedPeople
+                                ? "Show only the first \(Self.collapsedPrioritizedPeopleLimit) prioritized people"
+                                : "Show all \(totalPeople) prioritized people"
+                        )
+                        .accessibilityLabel(
+                            showAllPrioritizedPeople
+                                ? "Show fewer prioritized people"
+                                : "Show \(hiddenPeopleCount) more prioritized people"
+                        )
+                    }
+                }
+            }
+
+            HStack(spacing: 6) {
+                Group {
+                    if !candidates.isEmpty {
+                        TypeaheadTextField(
+                            text: $newPersonInput,
+                            placeholder: "Add person or category (e.g. Party, or Name — Role)…",
+                            isFocused: $personInputFocused,
+                            focusKey: "planning.personShown",
+                            onSubmit: { submitPersonInput(useHighlightedSuggestion: true) },
+                            onArrowDown: { movePersonSuggestionHighlight(by: 1) },
+                            onArrowUp: { movePersonSuggestionHighlight(by: -1) },
+                            onEscape: {
+                                if personSuggestions.isEmpty {
+                                    newPersonInput = ""
+                                } else {
+                                    personSuggestions = []
+                                    personHighlightedIndex = nil
+                                }
+                            }
+                        )
+                        .frame(height: 22)
+                        .instantPopover(
+                            isPresented: Binding(
+                                get: { popoverActive },
+                                set: { if !$0 { personSuggestions = []; personHighlightedIndex = nil } }
+                            ),
+                            arrowEdge: .bottom
+                        ) {
+                            TypeaheadSuggestionsList(
+                                suggestions: personSuggestions,
+                                highlightedIndex: $personHighlightedIndex,
+                                onSelect: { suggestion in
+                                    commitPersonSuggestion(suggestion)
+                                }
+                            )
+                        }
+                        .onChange(of: newPersonInput) { _, newValue in
+                            updatePersonSuggestions(for: newValue, candidates: candidates)
+                        }
+                    } else {
+                        TextField("Add person or category (e.g. Party, or Name — Role)…", text: $newPersonInput)
+                            .textFieldStyle(.roundedBorder)
+                            .onSubmit { submitPersonInput(useHighlightedSuggestion: false) }
+                    }
+                }
+
+                if !knownNames.isEmpty {
+                    Menu {
+                        ForEach(knownNames.prefix(40), id: \.self) { name in
+                            Button(name) {
+                                addPersonNameWithOptionalStructuredExpansion(name)
+                            }
+                        }
+                    } label: {
+                        Image(systemName: "person.crop.circle.badge.plus")
+                    }
+                    .menuStyle(.borderlessButton)
+                    .fixedSize()
+                    .help("Add from Known People database")
+                }
+            }
+        }
+    }
+
+    private func updatePersonSuggestions(for query: String, candidates: [String]) {
+        let trimmed = query.trimmingCharacters(in: .whitespaces)
+        guard !trimmed.isEmpty, !candidates.isEmpty else {
+            personSuggestions = []
+            personHighlightedIndex = nil
+            return
+        }
+        personSuggestions = ApprovedListService.suggestions(prefix: trimmed, in: candidates)
+        if personSuggestions.isEmpty {
+            personHighlightedIndex = nil
+        } else if let idx = personHighlightedIndex, idx >= personSuggestions.count {
+            personHighlightedIndex = nil
+        }
+    }
+
+    private func movePersonSuggestionHighlight(by delta: Int) {
+        guard !personSuggestions.isEmpty else { return }
+        let count = personSuggestions.count
+        switch personHighlightedIndex {
+        case nil:
+            personHighlightedIndex = delta > 0 ? 0 : count - 1
+        case let current?:
+            let next = current + delta
+            if next < 0 {
+                personHighlightedIndex = nil
+            } else if next >= count {
+                personHighlightedIndex = 0
+            } else {
+                personHighlightedIndex = next
+            }
+        }
+    }
+
+    private func commitPersonSuggestion(_ suggestion: ApprovedListSuggestion) {
+        addPersonNameWithOptionalStructuredExpansion(suggestion.canonical)
+        newPersonInput = ""
+        personSuggestions = []
+        personHighlightedIndex = nil
+    }
+
+    private func submitPersonInput(useHighlightedSuggestion: Bool) {
+        if useHighlightedSuggestion,
+           let idx = personHighlightedIndex,
+           personSuggestions.indices.contains(idx) {
+            commitPersonSuggestion(personSuggestions[idx])
+            return
+        }
         let trimmed = newPersonInput.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
+        addPersonNameWithOptionalStructuredExpansion(trimmed)
+        newPersonInput = ""
+        personSuggestions = []
+        personHighlightedIndex = nil
+    }
+
+    private func addPersonNameWithOptionalStructuredExpansion(_ input: String) {
+        if let category = StructuredKeywordService.personShown.categoryActivation(forLabel: input) {
+            addStructuredPersonCategory(category)
+        } else if let activation = StructuredKeywordService.personShown.activation(forName: input) {
+            addStructuredPeople(activation.values, activation: activation)
+        } else if let category = StructuredKeywordService.personShown.categoryActivation(forNameOrLabel: input) {
+            addStructuredPersonCategory(category)
+        } else {
+            mission.prioritizedPeople = MissionPeopleListImporter.parse(
+                input,
+                mergingInto: mission.prioritizedPeople
+            )
+        }
+    }
+
+    private func addStructuredPersonCategory(_ category: StructuredKeywordCategoryActivation) {
+        let lines = category.entries.map { entry -> String in
+            if let role = entry.parentCategoryName, !role.isEmpty {
+                return "\(entry.name) — \(role)"
+            }
+            return entry.name
+        }
+        guard !lines.isEmpty else { return }
         mission.prioritizedPeople = MissionPeopleListImporter.parse(
-            trimmed,
+            lines.joined(separator: "\n"),
             mergingInto: mission.prioritizedPeople
         )
-        newPersonInput = ""
-    }
-
-    private func syncCoordinateFields() {
-        isSyncingCoordinates = true
-        defer { isSyncingCoordinates = false }
-        latitudeText = mission.metadata.latitude.map { String(format: "%.5f", $0) } ?? ""
-        longitudeText = mission.metadata.longitude.map { String(format: "%.5f", $0) } ?? ""
-    }
-
-    private static func parseCoordinate(_ raw: String, range: ClosedRange<Double>) -> Double? {
-        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty,
-              let value = Double(trimmed),
-              value.isFinite,
-              range.contains(value) else {
-            return nil
+        if !category.relatedKeywords.isEmpty {
+            addStructuredKeywords(category.relatedKeywords)
         }
-        return value
     }
+
+    private func addStructuredPeople(
+        _ expanded: [String],
+        activation: StructuredKeywordActivation? = nil
+    ) {
+        let joined = expanded.joined(separator: "\n")
+        mission.prioritizedPeople = MissionPeopleListImporter.parse(
+            joined,
+            mergingInto: mission.prioritizedPeople
+        )
+        guard let activation else { return }
+        var sideKeywords = activation.relatedKeywords
+        if AppDefaults.store.bool(forKey: UserDefaultsKeys.structuredPersonShownCategoriesAsKeywords) {
+            sideKeywords = activation.categoryKeywords + sideKeywords
+        }
+        guard !sideKeywords.isEmpty else { return }
+        addStructuredKeywords(sideKeywords)
+    }
+
+    private func addCurrentKeywordsToQuickList(_ values: [String]) {
+        addCurrentEntriesToQuickList(type: .keywords, values: values)
+    }
+
+    private func addCurrentEntriesToQuickList(type: QuickListType, values: [String]) {
+        var seen = Set<String>()
+        let sanitized = values.compactMap { raw -> String? in
+            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty, seen.insert(trimmed).inserted else { return nil }
+            return trimmed
+        }
+        guard !sanitized.isEmpty else { return }
+
+        quickListAppendTask?.cancel()
+        let requestID = UUID()
+        quickListAppendTask = Task {
+            do {
+                let destinationURL = try await KeywordListsStore.shared.resolveURL(for: .quick(type))
+                guard !Task.isCancelled else { return }
+                let result = try await KeywordListEditorPersistenceService.shared.appendEntries(
+                    sanitized,
+                    to: destinationURL,
+                    createDestinationIfMissing: KeywordListsStore.shared.isSettledRoute(destinationURL),
+                    requestID: requestID
+                )
+                if case let .committed(commit) = result {
+                    KeywordListsStore.shared.recordExternalWrite(
+                        to: .quick(type),
+                        destinationURL: commit.destinationURL,
+                        entries: commit.entries,
+                        sourceID: commit.requestID
+                    )
+                }
+            } catch is CancellationError {
+                return
+            } catch {
+                keywordNoticeMessage = "Couldn't add to \(type.displayName) Quick List: \(error.localizedDescription)"
+            }
+        }
+    }
+
+    private func reverseGeocodeMissionLocation() {
+        guard let lat = mission.metadata.latitude,
+              let lon = mission.metadata.longitude else {
+            geocodingError = "No GPS coordinates available"
+            return
+        }
+        geocodingRequestID &+= 1
+        let requestID = geocodingRequestID
+        let targetMissionID = mission.id
+        isReverseGeocoding = true
+        geocodingError = nil
+        geocodingTask?.cancel()
+        geocodingTask = Task { @MainActor in
+            defer {
+                if geocodingRequestID == requestID {
+                    isReverseGeocoding = false
+                }
+            }
+            do {
+                let result = try await geocodingService.reverseGeocode(latitude: lat, longitude: lon)
+                guard !Task.isCancelled,
+                      geocodingRequestID == requestID,
+                      mission.id == targetMissionID else { return }
+                if let city = result.city { mission.metadata.city = city }
+                if let country = result.country { mission.metadata.country = country }
+            } catch is CancellationError {
+                return
+            } catch {
+                guard geocodingRequestID == requestID else { return }
+                geocodingError = error.localizedDescription
+            }
+        }
+    }
+
+    // (addTypedPerson replaced by submitPersonInput / addPersonNameWithOptionalStructuredExpansion above)
 
     private func applyMetadataTemplate(_ template: MetadataTemplate) {
         for field in template.fields {
@@ -908,5 +1349,29 @@ struct MissionFlowChipLayout: Layout {
         let totalWidth = maxWidth.isFinite ? min(maxRowWidth, maxWidth) : maxRowWidth
         let totalHeight = subviews.isEmpty ? 0 : y + lineHeight
         return (items, CGSize(width: totalWidth, height: totalHeight))
+    }
+}
+
+private final class MissionSuggestionCandidateMemo {
+    private var sources: [[String]]?
+    private var result: [String] = []
+
+    func merged(_ sources: [[String]]) -> [String] {
+        if sources != self.sources {
+            var seen = Set<String>()
+            var merged: [String] = []
+            for source in sources {
+                for entry in source {
+                    let trimmed = entry.trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard !trimmed.isEmpty else { continue }
+                    if seen.insert(trimmed.lowercased()).inserted {
+                        merged.append(trimmed)
+                    }
+                }
+            }
+            result = merged
+            self.sources = sources
+        }
+        return result
     }
 }

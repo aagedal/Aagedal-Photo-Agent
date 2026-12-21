@@ -134,7 +134,33 @@ struct GPSSectionView: View {
     @State private var displayFormat: CoordinateFormat = .decimalDegrees
     @State private var mapPosition: MapCameraPosition = .automatic
     @State private var currentLocationProvider = CurrentLocationProvider()
-    @AppStorage("gpsLocationCollapsed") private var isCollapsed = false
+    @AppStorage private var isCollapsed: Bool
+
+    init(
+        latitude: Binding<Double?>,
+        longitude: Binding<Double?>,
+        onChanged: @escaping () -> Void,
+        focusKey: String? = nil,
+        focusedField: FocusState<String?>.Binding? = nil,
+        isBatchMode: Bool = false,
+        isReverseGeocoding: Bool = false,
+        geocodingError: String? = nil,
+        geocodingProgress: String = "",
+        onReverseGeocode: (() -> Void)? = nil,
+        collapseStorageKey: String = "gpsLocationCollapsed"
+    ) {
+        self._latitude = latitude
+        self._longitude = longitude
+        self.onChanged = onChanged
+        self.focusKey = focusKey
+        self.focusedField = focusedField
+        self.isBatchMode = isBatchMode
+        self.isReverseGeocoding = isReverseGeocoding
+        self.geocodingError = geocodingError
+        self.geocodingProgress = geocodingProgress
+        self.onReverseGeocode = onReverseGeocode
+        self._isCollapsed = AppStorage(wrappedValue: false, collapseStorageKey)
+    }
 
     // Search state
     @State private var isSearching = false

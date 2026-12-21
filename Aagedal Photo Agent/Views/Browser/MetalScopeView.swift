@@ -154,7 +154,13 @@ struct MetalScopeView: NSViewRepresentable {
             }
         }
 
-        nonisolated func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {}
+        nonisolated func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {
+            MainActor.assumeIsolated {
+                if !isRenderingContinuously {
+                    requestRedraw()
+                }
+            }
+        }
 
         private func performDraw(in view: MTKView) {
             guard let editPipeline, editPipeline.hasSourceTexture,

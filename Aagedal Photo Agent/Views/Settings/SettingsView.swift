@@ -64,9 +64,40 @@ struct SettingsView: View {
     @State private var structuredPersonShownErrorMessage: String?
     @State private var structuredPersonShownImportTask: Task<Void, Never>?
     @State private var structuredPersonShownImportRequestID: UUID?
-    @State private var editingStructuredPersonShown = false
+    @State private var structuredPersonShownReloadTrigger = 0
     @State private var showClearStructuredPersonShownConfirmation = false
     @AppStorage(UserDefaultsKeys.structuredPersonShownCategoriesAsKeywords) private var structuredPersonShownCategoriesAsKeywords = false
+
+    private enum MetadataSettingsSubtab: String, CaseIterable, Identifiable {
+        case general
+        case fields
+
+        var id: String { rawValue }
+        var title: String {
+            switch self {
+            case .general: "General"
+            case .fields: "Metadata Fields"
+            }
+        }
+    }
+
+    private enum KeywordsSettingsSubtab: String, CaseIterable, Identifiable {
+        case structured
+        case approved
+        case backup
+
+        var id: String { rawValue }
+        var title: String {
+            switch self {
+            case .structured: "Structured Keywords"
+            case .approved: "Approved Keywords"
+            case .backup: "Import & Backup"
+            }
+        }
+    }
+
+    @State private var metadataSubtab: MetadataSettingsSubtab = .general
+    @State private var keywordsSubtab: KeywordsSettingsSubtab = .structured
 
     // Quick Lists state
     @State private var editingQuickList: QuickListType?
@@ -145,6 +176,7 @@ struct SettingsView: View {
         case developControls
         case metadata
         case keywordLists
+        case structuredPersonShown
         case quickLists
         case faceRecognition
         case knownPeople
@@ -174,6 +206,7 @@ struct SettingsView: View {
             case .developControls: return "Develop Sliders"
             case .metadata: return "Metadata"
             case .keywordLists: return "Keywords"
+            case .structuredPersonShown: return "Structured Person Shown"
             case .quickLists: return "Quick Lists"
             case .faceRecognition: return "Face Recognition"
             case .knownPeople: return "Known People"
@@ -204,13 +237,14 @@ struct SettingsView: View {
             case .developControls: ["Develop Controls", "AI Mask Engine", "SAM 2.1", "Segment Anything", "Exposure", "White balance", "Crop", "Show All", "Reset Order"] + DevelopPanelSection.allCases.map(\.title) + DevelopSlider.allCases.map(\.displayName)
             case .metadata: ["Multi-Select Behavior", "Visible and required fields", "Write Behavior", "Simple", "Professional", "Custom", "Standard Images", "RAW Images", "XMP sidecars", "C2PA-Protected Images", "Variable Processing", "Initials", "Reverse Geocoding", "Place-name language", "Work offline", "Metadata Fields", "Headline minimum length", "Description minimum length", "Reset Layout to Defaults"] + MetadataFieldID.userSelectable.map(\.displayName)
             case .keywordLists: ["Approved Keywords", "Structured Keyword Lists", "IPTC Media Topics", "Automatically update IPTC Media Topics", "IPTC language", "My Keywords", "When typing a non-approved keyword", "Import / Export", "Restore from Backup", "Backup"]
+            case .structuredPersonShown: ["Structured Person Shown", "Person Shown", "Add category names as keywords", "Alternate spellings", "Related keywords", "Import File", "Clear"]
             case .quickLists: ["Quick Lists", "Metadata autocomplete", "Import / Export"]
             case .faceRecognition:
                 (AuraFaceComponentManager.shared.source == .bundled
                     ? ["AuraFace Model"]
                     : ["AuraFace Model", "Download model"])
                     + ["Detection", "Scan Mode", "Fast", "Thorough", "Min Detection Confidence", "Min Face Size", "Sports Tagging", "Folder Face Data", "Auto-delete face data"]
-            case .knownPeople: ["Known People Database", "People Library", "Auto-match Min Confidence", "Structured Person Shown", "Add category names as keywords", "Import / Export", "Clear Database", "Future Face Model Upgrades", "Keep reusable face crops", "Data Management", "Stored size", "Privacy"]
+            case .knownPeople: ["Known People Database", "People Library", "Auto-match Min Confidence", "Import / Export", "Clear Database", "Future Face Model Upgrades", "Keep reusable face crops", "Data Management", "Stored size", "Privacy"]
             case .teams: ["Sports Tagging", "Team roster", "Players", "Jersey numbers", "Team colors", "Import / Export"]
             case .locations: ["Export Location", "Save Exported Files", "Sub-folder Name", "RAW Archive Location", "Save RAW Archives", "Main Ingest Folder", "Separate Archive Root"]
             case .format: Self.uniqued(["SDR Format", "HDR Format", "Default Format", "Quality", "Color Gamut", "Output Resolution", "Maximum Long Edge", "TIFF Options", "Compression"]
@@ -271,6 +305,7 @@ struct SettingsView: View {
             case .developControls: return "slider.horizontal.3"
             case .metadata: return "tag"
             case .keywordLists: return "list.bullet.rectangle"
+            case .structuredPersonShown: return "person.text.rectangle"
             case .quickLists: return "bolt"
             case .faceRecognition: return "person.crop.rectangle.stack"
             case .knownPeople: return "person.crop.square"
@@ -297,7 +332,7 @@ struct SettingsView: View {
 
     private let sidebarGroups: [(title: String, sections: [SettingsSection])] = [
         ("General", [.general, .rawDecoding, .transcription, .descriptionAssistant, .descriptionModels, .developControls]),
-        ("Library & Metadata", [.metadata, .keywordLists, .quickLists, .templates, .watermarks]),
+        ("Library & Metadata", [.metadata, .keywordLists, .structuredPersonShown, .quickLists, .templates, .watermarks]),
         ("People and Groups", [.faceRecognition, .knownPeople, .teams]),
         ("Export & Publishing", [.locations, .format, .ftp, .webDownloads, .signing]),
         ("Application", [.sync, .updates, .automation, .shortcuts, .licenses])
@@ -365,7 +400,9 @@ struct SettingsView: View {
             }
         }
         .onChange(of: searchText) { _, query in
-            selection = SettingsSection.searchSelection(current: selection, query: query)
+            let nextSelection = SettingsSection.searchSelection(current: selection, query: query)
+            selection = nextSelection
+            syncSubtabForSearch(query: query, section: nextSelection)
         }
         .background {
             Button("Search Settings") { isSearchFocused = true }
@@ -487,6 +524,7 @@ struct SettingsView: View {
         case .developControls: developControlsTab
         case .metadata: metadataTab
         case .keywordLists: keywordsTab
+        case .structuredPersonShown: structuredPersonShownTab
         case .quickLists: quickListsTab
         case .faceRecognition: faceRecognitionTab
         case .knownPeople: knownPeopleTab
@@ -1097,20 +1135,9 @@ struct SettingsView: View {
             }
 
             knownPeopleDataManagementSection
-
-            structuredPersonShownSection
         }
         .formStyle(.grouped)
         .padding()
-        .sheet(isPresented: $editingStructuredPersonShown) {
-            StructuredKeywordEditor(
-                service: .personShown,
-                title: "Structured Person Shown",
-                leafNoun: "Name",
-                exportFilename: "Structured Person Shown.txt",
-                supportsRelatedKeywords: true
-            )
-        }
         .onAppear {
             refreshKnownPeopleStats()
             if !KnownPeoplePrivacyLifecycle.hasAcknowledgedDisclosure() {
@@ -1533,6 +1560,39 @@ struct SettingsView: View {
 
     @ViewBuilder
     private var metadataTab: some View {
+        VStack(spacing: 0) {
+            HStack {
+                Spacer()
+                Picker("Metadata Settings", selection: $metadataSubtab) {
+                    ForEach(MetadataSettingsSubtab.allCases) { subtab in
+                        Text(subtab.title).tag(subtab)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .frame(width: 280)
+                Spacer()
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 10)
+
+            Divider()
+
+            switch metadataSubtab {
+            case .general:
+                metadataGeneralForm
+            case .fields:
+                Form {
+                    RequiredMetadataFieldsSection(settingsViewModel: settingsViewModel)
+                }
+                .formStyle(.grouped)
+                .padding()
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var metadataGeneralForm: some View {
         Form {
             Section("Multi-Select Behavior") {
                 Picker("Keywords", selection: $settingsViewModel.multiSelectKeywordsMode) {
@@ -1553,8 +1613,6 @@ struct SettingsView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
-
-            RequiredMetadataFieldsSection(settingsViewModel: settingsViewModel)
 
             Section("Write Behavior") {
                 Picker("Mode", selection: $settingsViewModel.metadataWritePreset) {
@@ -1823,91 +1881,93 @@ struct SettingsView: View {
         StructuredKeywordLibrarySettings()
     }
 
-    // MARK: - Structured Person Shown Section
+    // MARK: - Structured Person Shown Tab
 
     @ViewBuilder
-    private var structuredPersonShownSection: some View {
+    private var structuredPersonShownTab: some View {
         let service = settingsViewModel.structuredPersonShown
-        let displayPath = service.sourcePath
         let isLoaded = service.isLoaded
         let nameCount = service.keywordCount
 
-        Section("Structured Person Shown") {
-            HStack {
-                if let displayPath {
-                    Text((displayPath as NSString).lastPathComponent)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                        .foregroundStyle(.secondary)
-                        .help(displayPath)
-                } else {
-                    Text("No file chosen").foregroundStyle(.secondary)
-                }
-                Spacer()
-                Button("Edit…") {
-                    editingStructuredPersonShown = true
-                }
-                .help("Edit the structured Person Shown tree in-app")
-                Button(isLoaded ? "Import…" : "Import File…") {
-                    chooseStructuredPersonShownFile()
-                }
-                if isLoaded {
-                    Button(role: .destructive) {
-                        showClearStructuredPersonShownConfirmation = true
-                    } label: {
-                        Image(systemName: "xmark.circle")
-                    }
-                    .buttonStyle(.borderless)
-                    .help("Clear structured Person Shown")
-                    .accessibilityLabel("Clear structured Person Shown")
-                }
-            }
-            .alert("Clear Structured Person Shown?", isPresented: $showClearStructuredPersonShownConfirmation) {
-                Button("Cancel", role: .cancel) {}
-                Button("Clear", role: .destructive) {
-                    Task {
-                        do {
-                            try await service.clearList()
-                            structuredPersonShownErrorMessage = nil
-                        } catch {
-                            structuredPersonShownErrorMessage = error.localizedDescription
-                        }
-                    }
-                }
-            } message: {
-                Text(nameCount > 0
-                     ? "The structured Person Shown tree (\(nameCount.formatted()) names) will be removed. Export it first if you may need it again."
-                     : "The structured Person Shown tree will be removed.")
-            }
+        VStack(spacing: 0) {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 10) {
+                    Toggle("Add category names as keywords", isOn: $structuredPersonShownCategoriesAsKeywords)
+                        .controlSize(.small)
+                        .help("When picking a structured person, also add the parent category path as Keywords.")
 
-            if isLoaded, nameCount > 0 {
-                Text("\(nameCount.formatted()) names")
+                    Spacer(minLength: 8)
+
+                    Button("Import File…") {
+                        chooseStructuredPersonShownFile()
+                    }
+                    .controlSize(.small)
+
+                    if isLoaded {
+                        Button(role: .destructive) {
+                            showClearStructuredPersonShownConfirmation = true
+                        } label: {
+                            Label("Clear", systemImage: "trash")
+                        }
+                        .controlSize(.small)
+                        .help("Clear structured Person Shown")
+                        .accessibilityLabel("Clear structured Person Shown")
+                    }
+                }
+
+                Text("Group names under [Categories], add {Synonyms} for alternate spellings, and attach #keywords that should be applied alongside a person.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
-            }
 
-            if let loadError = service.loadError {
-                HStack(spacing: 6) {
-                    Image(systemName: "exclamationmark.triangle.fill")
-                        .foregroundStyle(.orange)
-                    Text(loadError)
-                        .foregroundStyle(.orange)
-                }
-                .font(.caption)
-            }
-
-            if let structuredPersonShownErrorMessage {
-                Text(structuredPersonShownErrorMessage)
+                if let loadError = service.loadError {
+                    HStack(spacing: 6) {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .foregroundStyle(.orange)
+                        Text(loadError)
+                            .foregroundStyle(.orange)
+                    }
                     .font(.caption)
-                    .foregroundStyle(.red)
+                }
+
+                if let structuredPersonShownErrorMessage {
+                    Text(structuredPersonShownErrorMessage)
+                        .font(.caption)
+                        .foregroundStyle(.red)
+                }
             }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+            .background(Color(nsColor: .controlBackgroundColor).opacity(0.6))
 
-            Toggle("Add category names as keywords", isOn: $structuredPersonShownCategoriesAsKeywords)
-                .help("When picking a structured person, also add the parent category path as Keywords.")
+            Divider()
 
-            Text("A PhotoMechanic-style tree of people — group names under [brackets] like [Politicians] or [Athletes], add {braces} for alternate spellings, and add #keyword lines under a person for keywords that should be added with that name. Picking a name writes it (plus any synonyms) but never the category unless category keywords are enabled. Open the picker via the tree icon next to the Person Shown field.")
-                .font(.caption)
-                .foregroundStyle(.secondary)
+            StructuredKeywordEditor(
+                service: .personShown,
+                title: "Structured Person Shown",
+                leafNoun: "Name",
+                exportFilename: "Structured Person Shown.txt",
+                supportsRelatedKeywords: true,
+                isEmbedded: true,
+                reloadTrigger: structuredPersonShownReloadTrigger
+            )
+        }
+        .alert("Clear Structured Person Shown?", isPresented: $showClearStructuredPersonShownConfirmation) {
+            Button("Cancel", role: .cancel) {}
+            Button("Clear", role: .destructive) {
+                Task {
+                    do {
+                        try await service.clearList()
+                        structuredPersonShownErrorMessage = nil
+                        structuredPersonShownReloadTrigger &+= 1
+                    } catch {
+                        structuredPersonShownErrorMessage = error.localizedDescription
+                    }
+                }
+            }
+        } message: {
+            Text(nameCount > 0
+                 ? "The structured Person Shown tree (\(nameCount.formatted()) names) will be removed. Export it first if you may need it again."
+                 : "The structured Person Shown tree will be removed.")
         }
     }
 
@@ -1928,6 +1988,7 @@ struct SettingsView: View {
                 try await settingsViewModel.structuredPersonShown.importListURL(url)
                 guard structuredPersonShownImportRequestID == requestID else { return }
                 structuredPersonShownErrorMessage = nil
+                structuredPersonShownReloadTrigger &+= 1
             } catch {
                 guard structuredPersonShownImportRequestID == requestID else { return }
                 let description = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
@@ -1950,35 +2011,68 @@ struct SettingsView: View {
 
     @ViewBuilder
     private var keywordsTab: some View {
-        Form {
-            approvedKeywordsSection
-
-            structuredKeywordsSection
-
-            Section("Import / Export") {
-                HStack {
-                    Button("Export Lists…") {
-                        showingExportSheet = true
+        VStack(spacing: 0) {
+            HStack {
+                Spacer()
+                Picker("Keyword Settings", selection: $keywordsSubtab) {
+                    ForEach(KeywordsSettingsSubtab.allCases) { subtab in
+                        Text(subtab.title).tag(subtab)
                     }
-                    Button("Import Lists…") {
-                        chooseImportSource()
-                    }
-                    Button("Restore from Backup…") {
-                        showingBackupsSheet = true
-                    }
-                    Spacer()
                 }
-                listArchiveStatusText(keywordListsArchiveStatus)
-                Text("Bundles your approved keywords and structured keyword/Person Shown trees into a single .zip with a manifest. On import you can replace or append per list — useful for merging collaborators' lists or restoring from a backup. Quick lists have their own Import / Export on the Quick Lists tab.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                Text("Restore from Backup recovers earlier versions of any list (including quick lists) from automatic local backups kept on this Mac — handy if a list ever comes back empty after an iCloud sync.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .frame(width: 420)
+                Spacer()
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 10)
+
+            Divider()
+
+            switch keywordsSubtab {
+            case .structured:
+                structuredKeywordsSection
+
+            case .approved:
+                Form {
+                    Section {
+                        Text("Optional controlled vocabulary for newsrooms and agencies. When enabled, non-approved keywords can be suggested, flagged with a warning, or blocked.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    approvedKeywordsSection
+                }
+                .formStyle(.grouped)
+                .padding()
+
+            case .backup:
+                Form {
+                    Section("Import / Export") {
+                        HStack {
+                            Button("Export Lists…") {
+                                showingExportSheet = true
+                            }
+                            Button("Import Lists…") {
+                                chooseImportSource()
+                            }
+                            Button("Restore from Backup…") {
+                                showingBackupsSheet = true
+                            }
+                            Spacer()
+                        }
+                        listArchiveStatusText(keywordListsArchiveStatus)
+                        Text("Bundles your approved keywords and structured keyword/Person Shown trees into a single .zip with a manifest. On import you can replace or append per list — useful for merging collaborators' lists or restoring from a backup. Quick lists have their own Import / Export on the Quick Lists tab.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        Text("Restore from Backup recovers earlier versions of any list (including quick lists) from automatic local backups kept on this Mac — handy if a list ever comes back empty after an iCloud sync.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .formStyle(.grouped)
+                .padding()
             }
         }
-        .formStyle(.grouped)
-        .padding()
         .sheet(isPresented: $showingBackupsSheet) {
             KeywordListBackupsSheet(recoverableKeys: KeywordListsBackupService.shared.recoverableKeys)
         }
@@ -1997,6 +2091,37 @@ struct SettingsView: View {
             KeywordListsImportSheet(source: source.url, scope: .keywords) { result in
                 keywordListsArchiveStatus = ListArchiveStatus(result, action: "Import")
             }
+        }
+    }
+
+    private func syncSubtabForSearch(query: String, section: SettingsSection?) {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, let section else { return }
+        switch section {
+        case .metadata:
+            let fieldTerms = ["Visible and required fields", "Metadata Fields", "Headline minimum length", "Description minimum length", "Reset Layout to Defaults"] + MetadataFieldID.userSelectable.map(\.displayName)
+            let tokens = trimmed.split(whereSeparator: { $0.isWhitespace }).map(String.init)
+            let matchesField = tokens.allSatisfy { token in
+                fieldTerms.contains { $0.localizedStandardContains(token) }
+            }
+            if matchesField {
+                metadataSubtab = .fields
+            } else {
+                metadataSubtab = .general
+            }
+        case .keywordLists:
+            let approvedTerms = ["Approved Keywords", "When typing a non-approved keyword"]
+            let backupTerms = ["Import / Export", "Restore from Backup", "Backup"]
+            let tokens = trimmed.split(whereSeparator: { $0.isWhitespace }).map(String.init)
+            if tokens.allSatisfy({ t in approvedTerms.contains { $0.localizedStandardContains(t) } }) {
+                keywordsSubtab = .approved
+            } else if tokens.allSatisfy({ t in backupTerms.contains { $0.localizedStandardContains(t) } }) {
+                keywordsSubtab = .backup
+            } else {
+                keywordsSubtab = .structured
+            }
+        default:
+            break
         }
     }
 

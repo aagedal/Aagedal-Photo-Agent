@@ -113,6 +113,8 @@ nonisolated enum UserDefaultsKeys {
     static let rawDecoderVersionPreference = "rawDecoderVersionPreference"
     static let showAllFiles = "showAllFiles" // Legacy preference, retained for migration.
     static let browserFileVisibility = "browserFileVisibility"
+    static let lastPrimaryWorkspaceTab = "lastPrimaryWorkspaceTab"
+    static let planningVisibleDayCount = "planningVisibleDayCount"
     static let thumbnailSortOrder = "thumbnailSortOrder"
     static let thumbnailSortReversed = "thumbnailSortReversed"
     static let thumbnailScale = "thumbnailScale"
@@ -124,6 +126,9 @@ nonisolated enum UserDefaultsKeys {
     /// Comma-separated `ScopeViewModel.ScopeMode` raw values shown simultaneously in Develop's sidebar.
     static let developSidebarScopes = "developSidebarScopes"
     static let developSidebarScopeOrder = "developSidebarScopeOrder"
+    /// Comma-separated `ScopeViewModel.ScopeMode` raw values shown simultaneously in Analysis's scopes inspector.
+    static let analysisSidebarScopes = "analysisSidebarScopes"
+    static let analysisSidebarScopeOrder = "analysisSidebarScopeOrder"
     static let metadataPanelWidth = "metadataPanelWidth"
     /// Local-only saved browser tab/split layout and open folders (with security-scoped bookmarks).
     static let browserPaneSession = "browserPaneSession.v1"

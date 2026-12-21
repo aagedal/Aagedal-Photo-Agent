@@ -40,6 +40,69 @@ enum PlanningMissionActions {
         )
     }
 
+    /// Creates a copy of `mission` with a fresh ID and no linked folders, shifted forward or
+    /// backward by whole days while preserving its time of day and duration.
+    static func copied(
+        _ mission: PlannedMission,
+        byDays days: Int,
+        calendar: Calendar = .current
+    ) -> PlannedMission {
+        let duration = max(15 * 60, mission.endDate.timeIntervalSince(mission.startDate))
+        let newStart = calendar.date(byAdding: .day, value: days, to: mission.startDate)
+            ?? mission.startDate.addingTimeInterval(TimeInterval(days) * 24 * 3600)
+        return PlannedMission(
+            title: mission.title,
+            startDate: newStart,
+            endDate: newStart.addingTimeInterval(duration),
+            colorHex: mission.colorHex,
+            metadata: mission.metadata,
+            includeGPS: mission.includeGPS,
+            prioritizedPeople: mission.prioritizedPeople,
+            matchConfiguration: mission.matchConfiguration,
+            shootNotes: mission.shootNotes,
+            contact: mission.contact,
+            linkedFolderPaths: []
+        )
+    }
+
+    /// Creates a copy of `mission` with a fresh ID and no linked folders on `targetDay`,
+    /// preserving its start time-of-day and duration.
+    static func copied(
+        _ mission: PlannedMission,
+        toDay targetDay: Date,
+        calendar: Calendar = .current
+    ) -> PlannedMission {
+        let newStart = reanchoredStart(of: mission, toDay: targetDay, calendar: calendar)
+        let duration = max(15 * 60, mission.endDate.timeIntervalSince(mission.startDate))
+        return PlannedMission(
+            title: mission.title,
+            startDate: newStart,
+            endDate: newStart.addingTimeInterval(duration),
+            colorHex: mission.colorHex,
+            metadata: mission.metadata,
+            includeGPS: mission.includeGPS,
+            prioritizedPeople: mission.prioritizedPeople,
+            matchConfiguration: mission.matchConfiguration,
+            shootNotes: mission.shootNotes,
+            contact: mission.contact,
+            linkedFolderPaths: []
+        )
+    }
+
+    /// Moves `mission` onto `targetDay` while preserving its start time-of-day and duration.
+    static func moved(
+        _ mission: PlannedMission,
+        toDay targetDay: Date,
+        calendar: Calendar = .current
+    ) -> PlannedMission {
+        let newStart = reanchoredStart(of: mission, toDay: targetDay, calendar: calendar)
+        let duration = max(15 * 60, mission.endDate.timeIntervalSince(mission.startDate))
+        var updated = mission
+        updated.startDate = newStart
+        updated.endDate = newStart.addingTimeInterval(duration)
+        return updated
+    }
+
     /// Shifts a mission forward or backward by whole days while preserving its duration.
     static func shifted(
         _ mission: PlannedMission,
@@ -53,6 +116,54 @@ enum PlanningMissionActions {
         updated.startDate = shiftedStart
         updated.endDate = shiftedStart.addingTimeInterval(duration)
         return updated
+    }
+
+    private static func reanchoredStart(
+        of mission: PlannedMission,
+        toDay targetDay: Date,
+        calendar: Calendar
+    ) -> Date {
+        let timeComps = calendar.dateComponents([.hour, .minute, .second], from: mission.startDate)
+        var dayComps = calendar.dateComponents([.year, .month, .day], from: targetDay)
+        dayComps.hour = timeComps.hour
+        dayComps.minute = timeComps.minute
+        dayComps.second = timeComps.second
+        return calendar.date(from: dayComps) ?? calendar.startOfDay(for: targetDay)
+    }
+}
+
+/// Pure helpers for quick Month/Year dropdown navigation in the Planning mini calendar.
+nonisolated enum PlanningCalendarNavigation {
+    static func date(
+        settingMonth month: Int,
+        in displayedMonth: Date,
+        calendar: Calendar
+    ) -> Date {
+        let year = calendar.component(.year, from: displayedMonth)
+        return calendar.date(from: DateComponents(year: year, month: month, day: 1))
+            ?? displayedMonth
+    }
+
+    static func date(
+        settingYear year: Int,
+        in displayedMonth: Date,
+        calendar: Calendar
+    ) -> Date {
+        let month = calendar.component(.month, from: displayedMonth)
+        return calendar.date(from: DateComponents(year: year, month: month, day: 1))
+            ?? displayedMonth
+    }
+
+    static func yearOptions(
+        around displayedMonth: Date,
+        referenceDate: Date = Date(),
+        calendar: Calendar
+    ) -> [Int] {
+        let displayedYear = calendar.component(.year, from: displayedMonth)
+        let currentYear = calendar.component(.year, from: referenceDate)
+        let lower = min(displayedYear, currentYear) - 5
+        let upper = max(displayedYear, currentYear) + 10
+        return Array(lower...upper)
     }
 }
 
@@ -144,6 +255,28 @@ struct PlanningKeyboardDeleteMonitor: NSViewRepresentable {
     }
 }
 
+/// Valid day-span options for the Planning timeline (defaulting to 5 days and persisted).
+nonisolated enum PlanningDaySpanOption: Int, CaseIterable, Identifiable, Sendable {
+    case three = 3
+    case five = 5
+    case seven = 7
+
+    static let defaultSpan: Self = .five
+
+    var id: Int { rawValue }
+    var label: String { "\(rawValue) Days" }
+
+    static func load(from store: UserDefaults = AppDefaults.store) -> Int {
+        let saved = store.integer(forKey: UserDefaultsKeys.planningVisibleDayCount)
+        return Self(rawValue: saved)?.rawValue ?? defaultSpan.rawValue
+    }
+
+    static func save(_ dayCount: Int, to store: UserDefaults = AppDefaults.store) {
+        let normalized = Self(rawValue: dayCount)?.rawValue ?? defaultSpan.rawValue
+        store.set(normalized, forKey: UserDefaultsKeys.planningVisibleDayCount)
+    }
+}
+
 /// Shared state between `PlanningSidebarView` (in the native NavigationSplitView sidebar)
 /// and `PlanningWorkspaceView` (timeline + mission editor in the detail column).
 @MainActor
@@ -151,7 +284,17 @@ struct PlanningKeyboardDeleteMonitor: NSViewRepresentable {
 final class PlanningWorkspaceState {
     var displayedMonth: Date = Date()
     var windowStartDay: Date = Calendar.current.startOfDay(for: Date())
-    var visibleDayCount: Int = 7
+    var visibleDayCount: Int = PlanningDaySpanOption.load() {
+        didSet {
+            let normalized = PlanningDaySpanOption(rawValue: visibleDayCount)?.rawValue
+                ?? PlanningDaySpanOption.defaultSpan.rawValue
+            if visibleDayCount != normalized {
+                visibleDayCount = normalized
+                return
+            }
+            PlanningDaySpanOption.save(normalized)
+        }
+    }
     var selectedMissionID: UUID?
     var snapInterval: PlanningSnapInterval = .fifteenMinutes
     var hoursMode: PlanningTimelineHoursMode = .daytime
@@ -183,17 +326,43 @@ struct PlanningSidebarView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
+            let selectedMission = state.selectedMissionID.flatMap { store.mission(withID: $0) }
             PlanningMiniMonthCalendarView(
                 displayedMonth: $state.displayedMonth,
                 windowStartDay: $state.windowStartDay,
                 visibleDayCount: state.visibleDayCount,
-                selectedDay: state.selectedMissionID.flatMap { store.mission(withID: $0)?.startDate },
-                hasMissionsOnDay: { store.hasMissions(onDay: $0, calendar: calendar) },
+                selectedDay: selectedMission?.startDate,
+                selectedMission: selectedMission,
+                missionsOnDay: { store.missions(onDay: $0, calendar: calendar) },
                 onSelectDay: { day in
                     state.windowStartDay = calendar.startOfDay(for: day)
                     if let first = store.missions(onDay: day, calendar: calendar).first {
                         state.selectedMissionID = first.id
                     }
+                },
+                onAddMissionOnDay: { day in
+                    createMission(onDay: day)
+                },
+                onCopyDayMissions: { day, delta in
+                    copyMissions(onDay: day, byDays: delta)
+                },
+                onShiftDayMissions: { day, delta in
+                    shiftMissions(onDay: day, byDays: delta)
+                },
+                onDeleteDayMissions: { day in
+                    deleteMissions(onDay: day)
+                },
+                onCopySelectedMissionToDay: { targetDay in
+                    guard let selectedMission else { return }
+                    let copy = PlanningMissionActions.copied(selectedMission, toDay: targetDay, calendar: calendar)
+                    store.upsert(copy)
+                    state.selectedMissionID = copy.id
+                },
+                onMoveSelectedMissionToDay: { targetDay in
+                    guard let selectedMission else { return }
+                    let moved = PlanningMissionActions.moved(selectedMission, toDay: targetDay, calendar: calendar)
+                    store.upsert(moved)
+                    state.selectedMissionID = moved.id
                 }
             )
 
@@ -293,6 +462,24 @@ struct PlanningSidebarView: View {
         }
 
         Button {
+            let copy = PlanningMissionActions.copied(mission, byDays: 1, calendar: calendar)
+            store.upsert(copy)
+            state.selectedMissionID = copy.id
+        } label: {
+            Label("Copy to Next Day", systemImage: "plus.square.on.square")
+        }
+
+        Button {
+            let copy = PlanningMissionActions.copied(mission, byDays: -1, calendar: calendar)
+            store.upsert(copy)
+            state.selectedMissionID = copy.id
+        } label: {
+            Label("Copy to Previous Day", systemImage: "plus.square.on.square")
+        }
+
+        Divider()
+
+        Button {
             let shifted = PlanningMissionActions.shifted(mission, byDays: -1, calendar: calendar)
             store.upsert(shifted)
         } label: {
@@ -346,6 +533,72 @@ struct PlanningSidebarView: View {
         } label: {
             Label("Delete Mission", systemImage: "trash")
         }
+    }
+
+    private func createMission(onDay day: Date) {
+        let dayStart = calendar.startOfDay(for: day)
+        let start = calendar.date(byAdding: .hour, value: 12, to: dayStart)
+            ?? dayStart.addingTimeInterval(12 * 3600)
+        let end = calendar.date(byAdding: .hour, value: 15, to: dayStart)
+            ?? dayStart.addingTimeInterval(15 * 3600)
+        let colors = MissionColorPreset.allCases
+        let color = colors[store.missions.count % colors.count]
+        let created = PlannedMission(
+            title: "New Mission",
+            startDate: start,
+            endDate: end,
+            colorHex: color.rawValue
+        )
+        store.upsert(created)
+        state.windowStartDay = dayStart
+        state.selectedMissionID = created.id
+    }
+
+    private func copyMissions(onDay day: Date, byDays delta: Int) {
+        let dayMissions = store.missions(onDay: day, calendar: calendar)
+        guard !dayMissions.isEmpty else { return }
+        var lastCopiedID: UUID?
+        for mission in dayMissions {
+            let copy = PlanningMissionActions.copied(mission, byDays: delta, calendar: calendar)
+            store.upsert(copy)
+            lastCopiedID = copy.id
+        }
+        if let lastCopiedID {
+            state.selectedMissionID = lastCopiedID
+        }
+    }
+
+    private func shiftMissions(onDay day: Date, byDays delta: Int) {
+        let dayMissions = store.missions(onDay: day, calendar: calendar)
+        guard !dayMissions.isEmpty else { return }
+        for mission in dayMissions {
+            let shifted = PlanningMissionActions.shifted(mission, byDays: delta, calendar: calendar)
+            store.upsert(shifted)
+        }
+    }
+
+    private func deleteMissions(onDay day: Date) {
+        let dayMissions = store.missions(onDay: day, calendar: calendar)
+        guard !dayMissions.isEmpty else { return }
+        for mission in dayMissions {
+            store.delete(id: mission.id)
+        }
+        if let selected = state.selectedMissionID,
+           dayMissions.contains(where: { $0.id == selected }) {
+            state.selectedMissionID = store.missions(inDayRange: state.windowStartDay, dayCount: state.visibleDayCount).first?.id
+                ?? store.missions.first?.id
+        }
+        let storeRef = store
+        let stateRef = state
+        undoManager?.registerUndo(withTarget: storeRef) { target in
+            for mission in dayMissions {
+                target.upsert(mission)
+            }
+            if let first = dayMissions.first {
+                stateRef.selectedMissionID = first.id
+            }
+        }
+        undoManager?.setActionName(dayMissions.count == 1 ? "Delete Mission" : "Delete Missions")
     }
 
     private func deleteMission(id: UUID) {
@@ -426,37 +679,85 @@ struct PlanningWorkspaceView: View {
     @Bindable var store: MissionPlanStore
     @Bindable var state: PlanningWorkspaceState
     let templates: [MetadataTemplate]
+    let settingsViewModel: SettingsViewModel
     let activeFolderURL: URL?
     let onOpenFolder: (URL) -> Void
     let onApplyMissionToCurrentFolder: (PlannedMission) -> Void
 
     @Environment(\.undoManager) private var undoManager
+    /// Optional user-chosen cap on the day-tracks viewport when dragging the split divider UP
+    /// to give the metadata editor even more room. `nil` fits tightly to the visible days with
+    /// zero empty gap below them.
+    @State private var userMaxTracksViewportHeight: CGFloat?
     private let calendar = Calendar.current
 
-    var body: some View {
-        VSplitView {
-            PlanningTimelineView(
-                store: store,
-                windowStartDay: $state.windowStartDay,
-                visibleDayCount: $state.visibleDayCount,
-                selectedMissionID: $state.selectedMissionID,
-                snapInterval: $state.snapInterval,
-                hoursMode: $state.hoursMode,
-                activeFolderURL: activeFolderURL,
-                onCreateMission: createMission(onDay:startMinute:endMinute:),
-                onDuplicateMission: duplicateMission(id:),
-                onShiftMissionDay: shiftMission(id:byDays:),
-                onChangeMissionColor: changeMissionColor(id:colorHex:),
-                onOpenFolder: onOpenFolder,
-                onApplyMissionToCurrentFolder: onApplyMissionToCurrentFolder,
-                onDeleteMission: { id in
-                    deleteMission(id: id, using: undoManager)
-                }
-            )
-            .frame(minHeight: 240, idealHeight: 420)
+    private static let timelineChromeReserve: CGFloat = 96
+    private static let minInspectorHeight: CGFloat = 240
 
-            lowerInspectorPane
-                .frame(minHeight: 240, idealHeight: 380)
+    var body: some View {
+        GeometryReader { geo in
+            let naturalTracksHeight = PlanningTimelineView.totalTracksHeight(
+                store: store,
+                windowStartDay: state.windowStartDay,
+                visibleDayCount: state.visibleDayCount,
+                calendar: calendar
+            )
+            let maxAvailableTracksHeight = max(
+                PlanningTimelineView.defaultBaseTrackHeight,
+                geo.size.height - Self.minInspectorHeight - Self.timelineChromeReserve
+            )
+            let maxFitHeight = min(naturalTracksHeight, maxAvailableTracksHeight)
+            let currentViewportHeight = min(
+                maxFitHeight,
+                max(
+                    PlanningTimelineView.defaultBaseTrackHeight,
+                    userMaxTracksViewportHeight ?? maxFitHeight
+                )
+            )
+
+            VStack(spacing: 0) {
+                PlanningTimelineView(
+                    store: store,
+                    windowStartDay: $state.windowStartDay,
+                    visibleDayCount: $state.visibleDayCount,
+                    selectedMissionID: $state.selectedMissionID,
+                    snapInterval: $state.snapInterval,
+                    hoursMode: $state.hoursMode,
+                    activeFolderURL: activeFolderURL,
+                    maxTracksViewportHeight: currentViewportHeight,
+                    onCreateMission: createMission(onDay:startMinute:endMinute:),
+                    onDuplicateMission: duplicateMission(id:),
+                    onCopyMissionDay: copyMission(id:byDays:),
+                    onShiftMissionDay: shiftMission(id:byDays:),
+                    onCopyDayMissions: copyDayMissions(onDay:byDays:),
+                    onShiftDayMissions: shiftDayMissions(onDay:byDays:),
+                    onChangeMissionColor: changeMissionColor(id:colorHex:),
+                    onOpenFolder: onOpenFolder,
+                    onApplyMissionToCurrentFolder: onApplyMissionToCurrentFolder,
+                    onDeleteMission: { id in
+                        deleteMission(id: id, using: undoManager)
+                    }
+                )
+
+                PlanningTimelineSplitDivider(
+                    currentHeight: currentViewportHeight,
+                    minHeight: PlanningTimelineView.defaultBaseTrackHeight,
+                    maxHeight: maxFitHeight,
+                    onChangeHeight: { proposed in
+                        if proposed >= maxFitHeight - 2 {
+                            userMaxTracksViewportHeight = nil
+                        } else {
+                            userMaxTracksViewportHeight = proposed
+                        }
+                    },
+                    onReset: {
+                        userMaxTracksViewportHeight = nil
+                    }
+                )
+
+                lowerInspectorPane
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(
@@ -486,6 +787,7 @@ struct PlanningWorkspaceView: View {
             MissionEditorPanelView(
                 mission: binding,
                 templates: templates,
+                settingsViewModel: settingsViewModel,
                 activeFolderURL: activeFolderURL,
                 onOpenFolder: onOpenFolder,
                 onApplyToCurrentFolder: onApplyMissionToCurrentFolder,
@@ -517,11 +819,41 @@ struct PlanningWorkspaceView: View {
         state.selectedMissionID = copy.id
     }
 
+    private func copyMission(id: UUID, byDays delta: Int) {
+        guard let original = store.mission(withID: id) else { return }
+        let copy = PlanningMissionActions.copied(original, byDays: delta, calendar: calendar)
+        store.upsert(copy)
+        state.selectedMissionID = copy.id
+    }
+
     private func shiftMission(id: UUID, byDays delta: Int) {
         guard let original = store.mission(withID: id) else { return }
         let shifted = PlanningMissionActions.shifted(original, byDays: delta, calendar: calendar)
         store.upsert(shifted)
         state.selectedMissionID = shifted.id
+    }
+
+    private func copyDayMissions(onDay day: Date, byDays delta: Int) {
+        let dayMissions = store.missions(onDay: day, calendar: calendar)
+        guard !dayMissions.isEmpty else { return }
+        var lastCopiedID: UUID?
+        for mission in dayMissions {
+            let copy = PlanningMissionActions.copied(mission, byDays: delta, calendar: calendar)
+            store.upsert(copy)
+            lastCopiedID = copy.id
+        }
+        if let lastCopiedID {
+            state.selectedMissionID = lastCopiedID
+        }
+    }
+
+    private func shiftDayMissions(onDay day: Date, byDays delta: Int) {
+        let dayMissions = store.missions(onDay: day, calendar: calendar)
+        guard !dayMissions.isEmpty else { return }
+        for mission in dayMissions {
+            let shifted = PlanningMissionActions.shifted(mission, byDays: delta, calendar: calendar)
+            store.upsert(shifted)
+        }
     }
 
     private func changeMissionColor(id: UUID, colorHex: String) {
@@ -577,6 +909,72 @@ struct PlanningWorkspaceView: View {
     }
 }
 
+// MARK: - Gap-Free Timeline / Metadata Editor Split Divider
+
+private struct PlanningTimelineSplitDivider: View {
+    let currentHeight: CGFloat
+    let minHeight: CGFloat
+    let maxHeight: CGFloat
+    let onChangeHeight: (CGFloat) -> Void
+    let onReset: () -> Void
+
+    @State private var isDragging = false
+    @State private var isHovering = false
+    @State private var dragStartHeight: CGFloat = 0
+    @State private var cursorPushed = false
+
+    var body: some View {
+        ZStack {
+            Rectangle()
+                .fill(isDragging ? Color.accentColor.opacity(0.65) : Color(nsColor: .separatorColor))
+                .frame(height: 1)
+        }
+        .frame(maxWidth: .infinity)
+        .frame(height: 7)
+        .contentShape(Rectangle())
+        .onHover { hovering in
+            isHovering = hovering
+            if hovering {
+                if !cursorPushed {
+                    NSCursor.resizeUpDown.push()
+                    cursorPushed = true
+                }
+            } else if cursorPushed && !isDragging {
+                NSCursor.pop()
+                cursorPushed = false
+            }
+        }
+        .onDisappear {
+            if cursorPushed {
+                NSCursor.pop()
+                cursorPushed = false
+            }
+        }
+        .gesture(
+            DragGesture(minimumDistance: 1, coordinateSpace: .global)
+                .onChanged { value in
+                    if !isDragging {
+                        isDragging = true
+                        dragStartHeight = currentHeight
+                    }
+                    let proposed = min(max(minHeight, dragStartHeight + value.translation.height), maxHeight)
+                    onChangeHeight(proposed)
+                }
+                .onEnded { _ in
+                    isDragging = false
+                    if cursorPushed && !isHovering {
+                        NSCursor.pop()
+                        cursorPushed = false
+                    }
+                }
+        )
+        .onTapGesture(count: 2) {
+            onReset()
+        }
+        .help("Drag up to shrink the day planner; double-click to fit visible days")
+    }
+}
+
 // MARK: - Mini Month Calendar (FTP Sync-style dots for planned days)
 
 private struct PlanningMiniMonthCalendarView: View {
@@ -584,8 +982,15 @@ private struct PlanningMiniMonthCalendarView: View {
     @Binding var windowStartDay: Date
     let visibleDayCount: Int
     let selectedDay: Date?
-    let hasMissionsOnDay: (Date) -> Bool
+    let selectedMission: PlannedMission?
+    let missionsOnDay: (Date) -> [PlannedMission]
     let onSelectDay: (Date) -> Void
+    let onAddMissionOnDay: (Date) -> Void
+    let onCopyDayMissions: (Date, Int) -> Void
+    let onShiftDayMissions: (Date, Int) -> Void
+    let onDeleteDayMissions: (Date) -> Void
+    let onCopySelectedMissionToDay: (Date) -> Void
+    let onMoveSelectedMissionToDay: (Date) -> Void
 
     private static let mondayCalendar: Calendar = {
         var cal = Calendar.current
@@ -593,9 +998,9 @@ private struct PlanningMiniMonthCalendarView: View {
         return cal
     }()
 
-    private static let monthTitleFormatter: DateFormatter = {
+    private static let contextDayFormatter: DateFormatter = {
         let fmt = DateFormatter()
-        fmt.dateFormat = "MMMM yyyy"
+        fmt.dateFormat = "EEE d MMM"
         return fmt
     }()
 
@@ -603,8 +1008,27 @@ private struct PlanningMiniMonthCalendarView: View {
 
     private let weekdayHeaders = ["M", "T", "W", "T", "F", "S", "S"]
 
-    private var monthTitle: String {
-        Self.monthTitleFormatter.string(from: displayedMonth)
+    @State private var isHoveringPrevMonth = false
+    @State private var isHoveringNextMonth = false
+    @State private var isHoveringMonth = false
+    @State private var isHoveringYear = false
+
+    private var displayedMonthNumber: Int {
+        calendar.component(.month, from: displayedMonth)
+    }
+
+    private var displayedYear: Int {
+        calendar.component(.year, from: displayedMonth)
+    }
+
+    private var displayedMonthName: String {
+        let symbols = calendar.monthSymbols
+        let index = max(0, min(symbols.count - 1, displayedMonthNumber - 1))
+        return symbols[index]
+    }
+
+    private var yearOptions: [Int] {
+        PlanningCalendarNavigation.yearOptions(around: displayedMonth, calendar: calendar)
     }
 
     private var monthGridDays: [Date?] {
@@ -624,23 +1048,121 @@ private struct PlanningMiniMonthCalendarView: View {
 
     var body: some View {
         VStack(spacing: 8) {
-            HStack {
+            HStack(spacing: 4) {
                 Button {
                     if let prev = calendar.date(byAdding: .month, value: -1, to: displayedMonth) {
                         displayedMonth = prev
                     }
                 } label: {
                     Image(systemName: "chevron.left")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(isHoveringPrevMonth ? Color.primary : Color.secondary)
+                        .frame(width: 22, height: 22)
+                        .background(
+                            Color.primary.opacity(isHoveringPrevMonth ? 0.12 : 0.05),
+                            in: RoundedRectangle(cornerRadius: 5, style: .continuous)
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 5, style: .continuous)
+                                .strokeBorder(
+                                    Color.primary.opacity(isHoveringPrevMonth ? 0.24 : 0.10),
+                                    lineWidth: 0.75
+                                )
+                        )
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.mini)
+                .buttonStyle(.plain)
+                .onHover { isHoveringPrevMonth = $0 }
+                .help("Previous month")
+                .accessibilityLabel("Previous month")
 
-                Spacer()
+                Spacer(minLength: 2)
 
-                Text(monthTitle)
-                    .font(.subheadline.weight(.semibold))
+                HStack(spacing: 4) {
+                    Menu {
+                        ForEach(1...12, id: \.self) { month in
+                            Button {
+                                displayedMonth = PlanningCalendarNavigation.date(
+                                    settingMonth: month,
+                                    in: displayedMonth,
+                                    calendar: calendar
+                                )
+                            } label: {
+                                if month == displayedMonthNumber {
+                                    Label(calendar.monthSymbols[month - 1], systemImage: "checkmark")
+                                } else {
+                                    Text(calendar.monthSymbols[month - 1])
+                                }
+                            }
+                        }
+                    } label: {
+                        Text(displayedMonthName)
+                            .font(.subheadline.weight(.semibold))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.85)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(
+                                Color.primary.opacity(isHoveringMonth ? 0.12 : 0.05),
+                                in: RoundedRectangle(cornerRadius: 5, style: .continuous)
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 5, style: .continuous)
+                                    .strokeBorder(
+                                        Color.primary.opacity(isHoveringMonth ? 0.24 : 0.10),
+                                        lineWidth: 0.75
+                                    )
+                            )
+                    }
+                    .menuStyle(.borderlessButton)
+                    .menuIndicator(.hidden)
+                    .fixedSize()
+                    .onHover { isHoveringMonth = $0 }
+                    .help("Choose month")
+                    .accessibilityLabel("Choose month, currently \(displayedMonthName)")
 
-                Spacer()
+                    Menu {
+                        ForEach(yearOptions, id: \.self) { year in
+                            Button {
+                                displayedMonth = PlanningCalendarNavigation.date(
+                                    settingYear: year,
+                                    in: displayedMonth,
+                                    calendar: calendar
+                                )
+                            } label: {
+                                if year == displayedYear {
+                                    Label(String(year), systemImage: "checkmark")
+                                } else {
+                                    Text(String(year))
+                                }
+                            }
+                        }
+                    } label: {
+                        Text(String(displayedYear))
+                            .font(.subheadline.weight(.semibold))
+                            .monospacedDigit()
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(
+                                Color.primary.opacity(isHoveringYear ? 0.12 : 0.05),
+                                in: RoundedRectangle(cornerRadius: 5, style: .continuous)
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 5, style: .continuous)
+                                    .strokeBorder(
+                                        Color.primary.opacity(isHoveringYear ? 0.24 : 0.10),
+                                        lineWidth: 0.75
+                                    )
+                            )
+                    }
+                    .menuStyle(.borderlessButton)
+                    .menuIndicator(.hidden)
+                    .fixedSize()
+                    .onHover { isHoveringYear = $0 }
+                    .help("Choose year")
+                    .accessibilityLabel("Choose year, currently \(displayedYear)")
+                }
+
+                Spacer(minLength: 2)
 
                 Button {
                     if let next = calendar.date(byAdding: .month, value: 1, to: displayedMonth) {
@@ -648,9 +1170,25 @@ private struct PlanningMiniMonthCalendarView: View {
                     }
                 } label: {
                     Image(systemName: "chevron.right")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(isHoveringNextMonth ? Color.primary : Color.secondary)
+                        .frame(width: 22, height: 22)
+                        .background(
+                            Color.primary.opacity(isHoveringNextMonth ? 0.12 : 0.05),
+                            in: RoundedRectangle(cornerRadius: 5, style: .continuous)
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 5, style: .continuous)
+                                .strokeBorder(
+                                    Color.primary.opacity(isHoveringNextMonth ? 0.24 : 0.10),
+                                    lineWidth: 0.75
+                                )
+                        )
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.mini)
+                .buttonStyle(.plain)
+                .onHover { isHoveringNextMonth = $0 }
+                .help("Next month")
+                .accessibilityLabel("Next month")
             }
 
             let windowStart = calendar.startOfDay(for: windowStartDay)
@@ -696,7 +1234,9 @@ private struct PlanningMiniMonthCalendarView: View {
             let dayStart = calendar.startOfDay(for: date)
             return dayStart >= windowStart && dayStart < windowEnd
         }()
-        let hasMission = hasMissionsOnDay(date)
+        let dayMissions = missionsOnDay(date)
+        let hasMission = !dayMissions.isEmpty
+        let dayLabel = Self.contextDayFormatter.string(from: date)
 
         return Button {
             onSelectDay(date)
@@ -728,5 +1268,72 @@ private struct PlanningMiniMonthCalendarView: View {
             }
         }
         .buttonStyle(.plain)
+        .contextMenu {
+            Button {
+                onSelectDay(date)
+            } label: {
+                Label("Jump to \(dayLabel)", systemImage: "calendar")
+            }
+
+            Button {
+                onAddMissionOnDay(date)
+            } label: {
+                Label("Add Mission on \(dayLabel)", systemImage: "plus")
+            }
+
+            if let selectedMission,
+               !calendar.isDate(selectedMission.startDate, inSameDayAs: date) {
+                Divider()
+
+                Button {
+                    onCopySelectedMissionToDay(date)
+                } label: {
+                    Label("Copy “\(selectedMission.displayTitle)” to \(dayLabel)", systemImage: "plus.square.on.square")
+                }
+
+                Button {
+                    onMoveSelectedMissionToDay(date)
+                } label: {
+                    Label("Move “\(selectedMission.displayTitle)” to \(dayLabel)", systemImage: "arrow.right")
+                }
+            }
+
+            if hasMission {
+                let countLabel = dayMissions.count == 1 ? "Mission" : "\(dayMissions.count) Missions"
+                Divider()
+
+                Button {
+                    onCopyDayMissions(date, 1)
+                } label: {
+                    Label("Copy \(countLabel) to Next Day", systemImage: "plus.square.on.square")
+                }
+
+                Button {
+                    onCopyDayMissions(date, -1)
+                } label: {
+                    Label("Copy \(countLabel) to Previous Day", systemImage: "plus.square.on.square")
+                }
+
+                Button {
+                    onShiftDayMissions(date, 1)
+                } label: {
+                    Label("Move \(countLabel) to Next Day", systemImage: "chevron.right")
+                }
+
+                Button {
+                    onShiftDayMissions(date, -1)
+                } label: {
+                    Label("Move \(countLabel) to Previous Day", systemImage: "chevron.left")
+                }
+
+                Divider()
+
+                Button(role: .destructive) {
+                    onDeleteDayMissions(date)
+                } label: {
+                    Label("Delete \(countLabel) on \(dayLabel)", systemImage: "trash")
+                }
+            }
+        }
     }
 }
