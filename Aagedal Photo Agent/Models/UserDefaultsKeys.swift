@@ -113,6 +113,8 @@ nonisolated enum UserDefaultsKeys {
     static let rawDecoderVersionPreference = "rawDecoderVersionPreference"
     static let showAllFiles = "showAllFiles" // Legacy preference, retained for migration.
     static let browserFileVisibility = "browserFileVisibility"
+    static let lastPrimaryWorkspaceTab = "lastPrimaryWorkspaceTab"
+    static let planningVisibleDayCount = "planningVisibleDayCount"
     static let thumbnailSortOrder = "thumbnailSortOrder"
     static let thumbnailSortReversed = "thumbnailSortReversed"
     static let thumbnailScale = "thumbnailScale"

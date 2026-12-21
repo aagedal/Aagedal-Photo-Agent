@@ -291,6 +291,18 @@ enum PrimaryWorkspaceTab: String, CaseIterable, Identifiable {
     case analysis = "Analysis"
 
     var id: String { rawValue }
+
+    nonisolated static func loadLastOpened(from store: UserDefaults = AppDefaults.store) -> PrimaryWorkspaceTab {
+        guard let raw = store.string(forKey: UserDefaultsKeys.lastPrimaryWorkspaceTab),
+              let tab = PrimaryWorkspaceTab(rawValue: raw) else {
+            return .organize
+        }
+        return tab
+    }
+
+    nonisolated static func saveLastOpened(_ tab: PrimaryWorkspaceTab, to store: UserDefaults = AppDefaults.store) {
+        store.set(tab.rawValue, forKey: UserDefaultsKeys.lastPrimaryWorkspaceTab)
+    }
 }
 
 extension MainViewMode {
@@ -497,6 +509,9 @@ struct ContentView: View {
     @State private var saveDevelopTemplateIncludesCrop = true
     @AppStorage(UserDefaultsKeys.metadataPanelWidth) private var metadataPanelWidth: Double = 320
     @State private var mainViewMode: MainViewMode = .browser
+    @State private var didRestoreInitialWorkspaceTab = false
+    @State private var pendingImageDependentWorkspaceTab: PrimaryWorkspaceTab?
+    @State private var restoredSessionActiveFolderURL: URL?
     @State private var missionPlanStore = MissionPlanStore.shared
     @State private var planningWorkspaceState = PlanningWorkspaceState()
     @State private var deadlineProfileLibrary: DeadlineProfileLibraryModel
@@ -1504,8 +1519,12 @@ struct ContentView: View {
             }
             .task {
                 guard !uiTestLaunchConfiguration.isEnabled else { return }
-                guard let activeFolder = await panes.restoreSavedSession() else { return }
+                guard let activeFolder = await panes.restoreSavedSession() else {
+                    pendingImageDependentWorkspaceTab = nil
+                    return
+                }
                 guard !Task.isCancelled else { return }
+                restoredSessionActiveFolderURL = activeFolder.standardizedFileURL
                 if sidebarViewModel.hasLoadedFavorites {
                     if !sidebarViewModel.isAtOrBelowFavorite(activeFolder) {
                         sidebarViewModel.revealFolderInSidebar(activeFolder, locations: sidebarLocations)
@@ -1546,6 +1565,31 @@ struct ContentView: View {
                 registerTerminationFlushes()
                 registerBackgroundOperationSources()
                 AnalysisWorkspaceTerminationFlush.shared.register(analysisWorkspaceModel)
+                restoreLastOpenedWorkspaceTabIfNeeded()
+            }
+            .onChange(of: browserViewModel.visibleImages.count) { _, count in
+                guard count > 0 else { return }
+                if let pending = pendingImageDependentWorkspaceTab {
+                    let currentFolder = browserViewModel.currentFolderURL?.standardizedFileURL
+                    if let restoredFolder = restoredSessionActiveFolderURL,
+                       currentFolder != restoredFolder {
+                        pendingImageDependentWorkspaceTab = nil
+                        return
+                    }
+                    pendingImageDependentWorkspaceTab = nil
+                    switch pending {
+                    case .develop:
+                        openEditWorkspace()
+                    case .review:
+                        openCaptionWorkspace()
+                    default:
+                        break
+                    }
+                } else if mainViewMode == .imageAnalysis,
+                          analysisWorkspaceModel.sourceURL == nil,
+                          let image = selectedAnalysisImage {
+                    analysisWorkspaceModel.requestOpen(image)
+                }
             }
     }
 
@@ -1644,6 +1688,7 @@ struct ContentView: View {
                     store: missionPlanStore,
                     state: planningWorkspaceState,
                     templates: templateViewModel.templates,
+                    settingsViewModel: settingsViewModel,
                     activeFolderURL: browserViewModel.currentFolderURL,
                     onOpenFolder: { folderURL in
                         openFolderInActivePane(folderURL, revealInSidebar: true)
@@ -3063,7 +3108,45 @@ struct ContentView: View {
     /// Applies `mainViewMode` and sidebar visibility in one atomic non-animated transaction so
     /// switching views never lays out the incoming workspace twice or triggers per-frame
     /// `NSSplitView` resize reflows on the grid/timeline/toolbar.
-    private func setMainViewMode(_ newMode: MainViewMode) {
+    private func restoreLastOpenedWorkspaceTabIfNeeded() {
+        guard !didRestoreInitialWorkspaceTab else { return }
+        didRestoreInitialWorkspaceTab = true
+        guard !uiTestLaunchConfiguration.isEnabled else { return }
+        let savedTab = PrimaryWorkspaceTab.loadLastOpened()
+        switch savedTab {
+        case .organize:
+            break
+        case .planning:
+            setMainViewMode(.planning, persistPrimaryTab: false)
+        case .deliver:
+            setMainViewMode(.deliver, persistPrimaryTab: false)
+        case .analysis:
+            if let image = selectedAnalysisImage {
+                analysisWorkspaceModel.requestOpen(image)
+            } else {
+                analysisWorkspaceModel.clearForEmptySelection()
+            }
+            setMainViewMode(.imageAnalysis, persistPrimaryTab: false)
+        case .develop, .review:
+            if browserViewModel.visibleImages.contains(where: \.isImageFile) {
+                if savedTab == .develop {
+                    openEditWorkspace()
+                } else {
+                    openCaptionWorkspace()
+                }
+            } else {
+                pendingImageDependentWorkspaceTab = savedTab
+            }
+        }
+    }
+
+    private func setMainViewMode(_ newMode: MainViewMode, persistPrimaryTab: Bool = true) {
+        if persistPrimaryTab {
+            pendingImageDependentWorkspaceTab = nil
+            if !uiTestLaunchConfiguration.isEnabled, let tab = newMode.primaryWorkspaceTab {
+                PrimaryWorkspaceTab.saveLastOpened(tab)
+            }
+        }
         let oldUsesFocused = Self.usesFocusedWorkspace(mainViewMode)
         let newUsesFocused = Self.usesFocusedWorkspace(newMode)
         let targetVisibility: NavigationSplitViewVisibility?

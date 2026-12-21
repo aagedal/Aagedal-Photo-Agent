@@ -570,4 +570,168 @@ struct PlannedMissionTests {
         )
         #expect(suggestionsDateOnly.first?.reason == .sameCaptureDay)
     }
+
+    @Test("Copy to next/previous day and copy/move to specific calendar day preserve metadata and time")
+    func planningCopyAndMoveToDayActions() {
+        var meta = IPTCMetadata()
+        meta.city = "Oslo"
+        meta.latitude = 59.9139
+        meta.longitude = 10.7522
+        let original = PlannedMission(
+            title: "Press Briefing",
+            startDate: utcDate(2026, 12, 22, 13, 15),
+            endDate: utcDate(2026, 12, 22, 15, 45),
+            colorHex: MissionColorPreset.teal.rawValue,
+            metadata: meta,
+            includeGPS: true,
+            prioritizedPeople: [MissionPerson(name: "Ola Nordmann")],
+            shootNotes: "Entrance B",
+            linkedFolderPaths: ["/tmp/ingested"]
+        )
+
+        let nextDayCopy = PlanningMissionActions.copied(original, byDays: 1, calendar: fixedCalendar)
+        #expect(nextDayCopy.id != original.id)
+        #expect(nextDayCopy.startDate == utcDate(2026, 12, 23, 13, 15))
+        #expect(nextDayCopy.endDate == utcDate(2026, 12, 23, 15, 45))
+        #expect(nextDayCopy.metadata.city == "Oslo")
+        #expect(nextDayCopy.metadata.latitude == 59.9139)
+        #expect(nextDayCopy.includeGPS == true)
+        #expect(nextDayCopy.prioritizedPeople.count == 1)
+        #expect(nextDayCopy.shootNotes == "Entrance B")
+        #expect(nextDayCopy.linkedFolderPaths.isEmpty)
+
+        let targetDay = utcDate(2027, 1, 5, 0, 0)
+        let copiedToDate = PlanningMissionActions.copied(original, toDay: targetDay, calendar: fixedCalendar)
+        #expect(copiedToDate.id != original.id)
+        #expect(copiedToDate.startDate == utcDate(2027, 1, 5, 13, 15))
+        #expect(copiedToDate.endDate == utcDate(2027, 1, 5, 15, 45))
+        #expect(copiedToDate.linkedFolderPaths.isEmpty)
+
+        let movedToDate = PlanningMissionActions.moved(original, toDay: targetDay, calendar: fixedCalendar)
+        #expect(movedToDate.id == original.id)
+        #expect(movedToDate.startDate == utcDate(2027, 1, 5, 13, 15))
+        #expect(movedToDate.endDate == utcDate(2027, 1, 5, 15, 45))
+    }
+
+    @Test("Mini calendar month/year dropdown helpers switch month and year cleanly")
+    func calendarMonthYearNavigationHelpers() {
+        let dec2026 = utcDate(2026, 12, 21, 0, 0)
+
+        let march2026 = PlanningCalendarNavigation.date(
+            settingMonth: 3,
+            in: dec2026,
+            calendar: fixedCalendar
+        )
+        let marchComps = fixedCalendar.dateComponents([.year, .month, .day], from: march2026)
+        #expect(marchComps.year == 2026)
+        #expect(marchComps.month == 3)
+        #expect(marchComps.day == 1)
+
+        let dec2028 = PlanningCalendarNavigation.date(
+            settingYear: 2028,
+            in: dec2026,
+            calendar: fixedCalendar
+        )
+        let dec2028Comps = fixedCalendar.dateComponents([.year, .month, .day], from: dec2028)
+        #expect(dec2028Comps.year == 2028)
+        #expect(dec2028Comps.month == 12)
+        #expect(dec2028Comps.day == 1)
+
+        let years = PlanningCalendarNavigation.yearOptions(
+            around: dec2028,
+            referenceDate: dec2026,
+            calendar: fixedCalendar
+        )
+        #expect(years.contains(2026))
+        #expect(years.contains(2028))
+        #expect(years.first == 2021)
+        #expect(years.last == 2038)
+    }
+
+    @Test("Timeline totalTracksHeight fits visible days tightly without vertical slack")
+    @MainActor
+    func timelineTotalTracksHeightFitsVisibleDaysTightly() {
+        let tempFile = FileManager.default.temporaryDirectory
+            .appendingPathComponent("TimelineHeight-\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: tempFile) }
+        let store = MissionPlanStore(storageURL: tempFile)
+        let startDay = utcDate(2026, 12, 21, 0, 0)
+
+        // 7 single-lane days: 7 * 56 + 6 dividers = 398pt.
+        let sevenDayHeight = PlanningTimelineView.totalTracksHeight(
+            store: store,
+            windowStartDay: startDay,
+            visibleDayCount: 7,
+            baseTrackHeight: 56,
+            calendar: fixedCalendar
+        )
+        #expect(sevenDayHeight == CGFloat(7 * 56 + 6))
+
+        // 5 single-lane days: 5 * 56 + 4 dividers = 284pt.
+        let fiveDayHeight = PlanningTimelineView.totalTracksHeight(
+            store: store,
+            windowStartDay: startDay,
+            visibleDayCount: 5,
+            baseTrackHeight: 56,
+            calendar: fixedCalendar
+        )
+        #expect(fiveDayHeight == CGFloat(5 * 56 + 4))
+
+        // Adding two overlapping shoots on Tue 22 adds exactly one 56pt sub-lane.
+        store.upsert(PlannedMission(
+            title: "Overlap A",
+            startDate: utcDate(2026, 12, 22, 10, 0),
+            endDate: utcDate(2026, 12, 22, 14, 0)
+        ))
+        store.upsert(PlannedMission(
+            title: "Overlap B",
+            startDate: utcDate(2026, 12, 22, 12, 0),
+            endDate: utcDate(2026, 12, 22, 15, 0)
+        ))
+        let expandedHeight = PlanningTimelineView.totalTracksHeight(
+            store: store,
+            windowStartDay: startDay,
+            visibleDayCount: 7,
+            baseTrackHeight: 56,
+            calendar: fixedCalendar
+        )
+        #expect(expandedHeight == sevenDayHeight + 56)
+    }
+
+    @Test("Planning day span defaults to 5 days and persists 3, 5, and 7 day choices")
+    func planningDaySpanPersistence() throws {
+        let suiteName = "PlanningDaySpanTests-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        #expect(PlanningDaySpanOption.allCases.map(\.rawValue) == [3, 5, 7])
+        #expect(PlanningDaySpanOption.load(from: defaults) == 5)
+
+        PlanningDaySpanOption.save(3, to: defaults)
+        #expect(PlanningDaySpanOption.load(from: defaults) == 3)
+
+        PlanningDaySpanOption.save(7, to: defaults)
+        #expect(PlanningDaySpanOption.load(from: defaults) == 7)
+
+        // Unsupported values normalize safely back to the 5-day default.
+        defaults.set(14, forKey: UserDefaultsKeys.planningVisibleDayCount)
+        #expect(PlanningDaySpanOption.load(from: defaults) == 5)
+    }
+
+    @Test("Last opened primary workspace tab defaults to Organize and persists across launches")
+    func lastOpenedPrimaryWorkspaceTabPersistence() throws {
+        let suiteName = "LastWorkspaceTabTests-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        #expect(PrimaryWorkspaceTab.loadLastOpened(from: defaults) == .organize)
+
+        for tab in PrimaryWorkspaceTab.allCases {
+            PrimaryWorkspaceTab.saveLastOpened(tab, to: defaults)
+            #expect(PrimaryWorkspaceTab.loadLastOpened(from: defaults) == tab)
+        }
+
+        defaults.set("UnknownTab", forKey: UserDefaultsKeys.lastPrimaryWorkspaceTab)
+        #expect(PrimaryWorkspaceTab.loadLastOpened(from: defaults) == .organize)
+    }
 }
