@@ -68,6 +68,7 @@ struct SettingsView: View {
     @State private var structuredPersonShownHasUnsavedChanges = false
     @State private var pendingStructuredPersonShownImportURL: URL?
     @State private var showClearStructuredPersonShownConfirmation = false
+    @AppStorage(UserDefaultsKeys.browserAlwaysShowSubfolders) private var browserAlwaysShowSubfolders = false
     @AppStorage(UserDefaultsKeys.structuredPersonShownCategoriesAsKeywords) private var structuredPersonShownCategoriesAsKeywords = false
 
     enum MetadataSettingsSubtab: String, CaseIterable, Identifiable {
@@ -231,7 +232,7 @@ struct SettingsView: View {
         /// Search only built-in labels; never inspect private libraries or saved credentials.
         var searchTerms: [String] {
             switch self {
-            case .general: ["External Editor", "Open in Editor", "Command+E", "Default Editor", "Browser", "File visibility", "Preview", "Always show original thumbnails"]
+            case .general: ["External Editor", "Open in Editor", "Command+E", "Default Editor", "Browser", "File visibility", "Always show sub-folders in browser", "Sub-folders", "Preview", "Always show original thumbnails"]
             case .rawDecoding: ["Decode Profile", "Dynamic Range", "Render RAW images as HDR", "Apple RAW Decoder", "Decoder version"]
             case .transcription: ["Transcription provider", "Voice memo", "Whisper model", "Download models", "Remove Downloaded Model", "Custom FFmpeg Whisper", "Transcription language", "Translate speech into English", "Request GPU acceleration"]
             case .descriptionAssistant: ["AI caption", "Local language model", "Description generation", "Description Model", "Provider", "Installed model", "Description Presets", "Preset name", "Model setup", "GPU acceleration"]
@@ -688,6 +689,11 @@ struct SettingsView: View {
                     ForEach(BrowserFileVisibility.allCases, id: \.self) { mode in Text(mode.title).tag(mode) }
                 }
                 Text("Media includes photos, Photoshop documents (PSD/PSB), and videos. Other files appear with their system icon.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+
+                Toggle("Always show sub-folders in browser", isOn: $browserAlwaysShowSubfolders)
+                Text("Shows a sub-folder strip above the image grid whenever the open folder contains sub-folders. When off, sub-folders are still suggested whenever an open folder has no images.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }

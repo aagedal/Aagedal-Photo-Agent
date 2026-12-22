@@ -2,6 +2,8 @@ import SwiftUI
 
 struct BrowserView: View {
     @Bindable var viewModel: BrowserViewModel
+    @AppStorage(UserDefaultsKeys.browserAlwaysShowSubfolders)
+    private var alwaysShowSubfolders = false
     @State private var extractionVideo: ExtractionVideo?
     @State private var descriptionBatchURLs: [URL] = []
     @State private var showingDescriptionBatch = false
@@ -91,6 +93,10 @@ struct BrowserView: View {
                         viewModel.folderLoadErrorMessage = nil
                     }
                 }
+            } else if viewModel.currentFolderURL != nil,
+                      viewModel.iCloudDownloadNotice == nil,
+                      !viewModel.currentFolderSubfolders.isEmpty {
+                emptyFolderSubfoldersView(subfolders: viewModel.currentFolderSubfolders)
             } else {
                 ContentUnavailableView {
                     if viewModel.iCloudDownloadNotice != nil {
@@ -124,42 +130,105 @@ struct BrowserView: View {
                 }
             }
         } else {
-            ZStack {
-                CollectionViewGridRepresentable(
-                    viewModel: viewModel,
-                    onFocus: onFocus,
-                    isActivePane: isActivePane,
-                    onImproveDescriptions: presentDescriptionBatch,
-                    onExtractVideoStills: { url in extractionVideo = ExtractionVideo(url: url) }
-                )
+            VStack(spacing: 0) {
+                if alwaysShowSubfolders, !viewModel.currentFolderSubfolders.isEmpty {
+                    BrowserSubfoldersBar(
+                        subfolders: viewModel.currentFolderSubfolders,
+                        onOpenSubfolder: { subfolder in
+                            viewModel.loadFolder(url: subfolder, revealInSidebar: true)
+                        }
+                    )
+                    Divider()
+                }
 
-                // Bottom-left overlays isolated so progress/selection/count ticks don't
-                // invalidate `BrowserView.body` or `CollectionViewGridRepresentable`.
-                BrowserBottomLeftOverlays(
-                    viewModel: viewModel,
-                    faceRecognitionViewModel: faceRecognitionViewModel
-                )
+                ZStack {
+                    CollectionViewGridRepresentable(
+                        viewModel: viewModel,
+                        onFocus: onFocus,
+                        isActivePane: isActivePane,
+                        onImproveDescriptions: presentDescriptionBatch,
+                        onExtractVideoStills: { url in extractionVideo = ExtractionVideo(url: url) }
+                    )
 
-                // Thumbnail size slider isolated so dragging doesn't re-evaluate `BrowserView.body`.
-                BrowserThumbnailScaleSlider(viewModel: viewModel)
+                    // Bottom-left overlays isolated so progress/selection/count ticks don't
+                    // invalidate `BrowserView.body` or `CollectionViewGridRepresentable`.
+                    BrowserBottomLeftOverlays(
+                        viewModel: viewModel,
+                        faceRecognitionViewModel: faceRecognitionViewModel
+                    )
 
-                if viewModel.visibleImageCount == 0 {
-                    ContentUnavailableView {
-                        Label("No Results", systemImage: "magnifyingglass")
-                    } description: {
-                        Text("No images match the current search or filters.")
-                    } actions: {
-                        if viewModel.isFilteringActive {
-                            Button("Clear Filters") {
-                                viewModel.clearFilters()
+                    // Thumbnail size slider isolated so dragging doesn't re-evaluate `BrowserView.body`.
+                    BrowserThumbnailScaleSlider(viewModel: viewModel)
+
+                    if viewModel.visibleImageCount == 0 {
+                        ContentUnavailableView {
+                            Label("No Results", systemImage: "magnifyingglass")
+                        } description: {
+                            Text("No images match the current search or filters.")
+                        } actions: {
+                            if viewModel.isFilteringActive {
+                                Button("Clear Filters") {
+                                    viewModel.clearFilters()
+                                }
                             }
                         }
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .background(Color(nsColor: .windowBackgroundColor))
                     }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .background(Color(nsColor: .windowBackgroundColor))
                 }
             }
         }
+    }
+
+    @ViewBuilder
+    private func emptyFolderSubfoldersView(subfolders: [URL]) -> some View {
+        let folderName = viewModel.currentFolderName ?? viewModel.currentFolderURL?.lastPathComponent ?? "This Folder"
+        ScrollView {
+            VStack(spacing: 18) {
+                VStack(spacing: 6) {
+                    Image(systemName: "folder")
+                        .font(.system(size: 36))
+                        .foregroundStyle(.secondary)
+                    Text("No Images in \(folderName)")
+                        .font(.title3.weight(.semibold))
+                    Text("This folder contains \(subfolders.count) \(subfolders.count == 1 ? "sub-folder" : "sub-folders"). Choose one to open:")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                }
+
+                LazyVGrid(
+                    columns: [GridItem(.adaptive(minimum: 150, maximum: 220), spacing: 10)],
+                    spacing: 10
+                ) {
+                    ForEach(subfolders, id: \.self) { subfolder in
+                        BrowserSubfolderSuggestionCard(subfolder: subfolder) {
+                            viewModel.loadFolder(url: subfolder, revealInSidebar: true)
+                        }
+                    }
+                }
+                .frame(maxWidth: 720)
+
+                HStack(spacing: 10) {
+                    if viewModel.fileVisibility == .photos {
+                        Button("Show Videos & Other Media") {
+                            if let selectFileVisibility {
+                                selectFileVisibility(.media)
+                            } else {
+                                viewModel.fileVisibility = .media
+                            }
+                        }
+                    }
+                    Button("Open Another Folder") {
+                        viewModel.openFolder()
+                    }
+                }
+                .controlSize(.regular)
+            }
+            .padding(28)
+            .frame(maxWidth: .infinity)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     private func presentDescriptionBatch() {
@@ -336,6 +405,8 @@ struct BrowserSortOrderMenu: View {
 struct BrowserFilterMenu: View {
     @Bindable var viewModel: BrowserViewModel
     let includesFileVisibility: Bool
+    @AppStorage(UserDefaultsKeys.browserAlwaysShowSubfolders)
+    private var alwaysShowSubfolders = false
 
     var body: some View {
         Menu {
@@ -345,6 +416,7 @@ struct BrowserFilterMenu: View {
                         Text(mode.title).tag(mode)
                     }
                 }
+                Toggle("Always Show Sub-folders", isOn: $alwaysShowSubfolders)
                 Divider()
             }
 
@@ -559,5 +631,105 @@ private struct BrowserThumbnailScaleSlider: View {
                 .padding(8)
             }
         }
+    }
+}
+
+/// Clickable folder card shown in the browse pane when an open folder has no images but contains sub-folders.
+private struct BrowserSubfolderSuggestionCard: View {
+    let subfolder: URL
+    let onOpen: () -> Void
+    @State private var isHovering = false
+
+    var body: some View {
+        Button(action: onOpen) {
+            HStack(spacing: 10) {
+                Image(systemName: "folder.fill")
+                    .font(.title2)
+                    .foregroundStyle(Color.accentColor)
+                Text(subfolder.lastPathComponent)
+                    .font(.callout.weight(.medium))
+                    .foregroundStyle(.primary)
+                    .lineLimit(2)
+                    .multilineTextAlignment(.leading)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                Image(systemName: "chevron.right")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.tertiary)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 10)
+            .background(
+                Color.primary.opacity(isHovering ? 0.09 : 0.045),
+                in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .stroke(
+                        isHovering ? Color.accentColor.opacity(0.45) : Color.primary.opacity(0.10),
+                        lineWidth: 1
+                    )
+            )
+        }
+        .buttonStyle(.plain)
+        .onHover { isHovering = $0 }
+        .help("Open \(subfolder.lastPathComponent)")
+        .contextMenu {
+            Button("Open") { onOpen() }
+            Button("Reveal in Finder") {
+                NSWorkspace.shared.activateFileViewerSelecting([subfolder])
+            }
+        }
+    }
+}
+
+/// Compact horizontal strip pinned above the thumbnail grid when "Always show sub-folders" is enabled.
+private struct BrowserSubfoldersBar: View {
+    let subfolders: [URL]
+    let onOpenSubfolder: (URL) -> Void
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Label("Sub-folders (\(subfolders.count))", systemImage: "folder")
+                .font(.caption.weight(.medium))
+                .foregroundStyle(.secondary)
+                .fixedSize()
+
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    ForEach(subfolders, id: \.self) { subfolder in
+                        Button {
+                            onOpenSubfolder(subfolder)
+                        } label: {
+                            HStack(spacing: 5) {
+                                Image(systemName: "folder.fill")
+                                    .font(.caption)
+                                    .foregroundStyle(Color.accentColor)
+                                Text(subfolder.lastPathComponent)
+                                    .font(.caption.weight(.medium))
+                                    .lineLimit(1)
+                            }
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 4)
+                            .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                    .stroke(Color.primary.opacity(0.10), lineWidth: 1)
+                            )
+                        }
+                        .buttonStyle(.plain)
+                        .help("Open \(subfolder.lastPathComponent)")
+                        .contextMenu {
+                            Button("Open") { onOpenSubfolder(subfolder) }
+                            Button("Reveal in Finder") {
+                                NSWorkspace.shared.activateFileViewerSelecting([subfolder])
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 6)
+        .background(Color(nsColor: .controlBackgroundColor).opacity(0.65))
     }
 }

@@ -19,6 +19,7 @@ struct SettingsSearchTests {
     func controlLabels() {
         #expect(Section.metadata.matches("place-name language"))
         #expect(Section.general.matches("thumbnails"))
+        #expect(Section.general.matches("sub-folders"))
         #expect(Section.transcription.matches("whisper"))
         #expect(Section.signing.matches("certificate"))
         #expect(Section.automation.matches("MCP"))

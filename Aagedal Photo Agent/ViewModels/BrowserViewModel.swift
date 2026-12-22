@@ -310,6 +310,14 @@ final class BrowserViewModel {
     @ObservationIgnored private var similarityRequestID = UUID()
     var favoriteFolders: [FavoriteFolder] = []
     var subfoldersByOpenFolder: [URL: [URL]] = [:]
+
+    /// Direct non-hidden sub-folders of the currently open folder (populated when the folder loads).
+    var currentFolderSubfolders: [URL] {
+        guard let url = currentFolderURL else { return [] }
+        return subfoldersByOpenFolder[url]
+            ?? subfoldersByOpenFolder[url.standardizedFileURL]
+            ?? []
+    }
     var expandedFavoriteFolders: Set<FavoriteFolderExpansion> = []
     var expandedLocationFolders: Set<URL> = []
     /// Latest folder the Locations tree expanded to; the sidebar scrolls it into view.
