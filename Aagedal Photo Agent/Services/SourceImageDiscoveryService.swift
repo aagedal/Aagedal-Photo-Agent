@@ -403,20 +403,28 @@ nonisolated struct SonyDualCardVoiceMemoAssociationService: Sendable {
         primaryMemoFileDates: [URL: Date],
         companionMemoFileDates: [URL: Date]
     ) -> VoiceMemoAssociationReport {
-        let primary = Self.unique(primaryImages)
-        let companion = Self.unique(companionImages)
-        let allImages = Self.unique(primary + companion)
-        let canonicalPrimaryMemoDates = Self.canonicalDates(primaryMemoFileDates)
-        let canonicalCompanionMemoDates = Self.canonicalDates(companionMemoFileDates)
-        let canonicalMemoDates = canonicalPrimaryMemoDates.merging(
-            canonicalCompanionMemoDates,
-            uniquingKeysWith: min
-        )
+        associate(sources: [
+            (images: primaryImages, memoFileDates: primaryMemoFileDates),
+            (images: companionImages, memoFileDates: companionMemoFileDates),
+        ])
+    }
+
+    /// Associates Sony voice memos across two or more independent media sources, keeping the
+    /// same-source anchor invariant strictly scoped to each source bucket.
+    func associate(
+        sources: [(images: [SonyVoiceMemoImageEvidence], memoFileDates: [URL: Date])]
+    ) -> VoiceMemoAssociationReport {
+        let perSourceImages = sources.map { Self.unique($0.images) }
+        let perSourceMemoDates = sources.map { Self.canonicalDates($0.memoFileDates) }
+        let allImages = Self.unique(perSourceImages.flatMap { $0 })
+        var canonicalMemoDates: [URL: Date] = [:]
+        for sourceMemoDates in perSourceMemoDates {
+            canonicalMemoDates.merge(sourceMemoDates, uniquingKeysWith: min)
+        }
         let memoURLs = Array(canonicalMemoDates.keys)
 
         let imagesByStem = Dictionary(grouping: allImages) { Self.stem($0.url) }
-        let primaryByStem = Dictionary(grouping: primary) { Self.stem($0.url) }
-        let companionByStem = Dictionary(grouping: companion) { Self.stem($0.url) }
+        let perSourceByStem = perSourceImages.map { Dictionary(grouping: $0) { Self.stem($0.url) } }
         let memosByStem = Dictionary(grouping: memoURLs) { Self.stem($0) }
 
         var associations: [VoiceMemoAssociation] = []
@@ -441,10 +449,11 @@ nonisolated struct SonyDualCardVoiceMemoAssociationService: Sendable {
                 Self.variantKind($0.url)
             }.values.contains { $0.count > 1 }
             let memoHasSameSourceAnchor: Bool
-            if let memoURL, canonicalPrimaryMemoDates[memoURL] != nil {
-                memoHasSameSourceAnchor = !(primaryByStem[stem] ?? []).isEmpty
-            } else if let memoURL, canonicalCompanionMemoDates[memoURL] != nil {
-                memoHasSameSourceAnchor = !(companionByStem[stem] ?? []).isEmpty
+            if let memoURL {
+                memoHasSameSourceAnchor = perSourceMemoDates.indices.contains { index in
+                    perSourceMemoDates[index][memoURL] != nil
+                        && !(perSourceByStem[index][stem] ?? []).isEmpty
+                }
             } else {
                 memoHasSameSourceAnchor = false
             }

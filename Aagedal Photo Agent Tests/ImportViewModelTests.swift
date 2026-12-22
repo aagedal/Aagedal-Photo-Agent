@@ -675,9 +675,9 @@ struct ImportSourceDiscoveryServiceTests {
             ),
             encoding: .utf8
         )
-        let functionStart = try #require(source.range(of: "    private func scanVoiceMemoSource(url: URL)"))
+        let functionStart = try #require(source.range(of: "    private func scanAdditionalSource(url: URL)"))
         let functionEnd = try #require(source.range(
-            of: "    // MARK: - Destination Selection",
+            of: "    private func refreshVoiceMemoAssociations()",
             range: functionStart.upperBound..<source.endIndex
         ))
         let functionSource = String(source[functionStart.lowerBound..<functionEnd.lowerBound])
@@ -4153,5 +4153,87 @@ struct ImportTimeEstimateTests {
         #expect(ImportTimeEstimate.text(forSecondsLeft: 250) == "About 4 min left")
         #expect(ImportTimeEstimate.text(forSecondsLeft: 3600) == "About 1 h left")
         #expect(ImportTimeEstimate.text(forSecondsLeft: 5400) == "About 1 h 30 min left")
+    }
+}
+
+@Suite("Pre-beta import regression fixes")
+struct ImportPreBetaRegressionTests {
+    @Test("CopyResult.hasMismatch reports verification mismatches on additional backup legs")
+    func hasMismatchIncludesAdditionalBackups() {
+        let source = URL(fileURLWithPath: "/card/DSC00001.ARW")
+        let result = ImportCopyService.CopyResult(
+            id: UUID(),
+            source: source,
+            primary: .copied(URL(fileURLWithPath: "/dest/DSC00001.ARW"), wasRenamed: false, wasReplaced: false, hash: Data()),
+            primaryVerification: .verified,
+            backup: .copied(URL(fileURLWithPath: "/b1/DSC00001.ARW"), wasRenamed: false, wasReplaced: false, hash: Data()),
+            backupVerification: .verified,
+            additionalBackups: [
+                .init(
+                    outcome: .copied(URL(fileURLWithPath: "/b2/DSC00001.ARW"), wasRenamed: false, wasReplaced: false, hash: Data()),
+                    verification: .mismatch(expected: Data([1]), got: Data([2]))
+                )
+            ]
+        )
+        #expect(result.hasMismatch)
+    }
+
+    @Test("Cross-source duplicate detector keeps same-source subfolder duplicates and respects source order")
+    func crossSourceDuplicatesPreserveSameSourceCopiesAndOrder() async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("CrossSourceDupTests-\(UUID().uuidString)", isDirectory: true)
+        let primary = root.appendingPathComponent("CardA", isDirectory: true)
+        let companion1 = root.appendingPathComponent("CardZ", isDirectory: true)
+        let companion1SubA = companion1.appendingPathComponent("100MSDCF", isDirectory: true)
+        let companion1SubB = companion1.appendingPathComponent("101MSDCF", isDirectory: true)
+        let companion2 = root.appendingPathComponent("CardB", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        try FileManager.default.createDirectory(at: primary, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: companion1SubA, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: companion1SubB, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: companion2, withIntermediateDirectories: true)
+
+        let bytes = Data(repeating: 0x42, count: 128)
+        let c1a = companion1SubA.appendingPathComponent("DSC00001.JPG")
+        let c1b = companion1SubB.appendingPathComponent("DSC00001.JPG")
+        let c2 = companion2.appendingPathComponent("DSC00001.JPG")
+        try bytes.write(to: c1a)
+        try bytes.write(to: c1b)
+        try bytes.write(to: c2)
+
+        // Companion 1 (CardZ) was added before Companion 2 (CardB) even though CardB sorts earlier.
+        // Both files inside CardZ must stay (same-source copies), while CardB's copy is dropped.
+        let duplicates = try #require(await ImportCrossSourceDuplicateDetector.duplicates(
+            companionFiles: [c1a, c1b, c2],
+            primaryFiles: [],
+            primaryRoot: primary,
+            companionRoot: companion1,
+            additionalCompanionRoots: [companion2],
+            companionFileGroups: [[c1a, c1b], [c2]]
+        ))
+        #expect(!duplicates.contains(c1a))
+        #expect(!duplicates.contains(c1b))
+        #expect(duplicates.contains(c2))
+    }
+
+    @Test("Multi-source voice-memo association requires same-source anchor per source bucket")
+    func multiSourceVoiceMemoAnchorIsPerSource() {
+        let captureDate = Date(timeIntervalSince1970: 1_700_000_000)
+        let memoDate = captureDate.addingTimeInterval(5)
+        let imageOnSource2 = SonyVoiceMemoImageEvidence(
+            url: URL(fileURLWithPath: "/card2/DSC00001.ARW"),
+            captureSignature: "SONY|ILCE-1|Ver.2.0|2026:12:22 10:00:00|123|+01:00",
+            capturedAt: captureDate
+        )
+        let orphanMemoOnSource3 = URL(fileURLWithPath: "/card3/DSC00001.WAV")
+
+        let report = SonyDualCardVoiceMemoAssociationService().associate(sources: [
+            (images: [], memoFileDates: [:]),
+            (images: [imageOnSource2], memoFileDates: [:]),
+            (images: [], memoFileDates: [orphanMemoOnSource3: memoDate]),
+        ])
+        #expect(report.associations.isEmpty)
+        #expect(report.ambiguous.count == 1)
     }
 }

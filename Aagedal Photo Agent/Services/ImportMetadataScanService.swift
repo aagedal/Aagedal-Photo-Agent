@@ -56,7 +56,17 @@ actor ImportCaptureDateScanService {
         self.modificationDateReader = modificationDateReader
     }
 
-    func scan(_ files: [URL]) -> Result {
+    func scan(_ files: [URL], securityScopedRoots: [URL] = []) -> Result {
+        var startedRoots: [URL] = []
+        for root in securityScopedRoots where root.startAccessingSecurityScopedResource() {
+            startedRoots.append(root)
+        }
+        defer {
+            for root in startedRoots.reversed() {
+                root.stopAccessingSecurityScopedResource()
+            }
+        }
+
         var fileToDateKey: [URL: String] = [:]
         var fileToTimestamp: [URL: Date] = [:]
         var processedFiles: [URL] = []
@@ -201,6 +211,13 @@ actor ImportFolderSuggestionService {
     }
 
     func suggestions(for dates: Set<String>, under destinationBaseURL: URL) -> Result {
+        let didStartAccessing = destinationBaseURL.startAccessingSecurityScopedResource()
+        defer {
+            if didStartAccessing {
+                destinationBaseURL.stopAccessingSecurityScopedResource()
+            }
+        }
+
         let requestedDates = dates.sorted()
         var completedDateCount = 0
         var suggestions: [String: [URL]] = [:]

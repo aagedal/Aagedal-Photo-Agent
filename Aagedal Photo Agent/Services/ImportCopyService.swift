@@ -276,7 +276,15 @@ actor ImportCopyService {
                backupLegs.contains(where: { $0.skipReason == nil }) {
                 var legResults: [BackupLegResult] = []
                 legResults.reserveCapacity(backupLegs.count)
+                var cancelled = false
                 for leg in backupLegs {
+                    if cancelled {
+                        legResults.append(BackupLegResult(
+                            outcome: .failed("Backup cancelled."),
+                            verification: .failed("Backup cancelled.")
+                        ))
+                        continue
+                    }
                     if let legSkip = leg.skipReason {
                         legResults.append(BackupLegResult(outcome: .skipped(legSkip), verification: .skipped))
                         continue
@@ -293,7 +301,22 @@ actor ImportCopyService {
                         )
                         legResults.append(BackupLegResult(outcome: outcome, verification: verification))
                     } catch is CancellationError {
-                        throw CancellationError()
+                        let hasCommittedBackup = legResults.contains {
+                            if case .copied = $0.outcome { return true }
+                            return false
+                        }
+                        if hasCommittedBackup {
+                            // Earlier backup legs already promoted to disk. Publish their durable
+                            // outcomes before `run` stops on cancellation so progress and history
+                            // reconcile every committed file.
+                            cancelled = true
+                            legResults.append(BackupLegResult(
+                                outcome: .failed("Backup cancelled."),
+                                verification: .failed("Backup cancelled.")
+                            ))
+                        } else {
+                            throw CancellationError()
+                        }
                     } catch {
                         copyLog.warning("Backup copy failed for \(job.source.lastPathComponent, privacy: .private(mask: .hash)): \(error.localizedDescription, privacy: .private)")
                         legResults.append(BackupLegResult(outcome: .failed(error.localizedDescription), verification: .skipped))
@@ -829,6 +852,9 @@ nonisolated extension ImportCopyService.CopyResult {
     var hasMismatch: Bool {
         if case .mismatch = primaryVerification { return true }
         if let bv = backupVerification, case .mismatch = bv { return true }
-        return false
+        return additionalBackups.contains {
+            if case .mismatch = $0.verification { return true }
+            return false
+        }
     }
 }
