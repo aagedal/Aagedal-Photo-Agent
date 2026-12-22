@@ -778,7 +778,17 @@ struct AnonymizerMultiPassRenderingTests {
 
     @Test("each film-emulation control changes offscreen render pixels")
     func filmEmulationControlsRenderOffscreen() throws {
-        let source = try checkerboard()
+        // Use high-contrast bright/dark squares so highlight-driven effects (bloom, halation)
+        // genuinely exceed their linear-luminance thresholds rather than relying on edge aliasing.
+        let source = try #require(CIFilter(
+            name: "CICheckerboardGenerator",
+            parameters: [
+                "inputColor0": CIColor(red: 0.04, green: 0.06, blue: 0.12, alpha: 1),
+                "inputColor1": CIColor(red: 0.95, green: 0.95, blue: 0.95, alpha: 1),
+                "inputWidth": 16.0,
+                "inputSharpness": 1.0,
+            ]
+        )?.outputImage?.cropped(to: extent))
         let baseline = source
         let effects: [(String, FilmEmulationSettings)] = [
             ("grain", FilmEmulationSettings(grain: 80)),
