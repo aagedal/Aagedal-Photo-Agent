@@ -6,6 +6,11 @@ import SwiftUI
 /// cannot take keyboard focus, so choosing a row never races a blur commit.
 final class FaceGroupNameTextField: NSTextField, NSTextFieldDelegate {
     var candidates: [String] = []
+    /// Folder-linked prioritized people (Mission + Match Roster), kept pinned at the top and
+    /// shown immediately on focus before the user starts typing.
+    var prioritizedCandidates: [(name: String, badge: String?)] = []
+    /// Normalized names already assigned to other face groups in this folder.
+    var dimmedNormalizedNames: Set<String> = []
     var onCommit: ((String) -> Void)?
     var onCancel: (() -> Void)?
     private(set) var visibleSuggestions: [ApprovedListSuggestion] = []
@@ -49,26 +54,58 @@ final class FaceGroupNameTextField: NSTextField, NSTextFieldDelegate {
     /// AppKit doesn't subscribe to Observable services automatically. Keep the
     /// active edit in sync when the initial disk load or a list import completes.
     func observeCandidates(_ provider: @escaping @MainActor () -> [String]) {
+        observeSuggestions(
+            prioritized: { [] },
+            dimmed: { [] },
+            other: provider
+        )
+    }
+
+    /// Observes prioritized folder candidates (Mission + Match Roster), already-assigned group
+    /// names, and global fallback candidates together.
+    func observeSuggestions(
+        prioritized: @escaping @MainActor () -> [(name: String, badge: String?)],
+        dimmed: @escaping @MainActor () -> Set<String>,
+        other: @escaping @MainActor () -> [String]
+    ) {
         candidateObservationGeneration &+= 1
         suppressCandidateRefresh = false
-        trackCandidates(provider, generation: candidateObservationGeneration)
+        trackSuggestions(
+            prioritized: prioritized,
+            dimmed: dimmed,
+            other: other,
+            generation: candidateObservationGeneration
+        )
     }
 
     func stopObservingCandidates() {
         candidateObservationGeneration &+= 1
     }
 
-    private func trackCandidates(_ provider: @escaping @MainActor () -> [String], generation: Int) {
+    private func trackSuggestions(
+        prioritized: @escaping @MainActor () -> [(name: String, badge: String?)],
+        dimmed: @escaping @MainActor () -> Set<String>,
+        other: @escaping @MainActor () -> [String],
+        generation: Int
+    ) {
         guard candidateObservationGeneration == generation else { return }
-        candidates = withObservationTracking {
-            provider()
+        let snapshot = withObservationTracking {
+            (prioritized(), dimmed(), other())
         } onChange: { [weak self] in
             // Observation fires before the new value is installed. Read it on
             // the next main-queue turn, and discard callbacks from older edits.
             DispatchQueue.main.async { [weak self] in
-                self?.trackCandidates(provider, generation: generation)
+                self?.trackSuggestions(
+                    prioritized: prioritized,
+                    dimmed: dimmed,
+                    other: other,
+                    generation: generation
+                )
             }
         }
+        prioritizedCandidates = snapshot.0
+        dimmedNormalizedNames = snapshot.1
+        candidates = snapshot.2
         if !suppressCandidateRefresh,
            !((currentEditor() as? NSTextView)?.hasMarkedText() ?? false) {
             refreshSuggestions()
@@ -83,7 +120,17 @@ final class FaceGroupNameTextField: NSTextField, NSTextFieldDelegate {
             guard !trimmed.isEmpty, seen.insert(trimmed.lowercased()).inserted else { return nil }
             return trimmed
         }
-        visibleSuggestions = ApprovedListService.suggestions(prefix: text, in: uniqueNames)
+        if !prioritizedCandidates.isEmpty {
+            visibleSuggestions = ApprovedListService.prioritizedSuggestions(
+                prefix: text,
+                prioritized: prioritizedCandidates,
+                other: uniqueNames,
+                dimmedNormalized: dimmedNormalizedNames,
+                limit: 14
+            )
+        } else {
+            visibleSuggestions = ApprovedListService.suggestions(prefix: text, in: uniqueNames)
+        }
         // A previous hover/arrow choice must never select a different row after typing.
         highlightedIndex = nil
         updateSuggestionPanel()

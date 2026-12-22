@@ -8,24 +8,31 @@ nonisolated struct MissionPerson: Codable, Identifiable, Hashable, Sendable {
     var id: UUID
     var name: String
     var role: String?
+    var category: String?
     var knownPersonID: UUID?
 
     init(
         id: UUID = UUID(),
         name: String,
         role: String? = nil,
+        category: String? = nil,
         knownPersonID: UUID? = nil
     ) {
         self.id = id
         self.name = name.trimmingCharacters(in: .whitespacesAndNewlines)
         let trimmedRole = role?.trimmingCharacters(in: .whitespacesAndNewlines)
         self.role = (trimmedRole?.isEmpty == true) ? nil : trimmedRole
+        let trimmedCategory = category?.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.category = (trimmedCategory?.isEmpty == true) ? nil : trimmedCategory
         self.knownPersonID = knownPersonID
     }
 
     var displayLabel: String {
         if let role, !role.isEmpty {
             return "\(name) — \(role)"
+        }
+        if let category, !category.isEmpty {
+            return "\(name) (\(category))"
         }
         return name
     }
@@ -36,11 +43,17 @@ nonisolated struct MissionPerson: Codable, Identifiable, Hashable, Sendable {
 /// - `Henrik Bjørdal`
 /// - `Henrik Bjørdal — Vålerenga` (or `-`, `–`, `,`, `;`, `\t`)
 nonisolated enum MissionPeopleListImporter {
-    static func parse(_ text: String, mergingInto existing: [MissionPerson] = []) -> [MissionPerson] {
+    static func parse(
+        _ text: String,
+        mergingInto existing: [MissionPerson] = [],
+        category: String? = nil
+    ) -> [MissionPerson] {
         var result = existing
         var seenNormalizedNames = Set(
             existing.map { normalizedKey($0.name) }
         )
+        let normalizedCategory = category?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let effectiveCategory = (normalizedCategory?.isEmpty == true) ? nil : normalizedCategory
 
         let cleanedText = text.hasPrefix("\u{FEFF}") ? String(text.dropFirst()) : text
         for rawLine in cleanedText.split(whereSeparator: \.isNewline) {
@@ -52,16 +65,19 @@ nonisolated enum MissionPeopleListImporter {
             guard !name.isEmpty else { continue }
             let key = normalizedKey(name)
             if seenNormalizedNames.contains(key) {
-                // If an existing entry lacks a role and the imported line provides one, enrich it.
-                if let role,
-                   let idx = result.firstIndex(where: { normalizedKey($0.name) == key }),
-                   result[idx].role == nil {
-                    result[idx].role = role
+                // If an existing entry lacks a role or category and the imported line provides one, enrich it.
+                if let idx = result.firstIndex(where: { normalizedKey($0.name) == key }) {
+                    if let role, result[idx].role == nil {
+                        result[idx].role = role
+                    }
+                    if let effectiveCategory, result[idx].category == nil {
+                        result[idx].category = effectiveCategory
+                    }
                 }
                 continue
             }
             seenNormalizedNames.insert(key)
-            result.append(MissionPerson(name: name, role: role))
+            result.append(MissionPerson(name: name, role: role, category: effectiveCategory))
         }
         return result
     }
@@ -183,6 +199,74 @@ nonisolated struct MissionMatchConfiguration: Codable, Equatable, Sendable {
             mode: mode
         )
     }
+
+    /// Prioritized people derived from configured teams / event startlist.
+    var rosterPeople: [MissionPerson] {
+        var teams: [Team] = []
+        if let home = homeTeamSnapshot { teams.append(home) }
+        if mode == .team, let away = awayTeamSnapshot { teams.append(away) }
+        return FolderPrioritizedPeopleMerger.people(fromTeams: teams)
+    }
+}
+
+/// Merges a folder's explicit mission prioritized people with any configured Match/Event Roster players.
+nonisolated enum FolderPrioritizedPeopleMerger {
+    static func people(fromRoster roster: MatchRoster?) -> [MissionPerson] {
+        guard let roster, roster.isReady else { return [] }
+        var teams: [Team] = []
+        if let home = roster.homeTeamSnapshot { teams.append(home) }
+        if roster.effectiveMode == .team, let away = roster.awayTeamSnapshot { teams.append(away) }
+        return people(fromTeams: teams)
+    }
+
+    static func people(fromTeams teams: [Team]) -> [MissionPerson] {
+        var seen = Set<String>()
+        var result: [MissionPerson] = []
+        for team in teams {
+            let teamLabel = team.name.trimmingCharacters(in: .whitespacesAndNewlines)
+            let category = teamLabel.isEmpty ? nil : teamLabel
+            for player in team.roster {
+                let trimmedName = player.playerName.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !trimmedName.isEmpty else { continue }
+                let key = normalizedKey(trimmedName)
+                guard seen.insert(key).inserted else { continue }
+                let roleText = teamLabel.isEmpty ? "#\(player.number)" : "#\(player.number) \(teamLabel)"
+                result.append(MissionPerson(
+                    name: trimmedName,
+                    role: roleText,
+                    category: category,
+                    knownPersonID: player.knownPersonID
+                ))
+            }
+        }
+        return result
+    }
+
+    static func merge(
+        missionPeople: [MissionPerson],
+        matchRoster: MatchRoster?
+    ) -> [MissionPerson] {
+        var seen = Set<String>()
+        var merged: [MissionPerson] = []
+        for person in missionPeople {
+            let trimmed = person.name.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { continue }
+            if seen.insert(normalizedKey(trimmed)).inserted {
+                merged.append(person)
+            }
+        }
+        for rosterPerson in people(fromRoster: matchRoster) {
+            if seen.insert(normalizedKey(rosterPerson.name)).inserted {
+                merged.append(rosterPerson)
+            }
+        }
+        return merged
+    }
+
+    private static func normalizedKey(_ value: String) -> String {
+        value.trimmingCharacters(in: .whitespacesAndNewlines)
+            .folding(options: [.caseInsensitive, .diacriticInsensitive], locale: .current)
+    }
 }
 
 // MARK: - Mission Color Palette
@@ -243,6 +327,9 @@ nonisolated struct PlannedMission: Codable, Identifiable, Equatable, Sendable {
 
     /// Folders where this mission has already been applied on ingest or manually linked.
     var linkedFolderPaths: [String]
+    /// Optional macOS bookmark data keyed by standardized folder path so linked folders
+    /// continue to resolve if renamed or moved on the same volume.
+    var linkedFolderBookmarks: [String: Data]?
     var createdAt: Date
     var updatedAt: Date
 
@@ -259,6 +346,7 @@ nonisolated struct PlannedMission: Codable, Identifiable, Equatable, Sendable {
         shootNotes: String = "",
         contact: MissionContact = MissionContact(),
         linkedFolderPaths: [String] = [],
+        linkedFolderBookmarks: [String: Data]? = nil,
         createdAt: Date = Date(),
         updatedAt: Date = Date()
     ) {
@@ -275,6 +363,7 @@ nonisolated struct PlannedMission: Codable, Identifiable, Equatable, Sendable {
         self.shootNotes = shootNotes
         self.contact = contact
         self.linkedFolderPaths = linkedFolderPaths
+        self.linkedFolderBookmarks = linkedFolderBookmarks
         self.createdAt = createdAt
         self.updatedAt = updatedAt
     }
@@ -296,6 +385,18 @@ nonisolated struct PlannedMission: Codable, Identifiable, Equatable, Sendable {
             return trimmedHeadline
         }
         return trimmedTitle.isEmpty ? "Untitled Mission" : trimmedTitle
+    }
+
+    /// Updates `title` and keeps `metadata.title` (IPTC Headline) in sync when Headline was
+    /// empty or previously matched `title`, avoiding stale headlines after renaming a clip.
+    mutating func updateTitle(_ newValue: String) {
+        let previousTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let previousHeadline = metadata.title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let trimmed = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        title = newValue
+        if previousHeadline.isEmpty || previousHeadline == previousTitle {
+            metadata.title = trimmed.isEmpty ? nil : newValue
+        }
     }
 
     /// Updates the pre-programmed IPTC Headline (`metadata.title`) and keeps `title` in sync so
@@ -325,14 +426,16 @@ nonisolated struct PlannedMission: Codable, Identifiable, Equatable, Sendable {
             || !(m.credit?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
             || !(m.copyright?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
             || !(m.creator?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
-            || !m.personShown.isEmpty
             || (m.latitude != nil && m.longitude != nil)
     }
 
     /// Returns the IPTC metadata that should be applied when the user accepts this mission.
-    /// Private fields (`shootNotes`, `contact`) are never included, and GPS is stripped unless `includeGPS` is enabled.
+    /// Private fields (`shootNotes`, `contact`) and per-image `personShown` are NEVER included,
+    /// and GPS is stripped unless `includeGPS` is enabled.
     func effectiveMetadataForIngest() -> IPTCMetadata {
         var copy = metadata
+        // Person Shown is strictly per-image, never stamped globally onto an entire shoot.
+        copy.personShown = []
         if !includeGPS {
             copy.latitude = nil
             copy.longitude = nil
@@ -345,7 +448,7 @@ nonisolated struct PlannedMission: Codable, Identifiable, Equatable, Sendable {
     }
 
     /// Builds the private folder sidecar context for a linked/ingested folder.
-    func makeFolderContext() -> FolderMissionContext {
+    func makeFolderContext(linkedAt: Date = Date()) -> FolderMissionContext {
         FolderMissionContext(
             missionID: id,
             missionTitle: displayTitle,
@@ -354,7 +457,8 @@ nonisolated struct PlannedMission: Codable, Identifiable, Equatable, Sendable {
             prioritizedPeople: prioritizedPeople,
             shootNotes: shootNotes,
             contact: contact.isEmpty ? nil : contact,
-            linkedAt: Date()
+            linkedAt: linkedAt,
+            updatedAt: updatedAt
         )
     }
 
@@ -374,10 +478,12 @@ nonisolated struct PlannedMission: Codable, Identifiable, Equatable, Sendable {
     }
 }
 
-// MARK: - Folder Mission Context (Private sidecar at <folder>/.face_data/mission_context.json)
+// MARK: - Folder Mission Context (Private sidecar at <folder>/.photo_metadata/mission_context.json)
 
 /// Lightweight private context attached to a photo folder when a planned mission is applied.
-/// Stored alongside `.face_data/match_roster.json` and NEVER written into IPTC/XMP metadata.
+/// Stored as open JSON inside `<folder>/.photo_metadata/mission_context.json` so it travels
+/// with the folder across renames and moves, survives face-data cleanup, and is NEVER written
+/// into IPTC/XMP metadata.
 nonisolated struct FolderMissionContext: Codable, Equatable, Sendable {
     static let currentSchemaVersion = 1
 
@@ -390,6 +496,9 @@ nonisolated struct FolderMissionContext: Codable, Equatable, Sendable {
     var shootNotes: String
     var contact: MissionContact?
     var linkedAt: Date
+    /// Timestamp of the last edit to this context (or the mission snapshot that produced it),
+    /// used to reconcile changes if a linked folder was renamed/moved while offline.
+    var updatedAt: Date?
 
     init(
         missionID: UUID,
@@ -399,7 +508,8 @@ nonisolated struct FolderMissionContext: Codable, Equatable, Sendable {
         prioritizedPeople: [MissionPerson] = [],
         shootNotes: String = "",
         contact: MissionContact? = nil,
-        linkedAt: Date = Date()
+        linkedAt: Date = Date(),
+        updatedAt: Date? = nil
     ) {
         self.schemaVersion = Self.currentSchemaVersion
         self.missionID = missionID
@@ -410,6 +520,11 @@ nonisolated struct FolderMissionContext: Codable, Equatable, Sendable {
         self.shootNotes = shootNotes
         self.contact = contact
         self.linkedAt = linkedAt
+        self.updatedAt = updatedAt ?? linkedAt
+    }
+
+    var effectiveUpdatedAt: Date {
+        updatedAt ?? linkedAt
     }
 
     var prioritizedPersonNames: [String] {

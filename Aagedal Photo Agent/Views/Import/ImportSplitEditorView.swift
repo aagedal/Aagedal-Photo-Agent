@@ -14,6 +14,7 @@ import SwiftUI
 struct ImportSplitEditorView: View {
     let group: ImportDateGroup
     let thumbnailService: ThumbnailService
+    let plannedMissions: [PlannedMission]
     let onSplit: ([Int]) -> Void
     let onMove: (Set<URL>) -> Void
 
@@ -43,11 +44,13 @@ struct ImportSplitEditorView: View {
     init(
         group: ImportDateGroup,
         thumbnailService: ThumbnailService,
+        plannedMissions: [PlannedMission] = [],
         onSplit: @escaping ([Int]) -> Void,
         onMove: @escaping (Set<URL>) -> Void
     ) {
         self.group = group
         self.thumbnailService = thumbnailService
+        self.plannedMissions = plannedMissions
         self.onSplit = onSplit
         self.onMove = onMove
         let chronological = group.chronologicalFiles
@@ -62,8 +65,10 @@ struct ImportSplitEditorView: View {
         self.fileIndexOfExposure = fileIndexOfExposure
         let threshold = ImportViewModel.defaultShootGapThreshold
         self.gapThreshold = threshold
-        // Suggested boundaries come as file indices; show them on the exposure they start.
-        let suggested = Set(ImportViewModel.suggestedSplitBoundaries(for: group, gapThreshold: threshold))
+        // Combine time-gap boundaries with planned-mission time-window boundaries so
+        // back-to-back planned shoots on the same day are suggested automatically too.
+        var suggested = Set(ImportViewModel.suggestedSplitBoundaries(for: group, gapThreshold: threshold))
+        suggested.formUnion(ImportViewModel.missionSuggestedSplitBoundaries(for: group, missions: plannedMissions))
         let suggestedExposures = fileIndexOfExposure.enumerated()
             .filter { $0.offset > 0 && suggested.contains($0.element) }
             .map(\.offset)

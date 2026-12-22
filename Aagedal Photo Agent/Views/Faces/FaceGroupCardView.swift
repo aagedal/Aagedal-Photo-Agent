@@ -844,11 +844,20 @@ final class FaceGroupCardView: NSView {
         countBadge.isHidden = true
         nameEditor.isHidden = false
         window?.makeFirstResponder(nameEditor)
-        nameEditor.observeCandidates { [weak self] in
-            (self?.settingsViewModel?.loadPersonShownList() ?? [])
-                + StructuredKeywordService.personShown.allSearchableNames()
-                + KnownPeopleService.shared.getAllPeople().map(\.name)
-        }
+        let editingGroupID = group.id
+        nameEditor.observeSuggestions(
+            prioritized: { [weak self] in
+                self?.viewModel?.prioritizedPeopleSuggestions ?? []
+            },
+            dimmed: { [weak self] in
+                self?.viewModel?.assignedGroupNamesNormalized(excluding: editingGroupID) ?? []
+            },
+            other: { [weak self] in
+                (self?.settingsViewModel?.loadPersonShownList() ?? [])
+                    + StructuredKeywordService.personShown.allSearchableNames()
+                    + KnownPeopleService.shared.getAllPeople().map(\.name)
+            }
+        )
     }
 
     private func endEditing(restoreCollectionFocus: Bool = true) {

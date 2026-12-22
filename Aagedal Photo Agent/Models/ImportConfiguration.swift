@@ -119,11 +119,17 @@ nonisolated enum ImportAutoDraftMode: String, CaseIterable, Sendable {
     }
 }
 
+/// UserInfo keys posted with `.importStarted` when opening imported folders as tabs.
+nonisolated enum ImportStartedUserInfoKey {
+    static let importedFolders = "importedFolders"
+}
+
 /// UserInfo keys posted with `.importCompleted` when post-import automation is requested.
 nonisolated enum ImportCompletedUserInfoKey {
     static let autoDraftMode = "autoDraftMode"
     static let autoFaceScanAfterImport = "autoFaceScanAfterImport"
     static let importedImageURLs = "importedImageURLs"
+    static let importedFolders = "importedFolders"
 }
 
 struct ImportConfiguration {

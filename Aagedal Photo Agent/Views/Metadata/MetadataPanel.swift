@@ -193,6 +193,7 @@ struct MetadataPanel: View {
     @State private var descriptionTranscriptionSource: DescriptionTranscriptionSource?
     @State private var showingStructuredKeywords = false
     @State private var showingStructuredPersonShown = false
+    @State private var showingQuickMissionPeoplePopover = false
     @State private var editingQuickList: QuickListType?
     @State private var privateCaptionFlushOwner = UUID()
     private var captionFlushOwner: UUID { captionFlushOwnerID ?? privateCaptionFlushOwner }
@@ -382,55 +383,130 @@ struct MetadataPanel: View {
     @ViewBuilder
     private var personShownEditor: some View {
         let quickList = settingsViewModel.loadPersonShownList()
-        let missionPeople = browserViewModel.activeFolderMissionContext?.prioritizedPersonNames ?? []
-        // Names come from the active folder's linked mission first (highest priority),
-        // followed by the quick list, structured Person Shown tree, and Known People.
-        let candidates = personSuggestionMemo.merged([
-            missionPeople,
+        let prioritizedFolderEntries = browserViewModel.prioritizedFolderPeople
+        let prioritizedForTypeahead: [(name: String, badge: String?)] = prioritizedFolderEntries.map {
+            ($0.person.name, $0.badge)
+        }
+        // Global fallback candidates (quick list, structured Person Shown tree, Known People).
+        let otherCandidates = personSuggestionMemo.merged([
             quickList,
             StructuredKeywordService.personShown.allSearchableNames(),
             KnownPeopleNameSuggestions.shared.currentNames
         ], using: Self.mergeSuggestionCandidates)
-        let suggestionProvider: ((String) -> [ApprovedListSuggestion])? = candidates.isEmpty
-            ? nil
-            : { prefix in ApprovedListService.suggestions(prefix: prefix, in: candidates) }
+        let existingNormalized = Set(
+            viewModel.editingMetadata.personShown.map { ApprovedListService.normalize($0) }
+        )
+        let hasAnySuggestions = !prioritizedForTypeahead.isEmpty || !otherCandidates.isEmpty
+        let suggestionProvider: ((String) -> [ApprovedListSuggestion])? = hasAnySuggestions
+            ? { prefix in
+                ApprovedListService.prioritizedSuggestions(
+                    prefix: prefix,
+                    prioritized: prioritizedForTypeahead,
+                    other: otherCandidates,
+                    excludingNormalized: existingNormalized,
+                    limit: 16
+                )
+            }
+            : nil
 
         VStack(alignment: .leading, spacing: 6) {
-            if let missionContext = browserViewModel.activeFolderMissionContext,
-               !missionContext.prioritizedPeople.isEmpty {
-                let existing = Set(viewModel.editingMetadata.personShown.map { $0.lowercased() })
-                let remaining = missionContext.prioritizedPeople.filter { !existing.contains($0.name.lowercased()) }
-                if !remaining.isEmpty {
+            if let folderURL = browserViewModel.activeFolderMissionContextOwnerURL ?? browserViewModel.currentFolderURL {
+                let missionContext = browserViewModel.activeFolderMissionContext
+                let existingLower = Set(viewModel.editingMetadata.personShown.map { $0.lowercased() })
+                let remaining = prioritizedFolderEntries.filter {
+                    !existingLower.contains($0.person.name.lowercased())
+                }
+                let hasHeader = !prioritizedFolderEntries.isEmpty || missionContext != nil
+                if hasHeader {
                     VStack(alignment: .leading, spacing: 4) {
-                        Text("Mission priority · \(missionContext.missionTitle)")
-                            .font(.caption2.weight(.medium))
-                            .foregroundStyle(.secondary)
-                        MissionFlowChipLayout(spacing: 4) {
-                            ForEach(remaining.prefix(12)) { person in
-                                Button {
-                                    applyPickAfterLoad {
-                                        viewModel.appendPersonShown([person.name]) > 0
-                                    }
-                                } label: {
-                                    HStack(spacing: 3) {
-                                        Image(systemName: "plus")
-                                            .font(.system(size: 8, weight: .bold))
-                                        Text(person.name)
-                                            .font(.caption2.weight(.medium))
-                                            .lineLimit(1)
-                                            .truncationMode(.tail)
-                                    }
-                                    .padding(.horizontal, 6)
-                                    .padding(.vertical, 2)
-                                    .background(Color.accentColor.opacity(0.12), in: RoundedRectangle(cornerRadius: 4))
-                                    .overlay(
-                                        RoundedRectangle(cornerRadius: 4)
-                                            .stroke(Color.accentColor.opacity(0.30), lineWidth: 1)
-                                    )
-                                }
-                                .buttonStyle(.plain)
-                                .help(person.displayLabel)
+                        HStack(spacing: 6) {
+                            if let missionContext {
+                                Text("Mission priority · \(missionContext.missionTitle)")
+                                    .font(.caption2.weight(.medium))
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                            } else {
+                                Text("Match roster priority")
+                                    .font(.caption2.weight(.medium))
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
                             }
+                            Spacer(minLength: 4)
+                            Button {
+                                showingQuickMissionPeoplePopover.toggle()
+                            } label: {
+                                Label("Edit People", systemImage: "person.badge.plus")
+                                    .font(.caption2.weight(.medium))
+                            }
+                            .buttonStyle(.borderless)
+                            .help("Quickly add or remove prioritized people for this folder without leaving this tab")
+                            .popover(isPresented: $showingQuickMissionPeoplePopover, arrowEdge: .bottom) {
+                                FolderMissionPeopleQuickEditorPopover(
+                                    folderURL: folderURL,
+                                    folderTitleFallback: browserViewModel.currentFolderName ?? folderURL.lastPathComponent,
+                                    context: missionContext,
+                                    rosterPeople: FolderPrioritizedPeopleMerger.people(fromRoster: browserViewModel.activeFolderMatchRoster),
+                                    settingsViewModel: settingsViewModel,
+                                    onUpdated: { updated in
+                                        browserViewModel.activeFolderMissionContext = updated
+                                    }
+                                )
+                            }
+                        }
+                        if !remaining.isEmpty {
+                            MissionFlowChipLayout(spacing: 4) {
+                                ForEach(remaining.prefix(12), id: \.person.id) { entry in
+                                    let person = entry.person
+                                    Button {
+                                        applyPickAfterLoad {
+                                            viewModel.appendPersonShown([person.name]) > 0
+                                        }
+                                    } label: {
+                                        HStack(spacing: 3) {
+                                            Image(systemName: "plus")
+                                                .font(.system(size: 8, weight: .bold))
+                                            Text(person.name)
+                                                .font(.caption2.weight(.medium))
+                                                .lineLimit(1)
+                                                .truncationMode(.tail)
+                                        }
+                                        .padding(.horizontal, 6)
+                                        .padding(.vertical, 2)
+                                        .background(Color.accentColor.opacity(0.12), in: RoundedRectangle(cornerRadius: 4))
+                                        .overlay(
+                                            RoundedRectangle(cornerRadius: 4)
+                                                .stroke(Color.accentColor.opacity(0.30), lineWidth: 1)
+                                        )
+                                    }
+                                    .buttonStyle(.plain)
+                                    .help(person.displayLabel)
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    HStack {
+                        Spacer()
+                        Button {
+                            showingQuickMissionPeoplePopover.toggle()
+                        } label: {
+                            Label("Folder Priority People…", systemImage: "person.badge.plus")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                        }
+                        .buttonStyle(.borderless)
+                        .help("Pin prioritized people to this folder for Person Shown and Face Group suggestions")
+                        .popover(isPresented: $showingQuickMissionPeoplePopover, arrowEdge: .bottom) {
+                            FolderMissionPeopleQuickEditorPopover(
+                                folderURL: folderURL,
+                                folderTitleFallback: browserViewModel.currentFolderName ?? folderURL.lastPathComponent,
+                                context: nil,
+                                rosterPeople: [],
+                                settingsViewModel: settingsViewModel,
+                                onUpdated: { updated in
+                                    browserViewModel.activeFolderMissionContext = updated
+                                }
+                            )
                         }
                     }
                 }
@@ -475,6 +551,7 @@ struct MetadataPanel: View {
                     applyPickAfterLoad { addStructuredPersonSideKeywords(for: activation) }
                     return false
                 },
+                showSuggestionsWhenEmpty: !prioritizedForTypeahead.isEmpty,
                 onShowStructuredKeywords: {
                     showingStructuredPersonShown = true
                 },
@@ -863,15 +940,13 @@ struct MetadataPanel: View {
                 )
             }
         } else if field == .personShown {
-            if let missionPeople = browserViewModel.activeFolderMissionContext?.prioritizedPeople {
-                seeds += missionPeople.map { person in
-                    CaptionAutocompleteSeed(
-                        field: field,
-                        displayValue: person.name,
-                        insertionValues: [person.name],
-                        provenance: .plannedMission
-                    )
-                }
+            seeds += browserViewModel.prioritizedFolderPeople.map { entry in
+                CaptionAutocompleteSeed(
+                    field: field,
+                    displayValue: entry.person.name,
+                    insertionValues: [entry.person.name],
+                    provenance: .plannedMission
+                )
             }
             seeds += StructuredKeywordService.personShown.allSearchableNames().map { name in
                 let insertion = StructuredKeywordService.personShown.activation(forName: name)?.values ?? [name]
@@ -3149,6 +3224,9 @@ struct KeywordsEditorWithDiff: View {
     /// When true, the first suggestion is highlighted as soon as the popover opens,
     /// so Enter commits it. Used in Warn/Strict modes.
     var autoHighlightFirstSuggestion: Bool = false
+    /// When true, focusing an empty field immediately queries `suggestionProvider("")` so
+    /// mission / roster prioritized people appear before the user starts typing.
+    var showSuggestionsWhenEmpty: Bool = false
     /// Invoked when a Quick List menu pick is rejected by the validator. If nil,
     /// rejection falls back to the inline flash used by the typing path.
     var onValidationReject: (([String]) -> Void)? = nil
@@ -3366,12 +3444,21 @@ struct KeywordsEditorWithDiff: View {
         }
         .onChange(of: inputIsFocused) { _, isFocused in
             // Leaving the field confirms a typed token, like Return would.
-            if !isFocused { commitTypedTokenOnFocusLoss() }
+            if !isFocused {
+                commitTypedTokenOnFocusLoss()
+            } else if showSuggestionsWhenEmpty && inputText.trimmingCharacters(in: .whitespaces).isEmpty {
+                updateSuggestions(for: "")
+            }
             guard typeaheadEnabled, let focusedField, let focusKey else { return }
             if isFocused {
                 focusedField.wrappedValue = focusKey
             } else if focusedField.wrappedValue == focusKey {
                 focusedField.wrappedValue = nil
+            }
+        }
+        .onChange(of: keywords) { _, _ in
+            if inputIsFocused && (showSuggestionsWhenEmpty || !inputText.trimmingCharacters(in: .whitespaces).isEmpty) {
+                updateSuggestions(for: inputText)
             }
         }
     }
@@ -3433,7 +3520,7 @@ struct KeywordsEditorWithDiff: View {
             return
         }
         let trimmed = prefix.trimmingCharacters(in: .whitespaces)
-        guard !trimmed.isEmpty else {
+        guard !trimmed.isEmpty || showSuggestionsWhenEmpty else {
             visibleSuggestions = []
             highlightedIndex = nil
             return
@@ -3441,7 +3528,7 @@ struct KeywordsEditorWithDiff: View {
         visibleSuggestions = suggestionProvider(trimmed)
         if visibleSuggestions.isEmpty {
             highlightedIndex = nil
-        } else if autoHighlightFirstSuggestion {
+        } else if autoHighlightFirstSuggestion && !trimmed.isEmpty {
             highlightedIndex = 0
         } else if let idx = highlightedIndex, idx >= visibleSuggestions.count {
             highlightedIndex = nil

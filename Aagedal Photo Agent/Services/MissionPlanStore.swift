@@ -115,6 +115,7 @@ final class MissionPlanStore {
     private let persistence: MissionPlanPersistenceService
     private var loadTask: Task<Void, Never>?
     private var saveTask: Task<Void, Never>?
+    private var linkedFolderSyncTasks: [UUID: Task<Void, Never>] = [:]
     private var pendingUpsertsBeforeLoad: [UUID: PlannedMission] = [:]
     private var pendingDeletedIDsBeforeLoad: Set<UUID> = []
     private var needsCorruptBackupBeforeNextSave = false
@@ -191,7 +192,7 @@ final class MissionPlanStore {
     }
 
     @discardableResult
-    func upsert(_ mission: PlannedMission) -> PlannedMission {
+    func upsert(_ mission: PlannedMission, syncLinkedFolders: Bool = true) -> PlannedMission {
         var updated = mission
         updated.updatedAt = Date()
         if !isLoaded {
@@ -205,12 +206,17 @@ final class MissionPlanStore {
         }
         missions.sort { $0.startDate < $1.startDate }
         persistAsync()
+        if syncLinkedFolders, !updated.linkedFolderPaths.isEmpty {
+            scheduleLinkedFolderSync(for: updated)
+        }
         return updated
     }
 
     func delete(id: UUID) {
         let before = missions.count
         missions.removeAll { $0.id == id }
+        linkedFolderSyncTasks[id]?.cancel()
+        linkedFolderSyncTasks.removeValue(forKey: id)
         if !isLoaded {
             pendingUpsertsBeforeLoad.removeValue(forKey: id)
             pendingDeletedIDsBeforeLoad.insert(id)
@@ -222,10 +228,276 @@ final class MissionPlanStore {
 
     func recordIngestedFolder(_ folderURL: URL, for missionID: UUID) {
         guard var mission = mission(withID: missionID) else { return }
-        let path = folderURL.standardizedFileURL.path
+        let standardized = folderURL.standardizedFileURL
+        let path = standardized.path
+        let bookmark = try? standardized.bookmarkData(
+            options: .minimalBookmark,
+            includingResourceValuesForKeys: nil,
+            relativeTo: nil
+        )
+        var changed = false
         if !mission.linkedFolderPaths.contains(path) {
             mission.linkedFolderPaths.append(path)
-            upsert(mission)
+            changed = true
+        }
+        if let bookmark {
+            var bookmarks = mission.linkedFolderBookmarks ?? [:]
+            if bookmarks[path] != bookmark {
+                bookmarks[path] = bookmark
+                mission.linkedFolderBookmarks = bookmarks
+                changed = true
+            }
+        }
+        if changed {
+            upsert(mission, syncLinkedFolders: false)
+        }
+    }
+
+    func unlinkFolder(_ path: String, from missionID: UUID, removeFolderSidecar: Bool = false) {
+        guard var mission = mission(withID: missionID) else { return }
+        let standardizedPath = URL(fileURLWithPath: path).standardizedFileURL.path
+        mission.linkedFolderPaths.removeAll {
+            URL(fileURLWithPath: $0).standardizedFileURL.path == standardizedPath
+        }
+        mission.linkedFolderBookmarks?.removeValue(forKey: path)
+        mission.linkedFolderBookmarks?.removeValue(forKey: standardizedPath)
+        if mission.linkedFolderBookmarks?.isEmpty == true {
+            mission.linkedFolderBookmarks = nil
+        }
+        upsert(mission, syncLinkedFolders: false)
+        if removeFolderSidecar {
+            let folderURL = URL(fileURLWithPath: standardizedPath, isDirectory: true)
+            Task {
+                try? await FolderMissionContextService.shared.remove(from: folderURL)
+                await MainActor.run {
+                    NotificationCenter.default.post(name: .folderMissionContextDidChange, object: folderURL)
+                }
+            }
+        }
+    }
+
+    func relocateLinkedFolder(oldPath: String, to newURL: URL, for missionID: UUID) {
+        guard var mission = mission(withID: missionID) else { return }
+        let standardizedOld = URL(fileURLWithPath: oldPath).standardizedFileURL.path
+        let standardizedNew = newURL.standardizedFileURL
+        let newPath = standardizedNew.path
+        mission.linkedFolderPaths.removeAll {
+            let normalized = URL(fileURLWithPath: $0).standardizedFileURL.path
+            return normalized == standardizedOld || normalized == newPath
+        }
+        mission.linkedFolderPaths.append(newPath)
+        var bookmarks = mission.linkedFolderBookmarks ?? [:]
+        bookmarks.removeValue(forKey: oldPath)
+        bookmarks.removeValue(forKey: standardizedOld)
+        if let bookmark = try? standardizedNew.bookmarkData(
+            options: .minimalBookmark,
+            includingResourceValuesForKeys: nil,
+            relativeTo: nil
+        ) {
+            bookmarks[newPath] = bookmark
+        }
+        mission.linkedFolderBookmarks = bookmarks.isEmpty ? nil : bookmarks
+        let saved = upsert(mission, syncLinkedFolders: false)
+        Task {
+            let context = saved.makeFolderContext()
+            try? await FolderMissionContextService.shared.save(context, to: standardizedNew)
+            if let roster = saved.matchConfiguration?.makeMatchRoster(for: standardizedNew) {
+                _ = try? await MatchRosterService.shared.save(roster, requestID: UUID())
+            }
+            await MainActor.run {
+                NotificationCenter.default.post(name: .folderMissionContextDidChange, object: standardizedNew)
+            }
+        }
+    }
+
+    /// Resolves a linked folder path (falling back to macOS bookmark resolution if the folder
+    /// was renamed or moved on disk). Returns the resolved URL and whether it exists.
+    static func resolveLinkedFolder(path: String, bookmarkData: Data?) -> (url: URL, moved: Bool, exists: Bool) {
+        let directURL = URL(fileURLWithPath: path, isDirectory: true).standardizedFileURL
+        var isDir: ObjCBool = false
+        if FileManager.default.fileExists(atPath: directURL.path, isDirectory: &isDir), isDir.boolValue {
+            return (directURL, false, true)
+        }
+        if let bookmarkData {
+            var stale = false
+            if let resolved = try? URL(
+                resolvingBookmarkData: bookmarkData,
+                options: [.withoutUI, .withoutMounting],
+                relativeTo: nil,
+                bookmarkDataIsStale: &stale
+            ) {
+                let standardized = resolved.standardizedFileURL
+                if FileManager.default.fileExists(atPath: standardized.path, isDirectory: &isDir), isDir.boolValue {
+                    return (standardized, standardized.path != directURL.path, true)
+                }
+            }
+        }
+        return (directURL, false, false)
+    }
+
+    /// Called when the browser opens a folder that has a hidden `mission_context.json`.
+    /// Repairs moved/renamed folder paths in `MissionPlanStore` and reconciles newer Planning
+    /// updates down into the folder sidecar without clobbering newer external folder edits.
+    func reconcileOpenedFolder(_ folderURL: URL, loadedContext: FolderMissionContext) async -> FolderMissionContext {
+        await loadIfNeeded()
+        let standardized = folderURL.standardizedFileURL
+        guard var mission = mission(withID: loadedContext.missionID) else {
+            return loadedContext
+        }
+
+        // Self-heal moved/renamed folder links: drop dead paths that were replaced by this move,
+        // and ensure the current path + fresh bookmark are recorded.
+        let currentPath = standardized.path
+        var pathsChanged = false
+        if !mission.linkedFolderPaths.contains(currentPath) {
+            let livePaths = mission.linkedFolderPaths.filter { existingPath in
+                let resolved = Self.resolveLinkedFolder(
+                    path: existingPath,
+                    bookmarkData: mission.linkedFolderBookmarks?[existingPath]
+                )
+                return resolved.exists && resolved.url.path != currentPath
+            }
+            mission.linkedFolderPaths = livePaths + [currentPath]
+            pathsChanged = true
+        }
+        if let bookmark = try? standardized.bookmarkData(
+            options: .minimalBookmark,
+            includingResourceValuesForKeys: nil,
+            relativeTo: nil
+        ) {
+            var bookmarks = mission.linkedFolderBookmarks ?? [:]
+            if bookmarks[currentPath] != bookmark {
+                bookmarks[currentPath] = bookmark
+                mission.linkedFolderBookmarks = bookmarks
+                pathsChanged = true
+            }
+        }
+        if pathsChanged {
+            upsert(mission, syncLinkedFolders: false)
+        }
+
+        // If Planning was updated more recently than the folder sidecar (e.g., user edited
+        // prioritized people while this folder was moved/offline) and content differs, propagate
+        // the newer snapshot without clobbering genuinely newer external folder edits.
+        let sidecarUpdatedAt = loadedContext.effectiveUpdatedAt
+        let contentDiffers = mission.prioritizedPeople != loadedContext.prioritizedPeople
+            || mission.shootNotes != loadedContext.shootNotes
+            || mission.displayTitle != loadedContext.missionTitle
+            || (mission.contact.isEmpty ? nil : mission.contact) != loadedContext.contact
+        if contentDiffers, mission.updatedAt > sidecarUpdatedAt {
+            let refreshed = mission.makeFolderContext(linkedAt: loadedContext.linkedAt)
+            if (try? await FolderMissionContextService.shared.save(refreshed, to: standardized)) != nil {
+                return refreshed
+            }
+        }
+        return loadedContext
+    }
+
+    /// Updates prioritized people directly from a photo folder tab: writes the folder's hidden
+    /// `mission_context.json` immediately AND syncs back to the linked `PlannedMission` if present.
+    @discardableResult
+    func updateFolderPrioritizedPeople(
+        for folderURL: URL,
+        existingContext: FolderMissionContext?,
+        folderTitleFallback: String,
+        mutate: (inout [MissionPerson]) -> Void
+    ) async -> FolderMissionContext? {
+        await loadIfNeeded()
+        let standardized = folderURL.standardizedFileURL
+        var context = existingContext ?? FolderMissionContext(
+            missionID: UUID(),
+            missionTitle: folderTitleFallback,
+            prioritizedPeople: [],
+            linkedAt: Date(),
+            updatedAt: Date()
+        )
+        mutate(&context.prioritizedPeople)
+        context.updatedAt = Date()
+
+        do {
+            try await FolderMissionContextService.shared.save(context, to: standardized)
+        } catch {
+            missionPlanLog.error("Failed to save quick-edited mission context: \(error.localizedDescription, privacy: .private)")
+            return nil
+        }
+
+        if var linkedMission = mission(withID: context.missionID) {
+            linkedMission.prioritizedPeople = context.prioritizedPeople
+            let saved = upsert(linkedMission, syncLinkedFolders: true)
+            context.updatedAt = saved.updatedAt
+            try? await FolderMissionContextService.shared.save(context, to: standardized)
+        }
+
+        NotificationCenter.default.post(name: .folderMissionContextDidChange, object: standardized)
+        return context
+    }
+
+    private func scheduleLinkedFolderSync(for mission: PlannedMission) {
+        let missionID = mission.id
+        linkedFolderSyncTasks[missionID]?.cancel()
+        linkedFolderSyncTasks[missionID] = Task { @MainActor [weak self] in
+            // Coalesce rapid typing / chip edits before touching disk.
+            try? await Task.sleep(for: .milliseconds(250))
+            guard !Task.isCancelled, let self else { return }
+            guard let latest = self.mission(withID: missionID),
+                  !latest.linkedFolderPaths.isEmpty else { return }
+
+            let paths = latest.linkedFolderPaths
+            let bookmarks = latest.linkedFolderBookmarks ?? [:]
+            let matchConfig = latest.matchConfiguration
+
+            var repairedPaths: [String: URL] = [:]
+            var syncedFolders: [URL] = []
+
+            for rawPath in paths {
+                guard !Task.isCancelled else { return }
+                let resolved = Self.resolveLinkedFolder(path: rawPath, bookmarkData: bookmarks[rawPath])
+                guard resolved.exists else { continue }
+                let targetURL = resolved.url
+                if resolved.moved {
+                    repairedPaths[rawPath] = targetURL
+                }
+                let existing = await FolderMissionContextService.shared.load(for: targetURL)
+                let context = latest.makeFolderContext(linkedAt: existing?.linkedAt ?? Date())
+                do {
+                    try await FolderMissionContextService.shared.save(context, to: targetURL)
+                    if let roster = matchConfig?.makeMatchRoster(for: targetURL) {
+                        _ = try? await MatchRosterService.shared.save(roster, requestID: UUID())
+                    }
+                    syncedFolders.append(targetURL)
+                } catch {
+                    missionPlanLog.error("Failed to sync mission context to linked folder: \(error.localizedDescription, privacy: .private)")
+                }
+            }
+
+            guard !Task.isCancelled else { return }
+
+            if !repairedPaths.isEmpty, var current = self.mission(withID: missionID) {
+                var updatedBookmarks = current.linkedFolderBookmarks ?? [:]
+                for (oldPath, newURL) in repairedPaths {
+                    let newPath = newURL.standardizedFileURL.path
+                    if let idx = current.linkedFolderPaths.firstIndex(of: oldPath) {
+                        current.linkedFolderPaths[idx] = newPath
+                    }
+                    updatedBookmarks.removeValue(forKey: oldPath)
+                    if let freshBookmark = try? newURL.bookmarkData(
+                        options: .minimalBookmark,
+                        includingResourceValuesForKeys: nil,
+                        relativeTo: nil
+                    ) {
+                        updatedBookmarks[newPath] = freshBookmark
+                    }
+                }
+                // Deduplicate paths while preserving order
+                var seen = Set<String>()
+                current.linkedFolderPaths = current.linkedFolderPaths.filter { seen.insert($0).inserted }
+                current.linkedFolderBookmarks = updatedBookmarks.isEmpty ? nil : updatedBookmarks
+                self.upsert(current, syncLinkedFolders: false)
+            }
+
+            for folderURL in syncedFolders {
+                NotificationCenter.default.post(name: .folderMissionContextDidChange, object: folderURL)
+            }
         }
     }
 
@@ -245,6 +517,31 @@ final class MissionPlanStore {
         let dayStart = calendar.startOfDay(for: day)
         guard let dayEnd = calendar.date(byAdding: .day, value: 1, to: dayStart) else { return false }
         return missions.contains { $0.startDate < dayEnd && $0.endDate > dayStart }
+    }
+
+    func registerRedoForPeople(
+        missionID: UUID,
+        actionName: String,
+        people: [MissionPerson],
+        keywords: [String],
+        undoManager: UndoManager?
+    ) {
+        undoManager?.registerUndo(withTarget: self) { target in
+            guard var current = target.mission(withID: missionID) else { return }
+            let nextPeople = current.prioritizedPeople
+            let nextKeywords = current.metadata.keywords
+            current.prioritizedPeople = people
+            current.metadata.keywords = keywords
+            target.upsert(current)
+            target.registerRedoForPeople(
+                missionID: missionID,
+                actionName: actionName,
+                people: nextPeople,
+                keywords: nextKeywords,
+                undoManager: undoManager
+            )
+        }
+        undoManager?.setActionName(actionName)
     }
 
     func flushPendingSave() async {
@@ -291,8 +588,9 @@ final class MissionPlanStore {
 
 // MARK: - Per-Folder Mission Context Persistence Actor
 
-/// Loads and saves `<folder>/.face_data/mission_context.json` off-MainActor.
+/// Loads and saves `<folder>/.photo_metadata/mission_context.json` off-MainActor.
 /// Keeps private mission notes, contact details, and prioritized people lists tied to a folder
+/// in an open, hidden JSON file that survives folder renames/moves and face-data cleanup,
 /// without ever writing private data into IPTC/XMP.
 actor FolderMissionContextService {
     static let shared = FolderMissionContextService()
@@ -302,7 +600,8 @@ actor FolderMissionContextService {
         filesystemQueue.asUnownedSerialExecutor()
     }
 
-    private static let fileName = "mission_context.json"
+    nonisolated static let directoryName = ".photo_metadata"
+    nonisolated static let fileName = "mission_context.json"
 
     init(
         filesystemQueue: DispatchSerialQueue = DispatchSerialQueue(
@@ -313,14 +612,19 @@ actor FolderMissionContextService {
         self.filesystemQueue = filesystemQueue
     }
 
-    private func fileURL(for folderURL: URL) -> URL {
+    nonisolated static func fileURL(for folderURL: URL) -> URL {
         folderURL
-            .appendingPathComponent(FaceDataStorageService.faceDataDirectoryName, isDirectory: true)
-            .appendingPathComponent(Self.fileName)
+            .appendingPathComponent(directoryName, isDirectory: true)
+            .appendingPathComponent(fileName)
     }
 
-    func load(for folderURL: URL) -> FolderMissionContext? {
-        let url = fileURL(for: folderURL)
+    nonisolated static func legacyFileURL(for folderURL: URL) -> URL {
+        folderURL
+            .appendingPathComponent(FaceDataStorageService.faceDataDirectoryName, isDirectory: true)
+            .appendingPathComponent(fileName)
+    }
+
+    private func decode(at url: URL) -> FolderMissionContext? {
         guard FileManager.default.fileExists(atPath: url.path) else { return nil }
         do {
             let data = try Data(contentsOf: url)
@@ -333,8 +637,43 @@ actor FolderMissionContextService {
         }
     }
 
+    /// Resolves the shoot folder owning a folder's mission context. For `RAW`/`JPEG` subfolders
+    /// that lack their own sidecar, falls back to the parent shoot folder.
+    func loadWithOwnerFolder(for folderURL: URL) -> (context: FolderMissionContext, ownerFolderURL: URL)? {
+        let standardized = folderURL.standardizedFileURL
+        if let direct = loadDirect(for: standardized) {
+            return (direct, standardized)
+        }
+        let folderName = standardized.lastPathComponent.lowercased()
+        if folderName == "raw" || folderName == "jpeg" || folderName == "jpg" {
+            let parent = standardized.deletingLastPathComponent().standardizedFileURL
+            if parent.path != standardized.path, let inherited = loadDirect(for: parent) {
+                return (inherited, parent)
+            }
+        }
+        return nil
+    }
+
+    func load(for folderURL: URL) -> FolderMissionContext? {
+        loadWithOwnerFolder(for: folderURL)?.context
+    }
+
+    private func loadDirect(for folderURL: URL) -> FolderMissionContext? {
+        let primaryURL = Self.fileURL(for: folderURL)
+        if let loaded = decode(at: primaryURL) {
+            return loaded
+        }
+        // Transparently read and migrate legacy `.face_data/mission_context.json` sidecars.
+        let legacyURL = Self.legacyFileURL(for: folderURL)
+        if let legacy = decode(at: legacyURL) {
+            try? save(legacy, to: folderURL)
+            return legacy
+        }
+        return nil
+    }
+
     func save(_ context: FolderMissionContext, to folderURL: URL) throws {
-        let url = fileURL(for: folderURL)
+        let url = Self.fileURL(for: folderURL)
         let dir = url.deletingLastPathComponent()
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let encoder = JSONEncoder()
@@ -345,8 +684,10 @@ actor FolderMissionContextService {
     }
 
     func remove(from folderURL: URL) throws {
-        let url = fileURL(for: folderURL)
-        guard FileManager.default.fileExists(atPath: url.path) else { return }
-        try FileManager.default.removeItem(at: url)
+        for url in [Self.fileURL(for: folderURL), Self.legacyFileURL(for: folderURL)] {
+            if FileManager.default.fileExists(atPath: url.path) {
+                try FileManager.default.removeItem(at: url)
+            }
+        }
     }
 }

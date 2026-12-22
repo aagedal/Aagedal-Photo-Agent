@@ -123,6 +123,10 @@ struct ActivityEntry: Codable, Sendable, Identifiable {
     /// Successful per-file rows dropped from `files` to bound the stored log. The summary counts
     /// above are unaffected. `nil` (legacy data, or nothing dropped) means `files` is complete.
     let omittedSuccessfulFileCount: Int?
+    /// Destination project/shoot folders created or populated by an import. Optional so legacy
+    /// persisted history remains decodable; lets users reopen recent imports from Activity even
+    /// after closing tabs or if a tab cap was reached.
+    let importedFolders: [String]?
 
     init(
         id: UUID = UUID(),
@@ -138,7 +142,8 @@ struct ActivityEntry: Codable, Sendable, Identifiable {
         deliveryTransportSecurity: DeliveryTransportSecurity? = nil,
         persistenceError: String? = nil,
         files: [ActivityFileRecord],
-        omittedSuccessfulFileCount: Int? = nil
+        omittedSuccessfulFileCount: Int? = nil,
+        importedFolders: [String]? = nil
     ) {
         self.id = id
         self.kind = kind
@@ -154,6 +159,7 @@ struct ActivityEntry: Codable, Sendable, Identifiable {
         self.persistenceError = persistenceError
         self.files = files
         self.omittedSuccessfulFileCount = omittedSuccessfulFileCount
+        self.importedFolders = importedFolders
     }
 
     /// A copy that keeps every failed row but at most `limit` successful ones, recording how many
@@ -182,8 +188,27 @@ struct ActivityEntry: Codable, Sendable, Identifiable {
             deliveryTransportSecurity: deliveryTransportSecurity,
             persistenceError: persistenceError,
             files: kept,
-            omittedSuccessfulFileCount: (omittedSuccessfulFileCount ?? 0) + successfulCount - limit
+            omittedSuccessfulFileCount: (omittedSuccessfulFileCount ?? 0) + successfulCount - limit,
+            importedFolders: importedFolders
         )
+    }
+
+    /// Destination project folders for an import entry: prefers explicit `importedFolders`,
+    /// falling back to unique parent directories from `files` for legacy entries.
+    var resolvedImportedFolderURLs: [URL] {
+        guard kind == .importJob else { return [] }
+        if let importedFolders, !importedFolders.isEmpty {
+            return importedFolders.map { URL(fileURLWithPath: $0, isDirectory: true).standardizedFileURL }
+        }
+        var seen = Set<String>()
+        var urls: [URL] = []
+        for record in files where record.succeeded && !record.destination.isEmpty {
+            let url = URL(fileURLWithPath: record.destination, isDirectory: true).standardizedFileURL
+            if seen.insert(url.path).inserted {
+                urls.append(url)
+            }
+        }
+        return urls
     }
 
     /// Failed files (attempted but not completed). Skipped import files were deliberately

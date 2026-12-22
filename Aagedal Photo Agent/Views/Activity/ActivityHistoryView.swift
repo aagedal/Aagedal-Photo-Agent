@@ -13,6 +13,7 @@ struct ActivityHistoryButton: View {
     var receiptLibrary: DeliveryReceiptLibraryModel
     var workflowActivity: DeliveryWorkflowActivityModel
     let onResumeWorkflow: @MainActor (UUID) async -> Bool
+    var onOpenFolder: ((URL) -> Void)? = nil
     var isWorking = false
     var overallProgress: Double? = nil
     @State private var isShowingHistory = false
@@ -88,7 +89,13 @@ struct ActivityHistoryButton: View {
                 panes: panes,
                 receiptLibrary: receiptLibrary,
                 workflowActivity: workflowActivity,
-                onResumeWorkflow: onResumeWorkflow
+                onResumeWorkflow: onResumeWorkflow,
+                onOpenFolder: onOpenFolder.map { openFolder in
+                    { url in
+                        isShowingHistory = false
+                        openFolder(url)
+                    }
+                }
             )
         }
     }
@@ -144,6 +151,7 @@ struct ActivityHistoryView: View {
     @Bindable var receiptLibrary: DeliveryReceiptLibraryModel
     @Bindable var workflowActivity: DeliveryWorkflowActivityModel
     let onResumeWorkflow: @MainActor (UUID) async -> Bool
+    var onOpenFolder: ((URL) -> Void)? = nil
 
     enum Filter: String, CaseIterable, Identifiable {
         case all = "All"
@@ -168,6 +176,21 @@ struct ActivityHistoryView: View {
 
     private var hasActiveTasks: Bool {
         faceViewModel.isScanning || transcriptionModel.isRunning || !activeAutoDraftPanes.isEmpty
+    }
+
+    private var recentImportedFolders: [URL] {
+        var seen = Set<String>()
+        var folders: [URL] = []
+        for entry in history.entries where entry.kind == .importJob {
+            for url in entry.resolvedImportedFolderURLs {
+                let path = url.standardizedFileURL.path
+                guard seen.insert(path).inserted,
+                      FileManager.default.fileExists(atPath: path) else { continue }
+                folders.append(url)
+                if folders.count >= 8 { return folders }
+            }
+        }
+        return folders
     }
 
     private var filteredEntries: [ActivityEntry] {
@@ -221,6 +244,44 @@ struct ActivityHistoryView: View {
                 Divider()
             }
 
+            if (filter == .all || filter == .imports),
+               let onOpenFolder,
+               !recentImportedFolders.isEmpty {
+                VStack(alignment: .leading, spacing: 5) {
+                    Text("RECENT IMPORTED FOLDERS")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 6) {
+                            ForEach(recentImportedFolders, id: \.path) { folderURL in
+                                Button {
+                                    onOpenFolder(folderURL)
+                                } label: {
+                                    HStack(spacing: 4) {
+                                        Image(systemName: "folder.fill")
+                                            .font(.caption2)
+                                            .foregroundStyle(Color.accentColor)
+                                        Text(folderURL.lastPathComponent)
+                                            .font(.caption.weight(.medium))
+                                            .lineLimit(1)
+                                    }
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 4)
+                                    .background(Color.accentColor.opacity(0.10), in: RoundedRectangle(cornerRadius: 6))
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 6)
+                                            .stroke(Color.accentColor.opacity(0.24), lineWidth: 1)
+                                    )
+                                }
+                                .buttonStyle(.plain)
+                                .help("Open in tab: \(folderURL.path)")
+                            }
+                        }
+                    }
+                }
+                Divider()
+            }
+
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 4) {
                     if filteredEntries.isEmpty {
@@ -234,7 +295,8 @@ struct ActivityHistoryView: View {
                             ActivityEntryRow(
                                 entry: entry,
                                 isExpanded: expanded.contains(entry.id),
-                                toggle: { toggle(entry.id) }
+                                toggle: { toggle(entry.id) },
+                                onOpenFolder: onOpenFolder
                             )
                             Divider()
                         }
@@ -803,6 +865,7 @@ private struct ActivityEntryRow: View {
     let entry: ActivityEntry
     let isExpanded: Bool
     let toggle: () -> Void
+    var onOpenFolder: ((URL) -> Void)? = nil
 
     private static let dateFormatter: DateFormatter = {
         let f = DateFormatter()
@@ -874,6 +937,43 @@ private struct ActivityEntryRow: View {
             .accessibilityHint(
                 entry.files.isEmpty ? "" : (isExpanded ? "Collapse file details" : "Expand file details")
             )
+
+            // Quick-jump folder chips for imported project folders so users can reopen any
+            // shoot folder in a tab even after closing tabs.
+            if entry.kind == .importJob,
+               let onOpenFolder,
+               !entry.resolvedImportedFolderURLs.isEmpty {
+                let folders = entry.resolvedImportedFolderURLs
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 5) {
+                        ForEach(folders, id: \.path) { folderURL in
+                            let exists = FileManager.default.fileExists(atPath: folderURL.path)
+                            Button {
+                                onOpenFolder(folderURL)
+                            } label: {
+                                HStack(spacing: 4) {
+                                    Image(systemName: exists ? "folder" : "folder.badge.questionmark")
+                                        .font(.caption2)
+                                    Text(folderURL.lastPathComponent)
+                                        .font(.caption2.weight(.medium))
+                                        .lineLimit(1)
+                                }
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(
+                                    (exists ? Color.accentColor : Color.secondary).opacity(0.11),
+                                    in: RoundedRectangle(cornerRadius: 5)
+                                )
+                                .foregroundStyle(exists ? Color.accentColor : Color.secondary)
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(!exists)
+                            .help(exists ? "Open folder in tab: \(folderURL.path)" : "Folder not found: \(folderURL.path)")
+                        }
+                    }
+                }
+                .padding(.leading, 28)
+            }
 
             // Layer 2: per-file detail
             if isExpanded && !entry.files.isEmpty {

@@ -693,6 +693,58 @@ final class FaceRecognitionViewModel {
     @ObservationIgnored private let matchRosterService = MatchRosterService.shared
     @ObservationIgnored private var matchRosterLoadTask: Task<Void, Never>?
     @ObservationIgnored private var matchRosterLoadRequestID = UUID()
+    /// Per-folder private mission context (prioritized people, notes) loaded alongside face data.
+    var folderMissionContext: FolderMissionContext?
+    @ObservationIgnored private var missionContextLoadTask: Task<Void, Never>?
+
+    /// Prioritized people for face-group naming in this folder: explicit mission people first,
+    /// followed by Match/Event Roster players (deduplicated).
+    var prioritizedPeopleSuggestions: [(name: String, badge: String?)] {
+        var seen = Set<String>()
+        var result: [(name: String, badge: String?)] = []
+        if let missionPeople = folderMissionContext?.prioritizedPeople {
+            for person in missionPeople {
+                let norm = ApprovedListService.normalize(person.name)
+                guard !norm.isEmpty, seen.insert(norm).inserted else { continue }
+                result.append((person.name, "Mission"))
+            }
+        }
+        for player in FolderPrioritizedPeopleMerger.people(fromRoster: matchRoster) {
+            let norm = ApprovedListService.normalize(player.name)
+            guard !norm.isEmpty, seen.insert(norm).inserted else { continue }
+            result.append((player.name, "Roster"))
+        }
+        return result
+    }
+
+    /// Normalized names already assigned to *other* face groups in the current folder so
+    /// face-naming suggestions surface unidentified mission/roster people first.
+    func assignedGroupNamesNormalized(excluding groupID: UUID?) -> Set<String> {
+        var assigned = Set<String>()
+        for group in sortedGroups where group.id != groupID {
+            guard let name = group.name?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !name.isEmpty else { continue }
+            assigned.insert(ApprovedListService.normalize(name))
+        }
+        return assigned
+    }
+
+    func refreshFolderMissionContext(for folderURL: URL? = nil) {
+        missionContextLoadTask?.cancel()
+        guard let targetURL = (folderURL ?? displayedFolderURL)?.standardizedFileURL else {
+            folderMissionContext = nil
+            return
+        }
+        missionContextLoadTask = Task { [weak self] in
+            let loaded = await FolderMissionContextService.shared.load(for: targetURL)
+            guard !Task.isCancelled else { return }
+            await MainActor.run {
+                guard let self,
+                      self.displayedFolderURL?.standardizedFileURL == targetURL else { return }
+                self.folderMissionContext = loaded
+            }
+        }
+    }
     @ObservationIgnored private let colorClusterer = TeamColorClusterer()
     @ObservationIgnored private let playerResolver = PlayerResolver()
     /// Minimum colour-cluster confidence to treat the split as trustworthy.
@@ -944,6 +996,8 @@ final class FaceRecognitionViewModel {
         matchRosterLoadTask?.cancel()
         matchRosterLoadRequestID = UUID()
         matchRoster = nil
+        missionContextLoadTask?.cancel()
+        folderMissionContext = nil
         lensPrewarmTask?.cancel()
         faceDataLoadTask?.cancel()
         mergeSuggestionsTask?.cancel()
@@ -1057,8 +1111,11 @@ final class FaceRecognitionViewModel {
             matchRosterLoadTask?.cancel()
             matchRosterLoadRequestID = UUID()
             matchRoster = nil
+            missionContextLoadTask?.cancel()
+            folderMissionContext = nil
         }
         displayedFolderURL = standardizedURL
+        refreshFolderMissionContext(for: standardizedURL)
         lensPrewarmTask?.cancel()
         faceDataLoadTask?.cancel()
         let requestID = UUID()
@@ -3214,6 +3271,7 @@ final class FaceRecognitionViewModel {
     private func persistMatchRoster(_ roster: MatchRoster) async -> Bool {
         do {
             _ = try await matchRosterService.save(roster, requestID: UUID())
+            NotificationCenter.default.post(name: .folderMissionContextDidChange, object: roster.folderURL)
             return true
         } catch is CancellationError {
             return false

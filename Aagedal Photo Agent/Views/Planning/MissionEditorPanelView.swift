@@ -14,12 +14,16 @@ struct MissionEditorPanelView: View {
 
     static let collapsedPrioritizedPeopleLimit = 20
 
+    @Environment(\.undoManager) private var undoManager
     @State private var rosterStore = RosterStore.shared
     @State private var newPersonInput = ""
-    @State private var showAllPrioritizedPeople = false
+    @State private var collapsedCategoryKeys: Set<String> = []
+    @State private var expandedCategoryKeys: Set<String> = []
     @State private var showMoreIPTCFields = false
     @State private var showImportPeopleSheet = false
     @State private var importPeopleDraft = ""
+    @State private var importPeopleCategory = ""
+    @State private var lastPeopleUndoSnapshot: (label: String, people: [MissionPerson], keywords: [String])?
     @State private var showDeleteConfirm = false
     @State private var showingStructuredKeywords = false
     @State private var showingKeywordsQuickListEditor = false
@@ -54,6 +58,7 @@ struct MissionEditorPanelView: View {
                         .frame(maxWidth: .infinity, alignment: .topLeading)
 
                     VStack(spacing: 12) {
+                        linkedFoldersCard
                         peopleAndMatchCard
                         privateNotesAndContactCard
                     }
@@ -72,12 +77,9 @@ struct MissionEditorPanelView: View {
             newPersonInput = ""
             personSuggestions = []
             personHighlightedIndex = nil
-            showAllPrioritizedPeople = false
-        }
-        .onChange(of: mission.prioritizedPeople.count) { _, count in
-            if count <= Self.collapsedPrioritizedPeopleLimit {
-                showAllPrioritizedPeople = false
-            }
+            collapsedCategoryKeys = []
+            expandedCategoryKeys = []
+            lastPeopleUndoSnapshot = nil
         }
         .onDisappear {
             geocodingTask?.cancel()
@@ -164,7 +166,13 @@ struct MissionEditorPanelView: View {
             .fixedSize()
             .help("Change mission color")
 
-            TextField("Mission title", text: $mission.title)
+            TextField(
+                "Mission title",
+                text: Binding(
+                    get: { mission.title },
+                    set: { mission.updateTitle($0) }
+                )
+            )
                 .textFieldStyle(.plain)
                 .font(.title3.weight(.semibold))
                 .frame(minWidth: 160, maxWidth: 280)
@@ -447,7 +455,166 @@ struct MissionEditorPanelView: View {
         }
     }
 
-    // MARK: - Right Column Top: Prioritized People & Match Setup
+    // MARK: - Right Column Top: Linked Project Folders
+
+    private var linkedFoldersCard: some View {
+        GroupBox {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 6) {
+                    Label("Linked Project Folders", systemImage: "folder.badge.person.crop")
+                        .font(.subheadline.weight(.semibold))
+                    Spacer()
+                    if !mission.linkedFolderPaths.isEmpty {
+                        Text("Auto-Synced")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(.green)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 2)
+                            .background(Color.green.opacity(0.14), in: Capsule())
+                            .help("Edits to prioritized people, match roster, and notes automatically update each linked folder’s hidden .photo_metadata/mission_context.json")
+                    }
+                    Button {
+                        browseAndLinkFolder()
+                    } label: {
+                        Label("Link Folder…", systemImage: "plus")
+                            .font(.caption)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.mini)
+                    .help("Choose any project folder on disk to link to this mission")
+                }
+
+                if mission.linkedFolderPaths.isEmpty {
+                    HStack(spacing: 8) {
+                        Text("Not linked to a folder yet. Select this mission during Ingest or link a folder here.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        Spacer(minLength: 4)
+                        if let activeFolderURL {
+                            Button("Link Open Folder") {
+                                onApplyToCurrentFolder(mission)
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.mini)
+                            .help("Link to \(activeFolderURL.lastPathComponent)")
+                        }
+                    }
+                } else {
+                    VStack(spacing: 6) {
+                        ForEach(mission.linkedFolderPaths, id: \.self) { rawPath in
+                            linkedFolderRow(rawPath: rawPath)
+                        }
+                    }
+                }
+            }
+            .padding(4)
+        }
+    }
+
+    @ViewBuilder
+    private func linkedFolderRow(rawPath: String) -> some View {
+        let resolved = MissionPlanStore.resolveLinkedFolder(
+            path: rawPath,
+            bookmarkData: mission.linkedFolderBookmarks?[rawPath]
+        )
+        HStack(spacing: 8) {
+            Image(systemName: resolved.exists ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
+                .font(.caption)
+                .foregroundStyle(resolved.exists ? Color.green : Color.orange)
+
+            VStack(alignment: .leading, spacing: 1) {
+                HStack(spacing: 4) {
+                    Text(resolved.url.lastPathComponent)
+                        .font(.caption.weight(.semibold))
+                        .lineLimit(1)
+                    if resolved.moved {
+                        Text("(Moved)")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                Text(resolved.exists ? resolved.url.path : "Folder moved or missing: \(rawPath)")
+                    .font(.caption2)
+                    .foregroundStyle(resolved.exists ? Color.secondary : Color.orange)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            }
+
+            Spacer(minLength: 4)
+
+            if resolved.exists {
+                Button("Open") {
+                    onOpenFolder(resolved.url)
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.mini)
+                .help("Open \(resolved.url.lastPathComponent) in a tab")
+            } else {
+                Button("Relocate…") {
+                    relocateLinkedFolder(oldPath: rawPath)
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.mini)
+                .help("Locate where this folder was moved or renamed")
+            }
+
+            Button {
+                MissionPlanStore.shared.unlinkFolder(rawPath, from: mission.id, removeFolderSidecar: true)
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 9, weight: .bold))
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(.secondary)
+            .help("Unlink folder from this mission")
+            .accessibilityLabel("Unlink \(resolved.url.lastPathComponent)")
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 6)
+        .background(
+            (resolved.exists ? Color.green : Color.orange).opacity(0.07),
+            in: RoundedRectangle(cornerRadius: 6)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 6)
+                .stroke((resolved.exists ? Color.green : Color.orange).opacity(0.24), lineWidth: 1)
+        )
+    }
+
+    private func browseAndLinkFolder() {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.allowsMultipleSelection = false
+        panel.prompt = "Link Folder"
+        if panel.runModal() == .OK, let folderURL = panel.url?.standardizedFileURL {
+            let currentMission = mission
+            Task {
+                let context = currentMission.makeFolderContext()
+                try? await FolderMissionContextService.shared.save(context, to: folderURL)
+                if let roster = currentMission.matchConfiguration?.makeMatchRoster(for: folderURL) {
+                    _ = try? await MatchRosterService.shared.save(roster, requestID: UUID())
+                }
+                await MainActor.run {
+                    MissionPlanStore.shared.recordIngestedFolder(folderURL, for: currentMission.id)
+                    NotificationCenter.default.post(name: .folderMissionContextDidChange, object: folderURL)
+                }
+            }
+        }
+    }
+
+    private func relocateLinkedFolder(oldPath: String) {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.allowsMultipleSelection = false
+        panel.prompt = "Relocate"
+        if panel.runModal() == .OK, let newURL = panel.url?.standardizedFileURL {
+            MissionPlanStore.shared.relocateLinkedFolder(oldPath: oldPath, to: newURL, for: mission.id)
+        }
+    }
+
+    // MARK: - Right Column Middle: Prioritized People & Match Setup
 
     private var peopleAndMatchCard: some View {
         GroupBox {
@@ -605,6 +772,9 @@ struct MissionEditorPanelView: View {
                 .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 6))
                 .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.primary.opacity(0.15)))
 
+            TextField("Optional category / group name (e.g. Press Panel)", text: $importPeopleCategory)
+                .textFieldStyle(.roundedBorder)
+
             let previewCount = MissionPeopleListImporter.parse(importPeopleDraft).count
 
             HStack {
@@ -618,10 +788,14 @@ struct MissionEditorPanelView: View {
                 Button("Cancel") { showImportPeopleSheet = false }
                     .keyboardShortcut(.cancelAction)
                 Button("Add People") {
-                    mission.prioritizedPeople = MissionPeopleListImporter.parse(
-                        importPeopleDraft,
-                        mergingInto: mission.prioritizedPeople
-                    )
+                    let trimmedCategory = importPeopleCategory.trimmingCharacters(in: .whitespacesAndNewlines)
+                    mutatePrioritizedPeople(actionName: "Import Prioritized People") {
+                        mission.prioritizedPeople = MissionPeopleListImporter.parse(
+                            importPeopleDraft,
+                            mergingInto: mission.prioritizedPeople,
+                            category: trimmedCategory.isEmpty ? nil : trimmedCategory
+                        )
+                    }
                     showImportPeopleSheet = false
                 }
                 .buttonStyle(.borderedProminent)
@@ -829,23 +1003,45 @@ struct MissionEditorPanelView: View {
         ])
         let popoverActive = personInputFocused && !personSuggestions.isEmpty
 
-        VStack(alignment: .leading, spacing: 5) {
+        VStack(alignment: .leading, spacing: 6) {
             let totalPeople = mission.prioritizedPeople.count
-            let hiddenPeopleCount = max(0, totalPeople - Self.collapsedPrioritizedPeopleLimit)
-            let visiblePeople = showAllPrioritizedPeople
-                ? mission.prioritizedPeople
-                : Array(mission.prioritizedPeople.prefix(Self.collapsedPrioritizedPeopleLimit))
 
             HStack(spacing: 6) {
                 Text(
                     totalPeople > 0
                         ? "Prioritized People (\(totalPeople))"
-                        : "Prioritized People (boosted in Person Shown & Caption autocomplete)"
+                        : "Prioritized People (boosted in Person Shown & Face Groups)"
                 )
                     .font(.caption)
                     .foregroundStyle(.secondary)
-                    .help("Boosted in Person Shown & Caption autocomplete")
+                    .help("Boosted in Person Shown, Caption autocomplete, and Face Group views")
                 Spacer(minLength: 4)
+
+                if let undoSnap = lastPeopleUndoSnapshot {
+                    Button {
+                        applyInlinePeopleUndo(undoSnap)
+                    } label: {
+                        Label("Undo", systemImage: "arrow.uturn.backward")
+                            .font(.caption2.weight(.medium))
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.mini)
+                    .help("Undo \(undoSnap.label)")
+                }
+
+                if totalPeople > 0 {
+                    Button(role: .destructive) {
+                        mutatePrioritizedPeople(actionName: "Clear Prioritized People") {
+                            mission.prioritizedPeople.removeAll()
+                        }
+                    } label: {
+                        Text("Clear All")
+                            .font(.caption2)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.mini)
+                    .help("Remove all prioritized people (undoable with ⌘Z)")
+                }
 
                 Button {
                     personQuickListPopoverShown.toggle()
@@ -868,8 +1064,10 @@ struct MissionEditorPanelView: View {
                             addPersonNameWithOptionalStructuredExpansion(name)
                         },
                         onRemove: { name in
-                            mission.prioritizedPeople.removeAll {
-                                $0.name.caseInsensitiveCompare(name) == .orderedSame
+                            mutatePrioritizedPeople(actionName: "Remove \(name)") {
+                                mission.prioritizedPeople.removeAll {
+                                    $0.name.caseInsensitiveCompare(name) == .orderedSame
+                                }
                             }
                         },
                         onAddCurrentToQuickList: {
@@ -898,6 +1096,7 @@ struct MissionEditorPanelView: View {
 
                 Button("Import List…") {
                     importPeopleDraft = ""
+                    importPeopleCategory = ""
                     showImportPeopleSheet = true
                 }
                 .buttonStyle(.bordered)
@@ -905,72 +1104,22 @@ struct MissionEditorPanelView: View {
             }
 
             if !mission.prioritizedPeople.isEmpty {
-                MissionFlowChipLayout(spacing: 5) {
-                    ForEach(visiblePeople) { person in
-                        HStack(spacing: 4) {
-                            Text(person.name)
-                                .font(.caption.weight(.medium))
-                                .lineLimit(1)
-                                .truncationMode(.tail)
-                            if let role = person.role {
-                                Text(role)
-                                    .font(.caption2)
-                                    .lineLimit(1)
-                                    .truncationMode(.tail)
-                                    .foregroundStyle(.secondary)
-                            }
-                            Button {
-                                mission.prioritizedPeople.removeAll { $0.id == person.id }
-                            } label: {
-                                Image(systemName: "xmark")
-                                    .font(.system(size: 8, weight: .bold))
-                            }
-                            .buttonStyle(.plain)
-                            .foregroundStyle(.secondary)
+                MissionCategorizedPeopleListView(
+                    people: mission.prioritizedPeople,
+                    collapsedCategoryKeys: $collapsedCategoryKeys,
+                    expandedCategoryKeys: $expandedCategoryKeys,
+                    onRemovePerson: { person in
+                        mutatePrioritizedPeople(actionName: "Remove \(person.name)") {
+                            mission.prioritizedPeople.removeAll { $0.id == person.id }
                         }
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 3)
-                        .background(Color.accentColor.opacity(0.12), in: RoundedRectangle(cornerRadius: 5))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 5)
-                                .stroke(Color.accentColor.opacity(0.32), lineWidth: 1)
-                        )
-                    }
-
-                    if hiddenPeopleCount > 0 {
-                        Button {
-                            withAnimation(.easeInOut(duration: 0.16)) {
-                                showAllPrioritizedPeople.toggle()
-                            }
-                        } label: {
-                            HStack(spacing: 4) {
-                                Text(showAllPrioritizedPeople ? "Show less" : "Show \(hiddenPeopleCount) more")
-                                    .font(.caption.weight(.medium))
-                                Image(systemName: showAllPrioritizedPeople ? "chevron.up" : "chevron.down")
-                                    .font(.system(size: 8, weight: .semibold))
-                            }
-                            .foregroundStyle(.secondary)
-                            .padding(.horizontal, 7)
-                            .padding(.vertical, 3)
-                            .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 5))
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 5)
-                                    .stroke(Color.primary.opacity(0.14), lineWidth: 1)
-                            )
+                    },
+                    onRemoveCategory: { bucket in
+                        mutatePrioritizedPeople(actionName: "Remove \(bucket.title)") {
+                            let ids = Set(bucket.people.map(\.id))
+                            mission.prioritizedPeople.removeAll { ids.contains($0.id) }
                         }
-                        .buttonStyle(.plain)
-                        .help(
-                            showAllPrioritizedPeople
-                                ? "Show only the first \(Self.collapsedPrioritizedPeopleLimit) prioritized people"
-                                : "Show all \(totalPeople) prioritized people"
-                        )
-                        .accessibilityLabel(
-                            showAllPrioritizedPeople
-                                ? "Show fewer prioritized people"
-                                : "Show \(hiddenPeopleCount) more prioritized people"
-                        )
                     }
-                }
+                )
             }
 
             HStack(spacing: 6) {
@@ -1092,6 +1241,63 @@ struct MissionEditorPanelView: View {
         personHighlightedIndex = nil
     }
 
+    private func mutatePrioritizedPeople(actionName: String, body: () -> Void) {
+        let previousPeople = mission.prioritizedPeople
+        let previousKeywords = mission.metadata.keywords
+        let missionID = mission.id
+        body()
+        guard mission.prioritizedPeople != previousPeople || mission.metadata.keywords != previousKeywords else {
+            return
+        }
+        lastPeopleUndoSnapshot = (actionName, previousPeople, previousKeywords)
+        registerPeopleUndo(
+            missionID: missionID,
+            actionName: actionName,
+            previousPeople: previousPeople,
+            previousKeywords: previousKeywords
+        )
+    }
+
+    private func registerPeopleUndo(
+        missionID: UUID,
+        actionName: String,
+        previousPeople: [MissionPerson],
+        previousKeywords: [String]
+    ) {
+        let store = MissionPlanStore.shared
+        undoManager?.registerUndo(withTarget: store) { target in
+            guard var current = target.mission(withID: missionID) else { return }
+            let redoPeople = current.prioritizedPeople
+            let redoKeywords = current.metadata.keywords
+            current.prioritizedPeople = previousPeople
+            current.metadata.keywords = previousKeywords
+            target.upsert(current)
+            target.registerRedoForPeople(
+                missionID: missionID,
+                actionName: actionName,
+                people: redoPeople,
+                keywords: redoKeywords,
+                undoManager: undoManager
+            )
+        }
+        undoManager?.setActionName(actionName)
+    }
+
+    private func applyInlinePeopleUndo(_ snapshot: (label: String, people: [MissionPerson], keywords: [String])) {
+        let missionID = mission.id
+        let redoPeople = mission.prioritizedPeople
+        let redoKeywords = mission.metadata.keywords
+        mission.prioritizedPeople = snapshot.people
+        mission.metadata.keywords = snapshot.keywords
+        lastPeopleUndoSnapshot = nil
+        registerPeopleUndo(
+            missionID: missionID,
+            actionName: snapshot.label,
+            previousPeople: redoPeople,
+            previousKeywords: redoKeywords
+        )
+    }
+
     private func addPersonNameWithOptionalStructuredExpansion(_ input: String) {
         if let category = StructuredKeywordService.personShown.categoryActivation(forLabel: input) {
             addStructuredPersonCategory(category)
@@ -1100,27 +1306,33 @@ struct MissionEditorPanelView: View {
         } else if let category = StructuredKeywordService.personShown.categoryActivation(forNameOrLabel: input) {
             addStructuredPersonCategory(category)
         } else {
-            mission.prioritizedPeople = MissionPeopleListImporter.parse(
-                input,
-                mergingInto: mission.prioritizedPeople
-            )
+            mutatePrioritizedPeople(actionName: "Add \(input)") {
+                mission.prioritizedPeople = MissionPeopleListImporter.parse(
+                    input,
+                    mergingInto: mission.prioritizedPeople
+                )
+            }
         }
     }
 
     private func addStructuredPersonCategory(_ category: StructuredKeywordCategoryActivation) {
-        let lines = category.entries.map { entry -> String in
-            if let role = entry.parentCategoryName, !role.isEmpty {
-                return "\(entry.name) — \(role)"
+        guard !category.entries.isEmpty else { return }
+        mutatePrioritizedPeople(actionName: "Add Category \(category.categoryName)") {
+            var merged = mission.prioritizedPeople
+            for entry in category.entries {
+                let categoryLabel = (entry.parentCategoryName?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false)
+                    ? entry.parentCategoryName!
+                    : category.categoryName
+                merged = MissionPeopleListImporter.parse(
+                    entry.name,
+                    mergingInto: merged,
+                    category: categoryLabel
+                )
             }
-            return entry.name
-        }
-        guard !lines.isEmpty else { return }
-        mission.prioritizedPeople = MissionPeopleListImporter.parse(
-            lines.joined(separator: "\n"),
-            mergingInto: mission.prioritizedPeople
-        )
-        if !category.relatedKeywords.isEmpty {
-            addStructuredKeywords(category.relatedKeywords)
+            mission.prioritizedPeople = merged
+            if !category.relatedKeywords.isEmpty {
+                addStructuredKeywords(category.relatedKeywords)
+            }
         }
     }
 
@@ -1128,18 +1340,22 @@ struct MissionEditorPanelView: View {
         _ expanded: [String],
         activation: StructuredKeywordActivation? = nil
     ) {
-        let joined = expanded.joined(separator: "\n")
-        mission.prioritizedPeople = MissionPeopleListImporter.parse(
-            joined,
-            mergingInto: mission.prioritizedPeople
-        )
-        guard let activation else { return }
-        var sideKeywords = activation.relatedKeywords
-        if AppDefaults.store.bool(forKey: UserDefaultsKeys.structuredPersonShownCategoriesAsKeywords) {
-            sideKeywords = activation.categoryKeywords + sideKeywords
+        let categoryLabel = activation?.categoryKeywords.last
+        mutatePrioritizedPeople(actionName: "Add People") {
+            let joined = expanded.joined(separator: "\n")
+            mission.prioritizedPeople = MissionPeopleListImporter.parse(
+                joined,
+                mergingInto: mission.prioritizedPeople,
+                category: categoryLabel
+            )
+            guard let activation else { return }
+            var sideKeywords = activation.relatedKeywords
+            if AppDefaults.store.bool(forKey: UserDefaultsKeys.structuredPersonShownCategoriesAsKeywords) {
+                sideKeywords = activation.categoryKeywords + sideKeywords
+            }
+            guard !sideKeywords.isEmpty else { return }
+            addStructuredKeywords(sideKeywords)
         }
-        guard !sideKeywords.isEmpty else { return }
-        addStructuredKeywords(sideKeywords)
     }
 
     private func addCurrentKeywordsToQuickList(_ values: [String]) {
@@ -1263,6 +1479,9 @@ struct MissionEditorPanelView: View {
         if panel.runModal() == .OK, let url = panel.url,
            let content = try? String(contentsOf: url, encoding: .utf8) {
             importPeopleDraft = importPeopleDraft.isEmpty ? content : "\(importPeopleDraft)\n\(content)"
+            if importPeopleCategory.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                importPeopleCategory = url.deletingPathExtension().lastPathComponent
+            }
         }
     }
 
@@ -1373,5 +1592,439 @@ private final class MissionSuggestionCandidateMemo {
             self.sources = sources
         }
         return result
+    }
+}
+
+// MARK: - Category-Grouped Prioritized People
+
+nonisolated struct MissionPeopleCategoryBucket: Identifiable, Equatable, Sendable {
+    let key: String
+    let title: String
+    let isUncategorized: Bool
+    let people: [MissionPerson]
+    var id: String { key }
+}
+
+nonisolated enum MissionPeopleGrouping {
+    /// Groups prioritized people by `category` (falling back to `role` only when a single
+    /// bucket has explicit categories or leaving uncategorized entries in an `"Individual"` group).
+    static func buckets(from people: [MissionPerson]) -> [MissionPeopleCategoryBucket] {
+        guard !people.isEmpty else { return [] }
+        var order: [String] = []
+        var grouped: [String: (title: String, people: [MissionPerson])] = [:]
+        var uncategorized: [MissionPerson] = []
+
+        for person in people {
+            if let cat = person.category?.trimmingCharacters(in: .whitespacesAndNewlines), !cat.isEmpty {
+                let key = cat.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: .current)
+                if grouped[key] == nil {
+                    order.append(key)
+                    grouped[key] = (cat, [person])
+                } else {
+                    grouped[key]?.people.append(person)
+                }
+            } else {
+                uncategorized.append(person)
+            }
+        }
+
+        var result: [MissionPeopleCategoryBucket] = order.compactMap { key in
+            guard let entry = grouped[key] else { return nil }
+            return MissionPeopleCategoryBucket(
+                key: "cat:\(key)",
+                title: entry.title,
+                isUncategorized: false,
+                people: entry.people
+            )
+        }
+        if !uncategorized.isEmpty {
+            result.append(MissionPeopleCategoryBucket(
+                key: "uncategorized",
+                title: "Individual",
+                isUncategorized: true,
+                people: uncategorized
+            ))
+        }
+        return result
+    }
+}
+
+/// Shared category-grouped view of prioritized people with a one-click `×` button on each
+/// category header and collapse/expand for large categories.
+struct MissionCategorizedPeopleListView: View {
+    let people: [MissionPerson]
+    @Binding var collapsedCategoryKeys: Set<String>
+    @Binding var expandedCategoryKeys: Set<String>
+    let onRemovePerson: (MissionPerson) -> Void
+    let onRemoveCategory: (MissionPeopleCategoryBucket) -> Void
+
+    static let perCategoryCollapsedChipLimit = 20
+
+    var body: some View {
+        let buckets = MissionPeopleGrouping.buckets(from: people)
+        let showCategoryHeaders = buckets.contains { !$0.isUncategorized }
+
+        VStack(alignment: .leading, spacing: 6) {
+            ForEach(buckets) { bucket in
+                let isCollapsed = collapsedCategoryKeys.contains(bucket.key)
+                let showAllInBucket = expandedCategoryKeys.contains(bucket.key)
+                let visible = showAllInBucket
+                    ? bucket.people
+                    : Array(bucket.people.prefix(Self.perCategoryCollapsedChipLimit))
+                let hiddenCount = max(0, bucket.people.count - visible.count)
+
+                VStack(alignment: .leading, spacing: 4) {
+                    if showCategoryHeaders {
+                        HStack(spacing: 6) {
+                            Button {
+                                if isCollapsed {
+                                    collapsedCategoryKeys.remove(bucket.key)
+                                } else {
+                                    collapsedCategoryKeys.insert(bucket.key)
+                                }
+                            } label: {
+                                HStack(spacing: 4) {
+                                    Image(systemName: isCollapsed ? "chevron.right" : "chevron.down")
+                                        .font(.system(size: 8, weight: .semibold))
+                                        .foregroundStyle(.secondary)
+                                    Text(bucket.title)
+                                        .font(.caption2.weight(.semibold))
+                                        .foregroundStyle(bucket.isUncategorized ? .secondary : .primary)
+                                    Text("(\(bucket.people.count))")
+                                        .font(.caption2)
+                                        .foregroundStyle(.secondary)
+                                }
+                            }
+                            .buttonStyle(.plain)
+
+                            Spacer(minLength: 4)
+
+                            Button {
+                                onRemoveCategory(bucket)
+                            } label: {
+                                Image(systemName: "xmark.circle.fill")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                            .buttonStyle(.plain)
+                            .help("Remove all \(bucket.people.count) people in \(bucket.title)")
+                            .accessibilityLabel("Remove category \(bucket.title)")
+                        }
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 3)
+                        .background(Color.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 5))
+                    }
+
+                    if !isCollapsed {
+                        MissionFlowChipLayout(spacing: 5) {
+                            ForEach(visible) { person in
+                                HStack(spacing: 4) {
+                                    Text(person.name)
+                                        .font(.caption.weight(.medium))
+                                        .lineLimit(1)
+                                        .truncationMode(.tail)
+                                    if let role = person.role, role != person.category {
+                                        Text(role)
+                                            .font(.caption2)
+                                            .lineLimit(1)
+                                            .truncationMode(.tail)
+                                            .foregroundStyle(.secondary)
+                                    }
+                                    Button {
+                                        onRemovePerson(person)
+                                    } label: {
+                                        Image(systemName: "xmark")
+                                            .font(.system(size: 8, weight: .bold))
+                                    }
+                                    .buttonStyle(.plain)
+                                    .foregroundStyle(.secondary)
+                                    .accessibilityLabel("Remove \(person.name)")
+                                }
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 3)
+                                .background(Color.accentColor.opacity(0.12), in: RoundedRectangle(cornerRadius: 5))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 5)
+                                        .stroke(Color.accentColor.opacity(0.32), lineWidth: 1)
+                                )
+                            }
+
+                            if hiddenCount > 0 || (showAllInBucket && bucket.people.count > Self.perCategoryCollapsedChipLimit) {
+                                Button {
+                                    withAnimation(.easeInOut(duration: 0.16)) {
+                                        if showAllInBucket {
+                                            expandedCategoryKeys.remove(bucket.key)
+                                        } else {
+                                            expandedCategoryKeys.insert(bucket.key)
+                                        }
+                                    }
+                                } label: {
+                                    HStack(spacing: 4) {
+                                        Text(showAllInBucket ? "Show less" : "Show \(hiddenCount) more")
+                                            .font(.caption.weight(.medium))
+                                        Image(systemName: showAllInBucket ? "chevron.up" : "chevron.down")
+                                            .font(.system(size: 8, weight: .semibold))
+                                    }
+                                    .foregroundStyle(.secondary)
+                                    .padding(.horizontal, 7)
+                                    .padding(.vertical, 3)
+                                    .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 5))
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 5)
+                                            .stroke(Color.primary.opacity(0.14), lineWidth: 1)
+                                    )
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// MARK: - In-Tab Quick Editor Popover for Folder Prioritized People
+
+/// Lets a journalist add or remove prioritized people (or entire categories) directly from an
+/// open photo tab without leaving the folder. Saves to `<folder>/.photo_metadata/mission_context.json`
+/// and automatically syncs back to the linked `PlannedMission` when one exists.
+struct FolderMissionPeopleQuickEditorPopover: View {
+    let folderURL: URL
+    let folderTitleFallback: String
+    let context: FolderMissionContext?
+    let rosterPeople: [MissionPerson]
+    let settingsViewModel: SettingsViewModel
+    let onUpdated: (FolderMissionContext) -> Void
+
+    @State private var people: [MissionPerson] = []
+    @State private var inputText = ""
+    @State private var isFocused = false
+    @State private var suggestions: [ApprovedListSuggestion] = []
+    @State private var highlightedIndex: Int?
+    @State private var collapsedCategoryKeys: Set<String> = []
+    @State private var expandedCategoryKeys: Set<String> = []
+    @State private var lastUndoPeople: [MissionPerson]?
+    @State private var suggestionMemo = MissionSuggestionCandidateMemo()
+
+    private var linkedToPlannedMission: Bool {
+        guard let id = context?.missionID else { return false }
+        return MissionPlanStore.shared.mission(withID: id) != nil
+    }
+
+    var body: some View {
+        let quickList = settingsViewModel.loadPersonShownList()
+        let candidates = suggestionMemo.merged([
+            StructuredKeywordService.personShown.allSearchableCategoryLabels(),
+            quickList,
+            StructuredKeywordService.personShown.allSearchableNames(),
+            KnownPeopleNameSuggestions.shared.currentNames,
+        ])
+        let popoverActive = isFocused && !suggestions.isEmpty
+
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 6) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(context?.missionTitle ?? folderTitleFallback)
+                        .font(.headline)
+                        .lineLimit(1)
+                    Text(linkedToPlannedMission
+                         ? "Changes save to this folder and sync to Planning."
+                         : "Saved privately in .photo_metadata/mission_context.json.")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 4)
+                if let undoList = lastUndoPeople {
+                    Button {
+                        commitPeopleChange(newPeople: undoList, recordUndo: false)
+                        lastUndoPeople = nil
+                    } label: {
+                        Label("Undo", systemImage: "arrow.uturn.backward")
+                            .font(.caption2)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.mini)
+                }
+                if !people.isEmpty {
+                    Button("Clear All", role: .destructive) {
+                        commitPeopleChange(newPeople: [])
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.mini)
+                }
+            }
+
+            HStack(spacing: 6) {
+                TypeaheadTextField(
+                    text: $inputText,
+                    placeholder: "Add person or category (e.g. Party, or Name — Role)…",
+                    isFocused: $isFocused,
+                    focusKey: "folderQuickMissionPeople",
+                    onSubmit: { submitInput() },
+                    onArrowDown: { moveHighlight(by: 1) },
+                    onArrowUp: { moveHighlight(by: -1) },
+                    onEscape: {
+                        if suggestions.isEmpty { inputText = "" }
+                        else { suggestions = []; highlightedIndex = nil }
+                    }
+                )
+                .frame(height: 22)
+                .instantPopover(
+                    isPresented: Binding(
+                        get: { popoverActive },
+                        set: { if !$0 { suggestions = []; highlightedIndex = nil } }
+                    ),
+                    arrowEdge: .bottom
+                ) {
+                    TypeaheadSuggestionsList(
+                        suggestions: suggestions,
+                        highlightedIndex: $highlightedIndex,
+                        onSelect: { commitSuggestion($0) }
+                    )
+                }
+                .onChange(of: inputText) { _, newValue in
+                    let trimmed = newValue.trimmingCharacters(in: .whitespaces)
+                    guard !trimmed.isEmpty, !candidates.isEmpty else {
+                        suggestions = []
+                        highlightedIndex = nil
+                        return
+                    }
+                    suggestions = ApprovedListService.suggestions(prefix: trimmed, in: candidates)
+                    if let idx = highlightedIndex, idx >= suggestions.count {
+                        highlightedIndex = nil
+                    }
+                }
+
+                Button("Add") {
+                    submitInput()
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
+                .disabled(inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+
+            if !people.isEmpty {
+                ScrollView(.vertical) {
+                    MissionCategorizedPeopleListView(
+                        people: people,
+                        collapsedCategoryKeys: $collapsedCategoryKeys,
+                        expandedCategoryKeys: $expandedCategoryKeys,
+                        onRemovePerson: { person in
+                            var updated = people
+                            updated.removeAll { $0.id == person.id }
+                            commitPeopleChange(newPeople: updated)
+                        },
+                        onRemoveCategory: { bucket in
+                            let ids = Set(bucket.people.map(\.id))
+                            var updated = people
+                            updated.removeAll { ids.contains($0.id) }
+                            commitPeopleChange(newPeople: updated)
+                        }
+                    )
+                }
+                .frame(maxHeight: 240)
+            } else {
+                Text("Add people or structured categories to prioritize them in Person Shown and Face Group views for this folder.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .padding(.vertical, 4)
+            }
+
+            if !rosterPeople.isEmpty {
+                Divider()
+                HStack(spacing: 6) {
+                    Image(systemName: "sportscourt")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                    Text("\(rosterPeople.count) players from this folder’s Match Roster are also prioritized automatically.")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
+            }
+        }
+        .padding(14)
+        .frame(width: 400)
+        .onAppear {
+            people = context?.prioritizedPeople ?? []
+        }
+    }
+
+    private func moveHighlight(by delta: Int) {
+        guard !suggestions.isEmpty else { return }
+        let count = suggestions.count
+        switch highlightedIndex {
+        case nil:
+            highlightedIndex = delta > 0 ? 0 : count - 1
+        case let current?:
+            let next = current + delta
+            if next < 0 { highlightedIndex = nil }
+            else if next >= count { highlightedIndex = 0 }
+            else { highlightedIndex = next }
+        }
+    }
+
+    private func commitSuggestion(_ suggestion: ApprovedListSuggestion) {
+        addInput(suggestion.canonical)
+        inputText = ""
+        suggestions = []
+        highlightedIndex = nil
+    }
+
+    private func submitInput() {
+        if let idx = highlightedIndex, suggestions.indices.contains(idx) {
+            commitSuggestion(suggestions[idx])
+            return
+        }
+        let trimmed = inputText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        addInput(trimmed)
+        inputText = ""
+        suggestions = []
+        highlightedIndex = nil
+    }
+
+    private func addInput(_ raw: String) {
+        var updated = people
+        if let category = StructuredKeywordService.personShown.categoryActivation(forLabel: raw)
+            ?? StructuredKeywordService.personShown.categoryActivation(forNameOrLabel: raw) {
+            for entry in category.entries {
+                let cat = (entry.parentCategoryName?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false)
+                    ? entry.parentCategoryName!
+                    : category.categoryName
+                updated = MissionPeopleListImporter.parse(entry.name, mergingInto: updated, category: cat)
+            }
+        } else if let activation = StructuredKeywordService.personShown.activation(forName: raw) {
+            let cat = activation.categoryKeywords.last
+            updated = MissionPeopleListImporter.parse(
+                activation.values.joined(separator: "\n"),
+                mergingInto: updated,
+                category: cat
+            )
+        } else {
+            updated = MissionPeopleListImporter.parse(raw, mergingInto: updated)
+        }
+        commitPeopleChange(newPeople: updated)
+    }
+
+    private func commitPeopleChange(newPeople: [MissionPerson], recordUndo: Bool = true) {
+        guard newPeople != people else { return }
+        if recordUndo {
+            lastUndoPeople = people
+        }
+        people = newPeople
+        let snapshot = newPeople
+        Task {
+            if let updated = await MissionPlanStore.shared.updateFolderPrioritizedPeople(
+                for: folderURL,
+                existingContext: context,
+                folderTitleFallback: folderTitleFallback,
+                mutate: { $0 = snapshot }
+            ) {
+                await MainActor.run {
+                    onUpdated(updated)
+                }
+            }
+        }
     }
 }

@@ -39,21 +39,34 @@ struct FaceGroupDetailView: View {
         editingName.trimmingCharacters(in: .whitespaces)
     }
 
-    /// Type-ahead matches from the structured Person Shown vocabulary. Empty
-    /// until the user has typed and a structured list is loaded (managed in Settings).
-    private var nameSuggestions: [String] {
+    /// Type-ahead matches prioritizing the folder's Mission & Match Roster people (shown even
+    /// before typing), followed by Quick List, Structured Person Shown, and Known People.
+    private var nameSuggestions: [ApprovedListSuggestion] {
         _ = StructuredKeywordService.personShown.version  // observe for reactivity
         let query = trimmedName
-        guard !query.isEmpty else { return [] }
-        var seen = Set<String>()
-        var out: [String] = []
-        for path in StructuredKeywordService.personShown.search(query, limit: 12) {
-            let name = path.node.name
-            guard !name.isEmpty, name.caseInsensitiveCompare(query) != .orderedSame else { continue }
-            if seen.insert(name.lowercased()).inserted { out.append(name) }
-            if out.count >= 5 { break }
+        let prioritized = viewModel.prioritizedPeopleSuggestions
+        let dimmed = viewModel.assignedGroupNamesNormalized(excluding: group.id)
+        let exactExcluded: Set<String> = query.isEmpty ? [] : [ApprovedListService.normalize(query)]
+        if query.isEmpty {
+            return ApprovedListService.prioritizedSuggestions(
+                prefix: "",
+                prioritized: prioritized,
+                other: [],
+                dimmedNormalized: dimmed,
+                limit: 8
+            )
         }
-        return out
+        let other = settingsViewModel.loadPersonShownList()
+            + StructuredKeywordService.personShown.allSearchableNames()
+            + KnownPeopleService.shared.getAllPeople().map(\.name)
+        return ApprovedListService.prioritizedSuggestions(
+            prefix: query,
+            prioritized: prioritized,
+            other: other,
+            excludingNormalized: exactExcluded,
+            dimmedNormalized: dimmed,
+            limit: 8
+        )
     }
 
     /// 4 columns of 60pt thumbnails fit the popover's fixed 340pt width
@@ -266,17 +279,29 @@ struct FaceGroupDetailView: View {
 
     private var nameSuggestionsList: some View {
         VStack(alignment: .leading, spacing: 0) {
-            ForEach(nameSuggestions, id: \.self) { name in
+            ForEach(nameSuggestions) { suggestion in
                 Button {
-                    editingName = name
+                    editingName = suggestion.canonical
                     nameFieldFocused = false
                 } label: {
                     HStack(spacing: 6) {
                         Image(systemName: "person.crop.circle")
-                            .foregroundStyle(.secondary)
-                        Text(name)
+                            .foregroundStyle(suggestion.isDimmed ? .tertiary : .secondary)
+                        Text(suggestion.canonical)
+                            .foregroundStyle(suggestion.isDimmed ? .secondary : .primary)
                             .lineLimit(1)
-                        Spacer()
+                        Spacer(minLength: 4)
+                        if let badge = suggestion.badge, !badge.isEmpty {
+                            Text(badge)
+                                .font(.system(size: 9, weight: .semibold))
+                                .foregroundStyle(suggestion.isDimmed ? Color.secondary : Color.accentColor)
+                                .padding(.horizontal, 5)
+                                .padding(.vertical, 1)
+                                .background(
+                                    (suggestion.isDimmed ? Color.secondary : Color.accentColor).opacity(0.14),
+                                    in: Capsule()
+                                )
+                        }
                     }
                     .contentShape(Rectangle())
                     .padding(.vertical, 4)
