@@ -3,26 +3,27 @@ import SwiftUI
 struct StarRatingFilterBar: View {
     @Binding var minimumRating: StarRating
 
-    private let starFrameWidth: CGFloat = 18
+    private let starFrameWidth: CGFloat = 13
     private let starSpacing: CGFloat = 1
     private let totalSlots = 6 // 0 (clear) + 1-5 stars
 
     var body: some View {
         HStack(spacing: starSpacing) {
             Image(systemName: "star.slash")
-                .font(.system(size: 14))
-                .frame(width: starFrameWidth)
+                .font(.system(size: 11))
+                .frame(width: starFrameWidth, height: 22)
                 .foregroundStyle(.secondary.opacity(minimumRating == .none ? 1.0 : 0.5))
                 .help("Clear star filter")
 
             ForEach(1...5, id: \.self) { star in
                 Image(systemName: star <= minimumRating.rawValue ? "star.fill" : "star")
-                    .font(.system(size: 14))
-                    .frame(width: starFrameWidth)
+                    .font(.system(size: 11))
+                    .frame(width: starFrameWidth, height: 22)
                     .foregroundStyle(star <= minimumRating.rawValue ? .yellow : .secondary.opacity(0.5))
                     .help("\(star) stars & up")
             }
         }
+        .frame(height: 22)
         .contentShape(Rectangle())
         .coordinateSpace(name: "starBar")
         .gesture(

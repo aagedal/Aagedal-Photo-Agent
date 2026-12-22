@@ -361,6 +361,9 @@ final class BrowserViewModel {
     var selectedColorLabels: Set<ColorLabel> = [] {
         didSet { if !isBatchUpdating { filterSettingDidChange() } }
     }
+    var quickFilter: QuickFilter = .all {
+        didSet { if !isBatchUpdating { filterSettingDidChange() } }
+    }
     var personShownFilter: PersonShownFilter = .any {
         didSet { if !isBatchUpdating { filterSettingDidChange() } }
     }
@@ -603,6 +606,7 @@ final class BrowserViewModel {
         !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             || minimumStarRating != .none
             || !selectedColorLabels.isEmpty
+            || quickFilter != .all
             || personShownFilter != .any
             || editedFilter != .any
             || requiredMetadataFilter != .any
@@ -1256,6 +1260,19 @@ final class BrowserViewModel {
         if !selectedColorLabels.isEmpty && !selectedColorLabels.contains(image.colorLabel) {
             return false
         }
+        switch quickFilter {
+        case .all:
+            break
+        case .rawOnly:
+            if !SupportedImageFormats.isRaw(url: image.url) { return false }
+        case .hasMetadata:
+            if image.metadata?.hasDescriptiveContent != true { return false }
+        case .missingCaption:
+            let hasCaption = !(image.metadata?.description?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+            if hasCaption { return false }
+        case .hasC2PA:
+            if !image.hasC2PA { return false }
+        }
         switch personShownFilter {
         case .any:
             break
@@ -1331,6 +1348,7 @@ final class BrowserViewModel {
             searchText = ""
             minimumStarRating = .none
             selectedColorLabels.removeAll()
+            quickFilter = .all
             personShownFilter = .any
             editedFilter = .any
             requiredMetadataFilter = .any
@@ -6489,6 +6507,16 @@ final class BrowserViewModel {
         }
     }
 
+    enum QuickFilter: String, CaseIterable {
+        case all = "All Images"
+        case rawOnly = "RAW Only"
+        case hasMetadata = "Has Metadata"
+        case missingCaption = "Missing Caption"
+        case hasC2PA = "Has C2PA Credentials"
+
+        var displayName: String { rawValue }
+    }
+
     enum PersonShownFilter: String, CaseIterable {
         case any = "Any"
         case missing = "Missing"
@@ -6534,6 +6562,7 @@ final class BrowserViewModel {
     struct FolderFilterState {
         var minimumStarRating: StarRating = .none
         var selectedColorLabels: Set<ColorLabel> = []
+        var quickFilter: QuickFilter = .all
         var personShownFilter: PersonShownFilter = .any
         var editedFilter: EditedFilter = .any
         var requiredMetadataFilter: RequiredMetadataFilter = .any
@@ -6546,6 +6575,7 @@ final class BrowserViewModel {
         folderFilterStates[url] = FolderFilterState(
             minimumStarRating: minimumStarRating,
             selectedColorLabels: selectedColorLabels,
+            quickFilter: quickFilter,
             personShownFilter: personShownFilter,
             editedFilter: editedFilter,
             requiredMetadataFilter: requiredMetadataFilter,
@@ -6559,6 +6589,7 @@ final class BrowserViewModel {
             if let saved = folderFilterStates[url] {
                 minimumStarRating = saved.minimumStarRating
                 selectedColorLabels = saved.selectedColorLabels
+                quickFilter = saved.quickFilter
                 personShownFilter = saved.personShownFilter
                 editedFilter = saved.editedFilter
                 requiredMetadataFilter = saved.requiredMetadataFilter
@@ -6567,6 +6598,7 @@ final class BrowserViewModel {
             } else {
                 minimumStarRating = .none
                 selectedColorLabels = []
+                quickFilter = .all
                 personShownFilter = .any
                 editedFilter = .any
                 requiredMetadataFilter = .any

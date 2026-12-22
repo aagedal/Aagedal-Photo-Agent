@@ -3848,4 +3848,51 @@ extension DevelopInteractionBehaviorTests {
         }
         #expect(viewModel.visibleImages.isEmpty)
     }
+
+    @Test("Quick filters filter by RAW, metadata, missing caption, and C2PA and reset via clearFilters")
+    @MainActor
+    func quickFiltersFilterImagesAndClear() async {
+        let rawURL = URL(fileURLWithPath: "/tmp/shot_raw.arw")
+        let jpgWithCaptionURL = URL(fileURLWithPath: "/tmp/shot_captioned.jpg")
+        let jpgC2PAURL = URL(fileURLWithPath: "/tmp/shot_c2pa.jpg")
+
+        var rawImage = ImageFile(url: rawURL)
+        rawImage.metadata = IPTCMetadata(title: "Headline Only")
+
+        var captionedImage = ImageFile(url: jpgWithCaptionURL)
+        captionedImage.metadata = IPTCMetadata(description: "Press conference in Oslo")
+
+        var c2paImage = ImageFile(url: jpgC2PAURL)
+        c2paImage.hasC2PA = true
+
+        let viewModel = BrowserViewModel()
+        viewModel.images = [rawImage, captionedImage, c2paImage]
+        await Task.yield()
+
+        #expect(!viewModel.isFilteringActive)
+        #expect(viewModel.visibleImages.count == 3)
+
+        viewModel.quickFilter = .rawOnly
+        await Task.yield()
+        #expect(viewModel.isFilteringActive)
+        #expect(viewModel.visibleImages.map(\.url) == [rawURL])
+
+        viewModel.quickFilter = .hasMetadata
+        await Task.yield()
+        #expect(Set(viewModel.visibleImages.map(\.url)) == [rawURL, jpgWithCaptionURL])
+
+        viewModel.quickFilter = .missingCaption
+        await Task.yield()
+        #expect(Set(viewModel.visibleImages.map(\.url)) == [rawURL, jpgC2PAURL])
+
+        viewModel.quickFilter = .hasC2PA
+        await Task.yield()
+        #expect(viewModel.visibleImages.map(\.url) == [jpgC2PAURL])
+
+        viewModel.clearFilters()
+        await Task.yield()
+        #expect(viewModel.quickFilter == .all)
+        #expect(!viewModel.isFilteringActive)
+        #expect(viewModel.visibleImages.count == 3)
+    }
 }

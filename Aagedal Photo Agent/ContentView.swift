@@ -3220,16 +3220,10 @@ struct ContentView: View {
             ToolbarSpacer(.flexible, placement: .automatic)
 
             ToolbarItemGroup(placement: .automatic) {
-                ColorLabelFilterBar(selectedLabels: Bindable(browserViewModel).selectedColorLabels)
-                    .disabled(!browserViewModel.hasImages)
-                    .padding(8)
+                compactFilterControls
             }
 
             ToolbarItemGroup(placement: .automatic) {
-                StarRatingFilterBar(minimumRating: Bindable(browserViewModel).minimumStarRating)
-                    .disabled(!browserViewModel.hasImages)
-                    .padding(8)
-
                 BrowserFilterMenu(
                     viewModel: browserViewModel,
                     includesFileVisibility: mainViewMode == .browser
@@ -3262,16 +3256,10 @@ struct ContentView: View {
             ToolbarSpacer(.flexible, placement: .automatic)
 
             ToolbarItemGroup(placement: .automatic) {
-                ColorLabelFilterBar(selectedLabels: Bindable(browserViewModel).selectedColorLabels)
-                    .disabled(!browserViewModel.hasImages)
-                    .padding(8)
+                compactFilterControls
             }
 
             ToolbarItemGroup(placement: .automatic) {
-                StarRatingFilterBar(minimumRating: Bindable(browserViewModel).minimumStarRating)
-                    .disabled(!browserViewModel.hasImages)
-                    .padding(8)
-
                 editFilterMenu
             }
 
@@ -3387,6 +3375,17 @@ struct ContentView: View {
                 }
             }
         }
+    }
+
+    private var compactFilterControls: some View {
+        HStack(spacing: 6) {
+            ColorLabelFilterBar(selectedLabels: Bindable(browserViewModel).selectedColorLabels)
+            Divider()
+                .frame(height: 12)
+            StarRatingFilterBar(minimumRating: Bindable(browserViewModel).minimumStarRating)
+        }
+        .disabled(!browserViewModel.hasImages)
+        .padding(.horizontal, 6)
     }
 
     private var editFilterMenu: some View {
