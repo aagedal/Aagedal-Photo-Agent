@@ -102,6 +102,25 @@ struct VariableConflictRecoveryCallerTests {
         try m.requireVariableDraftsPersisted()
     }
 
+    @Test("Retained variable edits can be discarded without exporting a recovery file")
+    func discardWithoutBackupReceipt() async throws {
+        let root = try folder(); defer { try? FileManager.default.removeItem(at: root) }
+        let a = root.appendingPathComponent("a.png"), b = root.appendingPathComponent("b.png")
+        try Data("photo".utf8).write(to: a)
+        let snapshots = [a: input(a, metadata: IPTCMetadata(title: "Original")), b: input(b, metadata: IPTCMetadata(title: "Other"))]
+        let m = model(snapshots, loader: { _, _ in throw CocoaError(.fileReadUnknown) })
+        try await load(m, [a]); m.editingMetadata.title = "Unsaved {filename}"; m.hasChanges = true
+        m.processVariablesForImages([ImageFile(url: a)]); await m.waitForVariableProcessing()
+        try await load(m, [b])
+        let review = try await m.beginVariableRecovery(for: a)
+        #expect(throws: (any Error).self) { try m.requireVariableDraftsPersisted() }
+        try await m.discardVariableRecovery(review, receipt: nil)
+        #expect(m.variableRecoveryPhotos.isEmpty)
+        #expect(m.editingMetadata.title == "Other")
+        #expect(try Data(contentsOf: a) == Data("photo".utf8))
+        try m.requireVariableDraftsPersisted()
+    }
+
     @Test("Full template export retains pretrim deltas and cached first facts")
     func fullTemplateExport() async throws {
         let root = try folder(); defer { try? FileManager.default.removeItem(at: root) }

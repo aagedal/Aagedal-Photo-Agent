@@ -7,8 +7,8 @@ struct ColorLabelFilterBar: View {
     @State private var dragSetMode = true
     @State private var visitedDuringDrag: Set<ColorLabel> = []
 
-    private let circleSize: CGFloat = 15
-    private let circleSpacing: CGFloat = 4
+    private let circleSize: CGFloat = 11
+    private let circleSpacing: CGFloat = 3
     private let allLabels = ColorLabel.allCases
 
     var body: some View {
@@ -17,6 +17,7 @@ struct ColorLabelFilterBar: View {
                 accessibilityChip(for: label)
             }
         }
+        .frame(height: 22)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Color label filter")
         .contentShape(Rectangle())
@@ -54,11 +55,11 @@ struct ColorLabelFilterBar: View {
 
         if let color = label.color {
             Circle()
-                .fill(color.opacity(isActive ? 1.0 : 0.35))
+                .fill(color.opacity(isActive ? 1.0 : 0.42))
                 .frame(width: circleSize, height: circleSize)
                 .overlay(
                     Circle()
-                        .strokeBorder(.white, lineWidth: isActive ? 0 : 0)
+                        .strokeBorder(.white.opacity(0.85), lineWidth: isActive ? 1.25 : 0)
                 )
                 .help(label.displayName)
         } else {
@@ -69,8 +70,8 @@ struct ColorLabelFilterBar: View {
                 .overlay(
                     Circle()
                         .strokeBorder(
-                            isActive ? Color.primary : Color.primary.opacity(0.4),
-                            lineWidth: isActive ? 0 : 1
+                            isActive ? Color.primary : Color.primary.opacity(0.45),
+                            lineWidth: isActive ? 0 : 1.15
                         )
                 )
                 .help("None")

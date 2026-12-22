@@ -2439,7 +2439,7 @@ struct EditWorkspaceView: View {
                     catch { primaryTransitionNotice = error.localizedDescription }
                 }
                 .disabled(isRetryingPrimaryDevelop)
-                .help("Export the unsaved edit to a recovery file and discard it.")
+                .help("Review the unsaved edit to optionally export a recovery file or discard it.")
                 .accessibilityIdentifier("develop.primary.review")
                 if let backup {
                     Button("Show Backup") { NSWorkspace.shared.activateFileViewerSelecting([backup]) }

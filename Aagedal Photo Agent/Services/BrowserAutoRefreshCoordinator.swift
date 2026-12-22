@@ -34,11 +34,11 @@ final class BrowserAutoRefreshCoordinator {
     /// Background tabs whose fallback scan came due while hidden. Rescanning folders nobody
     /// can see is wasted work (and network traffic); they refresh once when brought forward.
     private var staleHiddenPaneIDs: Set<ObjectIdentifier> = []
-    /// Folder an import is copying into. Panes showing it (or a folder inside it) do not
-    /// rescan on every arriving file (a rescan storm over thousands of copies); they refresh
-    /// at most once per `ImportRefreshThrottle.defaultInterval` so the user can cull while the
-    /// copy runs, and once more when the import ends.
-    private var importDeferralFolder: URL?
+    /// Folders an import is copying into. Panes showing any of them (or a subfolder inside them)
+    /// do not rescan on every arriving file (a rescan storm over thousands of copies); they
+    /// refresh at most once per `ImportRefreshThrottle.defaultInterval` so the user can cull
+    /// while the copy runs, and once more when the import ends.
+    private var importDeferralFolders: [URL] = []
     private var importDeferredPaneIDs: Set<ObjectIdentifier> = []
     private var importRefreshThrottle = ImportRefreshThrottle()
     /// The running import's copies that are not finished yet; mid-import refreshes never add them.
@@ -109,13 +109,18 @@ final class BrowserAutoRefreshCoordinator {
         }
     }
 
-    /// Starts (non-nil) or ends (nil) deferring auto-refresh for an import's destination.
-    /// Ending it refreshes every pane that skipped a refresh meanwhile, once.
+    /// Starts (non-nil) or ends (nil) deferring auto-refresh for a single import destination.
     func setImportDeferralFolder(_ folderURL: URL?) {
-        let standardized = folderURL?.standardizedFileURL
-        guard standardized != importDeferralFolder else { return }
-        importDeferralFolder = standardized
-        guard standardized == nil else { return }
+        setImportDeferralFolders(folderURL.map { [$0] } ?? [])
+    }
+
+    /// Starts (non-empty) or ends (empty) deferring auto-refresh for one or more import destinations.
+    /// Ending it refreshes every pane that skipped a refresh meanwhile, once.
+    func setImportDeferralFolders(_ folderURLs: [URL]) {
+        let standardized = folderURLs.map(\.standardizedFileURL)
+        guard standardized != importDeferralFolders else { return }
+        importDeferralFolders = standardized
+        guard standardized.isEmpty else { return }
         let deferred = importDeferredPaneIDs
         importDeferredPaneIDs.removeAll()
         staleHiddenPaneIDs.removeAll()
@@ -126,12 +131,13 @@ final class BrowserAutoRefreshCoordinator {
         }
     }
 
-    /// True when `folderURL` is the import destination or lies inside it.
+    /// True when `folderURL` is one of the active import destinations or lies inside one.
     func isDeferredForImport(_ folderURL: URL) -> Bool {
-        guard let importDeferralFolder else { return false }
-        let root = importDeferralFolder.pathComponents
+        guard !importDeferralFolders.isEmpty else { return false }
         let folder = folderURL.standardizedFileURL.pathComponents
-        return folder.starts(with: root)
+        return importDeferralFolders.contains { rootURL in
+            folder.starts(with: rootURL.pathComponents)
+        }
     }
 
     /// An ejected card or unmounted share produces no FSEvents for the folder itself; check

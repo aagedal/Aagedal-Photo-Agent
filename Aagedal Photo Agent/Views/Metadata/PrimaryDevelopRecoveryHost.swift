@@ -12,6 +12,7 @@ struct PrimaryDevelopRecoveryHost: View {
     @State private var operation: UUID?
     @State private var lifetime: UUID?
     @State private var discardInFlight = false
+    @State private var showingDiscardWithoutBackupConfirmation = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -22,16 +23,14 @@ struct PrimaryDevelopRecoveryHost: View {
                         Text(review.photoURL.lastPathComponent).font(.headline)
                         Text(review.photoURL.path).font(.caption).textSelection(.enabled)
                         Text(review.reason).textSelection(.enabled)
-                        Text("\(review.requestCount) unsaved \(review.requestCount == 1 ? "edit" : "edits") for this photo will be included in the recovery file.")
-                        Text("Export the recovery file first. It keeps a copy of the Develop settings, metadata, details of the original file, history and save details. Discard then removes only these edits from Photo Agent; your photos, saved metadata and unsaved edits for other photos are kept.")
-                        Text("To finish, keep the recovery file, discard these edits, then check the photo and redo the changes you still want.")
-                            .font(.callout)
+                        Text("\(review.requestCount) unsaved \(review.requestCount == 1 ? "edit" : "edits") for this photo will be included if you export a recovery file.")
+                        Text("You can export a recovery file first to keep a copy of the Develop settings, metadata, details of the original file, history and save details, or discard these edits without exporting. Discard removes only these edits from Photo Agent; your photos, saved metadata and unsaved edits for other photos are kept.")
                         if let receipt {
                             Label("Recovery file saved and checked", systemImage: "checkmark.circle.fill")
                                 .foregroundStyle(.green)
                             Text(receipt.exportURL.path).font(.caption).textSelection(.enabled)
                         } else {
-                            Text("Discard becomes available after the recovery file is saved.")
+                            Text("Optional: export a recovery file first, or discard directly without a backup.")
                                 .foregroundStyle(.secondary)
                         }
                     } else {
@@ -73,9 +72,14 @@ struct PrimaryDevelopRecoveryHost: View {
                     Button("Export Recovery File…", action: export)
                         .keyboardShortcut(.defaultAction)
                         .accessibilityIdentifier("develop.conflictReview.export")
-                    Button("Discard These Edits", role: .destructive, action: discard)
-                        .disabled(receipt == nil)
-                        .accessibilityIdentifier("develop.conflictReview.discard")
+                    Button(receipt == nil ? "Discard Without Backup…" : "Discard These Edits", role: .destructive) {
+                        if receipt == nil {
+                            showingDiscardWithoutBackupConfirmation = true
+                        } else {
+                            discard()
+                        }
+                    }
+                    .accessibilityIdentifier("develop.conflictReview.discard")
                 }
             }
         }
@@ -85,10 +89,17 @@ struct PrimaryDevelopRecoveryHost: View {
         .disabled(operation != nil)
         .interactiveDismissDisabled(operation != nil)
         .accessibilityIdentifier("develop.conflictReview")
+        .alert("Discard Unsaved Develop Edits Without Backup?", isPresented: $showingDiscardWithoutBackupConfirmation) {
+            Button("Cancel", role: .cancel) {}
+            Button("Discard Edits", role: .destructive, action: discard)
+        } message: {
+            Text("These unsaved Develop edits for \(review?.photoURL.lastPathComponent ?? "this photo") will be permanently removed without saving a recovery file. Your photo, saved metadata, and unsaved edits for other photos will be kept.")
+        }
         .onAppear {
             lifetime = UUID()
             operation = nil; review = nil; receipt = nil; errorMessage = nil
             discardInFlight = false
+            showingDiscardWithoutBackupConfirmation = false
         }
         .onDisappear {
             lifetime = nil
@@ -147,12 +158,13 @@ struct PrimaryDevelopRecoveryHost: View {
     }
 
     private func discard() {
-        guard operation == nil, let expected = lifetime, let review, let receipt else { return }
+        guard operation == nil, let expected = lifetime, let review else { return }
+        let currentReceipt = receipt
         let id = UUID(); operation = id; errorMessage = nil
         discardInFlight = true
         Task { @MainActor in
             do {
-                try await viewModel.discardPrimaryDevelopRecovery(review, receipt: receipt)
+                try await viewModel.discardPrimaryDevelopRecovery(review, receipt: currentReceipt)
                 guard owns(id, expected) else { return }
                 self.review = nil; self.receipt = nil; operation = nil; discardInFlight = false
                 dismiss()

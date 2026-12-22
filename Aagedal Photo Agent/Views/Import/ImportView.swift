@@ -240,7 +240,7 @@ struct ImportView: View {
 
     private var activeAppliedMissionID: UUID? {
         if viewModel.sortByDate {
-            return activeTargetGroup?.appliedMissionID
+            return activeTargetGroup?.appliedMissionID ?? viewModel.preselectedMissionID
         }
         return viewModel.appliedFlatMissionID
     }
@@ -271,8 +271,11 @@ struct ImportView: View {
 
     private func clearMissionFromActiveTarget() {
         if viewModel.sortByDate {
-            guard let group = activeTargetGroup else { return }
-            viewModel.clearMission(forGroupID: group.id)
+            if let group = activeTargetGroup {
+                viewModel.clearMission(forGroupID: group.id)
+            } else {
+                viewModel.clearPreselectedMission()
+            }
         } else {
             viewModel.clearFlatMission()
         }
@@ -555,14 +558,16 @@ struct ImportView: View {
                 }
             }
 
-            if !mission.shootNotes.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !mission.contact.isEmpty {
+            let activeContacts = mission.nonEmptyContacts
+            if !mission.shootNotes.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !activeContacts.isEmpty {
                 Divider()
                 VStack(alignment: .leading, spacing: 3) {
                     Label("Private Shoot Notes (not written to IPTC)", systemImage: "lock.fill")
                         .font(.caption2.weight(.semibold))
                         .foregroundStyle(.secondary)
-                    if !mission.contact.isEmpty {
-                        Text("Contact: \(mission.contact.displaySummary)")
+                    if !activeContacts.isEmpty {
+                        let summary = activeContacts.map(\.displaySummary).joined(separator: " · ")
+                        Text("\(activeContacts.count == 1 ? "Contact" : "Contacts"): \(summary)")
                             .font(.caption2)
                             .foregroundStyle(.secondary)
                     }

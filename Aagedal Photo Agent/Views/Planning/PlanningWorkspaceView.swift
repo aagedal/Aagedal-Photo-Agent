@@ -35,7 +35,7 @@ enum PlanningMissionActions {
             prioritizedPeople: mission.prioritizedPeople,
             matchConfiguration: mission.matchConfiguration,
             shootNotes: mission.shootNotes,
-            contact: mission.contact,
+            contacts: mission.contacts,
             linkedFolderPaths: []
         )
     }
@@ -60,7 +60,7 @@ enum PlanningMissionActions {
             prioritizedPeople: mission.prioritizedPeople,
             matchConfiguration: mission.matchConfiguration,
             shootNotes: mission.shootNotes,
-            contact: mission.contact,
+            contacts: mission.contacts,
             linkedFolderPaths: []
         )
     }
@@ -84,7 +84,7 @@ enum PlanningMissionActions {
             prioritizedPeople: mission.prioritizedPeople,
             matchConfiguration: mission.matchConfiguration,
             shootNotes: mission.shootNotes,
-            contact: mission.contact,
+            contacts: mission.contacts,
             linkedFolderPaths: []
         )
     }
@@ -308,6 +308,7 @@ struct PlanningSidebarView: View {
     var activeFolderURL: URL? = nil
     var onOpenFolder: ((URL) -> Void)? = nil
     var onApplyMissionToCurrentFolder: ((PlannedMission) -> Void)? = nil
+    var onIngestMission: ((PlannedMission) -> Void)? = nil
 
     @Environment(\.undoManager) private var undoManager
     private let calendar = Calendar.current
@@ -453,6 +454,16 @@ struct PlanningSidebarView: View {
 
     @ViewBuilder
     private func missionContextMenuItems(for mission: PlannedMission) -> some View {
+        if let onIngestMission {
+            Button {
+                onIngestMission(mission)
+            } label: {
+                Label("Ingest This Shoot…", systemImage: "square.and.arrow.down")
+            }
+
+            Divider()
+        }
+
         Button {
             let copy = PlanningMissionActions.duplicated(mission, calendar: calendar)
             store.upsert(copy)
@@ -520,7 +531,11 @@ struct PlanningSidebarView: View {
 
         if let folderPath = mission.linkedFolderPaths.last, let onOpenFolder {
             Button {
-                onOpenFolder(URL(fileURLWithPath: folderPath))
+                let resolved = MissionPlanStore.resolveLinkedFolder(
+                    path: folderPath,
+                    bookmarkData: mission.linkedFolderBookmarks?[folderPath]
+                )
+                onOpenFolder(resolved.url)
             } label: {
                 Label("Open Linked Folder", systemImage: "folder")
             }
@@ -592,7 +607,7 @@ struct PlanningSidebarView: View {
         let stateRef = state
         undoManager?.registerUndo(withTarget: storeRef) { target in
             for mission in dayMissions {
-                target.upsert(mission)
+                target.upsert(mission, syncLinkedFolders: false, touchUpdatedAt: false)
             }
             if let first = dayMissions.first {
                 stateRef.selectedMissionID = first.id
@@ -611,7 +626,7 @@ struct PlanningSidebarView: View {
         let storeRef = store
         let stateRef = state
         undoManager?.registerUndo(withTarget: storeRef) { target in
-            target.upsert(deleted)
+            target.upsert(deleted, syncLinkedFolders: false, touchUpdatedAt: false)
             stateRef.selectedMissionID = deleted.id
         }
         undoManager?.setActionName("Delete Mission")
@@ -683,6 +698,7 @@ struct PlanningWorkspaceView: View {
     let activeFolderURL: URL?
     let onOpenFolder: (URL) -> Void
     let onApplyMissionToCurrentFolder: (PlannedMission) -> Void
+    var onIngestMission: ((PlannedMission) -> Void)? = nil
 
     @Environment(\.undoManager) private var undoManager
     /// Optional user-chosen cap on the day-tracks viewport when dragging the split divider UP
@@ -734,6 +750,7 @@ struct PlanningWorkspaceView: View {
                     onChangeMissionColor: changeMissionColor(id:colorHex:),
                     onOpenFolder: onOpenFolder,
                     onApplyMissionToCurrentFolder: onApplyMissionToCurrentFolder,
+                    onIngestMission: onIngestMission,
                     onDeleteMission: { id in
                         deleteMission(id: id, using: undoManager)
                     }
@@ -872,7 +889,7 @@ struct PlanningWorkspaceView: View {
         let storeRef = store
         let stateRef = state
         targetUndoManager?.registerUndo(withTarget: storeRef) { target in
-            target.upsert(deleted)
+            target.upsert(deleted, syncLinkedFolders: false, touchUpdatedAt: false)
             stateRef.selectedMissionID = deleted.id
         }
         targetUndoManager?.setActionName("Delete Mission")
@@ -918,9 +935,9 @@ private struct PlanningTimelineSplitDivider: View {
     let onChangeHeight: (CGFloat) -> Void
     let onReset: () -> Void
 
-    @State private var isDragging = false
+    @GestureState private var isDragging = false
     @State private var isHovering = false
-    @State private var dragStartHeight: CGFloat = 0
+    @State private var dragStartHeight: CGFloat?
     @State private var cursorPushed = false
 
     var body: some View {
@@ -934,15 +951,13 @@ private struct PlanningTimelineSplitDivider: View {
         .contentShape(Rectangle())
         .onHover { hovering in
             isHovering = hovering
-            if hovering {
-                if !cursorPushed {
-                    NSCursor.resizeUpDown.push()
-                    cursorPushed = true
-                }
-            } else if cursorPushed && !isDragging {
-                NSCursor.pop()
-                cursorPushed = false
+            syncCursor()
+        }
+        .onChange(of: isDragging) { _, dragging in
+            if !dragging {
+                dragStartHeight = nil
             }
+            syncCursor()
         }
         .onDisappear {
             if cursorPushed {
@@ -952,26 +967,36 @@ private struct PlanningTimelineSplitDivider: View {
         }
         .gesture(
             DragGesture(minimumDistance: 1, coordinateSpace: .global)
+                .updating($isDragging) { _, state, _ in
+                    state = true
+                }
                 .onChanged { value in
-                    if !isDragging {
-                        isDragging = true
-                        dragStartHeight = currentHeight
+                    let baseHeight = dragStartHeight ?? currentHeight
+                    if dragStartHeight == nil {
+                        dragStartHeight = baseHeight
                     }
-                    let proposed = min(max(minHeight, dragStartHeight + value.translation.height), maxHeight)
+                    let proposed = min(max(minHeight, baseHeight + value.translation.height), maxHeight)
                     onChangeHeight(proposed)
                 }
                 .onEnded { _ in
-                    isDragging = false
-                    if cursorPushed && !isHovering {
-                        NSCursor.pop()
-                        cursorPushed = false
-                    }
+                    dragStartHeight = nil
                 }
         )
         .onTapGesture(count: 2) {
             onReset()
         }
         .help("Drag up to shrink the day planner; double-click to fit visible days")
+    }
+
+    private func syncCursor() {
+        let shouldPush = isHovering || isDragging
+        if shouldPush && !cursorPushed {
+            NSCursor.resizeUpDown.push()
+            cursorPushed = true
+        } else if !shouldPush && cursorPushed {
+            NSCursor.pop()
+            cursorPushed = false
+        }
     }
 }
 

@@ -322,18 +322,20 @@ nonisolated final class CaptionDraftPersistenceQueue: @unchecked Sendable {
     }
 
     func discardExported(_ snapshot: CaptionConflictSnapshot,
-                         receipt: CaptionConflictExportReceipt) async throws -> CaptionConflictDiscardResult {
+                         receipt: CaptionConflictExportReceipt? = nil) async throws -> CaptionConflictDiscardResult {
         try await withCheckedThrowingContinuation { continuation in
             queue.async { [self] in
                 whenIdle { [self] in
                     do {
                         try validate(snapshot)
-                        guard receipt.reviewID == snapshot.id, receipt.requestIDs == snapshot.requestIDs,
-                              receipt.queueGeneration == snapshot.queueGeneration else { throw CaptionConflictRecoveryError.obsoleteReview }
-                        try validateExportDestination(receipt.exportURL)
-                        let exported = try Data(contentsOf: receipt.exportURL)
-                        guard Self.hash(exported) == receipt.sha256, exported == snapshot.exportData else {
-                            throw CaptionConflictRecoveryError.exportVerificationFailed
+                        if let receipt {
+                            guard receipt.reviewID == snapshot.id, receipt.requestIDs == snapshot.requestIDs,
+                                  receipt.queueGeneration == snapshot.queueGeneration else { throw CaptionConflictRecoveryError.obsoleteReview }
+                            try validateExportDestination(receipt.exportURL)
+                            let exported = try Data(contentsOf: receipt.exportURL)
+                            guard Self.hash(exported) == receipt.sha256, exported == snapshot.exportData else {
+                                throw CaptionConflictRecoveryError.exportVerificationFailed
+                            }
                         }
                         let ids = Set(snapshot.requestIDs)
                         items.removeAll { ids.contains($0.id) }
@@ -855,7 +857,7 @@ final class CaptionWorkspaceFlushCoordinator {
     }
 
     func discardExportedConflict(_ snapshot: CaptionConflictSnapshot,
-                                 receipt: CaptionConflictExportReceipt) async throws -> CaptionConflictDiscardResult {
+                                 receipt: CaptionConflictExportReceipt? = nil) async throws -> CaptionConflictDiscardResult {
         let result = try await persistenceQueue.discardExported(snapshot, receipt: receipt)
         if activeConflictReview?.id == snapshot.id { activeConflictReview = nil }
         failure = result.remainingFailure

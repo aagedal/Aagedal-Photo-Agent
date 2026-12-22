@@ -58,6 +58,9 @@ struct StructuredKeywordEditor: View {
     @State private var exportRequestID: UUID?
     /// Serialized tree as loaded, used to detect unsaved edits on Cancel.
     @State private var savedText: String?
+    /// Lightweight dirty flag updated on tree mutations (avoids deep-copying & serializing the
+    /// entire tree 4× per `body` render in embedded mode).
+    @State private var hasUnsavedChanges = false
     @State private var showingDiscardConfirmation = false
     /// The managed file's text when this editor loaded; the save is refused if it changed since.
     @State private var baselineText: String?
@@ -302,6 +305,7 @@ struct StructuredKeywordEditor: View {
             // Kind icon (also a button to toggle keyword <-> category)
             Button {
                 node.kind = node.isKeyword ? .container : .keyword
+                markMutated()
             } label: {
                 Image(systemName: node.isContainer ? "folder" : "tag")
                     .foregroundStyle(node.isContainer ? .secondary : .primary)
@@ -316,7 +320,12 @@ struct StructuredKeywordEditor: View {
             if isRenaming {
                 TextField("Name", text: Binding(
                     get: { node.name },
-                    set: { node.name = $0 }
+                    set: {
+                        if node.name != $0 {
+                            node.name = $0
+                            markMutated()
+                        }
+                    }
                 ), onCommit: {
                     renamingID = nil
                 })
@@ -375,13 +384,13 @@ struct StructuredKeywordEditor: View {
             get: { synonymPopoverFor == node.id },
             set: { if !$0 { synonymPopoverFor = nil } }
         )) {
-            SynonymEditorPopover(node: node)
+            SynonymEditorPopover(node: node, onMutated: markMutated)
         }
         .popover(isPresented: Binding(
             get: { relatedKeywordsPopoverFor == node.id },
             set: { if !$0 { relatedKeywordsPopoverFor = nil } }
         )) {
-            RelatedKeywordsEditorPopover(node: node)
+            RelatedKeywordsEditorPopover(node: node, onMutated: markMutated)
         }
         .contextMenu {
             rowMenu(for: node)
@@ -426,6 +435,7 @@ struct StructuredKeywordEditor: View {
         Divider()
         Button(node.isContainer ? "Convert to \(leafNoun)" : "Convert to Category") {
             node.kind = node.isKeyword ? .container : .keyword
+            markMutated()
         }
         Divider()
         Button("Delete", role: .destructive) { delete(node) }
@@ -462,10 +472,29 @@ struct StructuredKeywordEditor: View {
 
     // MARK: - Tree edits
 
+    private func markMutated() {
+        guard !isLoading else { return }
+        if feedback == "Saved" {
+            feedback = nil
+        }
+        if !hasUnsavedChanges {
+            hasUnsavedChanges = true
+        }
+    }
+
+    private func recomputeHasUnsavedChanges() {
+        guard let savedText, !isLoading else {
+            hasUnsavedChanges = false
+            return
+        }
+        hasUnsavedChanges = (currentText != savedText)
+    }
+
     private func addTopLevel(kind: StructuredKeyword.Kind) {
         let new = EditableStructuredKeyword(name: "", kind: kind, parent: root)
         root.children.append(new)
         focusedID = new.id
+        markMutated()
         startRename(new)
     }
 
@@ -474,6 +503,7 @@ struct StructuredKeywordEditor: View {
         parent.children.append(new)
         expandedIDs.insert(parent.id)
         focusedID = new.id
+        markMutated()
         startRename(new)
     }
 
@@ -483,6 +513,7 @@ struct StructuredKeywordEditor: View {
         let new = EditableStructuredKeyword(name: "", kind: node.kind, parent: parent)
         parent.children.insert(new, at: idx + 1)
         focusedID = new.id
+        markMutated()
         startRename(new)
     }
 
@@ -505,6 +536,7 @@ struct StructuredKeywordEditor: View {
         node.parent = newParent
         newParent.children.append(node)
         expandedIDs.insert(newParent.id)
+        markMutated()
     }
 
     private func canOutdent(_ node: EditableStructuredKeyword) -> Bool {
@@ -523,6 +555,7 @@ struct StructuredKeywordEditor: View {
         parent.children.remove(at: idx)
         node.parent = grand
         grand.children.insert(node, at: parentIdx + 1)
+        markMutated()
     }
 
     private func canMoveUp(_ node: EditableStructuredKeyword) -> Bool {
@@ -540,6 +573,7 @@ struct StructuredKeywordEditor: View {
             idx > 0
         else { return }
         parent.children.swapAt(idx, idx - 1)
+        markMutated()
     }
 
     private func canMoveDown(_ node: EditableStructuredKeyword) -> Bool {
@@ -557,6 +591,7 @@ struct StructuredKeywordEditor: View {
             idx + 1 < parent.children.count
         else { return }
         parent.children.swapAt(idx, idx + 1)
+        markMutated()
     }
 
     private func delete(_ node: EditableStructuredKeyword) {
@@ -570,6 +605,7 @@ struct StructuredKeywordEditor: View {
                 ?? parent.children.last?.id
                 ?? (parent !== root ? parent.id : nil)
         }
+        markMutated()
     }
 
     private func toggleExpand(_ node: EditableStructuredKeyword) {
@@ -591,6 +627,7 @@ struct StructuredKeywordEditor: View {
         if node.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             && node.children.isEmpty {
             delete(node)
+            recomputeHasUnsavedChanges()
         }
     }
 
@@ -607,6 +644,9 @@ struct StructuredKeywordEditor: View {
             return
         }
         if hasUnsavedChanges {
+            recomputeHasUnsavedChanges()
+        }
+        if hasUnsavedChanges {
             showingDiscardConfirmation = true
         } else if !isEmbedded {
             dismiss()
@@ -615,11 +655,6 @@ struct StructuredKeywordEditor: View {
 
     private var currentText: String {
         StructuredKeywordSerializer.serialize(root.snapshotChildren().compactMap { strip($0) })
-    }
-
-    private var hasUnsavedChanges: Bool {
-        guard let savedText, !isLoading else { return false }
-        return currentText != savedText
     }
 
     // MARK: - Keyboard helpers
@@ -712,6 +747,7 @@ struct StructuredKeywordEditor: View {
         }
         focusedID = root.children.first?.id
         savedText = currentText
+        hasUnsavedChanges = false
         baselineText = initialTree == nil ? service.loadedText : nil
     }
 
@@ -732,6 +768,7 @@ struct StructuredKeywordEditor: View {
                     if isEmbedded {
                         let serialized = StructuredKeywordSerializer.serialize(cleaned)
                         savedText = serialized
+                        hasUnsavedChanges = false
                         baselineText = initialTree == nil ? service.loadedText : nil
                         feedback = "Saved"
                     } else {
@@ -791,6 +828,7 @@ struct StructuredKeywordEditor: View {
                     root = EditableStructuredKeyword.root(from: parsed)
                     expandedIDs = Set(root.children.filter(\.hasChildren).map(\.id))
                     focusedID = root.children.first?.id
+                    recomputeHasUnsavedChanges()
                     feedback = "Imported \(parsed.count) top-level entries — review and Save to commit."
                 case .cancelledBeforeRead, .cancelledAfterRead:
                     break
@@ -846,6 +884,7 @@ struct StructuredKeywordEditor: View {
 
 private struct SynonymEditorPopover: View {
     let node: EditableStructuredKeyword
+    var onMutated: () -> Void = {}
     @State private var newSynonym: String = ""
 
     var body: some View {
@@ -875,6 +914,7 @@ private struct SynonymEditorPopover: View {
                             Spacer()
                             Button {
                                 node.synonyms.remove(at: idx)
+                                onMutated()
                             } label: {
                                 Image(systemName: "xmark.circle.fill")
                                     .foregroundStyle(.secondary)
@@ -898,6 +938,7 @@ private struct SynonymEditorPopover: View {
         guard !trimmed.isEmpty else { return }
         if !node.synonyms.contains(where: { $0.caseInsensitiveCompare(trimmed) == .orderedSame }) {
             node.synonyms.append(trimmed)
+            onMutated()
         }
         newSynonym = ""
     }
@@ -905,6 +946,7 @@ private struct SynonymEditorPopover: View {
 
 private struct RelatedKeywordsEditorPopover: View {
     let node: EditableStructuredKeyword
+    var onMutated: () -> Void = {}
     @State private var newKeyword: String = ""
 
     var body: some View {
@@ -934,6 +976,7 @@ private struct RelatedKeywordsEditorPopover: View {
                             Spacer()
                             Button {
                                 node.relatedKeywords.remove(at: idx)
+                                onMutated()
                             } label: {
                                 Image(systemName: "xmark.circle.fill")
                                     .foregroundStyle(.secondary)
@@ -957,6 +1000,7 @@ private struct RelatedKeywordsEditorPopover: View {
         guard !trimmed.isEmpty else { return }
         if !node.relatedKeywords.contains(where: { $0.caseInsensitiveCompare(trimmed) == .orderedSame }) {
             node.relatedKeywords.append(trimmed)
+            onMutated()
         }
         newKeyword = ""
     }

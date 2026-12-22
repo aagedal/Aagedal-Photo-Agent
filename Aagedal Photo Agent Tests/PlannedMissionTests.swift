@@ -650,7 +650,7 @@ struct PlannedMissionTests {
 
     @Test("Timeline totalTracksHeight fits visible days tightly without vertical slack")
     @MainActor
-    func timelineTotalTracksHeightFitsVisibleDaysTightly() {
+    func timelineTotalTracksHeightFitsVisibleDaysTightly() async {
         let tempFile = FileManager.default.temporaryDirectory
             .appendingPathComponent("TimelineHeight-\(UUID().uuidString).json")
         defer { try? FileManager.default.removeItem(at: tempFile) }
@@ -696,6 +696,7 @@ struct PlannedMissionTests {
             calendar: fixedCalendar
         )
         #expect(expandedHeight == sevenDayHeight + 56)
+        await store.flushPendingSave()
     }
 
     @Test("Planning day span defaults to 5 days and persists 3, 5, and 7 day choices")
@@ -800,6 +801,20 @@ struct PlannedMissionTests {
         let afterRename = await FolderMissionContextService.shared.load(for: renamedFolder)
         #expect(afterRename?.missionID == context.missionID)
         #expect(afterRename?.prioritizedPeople.first?.category == "Arbeiderpartiet")
+
+        // Legacy `.face_data/mission_context.json` transparently migrates to `.photo_metadata/mission_context.json`
+        let legacyFolder = tempDir.appendingPathComponent("Legacy Shoot", isDirectory: true)
+        let legacyFaceDir = legacyFolder.appendingPathComponent(".face_data", isDirectory: true)
+        try FileManager.default.createDirectory(at: legacyFaceDir, withIntermediateDirectories: true)
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        let legacyData = try encoder.encode(context)
+        try legacyData.write(to: legacyFaceDir.appendingPathComponent("mission_context.json"))
+        let migrated = await FolderMissionContextService.shared.load(for: legacyFolder)
+        #expect(migrated?.missionID == context.missionID)
+        #expect(FileManager.default.fileExists(
+            atPath: legacyFolder.appendingPathComponent(".photo_metadata/mission_context.json").path
+        ))
     }
 
     @Test("MissionPlanStore self-heals renamed folder links, propagates Planning edits, and syncs in-tab quick edits")
@@ -852,6 +867,81 @@ struct PlannedMissionTests {
         )
         #expect(quickUpdated?.prioritizedPersonNames == ["Person One", "Person Two", "Late Arrival"])
         #expect(store.mission(withID: mission.id)?.prioritizedPeople.map(\.name) == ["Person One", "Person Two", "Late Arrival"])
+        await store.flushPendingSave()
+    }
+
+    @Test("Reconcile preserves newer external folder edits, keeps offline drive links, and unlink resolves moved bookmarks")
+    @MainActor
+    func reconcilePreservesNewerExternalEditsOfflineDrivesAndMovedUnlink() async throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("MissionReconcileGuards-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let storeFile = tempDir.appendingPathComponent("mission_plans.json")
+        let store = MissionPlanStore(storageURL: storeFile)
+
+        let originalFolder = tempDir.appendingPathComponent("Shoot A", isDirectory: true)
+        try FileManager.default.createDirectory(at: originalFolder, withIntermediateDirectories: true)
+        let offlineDrivePath = "/Volumes/OfflineSSD/Shoot B"
+
+        let oldDate = Date().addingTimeInterval(-300)
+        let mission = store.upsert(PlannedMission(
+            title: "Summit",
+            startDate: utcDate(2026, 12, 22, 10, 0),
+            endDate: utcDate(2026, 12, 22, 12, 0),
+            prioritizedPeople: [MissionPerson(name: "Old Name")],
+            linkedFolderPaths: [offlineDrivePath],
+            updatedAt: oldDate
+        ), syncLinkedFolders: false, touchUpdatedAt: false)
+
+        store.recordIngestedFolder(originalFolder, for: mission.id)
+        let movedFolder = tempDir.appendingPathComponent("Shoot A Renamed", isDirectory: true)
+        try FileManager.default.moveItem(at: originalFolder, to: movedFolder)
+
+        // Newer external folder sidecar edit
+        let newerExternal = FolderMissionContext(
+            missionID: mission.id,
+            missionTitle: "Summit",
+            prioritizedPeople: [MissionPerson(name: "Newer External Name")],
+            linkedAt: oldDate,
+            updatedAt: Date().addingTimeInterval(-10)
+        )
+        try await FolderMissionContextService.shared.save(newerExternal, to: movedFolder)
+
+        // First reconcile heals path AND keeps offline drive link without bumping mission.updatedAt
+        let firstReconcile = await store.reconcileOpenedFolder(movedFolder, loadedContext: newerExternal)
+        #expect(firstReconcile.prioritizedPersonNames == ["Newer External Name"])
+        let storedPaths = store.mission(withID: mission.id)?.linkedFolderPaths ?? []
+        #expect(storedPaths.contains(offlineDrivePath))
+        #expect(storedPaths.contains(movedFolder.standardizedFileURL.path))
+
+        // Second reconcile must STILL keep the newer external edit (timestamp wasn't bumped!)
+        let secondLoaded = try #require(await FolderMissionContextService.shared.load(for: movedFolder))
+        let secondReconcile = await store.reconcileOpenedFolder(movedFolder, loadedContext: secondLoaded)
+        #expect(secondReconcile.prioritizedPersonNames == ["Newer External Name"])
+
+        // Move again and unlink via the stale path — bookmark resolution must delete the moved sidecar
+        let movedAgain = tempDir.appendingPathComponent("Shoot A Moved Again", isDirectory: true)
+        try FileManager.default.moveItem(at: movedFolder, to: movedAgain)
+        store.unlinkFolder(movedFolder.standardizedFileURL.path, from: mission.id, removeFolderSidecar: true)
+        // Give the fire-and-forget unlink removal task a moment to complete
+        try await Task.sleep(for: .milliseconds(150))
+        let afterUnlink = await FolderMissionContextService.shared.load(for: movedAgain)
+        #expect(afterUnlink == nil)
+
+        await store.flushPendingSave()
+    }
+
+    @Test("mergeStructuredNames keeps commas, dashes, and # prefixes intact")
+    func mergeStructuredNamesPreservesSpecialCharacters() {
+        let merged = MissionPeopleListImporter.mergeStructuredNames(
+            ["Robert Downey, Jr.", "Anne-Marie - Guest", "#10 Player"],
+            into: [],
+            category: "VIP"
+        )
+        #expect(merged.map(\.name) == ["Robert Downey, Jr.", "Anne-Marie - Guest", "#10 Player"])
+        #expect(merged.allSatisfy { $0.role == nil && $0.category == "VIP" })
     }
 
     @Test("Prioritized suggestions appear before typing, pin mission and roster players ahead of alphabetical global names, and dim assigned faces")
@@ -938,5 +1028,166 @@ struct PlannedMissionTests {
             "2026-12-22 – Shoot 1",
             "2026-12-22 – Shoot 2",
         ])
+    }
+
+    @Test("BrowserAutoRefreshCoordinator defers all shoot folders and RAW/JPEG subfolders in a multi-folder import")
+    @MainActor
+    func multiFolderImportDeferralCoversAllTabs() {
+        let thumbnailService = ThumbnailService()
+        let fullScreenCache = FullScreenImageCache()
+        let primary = BrowserViewModel(
+            thumbnailService: thumbnailService,
+            fullScreenImageCache: fullScreenCache
+        )
+        let panes = BrowserPanesModel(
+            primary: primary,
+            thumbnailService: thumbnailService,
+            fullScreenImageCache: fullScreenCache
+        )
+        let metadataVM = MetadataViewModel(
+            readService: SwiftExifReadService(),
+            writeEngine: SwiftExifWriteEngine()
+        )
+        let coordinator = BrowserAutoRefreshCoordinator(
+            panes: panes,
+            metadataViewModel: metadataVM
+        )
+        let shoot1 = URL(fileURLWithPath: "/tmp/2026-12-22 – Shoot 1", isDirectory: true)
+        let shoot2 = URL(fileURLWithPath: "/tmp/2026-12-22 – Shoot 2", isDirectory: true)
+        let shoot2Raw = shoot2.appendingPathComponent("RAW", isDirectory: true)
+        let unrelated = URL(fileURLWithPath: "/tmp/2026-12-22 – Shoot 3", isDirectory: true)
+
+        coordinator.setImportDeferralFolders([shoot1, shoot2])
+        #expect(coordinator.isDeferredForImport(shoot1))
+        #expect(coordinator.isDeferredForImport(shoot2))
+        #expect(coordinator.isDeferredForImport(shoot2Raw))
+        #expect(!coordinator.isDeferredForImport(unrelated))
+
+        coordinator.setImportDeferralFolders([])
+        #expect(!coordinator.isDeferredForImport(shoot1))
+        #expect(!coordinator.isDeferredForImport(shoot2))
+    }
+
+    @Test("FaceRecognitionViewModel inherits parent shoot folder MatchRoster for RAW/JPEG subfolders")
+    @MainActor
+    func faceRecognitionInheritsParentMatchRoster() async throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("FaceRosterInherit-\(UUID().uuidString)", isDirectory: true)
+        let rawSubfolder = tempDir.appendingPathComponent("RAW", isDirectory: true)
+        try FileManager.default.createDirectory(at: rawSubfolder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let team = Team(
+            name: "Vålerenga",
+            primaryColor: TeamKitColor(r: 0.1, g: 0.2, b: 0.8),
+            roster: [RosterPlayer(number: 7, playerName: "Henrik Bjørdal")]
+        )
+        let roster = MatchRoster(folderURL: tempDir, homeTeamSnapshot: team, mode: .team)
+        _ = try await MatchRosterService.shared.save(roster, requestID: UUID())
+
+        let vm = FaceRecognitionViewModel(
+            readService: SwiftExifReadService(),
+            writeEngine: SwiftExifWriteEngine()
+        )
+        let loaded = await vm.loadMatchRoster(for: rawSubfolder)
+        #expect(loaded?.homeTeamSnapshot?.name == "Vålerenga")
+        #expect(vm.matchRoster?.homeTeamSnapshot?.roster.first?.playerName == "Henrik Bjørdal")
+    }
+
+    @Test("PlannedMission and FolderMissionContext support multiple contacts and decode legacy single-contact JSON")
+    @MainActor
+    func multipleContactsPersistenceAndLegacyDecode() async throws {
+        let first = MissionContact(name: "Kari Desk", role: "Picture Desk", phone: "+47 900 11 223", email: "desk@agency.no")
+        let second = MissionContact(name: "Ola Press", role: "Press Officer", phone: "+47 988 77 665", email: "press@event.no")
+
+        let mission = PlannedMission(
+            title: "Press Briefing",
+            startDate: utcDate(2026, 12, 22, 10, 0),
+            endDate: utcDate(2026, 12, 22, 12, 0),
+            contacts: [first, second]
+        )
+
+        // Round-trip PlannedMission with multiple contacts
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+
+        let missionData = try encoder.encode(mission)
+        let decodedMission = try decoder.decode(PlannedMission.self, from: missionData)
+        #expect(decodedMission.nonEmptyContacts.map(\.name) == ["Kari Desk", "Ola Press"])
+        #expect(decodedMission.contact.name == "Kari Desk")
+
+        // Duplicating / copying preserves all contacts
+        let copied = PlanningMissionActions.copied(mission, byDays: 1, calendar: fixedCalendar)
+        #expect(copied.nonEmptyContacts.map(\.name) == ["Kari Desk", "Ola Press"])
+
+        // FolderMissionContext round-trips all contacts AND populates legacy `contact`
+        let context = mission.makeFolderContext()
+        let contextData = try encoder.encode(context)
+        let decodedContext = try decoder.decode(FolderMissionContext.self, from: contextData)
+        #expect(decodedContext.effectiveContacts.map(\.email) == ["desk@agency.no", "press@event.no"])
+        #expect(decodedContext.contact?.email == "desk@agency.no")
+
+        // Legacy single-contact JSON (no `contacts` array, no `MissionContact.id`) decodes cleanly
+        let legacyMissionJSON = """
+        {
+          "schemaVersion": 1,
+          "id": "\(UUID().uuidString)",
+          "title": "Legacy Shoot",
+          "startDate": "2026-12-22T10:00:00Z",
+          "endDate": "2026-12-22T12:00:00Z",
+          "colorHex": "#3B82F6",
+          "metadata": {},
+          "includeGPS": false,
+          "prioritizedPeople": [],
+          "shootNotes": "Gate B",
+          "contact": { "name": "Legacy Contact", "role": "Editor", "phone": "12345", "email": "old@agency.no" },
+          "linkedFolderPaths": [],
+          "createdAt": "2026-12-22T09:00:00Z",
+          "updatedAt": "2026-12-22T09:00:00Z"
+        }
+        """
+        let decodedLegacyMission = try decoder.decode(PlannedMission.self, from: Data(legacyMissionJSON.utf8))
+        #expect(decodedLegacyMission.nonEmptyContacts.count == 1)
+        #expect(decodedLegacyMission.nonEmptyContacts.first?.name == "Legacy Contact")
+        #expect(decodedLegacyMission.contact.email == "old@agency.no")
+
+        let legacyContextJSON = """
+        {
+          "schemaVersion": 1,
+          "missionID": "\(UUID().uuidString)",
+          "missionTitle": "Legacy Shoot",
+          "prioritizedPeople": [],
+          "shootNotes": "Gate B",
+          "contact": { "name": "Legacy Contact", "role": "Editor", "phone": "12345", "email": "old@agency.no" },
+          "linkedAt": "2026-12-22T09:00:00Z"
+        }
+        """
+        let decodedLegacyContext = try decoder.decode(FolderMissionContext.self, from: Data(legacyContextJSON.utf8))
+        #expect(decodedLegacyContext.effectiveContacts.map(\.name) == ["Legacy Contact"])
+    }
+
+    @Test("ImportViewModel.prepareForNewSession(preselectingMission:) pre-applies mission and import title")
+    @MainActor
+    func prepareForNewSessionPreselectingMission() {
+        let mission = PlannedMission(
+            title: "Parliament Vote",
+            startDate: utcDate(2026, 12, 22, 10, 0),
+            endDate: utcDate(2026, 12, 22, 12, 0)
+        )
+        let importVM = ImportViewModel(
+            readService: SwiftExifReadService(),
+            writeEngine: SwiftExifWriteEngine()
+        )
+        importVM.prepareForNewSession(preselectingMission: mission)
+
+        #expect(importVM.preselectedMissionID == mission.id)
+        #expect(importVM.appliedFlatMissionID == mission.id)
+        #expect(importVM.configuration.importTitle == "Parliament Vote")
+
+        importVM.clearPreselectedMission()
+        #expect(importVM.preselectedMissionID == nil)
+        #expect(importVM.appliedFlatMissionID == nil)
     }
 }

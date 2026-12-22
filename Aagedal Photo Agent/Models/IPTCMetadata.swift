@@ -1633,7 +1633,7 @@ extension CameraRawCrop {
     }
 }
 
-nonisolated struct DescriptionConflict: Sendable {
+nonisolated struct DescriptionConflict: Sendable, Equatable {
     let xmpDescription: String
     let iptcCaptionAbstract: String
 }

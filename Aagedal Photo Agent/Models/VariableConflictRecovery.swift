@@ -163,21 +163,25 @@ struct VariableConflictRecovery {
             generation: snapshot.generation, entryIDs: snapshot.entryIDs)
     }
 
-    /// Revalidates the actual private export, complete immutable payloads, receipt states, ID set,
-    /// and generation. Successful verification authorizes only these in-memory IDs, never files.
-    static func verifyDiscard(_ snapshot: VariableConflictSnapshot, receipt: VariableConflictExportReceipt,
+    /// Revalidates the complete immutable payloads, ID set, and generation, plus the exported
+    /// recovery file when `receipt` is provided. Passing `receipt == nil` allows explicit discard
+    /// without exporting a backup while preserving all snapshot/generation invariants.
+    /// Successful verification authorizes only these in-memory IDs, never files.
+    static func verifyDiscard(_ snapshot: VariableConflictSnapshot, receipt: VariableConflictExportReceipt?,
         currentEntries: [VariableConflictEntry], generation: UInt64, protectedPhotoURLs: [URL]
     ) throws -> [UUID] {
         try validate(snapshot, entries: currentEntries, generation: generation)
-        guard receipt.reviewID == snapshot.id, receipt.generation == snapshot.generation,
-              receipt.entryIDs == snapshot.entryIDs else { throw VariableConflictRecoveryError.obsoleteReview }
-        try validateDestination(receipt.exportURL,
-            protected: protectedPhotoURLs + currentEntries.map(\.imageURL) + [snapshot.photoURL])
-        let data = try Data(contentsOf: receipt.exportURL)
-        guard data == snapshot.exportData, hash(data) == receipt.sha256 else {
-            throw VariableConflictRecoveryError.exportVerificationFailed
+        if let receipt {
+            guard receipt.reviewID == snapshot.id, receipt.generation == snapshot.generation,
+                  receipt.entryIDs == snapshot.entryIDs else { throw VariableConflictRecoveryError.obsoleteReview }
+            try validateDestination(receipt.exportURL,
+                protected: protectedPhotoURLs + currentEntries.map(\.imageURL) + [snapshot.photoURL])
+            let data = try Data(contentsOf: receipt.exportURL)
+            guard data == snapshot.exportData, hash(data) == receipt.sha256 else {
+                throw VariableConflictRecoveryError.exportVerificationFailed
+            }
+            try validate(snapshot, entries: currentEntries, generation: generation)
         }
-        try validate(snapshot, entries: currentEntries, generation: generation)
         return snapshot.entryIDs
     }
 

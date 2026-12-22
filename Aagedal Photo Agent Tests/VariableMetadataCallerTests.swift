@@ -85,16 +85,31 @@ private actor VariableCallerFirstResolutionFailure {
 
 private actor VariableTranscriptContextProbe {
     private var values: [URL: [VoiceMemoTranscriptVariableContext]]
+    private var errors: [URL: VoiceMemoTranscriptVariableError]
     private(set) var calls: [URL] = []
 
-    init(values: [URL: [VoiceMemoTranscriptVariableContext]]) { self.values = values }
+    init(
+        values: [URL: [VoiceMemoTranscriptVariableContext]],
+        errors: [URL: VoiceMemoTranscriptVariableError] = [:]
+    ) {
+        self.values = values
+        self.errors = errors
+    }
 
     func setValues(_ newValues: [VoiceMemoTranscriptVariableContext], for url: URL) {
+        errors.removeValue(forKey: url)
         values[url] = newValues
+    }
+
+    func setError(_ error: VoiceMemoTranscriptVariableError?, for url: URL) {
+        errors[url] = error
     }
 
     func load(_ url: URL) throws -> VoiceMemoTranscriptVariableContext {
         calls.append(url)
+        if let error = errors[url] {
+            throw error
+        }
         guard var available = values[url], let first = available.first else {
             throw VoiceMemoTranscriptVariableError.missing
         }
@@ -738,7 +753,42 @@ struct VariableMetadataCallerTests {
 
     }
 
-    @Test("One unavailable transcript refuses the whole batch before any write")
+    @Test("Photos without a voice-memo transcript remove {voiceMemoTranscript} cleanly while transcribed photos insert theirs")
+    @MainActor
+    func missingVoiceMemoTranscriptReplacedWithEmpty() async throws {
+        let folder = URL(fileURLWithPath: "/virtual/variables-transcript-missing-empty")
+        let urls = ["with-memo.jpg", "no-memo.jpg"].map { folder.appendingPathComponent($0) }
+        let inputs = Dictionary(uniqueKeysWithValues: urls.map {
+            ($0, snapshot($0, metadata: IPTCMetadata(city: "Oslo", country: "Norway")))
+        })
+        let context = VoiceMemoTranscriptVariableContext(
+            reviewedText: "Spoken note", generatedAt: Date(timeIntervalSince1970: 200),
+            memoByteCount: 20, memoSHA256: String(repeating: "a", count: 64),
+            associationProfileIdentifier: "sony-test"
+        )
+        let probe = VariableTranscriptContextProbe(values: [urls[0]: [context, context]])
+        let executor = VariableCallerExecutor()
+        let model = makeModel(inputs, executor: executor,
+            transcriptLoader: { try await probe.load($0) })
+        model.currentFolderURL = folder
+        model.selectedURLs = urls
+        model.selectedCount = 2
+
+        model.applyTemplateFieldsAndProcessVariables(
+            ["description": "{field:country}, {field:city}: {voiceMemoTranscript}"],
+            to: urls.map { ImageFile(url: $0) }
+        )
+        await model.waitForVariableProcessing()
+
+        let requests = await executor.requests
+        try #require(requests.count == 2)
+        #expect(requests[0].sidecar.metadata.description == "Norway, Oslo: Spoken note")
+        #expect(requests[1].sidecar.metadata.description == "Norway, Oslo: ")
+        #expect(!model.hasRetainedVariableWrites)
+        #expect(!model.variableProcessingHadFailures)
+    }
+
+    @Test("One changed voice-memo source refuses the whole batch before any write")
     @MainActor
     func transcriptBatchPreflightIsAtomic() async throws {
         let folder = URL(fileURLWithPath: "/virtual/variables-transcript-refusal")
@@ -751,7 +801,10 @@ struct VariableMetadataCallerTests {
             memoByteCount: 20, memoSHA256: String(repeating: "a", count: 64),
             associationProfileIdentifier: "sony-test"
         )
-        let probe = VariableTranscriptContextProbe(values: [urls[0]: [context, context]])
+        let probe = VariableTranscriptContextProbe(
+            values: [urls[0]: [context, context]],
+            errors: [urls[1]: .sourceChanged]
+        )
         let executor = VariableCallerExecutor()
         let model = makeModel(inputs, executor: executor,
             transcriptLoader: { try await probe.load($0) })

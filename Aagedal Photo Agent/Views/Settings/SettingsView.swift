@@ -65,10 +65,13 @@ struct SettingsView: View {
     @State private var structuredPersonShownImportTask: Task<Void, Never>?
     @State private var structuredPersonShownImportRequestID: UUID?
     @State private var structuredPersonShownReloadTrigger = 0
+    @State private var structuredPersonShownHasUnsavedChanges = false
+    @State private var pendingStructuredPersonShownImportURL: URL?
     @State private var showClearStructuredPersonShownConfirmation = false
+    @AppStorage(UserDefaultsKeys.browserAlwaysShowSubfolders) private var browserAlwaysShowSubfolders = false
     @AppStorage(UserDefaultsKeys.structuredPersonShownCategoriesAsKeywords) private var structuredPersonShownCategoriesAsKeywords = false
 
-    private enum MetadataSettingsSubtab: String, CaseIterable, Identifiable {
+    enum MetadataSettingsSubtab: String, CaseIterable, Identifiable {
         case general
         case fields
 
@@ -81,7 +84,7 @@ struct SettingsView: View {
         }
     }
 
-    private enum KeywordsSettingsSubtab: String, CaseIterable, Identifiable {
+    enum KeywordsSettingsSubtab: String, CaseIterable, Identifiable {
         case structured
         case approved
         case backup
@@ -229,14 +232,14 @@ struct SettingsView: View {
         /// Search only built-in labels; never inspect private libraries or saved credentials.
         var searchTerms: [String] {
             switch self {
-            case .general: ["External Editor", "Open in Editor", "Command+E", "Default Editor", "Browser", "File visibility", "Preview", "Always show original thumbnails"]
+            case .general: ["External Editor", "Open in Editor", "Command+E", "Default Editor", "Browser", "File visibility", "Always show sub-folders in browser", "Sub-folders", "Preview", "Always show original thumbnails"]
             case .rawDecoding: ["Decode Profile", "Dynamic Range", "Render RAW images as HDR", "Apple RAW Decoder", "Decoder version"]
             case .transcription: ["Transcription provider", "Voice memo", "Whisper model", "Download models", "Remove Downloaded Model", "Custom FFmpeg Whisper", "Transcription language", "Translate speech into English", "Request GPU acceleration"]
             case .descriptionAssistant: ["AI caption", "Local language model", "Description generation", "Description Model", "Provider", "Installed model", "Description Presets", "Preset name", "Model setup", "GPU acceleration"]
             case .descriptionModels: ["Download models", "Local language model", "GGUF", "MLX folder", "Models Already on This Mac", "Remove Downloaded Model"] + DescriptionAssistantDownloadModel.allCases.map(\.title)
             case .developControls: ["Develop Controls", "AI Mask Engine", "SAM 2.1", "Segment Anything", "Exposure", "White balance", "Crop", "Show All", "Reset Order"] + DevelopPanelSection.allCases.map(\.title) + DevelopSlider.allCases.map(\.displayName)
-            case .metadata: ["Multi-Select Behavior", "Visible and required fields", "Write Behavior", "Simple", "Professional", "Custom", "Standard Images", "RAW Images", "XMP sidecars", "C2PA-Protected Images", "Variable Processing", "Initials", "Reverse Geocoding", "Place-name language", "Work offline", "Metadata Fields", "Headline minimum length", "Description minimum length", "Reset Layout to Defaults"] + MetadataFieldID.userSelectable.map(\.displayName)
-            case .keywordLists: ["Approved Keywords", "Structured Keyword Lists", "IPTC Media Topics", "Automatically update IPTC Media Topics", "IPTC language", "My Keywords", "When typing a non-approved keyword", "Import / Export", "Restore from Backup", "Backup"]
+            case .metadata: ["Multi-Select Behavior", "Visible and required fields", "Write Behavior", "Simple", "Professional", "Custom", "Standard Images", "RAW Images", "XMP sidecars", "C2PA-Protected Images", "Variable Processing", "Initials", "Reverse Geocoding", "Place-name language", "Work offline", "Metadata Fields", "Headline minimum length", "Description minimum length", "Reset Layout to Defaults"] + MetadataFieldID.userSelectable.map(\.displayName) + StructuredEditorialSection.allCases.map(\.displayName)
+            case .keywordLists: Self.structuredKeywordsSubtabTerms + Self.approvedKeywordsSubtabTerms + Self.backupKeywordsSubtabTerms
             case .structuredPersonShown: ["Structured Person Shown", "Person Shown", "Add category names as keywords", "Alternate spellings", "Related keywords", "Import File", "Clear"]
             case .quickLists: ["Quick Lists", "Metadata autocomplete", "Import / Export"]
             case .faceRecognition:
@@ -324,6 +327,86 @@ struct SettingsView: View {
             case .licenses: return "doc.text"
             }
         }
+
+        static let metadataFieldsSubtabTerms: [String] = [
+            "Visible and required fields",
+            "Metadata Fields",
+            "Headline minimum length",
+            "Description minimum length",
+            "Reset Layout to Defaults"
+        ] + MetadataFieldID.userSelectable.map(\.displayName) + StructuredEditorialSection.allCases.map(\.displayName)
+
+        static let structuredKeywordsSubtabTerms: [String] = [
+            "Structured Keywords",
+            "Structured Keyword Lists",
+            "IPTC Media Topics",
+            "Automatically update IPTC Media Topics",
+            "IPTC language",
+            "My Keywords",
+            "List & IPTC Options",
+            "Active lists"
+        ]
+
+        static let approvedKeywordsSubtabTerms: [String] = [
+            "Approved Keywords",
+            "When typing a non-approved keyword",
+            "Always allow keywords from a structured list"
+        ]
+
+        static let backupKeywordsSubtabTerms: [String] = [
+            "Import & Backup",
+            "Import / Export",
+            "Restore from Backup",
+            "Backup"
+        ]
+
+        static func recommendedMetadataSubtab(for query: String) -> MetadataSettingsSubtab {
+            let tokens = normalizedQueryTokens(query, ignoring: ["metadata"])
+            guard !tokens.isEmpty else { return .general }
+            let matchesFields = tokens.allSatisfy { token in
+                metadataFieldsSubtabTerms.contains { $0.localizedStandardContains(token) }
+            }
+            return matchesFields ? .fields : .general
+        }
+
+        static func recommendedKeywordsSubtab(for query: String) -> KeywordsSettingsSubtab {
+            let tokens = normalizedQueryTokens(query, ignoring: ["keywords", "keyword", "lists", "list"])
+            guard !tokens.isEmpty else { return .structured }
+            let approvedScore = tokens.filter { token in
+                approvedKeywordsSubtabTerms.contains { $0.localizedStandardContains(token) }
+            }.count
+            let backupScore = tokens.filter { token in
+                backupKeywordsSubtabTerms.contains { $0.localizedStandardContains(token) }
+            }.count
+            let structuredScore = tokens.filter { token in
+                structuredKeywordsSubtabTerms.contains { $0.localizedStandardContains(token) }
+            }.count
+            if approvedScore == tokens.count && approvedScore > structuredScore {
+                return .approved
+            }
+            if backupScore == tokens.count && backupScore > structuredScore {
+                return .backup
+            }
+            if approvedScore > structuredScore && approvedScore >= backupScore {
+                return .approved
+            }
+            if backupScore > structuredScore && backupScore > approvedScore {
+                return .backup
+            }
+            return .structured
+        }
+
+        private static func normalizedQueryTokens(_ query: String, ignoring stopWords: Set<String>) -> [String] {
+            let raw = query
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+                .split(whereSeparator: { $0.isWhitespace })
+                .map(String.init)
+            let filtered = raw.filter { token in
+                let lower = token.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: .current)
+                return lower != "&" && !stopWords.contains(lower)
+            }
+            return filtered.isEmpty ? raw : filtered
+        }
     }
 
     @State private var selection: SettingsSection? = .general
@@ -344,7 +427,10 @@ struct SettingsView: View {
             set: { newSelection in
                 // List can clear selection as filtered rows are replaced. Query
                 // reconciliation owns the empty state; keep the chosen destination.
-                if let newSelection { selection = newSelection }
+                if let newSelection {
+                    selection = newSelection
+                    syncSubtabForSearch(query: searchText, section: newSelection)
+                }
             }
         )
     }
@@ -465,6 +551,9 @@ struct SettingsView: View {
         switch destination {
         case .general: showDestination(.general)
         case .metadata: showDestination(.metadata)
+        case .metadataFields:
+            metadataSubtab = .fields
+            showDestination(.metadata)
         case .transcription: showDestination(.transcription)
         case .descriptionAssistant: showDestination(.descriptionAssistant)
         case .descriptionModels: showDestination(.descriptionModels)
@@ -600,6 +689,11 @@ struct SettingsView: View {
                     ForEach(BrowserFileVisibility.allCases, id: \.self) { mode in Text(mode.title).tag(mode) }
                 }
                 Text("Media includes photos, Photoshop documents (PSD/PSB), and videos. Other files appear with their system icon.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+
+                Toggle("Always show sub-folders in browser", isOn: $browserAlwaysShowSubfolders)
+                Text("Shows a sub-folder strip above the image grid whenever the open folder contains sub-folders. When off, sub-folders are still suggested whenever an open folder has no images.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -1948,8 +2042,26 @@ struct SettingsView: View {
                 exportFilename: "Structured Person Shown.txt",
                 supportsRelatedKeywords: true,
                 isEmbedded: true,
-                reloadTrigger: structuredPersonShownReloadTrigger
+                reloadTrigger: structuredPersonShownReloadTrigger,
+                onUnsavedChangesChanged: { structuredPersonShownHasUnsavedChanges = $0 }
             )
+        }
+        .alert(
+            "Replace Structured Person Shown?",
+            isPresented: Binding(
+                get: { pendingStructuredPersonShownImportURL != nil },
+                set: { if !$0 { pendingStructuredPersonShownImportURL = nil } }
+            ),
+            presenting: pendingStructuredPersonShownImportURL
+        ) { url in
+            Button("Cancel", role: .cancel) {}
+            Button("Replace", role: .destructive) {
+                performStructuredPersonShownImport(from: url)
+            }
+        } message: { url in
+            Text(structuredPersonShownHasUnsavedChanges
+                 ? "Importing \u{201C}\(url.lastPathComponent)\u{201D} will replace your current tree and discard unsaved edits in the editor."
+                 : "Importing \u{201C}\(url.lastPathComponent)\u{201D} will replace your current structured Person Shown tree (\(nameCount.formatted()) names).")
         }
         .alert("Clear Structured Person Shown?", isPresented: $showClearStructuredPersonShownConfirmation) {
             Button("Cancel", role: .cancel) {}
@@ -1979,6 +2091,14 @@ struct SettingsView: View {
         panel.allowedContentTypes = [.plainText]
         panel.message = "Choose a structured Person Shown file (.txt)"
         guard panel.runModal() == .OK, let url = panel.url else { return }
+        if structuredPersonShownHasUnsavedChanges || settingsViewModel.structuredPersonShown.isLoaded {
+            pendingStructuredPersonShownImportURL = url
+        } else {
+            performStructuredPersonShownImport(from: url)
+        }
+    }
+
+    private func performStructuredPersonShownImport(from url: URL) {
         cancelStructuredPersonShownImport()
         let requestID = UUID()
         structuredPersonShownImportRequestID = requestID
@@ -1988,6 +2108,7 @@ struct SettingsView: View {
                 try await settingsViewModel.structuredPersonShown.importListURL(url)
                 guard structuredPersonShownImportRequestID == requestID else { return }
                 structuredPersonShownErrorMessage = nil
+                structuredPersonShownHasUnsavedChanges = false
                 structuredPersonShownReloadTrigger &+= 1
             } catch {
                 guard structuredPersonShownImportRequestID == requestID else { return }
@@ -2099,27 +2220,9 @@ struct SettingsView: View {
         guard !trimmed.isEmpty, let section else { return }
         switch section {
         case .metadata:
-            let fieldTerms = ["Visible and required fields", "Metadata Fields", "Headline minimum length", "Description minimum length", "Reset Layout to Defaults"] + MetadataFieldID.userSelectable.map(\.displayName)
-            let tokens = trimmed.split(whereSeparator: { $0.isWhitespace }).map(String.init)
-            let matchesField = tokens.allSatisfy { token in
-                fieldTerms.contains { $0.localizedStandardContains(token) }
-            }
-            if matchesField {
-                metadataSubtab = .fields
-            } else {
-                metadataSubtab = .general
-            }
+            metadataSubtab = SettingsSection.recommendedMetadataSubtab(for: trimmed)
         case .keywordLists:
-            let approvedTerms = ["Approved Keywords", "When typing a non-approved keyword"]
-            let backupTerms = ["Import / Export", "Restore from Backup", "Backup"]
-            let tokens = trimmed.split(whereSeparator: { $0.isWhitespace }).map(String.init)
-            if tokens.allSatisfy({ t in approvedTerms.contains { $0.localizedStandardContains(t) } }) {
-                keywordsSubtab = .approved
-            } else if tokens.allSatisfy({ t in backupTerms.contains { $0.localizedStandardContains(t) } }) {
-                keywordsSubtab = .backup
-            } else {
-                keywordsSubtab = .structured
-            }
+            keywordsSubtab = SettingsSection.recommendedKeywordsSubtab(for: trimmed)
         default:
             break
         }

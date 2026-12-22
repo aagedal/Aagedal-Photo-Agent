@@ -285,6 +285,7 @@ struct PlanningTimelineView: View {
     var onChangeMissionColor: (UUID, String) -> Void = { _, _ in }
     var onOpenFolder: (URL) -> Void = { _ in }
     var onApplyMissionToCurrentFolder: (PlannedMission) -> Void = { _ in }
+    var onIngestMission: ((PlannedMission) -> Void)? = nil
     var onDeleteMission: (UUID) -> Void = { _ in }
 
     private struct PendingDragCreation {
@@ -726,6 +727,9 @@ struct PlanningTimelineView: View {
                             onApplyToCurrentFolder: {
                                 onApplyMissionToCurrentFolder(placed.mission)
                             },
+                            onIngest: onIngestMission.map { handler in
+                                { handler(placed.mission) }
+                            },
                             onDelete: {
                                 onDeleteMission(placed.mission.id)
                             }
@@ -995,6 +999,7 @@ private struct RollingSeamHandleView: View {
     @State private var previewBoundaryMinute: Int?
     @State private var isHovering = false
     @State private var cursorPushed = false
+    @GestureState private var isDragging = false
 
     private var activeMinute: Int {
         previewBoundaryMinute ?? seam.indicatorMinute
@@ -1045,15 +1050,10 @@ private struct RollingSeamHandleView: View {
         .contentShape(Rectangle())
         .onHover { hovering in
             isHovering = hovering
-            if hovering {
-                if !cursorPushed {
-                    NSCursor.resizeLeftRight.push()
-                    cursorPushed = true
-                }
-            } else if cursorPushed {
-                NSCursor.pop()
-                cursorPushed = false
-            }
+            syncCursor()
+        }
+        .onChange(of: isDragging) { _, _ in
+            syncCursor()
         }
         .onDisappear {
             if cursorPushed {
@@ -1068,6 +1068,9 @@ private struct RollingSeamHandleView: View {
             // Measure drag translation in the stationary global coordinate space so updating
             // `.offset(x:)` during the drag never feeds back into `translation.width`.
             DragGesture(minimumDistance: 1, coordinateSpace: .global)
+                .updating($isDragging) { _, state, _ in
+                    state = true
+                }
                 .onChanged { value in
                     guard let bounds = seam.rollingBounds() else { return }
                     let rawDelta = Double(value.translation.width / max(1, laneWidth)) * Double(hoursMode.totalMinutes)
@@ -1090,6 +1093,17 @@ private struct RollingSeamHandleView: View {
         )
         .offset(x: xCenter - 11)
         .zIndex(20)
+    }
+
+    private func syncCursor() {
+        let shouldPush = isHovering || isDragging
+        if shouldPush && !cursorPushed {
+            NSCursor.resizeLeftRight.push()
+            cursorPushed = true
+        } else if !shouldPush && cursorPushed {
+            NSCursor.pop()
+            cursorPushed = false
+        }
     }
 }
 
@@ -1127,6 +1141,7 @@ private struct TimelineMissionClipView: View {
     let onChangeColor: (String) -> Void
     let onOpenFolder: (URL) -> Void
     let onApplyToCurrentFolder: () -> Void
+    var onIngest: (() -> Void)? = nil
     let onDelete: () -> Void
 
     @State private var previewStartMinute: Int?
@@ -1245,6 +1260,16 @@ private struct TimelineMissionClipView: View {
                 }
         )
         .contextMenu {
+            if let onIngest {
+                Button {
+                    onIngest()
+                } label: {
+                    Label("Ingest This Shoot…", systemImage: "square.and.arrow.down")
+                }
+
+                Divider()
+            }
+
             Button {
                 onDuplicate()
             } label: {
@@ -1302,7 +1327,11 @@ private struct TimelineMissionClipView: View {
 
             if let folderPath = placed.mission.linkedFolderPaths.last {
                 Button {
-                    onOpenFolder(URL(fileURLWithPath: folderPath))
+                    let resolved = MissionPlanStore.resolveLinkedFolder(
+                        path: folderPath,
+                        bookmarkData: placed.mission.linkedFolderBookmarks?[folderPath]
+                    )
+                    onOpenFolder(resolved.url)
                 } label: {
                     Label("Open Linked Folder", systemImage: "folder")
                 }
@@ -1343,62 +1372,118 @@ private struct TimelineMissionClipView: View {
     }
 
     private func resizeHandle(isLeft: Bool) -> some View {
-        RoundedRectangle(cornerRadius: 2)
-            .fill(Color.white.opacity(0.55))
-            .frame(width: 3, height: subLaneHeight - 20)
-            .padding(.horizontal, 3)
-            .contentShape(Rectangle().inset(by: -4))
-            .highPriorityGesture(
-                DragGesture(minimumDistance: 1, coordinateSpace: .global)
-                    .onChanged { value in
-                        if !isSelected {
-                            onSelect()
-                        }
-                        let rawDelta = Int((Double(value.translation.width / max(1, laneWidth)) * Double(hoursMode.totalMinutes)).rounded())
-                        let minDuration = max(15, snapMinutes)
-                        if isLeft {
-                            let maxBound = placed.endMinuteInDay - minDuration
-                            guard hoursMode.startMinute <= maxBound else { return }
-                            let snapped = MissionClipSnapper.snapEdge(
-                                rawMinute: placed.startMinuteInDay + rawDelta,
-                                otherClips: otherClips,
-                                snapMinutes: snapMinutes,
-                                minBound: hoursMode.startMinute,
-                                maxBound: maxBound
-                            )
-                            previewStartMinute = snapped.minute
-                            previewEndMinute = placed.endMinuteInDay
-                            onSnapGuideChanged(snapped.snappedGuideMinute)
-                        } else {
-                            let minBound = placed.startMinuteInDay + minDuration
-                            guard minBound <= hoursMode.endMinute else { return }
-                            let snapped = MissionClipSnapper.snapEdge(
-                                rawMinute: placed.endMinuteInDay + rawDelta,
-                                otherClips: otherClips,
-                                snapMinutes: snapMinutes,
-                                minBound: minBound,
-                                maxBound: hoursMode.endMinute
-                            )
-                            previewStartMinute = placed.startMinuteInDay
-                            previewEndMinute = snapped.minute
-                            onSnapGuideChanged(snapped.snappedGuideMinute)
-                        }
-                    }
-                    .onEnded { _ in
-                        let finalStart = previewStartMinute ?? placed.startMinuteInDay
-                        let finalEnd = previewEndMinute ?? placed.endMinuteInDay
-                        previewStartMinute = nil
-                        previewEndMinute = nil
-                        onSnapGuideChanged(nil)
-                        if finalStart != placed.startMinuteInDay || finalEnd != placed.endMinuteInDay {
-                            onCommitTimeChange(finalStart, finalEnd)
-                        }
-                    }
-            )
+        ClipEdgeResizeHandle(
+            isLeft: isLeft,
+            height: max(16, subLaneHeight - 10),
+            barHeight: max(12, subLaneHeight - 20),
+            onDragChanged: { translationWidth in
+                if !isSelected {
+                    onSelect()
+                }
+                let rawDelta = Int((Double(translationWidth / max(1, laneWidth)) * Double(hoursMode.totalMinutes)).rounded())
+                let minDuration = max(15, snapMinutes)
+                if isLeft {
+                    let maxBound = placed.endMinuteInDay - minDuration
+                    guard hoursMode.startMinute <= maxBound else { return }
+                    let snapped = MissionClipSnapper.snapEdge(
+                        rawMinute: placed.startMinuteInDay + rawDelta,
+                        otherClips: otherClips,
+                        snapMinutes: snapMinutes,
+                        minBound: hoursMode.startMinute,
+                        maxBound: maxBound
+                    )
+                    previewStartMinute = snapped.minute
+                    previewEndMinute = placed.endMinuteInDay
+                    onSnapGuideChanged(snapped.snappedGuideMinute)
+                } else {
+                    let minBound = placed.startMinuteInDay + minDuration
+                    guard minBound <= hoursMode.endMinute else { return }
+                    let snapped = MissionClipSnapper.snapEdge(
+                        rawMinute: placed.endMinuteInDay + rawDelta,
+                        otherClips: otherClips,
+                        snapMinutes: snapMinutes,
+                        minBound: minBound,
+                        maxBound: hoursMode.endMinute
+                    )
+                    previewStartMinute = placed.startMinuteInDay
+                    previewEndMinute = snapped.minute
+                    onSnapGuideChanged(snapped.snappedGuideMinute)
+                }
+            },
+            onDragEnded: {
+                let finalStart = previewStartMinute ?? placed.startMinuteInDay
+                let finalEnd = previewEndMinute ?? placed.endMinuteInDay
+                previewStartMinute = nil
+                previewEndMinute = nil
+                onSnapGuideChanged(nil)
+                if finalStart != placed.startMinuteInDay || finalEnd != placed.endMinuteInDay {
+                    onCommitTimeChange(finalStart, finalEnd)
+                }
+            }
+        )
     }
 
     private func formatMinutes(_ minutes: Int) -> String {
         let clamped = min(max(0, minutes), 24 * 60)
         return String(format: "%02d:%02d", clamped / 60, clamped % 60)
+    }
+}
+
+private struct ClipEdgeResizeHandle: View {
+    let isLeft: Bool
+    let height: CGFloat
+    let barHeight: CGFloat
+    let onDragChanged: (CGFloat) -> Void
+    let onDragEnded: () -> Void
+
+    @State private var isHovering = false
+    @State private var cursorPushed = false
+    @GestureState private var isDragging = false
+
+    var body: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 2)
+                .fill(Color.white.opacity(isHovering || isDragging ? 0.95 : 0.55))
+                .frame(width: 3, height: barHeight)
+        }
+        .frame(width: 11, height: height)
+        .contentShape(Rectangle())
+        .onHover { hovering in
+            isHovering = hovering
+            syncCursor()
+        }
+        .onChange(of: isDragging) { _, _ in
+            syncCursor()
+        }
+        .onDisappear {
+            if cursorPushed {
+                NSCursor.pop()
+                cursorPushed = false
+            }
+        }
+        .help(isLeft ? "Drag to adjust start time" : "Drag to adjust end time")
+        .highPriorityGesture(
+            DragGesture(minimumDistance: 1, coordinateSpace: .global)
+                .updating($isDragging) { _, state, _ in
+                    state = true
+                }
+                .onChanged { value in
+                    onDragChanged(value.translation.width)
+                }
+                .onEnded { _ in
+                    onDragEnded()
+                }
+        )
+    }
+
+    private func syncCursor() {
+        let shouldPush = isHovering || isDragging
+        if shouldPush && !cursorPushed {
+            NSCursor.resizeLeftRight.push()
+            cursorPushed = true
+        } else if !shouldPush && cursorPushed {
+            NSCursor.pop()
+            cursorPushed = false
+        }
     }
 }

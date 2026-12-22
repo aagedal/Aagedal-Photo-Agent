@@ -109,6 +109,8 @@ final class StructuredKeywordService {
         var categoryLabels: [String] = []
         var categoryEntryByLabel: [String: Int] = [:]
         var firstCategoryEntryByName: [String: Int] = [:]
+        /// Cached deduplicated descendant keyword/person count per container node ID.
+        var descendantCountByNodeID: [UUID: Int] = [:]
     }
 
     /// Surfaced to Settings if the loaded file failed to parse. nil = no error.
@@ -408,8 +410,18 @@ final class StructuredKeywordService {
         return results
     }
 
+    /// Returns the cached count of unique descendant keyword/person entries under a container node.
+    func descendantCount(for node: StructuredKeyword) -> Int {
+        guard node.isContainer else { return 0 }
+        if let cached = lookupIndex().descendantCountByNodeID[node.id] {
+            return cached
+        }
+        return descendantEntries(in: node, parentCategoryName: node.name).count
+    }
+
     /// Recursively collects all descendant keyword/person names under `node` in tree order,
-    /// de-duplicated case-insensitively, carrying each entry's immediate parent category name.
+    /// de-duplicated case- and canonical-Unicode-insensitively, carrying each entry's immediate
+    /// parent category name.
     func descendantEntries(
         in node: StructuredKeyword,
         parentCategoryName: String? = nil
@@ -420,7 +432,7 @@ final class StructuredKeywordService {
             for child in current.children {
                 if child.isKeyword {
                     let trimmed = child.name.trimmingCharacters(in: .whitespacesAndNewlines)
-                    if !trimmed.isEmpty, seen.insert(trimmed.lowercased()).inserted {
+                    if !trimmed.isEmpty, seen.insert(Self.canonicalKey(trimmed)).inserted {
                         result.append(.init(name: trimmed, parentCategoryName: currentCategory))
                     }
                     if child.hasChildren {
@@ -436,6 +448,12 @@ final class StructuredKeywordService {
         let fallback = node.isContainer ? node.name.trimmingCharacters(in: .whitespacesAndNewlines) : nil
         collect(node, currentCategory: (initialCategory?.isEmpty == false ? initialCategory : nil) ?? fallback)
         return result
+    }
+
+    private nonisolated static func canonicalKey(_ raw: String) -> String {
+        raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            .precomposedStringWithCanonicalMapping
+            .lowercased()
     }
 
     /// Builds a category activation containing all descendant people/keywords in `path.node`.
@@ -456,7 +474,7 @@ final class StructuredKeywordService {
 
     /// Resolves a category suggestion label (exact match) to its `StructuredKeywordCategoryActivation`.
     func categoryActivation(forLabel label: String) -> StructuredKeywordCategoryActivation? {
-        let needle = label.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let needle = Self.canonicalKey(label)
         guard !needle.isEmpty else { return nil }
         let index = lookupIndex()
         guard let pos = index.categoryEntryByLabel[needle] else { return nil }
@@ -471,7 +489,7 @@ final class StructuredKeywordService {
     /// Resolves either a category suggestion label or a bare category name (case-insensitive)
     /// to its `StructuredKeywordCategoryActivation`.
     func categoryActivation(forNameOrLabel nameOrLabel: String) -> StructuredKeywordCategoryActivation? {
-        let needle = nameOrLabel.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let needle = Self.canonicalKey(nameOrLabel)
         guard !needle.isEmpty else { return nil }
         let index = lookupIndex()
         guard let pos = index.categoryEntryByLabel[needle] ?? index.firstCategoryEntryByName[needle] else {
@@ -534,21 +552,64 @@ final class StructuredKeywordService {
         var isIPTCEntry: [Bool] = []
         var entriesByName: [String: [Int]] = [:]
         var rawCategories: [(path: StructuredKeywordPath, entries: [StructuredKeywordCategoryActivation.Entry])] = []
+        // Bottom-up single pass to collect descendant entries per container without O(N*depth) re-walks.
+        var containerDescendants: [UUID: [StructuredKeywordCategoryActivation.Entry]] = [:]
+        @discardableResult
+        func computeDescendants(
+            _ node: StructuredKeyword,
+            currentCategory: String?
+        ) -> [StructuredKeywordCategoryActivation.Entry] {
+            var entries: [StructuredKeywordCategoryActivation.Entry] = []
+            var seen = Set<String>()
+            let nextCategory: String?
+            if node.isContainer {
+                let trimmed = node.name.trimmingCharacters(in: .whitespacesAndNewlines)
+                nextCategory = trimmed.isEmpty ? currentCategory : trimmed
+            } else {
+                nextCategory = currentCategory
+            }
+            for child in node.children {
+                if child.isKeyword {
+                    let trimmed = child.name.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !trimmed.isEmpty, seen.insert(Self.canonicalKey(trimmed)).inserted {
+                        entries.append(.init(name: trimmed, parentCategoryName: nextCategory))
+                    }
+                    if child.hasChildren {
+                        for grand in computeDescendants(child, currentCategory: nextCategory) {
+                            if seen.insert(Self.canonicalKey(grand.name)).inserted {
+                                entries.append(grand)
+                            }
+                        }
+                    }
+                } else {
+                    for grand in computeDescendants(child, currentCategory: nextCategory) {
+                        if seen.insert(Self.canonicalKey(grand.name)).inserted {
+                            entries.append(grand)
+                        }
+                    }
+                }
+            }
+            if node.isContainer {
+                containerDescendants[node.id] = entries
+                index.descendantCountByNodeID[node.id] = entries.count
+            }
+            return entries
+        }
+
         for root in roots {
+            _ = computeDescendants(root, currentCategory: nil)
             let isIPTC = rootsAreGroups && root.id == StructuredKeywordLibrary.iptcGroupID
             walk(root, ancestors: []) { node, ancestors in
                 if node.isContainer {
                     // Skip synthetic library group headers; index real user categories that hold entries.
                     let isSyntheticGroup = rootsAreGroups && ancestors.isEmpty
                     let trimmedName = node.name.trimmingCharacters(in: .whitespacesAndNewlines)
-                    if !isSyntheticGroup, !trimmedName.isEmpty {
-                        let descendants = descendantEntries(in: node, parentCategoryName: trimmedName)
-                        if !descendants.isEmpty {
-                            rawCategories.append((
-                                path: StructuredKeywordPath(ancestors: ancestors, node: node),
-                                entries: descendants
-                            ))
-                        }
+                    if !isSyntheticGroup, !trimmedName.isEmpty,
+                       let descendants = containerDescendants[node.id], !descendants.isEmpty {
+                        rawCategories.append((
+                            path: StructuredKeywordPath(ancestors: ancestors, node: node),
+                            entries: descendants
+                        ))
                     }
                     return true
                 }
@@ -596,40 +657,64 @@ final class StructuredKeywordService {
     ) {
         var countsByName: [String: Int] = [:]
         for item in rawCategories {
-            let key = item.path.node.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            let key = Self.canonicalKey(item.path.node.name)
             countsByName[key, default: 0] += 1
         }
+        // Pre-compute base labels without group prefix to detect collisions across lists.
+        func formatLabel(
+            for item: (path: StructuredKeywordPath, entries: [StructuredKeywordCategoryActivation.Entry]),
+            includeGroup: Bool
+        ) -> String {
+            let name = item.path.node.name.trimmingCharacters(in: .whitespacesAndNewlines)
+            let normalized = Self.canonicalKey(name)
+            let countSuffix = "(\(item.entries.count))"
+            guard (countsByName[normalized] ?? 0) > 1 else {
+                return "\(name) — Category \(countSuffix)"
+            }
+            let ancestors = (rootsAreGroups && !includeGroup)
+                ? Array(item.path.ancestors.dropFirst())
+                : item.path.ancestors
+            let parentContext = ancestors.map(\.name).joined(separator: " > ")
+            return parentContext.isEmpty
+                ? "\(name) — Category \(countSuffix)"
+                : "\(name) — \(parentContext) · Category \(countSuffix)"
+        }
+        var baseLabelCounts: [String: Int] = [:]
+        for item in rawCategories {
+            baseLabelCounts[Self.canonicalKey(formatLabel(for: item, includeGroup: false)), default: 0] += 1
+        }
+
         var seenLabels = Set<String>()
         for item in rawCategories {
             let name = item.path.node.name.trimmingCharacters(in: .whitespacesAndNewlines)
-            let normalized = name.lowercased()
-            let count = item.entries.count
-            let countSuffix = "(\(count))"
-            let label: String
-            if (countsByName[normalized] ?? 0) > 1 {
-                let ancestors = rootsAreGroups ? Array(item.path.ancestors.dropFirst()) : item.path.ancestors
-                let parentContext = ancestors.map(\.name).joined(separator: " > ")
-                label = parentContext.isEmpty
-                    ? "\(name) — Category \(countSuffix)"
-                    : "\(name) — \(parentContext) · Category \(countSuffix)"
+            let normalized = Self.canonicalKey(name)
+            let baseLabel = formatLabel(for: item, includeGroup: false)
+            var candidateLabel: String
+            if rootsAreGroups && (baseLabelCounts[Self.canonicalKey(baseLabel)] ?? 0) > 1 {
+                candidateLabel = formatLabel(for: item, includeGroup: true)
             } else {
-                label = "\(name) — Category \(countSuffix)"
+                candidateLabel = baseLabel
             }
-            let normalizedLabel = label.lowercased()
+            if !seenLabels.insert(Self.canonicalKey(candidateLabel)).inserted {
+                var ordinal = 2
+                while !seenLabels.insert(Self.canonicalKey("\(candidateLabel) #\(ordinal)")).inserted {
+                    ordinal += 1
+                }
+                candidateLabel = "\(candidateLabel) #\(ordinal)"
+            }
+            let normalizedLabel = Self.canonicalKey(candidateLabel)
             let position = index.categoryEntries.count
             index.categoryEntries.append(CategoryLookupEntry(
                 path: item.path,
                 normalizedName: normalized,
-                label: label,
+                label: candidateLabel,
                 entries: item.entries
             ))
             if index.firstCategoryEntryByName[normalized] == nil {
                 index.firstCategoryEntryByName[normalized] = position
             }
-            if seenLabels.insert(normalizedLabel).inserted {
-                index.categoryEntryByLabel[normalizedLabel] = position
-                index.categoryLabels.append(label)
-            }
+            index.categoryEntryByLabel[normalizedLabel] = position
+            index.categoryLabels.append(candidateLabel)
         }
     }
 

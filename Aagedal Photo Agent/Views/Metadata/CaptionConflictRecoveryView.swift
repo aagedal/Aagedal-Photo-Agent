@@ -12,6 +12,7 @@ struct CaptionConflictRecoveryView: View {
     let onDiscard: () -> Void
     let onCancel: () -> Void
     var title: String = "Review Queued Caption Conflict"
+    @State private var showingDiscardWithoutBackupConfirmation = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -25,8 +26,8 @@ struct CaptionConflictRecoveryView: View {
                 .textSelection(.enabled)
             Text(reason)
                 .textSelection(.enabled)
-            Text("\(requestCount) queued \(requestCount == 1 ? "edit" : "edits") for this photo will be included in the recovery file.")
-            Text("Export the queued metadata and history before discarding these edits. The saved photo, metadata files, and queued edits for other photos will be kept.")
+            Text("\(requestCount) queued \(requestCount == 1 ? "edit" : "edits") for this photo will be included if you export a recovery file.")
+            Text("You can export the queued metadata and history to a recovery file first, or discard these edits without exporting. The saved photo, metadata files, and queued edits for other photos will be kept.")
             if let exportURL {
                 Label("Recovery file saved and checked", systemImage: "checkmark.circle.fill")
                     .foregroundStyle(.green)
@@ -34,7 +35,7 @@ struct CaptionConflictRecoveryView: View {
                     .font(.caption)
                     .textSelection(.enabled)
             } else {
-                Text("Discard becomes available after the recovery file is saved.")
+                Text("Optional: export a recovery file first, or discard directly without a backup.")
                     .font(.callout)
                     .foregroundStyle(.secondary)
             }
@@ -56,9 +57,14 @@ struct CaptionConflictRecoveryView: View {
                 Button("Export Recovery File…", action: onExport)
                     .keyboardShortcut(.defaultAction)
                     .accessibilityIdentifier("caption.conflictReview.export")
-                Button("Discard These Edits", role: .destructive, action: onDiscard)
-                    .disabled(exportURL == nil)
-                    .accessibilityIdentifier("caption.conflictReview.discard")
+                Button(exportURL == nil ? "Discard Without Backup…" : "Discard These Edits", role: .destructive) {
+                    if exportURL == nil {
+                        showingDiscardWithoutBackupConfirmation = true
+                    } else {
+                        onDiscard()
+                    }
+                }
+                .accessibilityIdentifier("caption.conflictReview.discard")
             }
             .disabled(isBusy)
         }
@@ -67,5 +73,11 @@ struct CaptionConflictRecoveryView: View {
         .fixedSize(horizontal: false, vertical: true)
         .interactiveDismissDisabled(isBusy)
         .accessibilityIdentifier("caption.conflictReview")
+        .alert("Discard Queued Edits Without Backup?", isPresented: $showingDiscardWithoutBackupConfirmation) {
+            Button("Cancel", role: .cancel) {}
+            Button("Discard Edits", role: .destructive, action: onDiscard)
+        } message: {
+            Text("These queued edits for \(photoURL.lastPathComponent) will be permanently removed without saving a recovery file. Your photo, saved metadata, and queued edits for other photos will be kept.")
+        }
     }
 }

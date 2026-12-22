@@ -2,6 +2,8 @@ import SwiftUI
 
 struct BrowserView: View {
     @Bindable var viewModel: BrowserViewModel
+    @AppStorage(UserDefaultsKeys.browserAlwaysShowSubfolders)
+    private var alwaysShowSubfolders = false
     @State private var extractionVideo: ExtractionVideo?
     @State private var descriptionBatchURLs: [URL] = []
     @State private var showingDescriptionBatch = false
@@ -91,6 +93,10 @@ struct BrowserView: View {
                         viewModel.folderLoadErrorMessage = nil
                     }
                 }
+            } else if viewModel.currentFolderURL != nil,
+                      viewModel.iCloudDownloadNotice == nil,
+                      !viewModel.currentFolderSubfolders.isEmpty {
+                emptyFolderSubfoldersView(subfolders: viewModel.currentFolderSubfolders)
             } else {
                 ContentUnavailableView {
                     if viewModel.iCloudDownloadNotice != nil {
@@ -124,42 +130,105 @@ struct BrowserView: View {
                 }
             }
         } else {
-            ZStack {
-                CollectionViewGridRepresentable(
-                    viewModel: viewModel,
-                    onFocus: onFocus,
-                    isActivePane: isActivePane,
-                    onImproveDescriptions: presentDescriptionBatch,
-                    onExtractVideoStills: { url in extractionVideo = ExtractionVideo(url: url) }
-                )
+            VStack(spacing: 0) {
+                if alwaysShowSubfolders, !viewModel.currentFolderSubfolders.isEmpty {
+                    BrowserSubfoldersBar(
+                        subfolders: viewModel.currentFolderSubfolders,
+                        onOpenSubfolder: { subfolder in
+                            viewModel.loadFolder(url: subfolder, revealInSidebar: true)
+                        }
+                    )
+                    Divider()
+                }
 
-                // Bottom-left overlays isolated so progress/selection/count ticks don't
-                // invalidate `BrowserView.body` or `CollectionViewGridRepresentable`.
-                BrowserBottomLeftOverlays(
-                    viewModel: viewModel,
-                    faceRecognitionViewModel: faceRecognitionViewModel
-                )
+                ZStack {
+                    CollectionViewGridRepresentable(
+                        viewModel: viewModel,
+                        onFocus: onFocus,
+                        isActivePane: isActivePane,
+                        onImproveDescriptions: presentDescriptionBatch,
+                        onExtractVideoStills: { url in extractionVideo = ExtractionVideo(url: url) }
+                    )
 
-                // Thumbnail size slider isolated so dragging doesn't re-evaluate `BrowserView.body`.
-                BrowserThumbnailScaleSlider(viewModel: viewModel)
+                    // Bottom-left overlays isolated so progress/selection/count ticks don't
+                    // invalidate `BrowserView.body` or `CollectionViewGridRepresentable`.
+                    BrowserBottomLeftOverlays(
+                        viewModel: viewModel,
+                        faceRecognitionViewModel: faceRecognitionViewModel
+                    )
 
-                if viewModel.visibleImageCount == 0 {
-                    ContentUnavailableView {
-                        Label("No Results", systemImage: "magnifyingglass")
-                    } description: {
-                        Text("No images match the current search or filters.")
-                    } actions: {
-                        if viewModel.isFilteringActive {
-                            Button("Clear Filters") {
-                                viewModel.clearFilters()
+                    // Thumbnail size slider isolated so dragging doesn't re-evaluate `BrowserView.body`.
+                    BrowserThumbnailScaleSlider(viewModel: viewModel)
+
+                    if viewModel.visibleImageCount == 0 {
+                        ContentUnavailableView {
+                            Label("No Results", systemImage: "magnifyingglass")
+                        } description: {
+                            Text("No images match the current search or filters.")
+                        } actions: {
+                            if viewModel.isFilteringActive {
+                                Button("Clear Filters") {
+                                    viewModel.clearFilters()
+                                }
                             }
                         }
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .background(Color(nsColor: .windowBackgroundColor))
                     }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .background(Color(nsColor: .windowBackgroundColor))
                 }
             }
         }
+    }
+
+    @ViewBuilder
+    private func emptyFolderSubfoldersView(subfolders: [URL]) -> some View {
+        let folderName = viewModel.currentFolderName ?? viewModel.currentFolderURL?.lastPathComponent ?? "This Folder"
+        ScrollView {
+            VStack(spacing: 18) {
+                VStack(spacing: 6) {
+                    Image(systemName: "folder")
+                        .font(.system(size: 36))
+                        .foregroundStyle(.secondary)
+                    Text("No Images in \(folderName)")
+                        .font(.title3.weight(.semibold))
+                    Text("This folder contains \(subfolders.count) \(subfolders.count == 1 ? "sub-folder" : "sub-folders"). Choose one to open:")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                }
+
+                LazyVGrid(
+                    columns: [GridItem(.adaptive(minimum: 150, maximum: 220), spacing: 10)],
+                    spacing: 10
+                ) {
+                    ForEach(subfolders, id: \.self) { subfolder in
+                        BrowserSubfolderSuggestionCard(subfolder: subfolder) {
+                            viewModel.loadFolder(url: subfolder, revealInSidebar: true)
+                        }
+                    }
+                }
+                .frame(maxWidth: 720)
+
+                HStack(spacing: 10) {
+                    if viewModel.fileVisibility == .photos {
+                        Button("Show Videos & Other Media") {
+                            if let selectFileVisibility {
+                                selectFileVisibility(.media)
+                            } else {
+                                viewModel.fileVisibility = .media
+                            }
+                        }
+                    }
+                    Button("Open Another Folder") {
+                        viewModel.openFolder()
+                    }
+                }
+                .controlSize(.regular)
+            }
+            .padding(28)
+            .frame(maxWidth: .infinity)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     private func presentDescriptionBatch() {
@@ -331,59 +400,18 @@ struct BrowserSortOrderMenu: View {
     }
 }
 
-/// Shared filter menu reused by Browser, Metadata Review, and Develop so active filters
-/// (including Required Metadata and Missing Field) stay visible and editable everywhere.
+/// Shared filter popover reused by Browser, Metadata Review, and Develop so active filters
+/// (including Quick Filters, Required Metadata, and Missing Field) stay visible and editable everywhere.
 struct BrowserFilterMenu: View {
     @Bindable var viewModel: BrowserViewModel
     let includesFileVisibility: Bool
+    @AppStorage(UserDefaultsKeys.browserAlwaysShowSubfolders)
+    private var alwaysShowSubfolders = false
+    @State private var isShowingPopover = false
 
     var body: some View {
-        Menu {
-            if includesFileVisibility {
-                Picker("Show", selection: $viewModel.fileVisibility) {
-                    ForEach(BrowserFileVisibility.allCases, id: \.self) { mode in
-                        Text(mode.title).tag(mode)
-                    }
-                }
-                Divider()
-            }
-
-            Picker("Person Shown", selection: $viewModel.personShownFilter) {
-                ForEach(BrowserViewModel.PersonShownFilter.allCases, id: \.self) { filter in
-                    Text(filter.displayName).tag(filter)
-                }
-            }
-
-            Picker("Edited", selection: $viewModel.editedFilter) {
-                ForEach(BrowserViewModel.EditedFilter.allCases, id: \.self) { filter in
-                    Text(filter.displayName).tag(filter)
-                }
-            }
-
-            Picker("Required Metadata", selection: $viewModel.requiredMetadataFilter) {
-                ForEach(BrowserViewModel.RequiredMetadataFilter.allCases, id: \.self) { filter in
-                    Text(filter.displayName).tag(filter)
-                }
-            }
-
-            Menu("Missing Field") {
-                ForEach(MetadataFieldID.userSelectable, id: \.self) { field in
-                    Toggle(field.displayName, isOn: Binding(
-                        get: { viewModel.missingFieldFilters.contains(field) },
-                        set: { isOn in
-                            if isOn { viewModel.missingFieldFilters.insert(field) }
-                            else { viewModel.missingFieldFilters.remove(field) }
-                        }
-                    ))
-                }
-            }
-
-            Divider()
-
-            Button("Clear Filters") {
-                viewModel.clearFilters()
-            }
-            .disabled(!viewModel.isFilteringActive)
+        Button {
+            isShowingPopover.toggle()
         } label: {
             Label(
                 "Filters",
@@ -391,11 +419,289 @@ struct BrowserFilterMenu: View {
                     ? "line.3.horizontal.decrease.circle.fill"
                     : "line.3.horizontal.decrease.circle"
             )
+            .foregroundStyle(viewModel.isFilteringActive ? Color.accentColor : Color.primary)
         }
         .help("Filter images")
         // In Browser mode, stays enabled for an open folder with nothing visible so "Show"
         // can reveal videos or other files in a photos-empty folder.
         .disabled(includesFileVisibility ? (viewModel.currentFolderURL == nil) : !viewModel.hasImages)
+        .popover(isPresented: $isShowingPopover, arrowEdge: .bottom) {
+            BrowserFilterPopoverContent(
+                viewModel: viewModel,
+                includesFileVisibility: includesFileVisibility,
+                alwaysShowSubfolders: $alwaysShowSubfolders
+            )
+        }
+    }
+}
+
+private struct BrowserFilterPopoverContent: View {
+    @Bindable var viewModel: BrowserViewModel
+    let includesFileVisibility: Bool
+    @Binding var alwaysShowSubfolders: Bool
+
+    @State private var showMoreMissingFields = false
+    @State private var hoveredQuickFilter: BrowserViewModel.QuickFilter?
+    @State private var isClearHovered = false
+
+    private static let primaryMissingFields: [MetadataFieldID] = [
+        .headline, .description, .keywords, .personShown,
+        .creator, .copyright, .city, .country,
+    ]
+
+    private static let extraMissingFields: [MetadataFieldID] = MetadataFieldID.userSelectable.filter {
+        !primaryMissingFields.contains($0)
+    }
+
+    private var activeExtraFieldCount: Int {
+        Self.extraMissingFields.filter { viewModel.missingFieldFilters.contains($0) }.count
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: 2) {
+                ForEach(BrowserViewModel.QuickFilter.allCases, id: \.self) { filter in
+                    quickFilterRow(filter)
+                }
+            }
+
+            Divider()
+
+            VStack(alignment: .leading, spacing: 7) {
+                segmentedFilterRow(
+                    title: "Person Shown",
+                    options: [
+                        ("Any", BrowserViewModel.PersonShownFilter.any),
+                        ("Has Person", .present),
+                        ("No Person", .missing),
+                    ],
+                    selection: $viewModel.personShownFilter
+                )
+
+                segmentedFilterRow(
+                    title: "Edited",
+                    options: [
+                        ("Any", BrowserViewModel.EditedFilter.any),
+                        ("Edited", .edited),
+                        ("Unedited", .unedited),
+                    ],
+                    selection: $viewModel.editedFilter
+                )
+
+                segmentedFilterRow(
+                    title: "Required",
+                    options: [
+                        ("Any", BrowserViewModel.RequiredMetadataFilter.any),
+                        ("Complete", .complete),
+                        ("Incomplete", .incomplete),
+                    ],
+                    selection: $viewModel.requiredMetadataFilter
+                )
+            }
+
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Missing Specific Field(s):")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+
+                FlowLayout(spacing: 5) {
+                    ForEach(Self.primaryMissingFields, id: \.self) { field in
+                        missingFieldChip(field)
+                    }
+                }
+
+                if !Self.extraMissingFields.isEmpty {
+                    let isExpanded = showMoreMissingFields || activeExtraFieldCount > 0
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.15)) {
+                            showMoreMissingFields.toggle()
+                        }
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
+                                .font(.system(size: 9, weight: .semibold))
+                            Text(activeExtraFieldCount > 0
+                                 ? "More fields (\(activeExtraFieldCount) active)"
+                                 : "More fields")
+                                .font(.caption2)
+                        }
+                        .foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.plain)
+
+                    if isExpanded {
+                        ScrollView(.vertical) {
+                            FlowLayout(spacing: 5) {
+                                ForEach(Self.extraMissingFields, id: \.self) { field in
+                                    missingFieldChip(field)
+                                }
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.vertical, 2)
+                        }
+                        .frame(maxHeight: 112)
+                    }
+                }
+            }
+
+            if includesFileVisibility {
+                Divider()
+
+                VStack(alignment: .leading, spacing: 7) {
+                    segmentedFilterRow(
+                        title: "Show",
+                        options: [
+                            ("Photos", BrowserFileVisibility.photos),
+                            ("Media", .media),
+                            ("All Files", .all),
+                        ],
+                        selection: $viewModel.fileVisibility
+                    )
+
+                    Toggle("Always Show Sub-folders", isOn: $alwaysShowSubfolders)
+                        .toggleStyle(.checkbox)
+                        .controlSize(.small)
+                        .font(.caption)
+                }
+            }
+
+            Divider()
+
+            Button {
+                viewModel.clearFilters()
+            } label: {
+                HStack {
+                    Text("Clear All Filters")
+                        .font(.callout)
+                        .fontWeight(.medium)
+                    Spacer()
+                }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 5)
+                .background(
+                    RoundedRectangle(cornerRadius: 5)
+                        .fill(isClearHovered && viewModel.isFilteringActive ? Color.primary.opacity(0.08) : Color.clear)
+                )
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(viewModel.isFilteringActive ? .primary : .tertiary)
+            .disabled(!viewModel.isFilteringActive)
+            .onHover { hovering in
+                isClearHovered = hovering
+            }
+        }
+        .padding(10)
+        .frame(width: 314)
+    }
+
+    private func quickFilterRow(_ filter: BrowserViewModel.QuickFilter) -> some View {
+        let isSelected = viewModel.quickFilter == filter
+        let isHovered = hoveredQuickFilter == filter
+
+        return Button {
+            viewModel.quickFilter = filter
+        } label: {
+            HStack(spacing: 8) {
+                Image(systemName: "checkmark")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(Color.accentColor)
+                    .frame(width: 14, alignment: .center)
+                    .opacity(isSelected ? 1 : 0)
+
+                Text(filter.displayName)
+                    .font(.callout)
+                    .foregroundStyle(.primary)
+
+                Spacer()
+            }
+            .padding(.horizontal, 6)
+            .padding(.vertical, 5)
+            .background(
+                RoundedRectangle(cornerRadius: 5)
+                    .fill(isHovered ? Color.primary.opacity(0.08) : Color.clear)
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering in
+            if hovering {
+                hoveredQuickFilter = filter
+            } else if hoveredQuickFilter == filter {
+                hoveredQuickFilter = nil
+            }
+        }
+    }
+
+    private func segmentedFilterRow<Value: Equatable>(
+        title: String,
+        options: [(String, Value)],
+        selection: Binding<Value>
+    ) -> some View {
+        HStack(spacing: 6) {
+            Text(title)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .frame(width: 84, alignment: .leading)
+
+            HStack(spacing: 4) {
+                ForEach(Array(options.enumerated()), id: \.offset) { _, option in
+                    let isSelected = selection.wrappedValue == option.1
+                    Button {
+                        selection.wrappedValue = option.1
+                    } label: {
+                        Text(option.0)
+                            .font(.caption)
+                            .fontWeight(isSelected ? .medium : .regular)
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
+                            .foregroundStyle(isSelected ? Color.white : Color.primary.opacity(0.85))
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 4)
+                            .background(
+                                RoundedRectangle(cornerRadius: 5)
+                                    .fill(isSelected ? Color.accentColor : Color.primary.opacity(0.08))
+                            )
+                            .contentShape(RoundedRectangle(cornerRadius: 5))
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            Spacer(minLength: 0)
+        }
+    }
+
+    private func missingFieldChip(_ field: MetadataFieldID) -> some View {
+        let isSelected = viewModel.missingFieldFilters.contains(field)
+
+        return Button {
+            if isSelected {
+                viewModel.missingFieldFilters.remove(field)
+            } else {
+                viewModel.missingFieldFilters.insert(field)
+            }
+        } label: {
+            Text(field.displayName)
+                .font(.caption)
+                .fontWeight(isSelected ? .medium : .regular)
+                .foregroundStyle(isSelected ? Color.white : Color.primary.opacity(0.85))
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+                .background(
+                    RoundedRectangle(cornerRadius: 5)
+                        .fill(isSelected ? Color.accentColor : Color.primary.opacity(0.05))
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 5)
+                        .strokeBorder(
+                            isSelected ? Color.accentColor : Color.primary.opacity(0.16),
+                            lineWidth: 0.75
+                        )
+                )
+                .contentShape(RoundedRectangle(cornerRadius: 5))
+        }
+        .buttonStyle(.plain)
     }
 }
 
@@ -559,5 +865,105 @@ private struct BrowserThumbnailScaleSlider: View {
                 .padding(8)
             }
         }
+    }
+}
+
+/// Clickable folder card shown in the browse pane when an open folder has no images but contains sub-folders.
+private struct BrowserSubfolderSuggestionCard: View {
+    let subfolder: URL
+    let onOpen: () -> Void
+    @State private var isHovering = false
+
+    var body: some View {
+        Button(action: onOpen) {
+            HStack(spacing: 10) {
+                Image(systemName: "folder.fill")
+                    .font(.title2)
+                    .foregroundStyle(Color.accentColor)
+                Text(subfolder.lastPathComponent)
+                    .font(.callout.weight(.medium))
+                    .foregroundStyle(.primary)
+                    .lineLimit(2)
+                    .multilineTextAlignment(.leading)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                Image(systemName: "chevron.right")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.tertiary)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 10)
+            .background(
+                Color.primary.opacity(isHovering ? 0.09 : 0.045),
+                in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .stroke(
+                        isHovering ? Color.accentColor.opacity(0.45) : Color.primary.opacity(0.10),
+                        lineWidth: 1
+                    )
+            )
+        }
+        .buttonStyle(.plain)
+        .onHover { isHovering = $0 }
+        .help("Open \(subfolder.lastPathComponent)")
+        .contextMenu {
+            Button("Open") { onOpen() }
+            Button("Reveal in Finder") {
+                NSWorkspace.shared.activateFileViewerSelecting([subfolder])
+            }
+        }
+    }
+}
+
+/// Compact horizontal strip pinned above the thumbnail grid when "Always show sub-folders" is enabled.
+private struct BrowserSubfoldersBar: View {
+    let subfolders: [URL]
+    let onOpenSubfolder: (URL) -> Void
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Label("Sub-folders (\(subfolders.count))", systemImage: "folder")
+                .font(.caption.weight(.medium))
+                .foregroundStyle(.secondary)
+                .fixedSize()
+
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    ForEach(subfolders, id: \.self) { subfolder in
+                        Button {
+                            onOpenSubfolder(subfolder)
+                        } label: {
+                            HStack(spacing: 5) {
+                                Image(systemName: "folder.fill")
+                                    .font(.caption)
+                                    .foregroundStyle(Color.accentColor)
+                                Text(subfolder.lastPathComponent)
+                                    .font(.caption.weight(.medium))
+                                    .lineLimit(1)
+                            }
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 4)
+                            .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                    .stroke(Color.primary.opacity(0.10), lineWidth: 1)
+                            )
+                        }
+                        .buttonStyle(.plain)
+                        .help("Open \(subfolder.lastPathComponent)")
+                        .contextMenu {
+                            Button("Open") { onOpenSubfolder(subfolder) }
+                            Button("Reveal in Finder") {
+                                NSWorkspace.shared.activateFileViewerSelecting([subfolder])
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 6)
+        .background(Color(nsColor: .controlBackgroundColor).opacity(0.65))
     }
 }

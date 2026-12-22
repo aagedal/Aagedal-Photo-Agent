@@ -263,7 +263,11 @@ private struct MetadataFieldDropDelegate: DropDelegate {
     }
 
     func dropUpdated(info: DropInfo) -> DropProposal? {
-        updateInsertion(info: info)
+        guard draggingField != nil, let insertion = resolvedInsertion(for: info) else {
+            dropInsertion = nil
+            return DropProposal(operation: .cancel)
+        }
+        dropInsertion = insertion
         return DropProposal(operation: .move)
     }
 
@@ -279,19 +283,19 @@ private struct MetadataFieldDropDelegate: DropDelegate {
             draggingField = nil
             dropInsertion = nil
         }
-        if let source = draggingField, let insertion {
+        if let source = draggingField {
+            guard let insertion else { return false }
             onCommitMove(source, insertion)
             return true
         }
-        guard let provider = info.itemProviders(for: [.plainText]).first else { return false }
-        let target = targetField
-        let edge = insertion?.edge ?? .above
+        guard let insertion,
+              let provider = info.itemProviders(for: [.plainText]).first else { return false }
         let commit = onCommitMove
         provider.loadObject(ofClass: NSString.self) { object, _ in
             guard let raw = object as? String,
                   let source = MetadataFieldID(rawValue: raw) else { return }
             Task { @MainActor in
-                commit(source, MetadataFieldDropInsertion(target: target, edge: edge))
+                commit(source, insertion)
             }
         }
         return true

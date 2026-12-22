@@ -23,7 +23,7 @@ struct MissionEditorPanelView: View {
     @State private var showImportPeopleSheet = false
     @State private var importPeopleDraft = ""
     @State private var importPeopleCategory = ""
-    @State private var lastPeopleUndoSnapshot: (label: String, people: [MissionPerson], keywords: [String])?
+    @State private var lastPeopleUndoSnapshot: (label: String, people: [MissionPerson])?
     @State private var showDeleteConfirm = false
     @State private var showingStructuredKeywords = false
     @State private var showingKeywordsQuickListEditor = false
@@ -34,6 +34,9 @@ struct MissionEditorPanelView: View {
     @State private var personHighlightedIndex: Int?
     @State private var personInputFocused = false
     @State private var keywordNoticeMessage: String?
+    @State private var linkedFolderErrorMessage: String?
+    @State private var resolvedLinkedFolders: [String: (url: URL, moved: Bool, exists: Bool)] = [:]
+    @State private var linkedFolderRefreshToken = 0
     @State private var quickListAppendTask: Task<Void, Never>?
     @State private var isReverseGeocoding = false
     @State private var geocodingError: String?
@@ -69,11 +72,13 @@ struct MissionEditorPanelView: View {
         }
         .background(Color(nsColor: .windowBackgroundColor))
         .onChange(of: mission.id) { _, _ in
+            geocodingRequestID &+= 1
             geocodingTask?.cancel()
             geocodingTask = nil
             isReverseGeocoding = false
             geocodingError = nil
             keywordNoticeMessage = nil
+            linkedFolderErrorMessage = nil
             newPersonInput = ""
             personSuggestions = []
             personHighlightedIndex = nil
@@ -81,7 +86,34 @@ struct MissionEditorPanelView: View {
             expandedCategoryKeys = []
             lastPeopleUndoSnapshot = nil
         }
+        .onReceive(NotificationCenter.default.publisher(for: .NSUndoManagerDidUndoChange)) { _ in
+            lastPeopleUndoSnapshot = nil
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .folderMissionContextDidChange)) { _ in
+            linkedFolderRefreshToken &+= 1
+        }
+        .task(id: linkedFolderResolutionKey) {
+            let paths = mission.linkedFolderPaths
+            let bookmarks = mission.linkedFolderBookmarks ?? [:]
+            guard !paths.isEmpty else {
+                resolvedLinkedFolders = [:]
+                return
+            }
+            let resolved = await Task.detached(priority: .utility) { () -> [String: (url: URL, moved: Bool, exists: Bool)] in
+                var map: [String: (url: URL, moved: Bool, exists: Bool)] = [:]
+                for rawPath in paths {
+                    map[rawPath] = MissionPlanStore.resolveLinkedFolder(
+                        path: rawPath,
+                        bookmarkData: bookmarks[rawPath]
+                    )
+                }
+                return map
+            }.value
+            guard !Task.isCancelled else { return }
+            resolvedLinkedFolders = resolved
+        }
         .onDisappear {
+            geocodingRequestID &+= 1
             geocodingTask?.cancel()
             quickListAppendTask?.cancel()
         }
@@ -120,7 +152,7 @@ struct MissionEditorPanelView: View {
                     showingStructuredPersonShown = false
                 },
                 service: .personShown,
-                supportsRelatedKeywords: true,
+                supportsRelatedKeywords: false,
                 searchPrompt: "Search people, categories, or alternate spellings…",
                 emptyTitle: "No structured Person Shown file loaded",
                 emptySubtitle: "Build or import a name tree in Settings → Structured Person Shown."
@@ -223,9 +255,14 @@ struct MissionEditorPanelView: View {
 
             if mission.isIngested {
                 if let firstPath = mission.linkedFolderPaths.last {
-                    let folderURL = URL(fileURLWithPath: firstPath)
+                    let cached = resolvedLinkedFolders[firstPath]
+                    let displayName = cached?.url.lastPathComponent ?? URL(fileURLWithPath: firstPath).lastPathComponent
                     Button {
-                        onOpenFolder(folderURL)
+                        let resolved = MissionPlanStore.resolveLinkedFolder(
+                            path: firstPath,
+                            bookmarkData: mission.linkedFolderBookmarks?[firstPath]
+                        )
+                        onOpenFolder(resolved.url)
                     } label: {
                         Label("Open Folder", systemImage: "checkmark.circle.fill")
                             .font(.caption.weight(.medium))
@@ -233,7 +270,7 @@ struct MissionEditorPanelView: View {
                     .buttonStyle(.bordered)
                     .tint(.green)
                     .controlSize(.small)
-                    .help("Open linked folder: \(folderURL.lastPathComponent)")
+                    .help("Open linked folder: \(displayName)")
                 }
             }
 
@@ -379,6 +416,7 @@ struct MissionEditorPanelView: View {
                     Toggle("Attach pinned GPS coordinates on ingest", isOn: $mission.includeGPS)
                         .controlSize(.small)
 
+                    let targetMissionID = mission.id
                     GPSSectionView(
                         latitude: Binding(
                             get: { mission.metadata.latitude },
@@ -389,6 +427,7 @@ struct MissionEditorPanelView: View {
                             set: { mission.metadata.longitude = $0 }
                         ),
                         onChanged: {
+                            guard mission.id == targetMissionID else { return }
                             let hasCoords = mission.metadata.latitude != nil && mission.metadata.longitude != nil
                             mission.includeGPS = hasCoords
                             geocodingError = nil
@@ -506,16 +545,29 @@ struct MissionEditorPanelView: View {
                         }
                     }
                 }
+                if let error = linkedFolderErrorMessage {
+                    Text(error)
+                        .font(.caption2)
+                        .foregroundStyle(.red)
+                }
             }
             .padding(4)
         }
     }
 
+    private var linkedFolderResolutionKey: String {
+        let bookmarkSizes = mission.linkedFolderPaths.map { path in
+            "\(path):\(mission.linkedFolderBookmarks?[path]?.count ?? 0)"
+        }.joined(separator: "|")
+        return "\(mission.id.uuidString)#\(linkedFolderRefreshToken)#\(bookmarkSizes)"
+    }
+
     @ViewBuilder
     private func linkedFolderRow(rawPath: String) -> some View {
-        let resolved = MissionPlanStore.resolveLinkedFolder(
-            path: rawPath,
-            bookmarkData: mission.linkedFolderBookmarks?[rawPath]
+        let resolved = resolvedLinkedFolders[rawPath] ?? (
+            url: URL(fileURLWithPath: rawPath, isDirectory: true).standardizedFileURL,
+            moved: false,
+            exists: true
         )
         HStack(spacing: 8) {
             Image(systemName: resolved.exists ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
@@ -588,16 +640,24 @@ struct MissionEditorPanelView: View {
         panel.allowsMultipleSelection = false
         panel.prompt = "Link Folder"
         if panel.runModal() == .OK, let folderURL = panel.url?.standardizedFileURL {
+            linkedFolderErrorMessage = nil
             let currentMission = mission
             Task {
-                let context = currentMission.makeFolderContext()
-                try? await FolderMissionContextService.shared.save(context, to: folderURL)
-                if let roster = currentMission.matchConfiguration?.makeMatchRoster(for: folderURL) {
-                    _ = try? await MatchRosterService.shared.save(roster, requestID: UUID())
-                }
-                await MainActor.run {
-                    MissionPlanStore.shared.recordIngestedFolder(folderURL, for: currentMission.id)
-                    NotificationCenter.default.post(name: .folderMissionContextDidChange, object: folderURL)
+                do {
+                    let context = currentMission.makeFolderContext()
+                    try await FolderMissionContextService.shared.save(context, to: folderURL)
+                    if let roster = currentMission.matchConfiguration?.makeMatchRoster(for: folderURL) {
+                        _ = try? await MatchRosterService.shared.save(roster, requestID: UUID())
+                    }
+                    await MainActor.run {
+                        MissionPlanStore.shared.recordIngestedFolder(folderURL, for: currentMission.id)
+                        NotificationCenter.default.post(name: .folderMissionContextDidChange, object: folderURL)
+                        linkedFolderRefreshToken &+= 1
+                    }
+                } catch {
+                    await MainActor.run {
+                        linkedFolderErrorMessage = "Could not link folder: \(error.localizedDescription)"
+                    }
                 }
             }
         }
@@ -610,7 +670,24 @@ struct MissionEditorPanelView: View {
         panel.allowsMultipleSelection = false
         panel.prompt = "Relocate"
         if panel.runModal() == .OK, let newURL = panel.url?.standardizedFileURL {
-            MissionPlanStore.shared.relocateLinkedFolder(oldPath: oldPath, to: newURL, for: mission.id)
+            linkedFolderErrorMessage = nil
+            let missionID = mission.id
+            Task {
+                do {
+                    try await MissionPlanStore.shared.relocateLinkedFolder(
+                        oldPath: oldPath,
+                        to: newURL,
+                        for: missionID
+                    )
+                    await MainActor.run {
+                        linkedFolderRefreshToken &+= 1
+                    }
+                } catch {
+                    await MainActor.run {
+                        linkedFolderErrorMessage = "Could not relocate folder: \(error.localizedDescription)"
+                    }
+                }
+            }
         }
     }
 
@@ -685,13 +762,13 @@ struct MissionEditorPanelView: View {
         }
     }
 
-    // MARK: - Right Column Bottom: Private Shoot Notes & Contact
+    // MARK: - Right Column Bottom: Private Shoot Notes & Contacts
 
     private var privateNotesAndContactCard: some View {
         GroupBox {
             VStack(alignment: .leading, spacing: 8) {
                 HStack {
-                    Label("Shoot Notes & Contact", systemImage: "note.text")
+                    Label("Shoot Notes & Contacts", systemImage: "note.text")
                         .font(.subheadline.weight(.semibold))
                     Spacer()
                     Text("Private · Not in IPTC")
@@ -711,46 +788,121 @@ struct MissionEditorPanelView: View {
 
                 Divider()
 
-                Text("Contact Person")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.secondary)
-
-                HStack(spacing: 8) {
-                    TextField("Name", text: $mission.contact.name)
-                        .textFieldStyle(.roundedBorder)
-                    TextField("Role / Desk", text: $mission.contact.role)
-                        .textFieldStyle(.roundedBorder)
-                }
-
-                HStack(spacing: 8) {
-                    TextField("Phone / SMS", text: $mission.contact.phone)
-                        .textFieldStyle(.roundedBorder)
-                    if !mission.contact.phone.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                        Button {
-                            openSMS(mission.contact.phone)
-                        } label: {
-                            Label("Message", systemImage: "message")
+                HStack {
+                    Text(mission.contacts.count > 1 ? "Contacts (\(mission.contacts.count))" : "Contact Person")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Button {
+                        if mission.contacts.isEmpty {
+                            mission.contacts = [MissionContact(), MissionContact()]
+                        } else {
+                            mission.contacts.append(MissionContact())
                         }
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
+                    } label: {
+                        Label("Add Contact", systemImage: "plus.circle")
+                            .font(.caption)
                     }
+                    .buttonStyle(.borderless)
+                    .help("Add another contact person for this shoot")
                 }
 
-                HStack(spacing: 8) {
-                    TextField("Email address", text: $mission.contact.email)
-                        .textFieldStyle(.roundedBorder)
-                    if !mission.contact.email.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                        Button {
-                            openMail(mission.contact.email, subject: mission.title)
-                        } label: {
-                            Label("Mail", systemImage: "envelope")
+                if mission.contacts.isEmpty {
+                    contactFieldsEditor(contact: $mission.contact)
+                } else if mission.contacts.count == 1, let singleID = mission.contacts.first?.id {
+                    contactFieldsEditor(contact: contactBinding(for: singleID))
+                } else {
+                    VStack(alignment: .leading, spacing: 8) {
+                        ForEach(Array(mission.contacts.enumerated()), id: \.element.id) { index, entry in
+                            VStack(alignment: .leading, spacing: 6) {
+                                HStack(spacing: 6) {
+                                    Text(entry.isEmpty ? "Contact \(index + 1)" : entry.displaySummary)
+                                        .font(.caption2.weight(.semibold))
+                                        .foregroundStyle(.secondary)
+                                        .lineLimit(1)
+                                    Spacer(minLength: 4)
+                                    Button {
+                                        mission.contacts.removeAll { $0.id == entry.id }
+                                    } label: {
+                                        Image(systemName: "xmark")
+                                            .font(.system(size: 9, weight: .bold))
+                                    }
+                                    .buttonStyle(.plain)
+                                    .foregroundStyle(.secondary)
+                                    .help("Remove contact")
+                                    .accessibilityLabel("Remove contact \(index + 1)")
+                                }
+
+                                contactFieldsEditor(contact: contactBinding(for: entry.id))
+                            }
+                            .padding(8)
+                            .background(Color.primary.opacity(0.03), in: RoundedRectangle(cornerRadius: 6))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 6)
+                                    .stroke(Color.primary.opacity(0.08), lineWidth: 1)
+                            )
                         }
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
                     }
                 }
             }
             .padding(4)
+        }
+    }
+
+    private func contactBinding(for id: UUID) -> Binding<MissionContact> {
+        Binding(
+            get: {
+                mission.contacts.first(where: { $0.id == id }) ?? MissionContact(id: id)
+            },
+            set: { updated in
+                if let index = mission.contacts.firstIndex(where: { $0.id == id }) {
+                    mission.contacts[index] = updated
+                } else {
+                    mission.contacts.append(updated)
+                }
+            }
+        )
+    }
+
+    @ViewBuilder
+    private func contactFieldsEditor(contact: Binding<MissionContact>) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                TextField("Name", text: contact.name)
+                    .textFieldStyle(.roundedBorder)
+                TextField("Role / Desk", text: contact.role)
+                    .textFieldStyle(.roundedBorder)
+            }
+
+            HStack(spacing: 8) {
+                TextField("Phone / SMS", text: contact.phone)
+                    .textFieldStyle(.roundedBorder)
+                let phone = contact.wrappedValue.phone.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !phone.isEmpty {
+                    Button {
+                        openSMS(phone)
+                    } label: {
+                        Label("Message", systemImage: "message")
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                }
+            }
+
+            HStack(spacing: 8) {
+                TextField("Email address", text: contact.email)
+                    .textFieldStyle(.roundedBorder)
+                let email = contact.wrappedValue.email.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !email.isEmpty {
+                    Button {
+                        openMail(email, subject: mission.title)
+                    } label: {
+                        Label("Mail", systemImage: "envelope")
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                }
+            }
         }
     }
 
@@ -1243,59 +1395,48 @@ struct MissionEditorPanelView: View {
 
     private func mutatePrioritizedPeople(actionName: String, body: () -> Void) {
         let previousPeople = mission.prioritizedPeople
-        let previousKeywords = mission.metadata.keywords
         let missionID = mission.id
         body()
-        guard mission.prioritizedPeople != previousPeople || mission.metadata.keywords != previousKeywords else {
+        guard mission.prioritizedPeople != previousPeople else {
             return
         }
-        lastPeopleUndoSnapshot = (actionName, previousPeople, previousKeywords)
+        lastPeopleUndoSnapshot = (actionName, previousPeople)
         registerPeopleUndo(
             missionID: missionID,
             actionName: actionName,
-            previousPeople: previousPeople,
-            previousKeywords: previousKeywords
+            previousPeople: previousPeople
         )
     }
 
     private func registerPeopleUndo(
         missionID: UUID,
         actionName: String,
-        previousPeople: [MissionPerson],
-        previousKeywords: [String]
+        previousPeople: [MissionPerson]
     ) {
         let store = MissionPlanStore.shared
-        undoManager?.registerUndo(withTarget: store) { target in
+        let targetUndoManager = undoManager
+        targetUndoManager?.registerUndo(withTarget: store) { [weak targetUndoManager] target in
             guard var current = target.mission(withID: missionID) else { return }
             let redoPeople = current.prioritizedPeople
-            let redoKeywords = current.metadata.keywords
             current.prioritizedPeople = previousPeople
-            current.metadata.keywords = previousKeywords
             target.upsert(current)
             target.registerRedoForPeople(
                 missionID: missionID,
                 actionName: actionName,
                 people: redoPeople,
-                keywords: redoKeywords,
-                undoManager: undoManager
+                undoManager: targetUndoManager
             )
         }
-        undoManager?.setActionName(actionName)
+        targetUndoManager?.setActionName(actionName)
     }
 
-    private func applyInlinePeopleUndo(_ snapshot: (label: String, people: [MissionPerson], keywords: [String])) {
-        let missionID = mission.id
-        let redoPeople = mission.prioritizedPeople
-        let redoKeywords = mission.metadata.keywords
-        mission.prioritizedPeople = snapshot.people
-        mission.metadata.keywords = snapshot.keywords
+    private func applyInlinePeopleUndo(_ snapshot: (label: String, people: [MissionPerson])) {
         lastPeopleUndoSnapshot = nil
-        registerPeopleUndo(
-            missionID: missionID,
-            actionName: snapshot.label,
-            previousPeople: redoPeople,
-            previousKeywords: redoKeywords
-        )
+        if let targetUndoManager = undoManager, targetUndoManager.canUndo {
+            targetUndoManager.undo()
+            return
+        }
+        mission.prioritizedPeople = snapshot.people
     }
 
     private func addPersonNameWithOptionalStructuredExpansion(_ input: String) {
@@ -1323,16 +1464,16 @@ struct MissionEditorPanelView: View {
                 let categoryLabel = (entry.parentCategoryName?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false)
                     ? entry.parentCategoryName!
                     : category.categoryName
-                merged = MissionPeopleListImporter.parse(
-                    entry.name,
-                    mergingInto: merged,
+                merged = MissionPeopleListImporter.mergeStructuredNames(
+                    [entry.name],
+                    into: merged,
                     category: categoryLabel
                 )
             }
+            // Do not add category or related keywords to mission metadata here: prioritized
+            // people are not yet confirmed in any image. Structured keywords are applied later
+            // when a person is actually added to specific images.
             mission.prioritizedPeople = merged
-            if !category.relatedKeywords.isEmpty {
-                addStructuredKeywords(category.relatedKeywords)
-            }
         }
     }
 
@@ -1342,19 +1483,13 @@ struct MissionEditorPanelView: View {
     ) {
         let categoryLabel = activation?.categoryKeywords.last
         mutatePrioritizedPeople(actionName: "Add People") {
-            let joined = expanded.joined(separator: "\n")
-            mission.prioritizedPeople = MissionPeopleListImporter.parse(
-                joined,
-                mergingInto: mission.prioritizedPeople,
+            // Only store the people (with their category label for grouping) in prioritizedPeople;
+            // category/related keywords are applied later when a person is tagged on specific photos.
+            mission.prioritizedPeople = MissionPeopleListImporter.mergeStructuredNames(
+                expanded,
+                into: mission.prioritizedPeople,
                 category: categoryLabel
             )
-            guard let activation else { return }
-            var sideKeywords = activation.relatedKeywords
-            if AppDefaults.store.bool(forKey: UserDefaultsKeys.structuredPersonShownCategoriesAsKeywords) {
-                sideKeywords = activation.categoryKeywords + sideKeywords
-            }
-            guard !sideKeywords.isEmpty else { return }
-            addStructuredKeywords(sideKeywords)
         }
     }
 
@@ -1427,7 +1562,9 @@ struct MissionEditorPanelView: View {
             } catch is CancellationError {
                 return
             } catch {
-                guard geocodingRequestID == requestID else { return }
+                guard !Task.isCancelled,
+                      geocodingRequestID == requestID,
+                      mission.id == targetMissionID else { return }
                 geocodingError = error.localizedDescription
             }
         }
@@ -1806,9 +1943,17 @@ struct FolderMissionPeopleQuickEditorPopover: View {
     @State private var expandedCategoryKeys: Set<String> = []
     @State private var lastUndoPeople: [MissionPerson]?
     @State private var suggestionMemo = MissionSuggestionCandidateMemo()
+    @State private var liveContext: FolderMissionContext?
+    @State private var saveTask: Task<Void, Never>?
+    @State private var pendingSavePeople: [MissionPerson]?
+    @State private var saveErrorMessage: String?
+
+    private var effectiveContext: FolderMissionContext? {
+        liveContext ?? context
+    }
 
     private var linkedToPlannedMission: Bool {
-        guard let id = context?.missionID else { return false }
+        guard let id = effectiveContext?.missionID else { return false }
         return MissionPlanStore.shared.mission(withID: id) != nil
     }
 
@@ -1825,7 +1970,7 @@ struct FolderMissionPeopleQuickEditorPopover: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 6) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(context?.missionTitle ?? folderTitleFallback)
+                    Text(effectiveContext?.missionTitle ?? folderTitleFallback)
                         .font(.headline)
                         .lineLimit(1)
                     Text(linkedToPlannedMission
@@ -1931,6 +2076,12 @@ struct FolderMissionPeopleQuickEditorPopover: View {
                     .padding(.vertical, 4)
             }
 
+            if let saveErrorMessage {
+                Text(saveErrorMessage)
+                    .font(.caption2)
+                    .foregroundStyle(.red)
+            }
+
             if !rosterPeople.isEmpty {
                 Divider()
                 HStack(spacing: 6) {
@@ -1946,6 +2097,7 @@ struct FolderMissionPeopleQuickEditorPopover: View {
         .padding(14)
         .frame(width: 400)
         .onAppear {
+            liveContext = context
             people = context?.prioritizedPeople ?? []
         }
     }
@@ -1992,13 +2144,13 @@ struct FolderMissionPeopleQuickEditorPopover: View {
                 let cat = (entry.parentCategoryName?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false)
                     ? entry.parentCategoryName!
                     : category.categoryName
-                updated = MissionPeopleListImporter.parse(entry.name, mergingInto: updated, category: cat)
+                updated = MissionPeopleListImporter.mergeStructuredNames([entry.name], into: updated, category: cat)
             }
         } else if let activation = StructuredKeywordService.personShown.activation(forName: raw) {
             let cat = activation.categoryKeywords.last
-            updated = MissionPeopleListImporter.parse(
-                activation.values.joined(separator: "\n"),
-                mergingInto: updated,
+            updated = MissionPeopleListImporter.mergeStructuredNames(
+                activation.values,
+                into: updated,
                 category: cat
             )
         } else {
@@ -2012,17 +2164,28 @@ struct FolderMissionPeopleQuickEditorPopover: View {
         if recordUndo {
             lastUndoPeople = people
         }
+        saveErrorMessage = nil
         people = newPeople
-        let snapshot = newPeople
-        Task {
-            if let updated = await MissionPlanStore.shared.updateFolderPrioritizedPeople(
-                for: folderURL,
-                existingContext: context,
-                folderTitleFallback: folderTitleFallback,
-                mutate: { $0 = snapshot }
-            ) {
-                await MainActor.run {
+        pendingSavePeople = newPeople
+
+        guard saveTask == nil else { return }
+        saveTask = Task { @MainActor in
+            defer { saveTask = nil }
+            while let snapshot = pendingSavePeople {
+                pendingSavePeople = nil
+                if let updated = await MissionPlanStore.shared.updateFolderPrioritizedPeople(
+                    for: folderURL,
+                    existingContext: liveContext ?? context,
+                    folderTitleFallback: folderTitleFallback,
+                    mutate: { $0 = snapshot }
+                ) {
+                    liveContext = updated
                     onUpdated(updated)
+                } else {
+                    saveErrorMessage = "Could not save prioritized people to this folder."
+                    people = (liveContext ?? context)?.prioritizedPeople ?? []
+                    pendingSavePeople = nil
+                    break
                 }
             }
         }

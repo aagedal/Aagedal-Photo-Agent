@@ -122,9 +122,6 @@ enum VariableMetadataResolver {
         try Task.checkCancellation()
         if requiresVoiceMemoTranscript(input.metadata) {
             _ = try VoiceMemoTranscriptVariablePolicy.validateDestinations(in: input.metadata)
-            if input.voiceMemoTranscriptContext == nil {
-                throw VoiceMemoTranscriptVariableError.missing
-            }
         }
         let interpolator = PresetVariableInterpolator()
         let gps = await interpolator.resolvingGPSPlaceVariables(in: input.metadata)
@@ -147,7 +144,8 @@ enum VariableMetadataResolver {
             let resolved = interpolator.resolve(value, filename: input.filename,
                 existingMetadata: reference, sequenceIndex: input.sequenceIndex,
                 initials: input.options.initials,
-                voiceMemoTranscriptContext: input.voiceMemoTranscriptContext)
+                voiceMemoTranscriptContext: input.voiceMemoTranscriptContext,
+                replaceMissingVoiceMemoTranscriptWithEmpty: true)
             return resolved.isEmpty ? nil : resolved
         }
         func list(_ values: [String], keywords: Bool = false) -> [String] {
@@ -186,7 +184,8 @@ enum VariableMetadataResolver {
                     value: interpolator.resolve(title.value, filename: input.filename,
                         existingMetadata: reference, sequenceIndex: input.sequenceIndex,
                         initials: input.options.initials,
-                        voiceMemoTranscriptContext: input.voiceMemoTranscriptContext)
+                        voiceMemoTranscriptContext: input.voiceMemoTranscriptContext,
+                        replaceMissingVoiceMemoTranscriptWithEmpty: true)
                 )
             }
         }

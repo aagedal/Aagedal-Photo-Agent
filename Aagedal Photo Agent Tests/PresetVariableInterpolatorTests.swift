@@ -36,9 +36,15 @@ struct PresetVariableInterpolatorTests {
         #expect(result == "Prefix \(reviewed) suffix")
     }
 
-    @Test("Voice memo transcript remains unresolved without approved context")
-    func missingVoiceMemoTranscriptContextRemainsUnresolved() {
+    @Test("Voice memo transcript remains unresolved by default, and clears when replaceMissingVoiceMemoTranscriptWithEmpty is true")
+    func missingVoiceMemoTranscriptContextBehavior() {
         #expect(interpolator.resolve("{voiceMemoTranscript}") == "{voiceMemoTranscript}")
+        #expect(
+            interpolator.resolve(
+                "Oslo: {voiceMemoTranscript}",
+                replaceMissingVoiceMemoTranscriptWithEmpty: true
+            ) == "Oslo: "
+        )
     }
 
     @Test("Voice memo transcript destinations reject typed and repeatable fields")

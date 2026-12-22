@@ -44,6 +44,7 @@ final class PreferencesSyncService {
         UserDefaultsKeys.rawDecoderVersionPreference,
         UserDefaultsKeys.showAllFiles,
         UserDefaultsKeys.browserFileVisibility,
+        UserDefaultsKeys.browserAlwaysShowSubfolders,
         UserDefaultsKeys.showOriginalThumbnails,
         UserDefaultsKeys.defaultEditDestination,
         UserDefaultsKeys.hiddenDevelopSliders,

@@ -986,6 +986,35 @@ extension CaptionConflictRecoveryTests {
         #expect(coordinator.failure == nil)
         #expect(await queue.pendingCountWhenIdle() == 0)
     }
+
+    @Test("Queued conflict can be discarded without exporting a recovery file while still rejecting stale snapshots")
+    @MainActor
+    func discardWithoutBackupReceipt() async throws {
+        let root = try folder()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let queue = CaptionDraftPersistenceQueue(label: "recovery.discardWithoutBackup")
+        let gate = PersistenceFailureGate()
+        queue.enqueue(persistence: draft(root.appendingPathComponent("a.ARW")),
+            operation: { throw CaptionWorkspaceFlushError.replayConflict("conflict A") },
+            onFailure: { _ in })
+        let idB = queue.enqueue(persistence: draft(root.appendingPathComponent("b.JPG")),
+            operation: { try gate.attempt() }, onFailure: { _ in })
+        #expect(await queue.pendingCountWhenIdle() == 2)
+        let coordinator = CaptionWorkspaceFlushCoordinator(persistenceQueue: queue)
+        let snapshot = try await coordinator.beginConflictReview(try #require(queue.currentFailure))
+        let result = try await coordinator.discardExportedConflict(snapshot, receipt: nil)
+        #expect(result.discardedCount == 1)
+        #expect(result.remainingFailure?.id == idB)
+        #expect(coordinator.failure?.id == idB)
+        // Re-submitting the already-discarded snapshot without a receipt must still fail validation.
+        await #expect(throws: CaptionConflictRecoveryError.self) {
+            _ = try await coordinator.discardExportedConflict(snapshot, receipt: nil)
+        }
+        gate.shouldFail = false
+        try await coordinator.retryQueuedPersistence()
+        #expect(coordinator.failure == nil)
+        #expect(await queue.pendingCountWhenIdle() == 0)
+    }
 }
 
 extension CaptionConflictRecoveryTests {

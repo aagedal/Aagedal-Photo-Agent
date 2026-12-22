@@ -241,7 +241,7 @@ struct CaptionWorkspaceView: View {
                                     .foregroundStyle(.secondary)
                                 Spacer()
                                 Button("Metadata Settings…") {
-                                    settingsViewModel.requestedDestination = .metadata
+                                    settingsViewModel.requestedDestination = .metadataFields
                                     openSettings()
                                 }
                                 .controlSize(.small)
@@ -549,8 +549,9 @@ struct CaptionWorkspaceView: View {
     }
 
     private func discardReviewedConflict() {
-        guard let review = conflictReview, let receipt = conflictExportReceipt,
+        guard let review = conflictReview,
               let lifetimeID = workspaceLifetimeID, isWorkspaceActive, !isConflictRecoveryBusy else { return }
+        let receipt = conflictExportReceipt
         let operationID = UUID()
         conflictOperationID = operationID
         isConflictRecoveryBusy = true
@@ -564,7 +565,8 @@ struct CaptionWorkspaceView: View {
                 let reloaded = if let checkpoint = conflictCheckpoint, let image = conflictImage {
                     metadataViewModel.reloadAfterCaptionConflictRecovery(checkpoint, image: image)
                 } else { false }
-                conflictRecoveryNotice = "Removed \(result.discardedCount) exported queued \(result.discardedCount == 1 ? "edit" : "edits"). Saved files were kept."
+                let exportedPrefix = receipt != nil ? "exported " : ""
+                conflictRecoveryNotice = "Removed \(result.discardedCount) \(exportedPrefix)queued \(result.discardedCount == 1 ? "edit" : "edits"). Saved files were kept."
                 if conflictCheckpoint != nil, !reloaded {
                     conflictRecoveryNotice = (conflictRecoveryNotice ?? "")
                         + " The current editor was kept because it has unsaved changes or changed during review. Reopen the photo when you are ready to load its saved metadata."

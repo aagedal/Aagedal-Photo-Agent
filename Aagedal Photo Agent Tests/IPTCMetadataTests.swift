@@ -1910,6 +1910,47 @@ struct EditorialMetadataInteroperabilityTests {
         #expect(conflict.iptcCaptionAbstract == "Legacy IIM caption")
     }
 
+    @Test("description conflict diff highlights changed tokens and reconstructs both sides losslessly")
+    func descriptionConflictDiffWordSubstitutionAndSuffix() {
+        let xmp = "2026-12-22 Norway, Oslo: Prime Minister speaks at press conference. Photo: TV 2."
+        let iptc = "2026-12-22 Norway, Bergen: Prime Minister speaks at press conference."
+        let diff = DescriptionConflictDiff(xmp: xmp, iptc: iptc)
+
+        #expect(diff.xmpSegments.map(\.text).joined() == xmp)
+        #expect(diff.iptcSegments.map(\.text).joined() == iptc)
+        #expect(diff.diffBlockCount == 2)
+        #expect(!diff.isWhitespaceOnlyDifference)
+        #expect(diff.segments.contains(.init(kind: .xmpOnly, text: "Oslo")))
+        #expect(diff.segments.contains(.init(kind: .iptcOnly, text: "Bergen")))
+        #expect(diff.segments.contains(.init(kind: .xmpOnly, text: ". Photo: TV 2")))
+        #expect(diff.summary == "2 differences · XMP +11 chars")
+    }
+
+    @Test("description conflict diff surfaces invisible trailing whitespace and line-ending differences")
+    func descriptionConflictDiffWhitespaceAndLineEndings() {
+        let trailingSpaceDiff = DescriptionConflictDiff(
+            xmp: "{dateCaptured:YYYY-MM-DD} {field:country}, {field:city}: ",
+            iptc: "{dateCaptured:YYYY-MM-DD} {field:country}, {field:city}:"
+        )
+        #expect(trailingSpaceDiff.isWhitespaceOnlyDifference)
+        #expect(!trailingSpaceDiff.hasLineEndingDifference)
+        #expect(trailingSpaceDiff.diffBlockCount == 1)
+        #expect(trailingSpaceDiff.summary == "Differs only in whitespace · XMP +1 char")
+        #expect(String(trailingSpaceDiff.attributedXMP().characters).hasSuffix(":·"))
+        #expect(String(trailingSpaceDiff.attributedIPTC().characters).hasSuffix(":"))
+
+        let lineEndingDiff = DescriptionConflictDiff(
+            xmp: "First paragraph\nSecond paragraph",
+            iptc: "First paragraph\r\nSecond paragraph"
+        )
+        #expect(lineEndingDiff.isWhitespaceOnlyDifference)
+        #expect(lineEndingDiff.hasLineEndingDifference)
+        #expect(lineEndingDiff.hasCarriageReturnDifference)
+        #expect(lineEndingDiff.summary == "Differs only in line breaks")
+        #expect(String(lineEndingDiff.attributedXMP().characters).contains("LF↵\n"))
+        #expect(String(lineEndingDiff.attributedIPTC().characters).contains("CRLF↵\n"))
+    }
+
     @Test("legacy text recipes reach exact UTF-8 limits and round-trip without truncation")
     func legacyTextBoundaries() throws {
         let corpus = try loadLegacyBoundaryCorpus()
