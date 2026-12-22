@@ -4,6 +4,26 @@ All notable user-visible changes are documented here. Signed, notarized DMGs are
 
 ## Unreleased
 
+## 3.0.0-beta.11 — 2026-12-22
+
+This eleventh public beta continues 3.0 testing. See [known limitations](docs/limitations-3.0.md). Back up application data and test with copies of photos: this beta replaces the stable app and shares its data locations, and older versions may not understand data written by 3.0.
+
+### Highlights
+
+- Pop-out detached scope windows for Develop and Analysis, plus redesigned stacked scope cards and selection mini-scopes in Analysis.
+- Journalist planning-to-ingest workflow with multi-tab imports, live mission links, multiple contacts per planned shoot, clip-edge resize cursors, and an Ingest This Shoot menu action.
+- Import variable processing and simplified multi-source and backup ingest, with hardened preflight backup security scopes and physical-device eject safety.
+- Faster Full Screen edited RAW previews with cached zoomed hi-res A/B comparisons, Develop-matched hold-D (mute edits while keeping crop) and hold-M (Before) previews, and pixel-aligned 1:1 Metal rendering.
+- Develop crop resize cursors with proportional aspect-ratio buttons, a compact Organize filter bar with Always Show Sub-folders and empty-folder suggestions, collapsible Technical Metadata, XMP/IPTC description conflict comparison, and reorganized Metadata, Keywords, and Structured Person Shown settings with category search and bulk-add.
+
+### Changes since 3.0.0-beta.10
+
+- Detached scope windows & Analysis scopes (#144, #146): adds pop-out detached scope windows for Develop and Analysis with lifecycle and Metal occlusion fixes, redesigns Analysis scopes with stacked cards and selection mini-scopes, and eliminates initial CPU double-renders.
+- Journalist Planning-to-Ingest workflow (#144, #145, #146, #148): adds multi-tab imports with live mission links, multiple contact people per planned shoot, clip-edge resize cursors, an `Ingest This Shoot` context menu action, GPS map/calendar/persistence polish, collapsible prioritized people past 20 behind `Show more`, category-clean mission keyword sync (applying prioritized people categories when tagging photos), and fixes for inline contact/people editing, undo restoration, and bookmark resolution.
+- Import variables, multi-source & backup safety (#146, #147, #148): adds import variable processing (`{field:...}`, `{gps:...}`, `{dateCreated}`, `{voiceMemoTranscript}`), simplifies multi-source and backup ingest, acquires backup security scopes before preflight collision checks, hardens `EjectableVolume.resolve` to fail closed and exclude entire physical USB devices holding destinations or backups, scopes cross-source duplicates and Sony voice-memo anchors per source bucket, includes additional backups in copy verification, and preserves unmounted external backup bookmarks across launches.
+- Full Screen speed, A/B holds & Metal pixel alignment (#147, #148): caches zoomed full-screen hi-res variants and warms counterparts sequentially; matches Develop's hold-`D` (crop-only mute via fast zero-copy `CGImage.cropping`) and hold-`M` (original Before) previews with reliable window/local `.keyUp` release; speeds up edited RAW previews with a 1280 px bilinear `CIRAWFilter` draft pass, Retina-matched `scaleFactor` threshold (`1.06×`), coalesced in-flight edited renders across `D`/`M` holds, and immediate edited preview restore on release; fixes the missing `+ 0.5` texel-center offset in `EditAdjustments.metal` and `MaskOverlay.metal`, half-pixel vertical crop rounding in `fastAxisAlignedCrop`, cropped zero-origin integer bounds in preview downscaling, and zoomed redaction-placeholder fallback delivery.
+- Develop crop, Organize, Metadata & Settings polish (#144, #146, #147, #148): adds Develop crop resize cursors (including aligned corner-adjacent crescents and toolbar hover suppression) and per-ratio aspect buttons with proportional icons; introduces a compact Organize filter bar and redesigned filter popover, `Always Show Sub-folders`, and empty-folder sub-folder suggestions routed through editor commit; adds collapsible Technical Metadata down to essentials, XMP/IPTC description conflict highlighting and full comparison sheet (with deferred diff computation), conflict recovery discard without backup export, and reorganized Metadata, Keywords, and Structured Person Shown settings with category search, bulk-add, and drag-reorder fixes.
+
 ## 3.0.0-beta.10 — 2026-12-20
 
 This tenth public beta continues 3.0 testing. See [known limitations](docs/limitations-3.0.md). Back up application data and test with copies of photos: this beta replaces the stable app and shares its data locations, and older versions may not understand data written by 3.0.
