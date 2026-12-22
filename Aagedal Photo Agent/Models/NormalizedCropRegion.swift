@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 
 enum CropAspectRatio: String, CaseIterable, Identifiable {
@@ -77,6 +78,27 @@ enum CropAspectRatio: String, CaseIterable, Identifiable {
         return menuOrder.first { ratio in
             ratio.value.map { abs(visible / $0 - 1) <= tolerance } ?? false
         } ?? .free
+    }
+
+    /// Equal-diagonal proportional frame dimensions for rendering a unique geometric icon per
+    /// aspect ratio. Keeping the diagonal constant gives every button (from 16:9 through 1:1
+    /// to 9:16) consistent visual weight while preserving each ratio's exact proportions.
+    func iconFrameSize(
+        diagonal: Double = 22.0,
+        imageAspectRatio: Double = 1.5
+    ) -> CGSize {
+        guard diagonal > 0 else { return .zero }
+        let aspect: Double
+        switch self {
+        case .free:
+            aspect = 4.0 / 3.0
+        case .original:
+            aspect = imageAspectRatio > 0 ? min(max(imageAspectRatio, 0.5), 2.0) : 1.5
+        default:
+            aspect = value ?? 1.0
+        }
+        let scale = diagonal / sqrt(aspect * aspect + 1.0)
+        return CGSize(width: scale * aspect, height: scale)
     }
 }
 

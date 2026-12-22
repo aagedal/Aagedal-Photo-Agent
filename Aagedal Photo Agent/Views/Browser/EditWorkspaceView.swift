@@ -2619,16 +2619,16 @@ struct EditWorkspaceView: View {
 
             Divider()
 
-            HStack {
+            VStack(alignment: .leading, spacing: 6) {
                 Text("Aspect Ratio")
                     .font(.caption)
                     .foregroundStyle(.secondary)
-                Spacer()
-                cropAspectRatioPicker
-                    .frame(width: 120)
+
+                cropAspectRatioButtonGrid
                     .onChange(of: cropAspectRatio) { _, newRatio in
-                        // Both crop pickers share this selection. Observe it only on the
-                        // always-present inspector so one change creates one undo step.
+                        // Both the inspector buttons and the compact toolbar picker share this
+                        // selection. Observe it only on the always-present inspector so one
+                        // change creates one undo step.
                         applyAspectRatioToCrop(newRatio)
                     }
             }
@@ -2759,6 +2759,107 @@ struct EditWorkspaceView: View {
                 .stroke(.white.opacity(0.12), lineWidth: 1)
         }
         .shadow(color: .black.opacity(0.25), radius: 8, y: 3)
+    }
+
+    private var cropAspectRatioButtonGrid: some View {
+        let adaptiveRatios: [CropAspectRatio] = [.free, .original]
+        let fixedRatios = Array(CropAspectRatio.menuOrder.dropFirst(2))
+        let fixedColumns = Array(repeating: GridItem(.flexible(), spacing: 6), count: 3)
+
+        return VStack(spacing: 6) {
+            HStack(spacing: 6) {
+                ForEach(adaptiveRatios) { ratio in
+                    cropAspectRatioButton(for: ratio)
+                }
+            }
+
+            LazyVGrid(columns: fixedColumns, spacing: 6) {
+                ForEach(fixedRatios) { ratio in
+                    cropAspectRatioButton(for: ratio)
+                }
+            }
+        }
+    }
+
+    private func cropAspectRatioButton(for ratio: CropAspectRatio) -> some View {
+        let isSelected = cropAspectRatio == ratio
+        return Button {
+            cropAspectRatio = ratio
+        } label: {
+            VStack(spacing: 4) {
+                cropAspectRatioIcon(for: ratio, isSelected: isSelected)
+                    .frame(width: 24, height: 22)
+                Text(ratio.label)
+                    .font(.caption2.weight(isSelected ? .semibold : .regular))
+                    .lineLimit(1)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 6)
+            .padding(.horizontal, 4)
+            .background(
+                RoundedRectangle(cornerRadius: 6)
+                    .fill(isSelected ? Color.accentColor.opacity(0.22) : Color.primary.opacity(0.06))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 6)
+                    .strokeBorder(
+                        isSelected ? Color.accentColor : Color.primary.opacity(0.10),
+                        lineWidth: isSelected ? 1.25 : 0.75
+                    )
+            )
+            .foregroundStyle(isSelected ? Color.accentColor : Color.primary)
+            .contentShape(RoundedRectangle(cornerRadius: 6))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Aspect ratio \(ratio.label)")
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+        .accessibilityIdentifier("develop.crop.aspectRatio.\(ratio.rawValue)")
+    }
+
+    @ViewBuilder
+    private func cropAspectRatioIcon(for ratio: CropAspectRatio, isSelected: Bool) -> some View {
+        let size = ratio.iconFrameSize(diagonal: 20.0, imageAspectRatio: sourceAspectRatio)
+        let fillOpacity: Double = isSelected ? 0.22 : 0.08
+        switch ratio {
+        case .free:
+            RoundedRectangle(cornerRadius: 2)
+                .fill((isSelected ? Color.accentColor : Color.primary).opacity(isSelected ? 0.16 : 0.05))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 2)
+                        .strokeBorder(
+                            isSelected ? Color.accentColor : Color.primary.opacity(0.75),
+                            style: StrokeStyle(lineWidth: 1.35, dash: [3, 2])
+                        )
+                )
+                .frame(width: size.width, height: size.height)
+        case .original:
+            ZStack {
+                RoundedRectangle(cornerRadius: 2)
+                    .fill((isSelected ? Color.accentColor : Color.primary).opacity(fillOpacity))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 2)
+                            .strokeBorder(
+                                isSelected ? Color.accentColor : Color.primary.opacity(0.75),
+                                lineWidth: 1.35
+                            )
+                    )
+                Image(systemName: "photo")
+                    .font(.system(size: 8, weight: .medium))
+                    .foregroundStyle(isSelected ? Color.accentColor : Color.primary.opacity(0.8))
+            }
+            .frame(width: size.width, height: size.height)
+        default:
+            RoundedRectangle(cornerRadius: 2)
+                .fill((isSelected ? Color.accentColor : Color.primary).opacity(fillOpacity))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 2)
+                        .strokeBorder(
+                            isSelected ? Color.accentColor : Color.primary.opacity(0.75),
+                            lineWidth: 1.35
+                        )
+                )
+                .frame(width: size.width, height: size.height)
+        }
     }
 
     private var cropAspectRatioPicker: some View {

@@ -1,3 +1,4 @@
+import CoreGraphics
 import Testing
 import Foundation
 @testable import Aagedal_Photo_Agent
@@ -303,5 +304,31 @@ struct NormalizedCropRegionTests {
         for pair in zip(fixedValues, fixedValues.dropFirst()) {
             #expect(pair.0 >= pair.1)
         }
+    }
+
+    @Test("Every fixed aspect ratio produces a unique proportional equal-diagonal icon frame")
+    func aspectRatioUniqueIconFrameSizes() {
+        let fixedRatios = Array(CropAspectRatio.menuOrder.dropFirst(2))
+        var seenSizes: [(CropAspectRatio, CGSize)] = []
+        for ratio in fixedRatios {
+            let size = ratio.iconFrameSize(diagonal: 20.0)
+            #expect(size.width > 0 && size.height > 0)
+            let actualAspect = Double(size.width / size.height)
+            #expect(abs(actualAspect - (ratio.value ?? 0)) < 1e-6)
+            let diagonal = hypot(Double(size.width), Double(size.height))
+            #expect(abs(diagonal - 20.0) < 1e-6)
+            for (other, otherSize) in seenSizes {
+                #expect(
+                    abs(size.width - otherSize.width) > 0.1 || abs(size.height - otherSize.height) > 0.1,
+                    "Expected unique icon dimensions for \(ratio.label) vs \(other.label)"
+                )
+            }
+            seenSizes.append((ratio, size))
+        }
+        // Original adapts to portrait vs landscape source photos.
+        let landscapeOrig = CropAspectRatio.original.iconFrameSize(diagonal: 20.0, imageAspectRatio: 1.5)
+        let portraitOrig = CropAspectRatio.original.iconFrameSize(diagonal: 20.0, imageAspectRatio: 2.0 / 3.0)
+        #expect(landscapeOrig.width > landscapeOrig.height)
+        #expect(portraitOrig.height > portraitOrig.width)
     }
 }
