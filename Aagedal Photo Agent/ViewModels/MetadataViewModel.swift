@@ -2365,7 +2365,7 @@ final class MetadataViewModel {
         try validatePrimaryDevelopReview(snapshot)
         return receipt
     }
-    func discardPrimaryDevelopRecovery(_ snapshot: VariableConflictSnapshot, receipt: VariableConflictExportReceipt) async throws {
+    func discardPrimaryDevelopRecovery(_ snapshot: VariableConflictSnapshot, receipt: VariableConflictExportReceipt? = nil) async throws {
         try validatePrimaryDevelopReview(snapshot)
         guard !primaryDevelopRecoveryOperation else { throw PrimaryDevelopWriteError(message: "Recovery is still running.") }
         primaryDevelopRecoveryOperation = true
@@ -2395,7 +2395,8 @@ final class MetadataViewModel {
             try validatePrimaryDevelopReview(snapshot)
             guard metadataLoadRequestID == reloadID, selectedURLs == [last.imageURL],
                   metadataLoadGeneration > beforeGeneration, !isLoading else {
-                throw PrimaryDevelopWriteError(message: "The export is saved, but the editor couldn't reload the photo. Your unsaved edits are kept. Wait for the photo to reload before discarding them.")
+                let prefix = receipt != nil ? "The export is saved, but the editor" : "The editor"
+                throw PrimaryDevelopWriteError(message: "\(prefix) couldn't reload the photo. Your unsaved edits are kept. Wait for the photo to reload before discarding them.")
             }
         }
         retainedPrimaryDevelopWrites.removeAll { ids.contains($0.id) }
@@ -4644,7 +4645,7 @@ final class MetadataViewModel {
         return receipt
     }
 
-    func discardVariableRecovery(_ snapshot: VariableConflictSnapshot, receipt: VariableConflictExportReceipt) async throws {
+    func discardVariableRecovery(_ snapshot: VariableConflictSnapshot, receipt: VariableConflictExportReceipt? = nil) async throws {
         try validateVariableRecovery(snapshot)
         guard variableRecoveryOperationID == nil else { throw VariableConflictRecoveryError.requestRunning }
         let operation = UUID()
@@ -4669,9 +4670,10 @@ final class MetadataViewModel {
             ?? retainedVariableWrites.first(where: { idSet.contains($0.id) && Self.variablePhotoKey($0.imageURL) == key })
                 .flatMap { retainedVariableOrigins[$0.id] }
         if (!mayReloadEditor || isSaving), let origin, variableDiscardOwnsCurrentEditor(origin) {
+            let retentionNote = receipt != nil ? "The exported requests are still retained." : "The unsaved variable requests are still retained."
             throw CaptionWorkspaceFlushError.persistenceFailed(isSaving
-                ? "Wait for the current metadata save to finish before discarding variable requests. The exported requests are still retained."
-                : "Open the metadata editor before discarding this photo's variable requests so its current text can be checked. The exported requests are still retained.")
+                ? "Wait for the current metadata save to finish before discarding variable requests. \(retentionNote)"
+                : "Open the metadata editor before discarding this photo's variable requests so its current text can be checked. \(retentionNote)")
         }
         retainedVariableAdmissions.removeAll { idSet.contains($0.id) && Self.variablePhotoKey($0.imageURL) == key }
         retainedVariableWrites.removeAll { idSet.contains($0.id) && Self.variablePhotoKey($0.imageURL) == key }

@@ -1012,6 +1012,27 @@ struct PrimaryDevelopWriteServiceTests {
         #expect(!model.hasRetainedPrimaryDevelopWrites)
     }
 
+    @Test("Retained Primary Develop edits can be discarded without exporting a recovery file")
+    func discardPrimaryDevelopWithoutBackupReceipt() async throws {
+        let (folder, image) = try fixture(); defer { try? FileManager.default.removeItem(at: folder) }
+        let other = folder.appendingPathComponent("other.png"); try Data("other".utf8).write(to: other)
+        let model = MetadataViewModel(readService: SwiftExifReadService(), writeEngine: SwiftExifWriteEngine(),
+            primaryDevelopLifecycle: DevelopPrimaryLifecycleCoordinator(),
+            primaryDevelopExecutor: { .init(requestID: $0.id, failure: "Injected failure") })
+        try await load(model, image: image, folder: folder)
+        model.editingMetadata.cameraRaw = settings(1); model.markChanged()
+        model.commitPrimaryDevelopEdits(mode: .writeToXMPSidecar, onComplete: { _ in })
+        await model.waitForPrimaryDevelopWrites()
+        try await load(model, image: other, folder: folder)
+        model.editingMetadata.cameraRaw = settings(5); model.markChanged()
+        let snapshot = try await model.beginPrimaryDevelopRecovery(for: image)
+        try await model.discardPrimaryDevelopRecovery(snapshot, receipt: nil)
+        #expect(model.selectedURLs == [other])
+        #expect(model.editingMetadata.cameraRaw?.exposure2012 == 5)
+        #expect(model.hasUnpersistedEditorChanges)
+        #expect(!model.hasRetainedPrimaryDevelopWrites)
+    }
+
     @Test("Recovery reload never overwrites a newer same-photo editor while its read is held")
     func recoveryReadRace() async throws {
         let (folder, image) = try fixture(); defer { try? FileManager.default.removeItem(at: folder) }

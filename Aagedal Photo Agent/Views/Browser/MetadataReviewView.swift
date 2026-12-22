@@ -216,7 +216,8 @@ struct MetadataReviewView: View {
     }
 
     private func discardReview() {
-        guard let review, let receipt, let currentLifetime = lifetime, operation == nil else { return }
+        guard let review, let currentLifetime = lifetime, operation == nil else { return }
+        let currentReceipt = receipt
         let id = UUID(); operation = id; recoveryError = nil
         let editorID = reviewedEditorID
         let frozenOwner = freezeOwner
@@ -227,14 +228,15 @@ struct MetadataReviewView: View {
                 finish(id, lifetime: currentLifetime)
             }
             do {
-                let result = try await coordinator.discardExportedConflict(review, receipt: receipt)
+                let result = try await coordinator.discardExportedConflict(review, receipt: currentReceipt)
                 // Storage removal succeeded even if this view unmounted. Invalidate only the
-                // exact exported row's baseline so it cannot recreate discarded work later.
+                // exact discarded row's baseline so it cannot recreate discarded work later.
                 await viewModel.finishMetadataReviewDiscard(for: review.photoURL, editorID: editorID)
                 if let frozenOwner { viewModel.endMetadataReviewRecovery(for: review.photoURL, owner: frozenOwner) }
                 guard owns(id, lifetime: currentLifetime, reviewID: review.id) else { return }
                 self.review = nil; self.receipt = nil; reviewedEditorID = nil; frozenPhoto = nil; freezeOwner = nil
-                notice = "Removed \(result.discardedCount) exported queued edits. Saved files and other photos' queued edits were kept."
+                let exportedPrefix = currentReceipt != nil ? "exported " : ""
+                notice = "Removed \(result.discardedCount) \(exportedPrefix)queued \(result.discardedCount == 1 ? "edit" : "edits"). Saved files and other photos' queued edits were kept."
                 recoveryError = result.remainingFailure?.message
             } catch {
                 guard owns(id, lifetime: currentLifetime, reviewID: review.id) else {

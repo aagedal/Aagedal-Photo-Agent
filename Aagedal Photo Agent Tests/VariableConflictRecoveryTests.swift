@@ -189,6 +189,27 @@ struct VariableConflictRecoveryTests {
         #expect(rejected)
     }
 
+    @Test("Discard without export receipt succeeds for matching snapshot and still rejects changed generation or payload")
+    func discardWithoutReceiptStillValidatesSnapshot() async throws {
+        let (folder, image) = try fixture(); defer { try? FileManager.default.removeItem(at: folder) }
+        let entry = try admission(image)
+        let snapshot = try await VariableConflictRecovery.makeSnapshot(photoURL: image, reason: "Conflict", generation: 4, entries: [entry])
+        let ids = try await VariableConflictRecovery.verifyDiscard(snapshot, receipt: nil, currentEntries: [entry], generation: 4, protectedPhotoURLs: [image])
+        #expect(ids == [entry.id])
+
+        var rejectedGeneration = false
+        do { _ = try await VariableConflictRecovery.verifyDiscard(snapshot, receipt: nil, currentEntries: [entry], generation: 5, protectedPhotoURLs: [image]) }
+        catch { rejectedGeneration = true }
+        #expect(rejectedGeneration)
+
+        let changed = VariableConflictEntry(id: entry.id, imageURL: image, folderURL: folder,
+            admissionPayload: Data("{\"editor\":\"Changed\"}".utf8))
+        var rejectedPayload = false
+        do { _ = try await VariableConflictRecovery.verifyDiscard(snapshot, receipt: nil, currentEntries: [changed], generation: 4, protectedPhotoURLs: [image]) }
+        catch { rejectedPayload = true }
+        #expect(rejectedPayload)
+    }
+
     @Test("Late request execution invalidates a previously captured receipt even if the caller generation is stale")
     func changedLiveReceipt() async throws {
         let (folder, image) = try fixture(); defer { try? FileManager.default.removeItem(at: folder) }

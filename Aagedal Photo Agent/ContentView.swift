@@ -3299,7 +3299,7 @@ struct ContentView: View {
                     Label("Review Develop Conflicts", systemImage: "doc.text.magnifyingglass")
                 }
                 .accessibilityIdentifier("toolbar.develop.review")
-                .help("Review unsaved Develop edits for a photo, export a recovery file and discard them.")
+                .help("Review unsaved Develop edits for a photo, optionally export a recovery file, or discard them.")
             }
             ToolbarItem(id: "develop-primary-retry", placement: .secondaryAction) {
                 Button {
@@ -3342,7 +3342,7 @@ struct ContentView: View {
                     Label("Review Variable Conflicts", systemImage: "doc.text.magnifyingglass")
                 }
                 .accessibilityIdentifier("toolbar.processVariables.review")
-                .help("Review unsaved variable edits for a photo, export a recovery file and discard them.")
+                .help("Review unsaved variable edits for a photo, optionally export a recovery file, or discard them.")
             }
             ToolbarItem(id: "folder-variable-retry", placement: .secondaryAction) {
                 Button {
