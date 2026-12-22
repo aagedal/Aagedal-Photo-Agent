@@ -747,7 +747,7 @@ struct MatchRosterServiceTests {
             encoding: .utf8
         )
 
-        #expect(faceViewModel.contains("await matchRosterService.load(for: folderURL, requestID: requestID)"))
+        #expect(faceViewModel.contains("await matchRosterService.load(for: standardized, requestID: requestID)"))
         #expect(faceViewModel.contains("matchRosterLoadRequestID == requestID"))
         #expect(faceViewModel.contains("await matchRosterService.save(roster, requestID: UUID())"))
         let variableResolver = try String(

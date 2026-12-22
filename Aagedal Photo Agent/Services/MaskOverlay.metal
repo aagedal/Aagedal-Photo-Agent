@@ -56,8 +56,8 @@ kernel void maskOverlay(
     if (params.visible == 0) return;
     if (gid.x >= uint(params.drawableSize.x) || gid.y >= uint(params.drawableSize.y)) return;
 
-    // Map drawable pixel through viewport to source UV (same as editAdjustments)
-    float2 drawableNorm = float2(gid) / params.drawableSize;
+    // Map drawable pixel center through viewport to source UV (same as editAdjustments)
+    float2 drawableNorm = (float2(gid) + 0.5) / params.drawableSize;
     float2 uv = params.viewportOrigin + drawableNorm * params.viewportSize;
 
     // Skip overlay for letterbox pixels outside source bounds

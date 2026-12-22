@@ -81,22 +81,24 @@ extension View {
 
 @Observable
 fileprivate class ZoomController {
-    var toggleZoomAction: ((CGPoint) -> Void)?
-    var scrollZoomAction: ((CGFloat, CGPoint) -> Void)?
-    var toggleUIAction: (() -> Void)?
-    var toggleScalingAction: (() -> Void)?
-    var toggleFaceRectanglesAction: (() -> Void)?
-    var toggleEditRenderingAction: (() -> Void)?
-    var beginHoldDisableEditsAction: (() -> Void)?
-    var endHoldDisableEditsAction: (() -> Void)?
-    var beginHoldBeforeAction: (() -> Void)?
-    var endHoldBeforeAction: (() -> Void)?
-    var openComparisonAction: (() -> Void)?
-    var isVideoActive: (() -> Bool)?
-    var toggleVideoPlayPauseAction: (() -> Void)?
-    var toggleVideoMuteAction: (() -> Void)?
-    var stepVideoFrameAction: ((Int) -> Void)?
-    var seekVideoAction: ((Double) -> Void)?
+    /// Live hold-preview flags observed directly by `FullScreenImageView` (reference-type
+    /// `@Observable` storage avoids capturing a stale SwiftUI `View` struct snapshot inside
+    /// `.onAppear` closures).
+    var isHoldingDisableEdits = false
+    var isHoldingBefore = false
+
+    @ObservationIgnored var toggleZoomAction: ((CGPoint) -> Void)?
+    @ObservationIgnored var scrollZoomAction: ((CGFloat, CGPoint) -> Void)?
+    @ObservationIgnored var toggleUIAction: (() -> Void)?
+    @ObservationIgnored var toggleScalingAction: (() -> Void)?
+    @ObservationIgnored var toggleFaceRectanglesAction: (() -> Void)?
+    @ObservationIgnored var toggleEditRenderingAction: (() -> Void)?
+    @ObservationIgnored var openComparisonAction: (() -> Void)?
+    @ObservationIgnored var isVideoActive: (() -> Bool)?
+    @ObservationIgnored var toggleVideoPlayPauseAction: (() -> Void)?
+    @ObservationIgnored var toggleVideoMuteAction: (() -> Void)?
+    @ObservationIgnored var stepVideoFrameAction: ((Int) -> Void)?
+    @ObservationIgnored var seekVideoAction: ((Double) -> Void)?
 
     func toggleZoom(at location: CGPoint) {
         toggleZoomAction?(location)
@@ -123,19 +125,23 @@ fileprivate class ZoomController {
     }
 
     func beginHoldDisableEdits() {
-        beginHoldDisableEditsAction?()
+        guard !isHoldingDisableEdits else { return }
+        isHoldingDisableEdits = true
     }
 
     func endHoldDisableEdits() {
-        endHoldDisableEditsAction?()
+        guard isHoldingDisableEdits else { return }
+        isHoldingDisableEdits = false
     }
 
     func beginHoldBefore() {
-        beginHoldBeforeAction?()
+        guard !isHoldingBefore else { return }
+        isHoldingBefore = true
     }
 
     func endHoldBefore() {
-        endHoldBeforeAction?()
+        guard isHoldingBefore else { return }
+        isHoldingBefore = false
     }
 
     func openComparison() {
@@ -732,10 +738,23 @@ class FullScreenWindow: NSPanel {
         super.keyDown(with: event)
     }
 
+    override func sendEvent(_ event: NSEvent) {
+        // Intercept keyUp before NSHostingView (which consumes keyUp for SwiftUI `.onKeyPress`
+        // tracking and does not forward it to `NSWindow.keyUp`) so hold-D / hold-M previews
+        // always release immediately on key-up regardless of modifier order or first responder.
+        if event.type == .keyUp {
+            let keyChar = event.charactersIgnoringModifiers?.lowercased()
+            if keyChar == "d" {
+                onEndHoldDisableEdits?()
+            } else if keyChar == "m" {
+                onEndHoldBefore?()
+            }
+        }
+        super.sendEvent(event)
+    }
+
     override func keyUp(with event: NSEvent) {
         let keyChar = event.charactersIgnoringModifiers?.lowercased()
-        // Release regardless of modifier order so D/M never stay stuck if a modifier was
-        // pressed or released while holding the key.
         if keyChar == "d" {
             onEndHoldDisableEdits?()
             return
@@ -1008,8 +1027,8 @@ struct FullScreenImageView: View {
     // Edit rendering state (E key toggle, D key hold-to-mute-develop keeping crop,
     // M key hold-for-original uncropped)
     @State private var renderEdits: Bool = false
-    @State private var isHoldingDisableEdits: Bool = false
-    @State private var isHoldingBefore: Bool = false
+    private var isHoldingDisableEdits: Bool { zoomController?.isHoldingDisableEdits ?? false }
+    private var isHoldingBefore: Bool { zoomController?.isHoldingBefore ?? false }
     private var effectiveEditRenderMode: FullScreenEditRenderMode {
         FullScreenEditRenderMode.resolve(
             renderEdits: renderEdits,
@@ -1027,7 +1046,6 @@ struct FullScreenImageView: View {
     @State private var settingsReloadTask: Task<Void, Never>?
     @State private var manualReloadTask: Task<Void, Never>?
     @State private var fitViewWarmURL: URL?
-    @State private var fitViewWarmTasks: [FullScreenEditRenderMode: (id: UUID, task: Task<Void, Never>)] = [:]
 
     // Face overlay state
     @State private var showFaceRectangles: Bool = false
@@ -1527,27 +1545,11 @@ struct FullScreenImageView: View {
             zoomController?.toggleEditRenderingAction = { [self] in
                 renderEdits.toggle()
             }
-            zoomController?.beginHoldDisableEditsAction = { [self] in
-                guard !isHoldingDisableEdits else { return }
-                isHoldingDisableEdits = true
-            }
-            zoomController?.endHoldDisableEditsAction = { [self] in
-                guard isHoldingDisableEdits else { return }
-                isHoldingDisableEdits = false
-            }
-            zoomController?.beginHoldBeforeAction = { [self] in
-                guard !isHoldingBefore else { return }
-                isHoldingBefore = true
-            }
-            zoomController?.endHoldBeforeAction = { [self] in
-                guard isHoldingBefore else { return }
-                isHoldingBefore = false
-            }
             zoomController?.openComparisonAction = { [self] in
                 onRequestComparison(effectiveEditRenderMode == .edited)
             }
-            zoomController?.isVideoActive = { [weak viewModel] in
-                guard let url = viewModel?.fullScreenImage?.url else { return false }
+            zoomController?.isVideoActive = { [self] in
+                guard let url = viewModel.fullScreenImage?.url else { return false }
                 return BrowserFileVisibility.isVideo(url)
             }
             zoomController?.toggleVideoPlayPauseAction = { [videoController] in
@@ -1564,8 +1566,8 @@ struct FullScreenImageView: View {
             }
         }
         .onDisappear {
-            isHoldingDisableEdits = false
-            isHoldingBefore = false
+            zoomController?.endHoldDisableEdits()
+            zoomController?.endHoldBefore()
             renderGeneration += 1
             fullLoadTask?.cancel()
             phase05Task?.cancel()
@@ -1575,6 +1577,7 @@ struct FullScreenImageView: View {
             cancelFitViewWarmTasks()
             cachedPresentationFacts = nil
             videoController.stop()
+            imageCache.cancelForegroundEditedPreview()
             imageCache.clearFullRes()
             imageCache.cancelAllPrefetch()
         }
@@ -1628,7 +1631,18 @@ struct FullScreenImageView: View {
                 // Cancel stale neighbour prefetch (wrong edit mode) while keeping both
                 // screen-res caches and the active photo's zoomed hi-res variants intact.
                 imageCache.cancelAllPrefetch()
-                if !applySynchronousEditModeSwitchIfCached(for: newRequest) {
+                switch applySynchronousEditModeSwitchIfCached(for: newRequest) {
+                case .fullHit:
+                    break
+                case .previewRestored:
+                    // `currentImage` already flipped to the matching display preview or edited
+                    // thumbnail; keep `displayedImageMatchesEditMode = true` so no center overlay
+                    // obscures it while Phase 2 joins/completes full Retina rendering.
+                    isFullResLoaded = false
+                    isLoadingHires = false
+                    isLoading = true
+                    isRenderingFullPreview = true
+                case .miss:
                     isFullResLoaded = false
                     isLoadingHires = false
                     isLoading = true
@@ -2222,16 +2236,22 @@ struct FullScreenImageView: View {
     /// on the same photo. Prefers the zoomed full-resolution cache when zoomed in so switching
     /// between edited, muted-develop (crop), and original has zero spinner flash and never
     /// downgrades back to screen-res.
+    private enum SyncEditSwitchOutcome {
+        case fullHit
+        case previewRestored
+        case miss
+    }
+
     @discardableResult
-    private func applySynchronousEditModeSwitchIfCached(for request: FullScreenLoadRequest) -> Bool {
+    private func applySynchronousEditModeSwitchIfCached(for request: FullScreenLoadRequest) -> SyncEditSwitchOutcome {
         guard let url = request.url,
               !BrowserFileVisibility.isVideo(url),
-              SupportedImageFormats.isViewableImage(url: url) else { return false }
+              SupportedImageFormats.isViewableImage(url: url) else { return .miss }
 
         let facts = cachedPresentationFacts?.imageURL == url ? cachedPresentationFacts : nil
         let spec = resolvedVariantSpec(for: url, editRenderMode: request.editRenderMode, facts: facts)
         guard facts != nil || request.editRenderMode == .original || currentImageFile?.developSettingsLoaded == true else {
-            return false
+            return .miss
         }
 
         let effectiveDisplaySize = spec.displayPixelSize ?? sourcePixelSize
@@ -2263,7 +2283,43 @@ struct FullScreenImageView: View {
                 isRenderingFullPreview = false
                 isLoadingHires = false
                 loadFailure = nil
-                return true
+                return .fullHit
+            }
+
+            if request.editRenderMode == .cropOnly,
+               let cropSettings = spec.cameraRaw,
+               cropSettings.isPureGeometryCrop,
+               let cachedOrigFullRes = imageCache.cachedFullResImage(
+                for: url,
+                orientation: spec.imageOrientation,
+                renderToken: nil,
+                isEdited: false
+               ),
+               let instantCropped = FullScreenImageCache.fastAxisAlignedCrop(
+                cachedOrigFullRes,
+                settings: cropSettings,
+                displayOrientation: spec.imageOrientation
+               ) {
+                imageCache.storeFullRes(
+                    instantCropped,
+                    for: url,
+                    orientation: spec.imageOrientation,
+                    renderToken: spec.fullResToken,
+                    isEdited: spec.fullResIsEdited
+                )
+                if originalCGImage !== instantCropped {
+                    currentImage = makeLoadedImage(from: instantCropped)
+                }
+                displayedImageURL = url
+                displayedImageMatchesEditMode = true
+                lastLoadedOrientation = spec.imageOrientation
+                isFullResLoaded = true
+                hiResApplied = true
+                isLoading = false
+                isRenderingFullPreview = false
+                isLoadingHires = false
+                loadFailure = nil
+                return .fullHit
             }
 
             if let cachedRetina = imageCache.cachedImage(
@@ -2289,9 +2345,45 @@ struct FullScreenImageView: View {
                 )
                 isFullResLoaded = !needsFullRes
                 isLoadingHires = needsFullRes
-                return true
+                return .fullHit
             }
-            return false
+            if let cachedPreview = imageCache.cachedDisplayPreview(
+                for: url,
+                orientation: spec.imageOrientation,
+                renderToken: spec.renderToken,
+                isEdited: spec.isEditedMode
+            ) {
+                if originalCGImage !== cachedPreview {
+                    currentImage = makeLoadedImage(from: cachedPreview)
+                }
+                displayedImageURL = url
+                displayedImageMatchesEditMode = true
+                lastLoadedOrientation = spec.imageOrientation
+                hiResApplied = false
+                isFullResLoaded = false
+                isLoading = true
+                isRenderingFullPreview = true
+                loadFailure = nil
+                return .previewRestored
+            }
+
+            if request.editRenderMode == .edited,
+               viewModel.thumbnailService.hasEditedThumbnail(for: url),
+               let thumb = viewModel.thumbnailService.thumbnail(for: url, preferOriginal: false),
+               let thumbImage = makeLoadedImage(from: thumb) {
+                currentImage = thumbImage
+                displayedImageURL = url
+                displayedImageMatchesEditMode = true
+                lastLoadedOrientation = spec.imageOrientation
+                hiResApplied = false
+                isFullResLoaded = false
+                isLoading = true
+                isRenderingFullPreview = true
+                loadFailure = nil
+                return .previewRestored
+            }
+
+            return .miss
         }
 
         if let cachedRetina = imageCache.cachedImage(
@@ -2313,7 +2405,62 @@ struct FullScreenImageView: View {
             isRenderingFullPreview = false
             isLoadingHires = false
             loadFailure = nil
-            return true
+            return .fullHit
+        }
+
+        if request.editRenderMode == .cropOnly,
+           let cropSettings = spec.cameraRaw,
+           cropSettings.isPureGeometryCrop {
+            let nativeSize: CGSize? = if let w = facts?.pixelWidth, let h = facts?.pixelHeight {
+                CGSize(width: w, height: h)
+            } else {
+                nil
+            }
+            let sourceMaxPx = FullScreenImageCache.cropAwareSourceMaxPixelSize(
+                outputMaxPixelSize: screenMaxPx,
+                settings: cropSettings,
+                exifOrientation: spec.fileOrientation,
+                sourcePixelSize: nativeSize
+            )
+            let orig = imageCache.cachedFullResImage(
+                for: url,
+                orientation: spec.imageOrientation,
+                renderToken: nil,
+                isEdited: false
+            ) ?? imageCache.cachedImage(
+                for: url,
+                orientation: spec.imageOrientation,
+                renderToken: nil,
+                isEdited: false,
+                minimumPixelSize: sourceMaxPx
+            )
+            if let orig,
+               let instantCropped = FullScreenImageCache.fastAxisAlignedCrop(
+                orig,
+                settings: cropSettings,
+                displayOrientation: spec.imageOrientation
+               ) {
+                imageCache.store(
+                    instantCropped,
+                    for: url,
+                    orientation: spec.imageOrientation,
+                    renderToken: spec.renderToken,
+                    isEdited: spec.isEditedMode
+                )
+                if originalCGImage !== instantCropped {
+                    currentImage = makeLoadedImage(from: instantCropped)
+                }
+                displayedImageURL = url
+                displayedImageMatchesEditMode = true
+                lastLoadedOrientation = spec.imageOrientation
+                hiResApplied = true
+                isFullResLoaded = false
+                isLoading = false
+                isRenderingFullPreview = false
+                isLoadingHires = false
+                loadFailure = nil
+                return .fullHit
+            }
         }
 
         if let cachedFullRes = imageCache.cachedFullResImage(
@@ -2334,18 +2481,15 @@ struct FullScreenImageView: View {
             isRenderingFullPreview = false
             isLoadingHires = false
             loadFailure = nil
-            return true
+            return .fullHit
         }
 
-        let isRAW = SupportedImageFormats.isRaw(url: url)
-        let allowFastPreview = !(isRAW && request.editRenderMode == .edited && spec.cameraRaw != nil)
-        if allowFastPreview,
-           let cachedPreview = imageCache.cachedDisplayPreview(
+        if let cachedPreview = imageCache.cachedDisplayPreview(
             for: url,
             orientation: spec.imageOrientation,
             renderToken: spec.renderToken,
             isEdited: spec.isEditedMode
-           ) {
+        ) {
             if originalCGImage !== cachedPreview {
                 currentImage = makeLoadedImage(from: cachedPreview)
             }
@@ -2358,10 +2502,27 @@ struct FullScreenImageView: View {
             isRenderingFullPreview = true
             isLoadingHires = false
             loadFailure = nil
-            return true
+            return .previewRestored
         }
 
-        return false
+        if request.editRenderMode == .edited,
+           viewModel.thumbnailService.hasEditedThumbnail(for: url),
+           let thumb = viewModel.thumbnailService.thumbnail(for: url, preferOriginal: false),
+           let thumbImage = makeLoadedImage(from: thumb) {
+            currentImage = thumbImage
+            displayedImageURL = url
+            displayedImageMatchesEditMode = true
+            lastLoadedOrientation = spec.imageOrientation
+            hiResApplied = false
+            isFullResLoaded = false
+            isLoading = true
+            isRenderingFullPreview = true
+            isLoadingHires = false
+            loadFailure = nil
+            return .previewRestored
+        }
+
+        return .miss
     }
 
     private func loadImage() async {
@@ -2667,6 +2828,91 @@ struct FullScreenImageView: View {
             return
         }
 
+        // Fast-path synchronous crop from an already-cached original bitmap when holding D
+        // (`.cropOnly`) on a pure geometry crop: zero-copy `CGImage.cropping(to:)` runs in
+        // <0.1ms on frame 0 with no spinner, matching the instant feel of M and E.
+        let nativeSizeForCropFastPath: CGSize? = if let w = presentationFacts.pixelWidth, let h = presentationFacts.pixelHeight {
+            CGSize(width: w, height: h)
+        } else {
+            nil
+        }
+        let cropFastPathSourceMaxPx = FullScreenImageCache.cropAwareSourceMaxPixelSize(
+            outputMaxPixelSize: screenMaxPx,
+            settings: cameraRaw,
+            exifOrientation: fileOrientation,
+            sourcePixelSize: nativeSizeForCropFastPath
+        )
+        if requestedEditRenderMode == .cropOnly,
+           let cameraRaw,
+           cameraRaw.isPureGeometryCrop {
+            let fullResOrig = imageCache.cachedFullResImage(
+                for: url,
+                orientation: imageOrientation,
+                renderToken: nil,
+                isEdited: false
+            )
+            let sufficientOrig = fullResOrig ?? imageCache.cachedImage(
+                for: url,
+                orientation: imageOrientation,
+                renderToken: nil,
+                isEdited: false,
+                minimumPixelSize: cropFastPathSourceMaxPx
+            )
+            if let orig = sufficientOrig,
+               let instantCropped = FullScreenImageCache.fastAxisAlignedCrop(
+                orig,
+                settings: cameraRaw,
+                displayOrientation: imageOrientation
+               ) {
+                imageLogger.info("\(filename): Phase 0 instant crop-only from cached original (\(instantCropped.width)x\(instantCropped.height))")
+                if originalCGImage !== instantCropped {
+                    currentImage = makeLoadedImage(from: instantCropped)
+                }
+                displayedImageURL = url
+                displayedImageMatchesEditMode = true
+                lastLoadedOrientation = imageOrientation
+                hiResApplied = true
+                isLoading = false
+                isRenderingFullPreview = false
+                loadFailure = nil
+                if fullResOrig != nil {
+                    imageCache.storeFullRes(
+                        instantCropped,
+                        for: url,
+                        orientation: imageOrientation,
+                        renderToken: spec.fullResToken,
+                        isEdited: spec.fullResIsEdited
+                    )
+                    isFullResLoaded = true
+                    isLoadingHires = false
+                } else {
+                    imageCache.store(
+                        instantCropped,
+                        for: url,
+                        orientation: imageOrientation,
+                        renderToken: renderToken,
+                        isEdited: isEditedMode
+                    )
+                    if zoomScale > 1.0 && !needsFullRes {
+                        imageCache.storeFullRes(
+                            instantCropped,
+                            for: url,
+                            orientation: imageOrientation,
+                            renderToken: spec.fullResToken,
+                            isEdited: spec.fullResIsEdited
+                        )
+                        isFullResLoaded = true
+                        isLoadingHires = false
+                    } else {
+                        isFullResLoaded = false
+                        loadFullResIfNeeded()
+                    }
+                }
+                triggerPrefetch(for: url)
+                return
+            }
+        }
+
         // Already zoomed in on this photo while switching edit modes (or counterpart full-res
         // warm is already in flight): decode/await full-res directly instead of doing a wasteful
         // screen-res Phase 2 RAW decode immediately followed by a second full-res RAW decode.
@@ -2699,19 +2945,37 @@ struct FullScreenImageView: View {
         hiResApplied = false
 
         let isRAW = SupportedImageFormats.isRaw(url: url)
-        let allowFastPreview = !(isRAW && requestedEditRenderMode == .edited && cameraRaw != nil)
-        let displayPreview = allowFastPreview ? imageCache.cachedDisplayPreview(
+        var displayPreview = imageCache.cachedDisplayPreview(
             for: url,
             orientation: imageOrientation,
             renderToken: renderToken,
             isEdited: isEditedMode
-        ) : nil
+        )
+        // For pure crop-only (hold-D), if any lower-res cached original is in memory, derive
+        // an immediate cropped preview synchronously on frame 0 so the user sees the unedited
+        // crop instantaneously instead of a "Muting edits…" overlay while Phase 2 refines it.
+        if displayPreview == nil,
+           requestedEditRenderMode == .cropOnly,
+           let cameraRaw,
+           cameraRaw.isPureGeometryCrop,
+           let anyCachedOriginal = imageCache.cachedImage(for: url, orientation: imageOrientation, renderToken: nil, isEdited: false)
+            ?? imageCache.cachedDisplayPreview(for: url, orientation: imageOrientation, renderToken: nil, isEdited: false),
+           let quickCropped = FullScreenImageCache.fastAxisAlignedCrop(
+            anyCachedOriginal,
+            settings: cameraRaw,
+            displayOrientation: imageOrientation
+           ) {
+            displayPreview = quickCropped
+        }
         if let displayPreview {
             currentImage = makeLoadedImage(from: displayPreview)
             displayedImageURL = url
             displayedImageMatchesEditMode = true
             lastLoadedOrientation = imageOrientation
-        } else if displayedImageURL != url,
+        } else if (displayedImageURL != url
+                   || (requestedEditRenderMode == .edited
+                       && !displayedImageMatchesEditMode
+                       && viewModel.thumbnailService.hasEditedThumbnail(for: url))),
                   let thumb = viewModel.thumbnailService.thumbnail(for: url, preferOriginal: requestedEditRenderMode != .edited),
                   let thumbImage = makeLoadedImage(from: thumb) {
             imageLogger.info("\(filename): Phase 0 thumbnail placeholder")
@@ -2756,16 +3020,86 @@ struct FullScreenImageView: View {
                 minimumPixelSize: requiredPixelSize
             )
             guard !Task.isCancelled else { return }
-            if image == nil, cameraRaw != nil {
-                // Use the same crop-aware render as browser warming and prefetch, bounded by
-                // the foreground decode gate so rapid navigation across many edited RAWs
-                // never piles up dozens of simultaneous non-preemptible sensor decodes.
-                image = await FullScreenImageCache.decodedForegroundEditedPreview(
+            if image == nil, requestedEditRenderMode == .cropOnly, let cameraRaw {
+                // Fast crop-only path (hold D): never run slow CIRAWFilter sensor demosaicing.
+                // Reuse or decode the fast original (same path as M / E), then apply zero-copy
+                // CGImage crop (or CoreImage rotate+crop / overlay-only pass when needed).
+                var baseOriginal: CGImage? = cache.cachedFullResImage(
                     for: url,
-                    settings: cameraRaw,
                     orientation: imageOrientation,
-                    screenMaxPx: screenMaxPx
+                    renderToken: nil,
+                    isEdited: false
+                ) ?? cache.cachedImage(
+                    for: url,
+                    orientation: imageOrientation,
+                    renderToken: nil,
+                    isEdited: false,
+                    minimumPixelSize: sourceDecodeMaxPx
                 )
+                if baseOriginal == nil, needsHDRLoad,
+                   let result = await FullScreenImageCache.loadHDRPreviewOffPoolWithOrientation(
+                    from: url, maxPixelSize: sourceDecodeMaxPx
+                   ), !Task.isCancelled {
+                    baseOriginal = Self.applyCameraRaw(
+                        to: result.image,
+                        settings: nil,
+                        exifOrientation: imageOrientation,
+                        fileOrientation: result.orientation
+                    )
+                }
+                if baseOriginal == nil, !Task.isCancelled,
+                   let result = await FullScreenImageCache.loadDownsampledOffPoolWithOrientation(
+                    from: url, maxPixelSize: sourceDecodeMaxPx
+                   ), !Task.isCancelled {
+                    let correction = ImageFile.orientationCorrection(from: result.orientation, to: imageOrientation)
+                    if correction != .up {
+                        let rotated = CIImage(cgImage: result.image).oriented(correction)
+                        baseOriginal = CameraRawApproximation.createDisplayCGImage(rotated, from: rotated.extent) ?? result.image
+                    } else {
+                        baseOriginal = result.image
+                    }
+                    if let baseOriginal {
+                        cache.store(
+                            baseOriginal,
+                            for: url,
+                            orientation: imageOrientation,
+                            renderToken: nil,
+                            isEdited: false
+                        )
+                    }
+                }
+                if let baseOriginal, !Task.isCancelled {
+                    if cameraRaw.isPureGeometryCrop {
+                        image = FullScreenImageCache.fastCropImage(
+                            baseOriginal,
+                            settings: cameraRaw,
+                            displayOrientation: imageOrientation
+                        ) ?? baseOriginal
+                    } else {
+                        image = await Self.applyCameraRawAsync(
+                            to: baseOriginal,
+                            settings: cameraRaw,
+                            exifOrientation: imageOrientation,
+                            fileOrientation: imageOrientation
+                        )
+                    }
+                }
+            } else if image == nil, cameraRaw != nil {
+                // Coalesce the foreground edited render so momentarily holding D or M mid-render
+                // doesn't cancel and restart the CIRAWFilter demosaic from scratch.
+                image = await cache.loadOrAwaitForegroundEditedPreview(
+                    for: url,
+                    orientation: imageOrientation,
+                    renderToken: renderToken,
+                    minimumPixelSize: requiredPixelSize
+                ) {
+                    await FullScreenImageCache.decodedForegroundEditedPreview(
+                        for: url,
+                        settings: cameraRaw,
+                        orientation: imageOrientation,
+                        screenMaxPx: screenMaxPx
+                    )
+                }
             } else if image == nil, needsHDRLoad {
                 if let result = await FullScreenImageCache.loadHDRPreviewOffPoolWithOrientation(
                     from: url, maxPixelSize: sourceDecodeMaxPx
@@ -2807,6 +3141,36 @@ struct FullScreenImageView: View {
                 if let candidate = image,
                    FullScreenImageCache.hasEnoughPixels(candidate, for: requiredPixelSize) {
                     image = candidate
+                } else if requestedEditRenderMode == .cropOnly, let cameraRaw {
+                    // For hold-D crop-only on RAWs with small embedded previews, upgrade from
+                    // the fast full-resolution raster decode without running CIRAWFilter.
+                    if let result = await FullScreenImageCache.loadFullResolutionOffPoolWithOrientation(from: url),
+                       !Task.isCancelled {
+                        let correction = ImageFile.orientationCorrection(from: result.orientation, to: imageOrientation)
+                        let oriented: CGImage
+                        if correction != .up {
+                            let rotated = CIImage(cgImage: result.image).oriented(correction)
+                            oriented = CameraRawApproximation.createDisplayCGImage(rotated, from: rotated.extent) ?? result.image
+                        } else {
+                            oriented = result.image
+                        }
+                        let upgraded: CGImage?
+                        if cameraRaw.isPureGeometryCrop {
+                            upgraded = FullScreenImageCache.fastCropImage(
+                                oriented,
+                                settings: cameraRaw,
+                                displayOrientation: imageOrientation
+                            )
+                        } else {
+                            upgraded = await Self.applyCameraRawAsync(
+                                to: oriented,
+                                settings: cameraRaw,
+                                exifOrientation: imageOrientation,
+                                fileOrientation: imageOrientation
+                            )
+                        }
+                        image = upgraded ?? image
+                    }
                 } else if cameraRaw != nil {
                     // Retry edited RAW once at full native sensor size. Never discard a
                     // completed full-sensor CIRAWFilter edited render if a straightened crop
@@ -2892,22 +3256,37 @@ struct FullScreenImageView: View {
         // A cached quick preview already fills this role; avoid rendering it twice.
         // View-only documents (e.g. PSD/PSB) AND unedited SDR photos (JPEG/HEIC/PNG/TIFF)
         // have no RAW/HDR/edit split, so Phase 2 is already the exact same single downsampled
-        // decode. For edited RAWs (`isRAW && .edited && cameraRaw != nil`), skip Phase 0.5 so
-        // we don't run inaccurate RAW Kelvin WB on the embedded camera JPEG or contend with
-        // Phase 2 on the serial Metal queue. For `.cropOnly` (D hold), no develop adjustments
-        // are applied, so Phase 0.5 can crop a cached original or embedded preview immediately.
+        // decode. For edited RAWs (`isRAW && .edited && cameraRaw != nil`), run a fast 1280px
+        // bilinear CIRAWFilter draft pass (~150ms) with real RAW Kelvin WB so a crisp, accurate
+        // edited preview appears immediately and stays cached across D/M holds while Phase 2
+        // renders full Retina resolution.
         let previewStart = CFAbsoluteTimeGetCurrent()
         let p05: Task<CGImage?, Never>?
-        if displayPreview == nil && isSupportedPhoto && (isRAW || needsHDRLoad || requestedEditRenderMode == .cropOnly) && allowFastPreview {
+        if displayPreview == nil && isSupportedPhoto && (isRAW || needsHDRLoad || requestedEditRenderMode == .cropOnly) {
             // Phase 0.5: Screen-sized preview, independent of speculative/HDR work.
             let task = Task.detached(priority: .medium) { () -> CGImage? in
                 guard !Task.isCancelled else { return nil }
+                if isRAW && requestedEditRenderMode == .edited, let cameraRaw {
+                    return await FullScreenImageCache.decodedDraftEditedRAWPreview(
+                        for: url,
+                        settings: cameraRaw,
+                        orientation: imageOrientation,
+                        maxPixelSize: 1280
+                    )
+                }
                 if requestedEditRenderMode == .cropOnly, let cameraRaw {
                     // Derive an instant cropped preview from an already-cached original bitmap in
                     // memory when available so holding D never blocks on a full sensor decode.
                     if let cachedOriginal = cache.cachedFullResImage(for: url, orientation: imageOrientation, renderToken: nil, isEdited: false)
                         ?? cache.cachedImage(for: url, orientation: imageOrientation, renderToken: nil, isEdited: false)
                         ?? cache.cachedDisplayPreview(for: url, orientation: imageOrientation, renderToken: nil, isEdited: false) {
+                        if cameraRaw.isPureGeometryCrop {
+                            return FullScreenImageCache.fastCropImage(
+                                cachedOriginal,
+                                settings: cameraRaw,
+                                displayOrientation: imageOrientation
+                            )
+                        }
                         return await Self.applyCameraRawAsync(
                             to: cachedOriginal,
                             settings: cameraRaw,
@@ -2929,6 +3308,21 @@ struct FullScreenImageView: View {
                     }
                     guard let raw = await FullScreenImageCache.extractEmbeddedPreviewOffPoolWithOrientation(from: url) else { return nil }
                     guard !Task.isCancelled else { return nil }
+                    if let cameraRaw, cameraRaw.isPureGeometryCrop {
+                        let correction = ImageFile.orientationCorrection(from: raw.orientation, to: imageOrientation)
+                        let oriented: CGImage
+                        if correction != .up {
+                            let rotated = CIImage(cgImage: raw.image).oriented(correction)
+                            oriented = CameraRawApproximation.createDisplayCGImage(rotated, from: rotated.extent) ?? raw.image
+                        } else {
+                            oriented = raw.image
+                        }
+                        return FullScreenImageCache.fastCropImage(
+                            oriented,
+                            settings: cameraRaw,
+                            displayOrientation: imageOrientation
+                        )
+                    }
                     return await Self.applyCameraRawAsync(to: raw.image, settings: cameraRaw, exifOrientation: imageOrientation, fileOrientation: raw.orientation)
                 }
                 // ImageIO can downsample JPEGs before applying edits. Opening them through
@@ -2996,6 +3390,7 @@ struct FullScreenImageView: View {
     private func startFullResLoad(directForZoomSwitch: Bool) {
         // Trigger only when zoomed in
         guard zoomScale > 1.0 else { return }
+        cancelFitViewWarmTasks()
         guard let url = currentImageFile?.url,
               SupportedImageFormats.isViewableImage(url: url) else { return }
 
@@ -3011,36 +3406,6 @@ struct FullScreenImageView: View {
             )
 
             if isFullResLoaded {
-                warmZoomCounterpartIfNeeded(
-                    for: url,
-                    facts: knownFacts,
-                    activeEditRenderMode: requestedEditRenderMode
-                )
-                return
-            }
-
-            let hasInFlightFullRes = imageCache.hasInFlightFullResTask(
-                for: url,
-                orientation: spec.imageOrientation,
-                renderToken: spec.fullResToken,
-                isEdited: spec.fullResIsEdited
-            )
-
-            if !needsFullRes && !hasInFlightFullRes {
-                if let current = originalCGImage,
-                   displayedImageURL == url,
-                   displayedImageMatchesEditMode,
-                   hiResApplied {
-                    imageCache.storeFullRes(
-                        current,
-                        for: url,
-                        orientation: spec.imageOrientation,
-                        renderToken: spec.fullResToken,
-                        isEdited: spec.fullResIsEdited
-                    )
-                    isFullResLoaded = true
-                    isLoadingHires = false
-                }
                 warmZoomCounterpartIfNeeded(
                     for: url,
                     facts: knownFacts,
@@ -3067,6 +3432,82 @@ struct FullScreenImageView: View {
                 isRenderingFullPreview = false
                 isLoadingHires = false
                 loadFailure = nil
+                warmZoomCounterpartIfNeeded(
+                    for: url,
+                    facts: knownFacts,
+                    activeEditRenderMode: requestedEditRenderMode
+                )
+                return
+            }
+
+            // Instant zoomed hold-D when full-res original is already cached and crop is axis-aligned.
+            if requestedEditRenderMode == .cropOnly,
+               let cropSettings = spec.cameraRaw,
+               cropSettings.isPureGeometryCrop,
+               let cachedOriginalFullRes = imageCache.cachedFullResImage(
+                for: url,
+                orientation: spec.imageOrientation,
+                renderToken: nil,
+                isEdited: false
+               ),
+               let instantCropped = FullScreenImageCache.fastAxisAlignedCrop(
+                cachedOriginalFullRes,
+                settings: cropSettings,
+                displayOrientation: spec.imageOrientation
+               ) {
+                imageCache.storeFullRes(
+                    instantCropped,
+                    for: url,
+                    orientation: spec.imageOrientation,
+                    renderToken: spec.fullResToken,
+                    isEdited: spec.fullResIsEdited
+                )
+                if originalCGImage !== instantCropped {
+                    currentImage = makeLoadedImage(from: instantCropped)
+                }
+                displayedImageURL = url
+                displayedImageMatchesEditMode = true
+                lastLoadedOrientation = spec.imageOrientation
+                isFullResLoaded = true
+                hiResApplied = true
+                isLoading = false
+                isRenderingFullPreview = false
+                isLoadingHires = false
+                loadFailure = nil
+                warmZoomCounterpartIfNeeded(
+                    for: url,
+                    facts: knownFacts,
+                    activeEditRenderMode: requestedEditRenderMode
+                )
+                return
+            }
+
+            let hasInFlightFullRes = imageCache.hasInFlightFullResTask(
+                for: url,
+                orientation: spec.imageOrientation,
+                renderToken: spec.fullResToken,
+                isEdited: spec.fullResIsEdited
+            )
+
+            // Only skip decoding on `!needsFullRes` when the matching fit-view image is already
+            // displayed (non-direct zoom upgrade). During a direct zoom edit-mode switch, if a
+            // warm task finished or failed between the caller's check and here without populating
+            // the cache, fall through to decode so `isRenderingFullPreview` cannot stick.
+            if !directForZoomSwitch, !needsFullRes, !hasInFlightFullRes {
+                if let current = originalCGImage,
+                   displayedImageURL == url,
+                   displayedImageMatchesEditMode,
+                   hiResApplied {
+                    imageCache.storeFullRes(
+                        current,
+                        for: url,
+                        orientation: spec.imageOrientation,
+                        renderToken: spec.fullResToken,
+                        isEdited: spec.fullResIsEdited
+                    )
+                    isFullResLoaded = true
+                    isLoadingHires = false
+                }
                 warmZoomCounterpartIfNeeded(
                     for: url,
                     facts: knownFacts,
@@ -3148,7 +3589,32 @@ struct FullScreenImageView: View {
                 isEdited: fullResIsEdited,
                 priority: .userInitiated
             ) {
-                await FullScreenImageCache.decodedFullResolution(
+                if requestedEditRenderMode == .cropOnly,
+                   let cameraRaw,
+                   let cachedOriginal = cache.cachedFullResImage(
+                    for: url,
+                    orientation: orientation,
+                    renderToken: nil,
+                    isEdited: false
+                   ) {
+                    if cameraRaw.isPureGeometryCrop,
+                       let cropped = FullScreenImageCache.fastCropImage(
+                        cachedOriginal,
+                        settings: cameraRaw,
+                        displayOrientation: orientation
+                       ) {
+                        return cropped
+                    }
+                    if let rendered = await Self.applyCameraRawAsync(
+                        to: cachedOriginal,
+                        settings: cameraRaw,
+                        exifOrientation: orientation,
+                        fileOrientation: orientation
+                    ) {
+                        return rendered
+                    }
+                }
+                return await FullScreenImageCache.decodedFullResolution(
                     for: url,
                     settings: cameraRaw,
                     isNativeHDR: isNativeHDR,
@@ -3222,9 +3688,17 @@ struct FullScreenImageView: View {
         guard !counterpartModes.isEmpty else { return }
 
         let screenMaxPx = currentScreenMaxPx
-        for counterpartMode in counterpartModes {
+        // Warm `.original` before `.cropOnly` so `.cropOnly` can derive directly from the
+        // cached full-res original in <1-5ms without decoding the file twice.
+        let orderedCounterpartModes = counterpartModes.sorted { lhs, rhs in
+            if lhs == .original && rhs == .cropOnly { return true }
+            if lhs == .cropOnly && rhs == .original { return false }
+            return false
+        }
+        let cache = imageCache
+        for counterpartMode in orderedCounterpartModes {
             let spec = resolvedVariantSpec(for: url, editRenderMode: counterpartMode, facts: facts)
-            if imageCache.cachedFullResImage(
+            if cache.cachedFullResImage(
                 for: url,
                 orientation: spec.imageOrientation,
                 renderToken: spec.fullResToken,
@@ -3243,14 +3717,14 @@ struct FullScreenImageView: View {
                     screenMaxPx,
                     spec.displayPixelSize.map { max($0.width, $0.height) } ?? screenMaxPx
                 )
-                if let existingRetina = imageCache.cachedImage(
+                if let existingRetina = cache.cachedImage(
                     for: url,
                     orientation: spec.imageOrientation,
                     renderToken: spec.renderToken,
                     isEdited: spec.isEditedMode,
                     minimumPixelSize: requiredPx
                 ) {
-                    imageCache.storeFullRes(
+                    cache.storeFullRes(
                         existingRetina,
                         for: url,
                         orientation: spec.imageOrientation,
@@ -3264,18 +3738,38 @@ struct FullScreenImageView: View {
             imageLogger.info("\(url.lastPathComponent): Warming counterpart full-res for zoom (mode=\(String(describing: counterpartMode)))")
             let counterpartCameraRaw = spec.cameraRaw
             let imageOrientation = spec.imageOrientation
-            imageCache.warmFullResImage(
+            let warmWorker = cache.fullResWarmWorker
+            cache.warmFullResImage(
                 for: url,
                 orientation: imageOrientation,
                 renderToken: spec.fullResToken,
                 isEdited: spec.fullResIsEdited
             ) {
-                let warmWorker = EditedPreviewRenderWorker(
-                    renderQueue: DispatchSerialQueue(
-                        label: "com.aagedal.photo-agent.fullscreen-hires-warm",
-                        qos: .utility
-                    )
-                )
+                if counterpartMode == .cropOnly,
+                   let cropSettings = counterpartCameraRaw,
+                   let orig = cache.cachedFullResImage(
+                    for: url,
+                    orientation: imageOrientation,
+                    renderToken: nil,
+                    isEdited: false
+                   ) {
+                    if cropSettings.isPureGeometryCrop,
+                       let cropped = FullScreenImageCache.fastCropImage(
+                        orig,
+                        settings: cropSettings,
+                        displayOrientation: imageOrientation
+                       ) {
+                        return cropped
+                    }
+                    if let rendered = await Self.applyCameraRawAsync(
+                        to: orig,
+                        settings: cropSettings,
+                        exifOrientation: imageOrientation,
+                        fileOrientation: imageOrientation
+                    ) {
+                        return rendered
+                    }
+                }
                 return await FullScreenImageCache.decodedFullResolution(
                     for: url,
                     settings: counterpartCameraRaw,
@@ -3288,16 +3782,14 @@ struct FullScreenImageView: View {
     }
 
     private func cancelFitViewWarmTasks() {
-        for entry in fitViewWarmTasks.values {
-            entry.task.cancel()
-        }
-        fitViewWarmTasks.removeAll()
+        imageCache.cancelSpeculativeFitWarm()
         fitViewWarmURL = nil
     }
 
     /// Pre-warms screen-resolution counterpart variants (e.g. `.cropOnly` for hold-D and
-    /// `.original` for hold-M / E) in the background once the active fit-view photo is on
-    /// screen, so holding D or M switches instantaneously with zero loading spinner.
+    /// `.original` for hold-M / E) sequentially in the background under memory-coordinator
+    /// tracking once the active fit-view photo is on screen, so holding D or M switches
+    /// instantaneously without spawning concurrent RAW decodes.
     private func warmFitViewCounterpartsIfNeeded(
         for url: URL,
         facts: FullScreenImagePresentationFacts,
@@ -3315,11 +3807,6 @@ struct FullScreenImageView: View {
         )
         guard !counterpartModes.isEmpty else { return }
 
-        if fitViewWarmURL != url {
-            cancelFitViewWarmTasks()
-            fitViewWarmURL = url
-        }
-
         let screenMaxPx = currentScreenMaxPx
         let isRAW = SupportedImageFormats.isRaw(url: url)
         let nativeSize: CGSize? = if let width = facts.pixelWidth, let height = facts.pixelHeight {
@@ -3328,9 +3815,28 @@ struct FullScreenImageView: View {
             nil
         }
         let cache = imageCache
+        let warmWorker = cache.fullResWarmWorker
 
-        for counterpartMode in counterpartModes {
-            guard fitViewWarmTasks[counterpartMode] == nil else { continue }
+        struct FitWarmTarget: Sendable {
+            let mode: FullScreenEditRenderMode
+            let cameraRaw: CameraRawSettings?
+            let imageOrientation: Int
+            let renderToken: String?
+            let isEditedMode: Bool
+            let requiredPx: CGFloat
+            let sourceDecodeMaxPx: CGFloat
+        }
+
+        // Warm `.original` before `.cropOnly` so `.original` decodes fast (~15ms) and `.cropOnly`
+        // can crop it directly in memory (<1-5ms) without touching CIRAWFilter.
+        let orderedCounterpartModes = counterpartModes.sorted { lhs, rhs in
+            if lhs == .original && rhs == .cropOnly { return true }
+            if lhs == .cropOnly && rhs == .original { return false }
+            return false
+        }
+
+        var targets: [FitWarmTarget] = []
+        for counterpartMode in orderedCounterpartModes {
             let spec = resolvedVariantSpec(for: url, editRenderMode: counterpartMode, facts: facts)
             let requiredPx = min(
                 screenMaxPx,
@@ -3350,46 +3856,124 @@ struct FullScreenImageView: View {
             ) != nil {
                 continue
             }
-
-            let cameraRaw = spec.cameraRaw
-            let imageOrientation = spec.imageOrientation
-            let fileOrientation = spec.fileOrientation
-            let renderToken = spec.renderToken
-            let isEditedMode = spec.isEditedMode
             let sourceDecodeMaxPx = FullScreenImageCache.cropAwareSourceMaxPixelSize(
                 outputMaxPixelSize: screenMaxPx,
-                settings: cameraRaw,
-                exifOrientation: fileOrientation,
+                settings: spec.cameraRaw,
+                exifOrientation: spec.fileOrientation,
                 sourcePixelSize: nativeSize
             )
+            targets.append(FitWarmTarget(
+                mode: counterpartMode,
+                cameraRaw: spec.cameraRaw,
+                imageOrientation: spec.imageOrientation,
+                renderToken: spec.renderToken,
+                isEditedMode: spec.isEditedMode,
+                requiredPx: requiredPx,
+                sourceDecodeMaxPx: sourceDecodeMaxPx
+            ))
+        }
+        guard !targets.isEmpty else { return }
+        let warmTargets = targets
+        if fitViewWarmURL != url {
+            fitViewWarmURL = url
+        }
 
-            let warmID = UUID()
-            let task = Task.detached(priority: .utility) {
+        cache.startSpeculativeFitWarm {
+            for target in warmTargets {
                 guard !Task.isCancelled else { return }
-                let warmWorker = EditedPreviewRenderWorker(
-                    renderQueue: DispatchSerialQueue(
-                        label: "com.aagedal.photo-agent.fullscreen-fit-warm",
-                        qos: .utility
-                    )
-                )
+                if cache.cachedImage(
+                    for: url,
+                    orientation: target.imageOrientation,
+                    renderToken: target.renderToken,
+                    isEdited: target.isEditedMode,
+                    minimumPixelSize: target.requiredPx
+                ) != nil {
+                    continue
+                }
                 var image: CGImage?
-                if let cameraRaw {
+                if target.mode == .cropOnly, let cameraRaw = target.cameraRaw {
+                    // Derive `.cropOnly` from the fast original (cached or fast raster decode)
+                    // instead of running slow CIRAWFilter sensor demosaicing.
+                    var baseOriginal: CGImage? = cache.cachedFullResImage(
+                        for: url,
+                        orientation: target.imageOrientation,
+                        renderToken: nil,
+                        isEdited: false
+                    ) ?? cache.cachedImage(
+                        for: url,
+                        orientation: target.imageOrientation,
+                        renderToken: nil,
+                        isEdited: false,
+                        minimumPixelSize: target.sourceDecodeMaxPx
+                    )
+                    if baseOriginal == nil, !Task.isCancelled, isNativeHDR,
+                       let result = await FullScreenImageCache.loadHDRPreviewOffPoolWithOrientation(
+                        from: url, maxPixelSize: target.sourceDecodeMaxPx
+                       ), !Task.isCancelled {
+                        baseOriginal = Self.applyCameraRaw(
+                            to: result.image,
+                            settings: nil,
+                            exifOrientation: target.imageOrientation,
+                            fileOrientation: result.orientation
+                        )
+                    }
+                    if baseOriginal == nil, !Task.isCancelled,
+                       let result = await FullScreenImageCache.loadDownsampledOffPoolWithOrientation(
+                        from: url, maxPixelSize: target.sourceDecodeMaxPx
+                       ), !Task.isCancelled {
+                        let correction = ImageFile.orientationCorrection(
+                            from: result.orientation,
+                            to: target.imageOrientation
+                        )
+                        if correction != .up {
+                            let rotated = CIImage(cgImage: result.image).oriented(correction)
+                            baseOriginal = CameraRawApproximation.createDisplayCGImage(rotated, from: rotated.extent) ?? result.image
+                        } else {
+                            baseOriginal = result.image
+                        }
+                        if let baseOriginal {
+                            cache.store(
+                                baseOriginal,
+                                for: url,
+                                orientation: target.imageOrientation,
+                                renderToken: nil,
+                                isEdited: false
+                            )
+                        }
+                    }
+                    if let baseOriginal, !Task.isCancelled {
+                        if cameraRaw.isPureGeometryCrop {
+                            image = FullScreenImageCache.fastCropImage(
+                                baseOriginal,
+                                settings: cameraRaw,
+                                displayOrientation: target.imageOrientation
+                            )
+                        } else {
+                            image = await Self.applyCameraRawAsync(
+                                to: baseOriginal,
+                                settings: cameraRaw,
+                                exifOrientation: target.imageOrientation,
+                                fileOrientation: target.imageOrientation
+                            )
+                        }
+                    }
+                } else if let cameraRaw = target.cameraRaw {
                     image = await FullScreenImageCache.decodedEditedPreview(
                         for: url,
                         settings: cameraRaw,
-                        orientation: imageOrientation,
+                        orientation: target.imageOrientation,
                         screenMaxPx: screenMaxPx,
                         isolation: warmWorker
                     )
                     if !Task.isCancelled, isRAW,
                        let candidate = image,
-                       !FullScreenImageCache.hasEnoughPixels(candidate, for: requiredPx) {
+                       !FullScreenImageCache.hasEnoughPixels(candidate, for: target.requiredPx) {
                         let nativeRetry = await FullScreenImageCache.decodedEditedPreview(
                             for: url,
                             settings: cameraRaw,
-                            orientation: imageOrientation,
+                            orientation: target.imageOrientation,
                             screenMaxPx: screenMaxPx,
-                            sourceMaxPixelSize: nativeSize.map { max($0.width, $0.height) } ?? sourceDecodeMaxPx,
+                            sourceMaxPixelSize: nativeSize.map { max($0.width, $0.height) } ?? target.sourceDecodeMaxPx,
                             isolation: warmWorker
                         )
                         image = nativeRetry ?? candidate
@@ -3397,66 +3981,53 @@ struct FullScreenImageView: View {
                 } else {
                     if isNativeHDR,
                        let result = await FullScreenImageCache.loadHDRPreviewOffPoolWithOrientation(
-                        from: url, maxPixelSize: sourceDecodeMaxPx
+                        from: url, maxPixelSize: target.sourceDecodeMaxPx
                        ),
                        !Task.isCancelled {
                         image = Self.applyCameraRaw(
                             to: result.image,
                             settings: nil,
-                            exifOrientation: imageOrientation,
+                            exifOrientation: target.imageOrientation,
                             fileOrientation: result.orientation
                         )
                     }
                     if image == nil, !Task.isCancelled,
                        let result = await FullScreenImageCache.loadDownsampledOffPoolWithOrientation(
-                        from: url, maxPixelSize: sourceDecodeMaxPx
+                        from: url, maxPixelSize: target.sourceDecodeMaxPx
                        ),
                        !Task.isCancelled {
                         image = await Self.applyCameraRawAsync(
                             to: result.image,
                             settings: nil,
-                            exifOrientation: imageOrientation,
+                            exifOrientation: target.imageOrientation,
                             fileOrientation: result.orientation
                         )
                     }
                     if isRAW, !Task.isCancelled {
                         image = await FullScreenImageCache.resolvedRAWPreviewAsync(
                             candidate: image,
-                            requiredSize: requiredPx
+                            requiredSize: target.requiredPx
                         ) {
                             await FullScreenImageCache.decodedEditedPreview(
                                 for: url,
                                 settings: nil,
-                                orientation: imageOrientation,
+                                orientation: target.imageOrientation,
                                 screenMaxPx: screenMaxPx,
-                                sourceMaxPixelSize: nativeSize.map { max($0.width, $0.height) } ?? sourceDecodeMaxPx,
+                                sourceMaxPixelSize: nativeSize.map { max($0.width, $0.height) } ?? target.sourceDecodeMaxPx,
                                 isolation: warmWorker
                             )
                         }
                     }
                 }
-                guard !Task.isCancelled, let image else {
-                    await MainActor.run {
-                        if fitViewWarmURL == url, fitViewWarmTasks[counterpartMode]?.id == warmID {
-                            fitViewWarmTasks.removeValue(forKey: counterpartMode)
-                        }
-                    }
-                    return
-                }
+                guard !Task.isCancelled, let image else { continue }
                 cache.store(
                     image,
                     for: url,
-                    orientation: imageOrientation,
-                    renderToken: renderToken,
-                    isEdited: isEditedMode
+                    orientation: target.imageOrientation,
+                    renderToken: target.renderToken,
+                    isEdited: target.isEditedMode
                 )
-                await MainActor.run {
-                    if fitViewWarmURL == url, fitViewWarmTasks[counterpartMode]?.id == warmID {
-                        fitViewWarmTasks.removeValue(forKey: counterpartMode)
-                    }
-                }
             }
-            fitViewWarmTasks[counterpartMode] = (id: warmID, task: task)
         }
     }
 
@@ -4003,6 +4574,7 @@ private final class FullScreenPresenterState {
     weak var previousFirstResponder: NSResponder?
     var previousPresentationOptions: NSApplication.PresentationOptions?
     var zoomController: ZoomController?
+    nonisolated(unsafe) var keyUpMonitor: Any?
     nonisolated(unsafe) var defaultCenterObservers: [NSObjectProtocol] = []
     nonisolated(unsafe) var workspaceObservers: [NSObjectProtocol] = []
     /// Set to `false` when dismissal is triggered externally (app deactivation, Space switch,
@@ -4011,6 +4583,9 @@ private final class FullScreenPresenterState {
     var dismissalShouldRestoreFocus: Bool = true
 
     deinit {
+        if let keyUpMonitor {
+            NSEvent.removeMonitor(keyUpMonitor)
+        }
         for observer in defaultCenterObservers {
             NotificationCenter.default.removeObserver(observer)
         }
@@ -4221,6 +4796,19 @@ struct FullScreenPresenter: ViewModifier {
 
         presenterState.window = window
 
+        // Process-wide local keyUp monitor while the full-screen panel is active (matching
+        // Develop's transient preview monitor) so releasing D or M always ends the hold
+        // preview even if macOS routes keyUp away from the borderless NSPanel.
+        presenterState.keyUpMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyUp) { [weak controller] event in
+            let keyChar = event.charactersIgnoringModifiers?.lowercased()
+            if keyChar == "d" {
+                MainActor.assumeIsolated { controller?.endHoldDisableEdits() }
+            } else if keyChar == "m" {
+                MainActor.assumeIsolated { controller?.endHoldBefore() }
+            }
+            return event
+        }
+
         // Close full screen when app loses focus (Cmd+Tab, clicking another app)
         let resignObserver = NotificationCenter.default.addObserver(
             forName: NSApplication.didResignActiveNotification,
@@ -4279,6 +4867,10 @@ struct FullScreenPresenter: ViewModifier {
     }
 
     private func closeFullScreen(restoreFocusOverride: Bool? = nil) {
+        if let keyUpMonitor = presenterState.keyUpMonitor {
+            NSEvent.removeMonitor(keyUpMonitor)
+            presenterState.keyUpMonitor = nil
+        }
         for observer in presenterState.defaultCenterObservers {
             NotificationCenter.default.removeObserver(observer)
         }

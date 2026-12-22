@@ -243,7 +243,10 @@ struct ImportView: View {
 
     private var activeAppliedMissionID: UUID? {
         if viewModel.sortByDate {
-            return activeTargetGroup?.appliedMissionID ?? viewModel.preselectedMissionID
+            if let group = activeTargetGroup {
+                return group.appliedMissionID
+            }
+            return viewModel.preselectedMissionID
         }
         return viewModel.appliedFlatMissionID
     }

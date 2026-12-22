@@ -44,10 +44,8 @@ nonisolated enum CropOverlayCursorTarget: Equatable, Sendable {
         }
 
         var nearestEdge: (target: Self, dist: CGFloat)?
-        let inHorizontalSpan = location.x >= rect.minX - handleHitRadius
-            && location.x <= rect.maxX + handleHitRadius
-        let inVerticalSpan = location.y >= rect.minY - handleHitRadius
-            && location.y <= rect.maxY + handleHitRadius
+        let inHorizontalSpan = location.x >= rect.minX && location.x <= rect.maxX
+        let inVerticalSpan = location.y >= rect.minY && location.y <= rect.maxY
 
         if inHorizontalSpan {
             let topDist = abs(location.y - rect.minY)
@@ -370,6 +368,7 @@ struct CropOverlayView: View {
                 cropHandle(for: handle, in: rect)
             }
         }
+        .coordinateSpace(name: "cropOverlay")
         .onContinuousHover(coordinateSpace: .local) { phase in
             switch phase {
             case .active(let location):
@@ -380,6 +379,16 @@ struct CropOverlayView: View {
                 if activeDragCursor == nil, !suppressesEditCursorOverlays {
                     NSCursor.arrow.set()
                 }
+            }
+        }
+        .onChange(of: suppressesEditCursorOverlays) { _, suppressed in
+            if !suppressed, activeDragCursor == nil, let location = lastHoverLocation {
+                updateHoverCursor(for: location, in: rect)
+            }
+        }
+        .onChange(of: rect) { _, newRect in
+            if activeDragCursor == nil, let location = lastHoverLocation {
+                updateHoverCursor(for: location, in: newRect)
             }
         }
         .onDisappear {
@@ -453,8 +462,8 @@ struct CropOverlayView: View {
     private func edgeHandle(for kind: HandleKind, at point: CGPoint, in rect: CGRect) -> some View {
         let isVerticalEdge = kind == .left || kind == .right
         let hitBand = CropOverlayCursorTarget.handleHitRadius * 2
-        let hitWidth = isVerticalEdge ? hitBand : max(hitBand, rect.width - hitBand)
-        let hitHeight = isVerticalEdge ? max(hitBand, rect.height - hitBand) : hitBand
+        let hitWidth = isVerticalEdge ? hitBand : max(hitBand, rect.width)
+        let hitHeight = isVerticalEdge ? max(hitBand, rect.height) : hitBand
         ZStack {
             RoundedRectangle(cornerRadius: 2)
                 .fill(.white)
@@ -512,7 +521,7 @@ struct CropOverlayView: View {
     // MARK: - Gestures
 
     private func moveGesture() -> some Gesture {
-        DragGesture(minimumDistance: 0)
+        DragGesture(minimumDistance: 0, coordinateSpace: .named("cropOverlay"))
             .onChanged { value in
                 if activeDragCursor != .insideMove {
                     activeDragCursor = .insideMove
@@ -549,16 +558,20 @@ struct CropOverlayView: View {
                 ).centerClampedForRotation(angleDegrees: angle, aspectRatio: ar)
                 onChange(moved)
             }
-            .onEnded { _ in
+            .onEnded { value in
                 interactionStartCrop = nil
                 activeDragCursor = nil
-                updateHoverCursor(for: lastHoverLocation, in: viewCropRect)
+                let endLocation = CGRect(origin: .zero, size: viewSize).contains(value.location)
+                    ? value.location
+                    : nil
+                lastHoverLocation = endLocation
                 onCommit()
+                updateHoverCursor(for: endLocation, in: viewCropRect)
             }
     }
 
     private func resizeGesture(for kind: HandleKind) -> some Gesture {
-        DragGesture(minimumDistance: 0)
+        DragGesture(minimumDistance: 0, coordinateSpace: .named("cropOverlay"))
             .onChanged { value in
                 let dragTarget = kind.cursorTarget
                 if activeDragCursor != dragTarget {
@@ -717,7 +730,7 @@ struct CropOverlayView: View {
 
                 onChange(result)
             }
-            .onEnded { _ in
+            .onEnded { value in
                 if commandUsedDuringResize {
                     commandUsedDuringResize = false
                     onAspectRatioOverride?(.free)
@@ -726,13 +739,17 @@ struct CropOverlayView: View {
                 interactionStartViewRect = nil
                 gestureImageRect = nil
                 activeDragCursor = nil
-                updateHoverCursor(for: lastHoverLocation, in: viewCropRect)
+                let endLocation = CGRect(origin: .zero, size: viewSize).contains(value.location)
+                    ? value.location
+                    : nil
+                lastHoverLocation = endLocation
                 onCommit()
+                updateHoverCursor(for: endLocation, in: viewCropRect)
             }
     }
 
     private func rotationGesture(center: CGPoint) -> some Gesture {
-        DragGesture(minimumDistance: 0)
+        DragGesture(minimumDistance: 0, coordinateSpace: .named("cropOverlay"))
             .onChanged { value in
                 if activeDragCursor != .outsideRotate {
                     activeDragCursor = .outsideRotate
@@ -757,11 +774,15 @@ struct CropOverlayView: View {
                 let newAngle = min(max(startAngle + deltaDegrees, -45), 45)
                 onAngleChange(newAngle)
             }
-            .onEnded { _ in
+            .onEnded { value in
                 interactionStartAngle = nil
                 activeDragCursor = nil
-                updateHoverCursor(for: lastHoverLocation, in: viewCropRect)
+                let endLocation = CGRect(origin: .zero, size: viewSize).contains(value.location)
+                    ? value.location
+                    : nil
+                lastHoverLocation = endLocation
                 onCommit()
+                updateHoverCursor(for: endLocation, in: viewCropRect)
             }
     }
 }

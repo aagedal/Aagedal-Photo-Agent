@@ -519,7 +519,7 @@ struct ImportMetadataScanServiceTests {
         let folderSource = String(source[folderSlice])
         let captureSource = String(source[captureSlice])
         #expect(folderSource.contains("await folderSuggestionService.suggestions("))
-        #expect(captureSource.contains("await captureDateScanService.scan(files)"))
+        #expect(captureSource.contains("await captureDateScanService.scan(files,"))
         #expect(folderSource.contains("self.folderSuggestionRequestID == requestID"))
         #expect(captureSource.contains("self.dateScanRequestID == requestID"))
         #expect(!folderSource.contains("Task.detached"))

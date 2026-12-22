@@ -1842,4 +1842,313 @@ struct FullScreenZoomFullResCacheTests {
             currentMode: .edited, isSupportedPhoto: true, rawEditedSettings: developOnly, isNativeHDR: false
         ) == [.original])
     }
+
+    @Test("Redaction-safe placeholder is returned directly by loadOrAwaitFullResImage without caching")
+    func redactionPlaceholderReturnedWithoutCaching() async throws {
+        let cache = FullScreenImageCache(memoryCoordinator: isolatedPrefetchCoordinator())
+        let url = URL(fileURLWithPath: "/virtual/redacted-zoom.cr3")
+        let placeholder = try Self.makeSolidCGImage(width: 64, height: 64, red: 0.5)
+
+        let returned = await cache.loadOrAwaitFullResImage(
+            for: url,
+            orientation: 1,
+            renderToken: "tok-redacted",
+            isEdited: true
+        ) {
+            RedactionPlaceholderTracking.register(placeholder)
+            return placeholder
+        }
+
+        // Foreground caller must receive the grey placeholder (never nil over unredacted pixels),
+        // while the full-res cache continues refusing to retain placeholder bitmaps.
+        #expect(returned === placeholder)
+        #expect(cache.cachedFullResImage(for: url, orientation: 1, renderToken: "tok-redacted", isEdited: true) == nil)
+    }
+
+    @Test("Fast crop-only path matches CameraRawApproximation crop dimensions and respects overlays")
+    func fastCropOnlyPathMatchesCropGeometryAndGuardsOverlays() throws {
+        var pureCrop = CameraRawSettings()
+        pureCrop.version = "17.0"
+        pureCrop.processVersion = "15.4"
+        pureCrop.hasSettings = true
+        pureCrop.crop = CameraRawCrop(top: 0.25, left: 0.1, bottom: 0.75, right: 0.9, angle: 0, hasCrop: true)
+        #expect(!pureCrop.hasDevelopToneOrColorAdjustments)
+        #expect(pureCrop.isPureGeometryCrop)
+
+        var withExposure = pureCrop
+        withExposure.exposure2012 = 0.5
+        #expect(withExposure.hasDevelopToneOrColorAdjustments)
+        #expect(!withExposure.isPureGeometryCrop)
+
+        var withAnonymizer = pureCrop
+        withAnonymizer.anonymizer = .redactDefaults()
+        #expect(!withAnonymizer.isPureGeometryCrop)
+
+        let source = try Self.makeSolidCGImage(width: 200, height: 100, red: 0.3)
+        let axisCropped = try #require(FullScreenImageCache.fastAxisAlignedCrop(
+            source,
+            settings: pureCrop,
+            displayOrientation: 1
+        ))
+        #expect(axisCropped.width == 160)
+        #expect(axisCropped.height == 50)
+
+        var rotatedCrop = pureCrop
+        rotatedCrop.crop?.angle = 5.0
+        #expect(FullScreenImageCache.fastAxisAlignedCrop(
+            source,
+            settings: rotatedCrop,
+            displayOrientation: 1
+        ) == nil)
+        let rotatedResult = try #require(FullScreenImageCache.fastCropImage(
+            source,
+            settings: rotatedCrop,
+            displayOrientation: 1
+        ))
+        #expect(rotatedResult.width > 0 && rotatedResult.height > 0)
+    }
+
+    @Test("Foreground edited preview coalesces across fleeting D/M hold cancellation and cancels on navigation")
+    func foregroundEditedPreviewCoalescesAcrossHoldAndCancelsOnNavigation() async throws {
+        let cache = FullScreenImageCache(memoryCoordinator: isolatedPrefetchCoordinator())
+        let urlA = URL(fileURLWithPath: "/virtual/edited-raw-a.arw")
+        let urlB = URL(fileURLWithPath: "/virtual/edited-raw-b.arw")
+        let rendered = try Self.makeSolidCGImage(width: 120, height: 80, red: 0.7)
+        let decodeCount = OSAllocatedUnfairLock(initialState: 0)
+        let entered = AsyncStream<Void>.makeStream()
+        let release = AsyncStream<Void>.makeStream()
+
+        // First waiter cancels early (simulating user holding D/M mid-render).
+        let fleeting = Task {
+            await cache.loadOrAwaitForegroundEditedPreview(
+                for: urlA,
+                orientation: 1,
+                renderToken: "tok-a",
+                minimumPixelSize: 64
+            ) {
+                decodeCount.withLock { $0 += 1 }
+                entered.continuation.yield(())
+                for await _ in release.stream { break }
+                return rendered
+            }
+        }
+        for await _ in entered.stream { break }
+        fleeting.cancel()
+        _ = await fleeting.value
+
+        // Returning from D/M rejoins the exact same in-flight decode instead of restarting.
+        let returning = Task {
+            await cache.loadOrAwaitForegroundEditedPreview(
+                for: urlA,
+                orientation: 1,
+                renderToken: "tok-a",
+                minimumPixelSize: 64
+            ) {
+                decodeCount.withLock { $0 += 1 }
+                return rendered
+            }
+        }
+        release.continuation.yield(())
+        release.continuation.finish()
+
+        let result = await returning.value
+        #expect(result === rendered)
+        #expect(decodeCount.withLock { $0 } == 1)
+        #expect(cache.cachedImage(for: urlA, orientation: 1, renderToken: "tok-a", isEdited: true) === rendered)
+
+        // Navigating to a different URL cancels any in-flight foreground edited render for the old URL.
+        let navEntered = AsyncStream<Void>.makeStream()
+        let navCancelled = AsyncStream<Void>.makeStream()
+        let secondTask = Task {
+            await cache.loadOrAwaitForegroundEditedPreview(
+                for: urlA,
+                orientation: 1,
+                renderToken: "tok-nav",
+                minimumPixelSize: 64
+            ) {
+                navEntered.continuation.yield(())
+                await withTaskCancellationHandler {
+                    try? await Task.sleep(for: .seconds(30))
+                } onCancel: {
+                    navCancelled.continuation.yield(())
+                }
+                return rendered
+            }
+        }
+        for await _ in navEntered.stream { break }
+        cache.prioritizeForegroundNavigation(to: urlB)
+        for await _ in navCancelled.stream { break }
+        _ = await secondTask.value
+        entered.continuation.finish()
+        navEntered.continuation.finish()
+        navCancelled.continuation.finish()
+    }
+
+    @Test("fastAxisAlignedCrop matches CameraRawApproximation.applyCrop on .5 vertical boundaries")
+    func fastAxisAlignedCropMatchesApplyCropOnHalfPixelBoundaries() throws {
+        let width = 100
+        let height = 100
+        var pixels = [UInt8](repeating: 0, count: width * height * 4)
+        // Paint a single 1-pixel horizontal white line at CGImage row y = 20 (y-down).
+        let markerRow = 20
+        for x in 0..<width {
+            let offset = (markerRow * width + x) * 4
+            pixels[offset] = 255
+            pixels[offset + 1] = 255
+            pixels[offset + 2] = 255
+            pixels[offset + 3] = 255
+        }
+        let colorSpace = CGColorSpace(name: CGColorSpace.sRGB)!
+        let provider = try #require(CGDataProvider(data: Data(pixels) as CFData))
+        let source = try #require(CGImage(
+            width: width,
+            height: height,
+            bitsPerComponent: 8,
+            bitsPerPixel: 32,
+            bytesPerRow: width * 4,
+            space: colorSpace,
+            bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
+            provider: provider,
+            decode: nil,
+            shouldInterpolate: false,
+            intent: .defaultIntent
+        ))
+
+        // top = 0.125 and bottom = 0.875 land on exact .5 pixel boundaries (12.5 and 87.5).
+        var settings = CameraRawSettings()
+        settings.crop = CameraRawCrop(top: 0.125, left: 0.125, bottom: 0.875, right: 0.875, angle: 0, hasCrop: true)
+
+        let fastCropped = try #require(FullScreenImageCache.fastAxisAlignedCrop(
+            source,
+            settings: settings,
+            displayOrientation: 1
+        ))
+        let ciSource = CIImage(cgImage: source)
+        let ciCropped = CameraRawApproximation.applyCrop(
+            to: ciSource,
+            originalExtent: ciSource.extent,
+            settings: settings,
+            exifOrientation: 1
+        )
+        let referenceCropped = try #require(CameraRawApproximation.createDisplayCGImage(
+            ciCropped,
+            from: ciCropped.extent
+        ))
+
+        #expect(fastCropped.width == referenceCropped.width)
+        #expect(fastCropped.height == referenceCropped.height)
+
+        func brightestRow(in image: CGImage) throws -> Int {
+            let w = image.width
+            let h = image.height
+            var rgba = [UInt8](repeating: 0, count: w * h * 4)
+            let ctx = try #require(CGContext(
+                data: &rgba,
+                width: w,
+                height: h,
+                bitsPerComponent: 8,
+                bytesPerRow: w * 4,
+                space: colorSpace,
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            ))
+            ctx.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
+            var bestRow = -1
+            var bestVal = -1
+            for y in 0..<h {
+                let v = Int(rgba[(y * w + w / 2) * 4])
+                if v > bestVal {
+                    bestVal = v
+                    bestRow = y
+                }
+            }
+            return bestRow
+        }
+
+        #expect(try brightestRow(in: fastCropped) == brightestRow(in: referenceCropped))
+    }
+
+    @Test("MetalEditPipeline.renderOffscreen preserves exact 1:1 pixel alignment without half-texel shift")
+    func metalOffscreenRenderPreservesSinglePixelAlignment() throws {
+        let size = 32
+        let targetX = 16
+        let targetY = 16
+        var pixels = [UInt8](repeating: 0, count: size * size * 4)
+        let idx = (targetY * size + targetX) * 4
+        pixels[idx] = 255
+        pixels[idx + 1] = 255
+        pixels[idx + 2] = 255
+        pixels[idx + 3] = 255
+
+        let colorSpace = CGColorSpace(name: CGColorSpace.sRGB)!
+        let provider = try #require(CGDataProvider(data: Data(pixels) as CFData))
+        let source = try #require(CGImage(
+            width: size,
+            height: size,
+            bitsPerComponent: 8,
+            bitsPerPixel: 32,
+            bytesPerRow: size * 4,
+            space: colorSpace,
+            bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
+            provider: provider,
+            decode: nil,
+            shouldInterpolate: false,
+            intent: .defaultIntent
+        ))
+
+        var settings = CameraRawSettings()
+        // Non-identity setting that preserves pure white & black pixels while exercising MetalEditPipeline.
+        settings.vibrance = 10
+
+        let renderedCI = try #require(MetalEditPipeline.renderOffscreen(
+            source: CIImage(cgImage: source),
+            settings: settings,
+            exifOrientation: 1
+        ))
+        let renderedCG = try #require(CameraRawApproximation.createDisplayCGImage(
+            renderedCI,
+            from: renderedCI.extent
+        ))
+        #expect(renderedCG.width == size)
+        #expect(renderedCG.height == size)
+
+        var rgba = [UInt8](repeating: 0, count: size * size * 4)
+        let ctx = try #require(CGContext(
+            data: &rgba,
+            width: size,
+            height: size,
+            bitsPerComponent: 8,
+            bytesPerRow: size * 4,
+            space: colorSpace,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ))
+        ctx.draw(renderedCG, in: CGRect(x: 0, y: 0, width: size, height: size))
+
+        func redChannel(x: Int, y: Int) -> UInt8 {
+            rgba[(y * size + x) * 4]
+        }
+
+        // Exact pixel center sampling keeps the impulse at (16, 16) with zero bleed into neighbors.
+        #expect(redChannel(x: targetX, y: targetY) > 240)
+        #expect(redChannel(x: targetX + 1, y: targetY) < 5)
+        #expect(redChannel(x: targetX, y: targetY + 1) < 5)
+        #expect(redChannel(x: targetX + 1, y: targetY + 1) < 5)
+        #expect(redChannel(x: targetX - 1, y: targetY) < 5)
+        #expect(redChannel(x: targetX, y: targetY - 1) < 5)
+    }
+
+    @Test("screenSizedPreview translates cropped non-zero origins to exact integer zero-origin bounds")
+    func screenSizedPreviewZeroesCroppedOrigin() throws {
+        // Non-zero cropped extent whose scaled origin would otherwise be fractional (e.g. 201 * 0.4267 = 85.76).
+        let croppedExtent = CGRect(x: 201, y: 151, width: 3000, height: 2000)
+        let cropped = CIImage(color: CIColor(red: 0.5, green: 0.5, blue: 0.5)).cropped(to: croppedExtent)
+
+        let scaled = FullScreenImageCache.screenSizedPreview(cropped, maxPixelSize: 1280)
+        #expect(scaled.extent.origin == .zero)
+        #expect(scaled.extent.width == 1280)
+        #expect(scaled.extent.height == 853)
+
+        let cg = try #require(CameraRawApproximation.createDisplayCGImage(scaled, from: scaled.extent))
+        #expect(cg.width == 1280)
+        #expect(cg.height == 853)
+    }
 }

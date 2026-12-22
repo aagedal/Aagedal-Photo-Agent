@@ -18,6 +18,9 @@ struct BrowserView: View {
     /// Routes a file-visibility change through the app-wide setting (all panes + Settings).
     /// Without it the change applies to this pane only.
     var selectFileVisibility: ((BrowserFileVisibility) -> Void)? = nil
+    /// Routes sub-folder navigation through the window's editor-commit gate so uncommitted
+    /// metadata edits are saved (or prompted) before switching folders.
+    var openSubfolder: ((URL) -> Void)? = nil
 
     var body: some View {
         browserContent
@@ -135,7 +138,12 @@ struct BrowserView: View {
                     BrowserSubfoldersBar(
                         subfolders: viewModel.currentFolderSubfolders,
                         onOpenSubfolder: { subfolder in
-                            viewModel.loadFolder(url: subfolder, revealInSidebar: true)
+                            if let openSubfolder {
+                                openSubfolder(subfolder)
+                            } else {
+                                onFocus?()
+                                viewModel.loadFolder(url: subfolder, revealInSidebar: true)
+                            }
                         }
                     )
                     Divider()
@@ -203,7 +211,12 @@ struct BrowserView: View {
                 ) {
                     ForEach(subfolders, id: \.self) { subfolder in
                         BrowserSubfolderSuggestionCard(subfolder: subfolder) {
-                            viewModel.loadFolder(url: subfolder, revealInSidebar: true)
+                            if let openSubfolder {
+                                openSubfolder(subfolder)
+                            } else {
+                                onFocus?()
+                                viewModel.loadFolder(url: subfolder, revealInSidebar: true)
+                            }
                         }
                     }
                 }
@@ -405,6 +418,7 @@ struct BrowserSortOrderMenu: View {
 struct BrowserFilterMenu: View {
     @Bindable var viewModel: BrowserViewModel
     let includesFileVisibility: Bool
+    var selectFileVisibility: ((BrowserFileVisibility) -> Void)? = nil
     @AppStorage(UserDefaultsKeys.browserAlwaysShowSubfolders)
     private var alwaysShowSubfolders = false
     @State private var isShowingPopover = false
@@ -429,6 +443,7 @@ struct BrowserFilterMenu: View {
             BrowserFilterPopoverContent(
                 viewModel: viewModel,
                 includesFileVisibility: includesFileVisibility,
+                selectFileVisibility: selectFileVisibility,
                 alwaysShowSubfolders: $alwaysShowSubfolders
             )
         }
@@ -438,6 +453,7 @@ struct BrowserFilterMenu: View {
 private struct BrowserFilterPopoverContent: View {
     @Bindable var viewModel: BrowserViewModel
     let includesFileVisibility: Bool
+    var selectFileVisibility: ((BrowserFileVisibility) -> Void)? = nil
     @Binding var alwaysShowSubfolders: Bool
 
     @State private var showMoreMissingFields = false
@@ -555,7 +571,17 @@ private struct BrowserFilterPopoverContent: View {
                             ("Media", .media),
                             ("All Files", .all),
                         ],
-                        selection: $viewModel.fileVisibility
+                        selection: Binding(
+                            get: { viewModel.fileVisibility },
+                            set: { newValue in
+                                guard newValue != viewModel.fileVisibility else { return }
+                                if let selectFileVisibility {
+                                    selectFileVisibility(newValue)
+                                } else {
+                                    viewModel.fileVisibility = newValue
+                                }
+                            }
+                        )
                     )
 
                     Toggle("Always Show Sub-folders", isOn: $alwaysShowSubfolders)

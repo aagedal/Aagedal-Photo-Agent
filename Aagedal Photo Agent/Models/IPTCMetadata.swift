@@ -1276,6 +1276,43 @@ nonisolated struct CameraRawSettings: Codable, Sendable, Equatable {
         return crop?.isEffectiveCrop ?? false
     }
 
+    /// True when the settings contain tone, white-balance, color, local-mask, or film adjustments
+    /// that require the full RAW/develop rendering pipeline (as opposed to geometry-only crop
+    /// and/or overlays such as anonymizer or watermarks).
+    var hasDevelopToneOrColorAdjustments: Bool {
+        whiteBalance != nil
+            || temperature != nil
+            || tint != nil
+            || incrementalTemperature != nil
+            || incrementalTint != nil
+            || exposure2012 != nil
+            || contrast2012 != nil
+            || highlights2012 != nil
+            || shadows2012 != nil
+            || whites2012 != nil
+            || blacks2012 != nil
+            || saturation != nil
+            || vibrance != nil
+            || globalDensity != nil
+            || sharpness != nil
+            || clarity2012 != nil
+            || dehaze != nil
+            || !(toneCurve?.isEmpty ?? true)
+            || !(localAdjustments?.isEmpty ?? true)
+            || !(hslAdjustments?.isEmpty ?? true)
+            || !(filmEmulation?.isEmpty ?? true)
+    }
+
+    /// True when the only visible edit is a crop/straighten (no develop adjustments, no
+    /// anonymizer redactions, and no watermark layers), allowing fast `CGImage` cropping
+    /// of the original preview without running `CIRAWFilter` or Metal develop shaders.
+    var isPureGeometryCrop: Bool {
+        crop?.isEffectiveCrop == true
+            && !hasDevelopToneOrColorAdjustments
+            && (anonymizer?.isEmpty ?? true)
+            && (watermarkLayers?.isEmpty ?? true)
+    }
+
     func merged(preferring override: CameraRawSettings) -> CameraRawSettings {
         var result = self
         if let value = override.version, !value.isEmpty { result.version = value }

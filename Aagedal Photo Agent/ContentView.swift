@@ -2938,7 +2938,14 @@ struct ContentView: View {
                     faceRecognitionViewModel: faceRecognitionViewModel,
                     selectFileVisibility: { settingsViewModel.fileVisibility = $0 },
                     closeTab: closeBrowserPane,
-                    openDroppedFolder: openDroppedFolder
+                    openDroppedFolder: openDroppedFolder,
+                    openSubfolder: { paneID, subfolder in
+                        performAfterBrowserEditorCommit {
+                            guard let pane = panes.pane(withID: paneID) else { return }
+                            panes.activate(paneID)
+                            pane.loadFolder(url: subfolder, revealInSidebar: true)
+                        }
+                    }
                 )
                 .frame(minWidth: 300, maxWidth: .infinity, maxHeight: .infinity)
                 .onKeyPress("m") {
@@ -3226,7 +3233,8 @@ struct ContentView: View {
             ToolbarItemGroup(placement: .automatic) {
                 BrowserFilterMenu(
                     viewModel: browserViewModel,
-                    includesFileVisibility: mainViewMode == .browser
+                    includesFileVisibility: mainViewMode == .browser,
+                    selectFileVisibility: { settingsViewModel.fileVisibility = $0 }
                 )
             }
 

@@ -4256,8 +4256,6 @@ struct DescriptionConflictBanner: View {
     @State private var isShowingComparison = false
 
     var body: some View {
-        let diff = DescriptionConflictDiff(conflict: conflict)
-
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 6) {
                 Button {
@@ -4303,38 +4301,11 @@ struct DescriptionConflictBanner: View {
             }
 
             if isExpanded {
-                VStack(alignment: .leading, spacing: 8) {
-                    HStack(alignment: .center, spacing: 6) {
-                        Text(diff.summary)
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                        Spacer(minLength: 4)
-                        Button {
-                            isShowingComparison = true
-                        } label: {
-                            Label("Compare…", systemImage: "arrow.up.left.and.arrow.down.right")
-                        }
-                        .font(.caption2)
-                        .buttonStyle(.bordered)
-                        .controlSize(.mini)
-                    }
-
-                    conflictValueRow(
-                        label: "XMP",
-                        accentColor: .blue,
-                        characterCount: conflict.xmpDescription.count,
-                        attributedValue: diff.attributedXMP(),
-                        keepXMP: true
-                    )
-                    conflictValueRow(
-                        label: "IPTC",
-                        accentColor: .orange,
-                        characterCount: conflict.iptcCaptionAbstract.count,
-                        attributedValue: diff.attributedIPTC(),
-                        keepXMP: false
-                    )
-                }
+                DescriptionConflictExpandedDetail(
+                    conflict: conflict,
+                    onShowComparison: { isShowingComparison = true },
+                    onResolve: onResolve
+                )
             }
         }
         .padding(8)
@@ -4345,6 +4316,70 @@ struct DescriptionConflictBanner: View {
         )
         .sheet(isPresented: $isShowingComparison) {
             DescriptionConflictComparisonSheet(conflict: conflict, onResolve: onResolve)
+        }
+    }
+}
+
+/// Computes and memoizes the Myers description diff only while the banner is expanded,
+/// avoiding MainActor recomputation on unrelated `MetadataPanel` renders or when collapsed.
+private struct DescriptionConflictExpandedDetail: View {
+    let conflict: DescriptionConflict
+    let onShowComparison: () -> Void
+    let onResolve: (Bool) -> Void
+
+    @State private var cachedConflict: DescriptionConflict
+    @State private var cachedDiff: DescriptionConflictDiff
+
+    init(
+        conflict: DescriptionConflict,
+        onShowComparison: @escaping () -> Void,
+        onResolve: @escaping (Bool) -> Void
+    ) {
+        self.conflict = conflict
+        self.onShowComparison = onShowComparison
+        self.onResolve = onResolve
+        self._cachedConflict = State(initialValue: conflict)
+        self._cachedDiff = State(initialValue: DescriptionConflictDiff(conflict: conflict))
+    }
+
+    var body: some View {
+        let diff = cachedConflict == conflict ? cachedDiff : DescriptionConflictDiff(conflict: conflict)
+
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .center, spacing: 6) {
+                Text(diff.summary)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 4)
+                Button {
+                    onShowComparison()
+                } label: {
+                    Label("Compare…", systemImage: "arrow.up.left.and.arrow.down.right")
+                }
+                .font(.caption2)
+                .buttonStyle(.bordered)
+                .controlSize(.mini)
+            }
+
+            conflictValueRow(
+                label: "XMP",
+                accentColor: .blue,
+                characterCount: conflict.xmpDescription.count,
+                attributedValue: diff.attributedXMP(),
+                keepXMP: true
+            )
+            conflictValueRow(
+                label: "IPTC",
+                accentColor: .orange,
+                characterCount: conflict.iptcCaptionAbstract.count,
+                attributedValue: diff.attributedIPTC(),
+                keepXMP: false
+            )
+        }
+        .onChange(of: conflict) { _, newConflict in
+            cachedConflict = newConflict
+            cachedDiff = DescriptionConflictDiff(conflict: newConflict)
         }
     }
 

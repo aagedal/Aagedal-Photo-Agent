@@ -231,9 +231,8 @@ nonisolated struct ImportExecutionSecurityScopeRequest: Equatable, Sendable {
         var seenPaths: Set<String> = []
         self.roots = roots.compactMap { root in
             guard let root else { return nil }
-            let standardized = root.standardizedFileURL
-            guard seenPaths.insert(standardized.path).inserted else { return nil }
-            return standardized
+            guard seenPaths.insert(root.standardizedFileURL.path).inserted else { return nil }
+            return root
         }
     }
 }
@@ -626,25 +625,52 @@ nonisolated struct EjectableVolume: Equatable, Sendable {
     }
 
     static func volumeURL(containing url: URL) -> URL? {
-        try? url.resourceValues(forKeys: [.volumeURLKey]).volume
+        if let volume = try? url.resourceValues(forKeys: [.volumeURLKey]).volume {
+            return volume
+        }
+        // Walk up to an existing ancestor for not-yet-created subfolders, without crossing into
+        // `/Volumes` (which lives on `/` and would misclassify an unmounted or inaccessible drive).
+        var candidate = url.standardizedFileURL
+        while candidate.path != "/" {
+            let parent = candidate.deletingLastPathComponent()
+            if parent.path == "/Volumes" || parent.path == candidate.path {
+                break
+            }
+            if let volume = try? parent.resourceValues(forKeys: [.volumeURLKey]).volume {
+                return volume
+            }
+            candidate = parent
+        }
+        return nil
     }
 
     /// The ejectable volumes holding `sources`, plus every other mounted volume on the same
     /// physical device, the way Finder ejects a whole camera at once. A device that also holds
     /// one of `excluding` (the import destination or backup) is left alone. Blocks on IOKit.
     static func resolve(sources: [URL], excluding: [URL]) -> EjectableVolume? {
-        let excludedVolumes = Set(excluding.compactMap { volumeURL(containing: $0)?.standardizedFileURL })
+        var startedRoots: [URL] = []
+        for url in sources + excluding where url.startAccessingSecurityScopedResource() {
+            startedRoots.append(url)
+        }
+        defer {
+            for url in startedRoots.reversed() {
+                url.stopAccessingSecurityScopedResource()
+            }
+        }
+
+        // Fail closed: if any destination or backup path cannot resolve its volume (e.g.
+        // missing access or unresolvable path), refuse to offer an Eject button rather than
+        // risking ejecting a device holding that destination.
+        var excludedVolumes = Set<URL>()
+        for url in excluding {
+            guard let resolvedVolume = volumeURL(containing: url)?.standardizedFileURL else {
+                return nil
+            }
+            excludedVolumes.insert(resolvedVolume)
+        }
+
         let session = DASessionCreate(kCFAllocatorDefault)
         let deviceID = { (volume: URL) in session.flatMap { physicalDeviceID(ofVolume: volume, session: $0) } }
-
-        var primaries: [EjectableVolume] = []
-        for source in sources {
-            guard let volume = EjectableVolume(containing: source),
-                  !excludedVolumes.contains(volume.url.standardizedFileURL),
-                  !primaries.contains(where: { $0.url == volume.url }) else { continue }
-            primaries.append(volume)
-        }
-        guard var primary = primaries.first else { return nil }
 
         let mounted = FileManager.default.mountedVolumeURLs(includingResourceValuesForKeys: nil, options: []) ?? []
         var volumesByDevice: [UInt64: [URL]] = [:]
@@ -652,9 +678,32 @@ nonisolated struct EjectableVolume: Equatable, Sendable {
             if let id = deviceID(volume) { volumesByDevice[id, default: []].append(volume) }
         }
 
+        var excludedDeviceIDs = Set<UInt64>()
+        for excludedVolume in excludedVolumes {
+            if let id = deviceID(excludedVolume) {
+                excludedDeviceIDs.insert(id)
+            }
+        }
+        for (id, siblings) in volumesByDevice
+        where siblings.contains(where: { excludedVolumes.contains($0.standardizedFileURL) }) {
+            excludedDeviceIDs.insert(id)
+        }
+
+        var primaries: [EjectableVolume] = []
+        for source in sources {
+            guard let volume = EjectableVolume(containing: source),
+                  !excludedVolumes.contains(volume.url.standardizedFileURL),
+                  !(deviceID(volume.url).map { excludedDeviceIDs.contains($0) } ?? false),
+                  !primaries.contains(where: { $0.url == volume.url }) else { continue }
+            primaries.append(volume)
+        }
+        guard var primary = primaries.first else { return nil }
+
         var companions = Array(primaries.dropFirst())
         for source in primaries {
-            guard let id = deviceID(source.url), let siblings = volumesByDevice[id],
+            guard let id = deviceID(source.url),
+                  !excludedDeviceIDs.contains(id),
+                  let siblings = volumesByDevice[id],
                   !siblings.contains(where: { excludedVolumes.contains($0.standardizedFileURL) }) else { continue }
             for sibling in siblings {
                 guard let volume = EjectableVolume(containing: sibling),
@@ -889,6 +938,9 @@ final class ImportViewModel {
     @ObservationIgnored private var backupBookmarkTask: Task<Void, Never>?
     @ObservationIgnored private var backupBookmarkRequestID: UUID?
     @ObservationIgnored private var backupBookmarkDataByPath: [String: Data] = [:]
+    /// Stored bookmarks for backup drives that were not mounted at launch; preserved when
+    /// persisting changes so temporarily unplugged drives aren't permanently forgotten.
+    @ObservationIgnored private var unmountedBackupBookmarks: [StoredBackupBookmark] = []
     private let importLog = Logger(subsystem: "com.aagedal.photo-agent", category: "Import")
 
     init(
@@ -1246,6 +1298,9 @@ final class ImportViewModel {
         if importPhase == .scanning {
             return "Scanning the source folder…"
         }
+        if isDiscoveringVoiceMemoSource {
+            return "Scanning additional source folders…"
+        }
         if isScanningVoiceMemoSource {
             return "Analyzing image and voice-memo matches…"
         }
@@ -1312,6 +1367,7 @@ final class ImportViewModel {
         importPhase = .scanning
         sourceFiles = []
         sourceVoiceMemoFiles = []
+        crossSourceDuplicateFiles = []
         ignoredPrimarySourceFiles = []
         refreshIgnoredSourceFiles()
         voiceMemoAssociationReport = nil
@@ -1480,9 +1536,9 @@ final class ImportViewModel {
         let combinedIgnored = orderedRoots.flatMap { ignoredAdditionalSourceFilesByRoot[$0] ?? [] }
         ignoredSecondSourceFiles = combinedIgnored
         refreshIgnoredSourceFiles()
-        voiceMemoSourceFiles = combinedFiles.sorted {
-            $0.path.localizedStandardCompare($1.path) == .orderedAscending
-        }
+        // Keep additional-source selection order intact (files within each root are already sorted)
+        // so cross-source duplicate detection always prefers earlier-selected sources.
+        voiceMemoSourceFiles = combinedFiles
         isDiscoveringVoiceMemoSource = !discoveringAdditionalSourceRoots.isEmpty
         var totalDiscovered = 0
         var totalImages = 0
@@ -1552,7 +1608,10 @@ final class ImportViewModel {
                 self.additionalSourceScanTasks.removeValue(forKey: root)
                 self.rebuildAdditionalSourceAggregates()
                 if self.discoveringAdditionalSourceRoots.isEmpty {
-                    self.isScanningVoiceMemoSource = false
+                    self.refreshVoiceMemoAssociations()
+                    if self.sortByDate {
+                        self.scanCaptureDates()
+                    }
                 }
                 self.errorMessage = error.localizedDescription
             }
@@ -1568,6 +1627,10 @@ final class ImportViewModel {
         let primaryFiles = sourceFiles
         let primaryMemoFiles = sourceVoiceMemoFiles
         let secondSourceFiles = voiceMemoSourceFiles
+        let orderedCompanionRoots = configuration.additionalSourceURLs.map(\.standardizedFileURL)
+        let perSourceCompanionGroups: [[URL]] = orderedCompanionRoots.isEmpty
+            ? (secondSourceFiles.isEmpty ? [] : [secondSourceFiles])
+            : orderedCompanionRoots.map { additionalSourceFilesByRoot[$0] ?? [] }
         let primaryRoot = configuration.sourceURL
         let companionRoot = configuration.additionalSourceURLs.first
         let extraCompanionRoots = Array(configuration.additionalSourceURLs.dropFirst())
@@ -1590,6 +1653,7 @@ final class ImportViewModel {
         isScanningVoiceMemoSource = true
         voiceMemoAssociationTask = Task(priority: .userInitiated) { [voiceMemoAssociationScanService] in
             var companionFiles = secondSourceFiles
+            var companionGroups = perSourceCompanionGroups
             if checksDuplicates {
                 // Copies on additional cards are dropped before association, so a photo and
                 // its memo are never matched (or imported) twice.
@@ -1598,7 +1662,8 @@ final class ImportViewModel {
                     primaryFiles: primaryFiles + primaryMemoFiles,
                     primaryRoot: primaryRoot,
                     companionRoot: companionRoot,
-                    additionalCompanionRoots: extraCompanionRoots
+                    additionalCompanionRoots: extraCompanionRoots,
+                    companionFileGroups: perSourceCompanionGroups
                 )
                 guard self.voiceMemoAssociationRequestID == requestID else { return }
                 guard let duplicates else {
@@ -1609,6 +1674,9 @@ final class ImportViewModel {
                     self.crossSourceDuplicateFiles = duplicates
                 }
                 companionFiles = secondSourceFiles.filter { !duplicates.contains($0) }
+                companionGroups = perSourceCompanionGroups.map { group in
+                    group.filter { !duplicates.contains($0) }
+                }
             }
             let hasMemoCandidates = !primaryMemoFiles.isEmpty
                 || companionFiles.contains {
@@ -1626,7 +1694,8 @@ final class ImportViewModel {
                 companionFiles: companionFiles,
                 primaryRoot: primaryRoot,
                 companionRoot: companionRoot,
-                additionalCompanionRoots: extraCompanionRoots
+                additionalCompanionRoots: extraCompanionRoots,
+                companionFileGroups: companionGroups
             )
             guard self.voiceMemoAssociationRequestID == requestID else { return }
             switch result {
@@ -2072,7 +2141,8 @@ final class ImportViewModel {
             ensureUniqueFolderNames()
         }
 
-        let baseURL = configuration.destinationBaseURL.standardizedFileURL
+        let rawBaseURL = configuration.destinationBaseURL
+        let baseURL = rawBaseURL.standardizedFileURL
         let destURL: URL
         do {
             destURL = try SafePathComponent.appending(
@@ -2361,7 +2431,11 @@ final class ImportViewModel {
         let executionSecurityScopeService = self.executionSecurityScopeService
         let initialSecurityScopeRequest = ImportExecutionSecurityScopeRequest(
             requestID: requestID,
-            roots: [primarySourceURL] + additionalSourceURLs.map { Optional($0) } + [baseURL]
+            roots: [primarySourceURL] + additionalSourceURLs.map { Optional($0) } + [rawBaseURL]
+        )
+        let backupSecurityScopeRequest = ImportExecutionSecurityScopeRequest(
+            requestID: requestID,
+            roots: backupDestinations.map { Optional($0.url) }
         )
         importRequestID = requestID
         activeImportFolder = nil
@@ -2372,6 +2446,10 @@ final class ImportViewModel {
 
             do {
                 try await executionSecurityScopeService.withAccess(initialSecurityScopeRequest) {
+                    // Acquire backup security scopes before preflight so Skip Existing, Rename,
+                    // and Overwrite all inspect bookmark-restored backup drives under the same
+                    // sandbox access as the copy phase.
+                    try await executionSecurityScopeService.withAccess(backupSecurityScopeRequest) {
                     let primaryContainment = await pathContainmentService.inspect(
                         SafePathContainmentRequest(
                             requestID: requestID,
@@ -2535,12 +2613,7 @@ final class ImportViewModel {
                     guard shouldBeginCopy else { return }
                     let jobsToRun = preflightResult.jobs
                     let frozenJobContexts = jobContexts
-
-                    let backupSecurityScopeRequest = ImportExecutionSecurityScopeRequest(
-                        roots: backupDestinations.map { Optional($0.url) }
-                    )
                     let plannedFolders = allFolders
-                    try await executionSecurityScopeService.withAccess(backupSecurityScopeRequest) {
                         if conflictPolicy == .overwrite {
                             try ImportCopyService.validateOverwritePreflight(jobs: jobsToRun)
                         }
@@ -3417,6 +3490,12 @@ final class ImportViewModel {
 
         if let fileMetadata = try? await readService.readFullMetadata(url: url) {
             reference = fileMetadata.merged(preferring: metadata)
+            // When the template's own dateCreated is a variable placeholder (e.g.
+            // `{dateCreated:yyyy-MM-dd}` or `{dateCaptured:yyyy-MM-dd}`), preserve the file's
+            // real dateCreated in `reference` so date variables don't self-clobber to "".
+            if let templateDate = metadata.dateCreated, templateDate.contains("{") {
+                reference.dateCreated = fileMetadata.dateCreated
+            }
         }
 
         // Import presets usually don't carry GPS themselves; use coordinates read from the
@@ -3425,6 +3504,13 @@ final class ImportViewModel {
         variableMetadata.latitude = variableMetadata.latitude ?? reference.latitude
         variableMetadata.longitude = variableMetadata.longitude ?? reference.longitude
         let metadata = await interpolator.resolvingGPSPlaceVariables(in: variableMetadata, placeLookup: placeLookup)
+        // Propagate GPS-resolved location fields into `reference` so `{field:city}`,
+        // `{field:country}`, etc. see the resolved place names instead of `{gps:...}` literals.
+        if let city = metadata.city, !city.contains("{gps:") { reference.city = city }
+        if let sublocation = metadata.sublocation, !sublocation.contains("{gps:") { reference.sublocation = sublocation }
+        if let provinceState = metadata.provinceState, !provinceState.contains("{gps:") { reference.provinceState = provinceState }
+        if let country = metadata.country, !country.contains("{gps:") { reference.country = country }
+        if let countryCode = metadata.countryCode, !countryCode.contains("{gps:") { reference.countryCode = countryCode }
         var resolved = metadata
         resolved.title = Self.resolveField(metadata.title, filename: filename, ref: reference, interpolator: interpolator, sequenceIndex: sequenceIndex, initials: initials)
         if let localizedTitles = metadata.localizedTitles {
@@ -3583,10 +3669,11 @@ final class ImportViewModel {
             return
         }
 
+        let securityScopedRoots = [configuration.sourceURL].compactMap { $0 } + configuration.additionalSourceURLs
         isScanningDates = true
 
         dateScanTask = Task(priority: .userInitiated) { [weak self, captureDateScanService] in
-            let result = await captureDateScanService.scan(files)
+            let result = await captureDateScanService.scan(files, securityScopedRoots: securityScopedRoots)
             guard let self, self.dateScanRequestID == requestID else { return }
             switch result {
             case .complete(let evidence):
@@ -3610,18 +3697,25 @@ final class ImportViewModel {
                 }
                 // A re-scan of the same card (second source added, filter changed) keeps the
                 // user's choices for capture dates that still exist: an unchecked date stays
-                // unchecked and a hand-renamed (unsplit) date folder keeps its name.
+                // unchecked, an applied Planned Mission stays attached, and a hand-renamed
+                // (unsplit) date folder keeps its name.
                 let previousGroupsByDate = Dictionary(grouping: self.dateGroups, by: \.dateString)
                 for index in currentGroups.indices {
                     guard let previous = previousGroupsByDate[currentGroups[index].dateString] else { continue }
                     currentGroups[index].isIncluded = previous.contains(where: \.isIncluded)
-                    if previous.count == 1, let only = previous.first, only.shootFolderName == nil,
-                       only.folderName != self.autoLeafName(for: only, title: self.configuration.importTitle) {
-                        currentGroups[index].folderName = only.folderName
+                    if previous.count == 1, let only = previous.first, only.shootFolderName == nil {
+                        if only.folderName != self.autoLeafName(for: only, title: self.configuration.importTitle) {
+                            currentGroups[index].folderName = only.folderName
+                        }
+                        currentGroups[index].appliedMissionID = only.appliedMissionID
+                        currentGroups[index].preMissionFolderName = only.preMissionFolderName
+                        currentGroups[index].preMissionShootFolderName = only.preMissionShootFolderName
+                        currentGroups[index].dismissedMissionSuggestion = only.dismissedMissionSuggestion
                     }
                 }
                 self.dateGroups = currentGroups
-                if let preselectedID = self.preselectedMissionID,
+                if !currentGroups.contains(where: { $0.appliedMissionID != nil }),
+                   let preselectedID = self.preselectedMissionID,
                    let mission = MissionPlanStore.shared.mission(withID: preselectedID) {
                     self.applyPreselectedMissionToBestDateGroup(mission)
                 }
@@ -4334,12 +4428,13 @@ final class ImportViewModel {
         backupBookmarkRequestID = nil
         configuration.backupDestinations = []
         backupBookmarkDataByPath.removeAll()
+        unmountedBackupBookmarks.removeAll()
         bookmarkDefaults.removeObject(forKey: UserDefaultsKeys.importBackupBookmark)
         bookmarkDefaults.removeObject(forKey: UserDefaultsKeys.importBackupBookmarks)
     }
 
     private func persistBackupBookmarks() {
-        let entries: [StoredBackupBookmark] = configuration.backupDestinations.compactMap { backup in
+        let mountedEntries: [StoredBackupBookmark] = configuration.backupDestinations.compactMap { backup in
             guard let data = backupBookmarkDataByPath[backup.url.standardizedFileURL.path] else {
                 return nil
             }
@@ -4348,6 +4443,7 @@ final class ImportViewModel {
                 verifyAfterWrite: backup.verifyAfterWrite
             )
         }
+        let entries = mountedEntries + unmountedBackupBookmarks
         if entries.isEmpty {
             bookmarkDefaults.removeObject(forKey: UserDefaultsKeys.importBackupBookmarks)
             bookmarkDefaults.removeObject(forKey: UserDefaultsKeys.importBackupBookmark)
@@ -4417,6 +4513,7 @@ final class ImportViewModel {
         let task = Task { @MainActor [weak self] in
             var loaded: [BackupDestination] = []
             var bookmarkByPath: [String: Data] = [:]
+            var unresolved: [StoredBackupBookmark] = []
             var seenPaths: Set<String> = []
             for entry in storedEntries {
                 let result = await service.resolve(entry.bookmarkData, requestID: requestID)
@@ -4429,6 +4526,8 @@ final class ImportViewModel {
                         verifyAfterWrite: entry.verifyAfterWrite
                     ))
                     bookmarkByPath[path] = snapshot.refreshedBookmarkData ?? entry.bookmarkData
+                } else {
+                    unresolved.append(entry)
                 }
             }
             guard let self, self.backupBookmarkRequestID == requestID else { return }
@@ -4436,6 +4535,7 @@ final class ImportViewModel {
             self.backupBookmarkRequestID = nil
             self.configuration.backupDestinations = loaded
             self.backupBookmarkDataByPath = bookmarkByPath
+            self.unmountedBackupBookmarks = unresolved
             self.persistBackupBookmarks()
         }
         backupBookmarkTask = task

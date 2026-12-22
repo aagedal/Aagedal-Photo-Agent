@@ -74,7 +74,8 @@ actor ImportVoiceMemoAssociationScanService {
         companionFiles: [URL],
         primaryRoot: URL?,
         companionRoot: URL?,
-        additionalCompanionRoots: [URL] = []
+        additionalCompanionRoots: [URL] = [],
+        companionFileGroups: [[URL]]? = nil
     ) -> Result {
         let allRoots = [primaryRoot, companionRoot].compactMap { $0 } + additionalCompanionRoots
         var startedRoots: [URL] = []
@@ -87,10 +88,12 @@ actor ImportVoiceMemoAssociationScanService {
             }
         }
 
+        let companionBuckets = companionFileGroups ?? [companionFiles]
+        let totalCompanionCount = companionBuckets.reduce(0) { $0 + $1.count }
+
         var primaryEvidence: [SonyVoiceMemoImageEvidence] = []
-        var companionEvidence: [SonyVoiceMemoImageEvidence] = []
         var primaryMemoDates: [URL: Date] = [:]
-        var companionMemoDates: [URL: Date] = [:]
+        var companionSources: [(images: [SonyVoiceMemoImageEvidence], memoFileDates: [URL: Date])] = []
         var processedPrimaryImages = 0
         var processedPrimaryMemos = 0
         var processedCompanionFiles = 0
@@ -101,7 +104,7 @@ actor ImportVoiceMemoAssociationScanService {
                 processedPrimaryImageCount: processedPrimaryImages,
                 requestedPrimaryMemoCount: primaryMemos.count,
                 processedPrimaryMemoCount: processedPrimaryMemos,
-                requestedCompanionFileCount: companionFiles.count,
+                requestedCompanionFileCount: totalCompanionCount,
                 processedCompanionFileCount: processedCompanionFiles
             )
         }
@@ -120,31 +123,33 @@ actor ImportVoiceMemoAssociationScanService {
             primaryMemoDates[file] = date
             processedPrimaryMemos += 1
         }
-        for file in companionFiles {
-            guard !Task.isCancelled else { return .cancelled(progress()) }
-            if file.pathExtension.caseInsensitiveCompare("wav") == .orderedSame {
-                let date = memoDateReader(file)
+        for bucket in companionBuckets {
+            var bucketEvidence: [SonyVoiceMemoImageEvidence] = []
+            var bucketMemoDates: [URL: Date] = [:]
+            for file in bucket {
                 guard !Task.isCancelled else { return .cancelled(progress()) }
-                companionMemoDates[file] = date
-            } else {
-                let evidence = imageEvidenceReader(file)
-                guard !Task.isCancelled else { return .cancelled(progress()) }
-                companionEvidence.append(evidence)
+                if file.pathExtension.caseInsensitiveCompare("wav") == .orderedSame {
+                    let date = memoDateReader(file)
+                    guard !Task.isCancelled else { return .cancelled(progress()) }
+                    bucketMemoDates[file] = date
+                } else {
+                    let evidence = imageEvidenceReader(file)
+                    guard !Task.isCancelled else { return .cancelled(progress()) }
+                    bucketEvidence.append(evidence)
+                }
+                processedCompanionFiles += 1
             }
-            processedCompanionFiles += 1
+            companionSources.append((images: bucketEvidence, memoFileDates: bucketMemoDates))
         }
 
         let completedProgress = progress()
         guard !Task.isCancelled else { return .cancelled(completedProgress) }
         let report = SonyDualCardVoiceMemoAssociationService().associate(
-            primaryImages: primaryEvidence,
-            companionImages: companionEvidence,
-            primaryMemoFileDates: primaryMemoDates,
-            companionMemoFileDates: companionMemoDates
+            sources: [(images: primaryEvidence, memoFileDates: primaryMemoDates)] + companionSources
         )
         guard !Task.isCancelled else { return .cancelled(completedProgress) }
-        let sourceImages = primaryImages + companionFiles.filter {
-            $0.pathExtension.caseInsensitiveCompare("wav") != .orderedSame
+        let sourceImages = primaryImages + companionBuckets.flatMap { bucket in
+            bucket.filter { $0.pathExtension.caseInsensitiveCompare("wav") != .orderedSame }
         }
         var canonicalImageURLBySource: [URL: URL] = [:]
         canonicalImageURLBySource.reserveCapacity(sourceImages.count)

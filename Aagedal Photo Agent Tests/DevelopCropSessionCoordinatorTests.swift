@@ -292,5 +292,12 @@ struct DevelopCropSessionCoordinatorTests {
         #expect(CropOverlayCursorTarget.resolve(location: CGPoint(x: 250, y: 200), in: rect) == .insideMove)
         #expect(CropOverlayCursorTarget.resolve(location: CGPoint(x: 50, y: 50), in: rect) == .outsideRotate)
         #expect(CropOverlayCursorTarget.resolve(location: CGPoint(x: 430, y: 200), in: rect) == .outsideRotate)
+
+        // Points strictly outside both the 14pt corner circle and the crop edge spans resolve to rotate
+        // (matching the edgeHandle hit rects rather than showing an edge cursor over a rotate area).
+        #expect(CropOverlayCursorTarget.resolve(location: CGPoint(x: 89, y: 89), in: rect) == .outsideRotate)
+        #expect(CropOverlayCursorTarget.resolve(location: CGPoint(x: 411, y: 89), in: rect) == .outsideRotate)
+        #expect(CropOverlayCursorTarget.resolve(location: CGPoint(x: 89, y: 311), in: rect) == .outsideRotate)
+        #expect(CropOverlayCursorTarget.resolve(location: CGPoint(x: 411, y: 311), in: rect) == .outsideRotate)
     }
 }
