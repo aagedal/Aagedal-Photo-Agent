@@ -73,13 +73,18 @@ actor ImportVoiceMemoAssociationScanService {
         primaryMemos: [URL],
         companionFiles: [URL],
         primaryRoot: URL?,
-        companionRoot: URL?
+        companionRoot: URL?,
+        additionalCompanionRoots: [URL] = []
     ) -> Result {
-        let didStartAccessingPrimary = primaryRoot?.startAccessingSecurityScopedResource() ?? false
-        let didStartAccessingCompanion = companionRoot?.startAccessingSecurityScopedResource() ?? false
+        let allRoots = [primaryRoot, companionRoot].compactMap { $0 } + additionalCompanionRoots
+        var startedRoots: [URL] = []
+        for root in allRoots where root.startAccessingSecurityScopedResource() {
+            startedRoots.append(root)
+        }
         defer {
-            if didStartAccessingPrimary { primaryRoot?.stopAccessingSecurityScopedResource() }
-            if didStartAccessingCompanion { companionRoot?.stopAccessingSecurityScopedResource() }
+            for root in startedRoots.reversed() {
+                root.stopAccessingSecurityScopedResource()
+            }
         }
 
         var primaryEvidence: [SonyVoiceMemoImageEvidence] = []

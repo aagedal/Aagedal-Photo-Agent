@@ -1,26 +1,31 @@
 import Foundation
 
-/// Finds files on the second import source that are copies of a file on the first, such as a
-/// dual-slot camera recording every frame to both cards. A name match alone is not enough: the
-/// size and the sampled content hash (`HashStream.quickHashFile`, the check "skip previously
-/// imported" uses) must agree too.
+/// Finds files on additional import sources that are copies of a file on an earlier source,
+/// such as a dual-slot camera recording every frame to both cards. A name match alone is not
+/// enough: the size and the sampled content hash (`HashStream.quickHashFile`, the check "skip
+/// previously imported" uses) must agree too.
 nonisolated enum ImportCrossSourceDuplicateDetector {
-    /// The companion files that duplicate a primary file, or nil when cancelled.
+    /// The companion files that duplicate a primary file (or an earlier companion file), or nil when cancelled.
     @concurrent
     static func duplicates(
         companionFiles: [URL],
         primaryFiles: [URL],
         primaryRoot: URL?,
-        companionRoot: URL?
+        companionRoot: URL?,
+        additionalCompanionRoots: [URL] = []
     ) async -> Set<URL>? {
-        let didStartAccessingPrimary = primaryRoot?.startAccessingSecurityScopedResource() ?? false
-        let didStartAccessingCompanion = companionRoot?.startAccessingSecurityScopedResource() ?? false
+        let allRoots = ([primaryRoot, companionRoot].compactMap { $0 } + additionalCompanionRoots)
+        var startedRoots: [URL] = []
+        for root in allRoots where root.startAccessingSecurityScopedResource() {
+            startedRoots.append(root)
+        }
         defer {
-            if didStartAccessingPrimary { primaryRoot?.stopAccessingSecurityScopedResource() }
-            if didStartAccessingCompanion { companionRoot?.stopAccessingSecurityScopedResource() }
+            for root in startedRoots.reversed() {
+                root.stopAccessingSecurityScopedResource()
+            }
         }
 
-        let primaryByName = Dictionary(grouping: primaryFiles) { $0.lastPathComponent.lowercased() }
+        var seenByName = Dictionary(grouping: primaryFiles) { $0.lastPathComponent.lowercased() }
         // The hash covers the file size; an unreadable file has no hash and is never a copy.
         var hashes: [URL: Data?] = [:]
         func hash(_ url: URL) -> Data? {
@@ -33,15 +38,22 @@ nonisolated enum ImportCrossSourceDuplicateDetector {
         var duplicates = Set<URL>()
         for companion in companionFiles {
             guard !Task.isCancelled else { return nil }
-            guard let candidates = primaryByName[companion.lastPathComponent.lowercased()],
-                  let companionHash = hash(companion) else { continue }
-            for primary in candidates {
-                guard !Task.isCancelled else { return nil }
-                // Same path means the two sources overlap; that is one file, not a duplicate.
-                guard primary.standardizedFileURL != companion.standardizedFileURL,
-                      hash(primary) == companionHash else { continue }
-                duplicates.insert(companion)
-                break
+            let nameKey = companion.lastPathComponent.lowercased()
+            let candidates = seenByName[nameKey] ?? []
+            var isDuplicate = false
+            if !candidates.isEmpty, let companionHash = hash(companion) {
+                for earlier in candidates {
+                    guard !Task.isCancelled else { return nil }
+                    // Same path means two selected folders overlap; that is one file, not a duplicate.
+                    guard earlier.standardizedFileURL != companion.standardizedFileURL,
+                          hash(earlier) == companionHash else { continue }
+                    duplicates.insert(companion)
+                    isDuplicate = true
+                    break
+                }
+            }
+            if !isDuplicate {
+                seenByName[nameKey, default: []].append(companion)
             }
         }
         return duplicates

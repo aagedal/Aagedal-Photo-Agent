@@ -269,4 +269,28 @@ struct DevelopCropSessionCoordinatorTests {
         #expect(!source.contains("metadataViewModel.importEmbeddedCrop()"))
         #expect(source.contains("metadataViewModel.embeddedCropForImport"))
     }
+
+    @Test("CropOverlayCursorTarget resolves corners, full edges, interior move, and exterior rotate")
+    func cropOverlayCursorTargetResolution() {
+        let rect = CGRect(x: 100, y: 100, width: 300, height: 200)
+
+        // Exact corners and near-corner points resolve to diagonal corner resize targets.
+        #expect(CropOverlayCursorTarget.resolve(location: CGPoint(x: 100, y: 100), in: rect) == .cornerTopLeft)
+        #expect(CropOverlayCursorTarget.resolve(location: CGPoint(x: 108, y: 106), in: rect) == .cornerTopLeft)
+        #expect(CropOverlayCursorTarget.resolve(location: CGPoint(x: 400, y: 100), in: rect) == .cornerTopRight)
+        #expect(CropOverlayCursorTarget.resolve(location: CGPoint(x: 100, y: 300), in: rect) == .cornerBottomLeft)
+        #expect(CropOverlayCursorTarget.resolve(location: CGPoint(x: 400, y: 300), in: rect) == .cornerBottomRight)
+
+        // Anywhere along an edge outside the corner hit radius resolves to that edge's resize target.
+        #expect(CropOverlayCursorTarget.resolve(location: CGPoint(x: 160, y: 102), in: rect) == .edgeTop)
+        #expect(CropOverlayCursorTarget.resolve(location: CGPoint(x: 250, y: 100), in: rect) == .edgeTop)
+        #expect(CropOverlayCursorTarget.resolve(location: CGPoint(x: 340, y: 298), in: rect) == .edgeBottom)
+        #expect(CropOverlayCursorTarget.resolve(location: CGPoint(x: 103, y: 180), in: rect) == .edgeLeft)
+        #expect(CropOverlayCursorTarget.resolve(location: CGPoint(x: 398, y: 240), in: rect) == .edgeRight)
+
+        // Interior resolves to move; exterior outside handle buffer resolves to rotate.
+        #expect(CropOverlayCursorTarget.resolve(location: CGPoint(x: 250, y: 200), in: rect) == .insideMove)
+        #expect(CropOverlayCursorTarget.resolve(location: CGPoint(x: 50, y: 50), in: rect) == .outsideRotate)
+        #expect(CropOverlayCursorTarget.resolve(location: CGPoint(x: 430, y: 200), in: rect) == .outsideRotate)
+    }
 }

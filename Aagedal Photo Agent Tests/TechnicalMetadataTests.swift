@@ -288,6 +288,76 @@ struct TechnicalMetadataTests {
         // Own camera identity is untouched.
         #expect(merged.camera == "Canon EOS R5")
     }
+
+    // MARK: - TechnicalMetadataView collapsible essentials
+
+    @Test("Collapsed technical metadata shows only resolution, cropped resolution, bit depth, and color space")
+    @MainActor
+    func collapsedShowsEssentialsOnly() {
+        let m = meta([
+            "Make": "SONY",
+            "Model": "ILCE-7M4",
+            "SerialNumber": "03786728",
+            "Software": "ILCE-7M4 v2.00",
+            "LensModel": "FE 24-70mm F2.8 GM",
+            "FocalLength": 70.0,
+            "FNumber": 2.8,
+            "ExposureTime": 0.004,
+            "ISO": 2500,
+            "ImageWidth": 7008,
+            "ImageHeight": 4672,
+            "BitsPerSample": 16,
+            "ColorSpace": "Display P3",
+        ])
+
+        let collapsed = TechnicalMetadataView.displayRows(
+            metadata: m,
+            fileSize: 42_200_000,
+            orientation: 1,
+            croppedResolution: "4359 x 2913",
+            isExpanded: false
+        )
+        #expect(collapsed.map(\.label) == ["Resolution", "Cropped", "Bit Depth", "Color Space"])
+        #expect(collapsed.map(\.value) == ["7008 x 4672", "4359 x 2913", "16-bit", "Display P3"])
+
+        // Without a crop, Cropped row is omitted cleanly.
+        let collapsedUncropped = TechnicalMetadataView.displayRows(
+            metadata: m,
+            fileSize: 42_200_000,
+            orientation: 6,
+            croppedResolution: nil,
+            isExpanded: false
+        )
+        #expect(collapsedUncropped.map(\.label) == ["Resolution", "Bit Depth", "Color Space"])
+        #expect(collapsedUncropped.first?.value == "4672 x 7008")
+
+        // Expanded retains camera/exposure/file-size rows alongside essentials.
+        let expanded = TechnicalMetadataView.displayRows(
+            metadata: m,
+            fileSize: 42_200_000,
+            orientation: 1,
+            croppedResolution: "4359 x 2913",
+            isExpanded: true
+        )
+        #expect(expanded.contains(where: { $0.label == "Camera" }))
+        #expect(expanded.contains(where: { $0.label == "Lens" }))
+        #expect(expanded.contains(where: { $0.label == "ISO" }))
+        #expect(expanded.contains(where: { $0.label == "Resolution" }))
+        #expect(expanded.contains(where: { $0.label == "Cropped" }))
+        #expect(expanded.contains(where: { $0.label == "Bit Depth" }))
+        #expect(expanded.contains(where: { $0.label == "Color Space" }))
+        #expect(expanded.last?.label == "File Size")
+
+        // If no essential image fields are available (e.g. nil metadata), collapsed falls back to File Size.
+        let fallback = TechnicalMetadataView.displayRows(
+            metadata: nil,
+            fileSize: 1_024,
+            orientation: 1,
+            croppedResolution: nil,
+            isExpanded: false
+        )
+        #expect(fallback.map(\.label) == ["File Size"])
+    }
 }
 
 @Suite("Technical metadata fast-read filesystem boundary")

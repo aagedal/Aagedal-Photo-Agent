@@ -51,14 +51,30 @@ actor ImportPreflightService {
             let role: Role
             let primaryFolder: URL
             let backupFolder: URL?
+            let additionalBackupFolders: [URL]
             let pathExtension: String
 
-            init(source: URL, role: Role, primaryFolder: URL, backupFolder: URL?, pathExtension: String? = nil) {
+            init(
+                source: URL,
+                role: Role,
+                primaryFolder: URL,
+                backupFolder: URL?,
+                additionalBackupFolders: [URL] = [],
+                pathExtension: String? = nil
+            ) {
                 self.source = source
                 self.role = role
                 self.primaryFolder = primaryFolder
                 self.backupFolder = backupFolder
+                self.additionalBackupFolders = additionalBackupFolders
                 self.pathExtension = pathExtension ?? source.pathExtension
+            }
+
+            var allBackupFolders: [URL] {
+                if let backupFolder {
+                    return [backupFolder] + additionalBackupFolders
+                }
+                return additionalBackupFolders
             }
         }
 
@@ -84,8 +100,30 @@ actor ImportPreflightService {
             let primary: URL
             let backup: URL?
             let skipReason: ImportCopyService.SkipReason?
-            /// Skip Existing: this file's backup copy is already there; only its backup leg skips.
+            /// Skip Existing: this file's first backup copy is already there; only its backup leg skips.
             let backupSkipReason: ImportCopyService.SkipReason?
+            let additionalBackups: [URL]
+            let additionalBackupSkipReasons: [ImportCopyService.SkipReason?]
+
+            init(
+                source: URL,
+                role: BundleDestinationRequest.File.Role,
+                primary: URL,
+                backup: URL?,
+                skipReason: ImportCopyService.SkipReason?,
+                backupSkipReason: ImportCopyService.SkipReason?,
+                additionalBackups: [URL] = [],
+                additionalBackupSkipReasons: [ImportCopyService.SkipReason?] = []
+            ) {
+                self.source = source
+                self.role = role
+                self.primary = primary
+                self.backup = backup
+                self.skipReason = skipReason
+                self.backupSkipReason = backupSkipReason
+                self.additionalBackups = additionalBackups
+                self.additionalBackupSkipReasons = additionalBackupSkipReasons
+            }
         }
 
         let id: UUID
@@ -244,6 +282,16 @@ actor ImportPreflightService {
                     backupCollisionCount += 1
                 }
             }
+            for legIndex in jobs[index].additionalBackupLegs.indices {
+                try Task.checkCancellation()
+                let backupPath = jobs[index].additionalBackupLegs[legIndex].destination.standardizedFileURL.path
+                let backupExists = fileExists(backupPath)
+                    || !plannedBackupPaths.insert(backupPath).inserted
+                jobs[index].additionalBackupLegs[legIndex].expectedCollision = backupExists
+                if backupExists {
+                    backupCollisionCount += 1
+                }
+            }
         }
 
         try Task.checkCancellation()
@@ -253,6 +301,12 @@ actor ImportPreflightService {
                 primaryExists: job.expectedPrimaryCollision ?? false,
                 backupPath: job.desiredBackupDest?.standardizedFileURL.path,
                 backupExists: job.expectedBackupCollision,
+                additionalBackups: job.additionalBackupLegs.map { leg in
+                    ImportOverwriteExpectation.BackupExpectation(
+                        path: leg.destination.standardizedFileURL.path,
+                        exists: leg.expectedCollision ?? false
+                    )
+                },
                 isSkipped: job.preflightSkipReason != nil
             )
         }
@@ -325,7 +379,7 @@ actor ImportPreflightService {
             }
             for file in request.files {
                 paths.append(Self.url(file.primaryFolder, name, file.pathExtension))
-                if let backupFolder = file.backupFolder {
+                for backupFolder in file.allBackupFolders {
                     paths.append(Self.url(backupFolder, name, file.pathExtension))
                 }
             }
@@ -362,13 +416,16 @@ actor ImportPreflightService {
             let files = request.files.map { file -> BundleDestination.File in
                 let primary = Self.url(file.primaryFolder, name, file.pathExtension)
                 let backup = file.backupFolder.map { Self.url($0, name, file.pathExtension) }
+                let additionalBackups = file.additionalBackupFolders.map { Self.url($0, name, file.pathExtension) }
                 return BundleDestination.File(
                     source: file.source,
                     role: file.role,
                     primary: primary,
                     backup: backup,
                     skipReason: skip(file, primary),
-                    backupSkipReason: skipBackup(file, backup)
+                    backupSkipReason: skipBackup(file, backup),
+                    additionalBackups: additionalBackups,
+                    additionalBackupSkipReasons: additionalBackups.map { skipBackup(file, $0) }
                 )
             }
             return BundleDestination(
@@ -433,8 +490,8 @@ actor ImportPreflightService {
                 var differentFileIsThere = false
                 for file in request.files {
                     let primary = Self.url(file.primaryFolder, plannedName, file.pathExtension)
-                    let backup = file.backupFolder.map { Self.url($0, plannedName, file.pathExtension) }
-                    for path in [primary, backup].compactMap({ $0 }) where fileExists(path.path) {
+                    let backups = file.allBackupFolders.map { Self.url($0, plannedName, file.pathExtension) }
+                    for path in [primary] + backups where fileExists(path.path) {
                         let isSameFile = filesHaveSameIdentity(file.source, path)
                             || (file.role == .image && sameExposure(file.source, path))
                         if isSameFile {
@@ -487,7 +544,7 @@ actor ImportPreflightService {
         var seen = Set<String>()
         var folders: [URL] = []
         for file in request.files {
-            for folder in [file.primaryFolder, file.backupFolder].compactMap({ $0 })
+            for folder in [file.primaryFolder] + file.allBackupFolders
             where seen.insert(folder.standardizedFileURL.path.lowercased()).inserted {
                 folders.append(folder)
             }

@@ -1592,3 +1592,254 @@ struct FullScreenVideoPlaybackTests {
         }
     }
 }
+
+@Suite("Full-screen zoom full-resolution pair cache")
+struct FullScreenZoomFullResCacheTests {
+    private static func makeSolidCGImage(width: Int = 64, height: Int = 48, red: CGFloat = 0.3) throws -> CGImage {
+        let cs = CGColorSpaceCreateDeviceRGB()
+        guard let ctx = CGContext(
+            data: nil,
+            width: width,
+            height: height,
+            bitsPerComponent: 8,
+            bytesPerRow: width * 4,
+            space: cs,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else {
+            throw CocoaError(.featureUnsupported)
+        }
+        ctx.setFillColor(CGColor(red: red, green: 0.4, blue: 0.6, alpha: 1))
+        ctx.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        guard let image = ctx.makeImage() else {
+            throw CocoaError(.featureUnsupported)
+        }
+        return image
+    }
+
+    @Test("Caches both original and edited hi-res variants simultaneously and replaces on URL change")
+    func cachesPairAndReplacesOnNewURL() throws {
+        let cache = FullScreenImageCache(memoryCoordinator: isolatedPrefetchCoordinator())
+        let urlA = URL(fileURLWithPath: "/virtual/zoom-photo-a.cr3")
+        let urlB = URL(fileURLWithPath: "/virtual/zoom-photo-b.cr3")
+        let origA = try Self.makeSolidCGImage(width: 80, height: 60, red: 0.1)
+        let editA = try Self.makeSolidCGImage(width: 80, height: 60, red: 0.9)
+        let origB = try Self.makeSolidCGImage(width: 90, height: 60, red: 0.5)
+
+        cache.storeFullRes(origA, for: urlA, orientation: 1, renderToken: nil, isEdited: false)
+        cache.storeFullRes(editA, for: urlA, orientation: 1, renderToken: "tok-1", isEdited: true)
+
+        #expect(cache.cachedFullResImage(for: urlA, orientation: 1, renderToken: nil, isEdited: false) === origA)
+        #expect(cache.cachedFullResImage(for: urlA, orientation: 1, renderToken: "tok-1", isEdited: true) === editA)
+        // Wrong orientation or render token misses cleanly.
+        #expect(cache.cachedFullResImage(for: urlA, orientation: 6, renderToken: nil, isEdited: false) == nil)
+        #expect(cache.cachedFullResImage(for: urlA, orientation: 1, renderToken: "tok-2", isEdited: true) == nil)
+
+        // Storing full-res for a new photo drops the previous photo's pair automatically.
+        cache.storeFullRes(origB, for: urlB, orientation: 1, renderToken: nil, isEdited: false)
+        #expect(cache.cachedFullResImage(for: urlA, orientation: 1, renderToken: nil, isEdited: false) == nil)
+        #expect(cache.cachedFullResImage(for: urlA, orientation: 1, renderToken: "tok-1", isEdited: true) == nil)
+        #expect(cache.cachedFullResImage(for: urlB, orientation: 1, renderToken: nil, isEdited: false) === origB)
+    }
+
+    @Test("Caches original, edited, and crop-only hi-res variants simultaneously for one photo")
+    func cachesOriginalEditedAndCropOnlySimultaneously() throws {
+        let cache = FullScreenImageCache(memoryCoordinator: isolatedPrefetchCoordinator())
+        let url = URL(fileURLWithPath: "/virtual/zoom-triple.cr3")
+        let original = try Self.makeSolidCGImage(width: 100, height: 80, red: 0.1)
+        let edited = try Self.makeSolidCGImage(width: 60, height: 50, red: 0.9)
+        let cropOnly = try Self.makeSolidCGImage(width: 60, height: 50, red: 0.4)
+
+        cache.storeFullRes(original, for: url, orientation: 1, renderToken: nil, isEdited: false)
+        cache.storeFullRes(edited, for: url, orientation: 1, renderToken: "tok-edited", isEdited: true)
+        cache.storeFullRes(cropOnly, for: url, orientation: 1, renderToken: "tok-crop-only", isEdited: true)
+
+        // All three variants remain resident so holding D (crop-only) or M/E (original) never evicts edited.
+        #expect(cache.cachedFullResImage(for: url, orientation: 1, renderToken: nil, isEdited: false) === original)
+        #expect(cache.cachedFullResImage(for: url, orientation: 1, renderToken: "tok-edited", isEdited: true) === edited)
+        #expect(cache.cachedFullResImage(for: url, orientation: 1, renderToken: "tok-crop-only", isEdited: true) === cropOnly)
+
+        // Invalidating edits drops both edited variants while preserving the original.
+        cache.invalidateEditedImage(for: url)
+        #expect(cache.cachedFullResImage(for: url, orientation: 1, renderToken: nil, isEdited: false) === original)
+        #expect(cache.cachedFullResImage(for: url, orientation: 1, renderToken: "tok-edited", isEdited: true) == nil)
+        #expect(cache.cachedFullResImage(for: url, orientation: 1, renderToken: "tok-crop-only", isEdited: true) == nil)
+    }
+
+    @Test("Foreground load joins an in-flight counterpart warm and survives waiter cancellation")
+    func foregroundCoalescesWithWarmAndSurvivesWaiterCancellation() async throws {
+        let cache = FullScreenImageCache(memoryCoordinator: isolatedPrefetchCoordinator())
+        let url = URL(fileURLWithPath: "/virtual/zoom-coalesce.cr3")
+        let original = try Self.makeSolidCGImage(width: 120, height: 80, red: 0.2)
+        let decodeCount = OSAllocatedUnfairLock(initialState: 0)
+        let entered = AsyncStream<Void>.makeStream()
+        let release = AsyncStream<Void>.makeStream()
+
+        // Start speculative counterpart warm.
+        cache.warmFullResImage(for: url, orientation: 1, renderToken: nil, isEdited: false) {
+            decodeCount.withLock { $0 += 1 }
+            entered.continuation.yield(())
+            for await _ in release.stream { break }
+            return original
+        }
+        for await _ in entered.stream { break }
+        #expect(cache.hasInFlightFullResTask(for: url, orientation: 1, renderToken: nil, isEdited: false))
+
+        // Cancelling neighbour prefetch (as E / hold D does) must NOT kill the active photo's warm.
+        cache.cancelAllPrefetch()
+        #expect(cache.hasInFlightFullResTask(for: url, orientation: 1, renderToken: nil, isEdited: false))
+
+        // A foreground waiter that cancels early (e.g. user released D quickly) must not cancel the decode.
+        let fleetingWaiter = Task {
+            await cache.loadOrAwaitFullResImage(for: url, orientation: 1, renderToken: nil, isEdited: false) {
+                decodeCount.withLock { $0 += 1 }
+                return original
+            }
+        }
+        await Task.yield()
+        fleetingWaiter.cancel()
+        _ = await fleetingWaiter.value
+
+        // A second foreground load joins the exact same in-flight task without starting a second decode.
+        let joinedWaiter = Task {
+            await cache.loadOrAwaitFullResImage(for: url, orientation: 1, renderToken: nil, isEdited: false) {
+                decodeCount.withLock { $0 += 1 }
+                return original
+            }
+        }
+        release.continuation.yield(())
+        release.continuation.finish()
+
+        let result = await joinedWaiter.value
+        #expect(result === original)
+        #expect(decodeCount.withLock { $0 } == 1)
+        #expect(cache.cachedFullResImage(for: url, orientation: 1, renderToken: nil, isEdited: false) === original)
+        entered.continuation.finish()
+    }
+
+    @Test("Invalidation, edit-only invalidation, and memory pressure clean up full-res pair appropriately")
+    func invalidationAndMemoryPressureLifecycle() async throws {
+        let coordinator = isolatedPrefetchCoordinator()
+        let cache = FullScreenImageCache(memoryCoordinator: coordinator)
+        let url = URL(fileURLWithPath: "/virtual/zoom-invalidation.cr3")
+        let original = try Self.makeSolidCGImage(width: 64, height: 64, red: 0.2)
+        let edited = try Self.makeSolidCGImage(width: 64, height: 64, red: 0.8)
+
+        cache.storeFullRes(original, for: url, orientation: 1, renderToken: nil, isEdited: false)
+        cache.storeFullRes(edited, for: url, orientation: 1, renderToken: "tok-a", isEdited: true)
+
+        // Edited-only invalidation drops only edited, preserving original.
+        cache.invalidateEditedImage(for: url)
+        #expect(cache.cachedFullResImage(for: url, orientation: 1, renderToken: nil, isEdited: false) === original)
+        #expect(cache.cachedFullResImage(for: url, orientation: 1, renderToken: "tok-a", isEdited: true) == nil)
+
+        // Warning pressure cancels speculative warms while keeping already-loaded full-res images.
+        let entered = AsyncStream<Void>.makeStream()
+        let warmCancelled = AsyncStream<Void>.makeStream()
+        cache.warmFullResImage(for: url, orientation: 1, renderToken: "tok-b", isEdited: true) {
+            entered.continuation.yield(())
+            await withTaskCancellationHandler {
+                try? await Task.sleep(for: .seconds(30))
+            } onCancel: {
+                warmCancelled.continuation.yield(())
+            }
+            return edited
+        }
+        for await _ in entered.stream { break }
+        coordinator.handleMemoryPressure(.warning)
+        for await _ in warmCancelled.stream { break }
+        #expect(!cache.hasInFlightFullResTask(for: url, orientation: 1, renderToken: "tok-b", isEdited: true))
+        #expect(cache.cachedFullResImage(for: url, orientation: 1, renderToken: nil, isEdited: false) === original)
+
+        // Critical pressure evicts the full-res pair completely.
+        coordinator.handleMemoryPressure(.critical)
+        #expect(cache.cachedFullResImage(for: url, orientation: 1, renderToken: nil, isEdited: false) == nil)
+
+        // Re-populate and verify full URL invalidation clears both variants.
+        cache.storeFullRes(original, for: url, orientation: 1, renderToken: nil, isEdited: false)
+        cache.storeFullRes(edited, for: url, orientation: 1, renderToken: "tok-b", isEdited: true)
+        cache.invalidateImage(for: url)
+        #expect(cache.cachedFullResImage(for: url, orientation: 1, renderToken: nil, isEdited: false) == nil)
+        #expect(cache.cachedFullResImage(for: url, orientation: 1, renderToken: "tok-b", isEdited: true) == nil)
+
+        entered.continuation.finish()
+        warmCancelled.continuation.finish()
+    }
+
+    @Test("FullScreenZoomHiResPolicy resolves display dimensions, threshold, and counterpart edit mode")
+    func zoomHiResPolicy() {
+        var croppedSettings = CameraRawSettings()
+        croppedSettings.crop = CameraRawCrop(top: 0.25, left: 0.25, bottom: 0.75, right: 0.75, angle: 0, hasCrop: true)
+
+        let uncropped = FullScreenZoomHiResPolicy.displayPixelSize(
+            pixelWidth: 8_000,
+            pixelHeight: 6_000,
+            fileOrientation: 1,
+            displayOrientation: 1,
+            cameraRaw: croppedSettings,
+            renderEdits: false
+        )
+        #expect(uncropped == CGSize(width: 8_000, height: 6_000))
+
+        let cropped = FullScreenZoomHiResPolicy.displayPixelSize(
+            pixelWidth: 8_000,
+            pixelHeight: 6_000,
+            fileOrientation: 1,
+            displayOrientation: 1,
+            cameraRaw: croppedSettings,
+            renderEdits: true
+        )
+        #expect(cropped == CGSize(width: 4_000, height: 3_000))
+
+        // On a 3456px Retina display (1.5x = 5184px), uncropped needs full-res while 50% crop does not.
+        #expect(FullScreenZoomHiResPolicy.needsFullResolution(sourcePixelSize: uncropped, screenMaxPx: 3_456))
+        #expect(!FullScreenZoomHiResPolicy.needsFullResolution(sourcePixelSize: cropped, screenMaxPx: 3_456))
+
+        // Sidecar-rotated portrait swap adjusts dimensions.
+        let rotated = FullScreenZoomHiResPolicy.displayPixelSize(
+            pixelWidth: 6_000,
+            pixelHeight: 4_000,
+            fileOrientation: 1,
+            displayOrientation: 6,
+            cameraRaw: nil,
+            renderEdits: false
+        )
+        #expect(rotated == CGSize(width: 4_000, height: 6_000))
+
+        // Counterpart warming triggers only for supported photos with edits.
+        #expect(FullScreenZoomHiResPolicy.counterpartRenderEdits(
+            currentRenderEdits: true, isSupportedPhoto: true, editedCameraRaw: croppedSettings
+        ) == false)
+        #expect(FullScreenZoomHiResPolicy.counterpartRenderEdits(
+            currentRenderEdits: false, isSupportedPhoto: true, editedCameraRaw: croppedSettings
+        ) == true)
+        #expect(FullScreenZoomHiResPolicy.counterpartRenderEdits(
+            currentRenderEdits: true, isSupportedPhoto: true, editedCameraRaw: nil
+        ) == nil)
+        #expect(FullScreenZoomHiResPolicy.counterpartRenderEdits(
+            currentRenderEdits: true, isSupportedPhoto: false, editedCameraRaw: croppedSettings
+        ) == nil)
+
+        // Multi-mode counterpart warming warms crop-only + original only when develop + crop both exist.
+        var editedAndCropped = croppedSettings
+        editedAndCropped.exposure2012 = 1.0
+        #expect(FullScreenZoomHiResPolicy.counterpartEditModes(
+            currentMode: .edited, isSupportedPhoto: true, rawEditedSettings: editedAndCropped, isNativeHDR: false
+        ) == [.cropOnly, .original])
+        #expect(FullScreenZoomHiResPolicy.counterpartEditModes(
+            currentMode: .cropOnly, isSupportedPhoto: true, rawEditedSettings: editedAndCropped, isNativeHDR: false
+        ) == [.edited, .original])
+        #expect(FullScreenZoomHiResPolicy.counterpartEditModes(
+            currentMode: .original, isSupportedPhoto: true, rawEditedSettings: editedAndCropped, isNativeHDR: false
+        ) == [.edited, .cropOnly])
+
+        // Crop-only or develop-only photos skip redundant cropOnly warming.
+        #expect(FullScreenZoomHiResPolicy.counterpartEditModes(
+            currentMode: .edited, isSupportedPhoto: true, rawEditedSettings: croppedSettings, isNativeHDR: false
+        ) == [.original])
+        var developOnly = CameraRawSettings()
+        developOnly.exposure2012 = 0.75
+        #expect(FullScreenZoomHiResPolicy.counterpartEditModes(
+            currentMode: .edited, isSupportedPhoto: true, rawEditedSettings: developOnly, isNativeHDR: false
+        ) == [.original])
+    }
+}

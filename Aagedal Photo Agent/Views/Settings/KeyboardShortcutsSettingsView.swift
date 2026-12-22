@@ -44,6 +44,8 @@ struct KeyboardShortcutsSettingsView: View {
             ("⌥S", "Toggle Scaling Filter"),
             ("F", "Toggle Face Rectangles"),
             ("E", "Toggle Edit Rendering"),
+            ("M (hold)", "Before / Original (Uncropped)"),
+            ("D (hold)", "Mute Develop Adjustments (Keep Crop)"),
             ("Arrow Keys", "Navigate Images"),
             ("Scroll Wheel", "Zoom at Cursor"),
         ]),

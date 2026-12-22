@@ -2606,6 +2606,9 @@ struct ImportWorkflowRegressionTests {
         UserDefaultsKeys.importVerificationMode,
         UserDefaultsKeys.importSkipPreviouslyImported,
         UserDefaultsKeys.importSortByDate,
+        UserDefaultsKeys.importProcessVariables,
+        UserDefaultsKeys.creatorInitials,
+        UserDefaultsKeys.addJobIdToKeywords,
         UserDefaultsKeys.metadataWritePreset,
     ]
 
@@ -3086,6 +3089,9 @@ struct ImportDataSafetyTests {
         UserDefaultsKeys.importVerificationMode,
         UserDefaultsKeys.importSkipPreviouslyImported,
         UserDefaultsKeys.importSortByDate,
+        UserDefaultsKeys.importProcessVariables,
+        UserDefaultsKeys.creatorInitials,
+        UserDefaultsKeys.addJobIdToKeywords,
         UserDefaultsKeys.metadataWritePreset,
     ]
 
@@ -3799,6 +3805,298 @@ struct ImportDataSafetyTests {
             ["A.ARW", "A.JPG", "C.JPG"], ["B.ARW", "B.JPG"],
         ])
         #expect(ImportViewModel.exposures(inChronologicalFiles: files).count == 3)
+    }
+
+    @Test("Automatic variable processing preference persists across init and reset, and processInstantly templates enable it")
+    func processVariablesPreferencePersistenceAndTemplates() async {
+        await withRestoredDefaults {
+            AppDefaults.store.removeObject(forKey: UserDefaultsKeys.importProcessVariables)
+
+            let initial = ImportViewModel(readService: SwiftExifReadService(), writeEngine: SwiftExifWriteEngine())
+            #expect(!initial.configuration.processVariables)
+
+            initial.configuration.processVariables = true
+            #expect(AppDefaults.store.bool(forKey: UserDefaultsKeys.importProcessVariables))
+
+            // A new ImportViewModel restores the saved preference.
+            let restored = ImportViewModel(readService: SwiftExifReadService(), writeEngine: SwiftExifWriteEngine())
+            #expect(restored.configuration.processVariables)
+
+            // Reset preserves the preference across import sessions.
+            restored.reset()
+            #expect(restored.configuration.processVariables)
+
+            // Turning it off persists false; applying a processInstantly template turns it back on.
+            restored.configuration.processVariables = false
+            #expect(!AppDefaults.store.bool(forKey: UserDefaultsKeys.importProcessVariables))
+
+            let plainTemplate = MetadataTemplate(
+                name: "Plain",
+                fields: [TemplateField(fieldKey: "description", templateValue: "Photo {filename}")],
+                processInstantly: false
+            )
+            restored.applyTemplate(plainTemplate)
+            #expect(!restored.configuration.processVariables)
+
+            let instantTemplate = MetadataTemplate(
+                name: "Instant",
+                fields: [TemplateField(fieldKey: "description", templateValue: "Photo {filename}")],
+                processInstantly: true
+            )
+            restored.applyTemplate(instantTemplate)
+            #expect(restored.configuration.processVariables)
+        }
+    }
+
+    @Test("Automatic variable processing resolves {filename}, {seq}, {initials}, and job ID keywords on import")
+    func importAutomaticallyProcessesVariablesWhenEnabled() async throws {
+        try await withRestoredDefaults {
+            AppDefaults.store.set(MetadataWritePreset.professional.rawValue, forKey: UserDefaultsKeys.metadataWritePreset)
+            AppDefaults.store.set("TA", forKey: UserDefaultsKeys.creatorInitials)
+            AppDefaults.store.set(true, forKey: UserDefaultsKeys.addJobIdToKeywords)
+
+            let root = try makeRoot("ImportAutoVariables")
+            defer { try? FileManager.default.removeItem(at: root) }
+            let card = try folder(root, "card")
+            let photos = try folder(root, "photos")
+            let first = card.appendingPathComponent("IMG_001.JPG")
+            let second = card.appendingPathComponent("IMG_002.JPG")
+            try writeJPEG(to: first)
+            try writeJPEG(to: second)
+
+            // Enabled: variables resolve per file.
+            let enabledWriter = ImportRecordingWriteEngine()
+            let enabledVM = makeViewModel(
+                card: card, photos: photos, title: "VarsOn", policy: .renameWithSuffix,
+                writeEngine: enabledWriter, c2paDetector: { _ in false }
+            )
+            enabledVM.configuration.applyMetadata = true
+            enabledVM.configuration.processVariables = true
+            enabledVM.configuration.metadata.description = "Frame {filename} #{seq:3} by {initials}"
+            enabledVM.configuration.metadata.jobId = "JOB-{initials}-{seq:2}"
+            enabledVM.sourceFiles = [first, second]
+
+            enabledVM.startImport()
+            try await waitForCompletion(enabledVM)
+
+            #expect(enabledVM.importPhase == .complete)
+            #expect(enabledWriter.writtenURLs.count == 2)
+            #expect(enabledWriter.lastFields[.description] == "Frame IMG_002 #002 by TA")
+            #expect(enabledWriter.lastFields[.transmissionReference] == "JOB-TA-02")
+            #expect(enabledWriter.lastFields[.subject]?.contains("JOB-TA-02") == true)
+
+            // Disabled: literal placeholders are preserved unchanged.
+            let disabledWriter = ImportRecordingWriteEngine()
+            let disabledVM = makeViewModel(
+                card: card, photos: photos, title: "VarsOff", policy: .renameWithSuffix,
+                writeEngine: disabledWriter, c2paDetector: { _ in false }
+            )
+            disabledVM.configuration.applyMetadata = true
+            disabledVM.configuration.processVariables = false
+            disabledVM.configuration.metadata.description = "Frame {filename} #{seq:3} by {initials}"
+            disabledVM.sourceFiles = [first]
+
+            disabledVM.startImport()
+            try await waitForCompletion(disabledVM)
+
+            #expect(disabledVM.importPhase == .complete)
+            #expect(disabledWriter.lastFields[.description] == "Frame {filename} #{seq:3} by {initials}")
+            try await Task.sleep(for: .milliseconds(300))
+        }
+    }
+
+    @Test("Automatic variable processing resolves Planned Mission metadata variables even when manual metadata is off")
+    func importProcessesPlannedMissionVariablesWithoutManualMetadata() async throws {
+        try await withRestoredDefaults {
+            AppDefaults.store.set(MetadataWritePreset.professional.rawValue, forKey: UserDefaultsKeys.metadataWritePreset)
+            AppDefaults.store.set("TA", forKey: UserDefaultsKeys.creatorInitials)
+            AppDefaults.store.set(false, forKey: UserDefaultsKeys.addJobIdToKeywords)
+
+            let root = try makeRoot("ImportMissionVariables")
+            defer { try? FileManager.default.removeItem(at: root) }
+            let card = try folder(root, "card")
+            let photos = try folder(root, "photos")
+            let source = card.appendingPathComponent("MATCH_042.JPG")
+            try writeJPEG(to: source)
+
+            var missionMeta = IPTCMetadata()
+            missionMeta.title = "Match {seq:2}"
+            missionMeta.description = "Shot {filename} ({initials})"
+            let mission = PlannedMission(
+                title: "Cup Final",
+                startDate: Date(),
+                endDate: Date().addingTimeInterval(3600),
+                metadata: missionMeta
+            )
+            let store = MissionPlanStore.shared
+            await store.loadIfNeeded()
+            _ = store.upsert(mission, syncLinkedFolders: false)
+            defer { store.delete(id: mission.id) }
+
+            let writer = ImportRecordingWriteEngine()
+            let viewModel = makeViewModel(
+                card: card, photos: photos, title: "MissionVars", policy: .renameWithSuffix,
+                writeEngine: writer, c2paDetector: { _ in false }
+            )
+            viewModel.configuration.applyMetadata = false
+            viewModel.configuration.processVariables = true
+            viewModel.applyFlatMission(mission)
+            viewModel.sourceFiles = [source]
+
+            viewModel.startImport()
+            try await waitForCompletion(viewModel)
+
+            #expect(viewModel.importPhase == .complete)
+            #expect(writer.writtenURLs.count == 1)
+            #expect(writer.lastFields[.headline] == "Match 01")
+            #expect(writer.lastFields[.description] == "Shot MATCH_042 (TA)")
+            try await Task.sleep(for: .milliseconds(300))
+        }
+    }
+
+    @Test("Importing from three memory cards deduplicates copies across cards and imports every unique photo")
+    func importFromThreeMemoryCards() async throws {
+        try await withRestoredDefaults {
+            let root = try makeRoot("ImportThreeCards")
+            defer { try? FileManager.default.removeItem(at: root) }
+            let card1 = try folder(root, "card1")
+            let card2 = try folder(root, "card2")
+            let card3 = try folder(root, "card3")
+            let photos = try folder(root, "photos")
+
+            let shot1 = card1.appendingPathComponent("SHOT_001.JPG")
+            let shot2 = card2.appendingPathComponent("SHOT_002.JPG")
+            let dupOfShot2 = card3.appendingPathComponent("SHOT_002.JPG")
+            let shot3 = card3.appendingPathComponent("SHOT_003.JPG")
+            try writeJPEG(to: shot1)
+            try writeJPEG(to: shot2)
+            try FileManager.default.copyItem(at: shot2, to: dupOfShot2)
+            try writeJPEG(to: shot3)
+
+            let viewModel = makeViewModel(
+                card: card1, photos: photos, title: "ThreeCards", policy: .renameWithSuffix,
+                c2paDetector: { _ in false }
+            )
+            viewModel.setPrimarySource(card1)
+            viewModel.addAdditionalSources([card2, card3])
+
+            // Wait for source scanning and cross-source deduplication to complete.
+            for _ in 0..<400 where viewModel.importPhase == .scanning
+                || viewModel.isDiscoveringVoiceMemoSource
+                || viewModel.isScanningVoiceMemoSource {
+                try await Task.sleep(for: .milliseconds(10))
+            }
+
+            #expect(viewModel.configuration.additionalSourceURLs.count == 2)
+            #expect(Set(viewModel.allSourceImages.map(\.lastPathComponent)) == ["SHOT_001.JPG", "SHOT_002.JPG", "SHOT_003.JPG"])
+            #expect(viewModel.allSourceImages.count == 3)
+            #expect(viewModel.crossSourceDuplicateFiles.count == 1)
+
+            viewModel.startImport()
+            try await waitForCompletion(viewModel)
+
+            #expect(viewModel.importPhase == .complete)
+            #expect(viewModel.copiedFiles == 3)
+            let dest = viewModel.configuration.destinationFolderURL
+            #expect(FileManager.default.fileExists(atPath: dest.appendingPathComponent("SHOT_001.JPG").path))
+            #expect(FileManager.default.fileExists(atPath: dest.appendingPathComponent("SHOT_002.JPG").path))
+            #expect(FileManager.default.fileExists(atPath: dest.appendingPathComponent("SHOT_003.JPG").path))
+            try await Task.sleep(for: .milliseconds(300))
+        }
+    }
+
+    @Test("Importing with multiple backup destinations copies photos and XMP sidecars to every backup and persists bookmarks")
+    func importWithMultipleBackupDestinations() async throws {
+        try await withRestoredDefaults {
+            let root = try makeRoot("ImportMultiBackup")
+            defer { try? FileManager.default.removeItem(at: root) }
+            let card = try folder(root, "card")
+            let photos = try folder(root, "photos")
+            let backup1 = try folder(root, "backup1")
+            let backup2 = try folder(root, "backup2")
+
+            let shot = card.appendingPathComponent("FRAME_10.JPG")
+            try writeJPEG(to: shot)
+            try Data("<x:xmpmeta>sidecar</x:xmpmeta>".utf8).write(to: card.appendingPathComponent("FRAME_10.xmp"))
+
+            let suiteName = "ImportMultiBackup.\(UUID().uuidString)"
+            let isolatedDefaults = try #require(UserDefaults(suiteName: suiteName))
+            defer { isolatedDefaults.removePersistentDomain(forName: suiteName) }
+
+            let bookmarkService = ImportDestinationBookmarkService(
+                access: ImportDestinationBookmarkAccess(
+                    resolve: { data in
+                        guard let path = String(data: data, encoding: .utf8) else {
+                            throw CocoaError(.fileReadUnknown)
+                        }
+                        return ImportDestinationBookmarkResolution(
+                            url: URL(fileURLWithPath: path, isDirectory: true),
+                            isStale: false
+                        )
+                    },
+                    startAccessing: { _ in true },
+                    stopAccessing: { _ in },
+                    create: { url in
+                        Data(url.path.utf8)
+                    }
+                )
+            )
+
+            let viewModel = ImportViewModel(
+                readService: SwiftExifReadService(),
+                writeEngine: SwiftExifWriteEngine(),
+                bookmarkDefaults: isolatedDefaults,
+                destinationBookmarkService: bookmarkService,
+                c2paDetector: { _ in false }
+            )
+            viewModel.configuration.sourceURL = card
+            viewModel.configuration.destinationBaseURL = photos
+            viewModel.configuration.importTitle = "MultiBackup"
+            viewModel.configuration.fileTypeFilter = .jpegOnly
+            viewModel.configuration.conflictPolicy = .renameWithSuffix
+            viewModel.configuration.createSubFolders = false
+            viewModel.configuration.verificationMode = .on
+            viewModel.configuration.skipPreviouslyImported = false
+            viewModel.sortByDate = false
+            await viewModel.addBackupDestinationURL(backup1)
+            await viewModel.addBackupDestinationURL(backup2)
+            viewModel.setBackupVerifyAfterWrite(false, at: 1)
+            viewModel.sourceFiles = [shot]
+
+            #expect(viewModel.configuration.backupDestinations.count == 2)
+            #expect(viewModel.configuration.backupDestinations[0].verifyAfterWrite == true)
+            #expect(viewModel.configuration.backupDestinations[1].verifyAfterWrite == false)
+
+            viewModel.startImport()
+            try await waitForCompletion(viewModel)
+
+            #expect(viewModel.importPhase == .complete)
+            #expect(viewModel.copiedFiles == 1)
+            #expect(viewModel.backupCopiedFiles == 2)
+            #expect(viewModel.backupFailedFiles == 0)
+
+            let folderName = viewModel.configuration.destinationFolderName
+            for destRoot in [photos, backup1, backup2] {
+                let folder = destRoot.appendingPathComponent(folderName)
+                #expect(FileManager.default.fileExists(atPath: folder.appendingPathComponent("FRAME_10.JPG").path))
+                #expect(FileManager.default.fileExists(atPath: folder.appendingPathComponent("FRAME_10.xmp").path))
+            }
+
+            // A freshly initialized ImportViewModel restores both backup destinations and their verify flags.
+            let reloaded = ImportViewModel(
+                readService: SwiftExifReadService(),
+                writeEngine: SwiftExifWriteEngine(),
+                bookmarkDefaults: isolatedDefaults,
+                destinationBookmarkService: bookmarkService
+            )
+            await reloaded.waitForDestinationBookmarkRestoration()
+            #expect(reloaded.configuration.backupDestinations.count == 2)
+            #expect(reloaded.configuration.backupDestinations[0].url.standardizedFileURL == backup1.standardizedFileURL)
+            #expect(reloaded.configuration.backupDestinations[0].verifyAfterWrite == true)
+            #expect(reloaded.configuration.backupDestinations[1].url.standardizedFileURL == backup2.standardizedFileURL)
+            #expect(reloaded.configuration.backupDestinations[1].verifyAfterWrite == false)
+            try await Task.sleep(for: .milliseconds(300))
+        }
     }
 }
 

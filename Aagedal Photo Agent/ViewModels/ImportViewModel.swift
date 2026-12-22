@@ -35,10 +35,16 @@ struct ImportFailureRecord: Identifiable, Sendable, Hashable {
 }
 
 struct ImportOverwriteExpectation: Sendable, Hashable {
+    struct BackupExpectation: Sendable, Hashable {
+        let path: String
+        let exists: Bool
+    }
+
     let primaryPath: String
     let primaryExists: Bool
     let backupPath: String?
     let backupExists: Bool?
+    var additionalBackups: [BackupExpectation] = []
     let isSkipped: Bool
 }
 
@@ -48,9 +54,20 @@ struct ImportOverwritePreflight: Identifiable, Sendable, Equatable {
     let backupCollisionCount: Int
     let primaryRoot: URL
     let backupRoot: URL?
+    var backupRoots: [URL] = []
     let signature: [ImportOverwriteExpectation]
 
     var totalCollisionCount: Int { primaryCollisionCount + backupCollisionCount }
+
+    var allBackupRoots: [URL] {
+        if !backupRoots.isEmpty { return backupRoots }
+        return backupRoot.map { [$0] } ?? []
+    }
+}
+
+nonisolated private struct StoredBackupBookmark: Codable, Sendable {
+    let bookmarkData: Data
+    let verifyAfterWrite: Bool
 }
 
 nonisolated struct ImportDestinationBookmarkResolution: Sendable, Equatable {
@@ -714,6 +731,11 @@ final class ImportViewModel {
     private(set) var ignoredSourceFiles: [URL] = []
     @ObservationIgnored private var ignoredPrimarySourceFiles: [URL] = []
     @ObservationIgnored private var ignoredSecondSourceFiles: [URL] = []
+    @ObservationIgnored private var additionalSourceFilesByRoot: [URL: [URL]] = [:]
+    @ObservationIgnored private var ignoredAdditionalSourceFilesByRoot: [URL: [URL]] = [:]
+    @ObservationIgnored private var additionalSourceScanTasks: [URL: Task<Void, Never>] = [:]
+    var additionalSourceScanProgressByRoot: [URL: ImportSourceDiscoveryProgress] = [:]
+    var discoveringAdditionalSourceRoots: Set<URL> = []
     var sourceScanProgress = ImportSourceDiscoveryProgress()
     var voiceMemoSourceScanProgress = ImportSourceDiscoveryProgress()
     var isDiscoveringVoiceMemoSource: Bool = false
@@ -866,6 +888,7 @@ final class ImportViewModel {
     @ObservationIgnored private var destinationBookmarkRequestID: UUID?
     @ObservationIgnored private var backupBookmarkTask: Task<Void, Never>?
     @ObservationIgnored private var backupBookmarkRequestID: UUID?
+    @ObservationIgnored private var backupBookmarkDataByPath: [String: Data] = [:]
     private let importLog = Logger(subsystem: "com.aagedal.photo-agent", category: "Import")
 
     init(
@@ -939,6 +962,9 @@ final class ImportViewModel {
         if AppDefaults.store.object(forKey: UserDefaultsKeys.importAutoFaceScan) != nil {
             self.configuration.autoFaceScanAfterImport = AppDefaults.store.bool(forKey: UserDefaultsKeys.importAutoFaceScan)
         }
+        if AppDefaults.store.object(forKey: UserDefaultsKeys.importProcessVariables) != nil {
+            self.configuration.processVariables = AppDefaults.store.bool(forKey: UserDefaultsKeys.importProcessVariables)
+        }
         scheduleDestinationBookmarkLoad()
         scheduleBackupBookmarkLoad()
     }
@@ -946,6 +972,7 @@ final class ImportViewModel {
     deinit {
         scanTask?.cancel()
         voiceMemoScanTask?.cancel()
+        for task in additionalSourceScanTasks.values { task.cancel() }
         voiceMemoAssociationTask?.cancel()
         dateScanTask?.cancel()
         folderSuggestionTask?.cancel()
@@ -1032,10 +1059,16 @@ final class ImportViewModel {
         ignoredSourceFiles = ignoredPrimarySourceFiles + ignoredSecondSourceFiles
     }
 
-    /// Explains why the second card's copies of first-card files aren't counted, or nil.
+    /// Explains why copies on additional cards aren't counted twice, or nil.
     var crossSourceDuplicatesNotice: String? {
         let count = crossSourceDuplicateFiles.count
         guard count > 0 else { return nil }
+        let multiExtra = configuration.additionalSourceURLs.count > 1
+        if multiExtra {
+            return count == 1
+                ? "1 file on an additional source is a copy of an earlier file and is imported once."
+                : "\(count) files on additional sources are copies of earlier files and are imported once."
+        }
         return count == 1
             ? "1 file on the second source is a copy of one on the first and is imported once."
             : "\(count) files on the second source are copies of ones on the first and are imported once."
@@ -1110,10 +1143,13 @@ final class ImportViewModel {
         if let primary = result.primaryURL {
             destinations.append((sidecars.sidecarURL(for: primary), result.wasReplaced))
         }
-        if let backup = result.backup, case let .copied(backupURL, _, backupReplaced, _) = backup {
-            switch result.backupVerification {
-            case .mismatch, .failed: break
-            case .verified, .skipped, nil: destinations.append((sidecars.sidecarURL(for: backupURL), backupReplaced))
+        for backupLeg in result.allBackupResults {
+            if case let .copied(backupURL, _, backupReplaced, _) = backupLeg.outcome {
+                switch backupLeg.verification {
+                case .mismatch, .failed: break
+                case .verified, .skipped:
+                    destinations.append((sidecars.sidecarURL(for: backupURL), backupReplaced))
+                }
             }
         }
 
@@ -1250,6 +1286,17 @@ final class ImportViewModel {
         panel.message = "Select a memory card or folder to import photos from"
 
         guard panel.runModal() == .OK, let url = panel.url else { return }
+        setPrimarySource(url)
+    }
+
+    func setPrimarySource(_ url: URL) {
+        let standardized = url.standardizedFileURL
+        // If this folder was previously listed as an additional source, promote it cleanly.
+        if let existingIndex = configuration.additionalSourceURLs.firstIndex(where: {
+            $0.standardizedFileURL == standardized
+        }) {
+            removeAdditionalSource(at: existingIndex)
+        }
         configuration.sourceURL = url
         scanSource(url: url)
     }
@@ -1307,6 +1354,84 @@ final class ImportViewModel {
         }
     }
 
+    /// Selects one or more additional memory cards or media folders. Their images follow the
+    /// same RAW/JPEG import filter as the primary source, and any Sony WAVs participate in
+    /// exposure association.
+    func addAdditionalSource() {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.allowsMultipleSelection = true
+        panel.message = "Select one or more additional memory cards or media folders"
+
+        guard panel.runModal() == .OK else { return }
+        addAdditionalSources(panel.urls)
+    }
+
+    func addAdditionalSources(_ urls: [URL]) {
+        for url in urls {
+            let standardized = url.standardizedFileURL
+            if configuration.sourceURL == nil {
+                configuration.sourceURL = url
+                scanSource(url: url)
+                continue
+            }
+            guard configuration.sourceURL?.standardizedFileURL != standardized,
+                  !configuration.additionalSourceURLs.contains(where: { $0.standardizedFileURL == standardized }) else {
+                continue
+            }
+            configuration.additionalSourceURLs.append(url)
+            scanAdditionalSource(url: url)
+        }
+    }
+
+    func changeAdditionalSource(at index: Int) {
+        guard configuration.additionalSourceURLs.indices.contains(index) else { return }
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.allowsMultipleSelection = false
+        panel.message = "Select a replacement memory card or media folder"
+
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        replaceAdditionalSource(at: index, with: url)
+    }
+
+    func replaceAdditionalSource(at index: Int, with url: URL) {
+        guard configuration.additionalSourceURLs.indices.contains(index) else { return }
+        let standardizedNew = url.standardizedFileURL
+        if configuration.sourceURL?.standardizedFileURL == standardizedNew { return }
+        if configuration.additionalSourceURLs.enumerated().contains(where: { $0.offset != index && $0.element.standardizedFileURL == standardizedNew }) {
+            return
+        }
+        let oldRoot = configuration.additionalSourceURLs[index].standardizedFileURL
+        additionalSourceScanTasks.removeValue(forKey: oldRoot)?.cancel()
+        additionalSourceFilesByRoot.removeValue(forKey: oldRoot)
+        ignoredAdditionalSourceFilesByRoot.removeValue(forKey: oldRoot)
+        additionalSourceScanProgressByRoot.removeValue(forKey: oldRoot)
+        discoveringAdditionalSourceRoots.remove(oldRoot)
+
+        configuration.additionalSourceURLs[index] = url
+        rebuildAdditionalSourceAggregates()
+        scanAdditionalSource(url: url)
+    }
+
+    func removeAdditionalSource(at index: Int) {
+        guard configuration.additionalSourceURLs.indices.contains(index) else { return }
+        let removed = configuration.additionalSourceURLs.remove(at: index)
+        let root = removed.standardizedFileURL
+        additionalSourceScanTasks.removeValue(forKey: root)?.cancel()
+        additionalSourceFilesByRoot.removeValue(forKey: root)
+        ignoredAdditionalSourceFilesByRoot.removeValue(forKey: root)
+        additionalSourceScanProgressByRoot.removeValue(forKey: root)
+        discoveringAdditionalSourceRoots.remove(root)
+        rebuildAdditionalSourceAggregates()
+        refreshVoiceMemoAssociations()
+        if sortByDate {
+            scanCaptureDates()
+        }
+    }
+
     /// Selects an optional second media source. Its images follow the same RAW/JPEG import filter
     /// as the first source, and any Sony WAVs participate in exposure association.
     func selectVoiceMemoSource() {
@@ -1321,14 +1446,23 @@ final class ImportViewModel {
     }
 
     func setVoiceMemoSource(_ url: URL) {
-        configuration.voiceMemoSourceURL = url
-        scanVoiceMemoSource(url: url)
+        if configuration.additionalSourceURLs.isEmpty {
+            addAdditionalSources([url])
+        } else {
+            replaceAdditionalSource(at: 0, with: url)
+        }
     }
 
     func clearVoiceMemoSource() {
         voiceMemoScanTask?.cancel()
+        for task in additionalSourceScanTasks.values { task.cancel() }
+        additionalSourceScanTasks.removeAll()
         voiceMemoAssociationTask?.cancel()
-        configuration.voiceMemoSourceURL = nil
+        configuration.additionalSourceURLs = []
+        additionalSourceFilesByRoot.removeAll()
+        ignoredAdditionalSourceFilesByRoot.removeAll()
+        additionalSourceScanProgressByRoot.removeAll()
+        discoveringAdditionalSourceRoots.removeAll()
         voiceMemoSourceFiles = []
         ignoredSecondSourceFiles = []
         refreshIgnoredSourceFiles()
@@ -1340,26 +1474,55 @@ final class ImportViewModel {
         }
     }
 
-    private func scanVoiceMemoSource(url: URL) {
-        voiceMemoScanTask?.cancel()
+    private func rebuildAdditionalSourceAggregates() {
+        let orderedRoots = configuration.additionalSourceURLs.map(\.standardizedFileURL)
+        let combinedFiles = orderedRoots.flatMap { additionalSourceFilesByRoot[$0] ?? [] }
+        let combinedIgnored = orderedRoots.flatMap { ignoredAdditionalSourceFilesByRoot[$0] ?? [] }
+        ignoredSecondSourceFiles = combinedIgnored
+        refreshIgnoredSourceFiles()
+        voiceMemoSourceFiles = combinedFiles.sorted {
+            $0.path.localizedStandardCompare($1.path) == .orderedAscending
+        }
+        isDiscoveringVoiceMemoSource = !discoveringAdditionalSourceRoots.isEmpty
+        var totalDiscovered = 0
+        var totalImages = 0
+        var totalWAVs = 0
+        for root in orderedRoots {
+            if let progress = additionalSourceScanProgressByRoot[root] {
+                totalDiscovered += progress.discoveredFileCount
+                totalImages += progress.supportedImageCount
+                totalWAVs += progress.wavFileCount
+            }
+        }
+        voiceMemoSourceScanProgress = ImportSourceDiscoveryProgress(
+            discoveredFileCount: totalDiscovered,
+            supportedImageCount: totalImages,
+            wavFileCount: totalWAVs
+        )
+    }
+
+    private func scanAdditionalSource(url: URL) {
+        let root = url.standardizedFileURL
+        additionalSourceScanTasks.removeValue(forKey: root)?.cancel()
         voiceMemoAssociationTask?.cancel()
         voiceMemoAssociationRequestID = UUID()
-        voiceMemoSourceFiles = []
-        ignoredSecondSourceFiles = []
-        refreshIgnoredSourceFiles()
+        additionalSourceFilesByRoot.removeValue(forKey: root)
+        ignoredAdditionalSourceFilesByRoot.removeValue(forKey: root)
+        additionalSourceScanProgressByRoot[root] = ImportSourceDiscoveryProgress()
+        discoveringAdditionalSourceRoots.insert(root)
         voiceMemoAssociationReport = nil
         canonicalVoiceMemoImageURLBySource = [:]
-        voiceMemoSourceScanProgress = ImportSourceDiscoveryProgress()
-        isDiscoveringVoiceMemoSource = true
+        rebuildAdditionalSourceAggregates()
         isScanningVoiceMemoSource = true
 
-        voiceMemoScanTask = Task(priority: .userInitiated) { [sourceDiscoveryService] in
+        let task = Task(priority: .userInitiated) { [sourceDiscoveryService] in
             do {
                 let allURLs = try await sourceDiscoveryService.discoverFiles(at: url) { progress in
                     await MainActor.run {
-                        guard self.configuration.voiceMemoSourceURL == url,
-                              self.isDiscoveringVoiceMemoSource else { return }
-                        self.voiceMemoSourceScanProgress = progress
+                        guard self.configuration.additionalSourceURLs.contains(where: { $0.standardizedFileURL == root }),
+                              self.discoveringAdditionalSourceRoots.contains(root) else { return }
+                        self.additionalSourceScanProgressByRoot[root] = progress
+                        self.rebuildAdditionalSourceAggregates()
                     }
                 }
                 let files = allURLs.filter {
@@ -1367,26 +1530,35 @@ final class ImportViewModel {
                         || $0.pathExtension.caseInsensitiveCompare("wav") == .orderedSame
                 }
                 try Task.checkCancellation()
-                guard self.configuration.voiceMemoSourceURL == url else { return }
-                self.isDiscoveringVoiceMemoSource = false
-                self.ignoredSecondSourceFiles = Self.unsupportedFiles(in: allURLs)
-                self.refreshIgnoredSourceFiles()
-                self.voiceMemoSourceFiles = files.sorted {
+                guard self.configuration.additionalSourceURLs.contains(where: { $0.standardizedFileURL == root }) else { return }
+                self.discoveringAdditionalSourceRoots.remove(root)
+                self.additionalSourceScanTasks.removeValue(forKey: root)
+                self.ignoredAdditionalSourceFilesByRoot[root] = Self.unsupportedFiles(in: allURLs)
+                self.additionalSourceFilesByRoot[root] = files.sorted {
                     $0.path.localizedStandardCompare($1.path) == .orderedAscending
                 }
-                self.refreshVoiceMemoAssociations()
-                if self.sortByDate {
-                    self.scanCaptureDates()
+                self.rebuildAdditionalSourceAggregates()
+                if self.discoveringAdditionalSourceRoots.isEmpty {
+                    self.refreshVoiceMemoAssociations()
+                    if self.sortByDate {
+                        self.scanCaptureDates()
+                    }
                 }
             } catch is CancellationError {
                 return
             } catch {
-                guard self.configuration.voiceMemoSourceURL == url else { return }
-                self.isDiscoveringVoiceMemoSource = false
-                self.isScanningVoiceMemoSource = false
+                guard self.configuration.additionalSourceURLs.contains(where: { $0.standardizedFileURL == root }) else { return }
+                self.discoveringAdditionalSourceRoots.remove(root)
+                self.additionalSourceScanTasks.removeValue(forKey: root)
+                self.rebuildAdditionalSourceAggregates()
+                if self.discoveringAdditionalSourceRoots.isEmpty {
+                    self.isScanningVoiceMemoSource = false
+                }
                 self.errorMessage = error.localizedDescription
             }
         }
+        additionalSourceScanTasks[root] = task
+        voiceMemoScanTask = task
     }
 
     private func refreshVoiceMemoAssociations() {
@@ -1397,8 +1569,10 @@ final class ImportViewModel {
         let primaryMemoFiles = sourceVoiceMemoFiles
         let secondSourceFiles = voiceMemoSourceFiles
         let primaryRoot = configuration.sourceURL
-        let companionRoot = configuration.voiceMemoSourceURL
-        let checksDuplicates = !secondSourceFiles.isEmpty && !(primaryFiles.isEmpty && primaryMemoFiles.isEmpty)
+        let companionRoot = configuration.additionalSourceURLs.first
+        let extraCompanionRoots = Array(configuration.additionalSourceURLs.dropFirst())
+        let checksDuplicates = !secondSourceFiles.isEmpty
+            && (!(primaryFiles.isEmpty && primaryMemoFiles.isEmpty) || configuration.additionalSourceURLs.count > 1)
         if !checksDuplicates, !crossSourceDuplicateFiles.isEmpty {
             crossSourceDuplicateFiles = []
         }
@@ -1417,13 +1591,14 @@ final class ImportViewModel {
         voiceMemoAssociationTask = Task(priority: .userInitiated) { [voiceMemoAssociationScanService] in
             var companionFiles = secondSourceFiles
             if checksDuplicates {
-                // Copies on the second card are dropped before association, so a photo and
+                // Copies on additional cards are dropped before association, so a photo and
                 // its memo are never matched (or imported) twice.
                 let duplicates = await ImportCrossSourceDuplicateDetector.duplicates(
                     companionFiles: secondSourceFiles,
                     primaryFiles: primaryFiles + primaryMemoFiles,
                     primaryRoot: primaryRoot,
-                    companionRoot: companionRoot
+                    companionRoot: companionRoot,
+                    additionalCompanionRoots: extraCompanionRoots
                 )
                 guard self.voiceMemoAssociationRequestID == requestID else { return }
                 guard let duplicates else {
@@ -1450,7 +1625,8 @@ final class ImportViewModel {
                 primaryMemos: primaryMemoFiles,
                 companionFiles: companionFiles,
                 primaryRoot: primaryRoot,
-                companionRoot: companionRoot
+                companionRoot: companionRoot,
+                additionalCompanionRoots: extraCompanionRoots
             )
             guard self.voiceMemoAssociationRequestID == requestID else { return }
             switch result {
@@ -1674,6 +1850,9 @@ final class ImportViewModel {
             }
         }
         configuration.metadata = metadata
+        if template.processInstantly {
+            configuration.processVariables = true
+        }
     }
 
     // MARK: - Planned Mission Suggestions (Opt-In)
@@ -1950,14 +2129,18 @@ final class ImportViewModel {
         AppDefaults.store.set(configuration.skipPreviouslyImported, forKey: UserDefaultsKeys.importSkipPreviouslyImported)
         AppDefaults.store.set(configuration.autoDraftMode.rawValue, forKey: UserDefaultsKeys.importAutoDraftMode)
         AppDefaults.store.set(configuration.autoFaceScanAfterImport, forKey: UserDefaultsKeys.importAutoFaceScan)
+        AppDefaults.store.set(configuration.processVariables, forKey: UserDefaultsKeys.importProcessVariables)
 
         // Capture configuration values for the background copy.
         let createSubFolders = configuration.createSubFolders
         let conflictPolicy = configuration.conflictPolicy
         let verificationMode = configuration.verificationMode
-        let backupDestination = configuration.backupDestination
+        let backupDestinations = configuration.backupDestinations
+        let backupDestination = backupDestinations.first
         let applyMetadata = configuration.applyMetadata
         let processVariables = configuration.processVariables
+        let creatorInitials = AppDefaults.store.string(forKey: UserDefaultsKeys.creatorInitials) ?? ""
+        let addJobIDToKeywords = AppDefaults.store.bool(forKey: UserDefaultsKeys.addJobIdToKeywords)
         let autoDraftMode = configuration.autoDraftMode
         let autoFaceScanAfterImport = configuration.autoFaceScanAfterImport
         let sortByDate = self.sortByDate
@@ -2090,14 +2273,18 @@ final class ImportViewModel {
             }
             primaryDestinations.append(primaryURL)
 
-            // Mirror the relative path (under destinationBaseURL) into the backup destination.
-            var backupFolder: URL?
-            if let backupRoot = backupDestination?.url,
-               let relative = Self.relativePath(of: primaryURL, under: baseURL) {
-                let backupTarget = backupRoot.appendingPathComponent(relative)
-                backupFolder = backupTarget.deletingLastPathComponent()
-                allDestFolders.insert(backupTarget.deletingLastPathComponent())
+            // Mirror the relative path (under destinationBaseURL) into every backup destination.
+            var backupFolders: [URL] = []
+            if let relative = Self.relativePath(of: primaryURL, under: baseURL) {
+                for backup in backupDestinations {
+                    let backupTarget = backup.url.appendingPathComponent(relative)
+                    let folder = backupTarget.deletingLastPathComponent()
+                    backupFolders.append(folder)
+                    allDestFolders.insert(folder)
+                }
             }
+            let primaryBackupFolder = backupFolders.first
+            let additionalBackupFolders = Array(backupFolders.dropFirst())
 
             let exposureKey = ImportBatchNamePlanner.exposureKey(source: file, exposureFolder: shootBaseFolder)
             let stem = file.deletingPathExtension().lastPathComponent
@@ -2112,7 +2299,8 @@ final class ImportViewModel {
                 source: file,
                 role: .image,
                 primaryFolder: primaryFolder,
-                backupFolder: backupFolder
+                backupFolder: primaryBackupFolder,
+                additionalBackupFolders: additionalBackupFolders
             ))
             if let memoSource, plannedName.memo != nil,
                exposureDrafts[exposureKey]?.files.contains(where: {
@@ -2124,7 +2312,8 @@ final class ImportViewModel {
                     source: memoSource,
                     role: .memo,
                     primaryFolder: primaryFolder,
-                    backupFolder: backupFolder,
+                    backupFolder: primaryBackupFolder,
+                    additionalBackupFolders: additionalBackupFolders,
                     pathExtension: memoExtension
                 ))
             }
@@ -2153,6 +2342,7 @@ final class ImportViewModel {
         let importedFoldersToOpen = orderedRevealFolders.isEmpty ? [destURL.standardizedFileURL] : orderedRevealFolders
         currentImportFolders = importedFoldersToOpen
         let verifyBackup = backupDestination?.verifyAfterWrite ?? true
+        let additionalBackupVerifyFlags = backupDestinations.dropFirst().map(\.verifyAfterWrite)
         let skipPreviouslyImported = configuration.skipPreviouslyImported
         let copyService = self.copyService
         let preflightService = self.preflightService
@@ -2160,7 +2350,7 @@ final class ImportViewModel {
         let imageSources = Set(filesToCopy)
         let voiceMemoAssociationsToPersist = selectedVoiceMemoAssociations
         let primarySourceURL = configuration.sourceURL
-        let voiceMemoSourceURL = configuration.voiceMemoSourceURL
+        let additionalSourceURLs = configuration.additionalSourceURLs
         let plannedPrimaryDestinations = primaryDestinations
         let plannedBundleRequests = bundleRequests
         let plannedPreviousImportCandidates = previousImportCandidates
@@ -2171,7 +2361,7 @@ final class ImportViewModel {
         let executionSecurityScopeService = self.executionSecurityScopeService
         let initialSecurityScopeRequest = ImportExecutionSecurityScopeRequest(
             requestID: requestID,
-            roots: [primarySourceURL, voiceMemoSourceURL, baseURL]
+            roots: [primarySourceURL] + additionalSourceURLs.map { Optional($0) } + [baseURL]
         )
         importRequestID = requestID
         activeImportFolder = nil
@@ -2261,6 +2451,16 @@ final class ImportViewModel {
                                 source: file.source,
                                 desiredPrimaryDest: file.primary,
                                 desiredBackupDest: file.backup,
+                                verifyPrimaryBackup: verifyBackup,
+                                additionalBackupLegs: zip(file.additionalBackups, file.additionalBackupSkipReasons).enumerated().map { idx, pair in
+                                    ImportCopyService.CopyJob.BackupLeg(
+                                        destination: pair.0,
+                                        verifyAfterWrite: additionalBackupVerifyFlags.indices.contains(idx)
+                                            ? additionalBackupVerifyFlags[idx]
+                                            : true,
+                                        skipReason: pair.1
+                                    )
+                                },
                                 preflightSkipReason: file.skipReason
                             )
                             job.frozenDestination = true
@@ -2317,6 +2517,7 @@ final class ImportViewModel {
                                     backupCollisionCount: overwrite.backupCollisionCount,
                                     primaryRoot: baseURL,
                                     backupRoot: backupDestination?.url,
+                                    backupRoots: backupDestinations.map(\.url),
                                     signature: overwrite.signature
                                 )
                                 return false
@@ -2336,7 +2537,7 @@ final class ImportViewModel {
                     let frozenJobContexts = jobContexts
 
                     let backupSecurityScopeRequest = ImportExecutionSecurityScopeRequest(
-                        roots: [backupDestination?.url]
+                        roots: backupDestinations.map { Optional($0.url) }
                     )
                     let plannedFolders = allFolders
                     try await executionSecurityScopeService.withAccess(backupSecurityScopeRequest) {
@@ -2467,6 +2668,8 @@ final class ImportViewModel {
                                     c2paDetector: c2paDetector,
                                     metadata: itemMissionMetadata ?? metadata,
                                     processVariables: processVariables,
+                                    creatorInitials: creatorInitials,
+                                    addJobIDToKeywords: addJobIDToKeywords,
                                     interpolator: interpolator,
                                     placeLookup: placeLookup
                                 )
@@ -2781,6 +2984,8 @@ final class ImportViewModel {
         c2paDetector: @escaping @Sendable (URL) async -> Bool,
         metadata: IPTCMetadata,
         processVariables: Bool,
+        creatorInitials: String = "",
+        addJobIDToKeywords: Bool = false,
         interpolator: PresetVariableInterpolator,
         placeLookup: @escaping PresetVariableInterpolator.PlaceLookup
     ) async {
@@ -2828,7 +3033,9 @@ final class ImportViewModel {
                 metadata: metadata,
                 interpolator: interpolator,
                 sequenceIndex: item.sequenceIndex,
-                placeLookup: placeLookup
+                placeLookup: placeLookup,
+                initials: creatorInitials,
+                addJobIDToKeywords: addJobIDToKeywords
             )
             // Coordinates read from the file only feed place variables; the file already
             // carries them.
@@ -2980,8 +3187,8 @@ final class ImportViewModel {
             break
         }
 
-        if let backup = result.backup {
-            switch backup {
+        for backupLeg in result.allBackupResults {
+            switch backupLeg.outcome {
             case .copied(_, _, let replaced, _):
                 backupCopiedFiles += 1
                 if replaced { backupReplacedFiles += 1 }
@@ -3087,8 +3294,10 @@ final class ImportViewModel {
         if result.renamedAwayFromDifferentFile, case let .copied(url, _, _, _) = result.primary {
             parts.append("Renamed to \(url.lastPathComponent): a different photo with this name was already at the destination")
         }
-        if case .failed(let detail) = result.backup {
-            parts.append("Backup failed: \(detail)")
+        for backupLeg in result.allBackupResults {
+            if case .failed(let detail) = backupLeg.outcome {
+                parts.append("Backup failed: \(detail)")
+            }
         }
         if let metadataDetail = metadataFailureDetailBySource[result.source.standardizedFileURL] {
             parts.append(metadataDetail)
@@ -3199,7 +3408,9 @@ final class ImportViewModel {
         metadata: IPTCMetadata,
         interpolator: PresetVariableInterpolator,
         sequenceIndex: Int = 1,
-        placeLookup: PresetVariableInterpolator.PlaceLookup? = nil
+        placeLookup: PresetVariableInterpolator.PlaceLookup? = nil,
+        initials: String = "",
+        addJobIDToKeywords: Bool = false
     ) async -> IPTCMetadata {
         let filename = url.lastPathComponent
         var reference = metadata
@@ -3215,20 +3426,34 @@ final class ImportViewModel {
         variableMetadata.longitude = variableMetadata.longitude ?? reference.longitude
         let metadata = await interpolator.resolvingGPSPlaceVariables(in: variableMetadata, placeLookup: placeLookup)
         var resolved = metadata
-        resolved.title = Self.resolveField(metadata.title, filename: filename, ref: reference, interpolator: interpolator, sequenceIndex: sequenceIndex)
-        resolved.description = Self.resolveField(metadata.description, filename: filename, ref: reference, interpolator: interpolator, sequenceIndex: sequenceIndex)
-        resolved.extendedDescription = Self.resolveField(metadata.extendedDescription, filename: filename, ref: reference, interpolator: interpolator, sequenceIndex: sequenceIndex)
+        resolved.title = Self.resolveField(metadata.title, filename: filename, ref: reference, interpolator: interpolator, sequenceIndex: sequenceIndex, initials: initials)
+        if let localizedTitles = metadata.localizedTitles {
+            resolved.localizedTitles = localizedTitles.map { title in
+                LocalizedMetadataText(
+                    languageTag: title.languageTag,
+                    value: interpolator.resolve(
+                        title.value,
+                        filename: filename,
+                        existingMetadata: reference,
+                        sequenceIndex: sequenceIndex,
+                        initials: initials
+                    )
+                )
+            }
+        }
+        resolved.description = Self.resolveField(metadata.description, filename: filename, ref: reference, interpolator: interpolator, sequenceIndex: sequenceIndex, initials: initials)
+        resolved.extendedDescription = Self.resolveField(metadata.extendedDescription, filename: filename, ref: reference, interpolator: interpolator, sequenceIndex: sequenceIndex, initials: initials)
         resolved.creators = IPTCMetadata.normalizedCreators(metadata.creators.compactMap {
-            Self.resolveField($0, filename: filename, ref: reference, interpolator: interpolator, sequenceIndex: sequenceIndex)
+            Self.resolveField($0, filename: filename, ref: reference, interpolator: interpolator, sequenceIndex: sequenceIndex, initials: initials)
         })
-        resolved.creatorJobTitle = Self.resolveField(metadata.creatorJobTitle, filename: filename, ref: reference, interpolator: interpolator, sequenceIndex: sequenceIndex)
-        resolved.descriptionWriter = Self.resolveField(metadata.descriptionWriter, filename: filename, ref: reference, interpolator: interpolator, sequenceIndex: sequenceIndex)
-        resolved.credit = Self.resolveField(metadata.credit, filename: filename, ref: reference, interpolator: interpolator, sequenceIndex: sequenceIndex)
-        resolved.copyright = Self.resolveField(metadata.copyright, filename: filename, ref: reference, interpolator: interpolator, sequenceIndex: sequenceIndex)
-        resolved.rightsUsageTerms = Self.resolveField(metadata.rightsUsageTerms, filename: filename, ref: reference, interpolator: interpolator, sequenceIndex: sequenceIndex)
-        resolved.webStatementOfRights = Self.resolveField(metadata.webStatementOfRights, filename: filename, ref: reference, interpolator: interpolator, sequenceIndex: sequenceIndex)
-        resolved.digitalImageGUID = Self.resolveField(metadata.digitalImageGUID, filename: filename, ref: reference, interpolator: interpolator, sequenceIndex: sequenceIndex)
-        resolved.imageSupplierImageID = Self.resolveField(metadata.imageSupplierImageID, filename: filename, ref: reference, interpolator: interpolator, sequenceIndex: sequenceIndex)
+        resolved.creatorJobTitle = Self.resolveField(metadata.creatorJobTitle, filename: filename, ref: reference, interpolator: interpolator, sequenceIndex: sequenceIndex, initials: initials)
+        resolved.descriptionWriter = Self.resolveField(metadata.descriptionWriter, filename: filename, ref: reference, interpolator: interpolator, sequenceIndex: sequenceIndex, initials: initials)
+        resolved.credit = Self.resolveField(metadata.credit, filename: filename, ref: reference, interpolator: interpolator, sequenceIndex: sequenceIndex, initials: initials)
+        resolved.copyright = Self.resolveField(metadata.copyright, filename: filename, ref: reference, interpolator: interpolator, sequenceIndex: sequenceIndex, initials: initials)
+        resolved.rightsUsageTerms = Self.resolveField(metadata.rightsUsageTerms, filename: filename, ref: reference, interpolator: interpolator, sequenceIndex: sequenceIndex, initials: initials)
+        resolved.webStatementOfRights = Self.resolveField(metadata.webStatementOfRights, filename: filename, ref: reference, interpolator: interpolator, sequenceIndex: sequenceIndex, initials: initials)
+        resolved.digitalImageGUID = Self.resolveField(metadata.digitalImageGUID, filename: filename, ref: reference, interpolator: interpolator, sequenceIndex: sequenceIndex, initials: initials)
+        resolved.imageSupplierImageID = Self.resolveField(metadata.imageSupplierImageID, filename: filename, ref: reference, interpolator: interpolator, sequenceIndex: sequenceIndex, initials: initials)
         resolved.imageSuppliers = EditorialImageSupplier.normalizedValues(
             metadata.imageSuppliers.map { supplier in
                 EditorialImageSupplier(
@@ -3237,57 +3462,64 @@ final class ImportViewModel {
                         filename: filename,
                         ref: reference,
                         interpolator: interpolator,
-                        sequenceIndex: sequenceIndex
+                        sequenceIndex: sequenceIndex,
+                        initials: initials
                     ),
                     name: Self.resolveField(
                         supplier.name,
                         filename: filename,
                         ref: reference,
                         interpolator: interpolator,
-                        sequenceIndex: sequenceIndex
+                        sequenceIndex: sequenceIndex,
+                        initials: initials
                     )
                 )
             }
         )
-        resolved.jobId = Self.resolveField(metadata.jobId, filename: filename, ref: reference, interpolator: interpolator, sequenceIndex: sequenceIndex)
-        resolved.dateCreated = Self.resolveField(metadata.dateCreated, filename: filename, ref: reference, interpolator: interpolator, sequenceIndex: sequenceIndex)
-        resolved.city = Self.resolveField(metadata.city, filename: filename, ref: reference, interpolator: interpolator, sequenceIndex: sequenceIndex)
-        resolved.sublocation = Self.resolveField(metadata.sublocation, filename: filename, ref: reference, interpolator: interpolator, sequenceIndex: sequenceIndex)
-        resolved.provinceState = Self.resolveField(metadata.provinceState, filename: filename, ref: reference, interpolator: interpolator, sequenceIndex: sequenceIndex)
-        resolved.country = Self.resolveField(metadata.country, filename: filename, ref: reference, interpolator: interpolator, sequenceIndex: sequenceIndex)
+        resolved.jobId = Self.resolveField(metadata.jobId, filename: filename, ref: reference, interpolator: interpolator, sequenceIndex: sequenceIndex, initials: initials)
+        resolved.dateCreated = Self.resolveField(metadata.dateCreated, filename: filename, ref: reference, interpolator: interpolator, sequenceIndex: sequenceIndex, initials: initials)
+        resolved.city = Self.resolveField(metadata.city, filename: filename, ref: reference, interpolator: interpolator, sequenceIndex: sequenceIndex, initials: initials)
+        resolved.sublocation = Self.resolveField(metadata.sublocation, filename: filename, ref: reference, interpolator: interpolator, sequenceIndex: sequenceIndex, initials: initials)
+        resolved.provinceState = Self.resolveField(metadata.provinceState, filename: filename, ref: reference, interpolator: interpolator, sequenceIndex: sequenceIndex, initials: initials)
+        resolved.country = Self.resolveField(metadata.country, filename: filename, ref: reference, interpolator: interpolator, sequenceIndex: sequenceIndex, initials: initials)
         resolved.countryCode = ISO3166Country.normalizedAlpha3(metadata.countryCode)
-        resolved.event = Self.resolveField(metadata.event, filename: filename, ref: reference, interpolator: interpolator, sequenceIndex: sequenceIndex)
-        resolved.instructions = Self.resolveField(metadata.instructions, filename: filename, ref: reference, interpolator: interpolator, sequenceIndex: sequenceIndex)
-        resolved.source = Self.resolveField(metadata.source, filename: filename, ref: reference, interpolator: interpolator, sequenceIndex: sequenceIndex)
+        resolved.event = Self.resolveField(metadata.event, filename: filename, ref: reference, interpolator: interpolator, sequenceIndex: sequenceIndex, initials: initials)
+        resolved.instructions = Self.resolveField(metadata.instructions, filename: filename, ref: reference, interpolator: interpolator, sequenceIndex: sequenceIndex, initials: initials)
+        resolved.source = Self.resolveField(metadata.source, filename: filename, ref: reference, interpolator: interpolator, sequenceIndex: sequenceIndex, initials: initials)
         // Like the Browser's batch path: a token without variables stays byte-for-byte intact
         // (a literal comma belongs to it); only an expansion may produce several values.
-        resolved.keywords = Self.resolveListField(metadata.keywords, filename: filename, ref: reference, interpolator: interpolator, sequenceIndex: sequenceIndex, keepsLiteralTokens: true)
-        resolved.personShown = Self.resolveListField(metadata.personShown, filename: filename, ref: reference, interpolator: interpolator, sequenceIndex: sequenceIndex, keepsLiteralTokens: true)
-        resolved.organisationsShownNames = Self.resolveListField(metadata.organisationsShownNames, filename: filename, ref: reference, interpolator: interpolator, sequenceIndex: sequenceIndex)
-        resolved.organisationsShownCodes = Self.resolveListField(metadata.organisationsShownCodes, filename: filename, ref: reference, interpolator: interpolator, sequenceIndex: sequenceIndex)
+        resolved.keywords = Self.resolveListField(metadata.keywords, filename: filename, ref: reference, interpolator: interpolator, sequenceIndex: sequenceIndex, initials: initials, keepsLiteralTokens: true)
+        resolved.personShown = Self.resolveListField(metadata.personShown, filename: filename, ref: reference, interpolator: interpolator, sequenceIndex: sequenceIndex, initials: initials, keepsLiteralTokens: true)
+        resolved.organisationsShownNames = Self.resolveListField(metadata.organisationsShownNames, filename: filename, ref: reference, interpolator: interpolator, sequenceIndex: sequenceIndex, initials: initials)
+        resolved.organisationsShownCodes = Self.resolveListField(metadata.organisationsShownCodes, filename: filename, ref: reference, interpolator: interpolator, sequenceIndex: sequenceIndex, initials: initials)
         resolved.sceneCodes = IPTCSceneCode.normalizedValues(
-            Self.resolveListField(metadata.sceneCodes, filename: filename, ref: reference, interpolator: interpolator, sequenceIndex: sequenceIndex)
+            Self.resolveListField(metadata.sceneCodes, filename: filename, ref: reference, interpolator: interpolator, sequenceIndex: sequenceIndex, initials: initials)
         )
         resolved.subjectCodes = IPTCSubjectCode.normalizedValues(
-            Self.resolveListField(metadata.subjectCodes, filename: filename, ref: reference, interpolator: interpolator, sequenceIndex: sequenceIndex)
+            Self.resolveListField(metadata.subjectCodes, filename: filename, ref: reference, interpolator: interpolator, sequenceIndex: sequenceIndex, initials: initials)
         )
+        if addJobIDToKeywords, let jobId = resolved.jobId, !jobId.isEmpty,
+           !resolved.keywords.contains(jobId) {
+            resolved.keywords.append(jobId)
+        }
 
         return resolved
     }
 
-    private static func resolveField(_ value: String?, filename: String, ref: IPTCMetadata, interpolator: PresetVariableInterpolator, sequenceIndex: Int = 1) -> String? {
+    private static func resolveField(_ value: String?, filename: String, ref: IPTCMetadata, interpolator: PresetVariableInterpolator, sequenceIndex: Int = 1, initials: String = "") -> String? {
         guard let value, !value.isEmpty else { return value }
-        let resolved = interpolator.resolve(value, filename: filename, existingMetadata: ref, sequenceIndex: sequenceIndex)
+        let resolved = interpolator.resolve(value, filename: filename, existingMetadata: ref, sequenceIndex: sequenceIndex, initials: initials)
         return resolved.isEmpty ? nil : resolved
     }
 
-    private static func resolveListField(_ values: [String], filename: String, ref: IPTCMetadata, interpolator: PresetVariableInterpolator, sequenceIndex: Int, keepsLiteralTokens: Bool = false) -> [String] {
+    private static func resolveListField(_ values: [String], filename: String, ref: IPTCMetadata, interpolator: PresetVariableInterpolator, sequenceIndex: Int, initials: String = "", keepsLiteralTokens: Bool = false) -> [String] {
         values.flatMap { value -> [String] in
             let expanded = interpolator.resolve(
                 value,
                 filename: filename,
                 existingMetadata: ref,
-                sequenceIndex: sequenceIndex
+                sequenceIndex: sequenceIndex,
+                initials: initials
             )
             if keepsLiteralTokens, expanded == value { return [value] }
             return expanded
@@ -3864,8 +4096,8 @@ final class ImportViewModel {
         case .complete, .cancelled, .failed:
             guard ejectableSourceVolume == nil, sourceVolumeEjectState == .idle,
                   let source = configuration.sourceURL else { return }
-            let sources = [source, configuration.voiceMemoSourceURL].compactMap { $0 }
-            let excluded = [configuration.destinationBaseURL, configuration.backupDestination?.url].compactMap { $0 }
+            let sources = ([source] + configuration.additionalSourceURLs)
+            let excluded = [configuration.destinationBaseURL] + configuration.backupDestinations.map(\.url)
             let generation = ejectGeneration
             Task {
                 let volume = await Self.resolveEjectableVolume(sources: sources, excluding: excluded)
@@ -3933,7 +4165,7 @@ final class ImportViewModel {
         let preservedConflictPolicy = configuration.conflictPolicy
         let preservedCreateSubFolders = configuration.createSubFolders
         let preservedVerificationMode = configuration.verificationMode
-        let preservedBackup = configuration.backupDestination
+        let preservedBackups = configuration.backupDestinations
         let preservedSkipPreviouslyImported = configuration.skipPreviouslyImported
         let preservedAutoDraftMode: ImportAutoDraftMode = {
             if let raw = AppDefaults.store.string(forKey: UserDefaultsKeys.importAutoDraftMode),
@@ -3948,6 +4180,12 @@ final class ImportViewModel {
             }
             return configuration.autoFaceScanAfterImport
         }()
+        let preservedProcessVariables: Bool = {
+            if AppDefaults.store.object(forKey: UserDefaultsKeys.importProcessVariables) != nil {
+                return AppDefaults.store.bool(forKey: UserDefaultsKeys.importProcessVariables)
+            }
+            return configuration.processVariables
+        }()
         let preservedDestinationBaseURL = configuration.destinationBaseURL
         let preservedSortByDate = sortByDate
         configuration = ImportConfiguration()
@@ -3959,10 +4197,17 @@ final class ImportViewModel {
         configuration.conflictPolicy = preservedConflictPolicy
         configuration.createSubFolders = preservedCreateSubFolders
         configuration.verificationMode = preservedVerificationMode
-        configuration.backupDestination = preservedBackup
+        configuration.backupDestinations = preservedBackups
         configuration.skipPreviouslyImported = preservedSkipPreviouslyImported
         configuration.autoDraftMode = preservedAutoDraftMode
         configuration.autoFaceScanAfterImport = preservedAutoFaceScan
+        configuration.processVariables = preservedProcessVariables
+        for task in additionalSourceScanTasks.values { task.cancel() }
+        additionalSourceScanTasks.removeAll()
+        additionalSourceFilesByRoot.removeAll()
+        ignoredAdditionalSourceFilesByRoot.removeAll()
+        additionalSourceScanProgressByRoot.removeAll()
+        discoveringAdditionalSourceRoots.removeAll()
         sourceFiles = []
         sourceVoiceMemoFiles = []
         voiceMemoSourceFiles = []
@@ -4022,7 +4267,50 @@ final class ImportViewModel {
         refreshPreviousImportFolderSuggestions()
     }
 
-    // MARK: - Backup Destination
+    // MARK: - Backup Destinations
+
+    func addBackupDestination() {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.allowsMultipleSelection = true
+        panel.message = "Select one or more backup folders (second drive, RAID, or NAS)"
+
+        guard panel.runModal() == .OK else { return }
+        for url in panel.urls {
+            scheduleAddBackupBookmarkCreation(for: url)
+        }
+    }
+
+    func addBackupDestinationURL(_ url: URL) async {
+        scheduleAddBackupBookmarkCreation(for: url)
+        await backupBookmarkTask?.value
+    }
+
+    func changeBackupDestination(at index: Int) {
+        guard configuration.backupDestinations.indices.contains(index) else { return }
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.allowsMultipleSelection = false
+        panel.message = "Select a replacement backup folder"
+
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        scheduleReplaceBackupBookmarkCreation(at: index, with: url)
+    }
+
+    func removeBackupDestination(at index: Int) {
+        guard configuration.backupDestinations.indices.contains(index) else { return }
+        let removed = configuration.backupDestinations.remove(at: index)
+        backupBookmarkDataByPath.removeValue(forKey: removed.url.standardizedFileURL.path)
+        persistBackupBookmarks()
+    }
+
+    func setBackupVerifyAfterWrite(_ verify: Bool, at index: Int) {
+        guard configuration.backupDestinations.indices.contains(index) else { return }
+        configuration.backupDestinations[index].verifyAfterWrite = verify
+        persistBackupBookmarks()
+    }
 
     func selectBackupDestination() {
         let panel = NSOpenPanel()
@@ -4044,8 +4332,32 @@ final class ImportViewModel {
         backupBookmarkTask?.cancel()
         backupBookmarkTask = nil
         backupBookmarkRequestID = nil
-        configuration.backupDestination = nil
+        configuration.backupDestinations = []
+        backupBookmarkDataByPath.removeAll()
         bookmarkDefaults.removeObject(forKey: UserDefaultsKeys.importBackupBookmark)
+        bookmarkDefaults.removeObject(forKey: UserDefaultsKeys.importBackupBookmarks)
+    }
+
+    private func persistBackupBookmarks() {
+        let entries: [StoredBackupBookmark] = configuration.backupDestinations.compactMap { backup in
+            guard let data = backupBookmarkDataByPath[backup.url.standardizedFileURL.path] else {
+                return nil
+            }
+            return StoredBackupBookmark(
+                bookmarkData: data,
+                verifyAfterWrite: backup.verifyAfterWrite
+            )
+        }
+        if entries.isEmpty {
+            bookmarkDefaults.removeObject(forKey: UserDefaultsKeys.importBackupBookmarks)
+            bookmarkDefaults.removeObject(forKey: UserDefaultsKeys.importBackupBookmark)
+        } else {
+            if let encoded = try? JSONEncoder().encode(entries) {
+                bookmarkDefaults.set(encoded, forKey: UserDefaultsKeys.importBackupBookmarks)
+            }
+            bookmarkDefaults.set(entries[0].bookmarkData, forKey: UserDefaultsKeys.importBackupBookmark)
+            bookmarkDefaults.set(entries[0].verifyAfterWrite, forKey: UserDefaultsKeys.importBackupVerifyAfterWrite)
+        }
     }
 
     func waitForDestinationBookmarkRestoration() async {
@@ -4084,36 +4396,47 @@ final class ImportViewModel {
     }
 
     private func scheduleBackupBookmarkLoad() {
-        guard let bookmarkData = bookmarkDefaults.data(
-            forKey: UserDefaultsKeys.importBackupBookmark
-        ) else { return }
+        let storedEntries: [StoredBackupBookmark]
+        if let rawList = bookmarkDefaults.data(forKey: UserDefaultsKeys.importBackupBookmarks),
+           let decoded = try? JSONDecoder().decode([StoredBackupBookmark].self, from: rawList),
+           !decoded.isEmpty {
+            storedEntries = decoded
+        } else if let legacyData = bookmarkDefaults.data(forKey: UserDefaultsKeys.importBackupBookmark) {
+            let verifyAfterWrite = bookmarkDefaults.object(
+                forKey: UserDefaultsKeys.importBackupVerifyAfterWrite
+            ) as? Bool ?? true
+            storedEntries = [StoredBackupBookmark(bookmarkData: legacyData, verifyAfterWrite: verifyAfterWrite)]
+        } else {
+            return
+        }
+
         backupBookmarkTask?.cancel()
         let requestID = UUID()
         backupBookmarkRequestID = requestID
-        let verifyAfterWrite = bookmarkDefaults.object(
-            forKey: UserDefaultsKeys.importBackupVerifyAfterWrite
-        ) as? Bool ?? true
         let service = destinationBookmarkService
-        let defaults = bookmarkDefaults
         let task = Task { @MainActor [weak self] in
-            let result = await service.resolve(bookmarkData, requestID: requestID)
+            var loaded: [BackupDestination] = []
+            var bookmarkByPath: [String: Data] = [:]
+            var seenPaths: Set<String> = []
+            for entry in storedEntries {
+                let result = await service.resolve(entry.bookmarkData, requestID: requestID)
+                guard let self, self.backupBookmarkRequestID == requestID else { return }
+                if case .loaded(let snapshot) = result, snapshot.requestID == requestID {
+                    let path = snapshot.url.standardizedFileURL.path
+                    guard seenPaths.insert(path).inserted else { continue }
+                    loaded.append(BackupDestination(
+                        url: snapshot.url,
+                        verifyAfterWrite: entry.verifyAfterWrite
+                    ))
+                    bookmarkByPath[path] = snapshot.refreshedBookmarkData ?? entry.bookmarkData
+                }
+            }
             guard let self, self.backupBookmarkRequestID == requestID else { return }
             self.backupBookmarkTask = nil
             self.backupBookmarkRequestID = nil
-            switch result {
-            case .loaded(let snapshot) where snapshot.requestID == requestID:
-                self.configuration.backupDestination = BackupDestination(
-                    url: snapshot.url,
-                    verifyAfterWrite: verifyAfterWrite
-                )
-                if let refreshedBookmarkData = snapshot.refreshedBookmarkData {
-                    defaults.set(refreshedBookmarkData, forKey: UserDefaultsKeys.importBackupBookmark)
-                }
-            case .failed(let failedRequestID) where failedRequestID == requestID:
-                defaults.removeObject(forKey: UserDefaultsKeys.importBackupBookmark)
-            default:
-                break
-            }
+            self.configuration.backupDestinations = loaded
+            self.backupBookmarkDataByPath = bookmarkByPath
+            self.persistBackupBookmarks()
         }
         backupBookmarkTask = task
     }
@@ -4143,30 +4466,71 @@ final class ImportViewModel {
     }
 
     private func scheduleBackupBookmarkCreation(for url: URL) {
-        backupBookmarkTask?.cancel()
-        let requestID = UUID()
-        backupBookmarkRequestID = requestID
         let verifyAfterWrite = configuration.backupDestination?.verifyAfterWrite
             ?? (bookmarkDefaults.object(forKey: UserDefaultsKeys.importBackupVerifyAfterWrite) as? Bool)
             ?? true
-        configuration.backupDestination = BackupDestination(
-            url: url,
-            verifyAfterWrite: verifyAfterWrite
-        )
+        if configuration.backupDestinations.isEmpty {
+            configuration.backupDestinations = [BackupDestination(url: url, verifyAfterWrite: verifyAfterWrite)]
+        } else {
+            let oldPath = configuration.backupDestinations[0].url.standardizedFileURL.path
+            backupBookmarkDataByPath.removeValue(forKey: oldPath)
+            configuration.backupDestinations[0] = BackupDestination(url: url, verifyAfterWrite: verifyAfterWrite)
+        }
+        scheduleBackupBookmarksRefresh(for: [url])
+    }
+
+    private func scheduleAddBackupBookmarkCreation(for url: URL) {
+        let standardized = url.standardizedFileURL
+        guard configuration.destinationBaseURL.standardizedFileURL != standardized,
+              !configuration.backupDestinations.contains(where: { $0.url.standardizedFileURL == standardized }) else {
+            return
+        }
+        let defaultVerify = bookmarkDefaults.object(forKey: UserDefaultsKeys.importBackupVerifyAfterWrite) as? Bool ?? true
+        configuration.backupDestinations.append(BackupDestination(url: url, verifyAfterWrite: defaultVerify))
+        scheduleBackupBookmarksRefresh(for: [url])
+    }
+
+    private func scheduleReplaceBackupBookmarkCreation(at index: Int, with url: URL) {
+        guard configuration.backupDestinations.indices.contains(index) else { return }
+        let standardized = url.standardizedFileURL
+        guard configuration.destinationBaseURL.standardizedFileURL != standardized,
+              !configuration.backupDestinations.enumerated().contains(where: { $0.offset != index && $0.element.url.standardizedFileURL == standardized }) else {
+            return
+        }
+        let oldPath = configuration.backupDestinations[index].url.standardizedFileURL.path
+        let verifyAfterWrite = configuration.backupDestinations[index].verifyAfterWrite
+        backupBookmarkDataByPath.removeValue(forKey: oldPath)
+        configuration.backupDestinations[index] = BackupDestination(url: url, verifyAfterWrite: verifyAfterWrite)
+        scheduleBackupBookmarksRefresh(for: [url])
+    }
+
+    private func scheduleBackupBookmarksRefresh(for targetURLs: [URL]) {
+        backupBookmarkTask?.cancel()
+        let requestID = UUID()
+        backupBookmarkRequestID = requestID
+        let urlsToBookmark = configuration.backupDestinations.map(\.url).filter { url in
+            let path = url.standardizedFileURL.path
+            return backupBookmarkDataByPath[path] == nil
+                || targetURLs.contains(where: { $0.standardizedFileURL.path == path })
+        }
         let service = destinationBookmarkService
-        let defaults = bookmarkDefaults
         let task = Task { @MainActor [weak self] in
-            let result = await service.createBookmark(for: url, requestID: requestID)
+            for url in urlsToBookmark {
+                let result = await service.createBookmark(for: url, requestID: requestID)
+                guard let self, self.backupBookmarkRequestID == requestID else { return }
+                if case .completed(let commit) = result, commit.requestID == requestID {
+                    let path = url.standardizedFileURL.path
+                    if let data = commit.bookmarkData {
+                        self.backupBookmarkDataByPath[path] = data
+                    } else {
+                        self.backupBookmarkDataByPath.removeValue(forKey: path)
+                    }
+                }
+            }
             guard let self, self.backupBookmarkRequestID == requestID else { return }
             self.backupBookmarkTask = nil
             self.backupBookmarkRequestID = nil
-            guard case .completed(let commit) = result,
-                  commit.requestID == requestID else { return }
-            if let bookmarkData = commit.bookmarkData {
-                defaults.set(bookmarkData, forKey: UserDefaultsKeys.importBackupBookmark)
-            } else {
-                defaults.removeObject(forKey: UserDefaultsKeys.importBackupBookmark)
-            }
+            self.persistBackupBookmarks()
         }
         backupBookmarkTask = task
     }

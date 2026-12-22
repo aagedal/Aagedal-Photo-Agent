@@ -80,9 +80,10 @@ enum ImportDateFolderGrouping: String, CaseIterable, Sendable {
     }
 }
 
-struct BackupDestination: Sendable, Equatable {
+struct BackupDestination: Sendable, Equatable, Identifiable {
     var url: URL
     var verifyAfterWrite: Bool = true
+    var id: String { url.standardizedFileURL.path }
 }
 
 /// Optional automatic background Auto Draft run after an import finishes copying photos.
@@ -147,9 +148,25 @@ struct ImportConfiguration {
     }
 
     var sourceURL: URL?
-    /// Optional second media source. Its RAW/JPEG files participate in the selected file-type
-    /// filter, and its Sony WAV files can be associated with matching exposures on either source.
-    var voiceMemoSourceURL: URL?
+    /// Optional additional memory cards or media folders. Their RAW/JPEG files participate in
+    /// the selected file-type filter, and any Sony WAV files participate in exposure association.
+    var additionalSourceURLs: [URL] = []
+    /// Compatibility accessor for the first additional media source. Multi-card flows read
+    /// `additionalSourceURLs`.
+    var voiceMemoSourceURL: URL? {
+        get { additionalSourceURLs.first }
+        set {
+            if let newValue {
+                if additionalSourceURLs.isEmpty {
+                    additionalSourceURLs = [newValue]
+                } else {
+                    additionalSourceURLs[0] = newValue
+                }
+            } else if !additionalSourceURLs.isEmpty {
+                additionalSourceURLs.removeFirst()
+            }
+        }
+    }
     var destinationBaseURL: URL = ImportConfiguration.defaultDestinationURL
     var importTitle: String = ""
     var fileTypeFilter: ImportFileTypeFilter = .both {
@@ -162,16 +179,35 @@ struct ImportConfiguration {
         didSet { AppDefaults.store.set(createSubFolders, forKey: UserDefaultsKeys.importCreateSubFolders) }
     }
     var applyMetadata: Bool = false
-    var processVariables: Bool = false
+    var processVariables: Bool = false {
+        didSet { AppDefaults.store.set(processVariables, forKey: UserDefaultsKeys.importProcessVariables) }
+    }
     var metadata: IPTCMetadata = IPTCMetadata()
     var openFolderAfterImport: Bool = true
     var verificationMode: CopyVerificationMode = .on {
         didSet { AppDefaults.store.set(verificationMode.rawValue, forKey: UserDefaultsKeys.importVerificationMode) }
     }
-    var backupDestination: BackupDestination? {
+    /// Additional mirror destinations copied during import (second drives, RAID, NAS).
+    var backupDestinations: [BackupDestination] = [] {
         didSet {
-            if let backupDestination {
-                AppDefaults.store.set(backupDestination.verifyAfterWrite, forKey: UserDefaultsKeys.importBackupVerifyAfterWrite)
+            if let first = backupDestinations.first {
+                AppDefaults.store.set(first.verifyAfterWrite, forKey: UserDefaultsKeys.importBackupVerifyAfterWrite)
+            }
+        }
+    }
+    /// Compatibility accessor for the first backup destination. Multi-backup flows read
+    /// `backupDestinations`.
+    var backupDestination: BackupDestination? {
+        get { backupDestinations.first }
+        set {
+            if let newValue {
+                if backupDestinations.isEmpty {
+                    backupDestinations = [newValue]
+                } else {
+                    backupDestinations[0] = newValue
+                }
+            } else {
+                backupDestinations = []
             }
         }
     }
