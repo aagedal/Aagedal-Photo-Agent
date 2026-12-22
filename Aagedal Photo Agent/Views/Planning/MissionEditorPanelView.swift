@@ -762,13 +762,13 @@ struct MissionEditorPanelView: View {
         }
     }
 
-    // MARK: - Right Column Bottom: Private Shoot Notes & Contact
+    // MARK: - Right Column Bottom: Private Shoot Notes & Contacts
 
     private var privateNotesAndContactCard: some View {
         GroupBox {
             VStack(alignment: .leading, spacing: 8) {
                 HStack {
-                    Label("Shoot Notes & Contact", systemImage: "note.text")
+                    Label("Shoot Notes & Contacts", systemImage: "note.text")
                         .font(.subheadline.weight(.semibold))
                     Spacer()
                     Text("Private · Not in IPTC")
@@ -788,46 +788,121 @@ struct MissionEditorPanelView: View {
 
                 Divider()
 
-                Text("Contact Person")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.secondary)
-
-                HStack(spacing: 8) {
-                    TextField("Name", text: $mission.contact.name)
-                        .textFieldStyle(.roundedBorder)
-                    TextField("Role / Desk", text: $mission.contact.role)
-                        .textFieldStyle(.roundedBorder)
-                }
-
-                HStack(spacing: 8) {
-                    TextField("Phone / SMS", text: $mission.contact.phone)
-                        .textFieldStyle(.roundedBorder)
-                    if !mission.contact.phone.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                        Button {
-                            openSMS(mission.contact.phone)
-                        } label: {
-                            Label("Message", systemImage: "message")
+                HStack {
+                    Text(mission.contacts.count > 1 ? "Contacts (\(mission.contacts.count))" : "Contact Person")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Button {
+                        if mission.contacts.isEmpty {
+                            mission.contacts = [MissionContact(), MissionContact()]
+                        } else {
+                            mission.contacts.append(MissionContact())
                         }
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
+                    } label: {
+                        Label("Add Contact", systemImage: "plus.circle")
+                            .font(.caption)
                     }
+                    .buttonStyle(.borderless)
+                    .help("Add another contact person for this shoot")
                 }
 
-                HStack(spacing: 8) {
-                    TextField("Email address", text: $mission.contact.email)
-                        .textFieldStyle(.roundedBorder)
-                    if !mission.contact.email.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                        Button {
-                            openMail(mission.contact.email, subject: mission.title)
-                        } label: {
-                            Label("Mail", systemImage: "envelope")
+                if mission.contacts.isEmpty {
+                    contactFieldsEditor(contact: $mission.contact)
+                } else if mission.contacts.count == 1, let singleID = mission.contacts.first?.id {
+                    contactFieldsEditor(contact: contactBinding(for: singleID))
+                } else {
+                    VStack(alignment: .leading, spacing: 8) {
+                        ForEach(Array(mission.contacts.enumerated()), id: \.element.id) { index, entry in
+                            VStack(alignment: .leading, spacing: 6) {
+                                HStack(spacing: 6) {
+                                    Text(entry.isEmpty ? "Contact \(index + 1)" : entry.displaySummary)
+                                        .font(.caption2.weight(.semibold))
+                                        .foregroundStyle(.secondary)
+                                        .lineLimit(1)
+                                    Spacer(minLength: 4)
+                                    Button {
+                                        mission.contacts.removeAll { $0.id == entry.id }
+                                    } label: {
+                                        Image(systemName: "xmark")
+                                            .font(.system(size: 9, weight: .bold))
+                                    }
+                                    .buttonStyle(.plain)
+                                    .foregroundStyle(.secondary)
+                                    .help("Remove contact")
+                                    .accessibilityLabel("Remove contact \(index + 1)")
+                                }
+
+                                contactFieldsEditor(contact: contactBinding(for: entry.id))
+                            }
+                            .padding(8)
+                            .background(Color.primary.opacity(0.03), in: RoundedRectangle(cornerRadius: 6))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 6)
+                                    .stroke(Color.primary.opacity(0.08), lineWidth: 1)
+                            )
                         }
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
                     }
                 }
             }
             .padding(4)
+        }
+    }
+
+    private func contactBinding(for id: UUID) -> Binding<MissionContact> {
+        Binding(
+            get: {
+                mission.contacts.first(where: { $0.id == id }) ?? MissionContact(id: id)
+            },
+            set: { updated in
+                if let index = mission.contacts.firstIndex(where: { $0.id == id }) {
+                    mission.contacts[index] = updated
+                } else {
+                    mission.contacts.append(updated)
+                }
+            }
+        )
+    }
+
+    @ViewBuilder
+    private func contactFieldsEditor(contact: Binding<MissionContact>) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                TextField("Name", text: contact.name)
+                    .textFieldStyle(.roundedBorder)
+                TextField("Role / Desk", text: contact.role)
+                    .textFieldStyle(.roundedBorder)
+            }
+
+            HStack(spacing: 8) {
+                TextField("Phone / SMS", text: contact.phone)
+                    .textFieldStyle(.roundedBorder)
+                let phone = contact.wrappedValue.phone.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !phone.isEmpty {
+                    Button {
+                        openSMS(phone)
+                    } label: {
+                        Label("Message", systemImage: "message")
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                }
+            }
+
+            HStack(spacing: 8) {
+                TextField("Email address", text: contact.email)
+                    .textFieldStyle(.roundedBorder)
+                let email = contact.wrappedValue.email.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !email.isEmpty {
+                    Button {
+                        openMail(email, subject: mission.title)
+                    } label: {
+                        Label("Mail", systemImage: "envelope")
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                }
+            }
         }
     }
 

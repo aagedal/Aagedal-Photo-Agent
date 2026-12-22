@@ -1093,4 +1093,78 @@ struct PlannedMissionTests {
         #expect(loaded?.homeTeamSnapshot?.name == "Vålerenga")
         #expect(vm.matchRoster?.homeTeamSnapshot?.roster.first?.playerName == "Henrik Bjørdal")
     }
+
+    @Test("PlannedMission and FolderMissionContext support multiple contacts and decode legacy single-contact JSON")
+    @MainActor
+    func multipleContactsPersistenceAndLegacyDecode() async throws {
+        let first = MissionContact(name: "Kari Desk", role: "Picture Desk", phone: "+47 900 11 223", email: "desk@agency.no")
+        let second = MissionContact(name: "Ola Press", role: "Press Officer", phone: "+47 988 77 665", email: "press@event.no")
+
+        let mission = PlannedMission(
+            title: "Press Briefing",
+            startDate: utcDate(2026, 12, 22, 10, 0),
+            endDate: utcDate(2026, 12, 22, 12, 0),
+            contacts: [first, second]
+        )
+
+        // Round-trip PlannedMission with multiple contacts
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+
+        let missionData = try encoder.encode(mission)
+        let decodedMission = try decoder.decode(PlannedMission.self, from: missionData)
+        #expect(decodedMission.nonEmptyContacts.map(\.name) == ["Kari Desk", "Ola Press"])
+        #expect(decodedMission.contact.name == "Kari Desk")
+
+        // Duplicating / copying preserves all contacts
+        let copied = PlanningMissionActions.copied(mission, byDays: 1, calendar: fixedCalendar)
+        #expect(copied.nonEmptyContacts.map(\.name) == ["Kari Desk", "Ola Press"])
+
+        // FolderMissionContext round-trips all contacts AND populates legacy `contact`
+        let context = mission.makeFolderContext()
+        let contextData = try encoder.encode(context)
+        let decodedContext = try decoder.decode(FolderMissionContext.self, from: contextData)
+        #expect(decodedContext.effectiveContacts.map(\.email) == ["desk@agency.no", "press@event.no"])
+        #expect(decodedContext.contact?.email == "desk@agency.no")
+
+        // Legacy single-contact JSON (no `contacts` array, no `MissionContact.id`) decodes cleanly
+        let legacyMissionJSON = """
+        {
+          "schemaVersion": 1,
+          "id": "\(UUID().uuidString)",
+          "title": "Legacy Shoot",
+          "startDate": "2026-12-22T10:00:00Z",
+          "endDate": "2026-12-22T12:00:00Z",
+          "colorHex": "#3B82F6",
+          "metadata": {},
+          "includeGPS": false,
+          "prioritizedPeople": [],
+          "shootNotes": "Gate B",
+          "contact": { "name": "Legacy Contact", "role": "Editor", "phone": "12345", "email": "old@agency.no" },
+          "linkedFolderPaths": [],
+          "createdAt": "2026-12-22T09:00:00Z",
+          "updatedAt": "2026-12-22T09:00:00Z"
+        }
+        """
+        let decodedLegacyMission = try decoder.decode(PlannedMission.self, from: Data(legacyMissionJSON.utf8))
+        #expect(decodedLegacyMission.nonEmptyContacts.count == 1)
+        #expect(decodedLegacyMission.nonEmptyContacts.first?.name == "Legacy Contact")
+        #expect(decodedLegacyMission.contact.email == "old@agency.no")
+
+        let legacyContextJSON = """
+        {
+          "schemaVersion": 1,
+          "missionID": "\(UUID().uuidString)",
+          "missionTitle": "Legacy Shoot",
+          "prioritizedPeople": [],
+          "shootNotes": "Gate B",
+          "contact": { "name": "Legacy Contact", "role": "Editor", "phone": "12345", "email": "old@agency.no" },
+          "linkedAt": "2026-12-22T09:00:00Z"
+        }
+        """
+        let decodedLegacyContext = try decoder.decode(FolderMissionContext.self, from: Data(legacyContextJSON.utf8))
+        #expect(decodedLegacyContext.effectiveContacts.map(\.name) == ["Legacy Contact"])
+    }
 }

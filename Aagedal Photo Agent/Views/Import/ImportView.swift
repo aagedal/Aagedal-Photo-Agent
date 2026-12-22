@@ -555,14 +555,16 @@ struct ImportView: View {
                 }
             }
 
-            if !mission.shootNotes.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !mission.contact.isEmpty {
+            let activeContacts = mission.nonEmptyContacts
+            if !mission.shootNotes.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !activeContacts.isEmpty {
                 Divider()
                 VStack(alignment: .leading, spacing: 3) {
                     Label("Private Shoot Notes (not written to IPTC)", systemImage: "lock.fill")
                         .font(.caption2.weight(.semibold))
                         .foregroundStyle(.secondary)
-                    if !mission.contact.isEmpty {
-                        Text("Contact: \(mission.contact.displaySummary)")
+                    if !activeContacts.isEmpty {
+                        let summary = activeContacts.map(\.displaySummary).joined(separator: " · ")
+                        Text("\(activeContacts.count == 1 ? "Contact" : "Contacts"): \(summary)")
                             .font(.caption2)
                             .foregroundStyle(.secondary)
                     }

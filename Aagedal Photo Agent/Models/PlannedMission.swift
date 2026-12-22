@@ -134,17 +134,38 @@ nonisolated enum MissionPeopleListImporter {
 
 // MARK: - Mission Contact (Private — never written to IPTC/XMP)
 
-nonisolated struct MissionContact: Codable, Equatable, Hashable, Sendable {
+nonisolated struct MissionContact: Identifiable, Codable, Equatable, Hashable, Sendable {
+    var id: UUID
     var name: String
     var role: String
     var phone: String
     var email: String
 
-    init(name: String = "", role: String = "", phone: String = "", email: String = "") {
+    init(
+        id: UUID = UUID(),
+        name: String = "",
+        role: String = "",
+        phone: String = "",
+        email: String = ""
+    ) {
+        self.id = id
         self.name = name
         self.role = role
         self.phone = phone
         self.email = email
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, name, role, phone, email
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = try container.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
+        self.name = try container.decodeIfPresent(String.self, forKey: .name) ?? ""
+        self.role = try container.decodeIfPresent(String.self, forKey: .role) ?? ""
+        self.phone = try container.decodeIfPresent(String.self, forKey: .phone) ?? ""
+        self.email = try container.decodeIfPresent(String.self, forKey: .email) ?? ""
     }
 
     var isEmpty: Bool {
@@ -165,6 +186,14 @@ nonisolated struct MissionContact: Codable, Equatable, Hashable, Sendable {
         let trimmedEmail = email.trimmingCharacters(in: .whitespacesAndNewlines)
         if !trimmedEmail.isEmpty { return trimmedEmail }
         return phone.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// Compares two contact lists by user-facing fields (ignoring synthetic `id`s from legacy JSON).
+    static func hasSameContent(_ lhs: [MissionContact], _ rhs: [MissionContact]) -> Bool {
+        guard lhs.count == rhs.count else { return false }
+        return zip(lhs, rhs).allSatisfy { a, b in
+            a.name == b.name && a.role == b.role && a.phone == b.phone && a.email == b.email
+        }
     }
 }
 
@@ -352,8 +381,8 @@ nonisolated struct PlannedMission: Codable, Identifiable, Equatable, Sendable {
 
     /// Private shoot notes (parking, accreditation, brief, embargo). Never written to IPTC/XMP.
     var shootNotes: String
-    /// Private contact person for this assignment. Never written to IPTC/XMP.
-    var contact: MissionContact
+    /// Private contact people for this assignment. Never written to IPTC/XMP.
+    var contacts: [MissionContact]
 
     /// Folders where this mission has already been applied on ingest or manually linked.
     var linkedFolderPaths: [String]
@@ -362,6 +391,24 @@ nonisolated struct PlannedMission: Codable, Identifiable, Equatable, Sendable {
     var linkedFolderBookmarks: [String: Data]?
     var createdAt: Date
     var updatedAt: Date
+
+    /// Convenience access to the primary (first) contact person.
+    var contact: MissionContact {
+        get { nonEmptyContacts.first ?? contacts.first ?? MissionContact() }
+        set {
+            if contacts.isEmpty {
+                if !newValue.isEmpty {
+                    contacts = [newValue]
+                }
+            } else {
+                contacts[0] = newValue
+            }
+        }
+    }
+
+    var nonEmptyContacts: [MissionContact] {
+        contacts.filter { !$0.isEmpty }
+    }
 
     init(
         id: UUID = UUID(),
@@ -375,6 +422,7 @@ nonisolated struct PlannedMission: Codable, Identifiable, Equatable, Sendable {
         matchConfiguration: MissionMatchConfiguration? = nil,
         shootNotes: String = "",
         contact: MissionContact = MissionContact(),
+        contacts: [MissionContact]? = nil,
         linkedFolderPaths: [String] = [],
         linkedFolderBookmarks: [String: Data]? = nil,
         createdAt: Date = Date(),
@@ -391,11 +439,71 @@ nonisolated struct PlannedMission: Codable, Identifiable, Equatable, Sendable {
         self.prioritizedPeople = prioritizedPeople
         self.matchConfiguration = matchConfiguration
         self.shootNotes = shootNotes
-        self.contact = contact
+        if let contacts {
+            self.contacts = contacts
+        } else {
+            self.contacts = contact.isEmpty ? [] : [contact]
+        }
         self.linkedFolderPaths = linkedFolderPaths
         self.linkedFolderBookmarks = linkedFolderBookmarks
         self.createdAt = createdAt
         self.updatedAt = updatedAt
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case schemaVersion, id, title, startDate, endDate, colorHex
+        case metadata, includeGPS, prioritizedPeople, matchConfiguration
+        case shootNotes, contact, contacts
+        case linkedFolderPaths, linkedFolderBookmarks, createdAt, updatedAt
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.schemaVersion = try container.decodeIfPresent(Int.self, forKey: .schemaVersion) ?? Self.currentSchemaVersion
+        self.id = try container.decode(UUID.self, forKey: .id)
+        self.title = try container.decode(String.self, forKey: .title)
+        self.startDate = try container.decode(Date.self, forKey: .startDate)
+        self.endDate = try container.decode(Date.self, forKey: .endDate)
+        self.colorHex = try container.decodeIfPresent(String.self, forKey: .colorHex) ?? MissionColorPreset.blue.rawValue
+        self.metadata = try container.decodeIfPresent(IPTCMetadata.self, forKey: .metadata) ?? IPTCMetadata()
+        self.includeGPS = try container.decodeIfPresent(Bool.self, forKey: .includeGPS) ?? false
+        self.prioritizedPeople = try container.decodeIfPresent([MissionPerson].self, forKey: .prioritizedPeople) ?? []
+        self.matchConfiguration = try container.decodeIfPresent(MissionMatchConfiguration.self, forKey: .matchConfiguration)
+        self.shootNotes = try container.decodeIfPresent(String.self, forKey: .shootNotes) ?? ""
+        if let decodedContacts = try container.decodeIfPresent([MissionContact].self, forKey: .contacts) {
+            self.contacts = decodedContacts
+        } else if let legacyContact = try container.decodeIfPresent(MissionContact.self, forKey: .contact),
+                  !legacyContact.isEmpty {
+            self.contacts = [legacyContact]
+        } else {
+            self.contacts = []
+        }
+        self.linkedFolderPaths = try container.decodeIfPresent([String].self, forKey: .linkedFolderPaths) ?? []
+        self.linkedFolderBookmarks = try container.decodeIfPresent([String: Data].self, forKey: .linkedFolderBookmarks)
+        self.createdAt = try container.decodeIfPresent(Date.self, forKey: .createdAt) ?? Date()
+        self.updatedAt = try container.decodeIfPresent(Date.self, forKey: .updatedAt) ?? self.createdAt
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(schemaVersion, forKey: .schemaVersion)
+        try container.encode(id, forKey: .id)
+        try container.encode(title, forKey: .title)
+        try container.encode(startDate, forKey: .startDate)
+        try container.encode(endDate, forKey: .endDate)
+        try container.encode(colorHex, forKey: .colorHex)
+        try container.encode(metadata, forKey: .metadata)
+        try container.encode(includeGPS, forKey: .includeGPS)
+        try container.encode(prioritizedPeople, forKey: .prioritizedPeople)
+        try container.encodeIfPresent(matchConfiguration, forKey: .matchConfiguration)
+        try container.encode(shootNotes, forKey: .shootNotes)
+        try container.encode(contacts, forKey: .contacts)
+        // Also persist the primary contact under the legacy `contact` key for backward compatibility.
+        try container.encode(nonEmptyContacts.first ?? MissionContact(), forKey: .contact)
+        try container.encode(linkedFolderPaths, forKey: .linkedFolderPaths)
+        try container.encodeIfPresent(linkedFolderBookmarks, forKey: .linkedFolderBookmarks)
+        try container.encode(createdAt, forKey: .createdAt)
+        try container.encode(updatedAt, forKey: .updatedAt)
     }
 
     var isIngested: Bool {
@@ -479,14 +587,16 @@ nonisolated struct PlannedMission: Codable, Identifiable, Equatable, Sendable {
 
     /// Builds the private folder sidecar context for a linked/ingested folder.
     func makeFolderContext(linkedAt: Date = Date()) -> FolderMissionContext {
-        FolderMissionContext(
+        let activeContacts = nonEmptyContacts
+        return FolderMissionContext(
             missionID: id,
             missionTitle: displayTitle,
             scheduledStart: startDate,
             scheduledEnd: endDate,
             prioritizedPeople: prioritizedPeople,
             shootNotes: shootNotes,
-            contact: contact.isEmpty ? nil : contact,
+            contact: activeContacts.first,
+            contacts: activeContacts.isEmpty ? nil : activeContacts,
             linkedAt: linkedAt,
             updatedAt: updatedAt
         )
@@ -524,7 +634,10 @@ nonisolated struct FolderMissionContext: Codable, Equatable, Sendable {
     var scheduledEnd: Date?
     var prioritizedPeople: [MissionPerson]
     var shootNotes: String
+    /// Legacy primary contact person (retained for backward compatibility with older sidecars).
     var contact: MissionContact?
+    /// All contact people attached to this mission.
+    var contacts: [MissionContact]?
     var linkedAt: Date
     /// Timestamp of the last edit to this context (or the mission snapshot that produced it),
     /// used to reconcile changes if a linked folder was renamed/moved while offline.
@@ -538,6 +651,7 @@ nonisolated struct FolderMissionContext: Codable, Equatable, Sendable {
         prioritizedPeople: [MissionPerson] = [],
         shootNotes: String = "",
         contact: MissionContact? = nil,
+        contacts: [MissionContact]? = nil,
         linkedAt: Date = Date(),
         updatedAt: Date? = nil
     ) {
@@ -548,9 +662,27 @@ nonisolated struct FolderMissionContext: Codable, Equatable, Sendable {
         self.scheduledEnd = scheduledEnd
         self.prioritizedPeople = prioritizedPeople
         self.shootNotes = shootNotes
-        self.contact = contact
+        if let contacts {
+            let nonEmpty = contacts.filter { !$0.isEmpty }
+            self.contacts = nonEmpty.isEmpty ? nil : nonEmpty
+            self.contact = nonEmpty.first
+        } else {
+            self.contact = contact
+            self.contacts = (contact.map { $0.isEmpty ? nil : [$0] }) ?? nil
+        }
         self.linkedAt = linkedAt
         self.updatedAt = updatedAt ?? linkedAt
+    }
+
+    /// Non-empty contacts for this folder, falling back to legacy single `contact` if `contacts` is absent.
+    var effectiveContacts: [MissionContact] {
+        if let contacts {
+            return contacts.filter { !$0.isEmpty }
+        }
+        if let contact, !contact.isEmpty {
+            return [contact]
+        }
+        return []
     }
 
     var effectiveUpdatedAt: Date {

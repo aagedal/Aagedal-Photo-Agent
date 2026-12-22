@@ -425,7 +425,7 @@ final class MissionPlanStore {
         let contentDiffers = mission.prioritizedPeople != loadedContext.prioritizedPeople
             || mission.shootNotes != loadedContext.shootNotes
             || mission.displayTitle != loadedContext.missionTitle
-            || (mission.contact.isEmpty ? nil : mission.contact) != loadedContext.contact
+            || !MissionContact.hasSameContent(mission.nonEmptyContacts, loadedContext.effectiveContacts)
         let planningIsNewer = floor(mission.updatedAt.timeIntervalSince1970) > floor(sidecarUpdatedAt.timeIntervalSince1970)
         if contentDiffers, planningIsNewer {
             let refreshed = mission.makeFolderContext(linkedAt: loadedContext.linkedAt)

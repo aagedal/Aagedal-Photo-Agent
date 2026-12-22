@@ -35,7 +35,7 @@ enum PlanningMissionActions {
             prioritizedPeople: mission.prioritizedPeople,
             matchConfiguration: mission.matchConfiguration,
             shootNotes: mission.shootNotes,
-            contact: mission.contact,
+            contacts: mission.contacts,
             linkedFolderPaths: []
         )
     }
@@ -60,7 +60,7 @@ enum PlanningMissionActions {
             prioritizedPeople: mission.prioritizedPeople,
             matchConfiguration: mission.matchConfiguration,
             shootNotes: mission.shootNotes,
-            contact: mission.contact,
+            contacts: mission.contacts,
             linkedFolderPaths: []
         )
     }
@@ -84,7 +84,7 @@ enum PlanningMissionActions {
             prioritizedPeople: mission.prioritizedPeople,
             matchConfiguration: mission.matchConfiguration,
             shootNotes: mission.shootNotes,
-            contact: mission.contact,
+            contacts: mission.contacts,
             linkedFolderPaths: []
         )
     }

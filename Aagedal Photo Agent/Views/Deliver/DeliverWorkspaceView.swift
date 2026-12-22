@@ -329,47 +329,52 @@ struct DeliverWorkspaceView: View {
                     .padding(4)
                 }
 
-                // Linked Mission Contact & Notes Card (if present)
+                // Linked Mission Contacts & Notes Card (if present)
                 if let context = browserViewModel.activeFolderMissionContext {
                     GroupBox("Linked Mission — \(context.missionTitle)") {
                         VStack(alignment: .leading, spacing: 8) {
-                            if let contact = context.contact, !contact.isEmpty {
-                                VStack(alignment: .leading, spacing: 3) {
-                                    Text("Contact Person")
+                            let contacts = context.effectiveContacts
+                            if !contacts.isEmpty {
+                                VStack(alignment: .leading, spacing: 6) {
+                                    Text(contacts.count == 1 ? "Contact Person" : "Contacts")
                                         .font(.caption2.weight(.semibold))
                                         .foregroundStyle(.secondary)
-                                    Text(contact.displaySummary)
-                                        .font(.callout.weight(.medium))
-                                    HStack(spacing: 8) {
-                                        let cleanEmail = contact.email.trimmingCharacters(in: .whitespacesAndNewlines)
-                                        if !cleanEmail.isEmpty {
-                                            Button {
-                                                var components = URLComponents()
-                                                components.scheme = "mailto"
-                                                components.path = cleanEmail
-                                                components.queryItems = [
-                                                    URLQueryItem(name: "subject", value: context.missionTitle)
-                                                ]
-                                                if let url = components.url {
-                                                    NSWorkspace.shared.open(url)
+                                    ForEach(contacts) { contact in
+                                        VStack(alignment: .leading, spacing: 3) {
+                                            Text(contact.displaySummary)
+                                                .font(.callout.weight(.medium))
+                                            HStack(spacing: 8) {
+                                                let cleanEmail = contact.email.trimmingCharacters(in: .whitespacesAndNewlines)
+                                                if !cleanEmail.isEmpty {
+                                                    Button {
+                                                        var components = URLComponents()
+                                                        components.scheme = "mailto"
+                                                        components.path = cleanEmail
+                                                        components.queryItems = [
+                                                            URLQueryItem(name: "subject", value: context.missionTitle)
+                                                        ]
+                                                        if let url = components.url {
+                                                            NSWorkspace.shared.open(url)
+                                                        }
+                                                    } label: {
+                                                        Label("Mail", systemImage: "envelope")
+                                                    }
+                                                    .buttonStyle(.bordered)
+                                                    .controlSize(.small)
                                                 }
-                                            } label: {
-                                                Label("Mail", systemImage: "envelope")
-                                            }
-                                            .buttonStyle(.bordered)
-                                            .controlSize(.small)
-                                        }
-                                        let cleanPhone = contact.phone.filter { $0.isNumber || $0 == "+" }
-                                        if !cleanPhone.isEmpty {
-                                            Button {
-                                                if let url = URL(string: "sms:\(cleanPhone)") {
-                                                    NSWorkspace.shared.open(url)
+                                                let cleanPhone = contact.phone.filter { $0.isNumber || $0 == "+" }
+                                                if !cleanPhone.isEmpty {
+                                                    Button {
+                                                        if let url = URL(string: "sms:\(cleanPhone)") {
+                                                            NSWorkspace.shared.open(url)
+                                                        }
+                                                    } label: {
+                                                        Label("Message", systemImage: "message")
+                                                    }
+                                                    .buttonStyle(.bordered)
+                                                    .controlSize(.small)
                                                 }
-                                            } label: {
-                                                Label("Message", systemImage: "message")
                                             }
-                                            .buttonStyle(.bordered)
-                                            .controlSize(.small)
                                         }
                                     }
                                 }
@@ -377,7 +382,9 @@ struct DeliverWorkspaceView: View {
 
                             let notes = context.shootNotes.trimmingCharacters(in: .whitespacesAndNewlines)
                             if !notes.isEmpty {
-                                Divider()
+                                if !contacts.isEmpty {
+                                    Divider()
+                                }
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text("Shoot Notes (Private)")
                                         .font(.caption2.weight(.semibold))
