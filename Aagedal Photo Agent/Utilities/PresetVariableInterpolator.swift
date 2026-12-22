@@ -169,7 +169,8 @@ struct PresetVariableInterpolator: Sendable {
         existingMetadata: IPTCMetadata? = nil,
         sequenceIndex: Int = 1,
         initials: String = "",
-        voiceMemoTranscriptContext: VoiceMemoTranscriptVariableContext? = nil
+        voiceMemoTranscriptContext: VoiceMemoTranscriptVariableContext? = nil,
+        replaceMissingVoiceMemoTranscriptWithEmpty: Bool = false
     ) -> String {
         resolve(
             template,
@@ -178,6 +179,7 @@ struct PresetVariableInterpolator: Sendable {
             sequenceIndex: sequenceIndex,
             initials: initials,
             voiceMemoTranscriptContext: voiceMemoTranscriptContext,
+            replaceMissingVoiceMemoTranscriptWithEmpty: replaceMissingVoiceMemoTranscriptWithEmpty,
             visitedFields: [],
             fieldBudget: FieldExpansionBudget()
         )
@@ -209,6 +211,7 @@ struct PresetVariableInterpolator: Sendable {
         sequenceIndex: Int,
         initials: String,
         voiceMemoTranscriptContext: VoiceMemoTranscriptVariableContext?,
+        replaceMissingVoiceMemoTranscriptWithEmpty: Bool,
         visitedFields: Set<String>,
         fieldBudget: FieldExpansionBudget
     ) -> String {
@@ -259,6 +262,7 @@ struct PresetVariableInterpolator: Sendable {
             sequenceIndex: sequenceIndex,
             initials: initials,
             voiceMemoTranscriptContext: voiceMemoTranscriptContext,
+            replaceMissingVoiceMemoTranscriptWithEmpty: replaceMissingVoiceMemoTranscriptWithEmpty,
             visitedFields: visitedFields,
             fieldBudget: fieldBudget
         )
@@ -269,6 +273,11 @@ struct PresetVariableInterpolator: Sendable {
             result = result.replacingOccurrences(
                 of: "{voiceMemoTranscript}",
                 with: voiceMemoTranscriptContext.reviewedText
+            )
+        } else if replaceMissingVoiceMemoTranscriptWithEmpty {
+            result = result.replacingOccurrences(
+                of: "{voiceMemoTranscript}",
+                with: ""
             )
         }
 
@@ -420,6 +429,7 @@ struct PresetVariableInterpolator: Sendable {
         sequenceIndex: Int,
         initials: String,
         voiceMemoTranscriptContext: VoiceMemoTranscriptVariableContext?,
+        replaceMissingVoiceMemoTranscriptWithEmpty: Bool,
         visitedFields: Set<String>,
         fieldBudget: FieldExpansionBudget
     ) -> String {
@@ -447,6 +457,7 @@ struct PresetVariableInterpolator: Sendable {
                     sequenceIndex: sequenceIndex,
                     initials: initials,
                     voiceMemoTranscriptContext: voiceMemoTranscriptContext,
+                    replaceMissingVoiceMemoTranscriptWithEmpty: replaceMissingVoiceMemoTranscriptWithEmpty,
                     visitedFields: visitedFields.union([key]),
                     fieldBudget: fieldBudget
                 )

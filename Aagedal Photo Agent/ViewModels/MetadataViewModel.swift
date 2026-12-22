@@ -4254,9 +4254,16 @@ final class MetadataViewModel {
         batchProcessTask?.cancel()
         batchProcessTask = Task {
             do {
-                let transcriptContext: VoiceMemoTranscriptVariableContext? = if
-                    VariableMetadataResolver.requiresVoiceMemoTranscript(original)
-                { try await voiceMemoTranscriptContextLoader(imageURL) } else { nil }
+                let transcriptContext: VoiceMemoTranscriptVariableContext?
+                if VariableMetadataResolver.requiresVoiceMemoTranscript(original) {
+                    do {
+                        transcriptContext = try await voiceMemoTranscriptContextLoader(imageURL)
+                    } catch VoiceMemoTranscriptVariableError.missing, VoiceMemoTranscriptVariableError.empty {
+                        transcriptContext = nil
+                    }
+                } else {
+                    transcriptContext = nil
+                }
                 let input = VariableMetadataResolutionInput(metadata: original, imageURL: imageURL,
                     filename: filename, sequenceIndex: sequenceIndex, options: options,
                     voiceMemoTranscriptContext: transcriptContext)
@@ -4954,7 +4961,11 @@ final class MetadataViewModel {
         let transcriptContext: VoiceMemoTranscriptVariableContext?
         if VariableMetadataResolver.requiresVoiceMemoTranscript(local) {
             transcriptDestinations = try VoiceMemoTranscriptVariablePolicy.validateDestinations(in: local)
-            transcriptContext = try await voiceMemoTranscriptContextLoader(url)
+            do {
+                transcriptContext = try await voiceMemoTranscriptContextLoader(url)
+            } catch VoiceMemoTranscriptVariableError.missing, VoiceMemoTranscriptVariableError.empty {
+                transcriptContext = nil
+            }
         } else {
             transcriptDestinations = []
             transcriptContext = nil
