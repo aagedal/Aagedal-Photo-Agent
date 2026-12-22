@@ -1842,4 +1842,26 @@ struct FullScreenZoomFullResCacheTests {
             currentMode: .edited, isSupportedPhoto: true, rawEditedSettings: developOnly, isNativeHDR: false
         ) == [.original])
     }
+
+    @Test("Redaction-safe placeholder is returned directly by loadOrAwaitFullResImage without caching")
+    func redactionPlaceholderReturnedWithoutCaching() async throws {
+        let cache = FullScreenImageCache(memoryCoordinator: isolatedPrefetchCoordinator())
+        let url = URL(fileURLWithPath: "/virtual/redacted-zoom.cr3")
+        let placeholder = try Self.makeSolidCGImage(width: 64, height: 64, red: 0.5)
+
+        let returned = await cache.loadOrAwaitFullResImage(
+            for: url,
+            orientation: 1,
+            renderToken: "tok-redacted",
+            isEdited: true
+        ) {
+            RedactionPlaceholderTracking.register(placeholder)
+            return placeholder
+        }
+
+        // Foreground caller must receive the grey placeholder (never nil over unredacted pixels),
+        // while the full-res cache continues refusing to retain placeholder bitmaps.
+        #expect(returned === placeholder)
+        #expect(cache.cachedFullResImage(for: url, orientation: 1, renderToken: "tok-redacted", isEdited: true) == nil)
+    }
 }

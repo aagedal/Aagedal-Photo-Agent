@@ -297,6 +297,15 @@ final class FullScreenImageCache: @unchecked Sendable {
     nonisolated(unsafe) private var fullResOriginal: FullResSlot?
     nonisolated(unsafe) private var fullResEditedSlots: [FullResSlot] = []
     nonisolated(unsafe) private var fullResTasks: [FullResCacheKey: FullResRequest] = [:]
+    nonisolated(unsafe) private var speculativeFitWarmTask: (id: UUID, task: Task<Void, Never>)?
+    /// Shared serial worker for speculative full-screen counterpart warming (both fit-view and
+    /// zoomed hi-res) so two counterpart RAW decodes never compete concurrently on the GPU/CPU.
+    nonisolated let fullResWarmWorker = EditedPreviewRenderWorker(
+        renderQueue: DispatchSerialQueue(
+            label: "com.aagedal.photo-agent.fullscreen-hires-warm",
+            qos: .utility
+        )
+    )
     nonisolated private static let maxFullResEditedVariants = 2
 
     nonisolated private struct PrefetchRequest: Sendable {
@@ -334,6 +343,7 @@ final class FullScreenImageCache: @unchecked Sendable {
     nonisolated private struct FullResRequest: Sendable {
         let id: UUID
         let task: Task<Void, Never>
+        let result: OSAllocatedUnfairLock<CGImage?>
         var isSpeculative: Bool
     }
 
@@ -361,6 +371,7 @@ final class FullScreenImageCache: @unchecked Sendable {
                 cancelSpeculativeWork: { [weak self] in
                     self?.cancelAllPrefetch()
                     self?.cancelSpeculativeFullResTasks()
+                    self?.cancelSpeculativeFitWarm()
                 },
                 applyLimit: { [weak self] limit in self?.applyPreviewLimit(limit) },
                 evict: { [weak self] in self?.clearDisplayPreviews() }
@@ -613,16 +624,16 @@ final class FullScreenImageCache: @unchecked Sendable {
             renderToken: renderToken,
             isEdited: isEdited
         )
-        let (cached, task, staleTasks) = lock.withLock { () -> (CGImage?, Task<Void, Never>?, [Task<Void, Never>]) in
+        let (cached, task, resultBox, staleTasks) = lock.withLock { () -> (CGImage?, Task<Void, Never>?, OSAllocatedUnfairLock<CGImage?>?, [Task<Void, Never>]) in
             if let existing = cachedFullResImageLocked(for: key) {
-                return (existing, nil, [])
+                return (existing, nil, nil, [])
             }
             if var inFlight = fullResTasks[key] {
                 if inFlight.isSpeculative {
                     inFlight.isSpeculative = false
                     fullResTasks[key] = inFlight
                 }
-                return (nil, inFlight.task, [])
+                return (nil, inFlight.task, inFlight.result, [])
             }
             var toCancel: [Task<Void, Never>] = []
             if fullResURL != key.url {
@@ -630,21 +641,29 @@ final class FullScreenImageCache: @unchecked Sendable {
                 fullResURL = key.url
             }
             let requestID = UUID()
+            let box = OSAllocatedUnfairLock<CGImage?>(initialState: nil)
             let task = Task.detached(priority: priority) { [weak self] in
                 guard let self else { return }
                 defer { self.removeFullResTask(for: key, requestID: requestID) }
                 guard !Task.isCancelled else { return }
                 guard let image = await decode(), !Task.isCancelled else { return }
+                box.withLock { $0 = image }
                 self.storeFullResFromTask(image, for: key, requestID: requestID)
             }
-            fullResTasks[key] = FullResRequest(id: requestID, task: task, isSpeculative: false)
-            return (nil, task, toCancel)
+            fullResTasks[key] = FullResRequest(id: requestID, task: task, result: box, isSpeculative: false)
+            return (nil, task, box, toCancel)
         }
         for stale in staleTasks { stale.cancel() }
         if let cached { return cached }
         guard let task else { return nil }
         await Self.awaitTaskOrCallerCancellation(task)
         guard !Task.isCancelled else { return nil }
+        // Prefer the direct decoded image when the task completed cleanly so redaction-safe
+        // placeholders (which `storeFullResFromTask` intentionally skips caching) and images
+        // decoded just before a cache eviction still reach the foreground caller.
+        if !task.isCancelled, let direct = resultBox?.withLock({ $0 }) {
+            return direct
+        }
         return cachedFullResImage(
             for: url,
             orientation: orientation,
@@ -675,15 +694,48 @@ final class FullScreenImageCache: @unchecked Sendable {
                   fullResTasks[key] == nil else { return }
             fullResURL = key.url
             let requestID = UUID()
+            let box = OSAllocatedUnfairLock<CGImage?>(initialState: nil)
             let task = Task.detached(priority: .utility) { [weak self] in
                 guard let self else { return }
                 defer { self.removeFullResTask(for: key, requestID: requestID) }
                 guard !Task.isCancelled else { return }
                 guard let image = await decode(), !Task.isCancelled else { return }
+                box.withLock { $0 = image }
                 self.storeFullResFromTask(image, for: key, requestID: requestID)
             }
-            fullResTasks[key] = FullResRequest(id: requestID, task: task, isSpeculative: true)
+            fullResTasks[key] = FullResRequest(id: requestID, task: task, result: box, isSpeculative: true)
         }
+    }
+
+    /// Runs serialized speculative fit-view counterpart warming under memory-coordinator tracking,
+    /// replacing any previous speculative fit-view warm task.
+    nonisolated func startSpeculativeFitWarm(work: @escaping @Sendable () async -> Void) {
+        let warmID = UUID()
+        let previous = lock.withLock { () -> Task<Void, Never>? in
+            let old = speculativeFitWarmTask?.task
+            let task = Task.detached(priority: .utility) { [weak self] in
+                defer {
+                    self?.lock.withLock {
+                        if self?.speculativeFitWarmTask?.id == warmID {
+                            self?.speculativeFitWarmTask = nil
+                        }
+                    }
+                }
+                await work()
+            }
+            speculativeFitWarmTask = (warmID, task)
+            return old
+        }
+        previous?.cancel()
+    }
+
+    nonisolated func cancelSpeculativeFitWarm() {
+        let task = lock.withLock { () -> Task<Void, Never>? in
+            let existing = speculativeFitWarmTask?.task
+            speculativeFitWarmTask = nil
+            return existing
+        }
+        task?.cancel()
     }
 
     /// Releases the single-photo full-resolution pair cache and cancels any in-flight full-res
@@ -849,6 +901,10 @@ final class FullScreenImageCache: @unchecked Sendable {
             displayPreviewKeysByURL.removeAll()
             editedImageKeysByURL.removeAll()
             editedDisplayPreviewKeysByURL.removeAll()
+            if let fitWarm = speculativeFitWarmTask?.task {
+                speculativeFitWarmTask = nil
+                return removeAllPrefetchTasksLocked() + clearFullResLocked(except: nil) + [fitWarm]
+            }
             return removeAllPrefetchTasksLocked() + clearFullResLocked(except: nil)
         }
         for task in tasks { task.cancel() }

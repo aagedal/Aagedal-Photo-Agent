@@ -564,6 +564,7 @@ struct EditWorkspaceView: View {
         get { workspaceInput.isSpaceHandToolActive }
         nonmutating set { workspaceInput.isSpaceHandToolActive = newValue }
     }
+    @State private var isHoveringCropPreviewToolbar = false
 
     private var filmstripKeyboardScrollTarget: URL? {
         get { workspaceInput.filmstripKeyboardScrollTarget }
@@ -1781,6 +1782,15 @@ struct EditWorkspaceView: View {
                     VStack {
                         Spacer()
                         cropPreviewToolbar
+                            .onHover { hovering in
+                                isHoveringCropPreviewToolbar = hovering
+                                if hovering {
+                                    NSCursor.arrow.set()
+                                }
+                            }
+                            .onDisappear {
+                                isHoveringCropPreviewToolbar = false
+                            }
                             .padding(.horizontal, 16)
                             .padding(.bottom, 12)
                     }
@@ -1830,7 +1840,7 @@ struct EditWorkspaceView: View {
                         )
                 }
             }
-            .environment(\.suppressesEditCursorOverlays, isSpaceHandToolActive)
+            .environment(\.suppressesEditCursorOverlays, isSpaceHandToolActive || isHoveringCropPreviewToolbar)
             .clipped()
             .background(
                 GeometryReader { proxy in

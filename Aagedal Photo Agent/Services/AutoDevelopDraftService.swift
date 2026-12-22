@@ -1320,7 +1320,7 @@ nonisolated struct AutoDevelopDraftService: Sendable {
             }
 
             if outcome.usedFaceExposure,
-               vlmGuidance == nil || vlmGuidance?.skinTone == .none,
+               vlmGuidance == nil || vlmGuidance?.skinTone == AutoDevelopVLMGuidance.SkinToneBand.none,
                outcome.melaninWeight >= 0.20 && outcome.melaninWeight <= 0.75,
                let ratio = outcome.faceToSceneRatio,
                ratio < 0.38,
