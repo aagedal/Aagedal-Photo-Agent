@@ -590,21 +590,17 @@ final class MissionPlanStore {
         missionID: UUID,
         actionName: String,
         people: [MissionPerson],
-        keywords: [String],
         undoManager: UndoManager?
     ) {
         undoManager?.registerUndo(withTarget: self) { [weak undoManager] target in
             guard var current = target.mission(withID: missionID) else { return }
             let nextPeople = current.prioritizedPeople
-            let nextKeywords = current.metadata.keywords
             current.prioritizedPeople = people
-            current.metadata.keywords = keywords
             target.upsert(current)
             target.registerRedoForPeople(
                 missionID: missionID,
                 actionName: actionName,
                 people: nextPeople,
-                keywords: nextKeywords,
                 undoManager: undoManager
             )
         }

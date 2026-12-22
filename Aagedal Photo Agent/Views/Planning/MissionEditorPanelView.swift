@@ -23,7 +23,7 @@ struct MissionEditorPanelView: View {
     @State private var showImportPeopleSheet = false
     @State private var importPeopleDraft = ""
     @State private var importPeopleCategory = ""
-    @State private var lastPeopleUndoSnapshot: (label: String, people: [MissionPerson], keywords: [String])?
+    @State private var lastPeopleUndoSnapshot: (label: String, people: [MissionPerson])?
     @State private var showDeleteConfirm = false
     @State private var showingStructuredKeywords = false
     @State private var showingKeywordsQuickListEditor = false
@@ -152,7 +152,7 @@ struct MissionEditorPanelView: View {
                     showingStructuredPersonShown = false
                 },
                 service: .personShown,
-                supportsRelatedKeywords: true,
+                supportsRelatedKeywords: false,
                 searchPrompt: "Search people, categories, or alternate spellings…",
                 emptyTitle: "No structured Person Shown file loaded",
                 emptySubtitle: "Build or import a name tree in Settings → Structured Person Shown."
@@ -1395,55 +1395,48 @@ struct MissionEditorPanelView: View {
 
     private func mutatePrioritizedPeople(actionName: String, body: () -> Void) {
         let previousPeople = mission.prioritizedPeople
-        let previousKeywords = mission.metadata.keywords
         let missionID = mission.id
         body()
-        guard mission.prioritizedPeople != previousPeople || mission.metadata.keywords != previousKeywords else {
+        guard mission.prioritizedPeople != previousPeople else {
             return
         }
-        lastPeopleUndoSnapshot = (actionName, previousPeople, previousKeywords)
+        lastPeopleUndoSnapshot = (actionName, previousPeople)
         registerPeopleUndo(
             missionID: missionID,
             actionName: actionName,
-            previousPeople: previousPeople,
-            previousKeywords: previousKeywords
+            previousPeople: previousPeople
         )
     }
 
     private func registerPeopleUndo(
         missionID: UUID,
         actionName: String,
-        previousPeople: [MissionPerson],
-        previousKeywords: [String]
+        previousPeople: [MissionPerson]
     ) {
         let store = MissionPlanStore.shared
         let targetUndoManager = undoManager
         targetUndoManager?.registerUndo(withTarget: store) { [weak targetUndoManager] target in
             guard var current = target.mission(withID: missionID) else { return }
             let redoPeople = current.prioritizedPeople
-            let redoKeywords = current.metadata.keywords
             current.prioritizedPeople = previousPeople
-            current.metadata.keywords = previousKeywords
             target.upsert(current)
             target.registerRedoForPeople(
                 missionID: missionID,
                 actionName: actionName,
                 people: redoPeople,
-                keywords: redoKeywords,
                 undoManager: targetUndoManager
             )
         }
         targetUndoManager?.setActionName(actionName)
     }
 
-    private func applyInlinePeopleUndo(_ snapshot: (label: String, people: [MissionPerson], keywords: [String])) {
+    private func applyInlinePeopleUndo(_ snapshot: (label: String, people: [MissionPerson])) {
         lastPeopleUndoSnapshot = nil
         if let targetUndoManager = undoManager, targetUndoManager.canUndo {
             targetUndoManager.undo()
             return
         }
         mission.prioritizedPeople = snapshot.people
-        mission.metadata.keywords = snapshot.keywords
     }
 
     private func addPersonNameWithOptionalStructuredExpansion(_ input: String) {
@@ -1477,10 +1470,10 @@ struct MissionEditorPanelView: View {
                     category: categoryLabel
                 )
             }
+            // Do not add category or related keywords to mission metadata here: prioritized
+            // people are not yet confirmed in any image. Structured keywords are applied later
+            // when a person is actually added to specific images.
             mission.prioritizedPeople = merged
-            if !category.relatedKeywords.isEmpty {
-                addStructuredKeywords(category.relatedKeywords)
-            }
         }
     }
 
@@ -1490,18 +1483,13 @@ struct MissionEditorPanelView: View {
     ) {
         let categoryLabel = activation?.categoryKeywords.last
         mutatePrioritizedPeople(actionName: "Add People") {
+            // Only store the people (with their category label for grouping) in prioritizedPeople;
+            // category/related keywords are applied later when a person is tagged on specific photos.
             mission.prioritizedPeople = MissionPeopleListImporter.mergeStructuredNames(
                 expanded,
                 into: mission.prioritizedPeople,
                 category: categoryLabel
             )
-            guard let activation else { return }
-            var sideKeywords = activation.relatedKeywords
-            if AppDefaults.store.bool(forKey: UserDefaultsKeys.structuredPersonShownCategoriesAsKeywords) {
-                sideKeywords = activation.categoryKeywords + sideKeywords
-            }
-            guard !sideKeywords.isEmpty else { return }
-            addStructuredKeywords(sideKeywords)
         }
     }
 

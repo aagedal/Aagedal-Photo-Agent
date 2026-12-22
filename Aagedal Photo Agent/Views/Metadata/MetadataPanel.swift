@@ -468,8 +468,12 @@ struct MetadataPanel: View {
                             ForEach(remaining.prefix(12), id: \.person.id) { entry in
                                 let person = entry.person
                                 Button {
-                                    applyPickAfterLoad {
-                                        viewModel.appendPersonShown([person.name]) > 0
+                                    if let activation = StructuredKeywordService.personShown.activation(forName: person.name) {
+                                        addStructuredPeople(activation.values, activation: activation)
+                                    } else {
+                                        applyPickAfterLoad {
+                                            viewModel.appendPersonShown([person.name]) > 0
+                                        }
                                     }
                                 } label: {
                                     HStack(spacing: 3) {
