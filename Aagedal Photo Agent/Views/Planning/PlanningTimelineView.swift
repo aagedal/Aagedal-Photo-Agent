@@ -1302,7 +1302,11 @@ private struct TimelineMissionClipView: View {
 
             if let folderPath = placed.mission.linkedFolderPaths.last {
                 Button {
-                    onOpenFolder(URL(fileURLWithPath: folderPath))
+                    let resolved = MissionPlanStore.resolveLinkedFolder(
+                        path: folderPath,
+                        bookmarkData: placed.mission.linkedFolderBookmarks?[folderPath]
+                    )
+                    onOpenFolder(resolved.url)
                 } label: {
                     Label("Open Linked Folder", systemImage: "folder")
                 }

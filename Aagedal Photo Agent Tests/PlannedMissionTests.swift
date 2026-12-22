@@ -650,7 +650,7 @@ struct PlannedMissionTests {
 
     @Test("Timeline totalTracksHeight fits visible days tightly without vertical slack")
     @MainActor
-    func timelineTotalTracksHeightFitsVisibleDaysTightly() {
+    func timelineTotalTracksHeightFitsVisibleDaysTightly() async {
         let tempFile = FileManager.default.temporaryDirectory
             .appendingPathComponent("TimelineHeight-\(UUID().uuidString).json")
         defer { try? FileManager.default.removeItem(at: tempFile) }
@@ -696,6 +696,7 @@ struct PlannedMissionTests {
             calendar: fixedCalendar
         )
         #expect(expandedHeight == sevenDayHeight + 56)
+        await store.flushPendingSave()
     }
 
     @Test("Planning day span defaults to 5 days and persists 3, 5, and 7 day choices")
@@ -800,6 +801,20 @@ struct PlannedMissionTests {
         let afterRename = await FolderMissionContextService.shared.load(for: renamedFolder)
         #expect(afterRename?.missionID == context.missionID)
         #expect(afterRename?.prioritizedPeople.first?.category == "Arbeiderpartiet")
+
+        // Legacy `.face_data/mission_context.json` transparently migrates to `.photo_metadata/mission_context.json`
+        let legacyFolder = tempDir.appendingPathComponent("Legacy Shoot", isDirectory: true)
+        let legacyFaceDir = legacyFolder.appendingPathComponent(".face_data", isDirectory: true)
+        try FileManager.default.createDirectory(at: legacyFaceDir, withIntermediateDirectories: true)
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        let legacyData = try encoder.encode(context)
+        try legacyData.write(to: legacyFaceDir.appendingPathComponent("mission_context.json"))
+        let migrated = await FolderMissionContextService.shared.load(for: legacyFolder)
+        #expect(migrated?.missionID == context.missionID)
+        #expect(FileManager.default.fileExists(
+            atPath: legacyFolder.appendingPathComponent(".photo_metadata/mission_context.json").path
+        ))
     }
 
     @Test("MissionPlanStore self-heals renamed folder links, propagates Planning edits, and syncs in-tab quick edits")
@@ -852,6 +867,81 @@ struct PlannedMissionTests {
         )
         #expect(quickUpdated?.prioritizedPersonNames == ["Person One", "Person Two", "Late Arrival"])
         #expect(store.mission(withID: mission.id)?.prioritizedPeople.map(\.name) == ["Person One", "Person Two", "Late Arrival"])
+        await store.flushPendingSave()
+    }
+
+    @Test("Reconcile preserves newer external folder edits, keeps offline drive links, and unlink resolves moved bookmarks")
+    @MainActor
+    func reconcilePreservesNewerExternalEditsOfflineDrivesAndMovedUnlink() async throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("MissionReconcileGuards-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let storeFile = tempDir.appendingPathComponent("mission_plans.json")
+        let store = MissionPlanStore(storageURL: storeFile)
+
+        let originalFolder = tempDir.appendingPathComponent("Shoot A", isDirectory: true)
+        try FileManager.default.createDirectory(at: originalFolder, withIntermediateDirectories: true)
+        let offlineDrivePath = "/Volumes/OfflineSSD/Shoot B"
+
+        let oldDate = Date().addingTimeInterval(-300)
+        let mission = store.upsert(PlannedMission(
+            title: "Summit",
+            startDate: utcDate(2026, 12, 22, 10, 0),
+            endDate: utcDate(2026, 12, 22, 12, 0),
+            prioritizedPeople: [MissionPerson(name: "Old Name")],
+            linkedFolderPaths: [offlineDrivePath],
+            updatedAt: oldDate
+        ), syncLinkedFolders: false, touchUpdatedAt: false)
+
+        store.recordIngestedFolder(originalFolder, for: mission.id)
+        let movedFolder = tempDir.appendingPathComponent("Shoot A Renamed", isDirectory: true)
+        try FileManager.default.moveItem(at: originalFolder, to: movedFolder)
+
+        // Newer external folder sidecar edit
+        let newerExternal = FolderMissionContext(
+            missionID: mission.id,
+            missionTitle: "Summit",
+            prioritizedPeople: [MissionPerson(name: "Newer External Name")],
+            linkedAt: oldDate,
+            updatedAt: Date().addingTimeInterval(-10)
+        )
+        try await FolderMissionContextService.shared.save(newerExternal, to: movedFolder)
+
+        // First reconcile heals path AND keeps offline drive link without bumping mission.updatedAt
+        let firstReconcile = await store.reconcileOpenedFolder(movedFolder, loadedContext: newerExternal)
+        #expect(firstReconcile.prioritizedPersonNames == ["Newer External Name"])
+        let storedPaths = store.mission(withID: mission.id)?.linkedFolderPaths ?? []
+        #expect(storedPaths.contains(offlineDrivePath))
+        #expect(storedPaths.contains(movedFolder.standardizedFileURL.path))
+
+        // Second reconcile must STILL keep the newer external edit (timestamp wasn't bumped!)
+        let secondLoaded = try #require(await FolderMissionContextService.shared.load(for: movedFolder))
+        let secondReconcile = await store.reconcileOpenedFolder(movedFolder, loadedContext: secondLoaded)
+        #expect(secondReconcile.prioritizedPersonNames == ["Newer External Name"])
+
+        // Move again and unlink via the stale path — bookmark resolution must delete the moved sidecar
+        let movedAgain = tempDir.appendingPathComponent("Shoot A Moved Again", isDirectory: true)
+        try FileManager.default.moveItem(at: movedFolder, to: movedAgain)
+        store.unlinkFolder(movedFolder.standardizedFileURL.path, from: mission.id, removeFolderSidecar: true)
+        // Give the fire-and-forget unlink removal task a moment to complete
+        try await Task.sleep(for: .milliseconds(150))
+        let afterUnlink = await FolderMissionContextService.shared.load(for: movedAgain)
+        #expect(afterUnlink == nil)
+
+        await store.flushPendingSave()
+    }
+
+    @Test("mergeStructuredNames keeps commas, dashes, and # prefixes intact")
+    func mergeStructuredNamesPreservesSpecialCharacters() {
+        let merged = MissionPeopleListImporter.mergeStructuredNames(
+            ["Robert Downey, Jr.", "Anne-Marie - Guest", "#10 Player"],
+            into: [],
+            category: "VIP"
+        )
+        #expect(merged.map(\.name) == ["Robert Downey, Jr.", "Anne-Marie - Guest", "#10 Player"])
+        #expect(merged.allSatisfy { $0.role == nil && $0.category == "VIP" })
     }
 
     @Test("Prioritized suggestions appear before typing, pin mission and roster players ahead of alphabetical global names, and dim assigned faces")

@@ -21,21 +21,31 @@ final class CurrentLocationProvider: NSObject, CLLocationManagerDelegate {
         manager.desiredAccuracy = kCLLocationAccuracyBest
     }
 
+    private var locationTask: Task<Void, Never>?
+
     func requestLocation() {
         guard !isLocating else { return }
         errorMessage = nil
         coordinate = nil
         isLocating = true
         // locationServicesEnabled() can block; Apple warns against calling it on the main thread.
-        Task {
+        locationTask?.cancel()
+        locationTask = Task { [weak self] in
             let enabled = await Self.locationServicesEnabled()
-            guard isLocating else { return }
+            guard let self, !Task.isCancelled, self.isLocating else { return }
             guard enabled else {
-                finish(with: "Location Services are turned off. Turn them on in System Settings → Privacy & Security → Location Services.")
+                self.finish(with: "Location Services are turned off. Turn them on in System Settings → Privacy & Security → Location Services.")
                 return
             }
-            requestAuthorizedLocation()
+            self.requestAuthorizedLocation()
         }
+    }
+
+    func cancel() {
+        locationTask?.cancel()
+        locationTask = nil
+        isLocating = false
+        manager.stopUpdatingLocation()
     }
 
     @concurrent
@@ -166,6 +176,8 @@ struct GPSSectionView: View {
     @State private var isSearching = false
     @State private var searchText = ""
     @State private var searchCompleter = LocationSearchCompleter()
+    @State private var activeLocalSearch: MKLocalSearch?
+    @State private var searchErrorMessage: String?
 
     private var hasGPS: Bool {
         latitude != nil && longitude != nil
@@ -248,6 +260,12 @@ struct GPSSectionView: View {
                         .font(.caption)
                         .foregroundStyle(.orange)
                 }
+
+                if let error = searchErrorMessage {
+                    Text(error)
+                        .font(.caption)
+                        .foregroundStyle(.orange)
+                }
             }
         }
         .onChange(of: latitude) { updateMapPosition() }
@@ -259,6 +277,11 @@ struct GPSSectionView: View {
             onChanged()
         }
         .onAppear { updateMapPosition() }
+        .onDisappear {
+            activeLocalSearch?.cancel()
+            activeLocalSearch = nil
+            currentLocationProvider.cancel()
+        }
     }
 
     // MARK: - Search
@@ -513,23 +536,39 @@ struct GPSSectionView: View {
     }
 
     private func selectSearchResult(_ result: MKLocalSearchCompletion) {
+        activeLocalSearch?.cancel()
+        searchErrorMessage = nil
         let request = MKLocalSearch.Request(completion: result)
         let search = MKLocalSearch(request: request)
+        activeLocalSearch = search
         search.start { response, error in
-            guard let item = response?.mapItems.first else { return }
-            if #available(macOS 26, *) {
-                let coord = item.location.coordinate
-                latitude = coord.latitude
-                longitude = coord.longitude
-            } else {
-                let coord = item.placemark.coordinate
-                latitude = coord.latitude
-                longitude = coord.longitude
+            Task { @MainActor in
+                guard activeLocalSearch === search else { return }
+                activeLocalSearch = nil
+                if let error {
+                    let nsError = error as NSError
+                    if nsError.domain == MKErrorDomain && nsError.code == MKError.placemarkNotFound.rawValue {
+                        searchErrorMessage = "Location not found."
+                    } else if nsError.code != NSUserCancelledError {
+                        searchErrorMessage = "Location search failed: \(error.localizedDescription)"
+                    }
+                    return
+                }
+                guard let item = response?.mapItems.first else { return }
+                if #available(macOS 26, *) {
+                    let coord = item.location.coordinate
+                    latitude = coord.latitude
+                    longitude = coord.longitude
+                } else {
+                    let coord = item.placemark.coordinate
+                    latitude = coord.latitude
+                    longitude = coord.longitude
+                }
+                onChanged()
+                isSearching = false
+                searchText = ""
+                searchCompleter.results = []
             }
-            onChanged()
-            isSearching = false
-            searchText = ""
-            searchCompleter.results = []
         }
     }
 }

@@ -82,6 +82,36 @@ nonisolated enum MissionPeopleListImporter {
         return result
     }
 
+    /// Merges already-canonical names (such as Structured Person Shown or Quick List entries)
+    /// without splitting on commas/dashes or skipping `#`-prefixed strings.
+    static func mergeStructuredNames(
+        _ names: [String],
+        into existing: [MissionPerson] = [],
+        category: String? = nil
+    ) -> [MissionPerson] {
+        var result = existing
+        var seenNormalizedNames = Set(existing.map { normalizedKey($0.name) })
+        let normalizedCategory = category?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let effectiveCategory = (normalizedCategory?.isEmpty == true) ? nil : normalizedCategory
+
+        for rawName in names {
+            let name = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !name.isEmpty else { continue }
+            let key = normalizedKey(name)
+            if seenNormalizedNames.contains(key) {
+                if let effectiveCategory,
+                   let idx = result.firstIndex(where: { normalizedKey($0.name) == key }),
+                   result[idx].category == nil {
+                    result[idx].category = effectiveCategory
+                }
+                continue
+            }
+            seenNormalizedNames.insert(key)
+            result.append(MissionPerson(name: name, role: nil, category: effectiveCategory))
+        }
+        return result
+    }
+
     private static func splitNameAndRole(from line: String) -> (String, String?) {
         // Explicit multi-character separators first so hyphenated names ("Anne-Marie") stay intact.
         for separator in [" — ", " – ", " - ", "\t", ";", ","] {
