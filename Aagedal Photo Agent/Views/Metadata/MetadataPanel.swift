@@ -412,14 +412,13 @@ struct MetadataPanel: View {
         VStack(alignment: .leading, spacing: 6) {
             if let folderURL = browserViewModel.activeFolderMissionContextOwnerURL ?? browserViewModel.currentFolderURL {
                 let missionContext = browserViewModel.activeFolderMissionContext
-                let existingLower = Set(viewModel.editingMetadata.personShown.map { $0.lowercased() })
                 let remaining = prioritizedFolderEntries.filter {
-                    !existingLower.contains($0.person.name.lowercased())
+                    !existingNormalized.contains(ApprovedListService.normalize($0.person.name))
                 }
                 let hasHeader = !prioritizedFolderEntries.isEmpty || missionContext != nil
-                if hasHeader {
-                    VStack(alignment: .leading, spacing: 4) {
-                        HStack(spacing: 6) {
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(spacing: 6) {
+                        if hasHeader {
                             if let missionContext {
                                 Text("Mission priority · \(missionContext.missionTitle)")
                                     .font(.caption2.weight(.medium))
@@ -431,82 +430,67 @@ struct MetadataPanel: View {
                                     .foregroundStyle(.secondary)
                                     .lineLimit(1)
                             }
-                            Spacer(minLength: 4)
-                            Button {
-                                showingQuickMissionPeoplePopover.toggle()
-                            } label: {
-                                Label("Edit People", systemImage: "person.badge.plus")
-                                    .font(.caption2.weight(.medium))
-                            }
-                            .buttonStyle(.borderless)
-                            .help("Quickly add or remove prioritized people for this folder without leaving this tab")
-                            .popover(isPresented: $showingQuickMissionPeoplePopover, arrowEdge: .bottom) {
-                                FolderMissionPeopleQuickEditorPopover(
-                                    folderURL: folderURL,
-                                    folderTitleFallback: browserViewModel.currentFolderName ?? folderURL.lastPathComponent,
-                                    context: missionContext,
-                                    rosterPeople: FolderPrioritizedPeopleMerger.people(fromRoster: browserViewModel.activeFolderMatchRoster),
-                                    settingsViewModel: settingsViewModel,
-                                    onUpdated: { updated in
-                                        browserViewModel.activeFolderMissionContext = updated
-                                    }
-                                )
-                            }
                         }
-                        if !remaining.isEmpty {
-                            MissionFlowChipLayout(spacing: 4) {
-                                ForEach(remaining.prefix(12), id: \.person.id) { entry in
-                                    let person = entry.person
-                                    Button {
-                                        applyPickAfterLoad {
-                                            viewModel.appendPersonShown([person.name]) > 0
-                                        }
-                                    } label: {
-                                        HStack(spacing: 3) {
-                                            Image(systemName: "plus")
-                                                .font(.system(size: 8, weight: .bold))
-                                            Text(person.name)
-                                                .font(.caption2.weight(.medium))
-                                                .lineLimit(1)
-                                                .truncationMode(.tail)
-                                        }
-                                        .padding(.horizontal, 6)
-                                        .padding(.vertical, 2)
-                                        .background(Color.accentColor.opacity(0.12), in: RoundedRectangle(cornerRadius: 4))
-                                        .overlay(
-                                            RoundedRectangle(cornerRadius: 4)
-                                                .stroke(Color.accentColor.opacity(0.30), lineWidth: 1)
-                                        )
-                                    }
-                                    .buttonStyle(.plain)
-                                    .help(person.displayLabel)
-                                }
-                            }
-                        }
-                    }
-                } else {
-                    HStack {
-                        Spacer()
+                        Spacer(minLength: 4)
                         Button {
                             showingQuickMissionPeoplePopover.toggle()
                         } label: {
-                            Label("Folder Priority People…", systemImage: "person.badge.plus")
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
+                            Label(
+                                hasHeader ? "Edit People" : "Folder Priority People…",
+                                systemImage: "person.badge.plus"
+                            )
+                            .font(hasHeader ? .caption2.weight(.medium) : .caption2)
+                            .foregroundStyle(hasHeader ? Color.accentColor : Color.secondary)
                         }
                         .buttonStyle(.borderless)
-                        .help("Pin prioritized people to this folder for Person Shown and Face Group suggestions")
+                        .help(
+                            hasHeader
+                                ? "Quickly add or remove prioritized people for this folder without leaving this tab"
+                                : "Pin prioritized people to this folder for Person Shown and Face Group suggestions"
+                        )
                         .popover(isPresented: $showingQuickMissionPeoplePopover, arrowEdge: .bottom) {
                             FolderMissionPeopleQuickEditorPopover(
                                 folderURL: folderURL,
                                 folderTitleFallback: browserViewModel.currentFolderName ?? folderURL.lastPathComponent,
-                                context: nil,
-                                rosterPeople: [],
+                                context: missionContext,
+                                rosterPeople: FolderPrioritizedPeopleMerger.people(fromRoster: browserViewModel.activeFolderMatchRoster),
                                 settingsViewModel: settingsViewModel,
                                 onUpdated: { updated in
+                                    let activeOwner = (browserViewModel.activeFolderMissionContextOwnerURL ?? browserViewModel.currentFolderURL)?.standardizedFileURL
+                                    guard activeOwner == folderURL.standardizedFileURL else { return }
                                     browserViewModel.activeFolderMissionContext = updated
                                 }
                             )
+                        }
+                    }
+                    if hasHeader, !remaining.isEmpty {
+                        MissionFlowChipLayout(spacing: 4) {
+                            ForEach(remaining.prefix(12), id: \.person.id) { entry in
+                                let person = entry.person
+                                Button {
+                                    applyPickAfterLoad {
+                                        viewModel.appendPersonShown([person.name]) > 0
+                                    }
+                                } label: {
+                                    HStack(spacing: 3) {
+                                        Image(systemName: "plus")
+                                            .font(.system(size: 8, weight: .bold))
+                                        Text(person.name)
+                                            .font(.caption2.weight(.medium))
+                                            .lineLimit(1)
+                                            .truncationMode(.tail)
+                                    }
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 2)
+                                    .background(Color.accentColor.opacity(0.12), in: RoundedRectangle(cornerRadius: 4))
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 4)
+                                            .stroke(Color.accentColor.opacity(0.30), lineWidth: 1)
+                                    )
+                                }
+                                .buttonStyle(.plain)
+                                .help(person.displayLabel)
+                            }
                         }
                     }
                 }
@@ -3424,7 +3408,11 @@ struct KeywordsEditorWithDiff: View {
         .onChange(of: editorSelection) { _, _ in
             // A token typed for one photo must never be added to the next one.
             inputText = ""
-            updateSuggestions(for: "")
+            if inputIsFocused && showSuggestionsWhenEmpty {
+                updateSuggestions(for: "")
+            } else {
+                dismissPopover()
+            }
         }
         .onAppear { registerPendingInput() }
         .onDisappear {
@@ -3591,7 +3579,7 @@ struct KeywordsEditorWithDiff: View {
     /// confirmed as a value by that focus loss.
     private func abandonTypedToken() {
         inputText = ""
-        updateSuggestions(for: "")
+        dismissPopover()
     }
 
     private func registerPendingInput() {
@@ -3731,8 +3719,25 @@ struct TypeaheadTextField: NSViewRepresentable {
         Coordinator(self)
     }
 
+    private final class FocusAwareTextField: NSTextField {
+        var onBecomeFirstResponder: (() -> Void)?
+
+        override func becomeFirstResponder() -> Bool {
+            let became = super.becomeFirstResponder()
+            if became {
+                onBecomeFirstResponder?()
+            }
+            return became
+        }
+    }
+
     func makeNSView(context: Context) -> NSTextField {
-        let field = NSTextField()
+        let field = FocusAwareTextField()
+        field.onBecomeFirstResponder = { [weak coordinator = context.coordinator] in
+            DispatchQueue.main.async {
+                coordinator?.parent.isFocused = true
+            }
+        }
         field.delegate = context.coordinator
         field.placeholderString = placeholder
         field.font = NSFont.systemFont(ofSize: NSFont.systemFontSize)

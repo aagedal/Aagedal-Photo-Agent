@@ -747,6 +747,20 @@ final class ImportViewModel {
         isImporting ? activeImportFolder : nil
     }
 
+    /// All shoot folders currently receiving an active import so multi-folder imports throttle
+    /// auto-refresh and protect unfinished copies across every opened tab.
+    var importRefreshDeferralFolders: [URL] {
+        guard isImporting else { return [] }
+        if !currentImportFolders.isEmpty {
+            return currentImportFolders
+        }
+        return activeImportFolder.map { [$0] } ?? []
+    }
+
+    /// Cached file timestamps sampled off-MainActor for flat-import mission suggestions.
+    private(set) var cachedFlatSampleTimestamps: [Date] = []
+    @ObservationIgnored private var flatSampleTask: Task<Void, Never>?
+
     /// Image copies whose finisher (XMP sidecar + template) has not run yet, registered before
     /// each primary goes live. Throttled mid-import refreshes keep these out of the browser, so
     /// a template never lands on a photo the user could already be captioning or rating.
@@ -935,6 +949,7 @@ final class ImportViewModel {
         importTask?.cancel()
         destinationBookmarkTask?.cancel()
         backupBookmarkTask?.cancel()
+        flatSampleTask?.cancel()
     }
 
     var isImporting: Bool {
@@ -970,12 +985,44 @@ final class ImportViewModel {
     }
 
     private func refreshSelectedSourceFiles() {
-        guard sortByDate else {
+        if !sortByDate {
             selectedSourceFiles = filteredSourceFiles
+        } else {
+            let includedFiles = Set(dateGroups.filter(\.isIncluded).flatMap(\.files))
+            selectedSourceFiles = filteredSourceFiles.filter { includedFiles.contains($0) }
+        }
+        scheduleFlatSampleTimestampRefresh()
+    }
+
+    private func scheduleFlatSampleTimestampRefresh() {
+        flatSampleTask?.cancel()
+        guard dateGroups.isEmpty, !selectedSourceFiles.isEmpty else {
+            cachedFlatSampleTimestamps = []
             return
         }
-        let includedFiles = Set(dateGroups.filter(\.isIncluded).flatMap(\.files))
-        selectedSourceFiles = filteredSourceFiles.filter { includedFiles.contains($0) }
+        let sample = selectedSourceFiles.count <= 40
+            ? selectedSourceFiles
+            : [
+                selectedSourceFiles.first,
+                selectedSourceFiles[selectedSourceFiles.count / 2],
+                selectedSourceFiles.last
+            ].compactMap { $0 }
+        flatSampleTask = Task.detached(priority: .utility) { [weak self] in
+            var timestamps: [Date] = []
+            timestamps.reserveCapacity(sample.count)
+            for file in sample {
+                if Task.isCancelled { return }
+                if let values = try? file.resourceValues(forKeys: [.creationDateKey, .contentModificationDateKey]),
+                   let timestamp = values.creationDate ?? values.contentModificationDate {
+                    timestamps.append(timestamp)
+                }
+            }
+            let result = timestamps
+            await MainActor.run { [weak self] in
+                guard !Task.isCancelled else { return }
+                self?.cachedFlatSampleTimestamps = result
+            }
+        }
     }
 
     private func refreshIgnoredSourceFiles() {
@@ -1670,23 +1717,15 @@ final class ImportViewModel {
     }
 
     func flatMissionSuggestions(missions: [PlannedMission]) -> [MissionSuggestion] {
-        // Use scanned capture times when available, otherwise sample file timestamps from the
-        // selected source files so flat imports from yesterday's card still suggest yesterday's shoots.
-        var captureTimes: [Date] = []
+        // Use scanned capture times when available, otherwise use the off-MainActor cached
+        // file timestamps so flat imports from yesterday's card still suggest yesterday's shoots.
+        let captureTimes: [Date]
         if !dateGroups.isEmpty {
             captureTimes = dateGroups.flatMap { group in
                 group.captureTimes.values.map { Self.reanchorUTCCaptureTimeToLocal($0) }
             }
-        } else if !selectedSourceFiles.isEmpty {
-            let sample = selectedSourceFiles.count <= 40
-                ? selectedSourceFiles
-                : [selectedSourceFiles.first, selectedSourceFiles[selectedSourceFiles.count / 2], selectedSourceFiles.last].compactMap { $0 }
-            for file in sample {
-                if let values = try? file.resourceValues(forKeys: [.creationDateKey, .contentModificationDateKey]),
-                   let timestamp = values.creationDate ?? values.contentModificationDate {
-                    captureTimes.append(timestamp)
-                }
-            }
+        } else {
+            captureTimes = cachedFlatSampleTimestamps
         }
         return MissionSuggestionMatcher.suggestions(
             forCaptureDateString: nil,
@@ -2305,17 +2344,34 @@ final class ImportViewModel {
                                 && (applyMetadata || plannedFileMissionMetadata[$0.source] != nil)
                         }.count
 
-                        // Persist accepted Planned Mission sidecars (`mission_context.json` +
-                        // optional `match_roster.json`) right after directories are prepared so
-                        // every newly opened tab has prioritized people & notes immediately while
-                        // photos stream in.
+                        // Seed accepted Planned Mission sidecars (`mission_context.json` +
+                        // optional `match_roster.json`) only when absent on disk so newly opened
+                        // tabs show prioritized people immediately without clobbering existing
+                        // shoot folders or rosters.
+                        let importSidecarSeedTime = Date()
+                        var seededContextFolders: Set<URL> = []
+                        var seededRosterFolders: Set<URL> = []
+                        var preExistingContextFolders: Set<URL> = []
+                        var preExistingRosterFolders: Set<URL> = []
                         if !plannedFolderMissionsToAttach.isEmpty {
                             for (folderURL, mission) in plannedFolderMissionsToAttach {
-                                guard FileManager.default.fileExists(atPath: folderURL.path) else { continue }
-                                let context = mission.makeFolderContext()
-                                try? await FolderMissionContextService.shared.save(context, to: folderURL)
-                                if let roster = mission.matchConfiguration?.makeMatchRoster(for: folderURL) {
-                                    _ = try? await MatchRosterService.shared.save(roster, requestID: UUID())
+                                let standardizedFolder = folderURL.standardizedFileURL
+                                guard FileManager.default.fileExists(atPath: standardizedFolder.path) else { continue }
+                                if await FolderMissionContextService.shared.load(for: standardizedFolder) != nil {
+                                    preExistingContextFolders.insert(standardizedFolder)
+                                } else {
+                                    let context = mission.makeFolderContext(linkedAt: importSidecarSeedTime)
+                                    if (try? await FolderMissionContextService.shared.save(context, to: standardizedFolder)) != nil {
+                                        seededContextFolders.insert(standardizedFolder)
+                                    }
+                                }
+                                let rosterFileURL = MatchRosterService.fileURL(for: standardizedFolder)
+                                if FileManager.default.fileExists(atPath: rosterFileURL.path) {
+                                    preExistingRosterFolders.insert(standardizedFolder)
+                                } else if let roster = mission.matchConfiguration?.makeMatchRoster(for: standardizedFolder) {
+                                    if (try? await MatchRosterService.shared.save(roster, requestID: UUID())) != nil {
+                                        seededRosterFolders.insert(standardizedFolder)
+                                    }
                                 }
                             }
                         }
@@ -2437,11 +2493,11 @@ final class ImportViewModel {
                         let results = runState.results
                         let finishedCancelled = wasCancelled
 
-                        // Attach accepted Planned Mission folder context (prioritized people, notes,
-                        // contact) and optional Match Roster to destination shoot folders that
-                        // received at least one copied file (including into `RAW`/`JPEG` subfolders).
-                        // Run in an uncancelled child task so partial-cancel imports persist both
-                        // sidecars consistently.
+                        // Finalize accepted Planned Mission folder context (prioritized people,
+                        // notes, contact) and optional Match Roster for shoot folders that
+                        // received at least one copied file. Re-fetch the latest PlannedMission
+                        // and preserve any edits made during copying or on pre-existing shoot
+                        // folders; clean up newly-seeded sidecars on folders that received 0 files.
                         if !plannedFolderMissionsToAttach.isEmpty {
                             let copiedFilePaths: [String] = results.compactMap { result in
                                 if case .copied(let destFileURL, _, _, _) = result.primary {
@@ -2449,37 +2505,81 @@ final class ImportViewModel {
                                 }
                                 return nil
                             }
+                            let seededContexts = seededContextFolders
+                            let seededRosters = seededRosterFolders
+                            let preExistingContexts = preExistingContextFolders
+                            let preExistingRosters = preExistingRosterFolders
                             await Task {
-                                for (folderURL, mission) in plannedFolderMissionsToAttach {
-                                    let standardizedPath = folderURL.standardizedFileURL.path
+                                for (folderURL, missionSnapshot) in plannedFolderMissionsToAttach {
+                                    let standardizedFolder = folderURL.standardizedFileURL
+                                    let standardizedPath = standardizedFolder.path
                                     let folderPrefix = standardizedPath.hasSuffix("/")
                                         ? standardizedPath
                                         : standardizedPath + "/"
                                     let receivedFile = copiedFilePaths.contains { path in
                                         path.hasPrefix(folderPrefix)
                                     }
-                                    guard receivedFile,
-                                          FileManager.default.fileExists(atPath: folderURL.path) else {
+                                    guard FileManager.default.fileExists(atPath: standardizedPath) else {
                                         continue
                                     }
-                                    let context = mission.makeFolderContext()
+                                    if !receivedFile {
+                                        if seededContexts.contains(standardizedFolder) {
+                                            try? await FolderMissionContextService.shared.remove(from: standardizedFolder)
+                                            await MainActor.run {
+                                                MissionPlanStore.shared.unlinkFolder(
+                                                    standardizedPath,
+                                                    from: missionSnapshot.id,
+                                                    removeFolderSidecar: false
+                                                )
+                                                NotificationCenter.default.post(
+                                                    name: .folderMissionContextDidChange,
+                                                    object: standardizedFolder
+                                                )
+                                            }
+                                        }
+                                        if seededRosters.contains(standardizedFolder) {
+                                            try? FileManager.default.removeItem(
+                                                at: MatchRosterService.fileURL(for: standardizedFolder)
+                                            )
+                                        }
+                                        continue
+                                    }
+
+                                    let latestMission = await MainActor.run {
+                                        MissionPlanStore.shared.mission(withID: missionSnapshot.id) ?? missionSnapshot
+                                    }
                                     do {
-                                        try await FolderMissionContextService.shared.save(context, to: folderURL)
-                                        if let roster = mission.matchConfiguration?.makeMatchRoster(for: folderURL) {
+                                        if !preExistingContexts.contains(standardizedFolder) {
+                                            let existingOnDisk = await FolderMissionContextService.shared.load(for: standardizedFolder)
+                                            let editedDuringImport: Bool = {
+                                                guard let existingOnDisk else { return false }
+                                                return floor(existingOnDisk.effectiveUpdatedAt.timeIntervalSince1970)
+                                                    > floor(importSidecarSeedTime.timeIntervalSince1970)
+                                            }()
+                                            if existingOnDisk == nil || !editedDuringImport {
+                                                let context = latestMission.makeFolderContext(
+                                                    linkedAt: existingOnDisk?.linkedAt ?? importSidecarSeedTime
+                                                )
+                                                try await FolderMissionContextService.shared.save(context, to: standardizedFolder)
+                                            }
+                                        }
+                                        if !preExistingRosters.contains(standardizedFolder),
+                                           !seededRosters.contains(standardizedFolder),
+                                           let roster = latestMission.matchConfiguration?.makeMatchRoster(for: standardizedFolder) {
                                             _ = try? await MatchRosterService.shared.save(roster, requestID: UUID())
                                         }
                                         await MainActor.run {
-                                            MissionPlanStore.shared.recordIngestedFolder(folderURL, for: mission.id)
+                                            MissionPlanStore.shared.recordIngestedFolder(standardizedFolder, for: latestMission.id)
                                             NotificationCenter.default.post(
                                                 name: .folderMissionContextDidChange,
-                                                object: folderURL
+                                                object: standardizedFolder
                                             )
                                         }
                                     } catch {
                                         let detail = "Mission context not saved: \(error.localizedDescription)"
                                         await MainActor.run {
                                             guard self.importRequestID == requestID else { return }
-                                            self.recordMetadataFailure(source: folderURL, detail: detail)
+                                            self.recordMetadataFailure(source: standardizedFolder, detail: detail)
                                         }
                                     }
                                 }
@@ -2559,7 +2659,11 @@ final class ImportViewModel {
                     if self.importDidStartCopying {
                         self.recordCompletion(cancelled: true)
                     }
-                    NotificationCenter.default.post(name: .importCompleted, object: destURL)
+                    NotificationCenter.default.post(
+                        name: .importCompleted,
+                        object: destURL,
+                        userInfo: [ImportCompletedUserInfoKey.importedFolders: importedFoldersToOpen]
+                    )
                 }
             } catch ImportCopyService.CopyError.overwritePreflightChanged {
                 await MainActor.run {
@@ -2582,7 +2686,11 @@ final class ImportViewModel {
                     if self.importDidStartCopying {
                         self.importSummary = self.buildImportSummary()
                         self.recordCompletion(cancelled: false, stopError: error.localizedDescription)
-                        NotificationCenter.default.post(name: .importCompleted, object: destURL)
+                        NotificationCenter.default.post(
+                            name: .importCompleted,
+                            object: destURL,
+                            userInfo: [ImportCompletedUserInfoKey.importedFolders: importedFoldersToOpen]
+                        )
                     }
                 }
             }

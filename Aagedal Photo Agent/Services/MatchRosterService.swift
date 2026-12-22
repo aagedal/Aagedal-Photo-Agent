@@ -77,12 +77,18 @@ actor MatchRosterService {
         self.filesystemQueue = filesystemQueue
     }
 
+    nonisolated static func fileURL(for folderURL: URL) -> URL {
+        folderURL
+            .appendingPathComponent(FaceDataStorageService.faceDataDirectoryName, isDirectory: true)
+            .appendingPathComponent(Self.fileName)
+    }
+
     private func faceDataDirectory(for folderURL: URL) -> URL {
         folderURL.appendingPathComponent(FaceDataStorageService.faceDataDirectoryName, isDirectory: true)
     }
 
     private func fileURL(for folderURL: URL) -> URL {
-        faceDataDirectory(for: folderURL).appendingPathComponent(Self.fileName)
+        Self.fileURL(for: folderURL)
     }
 
     func load(for folderURL: URL, requestID: UUID) -> MatchRosterLoadResult {

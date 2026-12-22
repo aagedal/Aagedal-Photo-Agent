@@ -1029,4 +1029,68 @@ struct PlannedMissionTests {
             "2026-12-22 – Shoot 2",
         ])
     }
+
+    @Test("BrowserAutoRefreshCoordinator defers all shoot folders and RAW/JPEG subfolders in a multi-folder import")
+    @MainActor
+    func multiFolderImportDeferralCoversAllTabs() {
+        let thumbnailService = ThumbnailService()
+        let fullScreenCache = FullScreenImageCache()
+        let primary = BrowserViewModel(
+            thumbnailService: thumbnailService,
+            fullScreenImageCache: fullScreenCache
+        )
+        let panes = BrowserPanesModel(
+            primary: primary,
+            thumbnailService: thumbnailService,
+            fullScreenImageCache: fullScreenCache
+        )
+        let metadataVM = MetadataViewModel(
+            readService: SwiftExifReadService(),
+            writeEngine: SwiftExifWriteEngine()
+        )
+        let coordinator = BrowserAutoRefreshCoordinator(
+            panes: panes,
+            metadataViewModel: metadataVM
+        )
+        let shoot1 = URL(fileURLWithPath: "/tmp/2026-12-22 – Shoot 1", isDirectory: true)
+        let shoot2 = URL(fileURLWithPath: "/tmp/2026-12-22 – Shoot 2", isDirectory: true)
+        let shoot2Raw = shoot2.appendingPathComponent("RAW", isDirectory: true)
+        let unrelated = URL(fileURLWithPath: "/tmp/2026-12-22 – Shoot 3", isDirectory: true)
+
+        coordinator.setImportDeferralFolders([shoot1, shoot2])
+        #expect(coordinator.isDeferredForImport(shoot1))
+        #expect(coordinator.isDeferredForImport(shoot2))
+        #expect(coordinator.isDeferredForImport(shoot2Raw))
+        #expect(!coordinator.isDeferredForImport(unrelated))
+
+        coordinator.setImportDeferralFolders([])
+        #expect(!coordinator.isDeferredForImport(shoot1))
+        #expect(!coordinator.isDeferredForImport(shoot2))
+    }
+
+    @Test("FaceRecognitionViewModel inherits parent shoot folder MatchRoster for RAW/JPEG subfolders")
+    @MainActor
+    func faceRecognitionInheritsParentMatchRoster() async throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("FaceRosterInherit-\(UUID().uuidString)", isDirectory: true)
+        let rawSubfolder = tempDir.appendingPathComponent("RAW", isDirectory: true)
+        try FileManager.default.createDirectory(at: rawSubfolder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let team = Team(
+            name: "Vålerenga",
+            primaryColor: TeamKitColor(r: 0.1, g: 0.2, b: 0.8),
+            roster: [RosterPlayer(number: 7, playerName: "Henrik Bjørdal")]
+        )
+        let roster = MatchRoster(folderURL: tempDir, homeTeamSnapshot: team, mode: .team)
+        _ = try await MatchRosterService.shared.save(roster, requestID: UUID())
+
+        let vm = FaceRecognitionViewModel(
+            readService: SwiftExifReadService(),
+            writeEngine: SwiftExifWriteEngine()
+        )
+        let loaded = await vm.loadMatchRoster(for: rawSubfolder)
+        #expect(loaded?.homeTeamSnapshot?.name == "Vålerenga")
+        #expect(vm.matchRoster?.homeTeamSnapshot?.roster.first?.playerName == "Henrik Bjørdal")
+    }
 }

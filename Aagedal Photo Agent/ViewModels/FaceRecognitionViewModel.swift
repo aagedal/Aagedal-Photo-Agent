@@ -733,16 +733,19 @@ final class FaceRecognitionViewModel {
         missionContextLoadTask?.cancel()
         guard let targetURL = (folderURL ?? displayedFolderURL)?.standardizedFileURL else {
             folderMissionContext = nil
+            matchRoster = nil
             return
         }
         missionContextLoadTask = Task { [weak self] in
-            let loaded = await FolderMissionContextService.shared.load(for: targetURL)
+            let loaded = await FolderMissionContextService.shared.loadWithOwnerFolder(for: targetURL)
             guard !Task.isCancelled else { return }
             await MainActor.run {
                 guard let self,
                       self.displayedFolderURL?.standardizedFileURL == targetURL else { return }
-                self.folderMissionContext = loaded
+                self.folderMissionContext = loaded?.context
             }
+            guard let self else { return }
+            _ = await self.loadMatchRoster(for: targetURL)
         }
     }
     @ObservationIgnored private let colorClusterer = TeamColorClusterer()
@@ -3246,11 +3249,31 @@ final class FaceRecognitionViewModel {
     func loadMatchRoster(for folderURL: URL) async -> MatchRoster? {
         let requestID = UUID()
         matchRosterLoadRequestID = requestID
-        let result = await matchRosterService.load(for: folderURL, requestID: requestID)
+        let standardized = folderURL.standardizedFileURL
+        let result = await matchRosterService.load(for: standardized, requestID: requestID)
         guard !Task.isCancelled, matchRosterLoadRequestID == requestID else { return nil }
-        guard case .loaded(let snapshot) = result else { return nil }
-        matchRoster = snapshot.roster
-        return snapshot.roster
+        if case .loaded(let snapshot) = result, let roster = snapshot.roster {
+            matchRoster = roster
+            return roster
+        }
+        // Inherit parent shoot folder's Match Roster when viewing a `RAW`/`JPEG` subfolder.
+        let leaf = standardized.lastPathComponent.uppercased()
+        if leaf == "RAW" || leaf == "JPEG" {
+            let parent = standardized.deletingLastPathComponent().standardizedFileURL
+            if parent.path != standardized.path {
+                let parentResult = await matchRosterService.load(for: parent, requestID: requestID)
+                guard !Task.isCancelled, matchRosterLoadRequestID == requestID else { return nil }
+                if case .loaded(let snapshot) = parentResult {
+                    matchRoster = snapshot.roster
+                    return snapshot.roster
+                }
+            }
+        }
+        if case .loaded(let snapshot) = result {
+            matchRoster = snapshot.roster
+            return snapshot.roster
+        }
+        return nil
     }
 
     private func scheduleMatchRosterLoad(for folderURL: URL, resolveAfterLoad: Bool) {

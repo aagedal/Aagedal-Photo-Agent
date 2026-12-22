@@ -1629,8 +1629,7 @@ struct ContentView: View {
                 state: planningWorkspaceState,
                 activeFolderURL: browserViewModel.currentFolderURL,
                 onOpenFolder: { folderURL in
-                    openFolderInActivePane(folderURL, revealInSidebar: true)
-                    setMainViewMode(.browser)
+                    openFolderInNewTabOrFocus(folderURL, revealInSidebar: true)
                 },
                 onApplyMissionToCurrentFolder: { mission in
                     linkMissionToCurrentFolder(mission)
@@ -3458,6 +3457,12 @@ struct ContentView: View {
                 }
             }
 
+            if firstPane == nil, let fallbackFolder = uniqueFolders.first {
+                panes.active.loadFolder(url: fallbackFolder, revealInSidebar: true)
+                firstPane = panes.active
+                skippedCount = max(0, skippedCount - 1)
+            }
+
             if let firstPane {
                 panes.activate(BrowserPaneID(firstPane))
                 if skippedCount > 0 {
@@ -3597,10 +3602,16 @@ struct ContentView: View {
         let autoFaceScan = (userInfo[ImportCompletedUserInfoKey.autoFaceScanAfterImport] as? Bool) ?? false
         let folderURL = importedFolders.first ?? (notification.object as? URL)
 
-        // Route post-import work to whichever pane is displaying the first import folder (or primary).
-        let targetPane = folderURL.flatMap { targetFolder in
-            panes.panes.first { $0.currentFolderURL?.standardizedFileURL == targetFolder.standardizedFileURL }
-        } ?? panes.primary
+        // For multi-folder imports, run post-import Auto Draft on the non-closable primary pane so
+        // closing Tab 1 doesn't cancel Auto Draft or skip chained Face Scans for Tabs 2..N.
+        let targetPane: BrowserViewModel
+        if importedFolders.count > 1 {
+            targetPane = panes.primary
+        } else {
+            targetPane = folderURL.flatMap { targetFolder in
+                panes.panes.first { $0.currentFolderURL?.standardizedFileURL == targetFolder.standardizedFileURL }
+            } ?? panes.primary
+        }
 
         // Advanced Auto Draft is currently hidden from the UI; coerce any previously saved
         // `.advanced` preference to standard Auto Draft (`.all`) so imports match the UI toggle.
@@ -5919,7 +5930,7 @@ struct ContentViewModifiers: ViewModifier {
             .modifier(AutoRefreshModifier(
                 panes: panes,
                 metadataViewModel: metadataViewModel,
-                importDeferralFolder: importViewModel.importRefreshDeferralFolder,
+                importDeferralFolders: importViewModel.importRefreshDeferralFolders,
                 unfinishedImportURLs: { [importViewModel] in importViewModel.unfinishedImportDestinations }
             ))
             .onChange(of: settingsViewModel.rawDecodeProfile) { _, _ in
@@ -6006,19 +6017,19 @@ struct ContentViewModifiers: ViewModifier {
 struct AutoRefreshModifier: ViewModifier {
     let panes: BrowserPanesModel
     let metadataViewModel: MetadataViewModel
-    /// The running import's destination; its auto-refresh is throttled until the import ends.
-    var importDeferralFolder: URL? = nil
+    /// The running import's destination folders; their auto-refresh is throttled until the import ends.
+    var importDeferralFolders: [URL] = []
     @State private var coordinator: BrowserAutoRefreshCoordinator
 
     init(
         panes: BrowserPanesModel,
         metadataViewModel: MetadataViewModel,
-        importDeferralFolder: URL? = nil,
+        importDeferralFolders: [URL] = [],
         unfinishedImportURLs: @escaping @MainActor () -> Set<URL> = { [] }
     ) {
         self.panes = panes
         self.metadataViewModel = metadataViewModel
-        self.importDeferralFolder = importDeferralFolder
+        self.importDeferralFolders = importDeferralFolders
         _coordinator = State(
             initialValue: BrowserAutoRefreshCoordinator(
                 panes: panes,
@@ -6032,11 +6043,11 @@ struct AutoRefreshModifier: ViewModifier {
         let folderURLs = panes.panes.map(\.currentFolderURL)
         content
             .onAppear {
-                coordinator.setImportDeferralFolder(importDeferralFolder)
+                coordinator.setImportDeferralFolders(importDeferralFolders)
                 coordinator.start()
             }
-            .onChange(of: importDeferralFolder) { _, folder in
-                coordinator.setImportDeferralFolder(folder)
+            .onChange(of: importDeferralFolders) { _, folders in
+                coordinator.setImportDeferralFolders(folders)
             }
             .onChange(of: folderURLs) {
                 coordinator.synchronizeMonitors()

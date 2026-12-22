@@ -169,6 +169,7 @@ struct ActivityHistoryView: View {
     @State private var pendingWorkflowDeletion: DeliveryWorkflowActivitySummary?
     @State private var isConfirmingClearHistory = false
     @State private var resumeRequest = ActivityWorkflowResumeRequest()
+    @State private var existingFolderPaths: Set<String> = []
 
     private var activeAutoDraftPanes: [BrowserViewModel] {
         panes?.panes.filter(\.isRunningAutoDevelopBatch) ?? []
@@ -178,19 +179,26 @@ struct ActivityHistoryView: View {
         faceViewModel.isScanning || transcriptionModel.isRunning || !activeAutoDraftPanes.isEmpty
     }
 
-    private var recentImportedFolders: [URL] {
+    private var allImportedFolderCandidates: [URL] {
         var seen = Set<String>()
         var folders: [URL] = []
         for entry in history.entries where entry.kind == .importJob {
             for url in entry.resolvedImportedFolderURLs {
                 let path = url.standardizedFileURL.path
-                guard seen.insert(path).inserted,
-                      FileManager.default.fileExists(atPath: path) else { continue }
-                folders.append(url)
-                if folders.count >= 8 { return folders }
+                if seen.insert(path).inserted {
+                    folders.append(url.standardizedFileURL)
+                }
             }
         }
         return folders
+    }
+
+    private var recentImportedFolders: [URL] {
+        Array(
+            allImportedFolderCandidates
+                .filter { existingFolderPaths.contains($0.path) }
+                .prefix(8)
+        )
     }
 
     private var filteredEntries: [ActivityEntry] {
@@ -296,6 +304,7 @@ struct ActivityHistoryView: View {
                                 entry: entry,
                                 isExpanded: expanded.contains(entry.id),
                                 toggle: { toggle(entry.id) },
+                                existingFolderPaths: existingFolderPaths,
                                 onOpenFolder: onOpenFolder
                             )
                             Divider()
@@ -333,6 +342,26 @@ struct ActivityHistoryView: View {
         }
         .padding(12)
         .frame(minWidth: 420, idealWidth: 680, maxWidth: 900)
+        .task(id: allImportedFolderCandidates.map(\.path)) {
+            let paths = allImportedFolderCandidates.map(\.path)
+            guard !paths.isEmpty else {
+                existingFolderPaths = []
+                return
+            }
+            let existing = await Task.detached(priority: .utility) { () -> Set<String> in
+                var found = Set<String>()
+                for path in paths {
+                    if Task.isCancelled { return found }
+                    var isDir: ObjCBool = false
+                    if FileManager.default.fileExists(atPath: path, isDirectory: &isDir), isDir.boolValue {
+                        found.insert(path)
+                    }
+                }
+                return found
+            }.value
+            guard !Task.isCancelled else { return }
+            existingFolderPaths = existing
+        }
         .accessibilityIdentifier("activity.history")
         .onDisappear { resumeRequest.cancel() }
         .task {
@@ -865,6 +894,7 @@ private struct ActivityEntryRow: View {
     let entry: ActivityEntry
     let isExpanded: Bool
     let toggle: () -> Void
+    var existingFolderPaths: Set<String> = []
     var onOpenFolder: ((URL) -> Void)? = nil
 
     private static let dateFormatter: DateFormatter = {
@@ -947,7 +977,7 @@ private struct ActivityEntryRow: View {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 5) {
                         ForEach(folders, id: \.path) { folderURL in
-                            let exists = FileManager.default.fileExists(atPath: folderURL.path)
+                            let exists = existingFolderPaths.contains(folderURL.standardizedFileURL.path)
                             Button {
                                 onOpenFolder(folderURL)
                             } label: {
