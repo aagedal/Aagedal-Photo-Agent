@@ -276,6 +276,34 @@ struct StructuredKeywordServiceTests {
         }
     }
 
+    @Test("Duplicate top-level categories are disambiguated with ordinals and NFC/NFD lookup matches")
+    func duplicateTopLevelCategoriesAndUnicodeLookup() async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("structured-category-dupes-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let treeText = """
+        [Café]
+        \tAlice
+        [Café]
+        \tBob
+        """
+
+        try await KeywordListsStoreStorageOverride.$current.withValue(root) {
+            let service = StructuredKeywordService(key: .structuredPersonShown, includesAncestors: false)
+            _ = try await service.saveTree(StructuredKeywordParser.parseString(treeText))
+
+            let labels = service.allSearchableCategoryLabels()
+            #expect(labels == ["Café — Category (1)", "Café — Category (1) #2"])
+
+            let first = try #require(service.categoryActivation(forLabel: "Cafe\u{0301} — Category (1)"))
+            #expect(first.entries.map(\.name) == ["Alice"])
+
+            let second = try #require(service.categoryActivation(forLabel: "Café — Category (1) #2"))
+            #expect(second.entries.map(\.name) == ["Bob"])
+        }
+    }
+
     @Test("Settings picker source owns cancellable async import tasks")
     func settingsPickerSourceContract() throws {
         let workspace = URL(fileURLWithPath: #filePath)

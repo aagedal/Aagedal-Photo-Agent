@@ -40,7 +40,7 @@ struct StructuredKeywordsPicker: View {
     /// Title shown when no tree file is loaded.
     var emptyTitle: String = "No active structured keywords"
     /// Subtitle pointing the user at the relevant Settings location.
-    var emptySubtitle: String = "Enable or add a list in Settings → Metadata → Keywords → Structured Keyword Lists."
+    var emptySubtitle: String = "Enable or add a list in Settings → Keywords → Structured Keywords."
 
     @State private var searchText: String = ""
     @State private var feedback: Feedback?
@@ -258,7 +258,7 @@ struct StructuredKeywordsPicker: View {
             }
             Spacer()
             if allowsCategorySelection, row.node.isContainer {
-                let memberCount = service.descendantEntries(in: row.node, parentCategoryName: row.node.name).count
+                let memberCount = service.descendantCount(for: row.node)
                 if memberCount > 0 {
                     Button {
                         focusedIndex = index
@@ -286,7 +286,7 @@ struct StructuredKeywordsPicker: View {
         .contextMenu {
             if row.node.isContainer {
                 if allowsCategorySelection {
-                    let memberCount = service.descendantEntries(in: row.node, parentCategoryName: row.node.name).count
+                    let memberCount = service.descendantCount(for: row.node)
                     if memberCount > 0 {
                         Button("Add All \(memberCount) in \(row.node.name)") {
                             activateCategory(row.node, ancestors: row.ancestors)
@@ -370,7 +370,7 @@ struct StructuredKeywordsPicker: View {
                         .foregroundStyle(Color.accentColor)
                     Text(hit.node.name)
                         .fontWeight(.medium)
-                    let memberCount = service.descendantEntries(in: hit.node, parentCategoryName: hit.node.name).count
+                    let memberCount = service.descendantCount(for: hit.node)
                     Text("Category · \(memberCount)")
                         .font(.caption2)
                         .foregroundStyle(.secondary)

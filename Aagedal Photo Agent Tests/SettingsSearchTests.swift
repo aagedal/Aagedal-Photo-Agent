@@ -92,4 +92,22 @@ struct SettingsSearchTests {
         #expect(Section.searchSelection(current: .general, query: "no-such-setting") == nil)
         #expect(Section.searchSelection(current: nil, query: "") == .general)
     }
+
+    @Test("Subtab search routing handles multi-token queries and newly surfaced labels")
+    func subtabSearchRouting() {
+        #expect(Section.keywordLists.matches("Import & Backup"))
+        #expect(Section.keywordLists.matches("Always allow keywords from a structured list"))
+        #expect(Section.keywordLists.matches("List & IPTC Options"))
+        #expect(Section.metadata.matches("Creator Contact Information"))
+
+        #expect(Section.recommendedKeywordsSubtab(for: "approved list") == .approved)
+        #expect(Section.recommendedKeywordsSubtab(for: "keywords backup") == .backup)
+        #expect(Section.recommendedKeywordsSubtab(for: "Import & Backup") == .backup)
+        #expect(Section.recommendedKeywordsSubtab(for: "export lists") == .backup)
+        #expect(Section.recommendedKeywordsSubtab(for: "IPTC Media Topics") == .structured)
+
+        #expect(Section.recommendedMetadataSubtab(for: "Creator Contact Information") == .fields)
+        #expect(Section.recommendedMetadataSubtab(for: "minimum length") == .fields)
+        #expect(Section.recommendedMetadataSubtab(for: "place-name language") == .general)
+    }
 }

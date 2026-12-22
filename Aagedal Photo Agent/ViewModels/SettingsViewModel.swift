@@ -267,6 +267,7 @@ nonisolated enum DevelopSlider: String, CaseIterable, Identifiable, Sendable {
 nonisolated enum SettingsDestination: Equatable, Sendable {
     case general
     case metadata
+    case metadataFields
     case transcription
     case descriptionAssistant
     case descriptionModels

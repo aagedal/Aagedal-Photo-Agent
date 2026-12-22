@@ -39,7 +39,13 @@ struct StructuredKeywordLibrarySettings: View {
         .onChange(of: library.document.lists.map(\.id)) { _, ids in
             if selectedListID != StructuredKeywordLibraryDocument.legacyID,
                !ids.contains(selectedListID) {
+                editorHasUnsavedChanges = false
                 selectedListID = StructuredKeywordLibraryDocument.legacyID
+            }
+        }
+        .onChange(of: library.version) { _, _ in
+            if !editorHasUnsavedChanges {
+                editorReloadTrigger &+= 1
             }
         }
         .onDisappear {
@@ -56,13 +62,22 @@ struct StructuredKeywordLibrarySettings: View {
         ) { list in
             Button("Cancel", role: .cancel) {}
             Button("Delete", role: .destructive) {
-                if selectedListID == list.id {
-                    selectedListID = StructuredKeywordLibraryDocument.legacyID
-                    editorHasUnsavedChanges = false
-                }
-                commit { document in
-                    document.lists.removeAll { $0.id == list.id }
-                    document.activeIDs.removeAll { $0 == list.id }
+                let deletingSelected = (selectedListID == list.id)
+                Task {
+                    do {
+                        if try await library.update({ document in
+                            document.lists.removeAll { $0.id == list.id }
+                            document.activeIDs.removeAll { $0 == list.id }
+                        }) {
+                            feedback = nil
+                            if deletingSelected {
+                                editorHasUnsavedChanges = false
+                                selectedListID = StructuredKeywordLibraryDocument.legacyID
+                            }
+                        }
+                    } catch {
+                        feedback = error.localizedDescription
+                    }
                 }
             }
         } message: { _ in
@@ -200,8 +215,15 @@ struct StructuredKeywordLibrarySettings: View {
                         .foregroundStyle(.red)
                         .font(.caption)
                     if library.hasReadFailure {
-                        Button("Retry") { Task { await library.reload() } }
-                            .controlSize(.mini)
+                        Button("Retry") {
+                            Task {
+                                await library.reload()
+                                if !editorHasUnsavedChanges {
+                                    editorReloadTrigger &+= 1
+                                }
+                            }
+                        }
+                        .controlSize(.mini)
                     }
                 }
             } else if let iptcMessage = library.iptcUpdateMessage {
@@ -346,7 +368,7 @@ struct StructuredKeywordLibrarySettings: View {
     private var inlineEditorArea: some View {
         if let customList = selectedCustomList {
             StructuredKeywordEditor(
-                initialTree: StructuredKeywordParser.parseString(customList.text),
+                initialTree: library.customRoots[customList.id] ?? [],
                 saveHandler: { tree in
                     guard library.document.lists.contains(where: { $0.id == customList.id }) else {
                         throw CocoaError(.fileNoSuchFile)
@@ -397,8 +419,7 @@ struct StructuredKeywordLibrarySettings: View {
                 if try await library.update({ $0.lists.append(list); $0.setActive(list.id, active: true) }) {
                     newName = ""
                     feedback = nil
-                    editorHasUnsavedChanges = false
-                    selectedListID = list.id
+                    requestSelectList(list.id)
                 }
             } catch {
                 feedback = error.localizedDescription
@@ -449,8 +470,7 @@ struct StructuredKeywordLibrarySettings: View {
                     id: UUID().uuidString, name: url.deletingPathExtension().lastPathComponent, text: snapshot.text)
                 if try await library.update({ $0.lists.append(list); $0.setActive(list.id, active: true) }) {
                     feedback = nil
-                    editorHasUnsavedChanges = false
-                    selectedListID = list.id
+                    requestSelectList(list.id)
                 }
             } catch { feedback = error.localizedDescription }
         }

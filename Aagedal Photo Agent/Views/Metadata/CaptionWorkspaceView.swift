@@ -241,7 +241,7 @@ struct CaptionWorkspaceView: View {
                                     .foregroundStyle(.secondary)
                                 Spacer()
                                 Button("Metadata Settings…") {
-                                    settingsViewModel.requestedDestination = .metadata
+                                    settingsViewModel.requestedDestination = .metadataFields
                                     openSettings()
                                 }
                                 .controlSize(.small)
