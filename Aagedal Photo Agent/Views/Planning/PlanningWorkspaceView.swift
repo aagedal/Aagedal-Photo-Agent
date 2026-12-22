@@ -308,6 +308,7 @@ struct PlanningSidebarView: View {
     var activeFolderURL: URL? = nil
     var onOpenFolder: ((URL) -> Void)? = nil
     var onApplyMissionToCurrentFolder: ((PlannedMission) -> Void)? = nil
+    var onIngestMission: ((PlannedMission) -> Void)? = nil
 
     @Environment(\.undoManager) private var undoManager
     private let calendar = Calendar.current
@@ -453,6 +454,16 @@ struct PlanningSidebarView: View {
 
     @ViewBuilder
     private func missionContextMenuItems(for mission: PlannedMission) -> some View {
+        if let onIngestMission {
+            Button {
+                onIngestMission(mission)
+            } label: {
+                Label("Ingest This Shoot…", systemImage: "square.and.arrow.down")
+            }
+
+            Divider()
+        }
+
         Button {
             let copy = PlanningMissionActions.duplicated(mission, calendar: calendar)
             store.upsert(copy)
@@ -687,6 +698,7 @@ struct PlanningWorkspaceView: View {
     let activeFolderURL: URL?
     let onOpenFolder: (URL) -> Void
     let onApplyMissionToCurrentFolder: (PlannedMission) -> Void
+    var onIngestMission: ((PlannedMission) -> Void)? = nil
 
     @Environment(\.undoManager) private var undoManager
     /// Optional user-chosen cap on the day-tracks viewport when dragging the split divider UP
@@ -738,6 +750,7 @@ struct PlanningWorkspaceView: View {
                     onChangeMissionColor: changeMissionColor(id:colorHex:),
                     onOpenFolder: onOpenFolder,
                     onApplyMissionToCurrentFolder: onApplyMissionToCurrentFolder,
+                    onIngestMission: onIngestMission,
                     onDeleteMission: { id in
                         deleteMission(id: id, using: undoManager)
                     }

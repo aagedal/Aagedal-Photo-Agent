@@ -1167,4 +1167,27 @@ struct PlannedMissionTests {
         let decodedLegacyContext = try decoder.decode(FolderMissionContext.self, from: Data(legacyContextJSON.utf8))
         #expect(decodedLegacyContext.effectiveContacts.map(\.name) == ["Legacy Contact"])
     }
+
+    @Test("ImportViewModel.prepareForNewSession(preselectingMission:) pre-applies mission and import title")
+    @MainActor
+    func prepareForNewSessionPreselectingMission() {
+        let mission = PlannedMission(
+            title: "Parliament Vote",
+            startDate: utcDate(2026, 12, 22, 10, 0),
+            endDate: utcDate(2026, 12, 22, 12, 0)
+        )
+        let importVM = ImportViewModel(
+            readService: SwiftExifReadService(),
+            writeEngine: SwiftExifWriteEngine()
+        )
+        importVM.prepareForNewSession(preselectingMission: mission)
+
+        #expect(importVM.preselectedMissionID == mission.id)
+        #expect(importVM.appliedFlatMissionID == mission.id)
+        #expect(importVM.configuration.importTitle == "Parliament Vote")
+
+        importVM.clearPreselectedMission()
+        #expect(importVM.preselectedMissionID == nil)
+        #expect(importVM.appliedFlatMissionID == nil)
+    }
 }

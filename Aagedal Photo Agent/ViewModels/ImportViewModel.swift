@@ -790,6 +790,9 @@ final class ImportViewModel {
     }
     /// Planned mission explicitly accepted for a flat (non-date-sorted) import.
     var appliedFlatMissionID: UUID? = nil
+    /// Mission pre-selected from Planning ("Ingest This Shoot…") so it stays applied both
+    /// before a card is chosen and once capture-date groups are scanned.
+    private(set) var preselectedMissionID: UUID? = nil
     /// Whether the user dismissed the auto-suggested mission banner for a flat import.
     var dismissedFlatMissionSuggestion: Bool = false
     /// Whether the user wants to sort files into per-date folders.
@@ -1798,6 +1801,9 @@ final class ImportViewModel {
 
     func clearMission(forGroupID groupID: UUID) {
         guard let idx = dateGroups.firstIndex(where: { $0.id == groupID }) else { return }
+        if dateGroups[idx].appliedMissionID == preselectedMissionID {
+            preselectedMissionID = nil
+        }
         dateGroups[idx].appliedMissionID = nil
         if let prevFolder = dateGroups[idx].preMissionFolderName {
             dateGroups[idx].folderName = prevFolder
@@ -1825,7 +1831,45 @@ final class ImportViewModel {
     }
 
     func clearFlatMission() {
+        if appliedFlatMissionID == preselectedMissionID {
+            preselectedMissionID = nil
+        }
         appliedFlatMissionID = nil
+    }
+
+    func clearPreselectedMission() {
+        if appliedFlatMissionID == preselectedMissionID {
+            appliedFlatMissionID = nil
+        }
+        preselectedMissionID = nil
+    }
+
+    private func applyPreselectedMissionToBestDateGroup(_ mission: PlannedMission) {
+        guard !dateGroups.isEmpty else { return }
+        if dateGroups.contains(where: { $0.appliedMissionID == mission.id }) {
+            return
+        }
+        let bestGroup: ImportDateGroup
+        if dateGroups.count == 1 {
+            bestGroup = dateGroups[0]
+        } else {
+            let scored = dateGroups.compactMap { group -> (group: ImportDateGroup, score: Int)? in
+                guard let suggestion = missionSuggestions(for: group, missions: [mission]).first else {
+                    return nil
+                }
+                return (group, suggestion.score)
+            }
+            if let top = scored.max(by: { $0.score < $1.score }) {
+                bestGroup = top.group
+            } else {
+                bestGroup = dateGroups.min { lhs, rhs in
+                    let lhsTime = lhs.captureTimes.values.first.map { Self.reanchorUTCCaptureTimeToLocal($0) } ?? Date.distantFuture
+                    let rhsTime = rhs.captureTimes.values.first.map { Self.reanchorUTCCaptureTimeToLocal($0) } ?? Date.distantFuture
+                    return abs(lhsTime.timeIntervalSince(mission.startDate)) < abs(rhsTime.timeIntervalSince(mission.startDate))
+                } ?? dateGroups[0]
+            }
+        }
+        applyMission(mission, toGroupID: bestGroup.id)
     }
 
     // MARK: - Import Execution
@@ -3345,6 +3389,10 @@ final class ImportViewModel {
                     }
                 }
                 self.dateGroups = currentGroups
+                if let preselectedID = self.preselectedMissionID,
+                   let mission = MissionPlanStore.shared.mission(withID: preselectedID) {
+                    self.applyPreselectedMissionToBestDateGroup(mission)
+                }
                 self.ensureUniqueFolderNames()
                 self.isScanningDates = false
                 self.refreshPreviousImportFolderSuggestions()
@@ -3780,6 +3828,15 @@ final class ImportViewModel {
         }
     }
 
+    /// Opens a fresh import session pre-bound to a planned mission (e.g. from Planning's
+    /// "Ingest This Shoot…" context menu).
+    func prepareForNewSession(preselectingMission mission: PlannedMission) {
+        prepareForNewSession()
+        guard !isImporting else { return }
+        preselectedMissionID = mission.id
+        applyFlatMission(mission)
+    }
+
     /// When copying started, for the sidebar's time-left estimate.
     private(set) var copyStartedAt: Date?
 
@@ -3949,6 +4006,7 @@ final class ImportViewModel {
         confirmedOverwriteSignature = nil
         dateGroups = []
         appliedFlatMissionID = nil
+        preselectedMissionID = nil
         dismissedFlatMissionSuggestion = false
         sortByDate = preservedSortByDate
         isScanningDates = false

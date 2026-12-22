@@ -240,7 +240,7 @@ struct ImportView: View {
 
     private var activeAppliedMissionID: UUID? {
         if viewModel.sortByDate {
-            return activeTargetGroup?.appliedMissionID
+            return activeTargetGroup?.appliedMissionID ?? viewModel.preselectedMissionID
         }
         return viewModel.appliedFlatMissionID
     }
@@ -271,8 +271,11 @@ struct ImportView: View {
 
     private func clearMissionFromActiveTarget() {
         if viewModel.sortByDate {
-            guard let group = activeTargetGroup else { return }
-            viewModel.clearMission(forGroupID: group.id)
+            if let group = activeTargetGroup {
+                viewModel.clearMission(forGroupID: group.id)
+            } else {
+                viewModel.clearPreselectedMission()
+            }
         } else {
             viewModel.clearFlatMission()
         }

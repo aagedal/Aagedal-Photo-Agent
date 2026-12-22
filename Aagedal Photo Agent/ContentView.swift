@@ -1635,6 +1635,9 @@ struct ContentView: View {
                 },
                 onApplyMissionToCurrentFolder: { mission in
                     linkMissionToCurrentFolder(mission)
+                },
+                onIngestMission: { mission in
+                    ingestPlannedMission(mission)
                 }
             )
         case .editing:
@@ -1709,6 +1712,9 @@ struct ContentView: View {
                     },
                     onApplyMissionToCurrentFolder: { mission in
                         linkMissionToCurrentFolder(mission)
+                    },
+                    onIngestMission: { mission in
+                        ingestPlannedMission(mission)
                     }
                 )
             case .browser:
@@ -3399,6 +3405,11 @@ struct ContentView: View {
         // Settings edits templates through its own view model, so refresh this window's copy
         // whenever Import opens instead of offering the list from launch.
         .onAppear { templateViewModel.loadTemplates() }
+    }
+
+    private func ingestPlannedMission(_ mission: PlannedMission) {
+        importViewModel.prepareForNewSession(preselectingMission: mission)
+        isShowingImport = true
     }
 
     private func openFolderInNewTabOrFocus(_ url: URL, revealInSidebar: Bool = true) {
