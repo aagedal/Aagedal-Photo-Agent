@@ -124,7 +124,7 @@ struct MetalScopeView: NSViewRepresentable {
             isRenderingContinuously = true
             drawCount = 0
             drawLogStart = .now
-            mtkView.preferredFramesPerSecond = NSScreen.main?.maximumFramesPerSecond ?? 60
+            mtkView.preferredFramesPerSecond = (mtkView.window?.screen ?? NSScreen.main)?.maximumFramesPerSecond ?? 60
             mtkView.enableSetNeedsDisplay = false
             mtkView.isPaused = false
             metalScopeLog.info("Scope continuous rendering started")
@@ -163,6 +163,12 @@ struct MetalScopeView: NSViewRepresentable {
         }
 
         private func performDraw(in view: MTKView) {
+            guard !view.isHiddenOrHasHiddenAncestor,
+                  let window = view.window,
+                  window.isVisible,
+                  !window.isMiniaturized,
+                  window.occlusionState.contains(.visible) else { return }
+
             guard let editPipeline, editPipeline.hasSourceTexture,
                   let sourceTexture = editPipeline.sourceTexture,
                   let paramsBuffer = editPipeline.paramsBuffer,

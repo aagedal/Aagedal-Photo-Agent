@@ -120,7 +120,12 @@ final class DetachedScopeWindowManager {
         scopeViewModel: ScopeViewModel
     ) {
         let id = DetachedScopeWindowID(context: .develop, mode: mode)
-        openWindow(id: id) {
+        openWindow(
+            id: id,
+            onBecomeVisible: { [weak scopeViewModel] in
+                scopeViewModel?.requestMetalScopeRedraw()
+            }
+        ) {
             DetachedDevelopScopeContentView(
                 mode: mode,
                 scopeViewModel: scopeViewModel
@@ -177,6 +182,7 @@ final class DetachedScopeWindowManager {
 
     private func openWindow<Content: View>(
         id: DetachedScopeWindowID,
+        onBecomeVisible: (@MainActor () -> Void)? = nil,
         @ViewBuilder content: () -> Content
     ) {
         if let existing = windows[id] {
@@ -205,9 +211,12 @@ final class DetachedScopeWindowManager {
         let hostingView = NSHostingView(rootView: content())
         window.contentView = hostingView
 
-        let delegate = WindowCloseDelegate { [weak self] in
-            self?.handleWindowDidClose(id)
-        }
+        let delegate = WindowCloseDelegate(
+            onClose: { [weak self] in
+                self?.handleWindowDidClose(id)
+            },
+            onBecomeVisible: onBecomeVisible
+        )
         window.delegate = delegate
 
         let cascadeIndex = windows.count
@@ -252,14 +261,35 @@ final class DetachedScopeWindowManager {
 
     private final class WindowCloseDelegate: NSObject, NSWindowDelegate {
         private let onClose: @MainActor () -> Void
+        private let onBecomeVisible: (@MainActor () -> Void)?
 
-        init(onClose: @escaping @MainActor () -> Void) {
+        init(
+            onClose: @escaping @MainActor () -> Void,
+            onBecomeVisible: (@MainActor () -> Void)? = nil
+        ) {
             self.onClose = onClose
+            self.onBecomeVisible = onBecomeVisible
         }
 
         func windowWillClose(_ notification: Notification) {
             MainActor.assumeIsolated {
                 onClose()
+            }
+        }
+
+        func windowDidDeminiaturize(_ notification: Notification) {
+            MainActor.assumeIsolated {
+                onBecomeVisible?()
+            }
+        }
+
+        func windowDidChangeOcclusionState(_ notification: Notification) {
+            guard let window = notification.object as? NSWindow,
+                  window.isVisible,
+                  !window.isMiniaturized,
+                  window.occlusionState.contains(.visible) else { return }
+            MainActor.assumeIsolated {
+                onBecomeVisible?()
             }
         }
     }
@@ -342,6 +372,7 @@ private struct DetachedDevelopScopeContentView: View {
     let scopeViewModel: ScopeViewModel
     @Environment(\.displayScale) private var displayScale
     @State private var cpuFallbackModel: ScopeViewModel
+    @State private var hasAppliedInitialSize = false
 
     init(mode: ScopeViewModel.ScopeMode, scopeViewModel: ScopeViewModel) {
         self.mode = mode
@@ -433,22 +464,29 @@ private struct DetachedDevelopScopeContentView: View {
                     }
                 }
                 .task(id: DetachedScopeRenderSizeIdentity(size: contentSize, scale: displayScale)) {
-                    do {
-                        try await Task.sleep(for: .milliseconds(120))
-                    } catch {
-                        return
-                    }
                     guard let pixelSize = ScopeRenderRequest.outputPixelSize(
                         for: contentSize,
                         backingScale: displayScale
                     ) else { return }
+                    if hasAppliedInitialSize {
+                        do {
+                            try await Task.sleep(for: .milliseconds(120))
+                        } catch {
+                            return
+                        }
+                    } else {
+                        hasAppliedInitialSize = true
+                    }
                     cpuFallbackModel.setOutputPixelSize(pixelSize)
                 }
             }
 
             if mode == .waveform || mode == .parade {
-                ScopeLabelsOverlay(scale: scopeViewModel.waveformScale)
-                    .allowsHitTesting(false)
+                ScopeLabelsOverlay(
+                    scale: scopeViewModel.waveformScale,
+                    isMetal: scopeViewModel.isMetalScopeActive
+                )
+                .allowsHitTesting(false)
             }
         }
     }
@@ -495,6 +533,7 @@ private struct DetachedAnalysisScopeContentView: View {
     let source: AnalysisDetachedScopeSource
     @Environment(\.displayScale) private var displayScale
     @State private var model: ScopeViewModel
+    @State private var hasAppliedInitialSize = false
 
     init(
         mode: ScopeViewModel.ScopeMode,
@@ -545,21 +584,25 @@ private struct DetachedAnalysisScopeContentView: View {
                     }
 
                     if mode == .waveform || mode == .parade {
-                        ScopeLabelsOverlay(scale: model.waveformScale)
+                        ScopeLabelsOverlay(scale: model.waveformScale, isMetal: false)
                             .allowsHitTesting(false)
                     }
                 }
                 .frame(width: contentSize.width, height: contentSize.height)
                 .task(id: DetachedScopeRenderSizeIdentity(size: contentSize, scale: displayScale)) {
-                    do {
-                        try await Task.sleep(for: .milliseconds(120))
-                    } catch {
-                        return
-                    }
                     guard let pixelSize = ScopeRenderRequest.outputPixelSize(
                         for: contentSize,
                         backingScale: displayScale
                     ) else { return }
+                    if hasAppliedInitialSize {
+                        do {
+                            try await Task.sleep(for: .milliseconds(120))
+                        } catch {
+                            return
+                        }
+                    } else {
+                        hasAppliedInitialSize = true
+                    }
                     model.setOutputPixelSize(pixelSize)
                 }
             }

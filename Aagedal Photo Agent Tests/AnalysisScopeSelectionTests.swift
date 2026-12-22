@@ -219,4 +219,36 @@ struct AnalysisScopeSelectionTests {
         #expect(crop.width == 40)
         #expect(crop.height == 30)
     }
+
+    @Test("ScopeLabelsOverlay aligns Metal vertical margin to height and CPU margins to backing pixels")
+    func scopeLabelsOverlayGeometryAlignment() {
+        // Wide detached Metal scope (1440×500): verticalMargin must scale with height (16/720 * 500 = 11.11pt),
+        // not width (32pt).
+        let metalWide = ScopeLabelsOverlay.layoutMetrics(
+            for: CGSize(width: 1440, height: 500),
+            displayScale: 2.0,
+            isMetal: true
+        )
+        #expect(abs(metalWide.verticalMargin - (16.0 / 720.0 * 500.0)) < 0.01)
+        #expect(abs(metalWide.labelMargin - (68.0 / 720.0 * 1440.0)) < 0.01)
+
+        // Narrow Retina CPU selection mini-scope (180×128 pt @ 2× -> 360×256 px):
+        // CPU labelMargin is 34 px -> 17 pt (not clamped to 24 pt).
+        let cpuMini = ScopeLabelsOverlay.layoutMetrics(
+            for: CGSize(width: 180, height: 128),
+            displayScale: 2.0,
+            isMetal: false
+        )
+        #expect(abs(cpuMini.labelMargin - 17.0) < 0.5)
+        #expect(abs(cpuMini.verticalMargin - 4.0) < 0.5)
+
+        // Wide Retina CPU detached scope (1440×500 pt @ 2× -> clamped to 2048 px wide):
+        // verticalMargin stays bounded by the clamped 2048 px render (45 px / 1000 px * 500 pt = 22.5 pt).
+        let cpuWide = ScopeLabelsOverlay.layoutMetrics(
+            for: CGSize(width: 1440, height: 500),
+            displayScale: 2.0,
+            isMetal: false
+        )
+        #expect(cpuWide.verticalMargin < 25.0)
+    }
 }

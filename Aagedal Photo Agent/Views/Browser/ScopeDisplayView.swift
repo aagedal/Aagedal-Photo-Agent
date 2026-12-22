@@ -125,8 +125,11 @@ struct ScopeDisplayView: View {
 
             // Unified label overlay for both Metal and CPU scope paths
             if scopeViewModel.scopeMode != .vectorscope && scopeViewModel.scopeMode != .chromaticity {
-                ScopeLabelsOverlay(scale: scopeViewModel.waveformScale)
-                    .allowsHitTesting(false)
+                ScopeLabelsOverlay(
+                    scale: scopeViewModel.waveformScale,
+                    isMetal: scopeViewModel.isMetalScopeActive
+                )
+                .allowsHitTesting(false)
             }
         }
     }
@@ -153,26 +156,72 @@ struct ScopeDisplayView: View {
 // MARK: - Scope Labels Overlay
 
 /// SwiftUI overlay that renders text labels for waveform/parade guide lines.
-/// Positioned to match the Metal shader's guide line locations.
+/// Positioned to match either the Metal shader's 720×720 stretched layout or the CPU
+/// `ScopeRenderService` backing-pixel metrics.
 struct ScopeLabelsOverlay: View {
     let scale: WaveformScale
+    var isMetal: Bool = true
+    @Environment(\.displayScale) private var displayScale
+
+    nonisolated struct LayoutMetrics: Equatable {
+        let labelMargin: CGFloat
+        let verticalMargin: CGFloat
+        let fontSize: CGFloat
+    }
+
+    nonisolated static func layoutMetrics(
+        for size: CGSize,
+        displayScale: CGFloat,
+        isMetal: Bool
+    ) -> LayoutMetrics {
+        guard size.width > 0, size.height > 0 else {
+            return LayoutMetrics(labelMargin: 0, verticalMargin: 0, fontSize: 8)
+        }
+        let widthScale = size.width / 720
+        let fontSize = max(20 * widthScale, 8)
+        if isMetal {
+            // MetalScopePipeline renders into a fixed 720×720 texture (labelMargin=68,
+            // verticalMargin=16) and blits it stretched to fill the drawable.
+            return LayoutMetrics(
+                labelMargin: (68.0 / 720.0) * size.width,
+                verticalMargin: (16.0 / 720.0) * size.height,
+                fontSize: fontSize
+            )
+        }
+        // CPU ScopeRenderService computes pixel margins against the clamped output pixel size.
+        let pixelSize = ScopeRenderRequest.outputPixelSize(
+            for: size,
+            backingScale: max(displayScale, 1)
+        ) ?? CGSize(width: 720, height: 720)
+        let pixelWidth = max(Int(pixelSize.width), 1)
+        let pixelHeight = max(Int(pixelSize.height), 1)
+        let pxScale = CGFloat(pixelWidth) / 720
+        let pxLabelMargin = CGFloat(max(Int(68 * pxScale), 24))
+        let pxVerticalMargin = CGFloat(max(Int(16 * pxScale), 4))
+        return LayoutMetrics(
+            labelMargin: pxLabelMargin * (size.width / CGFloat(pixelWidth)),
+            verticalMargin: pxVerticalMargin * (size.height / CGFloat(pixelHeight)),
+            fontSize: fontSize
+        )
+    }
 
     var body: some View {
         GeometryReader { geo in
             let size = geo.size
-            let scaleF = size.width / 720
-            let labelMargin = max(68 * scaleF, 24)
-            let vm = max(16 * scaleF, 4)
-            let dataHeight = size.height - vm * 2
-            let fontSize = max(20 * scaleF, 8)
+            let metrics = Self.layoutMetrics(
+                for: size,
+                displayScale: displayScale,
+                isMetal: isMetal
+            )
+            let dataHeight = max(0, size.height - metrics.verticalMargin * 2)
 
             ForEach(guideLabels, id: \.label) { guide in
-                let yFromBottom = vm + guide.fraction * dataHeight
+                let yFromBottom = metrics.verticalMargin + guide.fraction * dataHeight
                 let y = size.height - yFromBottom
                 Text(guide.label)
-                    .font(.system(size: fontSize, weight: .bold))
+                    .font(.system(size: metrics.fontSize, weight: .bold))
                     .foregroundColor(guide.color)
-                    .position(x: labelMargin * 0.45, y: y)
+                    .position(x: metrics.labelMargin * 0.45, y: y)
             }
         }
     }
@@ -379,8 +428,11 @@ struct DevelopMultiScopeView: View {
             }
 
             if mode != .vectorscope && mode != .chromaticity {
-                ScopeLabelsOverlay(scale: scopeViewModel.waveformScale)
-                    .allowsHitTesting(false)
+                ScopeLabelsOverlay(
+                    scale: scopeViewModel.waveformScale,
+                    isMetal: scopeViewModel.isMetalScopeActive
+                )
+                .allowsHitTesting(false)
             }
         }
     }

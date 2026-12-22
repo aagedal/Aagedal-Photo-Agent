@@ -394,6 +394,7 @@ private struct AnalysisCPUScopeViewport: View {
     @Bindable var model: ScopeViewModel
     let height: CGFloat
     @Environment(\.displayScale) private var displayScale
+    @State private var hasAppliedInitialSize = false
 
     var body: some View {
         GeometryReader { geo in
@@ -420,23 +421,27 @@ private struct AnalysisCPUScopeViewport: View {
                     }
 
                     if model.scopeMode == .waveform || model.scopeMode == .parade {
-                        ScopeLabelsOverlay(scale: model.waveformScale)
+                        ScopeLabelsOverlay(scale: model.waveformScale, isMetal: false)
                             .allowsHitTesting(false)
                     }
                 }
                 .frame(width: content.width, height: content.height)
                 .task(id: RenderSizeIdentity(size: content, scale: displayScale)) {
-                    // Split-view drags can publish a new size every frame. Wait for a short
-                    // quiet period so superseded detached CPU renders do not pile up.
-                    do {
-                        try await Task.sleep(for: .milliseconds(120))
-                    } catch {
-                        return
-                    }
                     guard let pixelSize = ScopeRenderRequest.outputPixelSize(
                         for: content,
                         backingScale: displayScale
                     ) else { return }
+                    // Apply the initial viewport size immediately so the first render uses the
+                    // real aspect ratio instead of wasting a 720×720 pass; debounce later resizes.
+                    if hasAppliedInitialSize {
+                        do {
+                            try await Task.sleep(for: .milliseconds(120))
+                        } catch {
+                            return
+                        }
+                    } else {
+                        hasAppliedInitialSize = true
+                    }
                     model.setOutputPixelSize(pixelSize)
                 }
             }

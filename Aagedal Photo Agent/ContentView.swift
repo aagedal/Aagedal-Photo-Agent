@@ -772,8 +772,10 @@ struct ContentView: View {
                 browserViewModel.fullScreenImageCache.setPrefetchSuppressed(editing)
                 browserViewModel.fullScreenImageCache.setEditingMemoryProfile(editing)
                 // Develop shows the live Metal scope and no longer publishes a CPU scope image,
-                // so the browse scope must load its own source again when the editor closes.
+                // so the browse scope must load its own source again when the editor closes,
+                // and any detached Develop scope windows should close with the workspace.
                 if oldMode == .editing, !editing {
+                    DetachedScopeWindowManager.shared.closeAll(in: .develop)
                     reloadBrowseScopeImage()
                 }
             }
