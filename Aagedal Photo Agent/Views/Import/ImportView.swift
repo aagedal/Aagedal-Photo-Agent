@@ -23,6 +23,7 @@ struct ImportView: View {
     @State private var showSlowThumbnailWarning = false
     @State private var missionStore = MissionPlanStore.shared
     @State private var selectedMissionGroupID: UUID?
+    @State private var dropTargetedGroupID: UUID?
     @State private var rightPaneTab: RightPaneTab = .missions
     @State private var missionSearchText = ""
     @State private var showIngestedMissions = false
@@ -671,6 +672,21 @@ struct ImportView: View {
                     lineWidth: 1
                 )
         )
+        .draggable(mission.id.uuidString) {
+            HStack(spacing: 6) {
+                Circle()
+                    .fill(Color(missionHex: mission.colorHex))
+                    .frame(width: 8, height: 8)
+                Text(mission.displayTitle)
+                    .font(.caption.weight(.semibold))
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .background(.regularMaterial, in: Capsule())
+        }
+        .help(viewModel.sortByDate
+              ? "Click Apply or drag onto any capture-date / shoot folder on the left"
+              : "Click Apply to attach this planned mission to the import")
     }
 
     @ViewBuilder
@@ -1175,24 +1191,45 @@ struct ImportView: View {
                             .padding(.horizontal, 6)
                             .padding(.vertical, 6)
                             .background(
-                                activeTargetGroup?.id == group.id
-                                    ? Color.accentColor.opacity(0.08)
-                                    : Color.clear,
+                                dropTargetedGroupID == group.id
+                                    ? Color.green.opacity(0.18)
+                                    : (activeTargetGroup?.id == group.id
+                                        ? Color.accentColor.opacity(0.08)
+                                        : Color.clear),
                                 in: RoundedRectangle(cornerRadius: 7)
                             )
                             .overlay(
                                 RoundedRectangle(cornerRadius: 7)
                                     .stroke(
-                                        activeTargetGroup?.id == group.id
-                                            ? Color.accentColor.opacity(0.35)
-                                            : Color.clear,
-                                        lineWidth: 1
+                                        dropTargetedGroupID == group.id
+                                            ? Color.green
+                                            : (activeTargetGroup?.id == group.id
+                                                ? Color.accentColor.opacity(0.35)
+                                                : Color.clear),
+                                        lineWidth: dropTargetedGroupID == group.id ? 2 : 1
                                     )
                             )
                             .contentShape(Rectangle())
                             .onTapGesture {
                                 if group.isIncluded {
                                     selectedMissionGroupID = group.id
+                                }
+                            }
+                            .dropDestination(for: String.self) { items, _ in
+                                guard group.isIncluded,
+                                      let rawID = items.first,
+                                      let missionID = UUID(uuidString: rawID),
+                                      let mission = missionStore.missions.first(where: { $0.id == missionID }) else {
+                                    return false
+                                }
+                                selectedMissionGroupID = group.id
+                                viewModel.applyMission(mission, toGroupID: group.id)
+                                return true
+                            } isTargeted: { targeted in
+                                if targeted && group.isIncluded {
+                                    dropTargetedGroupID = group.id
+                                } else if dropTargetedGroupID == group.id {
+                                    dropTargetedGroupID = nil
                                 }
                             }
                         }
@@ -1221,9 +1258,12 @@ struct ImportView: View {
             viewModel.updateGroupFolderTitles(from: oldValue, to: newValue)
         }
         .sheet(item: $splitTarget) { group in
+            let dayMissions = viewModel.missionSuggestions(for: group, missions: missionStore.missions)
+                .map(\.mission)
             ImportSplitEditorView(
                 group: group,
                 thumbnailService: thumbnailService,
+                plannedMissions: dayMissions,
                 onSplit: { boundaries in
                     viewModel.splitGroup(group.id, boundaries: boundaries)
                 },

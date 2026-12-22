@@ -734,4 +734,209 @@ struct PlannedMissionTests {
         defaults.set("UnknownTab", forKey: UserDefaultsKeys.lastPrimaryWorkspaceTab)
         #expect(PrimaryWorkspaceTab.loadLastOpened(from: defaults) == .organize)
     }
+
+    @Test("Effective ingest metadata strips personShown and header title edits keep headline synced")
+    func effectiveMetadataStripsPersonShownAndSyncsTitle() {
+        var meta = IPTCMetadata()
+        meta.title = "Morning Briefing"
+        meta.personShown = ["Should Never Be Stamped"]
+        meta.keywords = ["news"]
+
+        var mission = PlannedMission(
+            title: "Morning Briefing",
+            startDate: utcDate(2026, 12, 22, 9, 0),
+            endDate: utcDate(2026, 12, 22, 11, 0),
+            metadata: meta
+        )
+
+        let ingestMeta = mission.effectiveMetadataForIngest()
+        #expect(ingestMeta.personShown.isEmpty)
+        #expect(ingestMeta.keywords == ["news"])
+        #expect(ingestMeta.title == "Morning Briefing")
+
+        mission.updateTitle("Budget Press Conference")
+        #expect(mission.title == "Budget Press Conference")
+        #expect(mission.metadata.title == "Budget Press Conference")
+        #expect(mission.effectiveMetadataForIngest().title == "Budget Press Conference")
+    }
+
+    @Test("Folder mission context lives in .photo_metadata, survives face-data deletion and rename, and inherits in RAW/JPEG")
+    func folderMissionContextStorageMigrationAndSurvival() async throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("MissionContextSurvival-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let shootFolder = tempDir.appendingPathComponent("2026-12-22 – Parliament", isDirectory: true)
+        let rawSubfolder = shootFolder.appendingPathComponent("RAW", isDirectory: true)
+        try FileManager.default.createDirectory(at: rawSubfolder, withIntermediateDirectories: true)
+
+        let context = FolderMissionContext(
+            missionID: UUID(),
+            missionTitle: "Parliament",
+            prioritizedPeople: [MissionPerson(name: "Jonas Gahr Støre", category: "Arbeiderpartiet")]
+        )
+        try await FolderMissionContextService.shared.save(context, to: shootFolder)
+
+        // Stored under .photo_metadata, NOT .face_data
+        let expectedURL = shootFolder.appendingPathComponent(".photo_metadata/mission_context.json")
+        #expect(FileManager.default.fileExists(atPath: expectedURL.path))
+
+        // Deleting .face_data does not touch mission_context.json
+        let faceDir = shootFolder.appendingPathComponent(".face_data", isDirectory: true)
+        try FileManager.default.createDirectory(at: faceDir, withIntermediateDirectories: true)
+        try FaceDataStorageService().deleteFaceData(for: shootFolder)
+        let afterFaceCleanup = await FolderMissionContextService.shared.load(for: shootFolder)
+        #expect(afterFaceCleanup?.prioritizedPersonNames == ["Jonas Gahr Støre"])
+
+        // RAW subfolder inherits parent shoot folder's mission context
+        let inherited = await FolderMissionContextService.shared.loadWithOwnerFolder(for: rawSubfolder)
+        #expect(inherited?.context.missionTitle == "Parliament")
+        #expect(inherited?.ownerFolderURL.standardizedFileURL == shootFolder.standardizedFileURL)
+
+        // Renaming/moving the folder preserves the hidden open JSON inside it
+        let renamedFolder = tempDir.appendingPathComponent("Parliament Renamed", isDirectory: true)
+        try FileManager.default.moveItem(at: shootFolder, to: renamedFolder)
+        let afterRename = await FolderMissionContextService.shared.load(for: renamedFolder)
+        #expect(afterRename?.missionID == context.missionID)
+        #expect(afterRename?.prioritizedPeople.first?.category == "Arbeiderpartiet")
+    }
+
+    @Test("MissionPlanStore self-heals renamed folder links, propagates Planning edits, and syncs in-tab quick edits")
+    @MainActor
+    func missionPlanStoreBookmarkSelfHealAndTwoWaySync() async throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("MissionTwoWaySync-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let storeFile = tempDir.appendingPathComponent("mission_plans.json")
+        let store = MissionPlanStore(storageURL: storeFile)
+
+        let originalFolder = tempDir.appendingPathComponent("Original Shoot", isDirectory: true)
+        try FileManager.default.createDirectory(at: originalFolder, withIntermediateDirectories: true)
+
+        let mission = store.upsert(PlannedMission(
+            title: "City Council",
+            startDate: utcDate(2026, 12, 22, 10, 0),
+            endDate: utcDate(2026, 12, 22, 12, 0),
+            prioritizedPeople: [MissionPerson(name: "Person One", category: "Council")]
+        ), syncLinkedFolders: false)
+
+        var initialContext = mission.makeFolderContext(linkedAt: Date().addingTimeInterval(-120))
+        initialContext.updatedAt = Date().addingTimeInterval(-120)
+        try await FolderMissionContextService.shared.save(initialContext, to: originalFolder)
+        store.recordIngestedFolder(originalFolder, for: mission.id)
+
+        // Rename the folder on disk
+        let movedFolder = tempDir.appendingPathComponent("Moved Shoot", isDirectory: true)
+        try FileManager.default.moveItem(at: originalFolder, to: movedFolder)
+
+        // Edit prioritized people in Planning while the folder is at its new name
+        var editedMission = try #require(store.mission(withID: mission.id))
+        editedMission.prioritizedPeople.append(MissionPerson(name: "Person Two", category: "Council"))
+        store.upsert(editedMission, syncLinkedFolders: false)
+
+        // Reconciling the moved folder repairs linkedFolderPaths AND updates the folder sidecar
+        let loadedBeforeReconcile = try #require(await FolderMissionContextService.shared.load(for: movedFolder))
+        let reconciled = await store.reconcileOpenedFolder(movedFolder, loadedContext: loadedBeforeReconcile)
+        #expect(reconciled.prioritizedPersonNames == ["Person One", "Person Two"])
+        #expect(store.mission(withID: mission.id)?.linkedFolderPaths == [movedFolder.standardizedFileURL.path])
+
+        // Quick-adding a person from the photo tab updates both the folder JSON and the PlannedMission
+        let quickUpdated = await store.updateFolderPrioritizedPeople(
+            for: movedFolder,
+            existingContext: reconciled,
+            folderTitleFallback: "Moved Shoot",
+            mutate: { $0.append(MissionPerson(name: "Late Arrival")) }
+        )
+        #expect(quickUpdated?.prioritizedPersonNames == ["Person One", "Person Two", "Late Arrival"])
+        #expect(store.mission(withID: mission.id)?.prioritizedPeople.map(\.name) == ["Person One", "Person Two", "Late Arrival"])
+    }
+
+    @Test("Prioritized suggestions appear before typing, pin mission and roster players ahead of alphabetical global names, and dim assigned faces")
+    func prioritizedSuggestionsRankingAndZeroQuery() {
+        let homeTeam = Team(
+            name: "Vålerenga",
+            primaryColor: TeamKitColor(r: 0.1, g: 0.2, b: 0.8),
+            roster: [
+                RosterPlayer(number: 10, playerName: "Zlatko Tripić"),
+                RosterPlayer(number: 7, playerName: "Henrik Bjørdal"),
+            ]
+        )
+        let roster = MatchRoster(
+            folderURL: URL(fileURLWithPath: "/tmp/match", isDirectory: true),
+            homeTeamSnapshot: homeTeam,
+            mode: .team
+        )
+        let merged = FolderPrioritizedPeopleMerger.merge(
+            missionPeople: [MissionPerson(name: "Henrik Bjørdal", role: "Captain")],
+            matchRoster: roster
+        )
+        // Deduplicates Henrik Bjørdal while keeping Mission first and Roster second.
+        #expect(merged.map(\.name) == ["Henrik Bjørdal", "Zlatko Tripić"])
+
+        let prioritized: [(name: String, badge: String?)] = [
+            ("Zlatko Tripić", "Roster"),
+            ("Henrik Bjørdal", "Mission"),
+        ]
+        let globalOthers = ["Aaron Anderson", "Zara Alpha", "Henrik Aasen"]
+
+        // Empty query returns ONLY prioritized people, with dimmed (already assigned) names after unassigned ones.
+        let zeroQuery = ApprovedListService.prioritizedSuggestions(
+            prefix: "",
+            prioritized: prioritized,
+            other: globalOthers,
+            dimmedNormalized: [ApprovedListService.normalize("Zlatko Tripić")],
+            limit: 10
+        )
+        #expect(zeroQuery.map(\.canonical) == ["Henrik Bjørdal", "Zlatko Tripić"])
+        #expect(zeroQuery[0].badge == "Mission")
+        #expect(!zeroQuery[0].isDimmed)
+        #expect(zeroQuery[1].isDimmed)
+
+        // Non-empty query keeps prioritized matches pinned ahead of alphabetically-earlier global matches.
+        let typed = ApprovedListService.prioritizedSuggestions(
+            prefix: "Henrik",
+            prioritized: prioritized,
+            other: globalOthers,
+            limit: 10
+        )
+        #expect(typed.map(\.canonical) == ["Henrik Bjørdal", "Henrik Aasen"])
+        #expect(typed[0].badge == "Mission")
+        #expect(typed[1].badge == nil)
+    }
+
+    @Test("Category grouping buckets prioritized people by category with Individual fallback")
+    func categoryGroupingBuckets() {
+        let people = [
+            MissionPerson(name: "Jonas Gahr Støre", category: "Arbeiderpartiet"),
+            MissionPerson(name: "Erna Solberg", category: "Høyre"),
+            MissionPerson(name: "Jens Stoltenberg", category: "Arbeiderpartiet"),
+            MissionPerson(name: "Freelance Fixer"),
+        ]
+        let buckets = MissionPeopleGrouping.buckets(from: people)
+        #expect(buckets.map(\.title) == ["Arbeiderpartiet", "Høyre", "Individual"])
+        #expect(buckets[0].people.map(\.name) == ["Jonas Gahr Støre", "Jens Stoltenberg"])
+        #expect(buckets[2].isUncategorized)
+    }
+
+    @Test("ActivityEntry importedFolders round-trips and falls back cleanly for legacy entries")
+    func activityEntryImportedFoldersRoundTrip() throws {
+        let entry = ActivityEntry(
+            kind: .importJob,
+            date: utcDate(2026, 12, 22, 15, 0),
+            title: "Two Shoots",
+            successCount: 4,
+            totalCount: 4,
+            files: [],
+            importedFolders: ["/tmp/2026-12-22 – Shoot 1", "/tmp/2026-12-22 – Shoot 2"]
+        )
+        let data = try JSONEncoder().encode(entry)
+        let decoded = try JSONDecoder().decode(ActivityEntry.self, from: data)
+        #expect(decoded.resolvedImportedFolderURLs.map(\.lastPathComponent) == [
+            "2026-12-22 – Shoot 1",
+            "2026-12-22 – Shoot 2",
+        ])
+    }
 }

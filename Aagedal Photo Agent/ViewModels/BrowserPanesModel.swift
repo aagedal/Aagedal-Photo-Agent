@@ -11,8 +11,9 @@ import Foundation
 @Observable
 final class BrowserPanesModel {
     /// Upper bound on open panes. Each one keeps a folder's image list, metadata and grid
-    /// alive (and is auto-refreshed), so this keeps a busy layout from growing unbounded.
-    static let maximumPaneCount = 8
+    /// alive (and is auto-refreshed), so this keeps a busy layout from growing unbounded
+    /// while comfortably supporting Photo Mechanic-style multi-shoot ingest tabs.
+    static let maximumPaneCount = 24
 
     /// Every open pane. `panes[0]` is the primary pane: it owns the sidebar's folder-tree
     /// state, so it can be moved anywhere but never closed.

@@ -54,10 +54,27 @@ enum ApprovedListMode: String, CaseIterable, Identifiable, Sendable {
 }
 
 struct ApprovedListSuggestion: Hashable, Identifiable {
-    enum MatchKind: Hashable { case prefix, substring }
+    enum MatchKind: Hashable { case prefix, substring, prioritized }
     let canonical: String
     let matchKind: MatchKind
+    /// Optional short provenance pill (e.g. "Mission", "Roster").
+    let badge: String?
+    /// True when the suggestion is already used elsewhere (e.g. another face group in the folder)
+    /// and should render subtly dimmed below unused prioritized entries.
+    let isDimmed: Bool
     var id: String { canonical }
+
+    init(
+        canonical: String,
+        matchKind: MatchKind,
+        badge: String? = nil,
+        isDimmed: Bool = false
+    ) {
+        self.canonical = canonical
+        self.matchKind = matchKind
+        self.badge = badge
+        self.isDimmed = isDimmed
+    }
 }
 
 enum KeywordValidation: Equatable, Sendable {
@@ -486,6 +503,89 @@ final class ApprovedListService {
         return prefixSugs + substringSugs
     }
 
+    /// Priority-preserving suggestions for folder-linked Mission & Match Roster people.
+    /// - When `prefix` is empty, returns prioritized entries immediately (unused before dimmed)
+    ///   without dumping global lists, so journalists can pick mission people before typing.
+    /// - When `prefix` is non-empty, keeps matching prioritized entries pinned at the top in
+    ///   their original priority order (prefix matches before substring matches), followed by
+    ///   alphabetically sorted matches from `other`.
+    static func prioritizedSuggestions(
+        prefix: String,
+        prioritized: [(name: String, badge: String?)],
+        other: [String],
+        excludingNormalized: Set<String> = [],
+        dimmedNormalized: Set<String> = [],
+        limit: Int = 12
+    ) -> [ApprovedListSuggestion] {
+        guard limit > 0 else { return [] }
+        let p = normalize(prefix)
+
+        var seen = Set<String>()
+        var uniquePrioritized: [(name: String, normalized: String, badge: String?, isDimmed: Bool)] = []
+        for entry in prioritized {
+            let trimmed = entry.name.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { continue }
+            let norm = normalize(trimmed)
+            guard !excludingNormalized.contains(norm), seen.insert(norm).inserted else { continue }
+            uniquePrioritized.append((trimmed, norm, entry.badge, dimmedNormalized.contains(norm)))
+        }
+
+        if p.isEmpty {
+            let active = uniquePrioritized.filter { !$0.isDimmed }
+            let dimmed = uniquePrioritized.filter { $0.isDimmed }
+            return (active + dimmed).prefix(limit).map {
+                ApprovedListSuggestion(
+                    canonical: $0.name,
+                    matchKind: .prioritized,
+                    badge: $0.badge,
+                    isDimmed: $0.isDimmed
+                )
+            }
+        }
+
+        var prioritizedPrefix: [ApprovedListSuggestion] = []
+        var prioritizedSubstring: [ApprovedListSuggestion] = []
+        var prioritizedDimmedPrefix: [ApprovedListSuggestion] = []
+        var prioritizedDimmedSubstring: [ApprovedListSuggestion] = []
+
+        for entry in uniquePrioritized {
+            if entry.normalized.hasPrefix(p) {
+                let sug = ApprovedListSuggestion(
+                    canonical: entry.name,
+                    matchKind: .prefix,
+                    badge: entry.badge,
+                    isDimmed: entry.isDimmed
+                )
+                if entry.isDimmed { prioritizedDimmedPrefix.append(sug) } else { prioritizedPrefix.append(sug) }
+            } else if entry.normalized.contains(p) {
+                let sug = ApprovedListSuggestion(
+                    canonical: entry.name,
+                    matchKind: .substring,
+                    badge: entry.badge,
+                    isDimmed: entry.isDimmed
+                )
+                if entry.isDimmed { prioritizedDimmedSubstring.append(sug) } else { prioritizedSubstring.append(sug) }
+            }
+        }
+
+        let prioritizedMatches = prioritizedPrefix + prioritizedDimmedPrefix + prioritizedSubstring + prioritizedDimmedSubstring
+        var results = Array(prioritizedMatches.prefix(limit))
+        let remaining = limit - results.count
+        guard remaining > 0 else { return results }
+
+        var remainingOther: [String] = []
+        for raw in other {
+            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { continue }
+            let norm = normalize(trimmed)
+            guard !excludingNormalized.contains(norm), seen.insert(norm).inserted else { continue }
+            remainingOther.append(trimmed)
+        }
+        let otherMatches = suggestions(prefix: prefix, in: remainingOther, limit: remaining)
+        results.append(contentsOf: otherMatches)
+        return results
+    }
+
     // MARK: - Internals
 
     private func bumpVersion() { version &+= 1 }
@@ -574,7 +674,7 @@ final class ApprovedListService {
         )
     }
 
-    private static func normalize(_ s: String) -> String {
+    static func normalize(_ s: String) -> String {
         ApprovedKeywordPolicy.normalize(s)
     }
 }

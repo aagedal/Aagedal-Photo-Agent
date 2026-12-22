@@ -1338,11 +1338,24 @@ struct ContentView: View {
                 developTemplateViewModel.loadTemplates()
             }
             .onReceive(NotificationCenter.default.publisher(for: .folderMissionContextDidChange)) { notification in
-                if let changedFolder = notification.object as? URL,
-                   changedFolder.standardizedFileURL == browserViewModel.currentFolderURL?.standardizedFileURL {
-                    browserViewModel.refreshFolderMissionContext()
+                if let changedFolder = notification.object as? URL {
+                    let changedPath = changedFolder.standardizedFileURL.path
+                    let changedPrefix = changedPath.hasSuffix("/") ? changedPath : changedPath + "/"
+                    for pane in panes.panes {
+                        guard let panePath = pane.currentFolderURL?.standardizedFileURL.path else { continue }
+                        if panePath == changedPath || panePath.hasPrefix(changedPrefix) {
+                            pane.refreshFolderMissionContext()
+                        }
+                    }
+                    if let facePath = faceRecognitionViewModel.displayedFolderURL?.standardizedFileURL.path,
+                       facePath == changedPath || facePath.hasPrefix(changedPrefix) {
+                        faceRecognitionViewModel.refreshFolderMissionContext()
+                    }
                 } else if notification.object == nil {
-                    browserViewModel.refreshFolderMissionContext()
+                    for pane in panes.panes {
+                        pane.refreshFolderMissionContext()
+                    }
+                    faceRecognitionViewModel.refreshFolderMissionContext()
                 }
             }
             .onChange(of: commandRouter.latestDelivery) { _, delivery in
@@ -1691,8 +1704,7 @@ struct ContentView: View {
                     settingsViewModel: settingsViewModel,
                     activeFolderURL: browserViewModel.currentFolderURL,
                     onOpenFolder: { folderURL in
-                        openFolderInActivePane(folderURL, revealInSidebar: true)
-                        setMainViewMode(.browser)
+                        openFolderInNewTabOrFocus(folderURL, revealInSidebar: true)
                     },
                     onApplyMissionToCurrentFolder: { mission in
                         linkMissionToCurrentFolder(mission)
@@ -3388,10 +3400,87 @@ struct ContentView: View {
         .onAppear { templateViewModel.loadTemplates() }
     }
 
+    private func openFolderInNewTabOrFocus(_ url: URL, revealInSidebar: Bool = true) {
+        let target = url.standardizedFileURL
+        performAfterBrowserEditorCommit {
+            if let existing = panes.panes.first(where: {
+                $0.currentFolderURL?.standardizedFileURL == target
+            }) {
+                panes.activate(BrowserPaneID(existing))
+                existing.refreshCurrentFolderIfNeeded()
+                existing.refreshFolderMissionContext()
+            } else if panes.active.currentFolderURL == nil {
+                panes.active.loadFolder(url: target, revealInSidebar: revealInSidebar)
+            } else if let newPane = panes.addTab() {
+                newPane.loadFolder(url: target, revealInSidebar: revealInSidebar)
+            } else {
+                panes.active.loadFolder(url: target, revealInSidebar: revealInSidebar)
+            }
+            if mainViewMode != .browser {
+                setMainViewMode(.browser)
+            }
+        }
+    }
+
+    private func openImportedFoldersAsTabs(_ urls: [URL]) {
+        var uniqueFolders: [URL] = []
+        var seen = Set<String>()
+        for url in urls {
+            let standardized = url.standardizedFileURL
+            if seen.insert(standardized.path).inserted {
+                uniqueFolders.append(standardized)
+            }
+        }
+        guard !uniqueFolders.isEmpty else { return }
+
+        performAfterBrowserEditorCommit {
+            var firstPane: BrowserViewModel?
+            var skippedCount = 0
+
+            for (index, folderURL) in uniqueFolders.enumerated() {
+                if let existing = panes.panes.first(where: {
+                    $0.currentFolderURL?.standardizedFileURL == folderURL
+                }) {
+                    existing.refreshCurrentFolderIfNeeded()
+                    existing.refreshFolderMissionContext()
+                    if firstPane == nil { firstPane = existing }
+                } else if index == 0, panes.active.currentFolderURL == nil {
+                    panes.active.loadFolder(url: folderURL, revealInSidebar: true)
+                    firstPane = panes.active
+                } else if let emptyPane = panes.panes.first(where: { $0.currentFolderURL == nil }) {
+                    emptyPane.loadFolder(url: folderURL, revealInSidebar: index == 0)
+                    if firstPane == nil { firstPane = emptyPane }
+                } else if let newPane = panes.addTab() {
+                    newPane.loadFolder(url: folderURL, revealInSidebar: index == 0)
+                    if firstPane == nil { firstPane = newPane }
+                } else {
+                    skippedCount += 1
+                }
+            }
+
+            if let firstPane {
+                panes.activate(BrowserPaneID(firstPane))
+                if skippedCount > 0 {
+                    let openedCount = uniqueFolders.count - skippedCount
+                    firstPane.fileOperationNotice = FileOperationNotice(
+                        message: "Opened \(openedCount) of \(uniqueFolders.count) imported folders in tabs (tab limit reached). Open remaining folders from Activity.",
+                        systemImage: "rectangle.stack.badge.plus"
+                    )
+                }
+            }
+            if mainViewMode != .browser {
+                setMainViewMode(.browser)
+            }
+        }
+    }
+
     private func handleImportStarted(_ notification: NotificationCenter.Publisher.Output) {
         isShowingImport = false
-        if let folderURL = notification.object as? URL {
-            openFolderInActivePane(folderURL, revealInSidebar: true)
+        if let folders = notification.userInfo?[ImportStartedUserInfoKey.importedFolders] as? [URL],
+           !folders.isEmpty {
+            openImportedFoldersAsTabs(folders)
+        } else if let folderURL = notification.object as? URL {
+            openImportedFoldersAsTabs([folderURL])
         }
     }
 
@@ -3475,27 +3564,43 @@ struct ContentView: View {
     }
 
     private func handleImportCompleted(_ notification: NotificationCenter.Publisher.Output) {
-        guard let userInfo = notification.userInfo,
-              let importedURLs = userInfo[ImportCompletedUserInfoKey.importedImageURLs] as? [URL],
+        let userInfo = notification.userInfo ?? [:]
+        let importedFolders: [URL] = {
+            if let folders = userInfo[ImportCompletedUserInfoKey.importedFolders] as? [URL], !folders.isEmpty {
+                return folders.map(\.standardizedFileURL)
+            }
+            if let single = notification.object as? URL {
+                return [single.standardizedFileURL]
+            }
+            return []
+        }()
+
+        // Refresh every open tab viewing any of the imported folders so newly copied
+        // thumbnails and mission contexts appear immediately.
+        if !importedFolders.isEmpty {
+            let folderPaths = Set(importedFolders.map(\.path))
+            for pane in panes.panes {
+                guard let panePath = pane.currentFolderURL?.standardizedFileURL.path else { continue }
+                if folderPaths.contains(panePath) {
+                    pane.refreshCurrentFolderIfNeeded()
+                    pane.refreshFolderMissionContext()
+                }
+            }
+        }
+
+        guard let importedURLs = userInfo[ImportCompletedUserInfoKey.importedImageURLs] as? [URL],
               !importedURLs.isEmpty else {
             return
         }
         let rawMode = userInfo[ImportCompletedUserInfoKey.autoDraftMode] as? String
         let mode = rawMode.flatMap(ImportAutoDraftMode.init(rawValue:)) ?? .off
         let autoFaceScan = (userInfo[ImportCompletedUserInfoKey.autoFaceScanAfterImport] as? Bool) ?? false
-        let folderURL = notification.object as? URL
+        let folderURL = importedFolders.first ?? (notification.object as? URL)
 
-        // Route post-import work to whichever pane is displaying the import folder (or primary).
+        // Route post-import work to whichever pane is displaying the first import folder (or primary).
         let targetPane = folderURL.flatMap { targetFolder in
             panes.panes.first { $0.currentFolderURL?.standardizedFileURL == targetFolder.standardizedFileURL }
         } ?? panes.primary
-
-        // Refresh any panes viewing the import folder so newly copied thumbnails appear immediately.
-        if let folderURL {
-            for pane in panes.panes where pane.currentFolderURL?.standardizedFileURL == folderURL.standardizedFileURL {
-                pane.refreshCurrentFolderIfNeeded()
-            }
-        }
 
         // Advanced Auto Draft is currently hidden from the UI; coerce any previously saved
         // `.advanced` preference to standard Auto Draft (`.all`) so imports match the UI toggle.
@@ -3794,6 +3899,9 @@ struct ContentView: View {
                         workflowActivity: deliveryWorkflowActivity,
                         onResumeWorkflow: { workflowIdentifier in
                             await resumeDeadlineWorkflow(workflowIdentifier)
+                        },
+                        onOpenFolder: { folderURL in
+                            openFolderInNewTabOrFocus(folderURL)
                         },
                         isWorking: hasActiveSidebarWork,
                         overallProgress: sidebarOverallProgress

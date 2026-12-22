@@ -352,6 +352,10 @@ struct ImportDateGroup: Identifiable {
     var appliedMissionID: UUID? = nil
     /// Whether the user dismissed the auto-suggested mission banner for this group.
     var dismissedMissionSuggestion: Bool = false
+    /// Original folder/shoot names captured before applying a planned mission so clearing the
+    /// mission restores the previous auto-generated name cleanly.
+    var preMissionFolderName: String? = nil
+    var preMissionShootFolderName: String? = nil
 
     /// Files ordered by capture time. Files without a timestamp fall back to a stable
     /// filename ordering and sort after timestamped files of equal standing.
@@ -763,6 +767,8 @@ final class ImportViewModel {
     var showCompletionBanner: Bool = false
     /// Backs the current completion banner (summary text + clean/problem state).
     private(set) var lastCompletionEntry: ActivityEntry?
+    /// Destination shoot/project folders prepared for the current or most recent import run.
+    private(set) var currentImportFolders: [URL] = []
 
     /// Capture-date groups detected from source files.
     var dateGroups: [ImportDateGroup] = [] {
@@ -1664,15 +1670,80 @@ final class ImportViewModel {
     }
 
     func flatMissionSuggestions(missions: [PlannedMission]) -> [MissionSuggestion] {
-        MissionSuggestionMatcher.suggestions(
+        // Use scanned capture times when available, otherwise sample file timestamps from the
+        // selected source files so flat imports from yesterday's card still suggest yesterday's shoots.
+        var captureTimes: [Date] = []
+        if !dateGroups.isEmpty {
+            captureTimes = dateGroups.flatMap { group in
+                group.captureTimes.values.map { Self.reanchorUTCCaptureTimeToLocal($0) }
+            }
+        } else if !selectedSourceFiles.isEmpty {
+            let sample = selectedSourceFiles.count <= 40
+                ? selectedSourceFiles
+                : [selectedSourceFiles.first, selectedSourceFiles[selectedSourceFiles.count / 2], selectedSourceFiles.last].compactMap { $0 }
+            for file in sample {
+                if let values = try? file.resourceValues(forKeys: [.creationDateKey, .contentModificationDateKey]),
+                   let timestamp = values.creationDate ?? values.contentModificationDate {
+                    captureTimes.append(timestamp)
+                }
+            }
+        }
+        return MissionSuggestionMatcher.suggestions(
             forCaptureDateString: nil,
-            captureTimes: [],
+            captureTimes: captureTimes,
             missions: missions
         )
     }
 
+    /// Computes chronological split indices where adjacent photos fall into different planned
+    /// missions (e.g. back-to-back shoots on the same day without a long time gap).
+    static func missionSuggestedSplitBoundaries(
+        for group: ImportDateGroup,
+        missions: [PlannedMission],
+        graceInterval: TimeInterval = 20 * 60
+    ) -> [Int] {
+        guard missions.count >= 2 else { return [] }
+        let ordered = group.chronologicalFiles
+        guard ordered.count > 1 else { return [] }
+
+        func matchedMissionID(for file: URL) -> UUID? {
+            guard let utcTime = group.captureTimes[file] else { return nil }
+            let localTime = reanchorUTCCaptureTimeToLocal(utcTime)
+            // Prefer exact interval match, then closest mission within grace buffer.
+            var best: (id: UUID, distance: TimeInterval)?
+            for mission in missions {
+                if localTime >= mission.startDate && localTime <= mission.endDate {
+                    return mission.id
+                }
+                let dist = min(
+                    abs(localTime.timeIntervalSince(mission.startDate)),
+                    abs(localTime.timeIntervalSince(mission.endDate))
+                )
+                if dist <= graceInterval, best == nil || dist < best!.distance {
+                    best = (mission.id, dist)
+                }
+            }
+            return best?.id
+        }
+
+        var boundaries: [Int] = []
+        var lastMatchedMissionID: UUID?
+        for (index, file) in ordered.enumerated() {
+            guard let missionID = matchedMissionID(for: file) else { continue }
+            if let prevID = lastMatchedMissionID, prevID != missionID, index > 0 {
+                boundaries.append(index)
+            }
+            lastMatchedMissionID = missionID
+        }
+        return boundaries
+    }
+
     func applyMission(_ mission: PlannedMission, toGroupID groupID: UUID) {
         guard let idx = dateGroups.firstIndex(where: { $0.id == groupID }) else { return }
+        if dateGroups[idx].appliedMissionID == nil {
+            dateGroups[idx].preMissionFolderName = dateGroups[idx].folderName
+            dateGroups[idx].preMissionShootFolderName = dateGroups[idx].shootFolderName
+        }
         dateGroups[idx].appliedMissionID = mission.id
         dateGroups[idx].dismissedMissionSuggestion = false
         let sanitizedTitle = Self.sanitizedMissionFolderComponent(mission.displayTitle)
@@ -1689,6 +1760,15 @@ final class ImportViewModel {
     func clearMission(forGroupID groupID: UUID) {
         guard let idx = dateGroups.firstIndex(where: { $0.id == groupID }) else { return }
         dateGroups[idx].appliedMissionID = nil
+        if let prevFolder = dateGroups[idx].preMissionFolderName {
+            dateGroups[idx].folderName = prevFolder
+            dateGroups[idx].preMissionFolderName = nil
+        }
+        if let prevShoot = dateGroups[idx].preMissionShootFolderName {
+            dateGroups[idx].shootFolderName = prevShoot
+            dateGroups[idx].preMissionShootFolderName = nil
+        }
+        ensureUniqueFolderNames()
     }
 
     func dismissMissionSuggestion(forGroupID groupID: UUID) {
@@ -1983,7 +2063,12 @@ final class ImportViewModel {
 
         plannedRenamedSources = renamedSources
         let initialFolders = allDestFolders
-        let folderToOpen = Self.commonAncestor(of: Array(allRevealFolders)) ?? destURL
+        let orderedRevealFolders = allRevealFolders
+            .map(\.standardizedFileURL)
+            .sorted { $0.path.localizedStandardCompare($1.path) == .orderedAscending }
+        let folderToOpen = orderedRevealFolders.first ?? Self.commonAncestor(of: Array(allRevealFolders)) ?? destURL
+        let importedFoldersToOpen = orderedRevealFolders.isEmpty ? [destURL.standardizedFileURL] : orderedRevealFolders
+        currentImportFolders = importedFoldersToOpen
         let verifyBackup = backupDestination?.verifyAfterWrite ?? true
         let skipPreviouslyImported = configuration.skipPreviouslyImported
         let copyService = self.copyService
@@ -2220,6 +2305,21 @@ final class ImportViewModel {
                                 && (applyMetadata || plannedFileMissionMetadata[$0.source] != nil)
                         }.count
 
+                        // Persist accepted Planned Mission sidecars (`mission_context.json` +
+                        // optional `match_roster.json`) right after directories are prepared so
+                        // every newly opened tab has prioritized people & notes immediately while
+                        // photos stream in.
+                        if !plannedFolderMissionsToAttach.isEmpty {
+                            for (folderURL, mission) in plannedFolderMissionsToAttach {
+                                guard FileManager.default.fileExists(atPath: folderURL.path) else { continue }
+                                let context = mission.makeFolderContext()
+                                try? await FolderMissionContextService.shared.save(context, to: folderURL)
+                                if let roster = mission.matchConfiguration?.makeMatchRoster(for: folderURL) {
+                                    _ = try? await MatchRosterService.shared.save(roster, requestID: UUID())
+                                }
+                            }
+                        }
+
                         let writeModes = await MainActor.run { () -> ImportMetadataWriteModes? in
                             guard self.importRequestID == requestID else { return nil }
                             self.importDidStartCopying = true
@@ -2230,7 +2330,11 @@ final class ImportViewModel {
                                 self.metadataTotalFiles = metadataJobCount
                                 self.metadataProcessedFiles = 0
                             }
-                            NotificationCenter.default.post(name: .importStarted, object: folderToOpen)
+                            NotificationCenter.default.post(
+                                name: .importStarted,
+                                object: folderToOpen,
+                                userInfo: [ImportStartedUserInfoKey.importedFolders: importedFoldersToOpen]
+                            )
                             return hasAnyMetadataToApply ? ImportMetadataWriteModes.current : nil
                         }
 
@@ -2334,20 +2438,27 @@ final class ImportViewModel {
                         let finishedCancelled = wasCancelled
 
                         // Attach accepted Planned Mission folder context (prioritized people, notes,
-                        // contact) and optional Match Roster only to destination shoot folders that
-                        // actually received at least one copied file. Run in an uncancelled child
-                        // task so partial-cancel imports still persist both sidecars consistently.
+                        // contact) and optional Match Roster to destination shoot folders that
+                        // received at least one copied file (including into `RAW`/`JPEG` subfolders).
+                        // Run in an uncancelled child task so partial-cancel imports persist both
+                        // sidecars consistently.
                         if !plannedFolderMissionsToAttach.isEmpty {
-                            let copiedFolderPaths: Set<String> = Set(results.compactMap { result in
+                            let copiedFilePaths: [String] = results.compactMap { result in
                                 if case .copied(let destFileURL, _, _, _) = result.primary {
-                                    return destFileURL.deletingLastPathComponent().standardizedFileURL.path
+                                    return destFileURL.standardizedFileURL.path
                                 }
                                 return nil
-                            })
+                            }
                             await Task {
                                 for (folderURL, mission) in plannedFolderMissionsToAttach {
                                     let standardizedPath = folderURL.standardizedFileURL.path
-                                    guard copiedFolderPaths.contains(standardizedPath),
+                                    let folderPrefix = standardizedPath.hasSuffix("/")
+                                        ? standardizedPath
+                                        : standardizedPath + "/"
+                                    let receivedFile = copiedFilePaths.contains { path in
+                                        path.hasPrefix(folderPrefix)
+                                    }
+                                    guard receivedFile,
                                           FileManager.default.fileExists(atPath: folderURL.path) else {
                                         continue
                                     }
@@ -2421,7 +2532,9 @@ final class ImportViewModel {
                                 importLog.info("Import complete: \(self.importSummary)")
                             }
                             self.recordCompletion(cancelled: finishedCancelled)
-                            var userInfo: [AnyHashable: Any] = [:]
+                            var userInfo: [AnyHashable: Any] = [
+                                ImportCompletedUserInfoKey.importedFolders: importedFoldersToOpen
+                            ]
                             if !importedImageURLs.isEmpty {
                                 userInfo[ImportCompletedUserInfoKey.autoDraftMode] = autoDraftMode.rawValue
                                 userInfo[ImportCompletedUserInfoKey.autoFaceScanAfterImport] = autoFaceScanAfterImport
@@ -2430,7 +2543,7 @@ final class ImportViewModel {
                             NotificationCenter.default.post(
                                 name: .importCompleted,
                                 object: folderToOpen,
-                                userInfo: userInfo.isEmpty ? nil : userInfo
+                                userInfo: userInfo
                             )
                         }
                     }
@@ -2775,6 +2888,8 @@ final class ImportViewModel {
         }
 
         let trimmedTitle = configuration.importTitle.trimmingCharacters(in: .whitespaces)
+        let folderPaths = currentImportFolders
+            .map { $0.standardizedFileURL.path }
         let entry = ActivityEntry(
             kind: .importJob,
             date: Date(),
@@ -2793,7 +2908,8 @@ final class ImportViewModel {
                 metadataFailed: metadataFailedFiles
             ),
             persistenceError: stopError,
-            files: files
+            files: files,
+            importedFolders: folderPaths.isEmpty ? nil : folderPaths
         )
 
         activityHistory?.record(entry)

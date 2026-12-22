@@ -134,6 +134,8 @@ final class BrowserViewModel {
         didSet {
             if oldValue?.standardizedFileURL != currentFolderURL?.standardizedFileURL {
                 activeFolderMissionContext = nil
+                activeFolderMissionContextOwnerURL = nil
+                activeFolderMatchRoster = nil
                 onCurrentFolderChanged?(currentFolderURL)
                 if !hasDeferredFolderLoad {
                     refreshFolderMissionContext()
@@ -144,21 +146,77 @@ final class BrowserViewModel {
     var currentFolderName: String?
     /// Private mission context linked to the active folder (prioritized people, notes, contact).
     var activeFolderMissionContext: FolderMissionContext?
+    /// The shoot root folder that owns `activeFolderMissionContext` (equals `currentFolderURL`,
+    /// or its parent when viewing an import `RAW`/`JPEG` subfolder).
+    var activeFolderMissionContextOwnerURL: URL?
+    /// Per-folder Match/Event roster (loaded alongside mission context so sports/event players
+    /// automatically appear in prioritized Person Shown and Face Group suggestions).
+    var activeFolderMatchRoster: MatchRoster?
     @ObservationIgnored private var missionContextLoadTask: Task<Void, Never>?
+
+    /// Prioritized people for this folder: explicit mission people first, then Match/Event
+    /// Roster players, deduplicated case- and diacritic-insensitively.
+    var prioritizedFolderPeople: [(person: MissionPerson, badge: String)] {
+        var seen = Set<String>()
+        var result: [(person: MissionPerson, badge: String)] = []
+        if let missionPeople = activeFolderMissionContext?.prioritizedPeople {
+            for person in missionPeople {
+                let key = person.name
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                    .folding(options: [.caseInsensitive, .diacriticInsensitive], locale: .current)
+                guard !key.isEmpty, seen.insert(key).inserted else { continue }
+                result.append((person, "Mission"))
+            }
+        }
+        for player in FolderPrioritizedPeopleMerger.people(fromRoster: activeFolderMatchRoster) {
+            let key = player.name
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+                .folding(options: [.caseInsensitive, .diacriticInsensitive], locale: .current)
+            guard !key.isEmpty, seen.insert(key).inserted else { continue }
+            result.append((player, "Roster"))
+        }
+        return result
+    }
 
     func refreshFolderMissionContext() {
         missionContextLoadTask?.cancel()
         guard let folderURL = currentFolderURL?.standardizedFileURL else {
             activeFolderMissionContext = nil
+            activeFolderMissionContextOwnerURL = nil
+            activeFolderMatchRoster = nil
             return
         }
         missionContextLoadTask = Task { [weak self] in
-            let loaded = await FolderMissionContextService.shared.load(for: folderURL)
+            let loadedWithOwner = await FolderMissionContextService.shared.loadWithOwnerFolder(for: folderURL)
             guard !Task.isCancelled else { return }
+
+            let ownerFolderURL = loadedWithOwner?.ownerFolderURL ?? folderURL
+            var reconciledContext = loadedWithOwner?.context
+            if let existing = reconciledContext {
+                reconciledContext = await MissionPlanStore.shared.reconcileOpenedFolder(
+                    ownerFolderURL,
+                    loadedContext: existing
+                )
+            }
+            guard !Task.isCancelled else { return }
+
+            // Load Match/Event roster from the folder (or owning shoot folder for RAW/JPEG subfolders).
+            var loadedRoster: MatchRoster?
+            if case .loaded(let snapshot) = await MatchRosterService.shared.load(for: folderURL, requestID: UUID()),
+               let roster = snapshot.roster {
+                loadedRoster = roster
+            } else if ownerFolderURL != folderURL,
+                      case .loaded(let snapshot) = await MatchRosterService.shared.load(for: ownerFolderURL, requestID: UUID()) {
+                loadedRoster = snapshot.roster
+            }
+            guard !Task.isCancelled else { return }
+
             await MainActor.run {
                 guard let self,
                       self.currentFolderURL?.standardizedFileURL == folderURL else { return }
-                self.activeFolderMissionContext = loaded
+                self.activeFolderMissionContext = reconciledContext
+                self.activeFolderMissionContextOwnerURL = reconciledContext != nil ? ownerFolderURL : folderURL
+                self.activeFolderMatchRoster = loadedRoster
             }
         }
     }
