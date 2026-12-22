@@ -303,7 +303,7 @@ final class MissionPlanStore {
     }
 
     func relocateLinkedFolder(oldPath: String, to newURL: URL, for missionID: UUID) async throws {
-        guard var mission = mission(withID: missionID) else { return }
+        guard let mission = mission(withID: missionID) else { return }
         let standardizedOld = URL(fileURLWithPath: oldPath).standardizedFileURL.path
         let standardizedNew = newURL.standardizedFileURL
         let newPath = standardizedNew.path
@@ -458,28 +458,24 @@ final class MissionPlanStore {
         let writeTimestamp = Date()
         context.updatedAt = writeTimestamp
 
-        if var linkedMission = mission(withID: context.missionID) {
-            linkedMission.prioritizedPeople = context.prioritizedPeople
-            linkedMission.updatedAt = writeTimestamp
-            do {
-                try await FolderMissionContextService.shared.save(context, to: standardized)
-            } catch {
-                missionPlanLog.error("Failed to save quick-edited mission context: \(error.localizedDescription, privacy: .private)")
-                return nil
-            }
+        do {
+            try await FolderMissionContextService.shared.save(context, to: standardized)
+        } catch {
+            missionPlanLog.error("Failed to save quick-edited mission context: \(error.localizedDescription, privacy: .private)")
+            return nil
+        }
+
+        // Re-fetch latest mission after the async disk write so concurrent edits or deletions
+        // are never overwritten or resurrected.
+        if var latestMission = mission(withID: context.missionID) {
+            latestMission.prioritizedPeople = context.prioritizedPeople
+            latestMission.updatedAt = writeTimestamp
             upsert(
-                linkedMission,
+                latestMission,
                 syncLinkedFolders: true,
                 touchUpdatedAt: false,
                 excludingSyncPath: standardized.path
             )
-        } else {
-            do {
-                try await FolderMissionContextService.shared.save(context, to: standardized)
-            } catch {
-                missionPlanLog.error("Failed to save quick-edited mission context: \(error.localizedDescription, privacy: .private)")
-                return nil
-            }
         }
 
         NotificationCenter.default.post(name: .folderMissionContextDidChange, object: standardized)

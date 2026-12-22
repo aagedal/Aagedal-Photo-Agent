@@ -399,6 +399,7 @@ final class BrowserViewModel {
 
     var fileVisibility: BrowserFileVisibility = .photos {
         didSet {
+            guard fileVisibility != oldValue else { return }
             AppDefaults.store.set(fileVisibility.rawValue, forKey: UserDefaultsKeys.browserFileVisibility)
             AppDefaults.store.set(fileVisibility.legacyShowAllFiles, forKey: UserDefaultsKeys.showAllFiles)
             if let url = currentFolderURL, !hasDeferredFolderLoad { loadFolder(url: url) }
@@ -1822,6 +1823,11 @@ final class BrowserViewModel {
             guard self.canPublishRefresh(requestID, in: folderURL) else { return }
             if self.folderLoadErrorMessage == Self.folderUnavailableMessage {
                 self.folderLoadErrorMessage = nil
+            }
+            if let discoveredSubfolders = try? await subfolderLoader(folderURL),
+               self.canPublishRefresh(requestID, in: folderURL),
+               self.subfoldersByOpenFolder[folderURL] != discoveredSubfolders {
+                self.subfoldersByOpenFolder[folderURL] = discoveredSubfolders
             }
             self.iCloudDownloadNotice = scanResult.hasDeferredICloudItems
                 ? Self.iCloudDownloadMessage(for: scanResult.deferredICloudItemCount)

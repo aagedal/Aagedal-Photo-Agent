@@ -807,10 +807,8 @@ struct MissionEditorPanelView: View {
                     .help("Add another contact person for this shoot")
                 }
 
-                if mission.contacts.isEmpty {
-                    contactFieldsEditor(contact: $mission.contact)
-                } else if mission.contacts.count == 1, let singleID = mission.contacts.first?.id {
-                    contactFieldsEditor(contact: contactBinding(for: singleID))
+                if mission.contacts.count <= 1 {
+                    contactFieldsEditor(contact: singleContactBinding)
                 } else {
                     VStack(alignment: .leading, spacing: 8) {
                         ForEach(Array(mission.contacts.enumerated()), id: \.element.id) { index, entry in
@@ -847,6 +845,21 @@ struct MissionEditorPanelView: View {
             }
             .padding(4)
         }
+    }
+
+    private var singleContactBinding: Binding<MissionContact> {
+        Binding(
+            get: { mission.contacts.first ?? MissionContact() },
+            set: { updated in
+                if mission.contacts.isEmpty {
+                    if !updated.isEmpty {
+                        mission.contacts = [updated]
+                    }
+                } else {
+                    mission.contacts[0] = updated
+                }
+            }
+        )
     }
 
     private func contactBinding(for id: UUID) -> Binding<MissionContact> {
@@ -1432,11 +1445,15 @@ struct MissionEditorPanelView: View {
 
     private func applyInlinePeopleUndo(_ snapshot: (label: String, people: [MissionPerson])) {
         lastPeopleUndoSnapshot = nil
-        if let targetUndoManager = undoManager, targetUndoManager.canUndo {
-            targetUndoManager.undo()
-            return
-        }
+        guard mission.prioritizedPeople != snapshot.people else { return }
+        let previousPeople = mission.prioritizedPeople
+        let missionID = mission.id
         mission.prioritizedPeople = snapshot.people
+        registerPeopleUndo(
+            missionID: missionID,
+            actionName: "Undo \(snapshot.label)",
+            previousPeople: previousPeople
+        )
     }
 
     private func addPersonNameWithOptionalStructuredExpansion(_ input: String) {
@@ -1852,7 +1869,7 @@ struct MissionCategorizedPeopleListView: View {
                         .background(Color.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 5))
                     }
 
-                    if !isCollapsed {
+                    if !showCategoryHeaders || !isCollapsed {
                         MissionFlowChipLayout(spacing: 5) {
                             ForEach(visible) { person in
                                 HStack(spacing: 4) {

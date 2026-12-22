@@ -2123,8 +2123,10 @@ struct CaptionWorkspaceSpeedToolsTests {
 
         let customization = try source("Aagedal Photo Agent/Views/Settings/RequiredMetadataFieldsSection.swift")
         #expect(customization.contains("settingsViewModel.orderedIPTCMetadataFields"))
-        #expect(customization.contains(".draggable(field.rawValue)"))
-        #expect(customization.contains(".dropDestination(for: String.self)"))
+        #expect(customization.contains(".onDrag {"))
+        #expect(customization.contains("NSItemProvider(object: field.rawValue as NSString)"))
+        #expect(customization.contains(".onDrop("))
+        #expect(customization.contains("MetadataFieldDropDelegate("))
         #expect(customization.contains("Validation for \\(field.displayName)"))
         #expect(customization.contains("Move \\(field.displayName) up"))
         #expect(customization.contains("Move \\(field.displayName) down"))

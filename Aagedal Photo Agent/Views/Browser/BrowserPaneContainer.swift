@@ -18,6 +18,9 @@ struct BrowserPaneContainer: View {
     var closeTab: ((BrowserPaneID) -> Void)? = nil
     /// Opens a folder dropped from Finder (or the sidebar) in the pane under the cursor.
     var openDroppedFolder: ((BrowserPaneID, [NSItemProvider]) -> Bool)? = nil
+    /// Opens a sub-folder from a pane's sub-folder bar or empty-folder suggestion through
+    /// the window's editor-commit gate.
+    var openSubfolder: ((BrowserPaneID, URL) -> Void)? = nil
 
     @State private var drag = BrowserPaneDragState()
 
@@ -28,7 +31,8 @@ struct BrowserPaneContainer: View {
             faceRecognitionViewModel: faceRecognitionViewModel,
             selectFileVisibility: selectFileVisibility,
             closeTab: closeTab,
-            openDroppedFolder: openDroppedFolder
+            openDroppedFolder: openDroppedFolder,
+            openSubfolder: openSubfolder
         )
         // Always the same view path, so adding the first tab or closing the last extra one
         // keeps the primary's grid (scroll position, snapshot) instead of rebuilding it.
@@ -57,6 +61,7 @@ struct BrowserPaneLayoutContext {
     let selectFileVisibility: ((BrowserFileVisibility) -> Void)?
     let closeTab: ((BrowserPaneID) -> Void)?
     let openDroppedFolder: ((BrowserPaneID, [NSItemProvider]) -> Bool)?
+    let openSubfolder: ((BrowserPaneID, URL) -> Void)?
 }
 
 // MARK: - Drag state
@@ -552,7 +557,10 @@ private struct BrowserPaneSlot: View {
                 faceRecognitionViewModel: isActive ? context.faceRecognitionViewModel : nil,
                 onFocus: { panes.activate(paneID) },
                 isActivePane: isActive,
-                selectFileVisibility: context.selectFileVisibility
+                selectFileVisibility: context.selectFileVisibility,
+                openSubfolder: context.openSubfolder.map { handler in
+                    { subfolder in handler(paneID, subfolder) }
+                }
             )
             // Bind identity to the pane instance, not the slot. A group's slot shows
             // different panes over time; without this the AppKit grid controller (whose
