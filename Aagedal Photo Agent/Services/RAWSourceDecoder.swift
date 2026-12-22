@@ -131,7 +131,7 @@ nonisolated enum RAWSourceDecoder {
                 filter.boostShadowAmount = 0
             }
             if let maxPixelSize, let longestSide = nativeLongestSide,
-               longestSide > maxPixelSize * 1.5 {
+               longestSide > maxPixelSize * 1.06 {
                 // Request ~4% headroom so CIRAWFilter's active-area border trim and
                 // scaleFactor quantization don't undershoot `maxPixelSize * 0.98` and
                 // trigger an expensive second full-sensor decode (`screenSizedPreview`

@@ -958,4 +958,61 @@ struct FullScreenWindowSpaceAndFacePreviewTests {
         )
         #expect(source.contains("@AppStorage(UserDefaultsKeys.fullScreenHideOverlays) private var hideOverlays = false"))
     }
+
+    @MainActor
+    @Test("FullScreenWindow releases hold-D and hold-M on keyUp even when firstResponder swallows keyUp")
+    func fullScreenWindowReleasesHoldOnSwallowedKeyUp() throws {
+        final class KeyUpSwallowingView: NSView {
+            override var acceptsFirstResponder: Bool { true }
+            override func keyUp(with event: NSEvent) {
+                // Mirrors NSHostingView consuming keyUp without calling super.keyUp(with:).
+            }
+        }
+
+        let window = FullScreenWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 200, height: 200),
+            styleMask: [.borderless],
+            backing: .buffered,
+            defer: false
+        )
+        let swallowingView = KeyUpSwallowingView(frame: NSRect(x: 0, y: 0, width: 200, height: 200))
+        window.contentView = swallowingView
+        window.makeFirstResponder(swallowingView)
+
+        var endedD = 0
+        var endedM = 0
+        window.onEndHoldDisableEdits = { endedD += 1 }
+        window.onEndHoldBefore = { endedM += 1 }
+
+        let keyUpD = try #require(NSEvent.keyEvent(
+            with: .keyUp,
+            location: .zero,
+            modifierFlags: [],
+            timestamp: 0,
+            windowNumber: window.windowNumber,
+            context: nil,
+            characters: "d",
+            charactersIgnoringModifiers: "d",
+            isARepeat: false,
+            keyCode: 2
+        ))
+        let keyUpM = try #require(NSEvent.keyEvent(
+            with: .keyUp,
+            location: .zero,
+            modifierFlags: [],
+            timestamp: 0,
+            windowNumber: window.windowNumber,
+            context: nil,
+            characters: "m",
+            charactersIgnoringModifiers: "m",
+            isARepeat: false,
+            keyCode: 46
+        ))
+
+        window.sendEvent(keyUpD)
+        window.sendEvent(keyUpM)
+
+        #expect(endedD == 1)
+        #expect(endedM == 1)
+    }
 }

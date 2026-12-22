@@ -1864,4 +1864,123 @@ struct FullScreenZoomFullResCacheTests {
         #expect(returned === placeholder)
         #expect(cache.cachedFullResImage(for: url, orientation: 1, renderToken: "tok-redacted", isEdited: true) == nil)
     }
+
+    @Test("Fast crop-only path matches CameraRawApproximation crop dimensions and respects overlays")
+    func fastCropOnlyPathMatchesCropGeometryAndGuardsOverlays() throws {
+        var pureCrop = CameraRawSettings()
+        pureCrop.version = "17.0"
+        pureCrop.processVersion = "15.4"
+        pureCrop.hasSettings = true
+        pureCrop.crop = CameraRawCrop(top: 0.25, left: 0.1, bottom: 0.75, right: 0.9, angle: 0, hasCrop: true)
+        #expect(!pureCrop.hasDevelopToneOrColorAdjustments)
+        #expect(pureCrop.isPureGeometryCrop)
+
+        var withExposure = pureCrop
+        withExposure.exposure2012 = 0.5
+        #expect(withExposure.hasDevelopToneOrColorAdjustments)
+        #expect(!withExposure.isPureGeometryCrop)
+
+        var withAnonymizer = pureCrop
+        withAnonymizer.anonymizer = .redactDefaults()
+        #expect(!withAnonymizer.isPureGeometryCrop)
+
+        let source = try Self.makeSolidCGImage(width: 200, height: 100, red: 0.3)
+        let axisCropped = try #require(FullScreenImageCache.fastAxisAlignedCrop(
+            source,
+            settings: pureCrop,
+            displayOrientation: 1
+        ))
+        #expect(axisCropped.width == 160)
+        #expect(axisCropped.height == 50)
+
+        var rotatedCrop = pureCrop
+        rotatedCrop.crop?.angle = 5.0
+        #expect(FullScreenImageCache.fastAxisAlignedCrop(
+            source,
+            settings: rotatedCrop,
+            displayOrientation: 1
+        ) == nil)
+        let rotatedResult = try #require(FullScreenImageCache.fastCropImage(
+            source,
+            settings: rotatedCrop,
+            displayOrientation: 1
+        ))
+        #expect(rotatedResult.width > 0 && rotatedResult.height > 0)
+    }
+
+    @Test("Foreground edited preview coalesces across fleeting D/M hold cancellation and cancels on navigation")
+    func foregroundEditedPreviewCoalescesAcrossHoldAndCancelsOnNavigation() async throws {
+        let cache = FullScreenImageCache(memoryCoordinator: isolatedPrefetchCoordinator())
+        let urlA = URL(fileURLWithPath: "/virtual/edited-raw-a.arw")
+        let urlB = URL(fileURLWithPath: "/virtual/edited-raw-b.arw")
+        let rendered = try Self.makeSolidCGImage(width: 120, height: 80, red: 0.7)
+        let decodeCount = OSAllocatedUnfairLock(initialState: 0)
+        let entered = AsyncStream<Void>.makeStream()
+        let release = AsyncStream<Void>.makeStream()
+
+        // First waiter cancels early (simulating user holding D/M mid-render).
+        let fleeting = Task {
+            await cache.loadOrAwaitForegroundEditedPreview(
+                for: urlA,
+                orientation: 1,
+                renderToken: "tok-a",
+                minimumPixelSize: 64
+            ) {
+                decodeCount.withLock { $0 += 1 }
+                entered.continuation.yield(())
+                for await _ in release.stream { break }
+                return rendered
+            }
+        }
+        for await _ in entered.stream { break }
+        fleeting.cancel()
+        _ = await fleeting.value
+
+        // Returning from D/M rejoins the exact same in-flight decode instead of restarting.
+        let returning = Task {
+            await cache.loadOrAwaitForegroundEditedPreview(
+                for: urlA,
+                orientation: 1,
+                renderToken: "tok-a",
+                minimumPixelSize: 64
+            ) {
+                decodeCount.withLock { $0 += 1 }
+                return rendered
+            }
+        }
+        release.continuation.yield(())
+        release.continuation.finish()
+
+        let result = await returning.value
+        #expect(result === rendered)
+        #expect(decodeCount.withLock { $0 } == 1)
+        #expect(cache.cachedImage(for: urlA, orientation: 1, renderToken: "tok-a", isEdited: true) === rendered)
+
+        // Navigating to a different URL cancels any in-flight foreground edited render for the old URL.
+        let navEntered = AsyncStream<Void>.makeStream()
+        let navCancelled = AsyncStream<Void>.makeStream()
+        let secondTask = Task {
+            await cache.loadOrAwaitForegroundEditedPreview(
+                for: urlA,
+                orientation: 1,
+                renderToken: "tok-nav",
+                minimumPixelSize: 64
+            ) {
+                navEntered.continuation.yield(())
+                await withTaskCancellationHandler {
+                    try? await Task.sleep(for: .seconds(30))
+                } onCancel: {
+                    navCancelled.continuation.yield(())
+                }
+                return rendered
+            }
+        }
+        for await _ in navEntered.stream { break }
+        cache.prioritizeForegroundNavigation(to: urlB)
+        for await _ in navCancelled.stream { break }
+        _ = await secondTask.value
+        entered.continuation.finish()
+        navEntered.continuation.finish()
+        navCancelled.continuation.finish()
+    }
 }

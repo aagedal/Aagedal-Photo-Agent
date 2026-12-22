@@ -297,6 +297,7 @@ final class FullScreenImageCache: @unchecked Sendable {
     nonisolated(unsafe) private var fullResOriginal: FullResSlot?
     nonisolated(unsafe) private var fullResEditedSlots: [FullResSlot] = []
     nonisolated(unsafe) private var fullResTasks: [FullResCacheKey: FullResRequest] = [:]
+    nonisolated(unsafe) private var foregroundEditedTask: (key: FullResCacheKey, id: UUID, task: Task<Void, Never>, result: OSAllocatedUnfairLock<CGImage?>)?
     nonisolated(unsafe) private var speculativeFitWarmTask: (id: UUID, task: Task<Void, Never>)?
     /// Shared serial worker for speculative full-screen counterpart warming (both fit-view and
     /// zoomed hi-res) so two counterpart RAW decodes never compete concurrently on the GPU/CPU.
@@ -707,6 +708,91 @@ final class FullScreenImageCache: @unchecked Sendable {
         }
     }
 
+    /// Joins or starts the active photo's foreground edited screen-res render so transiently
+    /// holding D or M mid-render never discards in-progress CIRAWFilter work; releasing D or M
+    /// either hits the completed cache immediately or awaits the remaining milliseconds.
+    /// Navigating to another URL or invalidating edits cancels the task immediately.
+    nonisolated func loadOrAwaitForegroundEditedPreview(
+        for url: URL,
+        orientation: Int,
+        renderToken: String?,
+        minimumPixelSize: CGFloat,
+        decode: @escaping @Sendable () async -> CGImage?
+    ) async -> CGImage? {
+        guard !Task.isCancelled else { return nil }
+        if let existing = cachedImage(
+            for: url,
+            orientation: orientation,
+            renderToken: renderToken,
+            isEdited: true,
+            minimumPixelSize: minimumPixelSize
+        ) {
+            return existing
+        }
+        let key = FullResCacheKey(
+            url: url,
+            orientation: orientation,
+            renderToken: renderToken,
+            isEdited: true
+        )
+        let (task, resultBox, staleTask) = lock.withLock { () -> (Task<Void, Never>, OSAllocatedUnfairLock<CGImage?>, Task<Void, Never>?) in
+            if let existing = foregroundEditedTask, existing.key == key {
+                return (existing.task, existing.result, nil)
+            }
+            let previous = foregroundEditedTask?.task
+            let requestID = UUID()
+            let box = OSAllocatedUnfairLock<CGImage?>(initialState: nil)
+            let newTask = Task.detached(priority: .userInitiated) { [weak self] in
+                guard let self else { return }
+                defer {
+                    self.lock.withLock {
+                        if self.foregroundEditedTask?.id == requestID {
+                            self.foregroundEditedTask = nil
+                        }
+                    }
+                }
+                guard !Task.isCancelled else { return }
+                guard let image = await decode(), !Task.isCancelled else { return }
+                box.withLock { $0 = image }
+                self.store(
+                    image,
+                    for: url,
+                    orientation: orientation,
+                    renderToken: renderToken,
+                    isEdited: true
+                )
+            }
+            foregroundEditedTask = (key, requestID, newTask, box)
+            return (newTask, box, previous)
+        }
+        staleTask?.cancel()
+        await Self.awaitTaskOrCallerCancellation(task)
+        guard !Task.isCancelled else { return nil }
+        if !task.isCancelled, let direct = resultBox.withLock({ $0 }) {
+            return direct
+        }
+        return cachedImage(
+            for: url,
+            orientation: orientation,
+            renderToken: renderToken,
+            isEdited: true,
+            minimumPixelSize: minimumPixelSize
+        )
+    }
+
+    nonisolated func cancelForegroundEditedPreview(except keepURL: URL? = nil) {
+        let standardizedKeep = keepURL?.standardizedFileURL
+        let taskToCancel = lock.withLock { () -> Task<Void, Never>? in
+            guard let current = foregroundEditedTask else { return nil }
+            if let standardizedKeep, current.key.url == standardizedKeep {
+                return nil
+            }
+            foregroundEditedTask = nil
+            return current.task
+        }
+        taskToCancel?.cancel()
+    }
+
     /// Runs serialized speculative fit-view counterpart warming under memory-coordinator tracking,
     /// replacing any previous speculative fit-view warm task.
     nonisolated func startSpeculativeFitWarm(work: @escaping @Sendable () async -> Void) {
@@ -834,6 +920,10 @@ final class FullScreenImageCache: @unchecked Sendable {
                     toCancel.append(req.task)
                 }
             }
+            if let fg = foregroundEditedTask, fg.key.url == standardized {
+                foregroundEditedTask = nil
+                toCancel.append(fg.task)
+            }
             return toCancel
         }
         // Cancel any in-flight prefetch/full-res decode for this URL — otherwise after a
@@ -864,6 +954,10 @@ final class FullScreenImageCache: @unchecked Sendable {
                     toCancel.append(req.task)
                 }
             }
+            if let fg = foregroundEditedTask, fg.key.url == standardized {
+                foregroundEditedTask = nil
+                toCancel.append(fg.task)
+            }
             return toCancel
         }
         for task in tasksToCancel { task.cancel() }
@@ -884,6 +978,10 @@ final class FullScreenImageCache: @unchecked Sendable {
                     toCancel.append(req.task)
                 }
             }
+            if let fg = foregroundEditedTask {
+                foregroundEditedTask = nil
+                toCancel.append(fg.task)
+            }
             return toCancel
         }
         for task in tasksToCancel { task.cancel() }
@@ -901,11 +999,16 @@ final class FullScreenImageCache: @unchecked Sendable {
             displayPreviewKeysByURL.removeAll()
             editedImageKeysByURL.removeAll()
             editedDisplayPreviewKeysByURL.removeAll()
+            var tasks = removeAllPrefetchTasksLocked() + clearFullResLocked(except: nil)
             if let fitWarm = speculativeFitWarmTask?.task {
                 speculativeFitWarmTask = nil
-                return removeAllPrefetchTasksLocked() + clearFullResLocked(except: nil) + [fitWarm]
+                tasks.append(fitWarm)
             }
-            return removeAllPrefetchTasksLocked() + clearFullResLocked(except: nil)
+            if let fg = foregroundEditedTask?.task {
+                foregroundEditedTask = nil
+                tasks.append(fg)
+            }
+            return tasks
         }
         for task in tasks { task.cancel() }
     }
@@ -1299,6 +1402,11 @@ final class FullScreenImageCache: @unchecked Sendable {
                     toCancel.append(request.task)
                 }
             }
+            let standardizedTarget = targetURL.standardizedFileURL
+            if let fg = foregroundEditedTask, fg.key.url != standardizedTarget {
+                foregroundEditedTask = nil
+                toCancel.append(fg.task)
+            }
             return toCancel
         }
         for task in tasksToCancel { task.cancel() }
@@ -1632,6 +1740,58 @@ final class FullScreenImageCache: @unchecked Sendable {
     /// without waiting for the outgoing photo's cancelling decode.
     static let foregroundDecodeGate = FullScreenForegroundDecodeGate(limit: 2)
 
+    /// Fast bilinear draft RAW edited preview (~1280px, ~100-200ms) with real RAW as-shot WB,
+    /// HDR headroom, crop, and redactions so edited RAWs show an accurate full-screen preview
+    /// immediately while the full Retina render completes in Phase 2.
+    static func decodedDraftEditedRAWPreview(
+        for url: URL,
+        settings: CameraRawSettings,
+        orientation: Int,
+        maxPixelSize: CGFloat = 1280,
+        isolation: isolated EditedPreviewRenderWorker = EditedPreviewRenderWorker()
+    ) async -> CGImage? {
+        await RedactionPlaceholderTracking.track(isolation: isolation) {
+            guard !Task.isCancelled else { return nil }
+            let decodeToken = isolation.beginDecode(for: url)
+            defer { isolation.endDecode(decodeToken) }
+            let rawFileOrientation = isolation.fileOrientation(at: url)
+            guard !Task.isCancelled else { return nil }
+            let sourceMaxPx: CGFloat
+            if settings.crop?.isEffectiveCrop == true {
+                sourceMaxPx = min(
+                    2048,
+                    cropAwareSourceMaxPixelSize(
+                        outputMaxPixelSize: maxPixelSize,
+                        settings: settings,
+                        exifOrientation: rawFileOrientation,
+                        sourcePixelSize: nativePixelSize(of: url)
+                    )
+                )
+            } else {
+                sourceMaxPx = maxPixelSize
+            }
+            guard let rawResult = loadRAWImage(
+                from: url,
+                draftMode: true,
+                maxPixelSize: sourceMaxPx
+            ), !Task.isCancelled else { return nil }
+            var adjustedSettings = settings
+            adjustedSettings.asShotNeutralTemperature = Double(rawResult.neutralTemperature)
+            adjustedSettings.asShotNeutralTint = Double(rawResult.neutralTint)
+            adjustedSettings.sourceHasHDRHeadroom = true
+            let ciImage = downsample(rawResult.image, maxPixelSize: sourceMaxPx)
+            var processed = await applyEditsInDisplayFrameAsync(
+                to: ciImage,
+                settings: adjustedSettings,
+                fileOrientation: rawFileOrientation,
+                displayOrientation: orientation
+            )
+            guard !Task.isCancelled else { return nil }
+            processed = screenSizedPreview(processed, maxPixelSize: maxPixelSize)
+            return CameraRawApproximation.createDisplayCGImage(processed, from: processed.extent)
+        }
+    }
+
     static func decodedForegroundEditedPreview(
         for url: URL,
         settings: CameraRawSettings?,
@@ -1762,6 +1922,74 @@ final class FullScreenImageCache: @unchecked Sendable {
         return Task.isCancelled ? nil : image
     }
 
+    /// Zero-copy axis-aligned crop of an already display-oriented `CGImage`, matching
+    /// `CameraRawApproximation.applyCrop` pixel rounding. Returns `nil` when the crop has a
+    /// non-zero straighten angle or no effective crop bounds (caller falls back to `fastCropImage`).
+    nonisolated static func fastAxisAlignedCrop(
+        _ image: CGImage,
+        settings: CameraRawSettings,
+        displayOrientation: Int
+    ) -> CGImage? {
+        guard settings.isPureGeometryCrop,
+              let sensorCrop = settings.crop else { return nil }
+        let crop = sensorCrop.transformedForDisplay(orientation: displayOrientation)
+        let angle = crop.angle ?? 0
+        let epsilon = 0.0001
+        guard abs(angle) <= epsilon else { return nil }
+
+        let rawTop = crop.top ?? 0
+        let rawLeft = crop.left ?? 0
+        let rawBottom = crop.bottom ?? 1
+        let rawRight = crop.right ?? 1
+        let regionTop = min(rawTop, rawBottom)
+        let regionLeft = min(rawLeft, rawRight)
+        let regionBottom = max(rawTop, rawBottom)
+        let regionRight = max(rawLeft, rawRight)
+        guard regionRight > regionLeft, regionBottom > regionTop else { return nil }
+
+        let width = CGFloat(image.width)
+        let height = CGFloat(image.height)
+        guard width > 1, height > 1 else { return nil }
+        // `CGImage.cropping(to:)` uses a y-down origin (top-left), whereas `CIImage` is y-up.
+        let fullCropRect = CGRect(
+            x: regionLeft * width,
+            y: regionTop * height,
+            width: (regionRight - regionLeft) * width,
+            height: (regionBottom - regionTop) * height
+        )
+        let bounds = CGRect(x: 0, y: 0, width: width, height: height)
+        let aligned = CameraRawApproximation.pixelAlignedCropRect(fullCropRect, within: bounds)
+        guard !aligned.isNull, aligned.width >= 1, aligned.height >= 1 else { return nil }
+        return image.cropping(to: aligned)
+    }
+
+    /// Fast geometry-only crop (and optional straighten) of an already display-oriented `CGImage`,
+    /// bypassing `CIRAWFilter` and Metal develop shaders entirely.
+    nonisolated static func fastCropImage(
+        _ image: CGImage,
+        settings: CameraRawSettings,
+        displayOrientation: Int
+    ) -> CGImage? {
+        guard settings.isPureGeometryCrop else { return nil }
+        if let axisAligned = fastAxisAlignedCrop(
+            image,
+            settings: settings,
+            displayOrientation: displayOrientation
+        ) {
+            return axisAligned
+        }
+        let ci = CIImage(cgImage: image)
+        let cropped = CameraRawApproximation.applyCrop(
+            to: ci,
+            originalExtent: ci.extent,
+            settings: settings,
+            exifOrientation: displayOrientation
+        )
+        let extent = cropped.extent
+        guard extent.width > 0, extent.height > 0 else { return nil }
+        return CameraRawApproximation.createDisplayCGImage(cropped, from: extent)
+    }
+
     /// Decodes `url` at full native source resolution (with optional CameraRaw edits and
     /// display orientation correction) on a dedicated Dispatch worker off the cooperative pool.
     /// Used by Full Screen zoom hi-res loading and zoomed counterpart warming so both original
@@ -1777,10 +2005,13 @@ final class FullScreenImageCache: @unchecked Sendable {
         let decodeToken = isolation.beginDecode(for: url)
         defer { isolation.endDecode(decodeToken) }
         let isRAWFile = isRawFile(url)
-        let needsHDRFullRes = settings != nil || isNativeHDR
+        let hasDevelopAdjustments = settings?.hasDevelopToneOrColorAdjustments == true
+        // Skip slow CIRAWFilter sensor demosaicing when no develop tone/color adjustments are
+        // active (e.g. hold-D `.cropOnly` mute), matching the fast `.original` decode path.
+        let needsHDRFullRes = hasDevelopAdjustments || isNativeHDR
         var image: CGImage?
         if !Task.isCancelled, needsHDRFullRes {
-            if isRAWFile {
+            if isRAWFile && hasDevelopAdjustments {
                 // Use CIRAWFilter for flat/neutral full-res decode — get as-shot WB
                 let rawFileOrientation = isolation.fileOrientation(at: url)
                 guard !Task.isCancelled else { return nil }
@@ -1802,7 +2033,7 @@ final class FullScreenImageCache: @unchecked Sendable {
                         return CameraRawApproximation.createDisplayCGImage(processed, from: extent)
                     }
                 }
-            } else if let result = await loadHDRFullResolutionOffPoolWithOrientation(from: url), !Task.isCancelled {
+            } else if !isRAWFile, let result = await loadHDRFullResolutionOffPoolWithOrientation(from: url), !Task.isCancelled {
                 image = await RedactionPlaceholderTracking.track(isolation: isolation) {
                     let processed = await applyEditsInDisplayFrameAsync(
                         to: result.image,
@@ -1820,7 +2051,17 @@ final class FullScreenImageCache: @unchecked Sendable {
         if image == nil, !Task.isCancelled,
            let result = await loadFullResolutionOffPoolWithOrientation(from: url),
            !Task.isCancelled {
-            if let settings {
+            if let settings, settings.isPureGeometryCrop {
+                let correction = ImageFile.orientationCorrection(from: result.orientation, to: orientation)
+                let oriented: CGImage
+                if correction != .up {
+                    let rotated = CIImage(cgImage: result.image).oriented(correction)
+                    oriented = CameraRawApproximation.createDisplayCGImage(rotated, from: rotated.extent) ?? result.image
+                } else {
+                    oriented = result.image
+                }
+                image = fastCropImage(oriented, settings: settings, displayOrientation: orientation) ?? oriented
+            } else if let settings {
                 image = await applyCameraRawAsync(
                     to: result.image,
                     settings: settings,
