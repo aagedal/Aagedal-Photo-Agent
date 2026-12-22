@@ -908,9 +908,9 @@ kernel void editAdjustments(
     bool inputInDrawableFrame = (params.executionFlags & (1u << 1)) != 0;
     bool identitySourceFrame = (params.executionFlags & (1u << 2)) != 0;
 
-    // Map drawable pixel through viewport to source UV. Full-source intermediate passes use
+    // Map drawable pixel center through viewport to source UV. Full-source intermediate passes use
     // identity coordinates so their textures remain stable across preview zoom/pan changes.
-    float2 drawableNorm = float2(gid) / params.drawableSize;
+    float2 drawableNorm = (float2(gid) + 0.5) / params.drawableSize;
 
     // Crop mask: black out (background) outside the confirmed crop rectangle. The viewport
     // letterbox-fits the crop, so the margin between the crop rect and the drawable edge

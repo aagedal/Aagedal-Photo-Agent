@@ -1950,17 +1950,25 @@ final class FullScreenImageCache: @unchecked Sendable {
         let width = CGFloat(image.width)
         let height = CGFloat(image.height)
         guard width > 1, height > 1 else { return nil }
-        // `CGImage.cropping(to:)` uses a y-down origin (top-left), whereas `CIImage` is y-up.
-        let fullCropRect = CGRect(
+        // Compute pixel alignment in Core Image's y-up frame first so `.5` boundaries
+        // round identically to `CameraRawApproximation.applyCrop`, then convert to
+        // CGImage's y-down origin for `CGImage.cropping(to:)`.
+        let ciCropRect = CGRect(
             x: regionLeft * width,
-            y: regionTop * height,
+            y: (1 - regionBottom) * height,
             width: (regionRight - regionLeft) * width,
             height: (regionBottom - regionTop) * height
         )
         let bounds = CGRect(x: 0, y: 0, width: width, height: height)
-        let aligned = CameraRawApproximation.pixelAlignedCropRect(fullCropRect, within: bounds)
-        guard !aligned.isNull, aligned.width >= 1, aligned.height >= 1 else { return nil }
-        return image.cropping(to: aligned)
+        let alignedCI = CameraRawApproximation.pixelAlignedCropRect(ciCropRect, within: bounds)
+        guard !alignedCI.isNull, alignedCI.width >= 1, alignedCI.height >= 1 else { return nil }
+        let cgRect = CGRect(
+            x: alignedCI.minX,
+            y: height - alignedCI.maxY,
+            width: alignedCI.width,
+            height: alignedCI.height
+        )
+        return image.cropping(to: cgRect)
     }
 
     /// Fast geometry-only crop (and optional straighten) of an already display-oriented `CGImage`,
@@ -2156,8 +2164,7 @@ final class FullScreenImageCache: @unchecked Sendable {
         let longestSide = max(extent.width, extent.height)
         guard longestSide > maxPixelSize * 1.5 else { return (ciImage, orientation) }
 
-        let scale = maxPixelSize / longestSide
-        return (ciImage.transformed(by: CGAffineTransform(scaleX: scale, y: scale)), orientation)
+        return (scaleCIImageToIntegerBounds(ciImage, maxPixelSize: maxPixelSize), orientation)
     }
 
     /// Async boundary for Core Image preview initialization. Prefer this from foreground Tasks;
@@ -2325,13 +2332,43 @@ final class FullScreenImageCache: @unchecked Sendable {
         let neutralTint: Float
     }
 
+    /// Scales `image` so its longest side equals `maxPixelSize`, translating any non-zero
+    /// origin (such as a cropped extent) to `(0, 0)` first and snapping the output to exact
+    /// integer bounds. Scaling a non-zero origin directly produces fractional coordinates that
+    /// `CIContext.createCGImage` expands outward, shifting low-res/draft previews by up to 1 px.
+    nonisolated private static func scaleCIImageToIntegerBounds(
+        _ image: CIImage,
+        maxPixelSize: CGFloat
+    ) -> CIImage {
+        let extent = image.extent
+        let longestSide = max(extent.width, extent.height)
+        guard maxPixelSize > 0,
+              extent.width.isFinite, extent.height.isFinite,
+              extent.width > 0, extent.height > 0,
+              longestSide.isFinite, longestSide > 0 else { return image }
+        let scale = maxPixelSize / longestSide
+        let targetWidth = max(1, (extent.width * scale).rounded())
+        let targetHeight = max(1, (extent.height * scale).rounded())
+        let scaleX = targetWidth / extent.width
+        let scaleY = targetHeight / extent.height
+        let zeroed = extent.origin == .zero
+            ? image
+            : image.transformed(by: CGAffineTransform(
+                translationX: -extent.origin.x,
+                y: -extent.origin.y
+            ))
+        return zeroed
+            .clampedToExtent()
+            .transformed(by: CGAffineTransform(scaleX: scaleX, y: scaleY))
+            .cropped(to: CGRect(x: 0, y: 0, width: targetWidth, height: targetHeight))
+    }
+
     /// Downsample a CIImage if its longest side exceeds the target by more than 1.5×.
     nonisolated static func downsample(_ ciImage: CIImage, maxPixelSize: CGFloat) -> CIImage {
         let extent = ciImage.extent
         let longestSide = max(extent.width, extent.height)
         guard longestSide > maxPixelSize * 1.5 else { return ciImage }
-        let scale = maxPixelSize / longestSide
-        return ciImage.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
+        return scaleCIImageToIntegerBounds(ciImage, maxPixelSize: maxPixelSize)
     }
 
     /// Bound final edited output exactly; the source decoder's 1.5x tolerance is
@@ -2339,8 +2376,7 @@ final class FullScreenImageCache: @unchecked Sendable {
     nonisolated static func screenSizedPreview(_ image: CIImage, maxPixelSize: CGFloat) -> CIImage {
         let longestSide = max(image.extent.width, image.extent.height)
         guard maxPixelSize > 0, longestSide.isFinite, longestSide > maxPixelSize else { return image }
-        let scale = maxPixelSize / longestSide
-        return image.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
+        return scaleCIImageToIntegerBounds(image, maxPixelSize: maxPixelSize)
     }
 
     /// Native pixel dimensions of an image file, read from metadata only (no decode).
