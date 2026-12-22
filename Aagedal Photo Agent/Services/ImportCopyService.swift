@@ -41,12 +41,23 @@ actor ImportCopyService {
     // MARK: - Public Types
 
     struct CopyJob: Sendable, Identifiable {
+        struct BackupLeg: Sendable, Equatable {
+            let destination: URL
+            var verifyAfterWrite: Bool? = nil
+            var expectedCollision: Bool? = nil
+            var skipReason: SkipReason? = nil
+        }
+
         let id = UUID()
         let source: URL
         /// Desired primary destination. Conflicts resolved by `conflictPolicy`.
         let desiredPrimaryDest: URL
-        /// Optional secondary mirror destination. If `nil`, no backup leg runs.
+        /// Optional first mirror destination. If `nil`, no primary backup leg runs.
         let desiredBackupDest: URL?
+        /// Optional per-leg verify override for `desiredBackupDest` (falls back to `run(..., verifyBackup:)`).
+        var verifyPrimaryBackup: Bool? = nil
+        /// Optional additional mirror destinations beyond the first backup leg.
+        var additionalBackupLegs: [BackupLeg] = []
         /// When set, the job is intentionally not copied and returns a skipped result.
         var preflightSkipReason: SkipReason? = nil
         /// Companion jobs run only after this job completed successfully. This keeps an audio
@@ -64,11 +75,25 @@ actor ImportCopyService {
         var frozenDestination: Bool = false
         /// Reported as `wasRenamed` for a frozen destination.
         var plannedRename: Bool = false
-        /// Skips only the backup leg (its frozen backup file already exists).
+        /// Skips only the first backup leg (its frozen backup file already exists).
         var backupSkipReason: SkipReason? = nil
         /// Skip Existing found a *different* file under this name, so the job was renamed
         /// instead of skipped. Surfaced to the user as a warning.
         var renamedAwayFromDifferentFile: Bool = false
+
+        var allBackupLegs: [BackupLeg] {
+            var legs: [BackupLeg] = []
+            if let desiredBackupDest {
+                legs.append(BackupLeg(
+                    destination: desiredBackupDest,
+                    verifyAfterWrite: verifyPrimaryBackup,
+                    expectedCollision: expectedBackupCollision,
+                    skipReason: backupSkipReason
+                ))
+            }
+            legs.append(contentsOf: additionalBackupLegs)
+            return legs
+        }
     }
 
     enum SkipReason: String, Sendable, Equatable {
@@ -90,6 +115,11 @@ actor ImportCopyService {
         case failed(String)
     }
 
+    struct BackupLegResult: Sendable, Equatable {
+        let outcome: DestinationOutcome
+        let verification: VerificationOutcome
+    }
+
     struct CopyResult: Sendable, Identifiable {
         let id: UUID
         let source: URL
@@ -97,8 +127,21 @@ actor ImportCopyService {
         let primaryVerification: VerificationOutcome
         let backup: DestinationOutcome?
         let backupVerification: VerificationOutcome?
+        var additionalBackups: [BackupLegResult] = []
         /// Skip Existing met a different file with the same name and copied under a new name.
         var renamedAwayFromDifferentFile: Bool = false
+
+        var allBackupResults: [BackupLegResult] {
+            var results: [BackupLegResult] = []
+            if let backup {
+                results.append(BackupLegResult(
+                    outcome: backup,
+                    verification: backupVerification ?? .skipped
+                ))
+            }
+            results.append(contentsOf: additionalBackups)
+            return results
+        }
     }
 
     enum CopyError: Error, LocalizedError {
@@ -185,9 +228,9 @@ actor ImportCopyService {
                primaryWillReplace != expected {
                 throw CopyError.overwritePreflightChanged
             }
-            if let destination = job.desiredBackupDest,
-               let expected = job.expectedBackupCollision {
-                let backupPath = destination.standardizedFileURL.path
+            for leg in job.allBackupLegs {
+                guard let expected = leg.expectedCollision else { continue }
+                let backupPath = leg.destination.standardizedFileURL.path
                 let backupWillReplace = fm.fileExists(atPath: backupPath)
                     || !plannedBackupPaths.insert(backupPath).inserted
                 if backupWillReplace != expected {
@@ -201,13 +244,17 @@ actor ImportCopyService {
         for job: CopyJob,
         reason: SkipReason
     ) -> CopyResult {
-        CopyResult(
+        let legs = job.allBackupLegs
+        return CopyResult(
             id: job.id,
             source: job.source,
             primary: .skipped(reason),
             primaryVerification: .skipped,
-            backup: job.desiredBackupDest != nil ? .skipped(reason) : nil,
-            backupVerification: job.desiredBackupDest != nil ? .skipped : nil
+            backup: legs.isEmpty ? nil : .skipped(reason),
+            backupVerification: legs.isEmpty ? nil : .skipped,
+            additionalBackups: legs.dropFirst().map { _ in
+                BackupLegResult(outcome: .skipped(reason), verification: .skipped)
+            }
         )
     }
 
@@ -220,47 +267,49 @@ actor ImportCopyService {
         verifyBackup: Bool,
         willPlacePrimary: (@Sendable (CopyJob, URL) -> Void)?
     ) throws -> CopyResult {
+        let backupLegs = job.allBackupLegs
         if let reason = job.preflightSkipReason {
             // Skip Existing found this exposure's own file at the frozen primary path but not
-            // at the backup path (e.g. a backup drive added after the first import): fill the
-            // missing backup from the card instead of skipping both legs.
-            if reason == .destinationExists, job.frozenDestination, job.backupSkipReason == nil,
-               let backupURL = job.desiredBackupDest {
-                let backupOutcome: DestinationOutcome
-                let backupVerification: VerificationOutcome
-                do {
-                    (backupOutcome, backupVerification) = try copyLeg(
-                        source: job.source,
-                        destination: backupURL,
-                        wasRenamed: job.plannedRename,
-                        shouldVerify: verificationMode == .on && verifyBackup,
-                        allowOverwrite: false,
-                        wasReplaced: false
-                    )
-                } catch is CancellationError {
-                    throw CancellationError()
-                } catch {
-                    copyLog.warning("Backup copy failed for \(job.source.lastPathComponent, privacy: .private(mask: .hash)): \(error.localizedDescription, privacy: .private)")
-                    backupOutcome = .failed(error.localizedDescription)
-                    backupVerification = .skipped
+            // at one or more backup paths (e.g. a backup drive added after the first import):
+            // fill the missing backup leg(s) from the card instead of skipping everything.
+            if reason == .destinationExists, job.frozenDestination,
+               backupLegs.contains(where: { $0.skipReason == nil }) {
+                var legResults: [BackupLegResult] = []
+                legResults.reserveCapacity(backupLegs.count)
+                for leg in backupLegs {
+                    if let legSkip = leg.skipReason {
+                        legResults.append(BackupLegResult(outcome: .skipped(legSkip), verification: .skipped))
+                        continue
+                    }
+                    let shouldVerify = verificationMode == .on && (leg.verifyAfterWrite ?? verifyBackup)
+                    do {
+                        let (outcome, verification) = try copyLeg(
+                            source: job.source,
+                            destination: leg.destination,
+                            wasRenamed: job.plannedRename,
+                            shouldVerify: shouldVerify,
+                            allowOverwrite: false,
+                            wasReplaced: false
+                        )
+                        legResults.append(BackupLegResult(outcome: outcome, verification: verification))
+                    } catch is CancellationError {
+                        throw CancellationError()
+                    } catch {
+                        copyLog.warning("Backup copy failed for \(job.source.lastPathComponent, privacy: .private(mask: .hash)): \(error.localizedDescription, privacy: .private)")
+                        legResults.append(BackupLegResult(outcome: .failed(error.localizedDescription), verification: .skipped))
+                    }
                 }
                 return CopyResult(
                     id: job.id,
                     source: job.source,
                     primary: .skipped(reason),
                     primaryVerification: .skipped,
-                    backup: backupOutcome,
-                    backupVerification: backupVerification
+                    backup: legResults.first?.outcome,
+                    backupVerification: legResults.first?.verification,
+                    additionalBackups: Array(legResults.dropFirst())
                 )
             }
-            return CopyResult(
-                id: job.id,
-                source: job.source,
-                primary: .skipped(reason),
-                primaryVerification: .skipped,
-                backup: job.desiredBackupDest != nil ? .skipped(reason) : nil,
-                backupVerification: job.desiredBackupDest != nil ? .skipped : nil
-            )
+            return Self.skippedResult(for: job, reason: reason)
         }
 
         // Resolve primary destination (conflict policy). Import preflight freezes the
@@ -289,16 +338,9 @@ actor ImportCopyService {
             )
         }
 
-        // Skip → skip both legs.
+        // Skip → skip primary and all backup legs.
         if case .skip(let reason) = primaryResolved {
-            return CopyResult(
-                id: job.id,
-                source: job.source,
-                primary: .skipped(reason),
-                primaryVerification: .skipped,
-                backup: job.desiredBackupDest != nil ? .skipped(reason) : nil,
-                backupVerification: job.desiredBackupDest != nil ? .skipped : nil
-            )
+            return Self.skippedResult(for: job, reason: reason)
         }
         guard case let .resolved(primaryURL, wasRenamed, renamedAwayFromDifferentFile) = primaryResolved else {
             return CopyResult(
@@ -323,76 +365,69 @@ actor ImportCopyService {
                     ?? FileManager.default.fileExists(atPath: job.desiredPrimaryDest.path))
         )
 
-        // Backup leg (best-effort, isolated from primary success).
-        var backupOutcome: DestinationOutcome?
-        var backupVerification: VerificationOutcome?
-        if let desiredBackup = job.desiredBackupDest {
-            // Don't fail backup if primary verification failed — still try backup so the user has redundancy.
+        // Backup legs (best-effort, each isolated from primary and from other backup legs).
+        var legResults: [BackupLegResult] = []
+        legResults.reserveCapacity(backupLegs.count)
+        // Read the card once: a verified primary is byte-identical to the source, so every
+        // backup leg copies from it and still verifies against the card's streamed hash.
+        var backupSource = job.source
+        var expectedBackupHash: Data?
+        if primaryVerification == .verified,
+           case let .copied(copiedPrimary, _, _, primaryHash) = primaryOutcome {
+            backupSource = copiedPrimary
+            expectedBackupHash = primaryHash
+        }
+
+        for leg in backupLegs {
             let backupResolved: ResolvedDestination
             do {
-                if let reason = job.backupSkipReason {
+                if let reason = leg.skipReason {
                     backupResolved = .skip(reason)
                 } else if job.frozenDestination {
-                    backupResolved = .resolved(desiredBackup, wasRenamed: job.plannedRename, differed: false)
+                    backupResolved = .resolved(leg.destination, wasRenamed: job.plannedRename, differed: false)
                 } else {
                     backupResolved = try Self.resolveDestination(
                         source: job.source,
-                        desired: desiredBackup,
+                        desired: leg.destination,
                         policy: conflictPolicy
                     )
                 }
             } catch {
-                backupOutcome = .failed(error.localizedDescription)
-                backupVerification = .skipped
-                return CopyResult(
-                    id: job.id,
-                    source: job.source,
-                    primary: primaryVerification == .verified || primaryVerification == .skipped
-                        ? primaryOutcome
-                        : .failed("Verification failed."),
-                    primaryVerification: primaryVerification,
-                    backup: backupOutcome,
-                    backupVerification: backupVerification,
-                    renamedAwayFromDifferentFile: renamedAwayFromDifferentFile
-                )
+                legResults.append(BackupLegResult(outcome: .failed(error.localizedDescription), verification: .skipped))
+                continue
             }
 
             switch backupResolved {
             case .skip(let reason):
-                backupOutcome = .skipped(reason)
-                backupVerification = .skipped
+                legResults.append(BackupLegResult(outcome: .skipped(reason), verification: .skipped))
             case .resolved(let backupURL, let backupWasRenamed, _):
-                // Read the card once: a verified primary is byte-identical to the source, so the
-                // backup is copied from it, and its staged bytes must still hash to the hash
-                // streamed from the card. Without a verified primary, read the source again.
-                var backupSource = job.source
-                var expectedBackupHash: Data?
-                if primaryVerification == .verified,
-                   case let .copied(copiedPrimary, _, _, primaryHash) = primaryOutcome {
-                    backupSource = copiedPrimary
-                    expectedBackupHash = primaryHash
-                }
+                let shouldVerify = verificationMode == .on && (leg.verifyAfterWrite ?? verifyBackup)
                 do {
-                    (backupOutcome, backupVerification) = try copyLeg(
+                    let (outcome, verification) = try copyLeg(
                         source: backupSource,
                         expectedSourceHash: expectedBackupHash,
                         destination: backupURL,
                         wasRenamed: backupWasRenamed,
-                        shouldVerify: verificationMode == .on && verifyBackup,
+                        shouldVerify: shouldVerify,
                         allowOverwrite: conflictPolicy == .overwrite,
                         wasReplaced: conflictPolicy == .overwrite
-                            && (job.expectedBackupCollision
-                                ?? FileManager.default.fileExists(atPath: desiredBackup.path))
+                            && (leg.expectedCollision
+                                ?? FileManager.default.fileExists(atPath: leg.destination.path))
                     )
+                    legResults.append(BackupLegResult(outcome: outcome, verification: verification))
                 } catch is CancellationError {
                     // Primary promotion is durable. Publish it before `run` propagates
                     // cancellation, so callers can reconcile files that already exist on disk.
-                    backupOutcome = .failed("Backup cancelled.")
-                    backupVerification = .failed("Backup cancelled.")
+                    legResults.append(BackupLegResult(
+                        outcome: .failed("Backup cancelled."),
+                        verification: .failed("Backup cancelled.")
+                    ))
                 } catch {
                     copyLog.warning("Backup copy failed for \(job.source.lastPathComponent, privacy: .private(mask: .hash)): \(error.localizedDescription, privacy: .private)")
-                    backupOutcome = .failed(error.localizedDescription)
-                    backupVerification = .skipped
+                    legResults.append(BackupLegResult(
+                        outcome: .failed(error.localizedDescription),
+                        verification: .skipped
+                    ))
                 }
             }
         }
@@ -402,8 +437,9 @@ actor ImportCopyService {
             source: job.source,
             primary: primaryOutcome,
             primaryVerification: primaryVerification,
-            backup: backupOutcome,
-            backupVerification: backupVerification,
+            backup: legResults.first?.outcome,
+            backupVerification: legResults.first?.verification,
+            additionalBackups: Array(legResults.dropFirst()),
             renamedAwayFromDifferentFile: renamedAwayFromDifferentFile
         )
     }

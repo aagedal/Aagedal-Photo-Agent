@@ -95,6 +95,7 @@ final class PreferencesSyncService {
         UserDefaultsKeys.importSplitShootsIntoSubfolders,
         UserDefaultsKeys.importAutoDraftMode,
         UserDefaultsKeys.importAutoFaceScan,
+        UserDefaultsKeys.importProcessVariables,
         // Signing author name (portable; the certificate itself is not synced)
         UserDefaultsKeys.c2paDefaultAuthor,
     ]

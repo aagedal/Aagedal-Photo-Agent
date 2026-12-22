@@ -64,12 +64,15 @@ struct ImportView: View {
                 viewModel.confirmOverwritePreflight()
             }
         } message: { preflight in
-            let backupRoot = preflight.backupRoot?.path ?? "Not configured"
+            let backupRoots = preflight.allBackupRoots
+            let backupText = backupRoots.isEmpty
+                ? "Not configured"
+                : backupRoots.map(\.path).joined(separator: "\n")
             Text(
                 "Destination: \(preflight.primaryCollisionCount) existing files\n"
                     + "\(preflight.primaryRoot.path)\n\n"
-                    + "Additional copy: \(preflight.backupCollisionCount) existing files\n"
-                    + backupRoot
+                    + "Backup \(backupRoots.count > 1 ? "copies" : "copy"): \(preflight.backupCollisionCount) existing files\n"
+                    + backupText
                     + "\n\nNo destination files will be changed unless you confirm."
             )
         }
@@ -352,6 +355,20 @@ struct ImportView: View {
                 }
                 .padding(14)
             }
+
+            Divider()
+
+            VStack(alignment: .leading, spacing: 3) {
+                Toggle("Automatically process {variables} on import", isOn: $viewModel.configuration.processVariables)
+                    .controlSize(.small)
+                    .accessibilityIdentifier("import.processVariables")
+                Text("Resolves {date}, {filename}, {seq}, {initials}, GPS place, and other variables per file when applying mission or IPTC metadata.")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
         }
         .background(Color(nsColor: .controlBackgroundColor).opacity(0.42))
     }
@@ -783,7 +800,7 @@ struct ImportView: View {
     private var sourceSection: some View {
         GroupBox("Source — Memory Card or Folder") {
             VStack(alignment: .leading, spacing: 8) {
-                HStack {
+                HStack(spacing: 6) {
                     if let sourceURL = viewModel.configuration.sourceURL {
                         Image(systemName: "folder.fill")
                             .foregroundStyle(.secondary)
@@ -796,8 +813,50 @@ struct ImportView: View {
                             .foregroundStyle(.secondary)
                     }
                     Spacer()
-                    Button("Choose Card or Folder…") {
+                    Button(viewModel.configuration.sourceURL == nil ? "Choose Card or Folder…" : "Change…") {
                         viewModel.selectSource()
+                    }
+                    Button {
+                        viewModel.addAdditionalSource()
+                    } label: {
+                        Image(systemName: "plus")
+                    }
+                    .help("Add another memory card or folder (supports RAW, JPEG, and WAV voice-memo cards)")
+                    .accessibilityLabel("Add another memory card or folder")
+                    .accessibilityIdentifier("import.source.add")
+                }
+
+                if !viewModel.configuration.additionalSourceURLs.isEmpty {
+                    Divider()
+
+                    ForEach(Array(viewModel.configuration.additionalSourceURLs.enumerated()), id: \.element) { index, sourceURL in
+                        HStack(spacing: 6) {
+                            Image(systemName: "folder.fill")
+                                .foregroundStyle(.secondary)
+                            Text(sourceURL.path)
+                                .font(.callout)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                                .foregroundStyle(.primary)
+                            Spacer()
+                            if viewModel.discoveringAdditionalSourceRoots.contains(sourceURL.standardizedFileURL) {
+                                ProgressView()
+                                    .controlSize(.mini)
+                            }
+                            Button("Change…") {
+                                viewModel.changeAdditionalSource(at: index)
+                            }
+                            .controlSize(.small)
+                            Button {
+                                viewModel.removeAdditionalSource(at: index)
+                            } label: {
+                                Image(systemName: "xmark.circle.fill")
+                                    .foregroundStyle(.secondary)
+                            }
+                            .buttonStyle(.plain)
+                            .help("Remove this source")
+                            .accessibilityLabel("Remove source \(sourceURL.lastPathComponent)")
+                        }
                     }
                 }
 
@@ -807,12 +866,49 @@ struct ImportView: View {
                         progress: viewModel.sourceScanProgress,
                         includesWAVCount: false
                     )
+                } else if viewModel.isDiscoveringVoiceMemoSource {
+                    sourceScanStatus(
+                        title: viewModel.discoveringAdditionalSourceRoots.count > 1
+                            ? "Scanning additional sources…"
+                            : "Scanning additional source…",
+                        progress: viewModel.voiceMemoSourceScanProgress,
+                        includesWAVCount: true
+                    )
+                } else if viewModel.isScanningVoiceMemoSource {
+                    HStack(spacing: 6) {
+                        ProgressView().controlSize(.mini)
+                        Text("Analyzing image and voice-memo matches…")
+                    }
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
                 } else if !viewModel.allSourceImages.isEmpty {
-                    Text("\(viewModel.allSourceImages.count) supported images found across selected sources")
+                    let sourceCount = (viewModel.configuration.sourceURL != nil ? 1 : 0)
+                        + viewModel.configuration.additionalSourceURLs.count
+                    Text("\(viewModel.allSourceImages.count) supported image\(viewModel.allSourceImages.count == 1 ? "" : "s") found"
+                         + (sourceCount > 1 ? " across \(sourceCount) sources" : ""))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
-                if viewModel.importPhase != .scanning, let notice = viewModel.ignoredSourceFilesNotice {
+
+                if !viewModel.isDiscoveringVoiceMemoSource && !viewModel.isScanningVoiceMemoSource {
+                    if let report = viewModel.voiceMemoAssociationReport {
+                        let selectedMatches = viewModel.selectedVoiceMemoAssociations.count
+                        let selectedMemos = viewModel.selectedVoiceMemoCount
+                        Text("\(selectedMemos) voice memo\(selectedMemos == 1 ? "" : "s") matched to \(selectedMatches) selected photo\(selectedMatches == 1 ? "" : "s")"
+                             + (report.ambiguous.isEmpty ? "" : " · \(report.ambiguous.count) ambiguous and skipped")
+                             + (report.orphanMemoURLs.isEmpty ? "" : " · \(report.orphanMemoURLs.count) orphaned"))
+                            .font(.caption)
+                            .foregroundStyle(report.ambiguous.isEmpty ? Color.secondary : Color.orange)
+                    } else if !viewModel.configuration.additionalSourceURLs.isEmpty,
+                              viewModel.voiceMemoSourceFiles.isEmpty {
+                        Text("No supported images or WAV files were found on the additional \(viewModel.configuration.additionalSourceURLs.count == 1 ? "source" : "sources").")
+                            .font(.caption)
+                            .foregroundStyle(.orange)
+                    }
+                }
+
+                if viewModel.importPhase != .scanning && !viewModel.isDiscoveringVoiceMemoSource,
+                   let notice = viewModel.ignoredSourceFilesNotice {
                     Label(notice, systemImage: "info.circle")
                         .font(.caption)
                         .foregroundStyle(.secondary)
@@ -834,75 +930,6 @@ struct ImportView: View {
                         onPrefetchTimeout: handleSlowThumbnailPrefetch
                     )
                     .padding(.top, 2)
-                }
-
-                Divider()
-
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("Second Card or Media Source")
-                        .font(.subheadline.weight(.medium))
-
-                    HStack {
-                        if let sourceURL = viewModel.configuration.voiceMemoSourceURL {
-                            Image(systemName: "waveform.badge.mic")
-                                .foregroundStyle(.secondary)
-                            Text(sourceURL.path)
-                                .lineLimit(1)
-                                .truncationMode(.middle)
-                        } else {
-                            Text("Optional: add another RAW/JPEG card or a card containing WAV files")
-                                .foregroundStyle(.secondary)
-                        }
-                        Spacer()
-                        if viewModel.configuration.voiceMemoSourceURL != nil {
-                            Button("Change…") { viewModel.selectVoiceMemoSource() }
-                            Button {
-                                viewModel.clearVoiceMemoSource()
-                            } label: {
-                                Image(systemName: "xmark.circle.fill")
-                                    .foregroundStyle(.secondary)
-                            }
-                            .buttonStyle(.plain)
-                            .help("Remove second media source")
-                            .accessibilityLabel("Remove second media source")
-                        } else {
-                            Button("Choose Second Source…") {
-                                viewModel.selectVoiceMemoSource()
-                            }
-                        }
-                    }
-
-                    if viewModel.isDiscoveringVoiceMemoSource {
-                        sourceScanStatus(
-                            title: "Scanning second source…",
-                            progress: viewModel.voiceMemoSourceScanProgress,
-                            includesWAVCount: true
-                        )
-                    } else if viewModel.isScanningVoiceMemoSource {
-                        HStack(spacing: 6) {
-                            ProgressView().controlSize(.mini)
-                            Text("Analyzing image and voice-memo matches…")
-                        }
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                    } else if let report = viewModel.voiceMemoAssociationReport {
-                        let selectedMatches = viewModel.selectedVoiceMemoAssociations.count
-                        let selectedMemos = viewModel.selectedVoiceMemoCount
-                        Text("\(selectedMemos) voice memo\(selectedMemos == 1 ? "" : "s") matched to \(selectedMatches) selected photo\(selectedMatches == 1 ? "" : "s")"
-                             + (report.ambiguous.isEmpty ? "" : " · \(report.ambiguous.count) ambiguous and skipped")
-                             + (report.orphanMemoURLs.isEmpty ? "" : " · \(report.orphanMemoURLs.count) orphaned"))
-                            .font(.caption)
-                            .foregroundStyle(report.ambiguous.isEmpty ? Color.secondary : Color.orange)
-                    } else if viewModel.configuration.voiceMemoSourceURL != nil,
-                              viewModel.voiceMemoSourceFiles.isEmpty {
-                        Text("No supported images or WAV files were found on this source.")
-                            .font(.caption)
-                            .foregroundStyle(.orange)
-                    }
-
-                    Text("RAW and JPEG files on both sources follow the File Types choice below. A WAV may be on either source; it must share an exact capture identity with an image on that source, have the same stem, and cannot predate the exposure. There is no maximum recording delay.")
-                        .font(.caption2)
-                        .foregroundStyle(.tertiary)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -954,11 +981,8 @@ struct ImportView: View {
     @ViewBuilder
     private var destinationSection: some View {
         GroupBox("Destinations") {
-            VStack(alignment: .leading, spacing: 10) {
-                Text("Primary Destination Root")
-                    .font(.subheadline.weight(.medium))
-
-                HStack {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 6) {
                     Image(systemName: "folder.fill")
                         .foregroundStyle(.secondary)
                     Text(viewModel.configuration.destinationBaseURL.path)
@@ -969,74 +993,71 @@ struct ImportView: View {
                     Button("Change…") {
                         viewModel.selectDestinationBase()
                     }
+                    Button {
+                        viewModel.addBackupDestination()
+                    } label: {
+                        Image(systemName: "plus")
+                    }
+                    .help("Add a backup destination (second drive, RAID, or NAS)")
+                    .accessibilityLabel("Add a backup destination")
+                    .accessibilityIdentifier("import.destination.addBackup")
                 }
 
-                Text("This is the parent folder. New date and import folders are created inside it.")
+                Text("Primary parent folder. New date and import folders are created inside it.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
 
-                Divider()
+                if !viewModel.configuration.backupDestinations.isEmpty {
+                    Divider()
 
-                if let backup = viewModel.configuration.backupDestination {
-                    HStack {
-                        Image(systemName: "externaldrive.fill")
-                            .foregroundStyle(.secondary)
+                    ForEach(Array(viewModel.configuration.backupDestinations.enumerated()), id: \.element.id) { index, backup in
+                        VStack(alignment: .leading, spacing: 4) {
+                            HStack(spacing: 6) {
+                                Image(systemName: "externaldrive.fill")
+                                    .foregroundStyle(.secondary)
 
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("Additional Copy")
-                                .font(.subheadline.weight(.medium))
-                            Text(backup.url.path)
-                                .font(.caption)
-                                .lineLimit(1)
-                                .truncationMode(.middle)
-                                .foregroundStyle(.secondary)
+                                VStack(alignment: .leading, spacing: 1) {
+                                    Text(viewModel.configuration.backupDestinations.count == 1
+                                         ? "Backup Copy"
+                                         : "Backup Copy \(index + 1)")
+                                        .font(.caption.weight(.medium))
+                                    Text(backup.url.path)
+                                        .font(.caption)
+                                        .lineLimit(1)
+                                        .truncationMode(.middle)
+                                        .foregroundStyle(.secondary)
+                                }
+
+                                Spacer()
+
+                                Button("Change…") {
+                                    viewModel.changeBackupDestination(at: index)
+                                }
+                                .controlSize(.small)
+
+                                Button {
+                                    viewModel.removeBackupDestination(at: index)
+                                } label: {
+                                    Image(systemName: "xmark.circle.fill")
+                                        .foregroundStyle(.secondary)
+                                }
+                                .buttonStyle(.plain)
+                                .help("Remove backup destination")
+                                .accessibilityLabel("Remove backup destination \(backup.url.lastPathComponent)")
+                            }
+
+                            Toggle("Verify after writing", isOn: Binding(
+                                get: {
+                                    guard viewModel.configuration.backupDestinations.indices.contains(index) else { return true }
+                                    return viewModel.configuration.backupDestinations[index].verifyAfterWrite
+                                },
+                                set: { newValue in
+                                    viewModel.setBackupVerifyAfterWrite(newValue, at: index)
+                                }
+                            ))
+                            .controlSize(.small)
+                            .disabled(viewModel.configuration.verificationMode == .off)
                         }
-
-                        Spacer()
-
-                        Button("Change…") {
-                            viewModel.selectBackupDestination()
-                        }
-
-                        Button {
-                            viewModel.clearBackupDestination()
-                        } label: {
-                            Image(systemName: "xmark.circle.fill")
-                                .foregroundStyle(.secondary)
-                        }
-                        .buttonStyle(.plain)
-                        .help("Remove additional copy destination")
-                        .accessibilityLabel("Remove additional copy destination")
-                    }
-
-                    Toggle("Verify additional copy after writing", isOn: Binding(
-                        get: { viewModel.configuration.backupDestination?.verifyAfterWrite ?? true },
-                        set: {
-                            viewModel.configuration.backupDestination?.verifyAfterWrite = $0
-                            AppDefaults.store.set($0, forKey: UserDefaultsKeys.importBackupVerifyAfterWrite)
-                        }
-                    ))
-                    .controlSize(.small)
-                    .disabled(viewModel.configuration.verificationMode == .off)
-                } else {
-                    HStack {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("Additional Copy")
-                                .font(.subheadline.weight(.medium))
-                            Text("Optionally copy the import to a second drive or NAS.")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
-
-                        Spacer()
-
-                        Button {
-                            viewModel.selectBackupDestination()
-                        } label: {
-                            Image(systemName: "plus")
-                        }
-                        .help("Add an additional copy destination")
-                        .accessibilityLabel("Add an additional copy destination")
                     }
                 }
             }
@@ -1459,11 +1480,6 @@ struct ImportView: View {
                 Toggle("Apply metadata on import", isOn: $viewModel.configuration.applyMetadata)
 
                 if viewModel.configuration.applyMetadata {
-                    Toggle("Process {variables} per file", isOn: $viewModel.configuration.processVariables)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .help("Resolve {date}, {filename}, and other variables individually for each imported file")
-
                     if !templates.isEmpty {
                         HStack {
                             Text("Template:")
@@ -1814,14 +1830,16 @@ struct ImportView: View {
                     .lineLimit(2)
                     .accessibilityLabel("Import unavailable. \(reason)")
             } else if attachedMissionsCount > 0 {
+                let varsSuffix = viewModel.configuration.processVariables ? " · variables auto-processed" : ""
                 Label(
-                    "Ready · \(attachedMissionsCount) planned \(attachedMissionsCount == 1 ? "mission" : "missions") will be applied on ingest",
+                    "Ready · \(attachedMissionsCount) planned \(attachedMissionsCount == 1 ? "mission" : "missions") will be applied on ingest\(varsSuffix)",
                     systemImage: "checkmark.circle.fill"
                 )
                 .font(.caption)
                 .foregroundStyle(.green)
             } else if viewModel.configuration.applyMetadata {
-                Label("Ready · Manual IPTC metadata will be applied", systemImage: "tag.fill")
+                let varsSuffix = viewModel.configuration.processVariables ? " · variables auto-processed" : ""
+                Label("Ready · Manual IPTC metadata will be applied\(varsSuffix)", systemImage: "tag.fill")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -1850,13 +1868,14 @@ struct ImportView: View {
 
     @ViewBuilder
     private var progressContent: some View {
-        let backupEnabled = viewModel.configuration.backupDestination != nil
+        let backupCount = viewModel.configuration.backupDestinations.count
+        let backupEnabled = backupCount > 0
         CopyProgressView(
             title: "Copying files…",
             primaryCopied: viewModel.processedFiles,
             totalFiles: viewModel.totalFiles,
             backupCopied: backupEnabled ? viewModel.backupCopiedFiles : nil,
-            backupTotal: backupEnabled ? viewModel.totalFiles : nil,
+            backupTotal: backupEnabled ? viewModel.totalFiles * backupCount : nil,
             backupFailed: viewModel.backupFailedFiles,
             verifiedCount: viewModel.verifiedFiles,
             mismatchedCount: viewModel.mismatchedFiles,
@@ -1875,7 +1894,7 @@ struct ImportView: View {
     @ViewBuilder
     private var completionContent: some View {
         let cancelled = viewModel.importPhase == .cancelled
-        let backupEnabled = viewModel.configuration.backupDestination != nil
+        let backupEnabled = !viewModel.configuration.backupDestinations.isEmpty
         VStack(spacing: 12) {
             VerificationSummaryView(
                 title: "Import Complete",

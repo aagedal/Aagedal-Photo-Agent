@@ -206,6 +206,7 @@ nonisolated enum UserDefaultsKeys {
     static let importDestinationBookmark = "importDestinationBookmark"
     static let webImportDestinationBookmark = "webImportDestinationBookmark"
     static let importBackupBookmark = "importBackupBookmark"
+    static let importBackupBookmarks = "importBackupBookmarks"
     static let importBackupVerifyAfterWrite = "importBackupVerifyAfterWrite"
     static let editedFolderBackupBookmark = "editedFolderBackupBookmark"
     static let importFileTypeFilter = "importFileTypeFilter"
@@ -218,6 +219,7 @@ nonisolated enum UserDefaultsKeys {
     static let importSplitShootsIntoSubfolders = "importSplitShootsIntoSubfolders"
     static let importAutoDraftMode = "importAutoDraftMode"
     static let importAutoFaceScan = "importAutoFaceScan"
+    static let importProcessVariables = "importProcessVariables"
 
     // MARK: - Quick List Bookmarks
     static let keywordsListBookmark = "keywordsListBookmark"
