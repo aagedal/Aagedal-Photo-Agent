@@ -814,6 +814,139 @@ struct FullScreenWindowSpaceAndFacePreviewTests {
         #expect(endCount == 2)
     }
 
+    @Test("FullScreenWindow holds M for uncropped before preview on photos while keeping M for video mute")
+    func fullScreenHoldBeforeMKey() throws {
+        let window = FullScreenWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 400, height: 300),
+            styleMask: [.borderless],
+            backing: .buffered,
+            defer: true
+        )
+        var beginBeforeCount = 0
+        var endBeforeCount = 0
+        var videoMuteCount = 0
+        var videoActive = false
+        window.isVideoActive = { videoActive }
+        window.onBeginHoldBefore = { beginBeforeCount += 1 }
+        window.onEndHoldBefore = { endBeforeCount += 1 }
+        window.onToggleVideoMute = { videoMuteCount += 1 }
+
+        func keyEvent(_ type: NSEvent.EventType, modifiers: NSEvent.ModifierFlags = [], isRepeat: Bool = false) throws -> NSEvent {
+            try #require(NSEvent.keyEvent(
+                with: type,
+                location: .zero,
+                modifierFlags: modifiers,
+                timestamp: 1,
+                windowNumber: window.windowNumber,
+                context: nil,
+                characters: "m",
+                charactersIgnoringModifiers: "m",
+                isARepeat: isRepeat,
+                keyCode: 46
+            ))
+        }
+
+        // Photo mode: press begins hold, repeat ignored, keyUp ends hold even with modifier.
+        window.keyDown(with: try keyEvent(.keyDown))
+        window.keyDown(with: try keyEvent(.keyDown, isRepeat: true))
+        #expect(beginBeforeCount == 1)
+        #expect(endBeforeCount == 0)
+        #expect(videoMuteCount == 0)
+
+        window.keyUp(with: try keyEvent(.keyUp, modifiers: [.shift]))
+        #expect(endBeforeCount == 1)
+
+        // Modified Cmd+M does not begin hold.
+        window.keyDown(with: try keyEvent(.keyDown, modifiers: [.command]))
+        #expect(beginBeforeCount == 1)
+
+        // Video mode: bare M toggles video mute instead of triggering photo Before preview.
+        videoActive = true
+        window.keyDown(with: try keyEvent(.keyDown))
+        #expect(videoMuteCount == 1)
+        #expect(beginBeforeCount == 1)
+
+        // Photo mode: resignKey releases any active M hold.
+        videoActive = false
+        window.keyDown(with: try keyEvent(.keyDown))
+        #expect(beginBeforeCount == 2)
+        window.resignKey()
+        #expect(endBeforeCount == 2)
+    }
+
+    @Test("FullScreenEditRenderMode resolves M/D/E priority and projects crop-only settings matching Develop")
+    func fullScreenEditRenderModeAndProjection() {
+        #expect(FullScreenEditRenderMode.resolve(renderEdits: true, isHoldingBefore: false, isHoldingMuteDevelop: false) == .edited)
+        #expect(FullScreenEditRenderMode.resolve(renderEdits: true, isHoldingBefore: false, isHoldingMuteDevelop: true) == .cropOnly)
+        #expect(FullScreenEditRenderMode.resolve(renderEdits: true, isHoldingBefore: true, isHoldingMuteDevelop: false) == .original)
+        // Holding M overrides D so uncropped Before always wins (matching Develop).
+        #expect(FullScreenEditRenderMode.resolve(renderEdits: true, isHoldingBefore: true, isHoldingMuteDevelop: true) == .original)
+        // When E is toggled off, both holds stay on original.
+        #expect(FullScreenEditRenderMode.resolve(renderEdits: false, isHoldingBefore: false, isHoldingMuteDevelop: true) == .original)
+        #expect(FullScreenEditRenderMode.resolve(renderEdits: false, isHoldingBefore: true, isHoldingMuteDevelop: false) == .original)
+
+        #expect(FullScreenEditRenderMode.edited.keepsCrop)
+        #expect(FullScreenEditRenderMode.cropOnly.keepsCrop)
+        #expect(!FullScreenEditRenderMode.original.keepsCrop)
+
+        // Cropped + develop photo: D strips develop adjustments while keeping crop and HDR mode.
+        var editedAndCropped = CameraRawSettings()
+        editedAndCropped.exposure2012 = 1.5
+        editedAndCropped.contrast2012 = 25
+        editedAndCropped.saturation = -15
+        editedAndCropped.clarity2012 = 20
+        editedAndCropped.hdrEditMode = 1
+        editedAndCropped.crop = CameraRawCrop(top: 0.1, left: 0.1, bottom: 0.9, right: 0.9, angle: 1.5, hasCrop: true)
+
+        let cropOnlyProjected = FullScreenEditRenderMode.cropOnly.projectedSettings(
+            from: editedAndCropped,
+            isNativeHDR: false
+        )
+        #expect(cropOnlyProjected != nil)
+        #expect(cropOnlyProjected?.crop == editedAndCropped.crop)
+        #expect(cropOnlyProjected?.hdrEditMode == 1)
+        #expect(cropOnlyProjected?.exposure2012 == nil)
+        #expect(cropOnlyProjected?.contrast2012 == nil)
+        #expect(cropOnlyProjected?.saturation == nil)
+        #expect(cropOnlyProjected?.clarity2012 == nil)
+        #expect(FullScreenEditRenderMode.original.projectedSettings(from: editedAndCropped, isNativeHDR: false) == nil)
+
+        // Uncropped develop-only photo: D collapses to nil so it reuses the cached original bitmap.
+        var developOnly = CameraRawSettings()
+        developOnly.exposure2012 = 1.2
+        developOnly.vibrance = 30
+        #expect(FullScreenEditRenderMode.cropOnly.projectedSettings(from: developOnly, isNativeHDR: false) == nil)
+
+        // Crop-only photo: .edited and .cropOnly project identically so no second render is needed.
+        var cropOnly = CameraRawSettings()
+        cropOnly.crop = CameraRawCrop(top: 0.2, left: 0.2, bottom: 0.8, right: 0.8, angle: 0, hasCrop: true)
+        #expect(
+            FullScreenEditRenderMode.cropOnly.projectedSettings(from: cropOnly, isNativeHDR: false)
+                == FullScreenEditRenderMode.edited.projectedSettings(from: cropOnly, isNativeHDR: false)
+        )
+
+        // Load requests and loading indicator distinguish .cropOnly from .edited and .original.
+        let url = URL(fileURLWithPath: "/tmp/cropped.cr3")
+        let reqEdited = FullScreenLoadRequest(url: url, editRenderMode: .edited)
+        let reqCropOnly = FullScreenLoadRequest(url: url, editRenderMode: .cropOnly)
+        let reqOriginal = FullScreenLoadRequest(url: url, editRenderMode: .original)
+        #expect(reqEdited != reqCropOnly)
+        #expect(reqCropOnly != reqOriginal)
+
+        let mutingState = FullScreenLoadingIndicatorState.resolve(
+            isVideo: false,
+            hasFailure: false,
+            hasDisplayedCurrentURL: true,
+            isRenderingFullPreview: true,
+            displayedImageMatchesEditMode: false,
+            editRenderMode: .cropOnly,
+            hasEdits: true
+        )
+        #expect(mutingState == .mutingEdits(showsCenterOverlay: true))
+        #expect(mutingState.centerOverlayText == "Muting edits…")
+        #expect(mutingState.showsBadgeSpinner)
+    }
+
     @Test("FullScreenImageView persists overlay visibility across sessions")
     func fullScreenOverlayVisibilityIsPersisted() throws {
         let root = URL(fileURLWithPath: #filePath)

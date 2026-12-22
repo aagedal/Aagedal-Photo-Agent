@@ -288,6 +288,16 @@ final class FullScreenImageCache: @unchecked Sendable {
     nonisolated(unsafe) private var displayPreviewKeysByURL: [URL: Set<NSString>] = [:]
     nonisolated(unsafe) private var editedImageKeysByURL: [URL: Set<NSString>] = [:]
     nonisolated(unsafe) private var editedDisplayPreviewKeysByURL: [URL: Set<NSString>] = [:]
+    // Single-photo full-resolution pair/triple cache for zoomed full-screen A/B comparison.
+    // Kept outside the screen-res NSCaches so large 45-100 MP HDR bitmaps are neither
+    // immediately evicted by NSCache cost limits nor allowed to evict prefetched neighbours.
+    // Holds the original plus up to two edited variants (e.g. full edited + crop-only D mute)
+    // for one active URL at a time.
+    nonisolated(unsafe) private var fullResURL: URL?
+    nonisolated(unsafe) private var fullResOriginal: FullResSlot?
+    nonisolated(unsafe) private var fullResEditedSlots: [FullResSlot] = []
+    nonisolated(unsafe) private var fullResTasks: [FullResCacheKey: FullResRequest] = [:]
+    nonisolated private static let maxFullResEditedVariants = 2
 
     nonisolated private struct PrefetchRequest: Sendable {
         let id: UUID
@@ -299,6 +309,32 @@ final class FullScreenImageCache: @unchecked Sendable {
         let orientation: Int?
         let renderToken: String?
         let isEdited: Bool
+    }
+
+    nonisolated struct FullResCacheKey: Hashable, Sendable {
+        let url: URL
+        let orientation: Int
+        let renderToken: String?
+        let isEdited: Bool
+
+        init(url: URL, orientation: Int, renderToken: String?, isEdited: Bool) {
+            self.url = url.standardizedFileURL
+            self.orientation = orientation
+            self.renderToken = isEdited ? renderToken : nil
+            self.isEdited = isEdited
+        }
+    }
+
+    nonisolated private struct FullResSlot {
+        let orientation: Int
+        let renderToken: String?
+        let image: CGImage
+    }
+
+    nonisolated private struct FullResRequest: Sendable {
+        let id: UUID
+        let task: Task<Void, Never>
+        var isSpeculative: Bool
     }
 
     init(
@@ -322,7 +358,10 @@ final class FullScreenImageCache: @unchecked Sendable {
         memoryRegistrations = [
             memoryCoordinator.register(
                 kind: .fullScreenPreview,
-                cancelSpeculativeWork: { [weak self] in self?.cancelAllPrefetch() },
+                cancelSpeculativeWork: { [weak self] in
+                    self?.cancelAllPrefetch()
+                    self?.cancelSpeculativeFullResTasks()
+                },
                 applyLimit: { [weak self] limit in self?.applyPreviewLimit(limit) },
                 evict: { [weak self] in self?.clearDisplayPreviews() }
             ),
@@ -457,16 +496,268 @@ final class FullScreenImageCache: @unchecked Sendable {
     }
 
     nonisolated private func clearPrimaryImages() {
-        lock.withLock {
+        let fullResToCancel = lock.withLock { () -> [Task<Void, Never>] in
             cache.removeAllObjects()
             editedCache.removeAllObjects()
             imageKeysByURL.removeAll()
             editedImageKeysByURL.removeAll()
+            return clearFullResLocked(except: nil)
+        }
+        for task in fullResToCancel { task.cancel() }
+    }
+
+    // MARK: - Zoom Full-Resolution Pair Cache (single active photo, original + edited)
+
+    nonisolated func cachedFullResImage(
+        for url: URL,
+        orientation: Int,
+        renderToken: String? = nil,
+        isEdited: Bool = false
+    ) -> CGImage? {
+        let key = FullResCacheKey(
+            url: url,
+            orientation: orientation,
+            renderToken: renderToken,
+            isEdited: isEdited
+        )
+        return lock.withLock { cachedFullResImageLocked(for: key) }
+    }
+
+    nonisolated private func cachedFullResImageLocked(for key: FullResCacheKey) -> CGImage? {
+        guard fullResURL == key.url else { return nil }
+        if key.isEdited {
+            guard let slot = fullResEditedSlots.first(where: {
+                $0.orientation == key.orientation && $0.renderToken == key.renderToken
+            }) else { return nil }
+            return slot.image
+        } else {
+            guard let slot = fullResOriginal,
+                  slot.orientation == key.orientation else { return nil }
+            return slot.image
+        }
+    }
+
+    nonisolated private func upsertFullResEditedSlotLocked(_ slot: FullResSlot) {
+        fullResEditedSlots.removeAll {
+            $0.orientation == slot.orientation && $0.renderToken == slot.renderToken
+        }
+        fullResEditedSlots.append(slot)
+        if fullResEditedSlots.count > Self.maxFullResEditedVariants {
+            fullResEditedSlots.removeFirst(fullResEditedSlots.count - Self.maxFullResEditedVariants)
+        }
+    }
+
+    nonisolated func storeFullRes(
+        _ image: CGImage,
+        for url: URL,
+        orientation: Int,
+        renderToken: String? = nil,
+        isEdited: Bool = false
+    ) {
+        guard !RedactionPlaceholderTracking.isPlaceholder(image) else { return }
+        let key = FullResCacheKey(
+            url: url,
+            orientation: orientation,
+            renderToken: renderToken,
+            isEdited: isEdited
+        )
+        let tasksToCancel = lock.withLock { () -> [Task<Void, Never>] in
+            var toCancel: [Task<Void, Never>] = []
+            if fullResURL != key.url {
+                toCancel = clearFullResLocked(except: key.url)
+                fullResURL = key.url
+            }
+            let slot = FullResSlot(orientation: key.orientation, renderToken: key.renderToken, image: image)
+            if key.isEdited {
+                upsertFullResEditedSlotLocked(slot)
+            } else {
+                fullResOriginal = slot
+            }
+            return toCancel
+        }
+        for task in tasksToCancel { task.cancel() }
+    }
+
+    nonisolated func hasInFlightFullResTask(
+        for url: URL,
+        orientation: Int,
+        renderToken: String? = nil,
+        isEdited: Bool = false
+    ) -> Bool {
+        let key = FullResCacheKey(
+            url: url,
+            orientation: orientation,
+            renderToken: renderToken,
+            isEdited: isEdited
+        )
+        return lock.withLock { fullResTasks[key] != nil }
+    }
+
+    /// Returns a cached full-resolution image, joins an already-running decode (such as a
+    /// background counterpart warm), or starts a new tracked full-resolution decode.
+    /// Cancelling the caller only stops waiting — the underlying decode finishes and populates
+    /// the pair cache unless the URL is cleared or invalidated, so rapid E / hold-D toggles
+    /// never restart full-resolution decodes from scratch.
+    nonisolated func loadOrAwaitFullResImage(
+        for url: URL,
+        orientation: Int,
+        renderToken: String? = nil,
+        isEdited: Bool = false,
+        priority: TaskPriority = .userInitiated,
+        decode: @escaping @Sendable () async -> CGImage?
+    ) async -> CGImage? {
+        guard !Task.isCancelled else { return nil }
+        let key = FullResCacheKey(
+            url: url,
+            orientation: orientation,
+            renderToken: renderToken,
+            isEdited: isEdited
+        )
+        let (cached, task, staleTasks) = lock.withLock { () -> (CGImage?, Task<Void, Never>?, [Task<Void, Never>]) in
+            if let existing = cachedFullResImageLocked(for: key) {
+                return (existing, nil, [])
+            }
+            if var inFlight = fullResTasks[key] {
+                if inFlight.isSpeculative {
+                    inFlight.isSpeculative = false
+                    fullResTasks[key] = inFlight
+                }
+                return (nil, inFlight.task, [])
+            }
+            var toCancel: [Task<Void, Never>] = []
+            if fullResURL != key.url {
+                toCancel = clearFullResLocked(except: key.url)
+                fullResURL = key.url
+            }
+            let requestID = UUID()
+            let task = Task.detached(priority: priority) { [weak self] in
+                guard let self else { return }
+                defer { self.removeFullResTask(for: key, requestID: requestID) }
+                guard !Task.isCancelled else { return }
+                guard let image = await decode(), !Task.isCancelled else { return }
+                self.storeFullResFromTask(image, for: key, requestID: requestID)
+            }
+            fullResTasks[key] = FullResRequest(id: requestID, task: task, isSpeculative: false)
+            return (nil, task, toCancel)
+        }
+        for stale in staleTasks { stale.cancel() }
+        if let cached { return cached }
+        guard let task else { return nil }
+        await Self.awaitTaskOrCallerCancellation(task)
+        guard !Task.isCancelled else { return nil }
+        return cachedFullResImage(
+            for: url,
+            orientation: orientation,
+            renderToken: renderToken,
+            isEdited: isEdited
+        )
+    }
+
+    /// Speculatively decodes the counterpart variant (original or edited) for the currently
+    /// zoomed photo at utility priority so toggling E or holding D is instant. No-op if already
+    /// cached, already in flight, or if the full-res cache has already moved to a different URL.
+    nonisolated func warmFullResImage(
+        for url: URL,
+        orientation: Int,
+        renderToken: String? = nil,
+        isEdited: Bool = false,
+        decode: @escaping @Sendable () async -> CGImage?
+    ) {
+        let key = FullResCacheKey(
+            url: url,
+            orientation: orientation,
+            renderToken: renderToken,
+            isEdited: isEdited
+        )
+        lock.withLock {
+            guard fullResURL == nil || fullResURL == key.url else { return }
+            guard cachedFullResImageLocked(for: key) == nil,
+                  fullResTasks[key] == nil else { return }
+            fullResURL = key.url
+            let requestID = UUID()
+            let task = Task.detached(priority: .utility) { [weak self] in
+                guard let self else { return }
+                defer { self.removeFullResTask(for: key, requestID: requestID) }
+                guard !Task.isCancelled else { return }
+                guard let image = await decode(), !Task.isCancelled else { return }
+                self.storeFullResFromTask(image, for: key, requestID: requestID)
+            }
+            fullResTasks[key] = FullResRequest(id: requestID, task: task, isSpeculative: true)
+        }
+    }
+
+    /// Releases the single-photo full-resolution pair cache and cancels any in-flight full-res
+    /// tasks, optionally keeping entries that already match `keepURL`.
+    nonisolated func clearFullRes(except keepURL: URL? = nil) {
+        let standardizedKeep = keepURL?.standardizedFileURL
+        let tasksToCancel = lock.withLock {
+            clearFullResLocked(except: standardizedKeep)
+        }
+        for task in tasksToCancel { task.cancel() }
+    }
+
+    nonisolated func cancelSpeculativeFullResTasks() {
+        let tasksToCancel = lock.withLock { () -> [Task<Void, Never>] in
+            var toCancel: [Task<Void, Never>] = []
+            let keys = fullResTasks.keys.filter { fullResTasks[$0]?.isSpeculative == true }
+            for key in keys {
+                if let req = fullResTasks.removeValue(forKey: key) {
+                    toCancel.append(req.task)
+                }
+            }
+            return toCancel
+        }
+        for task in tasksToCancel { task.cancel() }
+    }
+
+    nonisolated private func clearFullResLocked(except keepURL: URL?) -> [Task<Void, Never>] {
+        var toCancel: [Task<Void, Never>] = []
+        if let keepURL {
+            if fullResURL != keepURL {
+                fullResURL = nil
+                fullResOriginal = nil
+                fullResEditedSlots.removeAll()
+            }
+            let staleKeys = fullResTasks.keys.filter { $0.url != keepURL }
+            for key in staleKeys {
+                if let req = fullResTasks.removeValue(forKey: key) {
+                    toCancel.append(req.task)
+                }
+            }
+        } else {
+            fullResURL = nil
+            fullResOriginal = nil
+            fullResEditedSlots.removeAll()
+            toCancel = fullResTasks.values.map(\.task)
+            fullResTasks.removeAll()
+        }
+        return toCancel
+    }
+
+    nonisolated private func storeFullResFromTask(_ image: CGImage, for key: FullResCacheKey, requestID: UUID) {
+        guard !RedactionPlaceholderTracking.isPlaceholder(image) else { return }
+        lock.withLock {
+            guard fullResTasks[key]?.id == requestID,
+                  fullResURL == key.url else { return }
+            let slot = FullResSlot(orientation: key.orientation, renderToken: key.renderToken, image: image)
+            if key.isEdited {
+                upsertFullResEditedSlotLocked(slot)
+            } else {
+                fullResOriginal = slot
+            }
+        }
+    }
+
+    nonisolated private func removeFullResTask(for key: FullResCacheKey, requestID: UUID) {
+        lock.withLock {
+            guard fullResTasks[key]?.id == requestID else { return }
+            fullResTasks.removeValue(forKey: key)
         }
     }
 
     nonisolated func invalidateImage(for url: URL) {
-        let prefetches = lock.withLock {
+        let standardized = url.standardizedFileURL
+        let tasksToCancel = lock.withLock { () -> [Task<Void, Never>] in
             for key in imageKeysByURL.removeValue(forKey: url) ?? [] {
                 cache.removeObject(forKey: key)
             }
@@ -479,11 +770,23 @@ final class FullScreenImageCache: @unchecked Sendable {
             for key in editedDisplayPreviewKeysByURL.removeValue(forKey: url) ?? [] {
                 editedDisplayPreviewCache.removeObject(forKey: key)
             }
-            return removePrefetchTasksLocked(for: url)
+            var toCancel = removePrefetchTasksLocked(for: url)
+            if fullResURL == standardized {
+                fullResURL = nil
+                fullResOriginal = nil
+                fullResEditedSlots.removeAll()
+            }
+            let fullResKeys = fullResTasks.keys.filter { $0.url == standardized }
+            for key in fullResKeys {
+                if let req = fullResTasks.removeValue(forKey: key) {
+                    toCancel.append(req.task)
+                }
+            }
+            return toCancel
         }
-        // Cancel any in-flight prefetch for this URL — otherwise after a move/delete
-        // it'll resume against a missing path and log a flood of IIOImageSource errors.
-        for prefetch in prefetches { prefetch.cancel() }
+        // Cancel any in-flight prefetch/full-res decode for this URL — otherwise after a
+        // move/delete it'll resume against a missing path and log a flood of IIOImageSource errors.
+        for task in tasksToCancel { task.cancel() }
     }
 
     /// Drop only the edited (rendered) cache entries for one URL — the unedited RAW
@@ -491,26 +794,47 @@ final class FullScreenImageCache: @unchecked Sendable {
     /// slider changes only alter the render). Cancels any in-flight prefetch since it
     /// may be rendering with the old settings.
     nonisolated func invalidateEditedImage(for url: URL) {
-        let prefetches = lock.withLock {
+        let standardized = url.standardizedFileURL
+        let tasksToCancel = lock.withLock { () -> [Task<Void, Never>] in
             for key in editedImageKeysByURL.removeValue(forKey: url) ?? [] {
                 editedCache.removeObject(forKey: key)
             }
             for key in editedDisplayPreviewKeysByURL.removeValue(forKey: url) ?? [] {
                 editedDisplayPreviewCache.removeObject(forKey: key)
             }
-            return removePrefetchTasksLocked(for: url)
+            var toCancel = removePrefetchTasksLocked(for: url)
+            if fullResURL == standardized {
+                fullResEditedSlots.removeAll()
+            }
+            let editedFullResKeys = fullResTasks.keys.filter { $0.url == standardized && $0.isEdited }
+            for key in editedFullResKeys {
+                if let req = fullResTasks.removeValue(forKey: key) {
+                    toCancel.append(req.task)
+                }
+            }
+            return toCancel
         }
-        for prefetch in prefetches { prefetch.cancel() }
+        for task in tasksToCancel { task.cancel() }
     }
 
     /// Clear edited caches only (e.g. when edit parameters change globally).
     nonisolated func clearEdited() {
-        lock.withLock {
+        let tasksToCancel = lock.withLock { () -> [Task<Void, Never>] in
             editedCache.removeAllObjects()
             editedDisplayPreviewCache.removeAllObjects()
             editedImageKeysByURL.removeAll()
             editedDisplayPreviewKeysByURL.removeAll()
+            fullResEditedSlots.removeAll()
+            var toCancel: [Task<Void, Never>] = []
+            let editedFullResKeys = fullResTasks.keys.filter(\.isEdited)
+            for key in editedFullResKeys {
+                if let req = fullResTasks.removeValue(forKey: key) {
+                    toCancel.append(req.task)
+                }
+            }
+            return toCancel
         }
+        for task in tasksToCancel { task.cancel() }
     }
 
     /// Clear all cached images and cancel in-flight tasks.
@@ -525,7 +849,7 @@ final class FullScreenImageCache: @unchecked Sendable {
             displayPreviewKeysByURL.removeAll()
             editedImageKeysByURL.removeAll()
             editedDisplayPreviewKeysByURL.removeAll()
-            return removeAllPrefetchTasksLocked()
+            return removeAllPrefetchTasksLocked() + clearFullResLocked(except: nil)
         }
         for task in tasks { task.cancel() }
     }
@@ -554,6 +878,9 @@ final class FullScreenImageCache: @unchecked Sendable {
     /// NSCache limit evicts immediately.
     nonisolated func setEditingMemoryProfile(_ editing: Bool) {
         lock.withLock { _editingMemoryProfile = editing }
+        if editing {
+            clearFullRes()
+        }
         applyPrimaryLimit(memoryCoordinator.adaptiveLimit(
             for: .fullScreenPrimary,
             sourcePixelSize: nil,
@@ -1375,6 +1702,84 @@ final class FullScreenImageCache: @unchecked Sendable {
                 }
             }
             image = loaded
+        }
+        return Task.isCancelled ? nil : image
+    }
+
+    /// Decodes `url` at full native source resolution (with optional CameraRaw edits and
+    /// display orientation correction) on a dedicated Dispatch worker off the cooperative pool.
+    /// Used by Full Screen zoom hi-res loading and zoomed counterpart warming so both original
+    /// and edited full-resolution variants share one consistent render path.
+    static func decodedFullResolution(
+        for url: URL,
+        settings: CameraRawSettings?,
+        isNativeHDR: Bool,
+        orientation: Int,
+        isolation: isolated EditedPreviewRenderWorker = EditedPreviewRenderWorker()
+    ) async -> CGImage? {
+        guard !Task.isCancelled else { return nil }
+        let decodeToken = isolation.beginDecode(for: url)
+        defer { isolation.endDecode(decodeToken) }
+        let isRAWFile = isRawFile(url)
+        let needsHDRFullRes = settings != nil || isNativeHDR
+        var image: CGImage?
+        if !Task.isCancelled, needsHDRFullRes {
+            if isRAWFile {
+                // Use CIRAWFilter for flat/neutral full-res decode — get as-shot WB
+                let rawFileOrientation = isolation.fileOrientation(at: url)
+                guard !Task.isCancelled else { return nil }
+                if let rawResult = loadRAWImage(from: url, draftMode: false), !Task.isCancelled {
+                    var adjustedSettings = settings
+                    adjustedSettings?.asShotNeutralTemperature = Double(rawResult.neutralTemperature)
+                    adjustedSettings?.asShotNeutralTint = Double(rawResult.neutralTint)
+                    adjustedSettings?.sourceHasHDRHeadroom = true
+                    image = await RedactionPlaceholderTracking.track(isolation: isolation) {
+                        let processed = await applyEditsInDisplayFrameAsync(
+                            to: rawResult.image,
+                            settings: adjustedSettings,
+                            fileOrientation: rawFileOrientation,
+                            displayOrientation: orientation
+                        )
+                        guard !Task.isCancelled else { return nil }
+                        let extent = processed.extent
+                        guard extent.width > 0, extent.height > 0 else { return nil }
+                        return CameraRawApproximation.createDisplayCGImage(processed, from: extent)
+                    }
+                }
+            } else if let result = await loadHDRFullResolutionOffPoolWithOrientation(from: url), !Task.isCancelled {
+                image = await RedactionPlaceholderTracking.track(isolation: isolation) {
+                    let processed = await applyEditsInDisplayFrameAsync(
+                        to: result.image,
+                        settings: settings,
+                        fileOrientation: result.orientation,
+                        displayOrientation: orientation
+                    )
+                    guard !Task.isCancelled else { return nil }
+                    let extent = processed.extent
+                    guard extent.width > 0, extent.height > 0 else { return nil }
+                    return CameraRawApproximation.createDisplayCGImage(processed, from: extent)
+                }
+            }
+        }
+        if image == nil, !Task.isCancelled,
+           let result = await loadFullResolutionOffPoolWithOrientation(from: url),
+           !Task.isCancelled {
+            if let settings {
+                image = await applyCameraRawAsync(
+                    to: result.image,
+                    settings: settings,
+                    fileOrientation: result.orientation,
+                    displayOrientation: orientation
+                )
+            } else {
+                let correction = ImageFile.orientationCorrection(from: result.orientation, to: orientation)
+                if correction != .up {
+                    let rotated = CIImage(cgImage: result.image).oriented(correction)
+                    image = CameraRawApproximation.createDisplayCGImage(rotated, from: rotated.extent) ?? result.image
+                } else {
+                    image = result.image
+                }
+            }
         }
         return Task.isCancelled ? nil : image
     }
