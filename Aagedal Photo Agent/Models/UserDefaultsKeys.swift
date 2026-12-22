@@ -124,6 +124,7 @@ nonisolated enum UserDefaultsKeys {
     static let fullScreenHideOverlays = "fullScreenHideOverlays"
     static let lastScopeMode = "lastScopeMode"
     static let scopesExpanded = "scopesExpanded"
+    static let technicalMetadataExpanded = "technicalMetadataExpanded"
     /// Comma-separated `ScopeViewModel.ScopeMode` raw values shown simultaneously in Develop's sidebar.
     static let developSidebarScopes = "developSidebarScopes"
     static let developSidebarScopeOrder = "developSidebarScopeOrder"

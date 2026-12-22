@@ -1,5 +1,10 @@
 import SwiftUI
 
+nonisolated struct TechnicalMetadataDisplayRow: Equatable, Sendable {
+    let label: String
+    let value: String
+}
+
 struct TechnicalMetadataView: View {
     let metadata: TechnicalMetadata?
     let fileSize: Int64
@@ -8,75 +13,143 @@ struct TechnicalMetadataView: View {
     var orientation: Int = 1
     var croppedResolution: String?
 
-    var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            if let m = metadata {
+    @AppStorage(UserDefaultsKeys.technicalMetadataExpanded) private var isExpanded = true
+
+    static func displayRows(
+        metadata: TechnicalMetadata?,
+        fileSize: Int64,
+        orientation: Int = 1,
+        croppedResolution: String? = nil,
+        isExpanded: Bool
+    ) -> [TechnicalMetadataDisplayRow] {
+        var rows: [TechnicalMetadataDisplayRow] = []
+
+        if let m = metadata {
+            if isExpanded {
                 if let camera = m.camera {
-                    row("Camera", camera)
+                    rows.append(.init(label: "Camera", value: camera))
                 }
                 if let sn = m.serialNumber {
-                    row("Serial No.", sn)
+                    rows.append(.init(label: "Serial No.", value: sn))
                 }
                 if let sw = m.software {
-                    row("Firmware", sw)
+                    rows.append(.init(label: "Firmware", value: sw))
                 }
                 if let lens = m.lens {
-                    row("Lens", lens)
+                    rows.append(.init(label: "Lens", value: lens))
                 }
                 if let lid = m.lensID {
-                    row("Lens ID", lid)
+                    rows.append(.init(label: "Lens ID", value: lid))
                 }
                 if let date = m.captureDate {
-                    row("Captured", date)
+                    rows.append(.init(label: "Captured", value: date))
                 }
                 if let modified = m.modifiedDate {
-                    row("Modified", modified)
+                    rows.append(.init(label: "Modified", value: modified))
                 }
                 if let fl = m.focalLength {
-                    row("Focal Length", fl)
+                    rows.append(.init(label: "Focal Length", value: fl))
                 }
                 if let ap = m.aperture {
-                    row("Aperture", ap)
+                    rows.append(.init(label: "Aperture", value: ap))
                 }
                 if let ss = m.shutterSpeed {
-                    row("Shutter Speed", ss)
+                    rows.append(.init(label: "Shutter Speed", value: ss))
                 }
                 if let iso = m.iso {
-                    row("ISO", iso)
+                    rows.append(.init(label: "ISO", value: iso))
                 }
                 if let wb = m.whiteBalance {
-                    row("White Balance", wb)
+                    rows.append(.init(label: "White Balance", value: wb))
                 }
                 if let sc = m.shutterCount {
-                    row("Shutter Count", sc.formatted())
+                    rows.append(.init(label: "Shutter Count", value: sc.formatted()))
                 }
                 if let ct = m.cameraTemperature {
-                    row("Camera Temp.", "\(ct) °C")
-                }
-                if let res = m.resolution(orientation: orientation) {
-                    row("Resolution", res)
-                }
-                if let cropped = croppedResolution {
-                    row("Cropped", cropped)
-                }
-                if let bd = m.bitDepth {
-                    row("Bit Depth", "\(bd)-bit")
-                }
-                if let cs = m.colorSpace {
-                    row("Color Space", cs)
+                    rows.append(.init(label: "Camera Temp.", value: "\(ct) °C"))
                 }
             }
-            row("File Size", formattedFileSize)
+
+            if let res = m.resolution(orientation: orientation) {
+                rows.append(.init(label: "Resolution", value: res))
+            }
+            if let cropped = croppedResolution {
+                rows.append(.init(label: "Cropped", value: cropped))
+            }
+            if let bd = m.bitDepth {
+                rows.append(.init(label: "Bit Depth", value: "\(bd)-bit"))
+            }
+            if let cs = m.colorSpace {
+                rows.append(.init(label: "Color Space", value: cs))
+            }
         }
-        .font(.caption)
+
+        if isExpanded || rows.isEmpty {
+            rows.append(.init(
+                label: "File Size",
+                value: ByteCountFormatter.string(fromByteCount: fileSize, countStyle: .file)
+            ))
+        }
+
+        return rows
+    }
+
+    private var displayedRows: [TechnicalMetadataDisplayRow] {
+        Self.displayRows(
+            metadata: metadata,
+            fileSize: fileSize,
+            orientation: orientation,
+            croppedResolution: croppedResolution,
+            isExpanded: isExpanded
+        )
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Button {
+                withAnimation(.easeInOut(duration: 0.15)) {
+                    isExpanded.toggle()
+                }
+            } label: {
+                HStack(spacing: 5) {
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 9, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .rotationEffect(.degrees(isExpanded ? 90 : 0))
+                        .frame(width: 10)
+                    Text("Technical Metadata")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(isExpanded ? .primary : .secondary)
+                    Spacer(minLength: 4)
+                    if !isExpanded {
+                        Text("Essentials")
+                            .font(.caption2)
+                            .foregroundStyle(.tertiary)
+                    }
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help(isExpanded ? "Collapse to essentials" : "Show all technical metadata")
+            .accessibilityLabel("Technical Metadata")
+            .accessibilityValue(isExpanded ? "Expanded" : "Collapsed to essentials")
+            .accessibilityHint(
+                isExpanded
+                    ? "Collapse to resolution, bit depth, and color space"
+                    : "Expand all technical metadata fields"
+            )
+
+            VStack(alignment: .leading, spacing: 2) {
+                ForEach(displayedRows, id: \.label) { item in
+                    row(item.label, item.value)
+                }
+            }
+            .font(.caption)
+        }
     }
 
     private func row(_ label: String, _ value: String) -> some View {
         CopyableMetadataRow(label: label, value: value)
-    }
-
-    private var formattedFileSize: String {
-        ByteCountFormatter.string(fromByteCount: fileSize, countStyle: .file)
     }
 }
 
