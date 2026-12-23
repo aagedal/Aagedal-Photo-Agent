@@ -535,8 +535,9 @@ nonisolated func parseMaskGroupBasedCorrections(_ value: Any?) -> ParsedMaskCorr
         // Brush: a single additive Mask/Aggregate whose sub-masks are all Mask/Paint.
         if let firstMask, maskArray?.count == 1, what == "Mask/Aggregate",
            let brush = parseBrushGeometry(firstMask) {
+            let inverted = parseBoolValue(crsMaskField(firstMask, "MaskInverted")) ?? false
             var mask = makeMaskAdjustment(corr: corr, name: name, active: active, amount: amount,
-                                          inverted: false, geometry: EllipseMaskGeometry())
+                                          inverted: inverted, geometry: EllipseMaskGeometry())
             mask.brush = brush
             result.masks.append(mask)
             continue
@@ -546,8 +547,11 @@ nonisolated func parseMaskGroupBasedCorrections(_ value: Any?) -> ParsedMaskCorr
         if let firstMask, maskArray?.count == 1, what == "Mask/CircularGradient",
            let geometry = parseEllipseGeometry(firstMask) {
             // ACR Flipped=true means effect applies inside the ellipse;
-            // our inverted=true means effect applies outside. Negate.
-            let inverted = !(parseBoolValue(crsMaskField(firstMask, "Flipped")) ?? true)
+            // our inverted=true means effect applies outside. Negate, and also honor
+            // ACR's MaskInverted when present on imported corrections.
+            let flipped = parseBoolValue(crsMaskField(firstMask, "Flipped")) ?? true
+            let maskInverted = parseBoolValue(crsMaskField(firstMask, "MaskInverted")) ?? false
+            let inverted = (!flipped) != maskInverted
             let mask = makeMaskAdjustment(corr: corr, name: name, active: active, amount: amount,
                                           inverted: inverted, geometry: geometry)
             result.masks.append(mask)
@@ -901,7 +905,7 @@ nonisolated func encodeMaskGroupBasedCorrections(_ masks: [MaskAdjustment]) -> [
                 correctionFields: correctionFields,
                 maskFields: [],
                 appPrivateFields: appPrivateFields,
-                correctionMasks: encodeBrushCorrectionMasks(brush, name: mask.name)
+                correctionMasks: encodeBrushCorrectionMasks(brush, name: mask.name, inverted: mask.inverted)
             )
         }
 
@@ -952,7 +956,7 @@ nonisolated private func encodeEllipseMaskFields(_ mask: MaskAdjustment, index: 
 /// per-stroke `Mask/Paint` sub-masks (each carrying its `Dabs`). Additive strokes only — an
 /// erase stroke can't be expressed as ACR `Dabs` (it round-trips through the app-private
 /// preserve path instead), so `erase` strokes are skipped here.
-nonisolated private func encodeBrushCorrectionMasks(_ brush: BrushMaskGeometry, name: String) -> [ACRMaskNode] {
+nonisolated private func encodeBrushCorrectionMasks(_ brush: BrushMaskGeometry, name: String, inverted: Bool) -> [ACRMaskNode] {
     let paints: [ACRMaskNode] = brush.strokes.compactMap { stroke in
         guard !stroke.erase, !stroke.dabs.isEmpty else { return nil }
         var node = ACRMaskNode()
@@ -975,7 +979,7 @@ nonisolated private func encodeBrushCorrectionMasks(_ brush: BrushMaskGeometry, 
         ("What", "Mask/Aggregate"),
         ("MaskActive", "true"),
         ("MaskBlendMode", "0"),
-        ("MaskInverted", "false"),
+        ("MaskInverted", inverted ? "true" : "false"),
         ("MaskName", name),
         ("MaskSyncID", newMaskSyncID()),
         ("MaskValue", "1"),

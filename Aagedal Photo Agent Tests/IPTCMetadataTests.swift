@@ -5338,12 +5338,66 @@ struct BrushMaskTests {
 
         let reloaded = try #require(svc.loadSidecar(for: imageURL)?.cameraRaw?.localAdjustments?.first)
         #expect(reloaded.layerKind == .brushMask)
+        #expect(reloaded.inverted == false)
         let stroke = try #require(reloaded.brush?.strokes.first)
         #expect(abs(stroke.radius - 0.395627) < 1e-6)
         #expect(stroke.dabs.count == 2)
         #expect(abs(stroke.dabs[0].x - 0.533385) < 1e-6)
         #expect(abs(stroke.dabs[1].y - 0.442002) < 1e-6)
         #expect(reloaded.exposure.map { abs($0 - 0.8) < 1e-6 } == true)
+    }
+
+    @Test("an inverted brush mask encodes MaskInverted and round-trips through an XMP sidecar")
+    func invertedBrushMaskRoundTripsThroughSidecar() throws {
+        let svc = XMPSidecarService()
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        let imageURL = tmp.appendingPathComponent("test-inverted-brush.jpg")
+
+        var mask = MaskAdjustment(name: "Painted Inverted", inverted: true)
+        mask.exposure = -0.6
+        mask.brush = BrushMaskGeometry(strokes: [
+            BrushStroke(dabs: [
+                BrushDab(x: 0.25, y: 0.5, flow: 0.8, hardness: 0.5),
+            ], radius: 0.15, density: 1.0, erase: false)
+        ])
+
+        let corr = try #require(encodeMaskGroupBasedCorrections([mask]).first)
+        let aggregate = try #require(corr.correctionMasks?.first)
+        #expect(aggregate.fields.contains { $0.name == "MaskInverted" && $0.value == "true" })
+
+        var settings = CameraRawSettings()
+        settings.localAdjustments = [mask]
+        try svc.saveCameraRawOnly(settings, orientation: nil, for: imageURL)
+
+        let reloaded = try #require(svc.loadSidecar(for: imageURL)?.cameraRaw?.localAdjustments?.first)
+        #expect(reloaded.layerKind == .brushMask)
+        #expect(reloaded.inverted == true)
+        #expect(reloaded.exposure.map { abs($0 - (-0.6)) < 1e-6 } == true)
+
+        let roundTripped = try #require(DevelopUndoHistoryPolicy.roundTripped(settings)?.localAdjustments?.first)
+        #expect(roundTripped.inverted == true)
+    }
+
+    @Test("parses an ACR Mask/CircularGradient with MaskInverted=true")
+    func parsesEllipseWithMaskInverted() throws {
+        let corrections: [[String: Any]] = [[
+            "\(crs)CorrectionActive": "true",
+            "\(crs)CorrectionName": "Radial Inverted",
+            "\(crs)CorrectionMasks": [[
+                "\(crs)What": "Mask/CircularGradient",
+                "\(crs)Top": "0.2",
+                "\(crs)Left": "0.2",
+                "\(crs)Bottom": "0.8",
+                "\(crs)Right": "0.8",
+                "\(crs)Flipped": "true",
+                "\(crs)MaskInverted": "true",
+            ]],
+        ]]
+        let parsed = try #require(parseMaskGroupBasedCorrections(corrections))
+        let mask = try #require(parsed.masks.first)
+        #expect(mask.inverted == true)
     }
 
     /// The core data-loss fix: an unmodeled (erase-brush) correction must survive a develop

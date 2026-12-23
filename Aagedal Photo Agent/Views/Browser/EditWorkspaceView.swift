@@ -7231,7 +7231,7 @@ struct EditWorkspaceView: View {
     @ViewBuilder
     private func maskActionRow(_ id: UUID) -> some View {
         if let mask = metadataViewModel.editingMetadata.cameraRaw?.localAdjustments?.first(where: { $0.id == id }) {
-            HStack(spacing: 10) {
+            HStack(spacing: 4) {
                 if !mask.isFullFrame {
                     Button {
                         toggleMaskInverted(id)
@@ -7239,9 +7239,11 @@ struct EditWorkspaceView: View {
                         Image(systemName: "circle.dashed.inset.filled")
                             .font(.system(size: 11))
                             .foregroundStyle(mask.inverted ? Color.accentColor : Color.secondary)
+                            .frame(width: 20, height: 20)
+                            .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
-                    .help(mask.inverted ? "Inverted: adjustments apply outside the mask" : "Normal: adjustments apply inside the mask")
+                    .buttonStyle(.borderless)
+                    .help(mask.inverted ? "Invert mask — currently applies outside the mask" : "Invert mask — currently applies inside the mask")
                     .accessibilityLabel(mask.inverted ? "Mask Inverted" : "Invert Mask")
                 }
 
@@ -7251,8 +7253,10 @@ struct EditWorkspaceView: View {
                     Image(systemName: mask.enabled ? "eye" : "eye.slash")
                         .font(.system(size: 11))
                         .foregroundStyle(mask.enabled ? Color.secondary : Color.red)
+                        .frame(width: 20, height: 20)
+                        .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.borderless)
                 .help(mask.enabled ? "Mute mask effect" : "Enable mask effect")
                 .accessibilityLabel(mask.enabled ? "Mute Mask" : "Enable Mask")
 
@@ -7266,9 +7270,10 @@ struct EditWorkspaceView: View {
                         Image(systemName: "circle.dashed")
                             .font(.system(size: 11))
                             .foregroundStyle(showsMaskOutlines ? Color.secondary : Color.red)
-                            .frame(width: 14, height: 14)
+                            .frame(width: 20, height: 20)
+                            .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.borderless)
                     .help(showsMaskOutlines ? "Hide all mask outlines" : "Show mask outlines")
                     .accessibilityLabel(showsMaskOutlines ? "Hide Mask Outlines" : "Show Mask Outlines")
                 }
@@ -7281,8 +7286,10 @@ struct EditWorkspaceView: View {
                     Image(systemName: "trash")
                         .font(.system(size: 11))
                         .foregroundStyle(.secondary)
+                        .frame(width: 20, height: 20)
+                        .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.borderless)
                 .help("Delete mask")
                 .accessibilityLabel("Delete Mask")
             }
@@ -8616,15 +8623,17 @@ struct EditWorkspaceView: View {
     @ViewBuilder
     private func watermarkActionRow(_ id: UUID) -> some View {
         if let layer = metadataViewModel.editingMetadata.cameraRaw?.watermarkLayers?.first(where: { $0.id == id }) {
-            HStack(spacing: 10) {
+            HStack(spacing: 4) {
                 Button {
                     toggleWatermarkEnabled(id)
                 } label: {
                     Image(systemName: layer.enabled ? "eye" : "eye.slash")
                         .font(.system(size: 11))
                         .foregroundStyle(layer.enabled ? Color.secondary : Color.red)
+                        .frame(width: 20, height: 20)
+                        .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.borderless)
                 .help(layer.enabled ? "Mute watermark effect" : "Enable watermark effect")
                 .accessibilityLabel(layer.enabled ? "Mute Watermark" : "Enable Watermark")
 
@@ -8636,8 +8645,10 @@ struct EditWorkspaceView: View {
                     Image(systemName: "trash")
                         .font(.system(size: 11))
                         .foregroundStyle(.secondary)
+                        .frame(width: 20, height: 20)
+                        .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.borderless)
                 .help("Delete watermark layer")
                 .accessibilityLabel("Delete Watermark")
             }
