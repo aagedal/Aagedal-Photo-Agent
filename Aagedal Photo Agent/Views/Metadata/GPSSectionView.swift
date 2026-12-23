@@ -132,6 +132,9 @@ struct GPSSectionView: View {
     var focusKey: String? = nil
     var focusedField: FocusState<String?>.Binding? = nil
 
+    // Header configuration
+    var title: String = "Location"
+
     // Reverse geocoding parameters
     var isBatchMode: Bool = false
     var isReverseGeocoding: Bool = false
@@ -139,9 +142,8 @@ struct GPSSectionView: View {
     var geocodingProgress: String = ""
     var onReverseGeocode: (() -> Void)? = nil
 
-    @State private var coordinateInput = ""
     @State private var parseError: String?
-    @State private var displayFormat: CoordinateFormat = .decimalDegrees
+    @AppStorage("gpsCoordinateDisplayFormat") private var displayFormatRawValue: String = CoordinateFormat.decimalDegrees.rawValue
     @State private var mapPosition: MapCameraPosition = .automatic
     @State private var currentLocationProvider = CurrentLocationProvider()
     @AppStorage private var isCollapsed: Bool
@@ -152,6 +154,7 @@ struct GPSSectionView: View {
         onChanged: @escaping () -> Void,
         focusKey: String? = nil,
         focusedField: FocusState<String?>.Binding? = nil,
+        title: String = "Location",
         isBatchMode: Bool = false,
         isReverseGeocoding: Bool = false,
         geocodingError: String? = nil,
@@ -164,6 +167,7 @@ struct GPSSectionView: View {
         self.onChanged = onChanged
         self.focusKey = focusKey
         self.focusedField = focusedField
+        self.title = title
         self.isBatchMode = isBatchMode
         self.isReverseGeocoding = isReverseGeocoding
         self.geocodingError = geocodingError
@@ -172,12 +176,20 @@ struct GPSSectionView: View {
         self._isCollapsed = AppStorage(wrappedValue: false, collapseStorageKey)
     }
 
-    // Search state
-    @State private var isSearching = false
+    // Unified search & coordinate input state
     @State private var searchText = ""
     @State private var searchCompleter = LocationSearchCompleter()
     @State private var activeLocalSearch: MKLocalSearch?
     @State private var searchErrorMessage: String?
+
+    private var displayFormat: CoordinateFormat {
+        get { CoordinateFormat(rawValue: displayFormatRawValue) ?? .decimalDegrees }
+        nonmutating set { displayFormatRawValue = newValue.rawValue }
+    }
+
+    private var parsedCoordinateInput: (latitude: Double, longitude: Double)? {
+        CoordinateParser.parse(searchText)
+    }
 
     private var hasGPS: Bool {
         latitude != nil && longitude != nil
@@ -195,8 +207,8 @@ struct GPSSectionView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
-            // Header row: chevron + title + search button
-            HStack {
+            // Header row: chevron + title + unified search / coordinate input
+            HStack(spacing: 8) {
                 Button {
                     withAnimation(.easeInOut(duration: 0.2)) {
                         isCollapsed.toggle()
@@ -206,47 +218,41 @@ struct GPSSectionView: View {
                         Image(systemName: "chevron.right")
                             .font(.caption)
                             .rotationEffect(.degrees(isCollapsed ? 0 : 90))
-                        Text("GPS Location")
+                        Text(title)
                             .font(.headline)
+                            .lineLimit(1)
                     }
                 }
                 .buttonStyle(.plain)
+                .fixedSize()
 
-                Spacer()
+                Spacer(minLength: 8)
 
-                Button {
-                    isSearching.toggle()
-                    if !isSearching {
-                        searchText = ""
-                        searchCompleter.results = []
-                    }
-                } label: {
-                    Image(systemName: "magnifyingglass")
-                        .font(.caption)
-                }
-                .buttonStyle(.plain)
-                .help("Search for a location")
-                .accessibilityLabel("Search for a location")
+                unifiedSearchField
+                    .frame(maxWidth: 320)
+            }
+            .padding(.bottom, 4)
+
+            // Search / coordinate suggestions (visible regardless of collapse)
+            searchResultsView
+
+            if let error = parseError {
+                Text(error)
+                    .font(.caption)
+                    .foregroundStyle(.red)
             }
 
-            // Search field (always visible when searching, regardless of collapse)
-            if isSearching {
-                searchView
+            if let error = searchErrorMessage {
+                Text(error)
+                    .font(.caption)
+                    .foregroundStyle(.orange)
             }
 
             if !isCollapsed {
                 mapView
 
-                if coordinate != nil {
+                if hasGPS || (onReverseGeocode != nil && (isBatchMode || isReverseGeocoding)) {
                     coordinateDisplay
-                }
-
-                coordinateInputField
-
-                if let error = parseError {
-                    Text(error)
-                        .font(.caption)
-                        .foregroundStyle(.red)
                 }
 
                 if let error = currentLocationProvider.errorMessage {
@@ -260,12 +266,15 @@ struct GPSSectionView: View {
                         .font(.caption)
                         .foregroundStyle(.orange)
                 }
-
-                if let error = searchErrorMessage {
-                    Text(error)
-                        .font(.caption)
-                        .foregroundStyle(.orange)
-                }
+            }
+        }
+        .onChange(of: searchText) { _, newValue in
+            parseError = nil
+            searchErrorMessage = nil
+            if CoordinateParser.parse(newValue) != nil {
+                searchCompleter.search(query: "")
+            } else {
+                searchCompleter.search(query: newValue)
             }
         }
         .onChange(of: latitude) { updateMapPosition() }
@@ -284,56 +293,147 @@ struct GPSSectionView: View {
         }
     }
 
-    // MARK: - Search
+    // MARK: - Unified Search & Coordinate Input
 
-    @ViewBuilder
-    private var searchView: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            TextField("Search location...", text: $searchText)
-                .textFieldStyle(.roundedBorder)
+    private var unifiedSearchField: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "magnifyingglass")
                 .font(.caption)
-                .onChange(of: searchText) { _, newValue in
-                    searchCompleter.search(query: newValue)
-                }
+                .foregroundStyle(.secondary)
 
-            if !searchCompleter.results.isEmpty {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 0) {
-                        ForEach(searchCompleter.results, id: \.self) { result in
-                            Button {
-                                selectSearchResult(result)
-                            } label: {
-                                VStack(alignment: .leading, spacing: 1) {
-                                    Text(result.title)
-                                        .font(.caption)
-                                        .lineLimit(1)
-                                    if !result.subtitle.isEmpty {
-                                        Text(result.subtitle)
-                                            .font(.caption2)
-                                            .foregroundStyle(.secondary)
-                                            .lineLimit(1)
-                                    }
-                                }
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .padding(.vertical, 3)
-                                .padding(.horizontal, 6)
-                                .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    }
+            searchTextField
+
+            if activeLocalSearch != nil {
+                ProgressView()
+                    .controlSize(.mini)
+            } else if let parsed = parsedCoordinateInput {
+                Button {
+                    applyCoordinate(latitude: parsed.latitude, longitude: parsed.longitude)
+                } label: {
+                    Image(systemName: "checkmark.circle.fill")
+                        .font(.caption)
+                        .foregroundStyle(Color.accentColor)
                 }
-                .frame(maxHeight: 120)
-                .background(RoundedRectangle(cornerRadius: 6).fill(.background))
-                .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.secondary.opacity(0.3), lineWidth: 0.5))
+                .buttonStyle(.plain)
+                .help("Set coordinates")
+                .accessibilityLabel("Set coordinates")
             }
 
-            if let error = searchCompleter.errorMessage {
-                Text(error)
-                    .font(.caption2)
-                    .foregroundStyle(.orange)
+            if !searchText.isEmpty {
+                Button {
+                    clearSearch()
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+                .help("Clear search")
+                .accessibilityLabel("Clear search")
             }
         }
+        .padding(.horizontal, 7)
+        .padding(.vertical, 4)
+        .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 6))
+        .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.primary.opacity(0.12), lineWidth: 1))
+        .help("Search for a location or enter GPS coordinates (DD, DMS, or DDM)")
+    }
+
+    @ViewBuilder
+    private var searchTextField: some View {
+        if let focusedField, let focusKey {
+            TextField("Search or coordinates...", text: $searchText)
+                .textFieldStyle(.plain)
+                .font(.caption)
+                .focused(focusedField, equals: focusKey)
+                .onSubmit { submitSearchOrCoordinates() }
+                .onExitCommand { clearSearch() }
+        } else {
+            TextField("Search or coordinates...", text: $searchText)
+                .textFieldStyle(.plain)
+                .font(.caption)
+                .onSubmit { submitSearchOrCoordinates() }
+                .onExitCommand { clearSearch() }
+        }
+    }
+
+    @ViewBuilder
+    private var searchResultsView: some View {
+        if let parsed = parsedCoordinateInput {
+            Button {
+                applyCoordinate(latitude: parsed.latitude, longitude: parsed.longitude)
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "mappin.and.ellipse")
+                        .font(.caption)
+                        .foregroundStyle(Color.accentColor)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("Set coordinates")
+                            .font(.caption.weight(.medium))
+                        Text(CoordinateParser.format(latitude: parsed.latitude, longitude: parsed.longitude, format: displayFormat))
+                            .font(.caption2.monospaced())
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: 0)
+                }
+                .padding(.vertical, 4)
+                .padding(.horizontal, 6)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .background(RoundedRectangle(cornerRadius: 6).fill(.background))
+            .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.secondary.opacity(0.3), lineWidth: 0.5))
+        } else if !searchCompleter.results.isEmpty || searchCompleter.errorMessage != nil {
+            VStack(alignment: .leading, spacing: 2) {
+                if !searchCompleter.results.isEmpty {
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 0) {
+                            ForEach(searchCompleter.results, id: \.self) { result in
+                                Button {
+                                    selectSearchResult(result)
+                                } label: {
+                                    VStack(alignment: .leading, spacing: 1) {
+                                        Text(result.title)
+                                            .font(.caption)
+                                            .lineLimit(1)
+                                        if !result.subtitle.isEmpty {
+                                            Text(result.subtitle)
+                                                .font(.caption2)
+                                                .foregroundStyle(.secondary)
+                                                .lineLimit(1)
+                                        }
+                                    }
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .padding(.vertical, 3)
+                                    .padding(.horizontal, 6)
+                                    .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                    }
+                    .frame(maxHeight: 120)
+                    .background(RoundedRectangle(cornerRadius: 6).fill(.background))
+                    .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.secondary.opacity(0.3), lineWidth: 0.5))
+                }
+
+                if let error = searchCompleter.errorMessage {
+                    Text(error)
+                        .font(.caption2)
+                        .foregroundStyle(.orange)
+                }
+            }
+        }
+    }
+
+    private func clearSearch() {
+        activeLocalSearch?.cancel()
+        activeLocalSearch = nil
+        searchText = ""
+        searchCompleter.results = []
+        parseError = nil
+        searchErrorMessage = nil
     }
 
     // MARK: - Map
@@ -406,28 +506,21 @@ struct GPSSectionView: View {
         .frame(height: 200)
     }
 
-    // MARK: - Coordinate Display
+    // MARK: - Coordinate Display & Actions
 
     @ViewBuilder
     private var coordinateDisplay: some View {
-        if let lat = latitude, let lon = longitude {
-            HStack(spacing: 4) {
-                Picker("Format", selection: $displayFormat) {
-                    ForEach(CoordinateFormat.allCases, id: \.self) { format in
-                        Text(format.rawValue).tag(format)
-                    }
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .frame(maxWidth: 160)
-                .controlSize(.small)
-
+        HStack(spacing: 8) {
+            if let lat = latitude, let lon = longitude {
                 Text(CoordinateParser.format(latitude: lat, longitude: lon, format: displayFormat))
                     .font(.caption.monospaced())
+                    .lineLimit(1)
                     .textSelection(.enabled)
+            }
 
-                Spacer()
+            Spacer(minLength: 4)
 
+            if let lat = latitude, let lon = longitude {
                 Button {
                     let text = CoordinateParser.format(latitude: lat, longitude: lon, format: displayFormat)
                     NSPasteboard.general.clearContents()
@@ -437,40 +530,39 @@ struct GPSSectionView: View {
                         .font(.caption)
                 }
                 .buttonStyle(.plain)
+                .foregroundStyle(.secondary)
                 .help("Copy coordinates")
                 .accessibilityLabel("Copy coordinates")
+
+                Menu {
+                    Section("Coordinate Format") {
+                        ForEach(CoordinateFormat.allCases, id: \.self) { format in
+                            Button {
+                                displayFormat = format
+                            } label: {
+                                if displayFormat == format {
+                                    Label(formatMenuTitle(for: format), systemImage: "checkmark")
+                                } else {
+                                    Text(formatMenuTitle(for: format))
+                                }
+                            }
+                        }
+                    }
+                } label: {
+                    Image(systemName: "gearshape")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .fixedSize()
+                .help("Coordinate format (\(displayFormat.rawValue))")
+                .accessibilityLabel("Coordinate format")
             }
-        }
-    }
 
-    // MARK: - Input
-
-    private var coordinateInputField: some View {
-        HStack(spacing: 4) {
-            if let focusedField, let focusKey {
-                TextField("e.g. 59.9139, 10.7522", text: $coordinateInput)
-                    .textFieldStyle(.roundedBorder)
-                    .font(.caption)
-                    .focused(focusedField, equals: focusKey)
-                    .onSubmit { setCoordinates() }
-            } else {
-                TextField("e.g. 59.9139, 10.7522", text: $coordinateInput)
-                    .textFieldStyle(.roundedBorder)
-                    .font(.caption)
-                    .onSubmit { setCoordinates() }
-            }
-
-            Button { setCoordinates() } label: {
-                Image(systemName: "checkmark")
-            }
-            .disabled(coordinateInput.trimmingCharacters(in: .whitespaces).isEmpty)
-            .help("Set coordinates")
-            .accessibilityLabel("Set coordinates")
-
-            if let onReverseGeocode {
+            if let onReverseGeocode, hasGPS || isBatchMode || isReverseGeocoding {
                 // Keep `.help` on a non-disabled wrapper: AppKit does not reliably show
-                // tooltips attached directly to a disabled SwiftUI Button (the common state
-                // before coordinates have been entered).
+                // tooltips attached directly to a disabled SwiftUI Button.
                 HStack(spacing: 0) {
                     Button { onReverseGeocode() } label: {
                         if isReverseGeocoding {
@@ -483,8 +575,11 @@ struct GPSSectionView: View {
                             }
                         } else {
                             Image(systemName: "location.fill")
+                                .font(.caption)
                         }
                     }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(.secondary)
                     .accessibilityLabel(isBatchMode
                         ? "Auto-fill City and Country for selected images"
                         : "Auto-fill City and Country from GPS")
@@ -497,31 +592,76 @@ struct GPSSectionView: View {
                 Button(role: .destructive) {
                     latitude = nil
                     longitude = nil
-                    coordinateInput = ""
-                    parseError = nil
+                    clearSearch()
                     mapPosition = .region(Self.defaultRegion)
                     onChanged()
                 } label: {
                     Image(systemName: "trash")
+                        .font(.caption)
                 }
+                .buttonStyle(.plain)
+                .foregroundStyle(.secondary)
                 .help("Remove GPS")
                 .accessibilityLabel("Remove GPS")
             }
         }
+        .padding(.top, 4)
     }
 
     // MARK: - Helpers
 
-    private func setCoordinates() {
+    private func formatMenuTitle(for format: CoordinateFormat) -> String {
+        switch format {
+        case .decimalDegrees:
+            "DD (Decimal Degrees)"
+        case .degreesMinutesSeconds:
+            "DMS (Degrees, Minutes, Seconds)"
+        case .degreesDecimalMinutes:
+            "DDM (Degrees, Decimal Minutes)"
+        }
+    }
+
+    private func applyCoordinate(latitude newLatitude: Double, longitude newLongitude: Double) {
+        latitude = newLatitude
+        longitude = newLongitude
+        clearSearch()
+        onChanged()
+    }
+
+    private func submitSearchOrCoordinates() {
+        let trimmed = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+
         parseError = nil
-        guard let result = CoordinateParser.parse(coordinateInput) else {
+        searchErrorMessage = nil
+
+        if let parsed = CoordinateParser.parse(trimmed) {
+            applyCoordinate(latitude: parsed.latitude, longitude: parsed.longitude)
+            return
+        }
+
+        if let first = searchCompleter.results.first {
+            selectSearchResult(first)
+            return
+        }
+
+        if Self.looksLikeCoordinateAttempt(trimmed) {
             parseError = "Invalid coordinates. Use DD (59.9139, 10.7522), DMS (59°54'50.0\"N 10°45'7.9\"E), or DDM (59°54.833'N 10°45.132'E)."
             return
         }
-        latitude = result.latitude
-        longitude = result.longitude
-        parseError = nil
-        onChanged()
+
+        searchNaturalLanguage(trimmed)
+    }
+
+    private static func looksLikeCoordinateAttempt(_ input: String) -> Bool {
+        // Require a coordinate separator or degree/decimal marker alongside coordinate-only
+        // characters so plain postal codes (e.g. "0150") still fall through to place search.
+        let allowed = CharacterSet(charactersIn: "0123456789.,;+-°'′\"″NSEWnsew \t")
+        let separators = CharacterSet(charactersIn: ".,;°'′\"″ ")
+        let hasDigit = input.unicodeScalars.contains { CharacterSet.decimalDigits.contains($0) }
+        let hasSeparator = input.unicodeScalars.contains { separators.contains($0) }
+        let allAllowed = input.unicodeScalars.allSatisfy { allowed.contains($0) }
+        return hasDigit && hasSeparator && allAllowed
     }
 
     private func updateMapPosition() {
@@ -536,9 +676,18 @@ struct GPSSectionView: View {
     }
 
     private func selectSearchResult(_ result: MKLocalSearchCompletion) {
+        performLocalSearch(MKLocalSearch.Request(completion: result))
+    }
+
+    private func searchNaturalLanguage(_ query: String) {
+        let request = MKLocalSearch.Request()
+        request.naturalLanguageQuery = query
+        performLocalSearch(request)
+    }
+
+    private func performLocalSearch(_ request: MKLocalSearch.Request) {
         activeLocalSearch?.cancel()
         searchErrorMessage = nil
-        let request = MKLocalSearch.Request(completion: result)
         let search = MKLocalSearch(request: request)
         activeLocalSearch = search
         search.start { response, error in
@@ -554,20 +703,17 @@ struct GPSSectionView: View {
                     }
                     return
                 }
-                guard let item = response?.mapItems.first else { return }
+                guard let item = response?.mapItems.first else {
+                    searchErrorMessage = "Location not found."
+                    return
+                }
                 if #available(macOS 26, *) {
                     let coord = item.location.coordinate
-                    latitude = coord.latitude
-                    longitude = coord.longitude
+                    applyCoordinate(latitude: coord.latitude, longitude: coord.longitude)
                 } else {
                     let coord = item.placemark.coordinate
-                    latitude = coord.latitude
-                    longitude = coord.longitude
+                    applyCoordinate(latitude: coord.latitude, longitude: coord.longitude)
                 }
-                onChanged()
-                isSearching = false
-                searchText = ""
-                searchCompleter.results = []
             }
         }
     }
