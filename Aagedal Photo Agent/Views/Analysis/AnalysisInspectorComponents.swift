@@ -2588,4 +2588,3 @@ extension String {
         .capitalized
     }
 }
-

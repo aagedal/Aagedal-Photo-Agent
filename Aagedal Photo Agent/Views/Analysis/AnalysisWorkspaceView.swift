@@ -2351,4 +2351,3 @@ struct AnalysisWorkspaceView: View {
         }
     }
 }
-
