@@ -9,68 +9,153 @@ final class TeamImportReviewCoordinator {
     func decide(_ team: Team, accepted: Bool, destination: URL?, cloudEnabled: Bool,
                 queue: MCPTeamReviewQueue, store: RosterStore = .shared,
                 authorizationStore: MCPAuthorizationStore = MCPAuthorizationStore()) async throws {
-        guard active.insert(team.id).inserted else { throw MCPProcessReservationError.busy }
-        defer { active.remove(team.id) }
-        let decision = try await Task.detached { try queue.decision(for: team.id) }.value
+        let proposal = MCPTeamReviewProposal(
+            id: team.id,
+            kind: .create,
+            team: team,
+            baseRevision: nil,
+            submittedAt: team.createdAt
+        )
+        try await decide(
+            proposal,
+            accepted: accepted,
+            destination: destination,
+            cloudEnabled: cloudEnabled,
+            queue: queue,
+            store: store,
+            authorizationStore: authorizationStore
+        )
+    }
+
+    func decide(_ proposal: MCPTeamReviewProposal, accepted: Bool, destination: URL?, cloudEnabled: Bool,
+                queue: MCPTeamReviewQueue, store: RosterStore = .shared,
+                authorizationStore: MCPAuthorizationStore = MCPAuthorizationStore()) async throws {
+        guard active.insert(proposal.id).inserted else { throw MCPProcessReservationError.busy }
+        defer { active.remove(proposal.id) }
+        let decision = try await Task.detached {
+            switch proposal.kind {
+            case .create: try queue.decision(for: proposal.team.id)
+            case .update: try queue.updateDecision(for: proposal.id)
+            }
+        }.value
         if let decision {
             guard decision == (accepted ? "accepted" : "rejected") else { throw MCPTeamLibrary.Failure.teamAlreadyExists }
             return
         }
         if accepted {
             guard let destination else { throw MCPTeamLibrary.Failure.storageUnavailable }
-            try await store.importReviewedTeam(team, destination: destination, cloudEnabled: cloudEnabled,
-                                               authorizationStore: authorizationStore)
+            switch proposal.kind {
+            case .create:
+                try await store.importReviewedTeam(proposal.team, destination: destination, cloudEnabled: cloudEnabled,
+                                                   authorizationStore: authorizationStore)
+            case .update:
+                try await store.applyReviewedTeamUpdate(proposal.team, destination: destination, cloudEnabled: cloudEnabled,
+                                                        authorizationStore: authorizationStore)
+            }
         }
-        try await Task.detached { try queue.finish(team, accepted: accepted) }.value
+        try await Task.detached { try queue.finishProposal(proposal, accepted: accepted) }.value
     }
 }
 
-/// Reviews the exact captured roster. Only this UI initiates writes to the active library.
+/// Reviews the exact captured roster (both new team creations and proposed updates to existing teams).
+/// Only this UI initiates writes to the active library for reviewed MCP proposals.
 struct TeamImportReviewView: View {
     @Environment(\.dismiss) private var dismiss
-    @State private var requests: [Team] = []
+    @State private var store = RosterStore.shared
+    @State private var requests: [MCPTeamReviewProposal] = []
     @State private var selectedID: UUID?
     @State private var destination: URL?
     @State private var cloudEnabled = false
     @State private var busy = false
     @State private var errorMessage: String?
 
-    private var selected: Team? { requests.first { $0.id == selectedID } }
+    private var selected: MCPTeamReviewProposal? { requests.first { $0.id == selectedID } }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Review Team Imports").font(.title2)
-            Text("Check the names, jersey numbers and kit colours before adding a team.")
+            Text("Check the names, jersey numbers and kit colours before adding or updating a team.")
                 .foregroundStyle(.secondary)
             HStack {
-                List(requests, selection: $selectedID) { team in
-                    VStack(alignment: .leading) {
-                        Text(team.name)
-                        Text("\(team.roster.count) players · \(team.effectiveSport.displayName)")
-                            .font(.caption).foregroundStyle(.secondary)
-                    }.tag(team.id)
-                }.frame(width: 220)
-                if let team = selected {
-                    VStack(alignment: .leading) {
-                        Text(team.name).font(.headline)
+                List(requests, selection: $selectedID) { proposal in
+                    HStack(spacing: 8) {
+                        Image(systemName: proposal.team.effectiveSport.symbolName)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .frame(width: 16)
+                        VStack(alignment: .leading, spacing: 2) {
+                            HStack(spacing: 6) {
+                                Text(proposal.team.name)
+                                    .lineLimit(1)
+                                if proposal.kind == .update {
+                                    Text("Update")
+                                        .font(.caption2.weight(.semibold))
+                                        .padding(.horizontal, 5)
+                                        .padding(.vertical, 1)
+                                        .background(Color.accentColor.opacity(0.16), in: Capsule())
+                                        .foregroundStyle(Color.accentColor)
+                                }
+                            }
+                            Text("\(proposal.team.roster.count) players · \(proposal.team.effectiveSport.displayName)")
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                    .tag(proposal.id)
+                }.frame(width: 240)
+                if let proposal = selected {
+                    let team = proposal.team
+                    let existing = proposal.kind == .update ? store.team(byID: team.id) : nil
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack(spacing: 8) {
+                            Image(systemName: team.effectiveSport.symbolName)
+                                .foregroundStyle(.secondary)
+                            Text(team.name).font(.headline)
+                            if proposal.kind == .update {
+                                Text("Update to existing team")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
                         HStack {
                             kit("Primary", team.primaryColor)
                             if let color = team.secondaryColor { kit("Alternate", color) }
                             if let color = team.goalkeeperColor { kit("Goalkeeper", color) }
                         }
+                        if let existing {
+                            updateSummary(existing: existing, proposed: team)
+                        }
                         List(team.roster) { player in
+                            let oldName = existing?.player(forNumber: player.number)?.playerName
                             HStack {
                                 Text(String(player.number)).monospacedDigit().frame(width: 55, alignment: .trailing)
                                 Text(player.playerName)
+                                Spacer()
+                                if let existing {
+                                    if oldName == nil {
+                                        Text("Added")
+                                            .font(.caption2.weight(.medium))
+                                            .foregroundStyle(.green)
+                                    } else if oldName != player.playerName {
+                                        Text("Was: \(oldName!)")
+                                            .font(.caption2)
+                                            .foregroundStyle(.orange)
+                                    }
+                                    if existing.player(forNumber: player.number)?.knownPersonID != nil {
+                                        Image(systemName: "person.crop.circle.badge.checkmark")
+                                            .font(.caption)
+                                            .foregroundStyle(.green)
+                                            .help("Existing face link will be preserved")
+                                    }
+                                }
                             }
                         }
                     }
                 } else {
                     ContentUnavailableView("No Pending Import", systemImage: "person.3",
-                        description: Text("Teams submitted by your AI client will appear here for review."))
+                        description: Text("Teams and updates submitted by your AI client will appear here for review."))
                 }
             }
-            Text(cloudEnabled ? "Destination: iCloud Teams library. The added roster will sync to your devices."
+            Text(cloudEnabled ? "Destination: iCloud Teams library. Accepted changes will sync to your devices."
                               : "Destination: local Teams library.")
                 .font(.callout)
             if let errorMessage { Text(errorMessage).foregroundStyle(.red).textSelection(.enabled) }
@@ -79,16 +164,40 @@ struct TeamImportReviewView: View {
                 Spacer()
                 Button("Close") { dismiss() }.keyboardShortcut(.cancelAction)
                 Button("Reject", role: .destructive) { decide(accepted: false) }.disabled(selected == nil)
-                Button("Add Team") { decide(accepted: true) }
+                Button(selected?.kind == .update ? "Apply Update" : "Add Team") { decide(accepted: true) }
                     .buttonStyle(.borderedProminent)
                     .disabled(selected == nil || destination == nil || ICloudSyncCoordinator.shared.isTeamsRouting)
             }
         }
         .padding(20)
-        .frame(width: 780, height: 560)
+        .frame(width: 800, height: 560)
         .disabled(busy)
         .interactiveDismissDisabled(busy)
         .task { await reload() }
+    }
+
+    @ViewBuilder
+    private func updateSummary(existing: Team, proposed: Team) -> some View {
+        let oldNumbers = Set(existing.roster.map(\.number))
+        let newNumbers = Set(proposed.roster.map(\.number))
+        let added = newNumbers.subtracting(oldNumbers).count
+        let removed = oldNumbers.subtracting(newNumbers).count
+        let renamed = proposed.roster.filter { p in
+            if let old = existing.player(forNumber: p.number) { return old.playerName != p.playerName }
+            return false
+        }.count
+        let summaryParts = [
+            existing.name != proposed.name ? "Name: \(existing.name) → \(proposed.name)" : nil,
+            existing.effectiveSport != proposed.effectiveSport ? "Sport: \(existing.effectiveSport.displayName) → \(proposed.effectiveSport.displayName)" : nil,
+            added > 0 ? "+\(added) added" : nil,
+            renamed > 0 ? "\(renamed) updated" : nil,
+            removed > 0 ? "−\(removed) removed" : nil,
+        ].compactMap { $0 }
+        if !summaryParts.isEmpty {
+            Text(summaryParts.joined(separator: " · "))
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
     }
 
     private func kit(_ label: String, _ color: TeamKitColor) -> some View {
@@ -108,7 +217,7 @@ struct TeamImportReviewView: View {
         do {
             let result = try await Task.detached(priority: .userInitiated) {
                 let queue = try MCPTeamReviewQueue(directory: MCPTeamReviewQueue.defaultDirectory())
-                let requests = try queue.pending()
+                let requests = try queue.pendingProposals()
                 let destination = cloud ? AppPaths.iCloudTeamsURL : RosterStore.localTeamsDirectory
                 return (requests, destination)
             }.value
@@ -128,7 +237,7 @@ struct TeamImportReviewView: View {
     }
 
     private func decide(accepted: Bool) {
-        guard let team = selected else { return }
+        guard let proposal = selected else { return }
         let reviewedDestination = destination
         let reviewedCloud = cloudEnabled
         busy = true
@@ -136,9 +245,9 @@ struct TeamImportReviewView: View {
         Task {
             do {
                 let queue = try MCPTeamReviewQueue(directory: MCPTeamReviewQueue.defaultDirectory())
-                try await TeamImportReviewCoordinator.shared.decide(team, accepted: accepted,
+                try await TeamImportReviewCoordinator.shared.decide(proposal, accepted: accepted,
                     destination: reviewedDestination, cloudEnabled: reviewedCloud, queue: queue)
-                requests.removeAll { $0.id == team.id }
+                requests.removeAll { $0.id == proposal.id }
                 selectedID = requests.first?.id
             } catch { errorMessage = error.localizedDescription }
             busy = false

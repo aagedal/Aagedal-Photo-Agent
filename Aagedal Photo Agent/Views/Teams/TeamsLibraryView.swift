@@ -26,7 +26,7 @@ struct TeamsLibraryView: View {
         // Cap the height so a long roster scrolls inside the Form instead of
         // growing the sheet past the bottom of the screen. Sized to the visible
         // screen (minus the menu bar / margins) with a safe fallback.
-        .frame(minWidth: 700, minHeight: 480, maxHeight: Self.maxSheetHeight)
+        .frame(minWidth: 740, minHeight: 480, maxHeight: Self.maxSheetHeight)
     }
 
     private static var maxSheetHeight: CGFloat {
@@ -42,11 +42,17 @@ struct TeamsLibraryContent: View {
     @State private var selection: UUID?
     @State private var showDeleteAlert = false
     @State private var showImportReview = false
+    @State private var showLibraryExportSheet = false
+    @State private var pendingLibraryImport: [Team]?
+    @State private var libraryTransferErrorMessage: String?
     @State private var searchText = ""
     @State private var sportFilter: TeamSport?
+    @AppStorage("teamsListGroupBySport") private var groupBySport = false
     @State private var deletionErrorMessage: String?
     /// Autosave has no Save button, so a failed write must say so or the edit is lost on relaunch.
     @State private var saveErrorMessage: String?
+    /// Loaded once asynchronously off the main actor so switching between teams never blocks.
+    @State private var knownPeople: [KnownPersonOption] = []
 
     /// Teams matching the current search text and sport filter, sorted by name.
     private var filteredTeams: [Team] {
@@ -63,18 +69,76 @@ struct TeamsLibraryContent: View {
         return TeamSport.allCases.filter { used.contains($0) }
     }
 
+    /// Filtered teams grouped by sport in canonical `TeamSport` order.
+    private var groupedFilteredTeams: [(sport: TeamSport, teams: [Team])] {
+        let bySport = Dictionary(grouping: filteredTeams, by: \.effectiveSport)
+        return TeamSport.allCases.compactMap { sport in
+            guard let teams = bySport[sport], !teams.isEmpty else { return nil }
+            return (sport, teams)
+        }
+    }
+
     var body: some View {
         HStack(spacing: 0) {
             teamList
-                .frame(width: 240)
+                .frame(width: 256)
             Divider()
             editor
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .task {
             await store.loadIfNeeded()
+            knownPeople = await KnownPeopleService.shared.personOptionsForLinking()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .knownPeopleDatabaseDidChange)) { _ in
+            Task { @MainActor in
+                knownPeople = await KnownPeopleService.shared.personOptionsForLinking()
+            }
         }
         .sheet(isPresented: $showImportReview) { TeamImportReviewView() }
+        .sheet(isPresented: $showLibraryExportSheet) {
+            TeamLibraryExportSheet(
+                allTeams: store.allTeams(),
+                initialSelection: Set(filteredTeams.map(\.id))
+            ) { error in
+                libraryTransferErrorMessage = error.localizedDescription
+            }
+        }
+        .sheet(isPresented: Binding(
+            get: { pendingLibraryImport != nil },
+            set: { if !$0 { pendingLibraryImport = nil } }
+        )) {
+            if let incoming = pendingLibraryImport {
+                TeamLibraryImportSheet(
+                    incomingTeams: incoming,
+                    existingTeams: store.allTeams()
+                ) { teamsToImport in
+                    Task { @MainActor in
+                        do {
+                            try await store.upsertBatch(teamsToImport)
+                            if let first = teamsToImport.first {
+                                searchText = ""
+                                sportFilter = nil
+                                selection = first.id
+                            }
+                        } catch {
+                            libraryTransferErrorMessage = error.localizedDescription
+                        }
+                    }
+                }
+            }
+        }
+        .alert(
+            "Teams Import / Export",
+            isPresented: Binding(
+                get: { libraryTransferErrorMessage != nil },
+                set: { if !$0 { libraryTransferErrorMessage = nil } }
+            )
+        ) {
+            Button("OK") { libraryTransferErrorMessage = nil }
+        } message: {
+            Text(libraryTransferErrorMessage ?? "")
+        }
     }
 
     private var teamList: some View {
@@ -82,7 +146,7 @@ struct TeamsLibraryContent: View {
             Button("Review Imports", systemImage: "tray.and.arrow.down") { showImportReview = true }
                 .padding(.top, 8)
 
-            // Search + sport filter — a professional library can hold many teams.
+            // Search + sport filter + group-by-sport toggle
             VStack(spacing: 6) {
                 HStack(spacing: 6) {
                     Image(systemName: "magnifyingglass")
@@ -97,21 +161,49 @@ struct TeamsLibraryContent: View {
                             .foregroundStyle(.secondary)
                     }
                 }
-                Menu {
-                    Button { sportFilter = nil } label: {
-                        Label("All sports", systemImage: sportFilter == nil ? "checkmark" : "")
-                    }
-                    ForEach(presentSports, id: \.self) { sport in
-                        Button { sportFilter = sport } label: {
-                            Label(sport.displayName, systemImage: sportFilter == sport ? "checkmark" : "")
+                HStack(spacing: 6) {
+                    Menu {
+                        Button { sportFilter = nil } label: {
+                            Label("All sports", systemImage: sportFilter == nil ? "checkmark" : "line.3.horizontal.decrease.circle")
                         }
-                    }
-                } label: {
-                    Label(sportFilter?.displayName ?? "All sports", systemImage: "line.3.horizontal.decrease.circle")
+                        if !presentSports.isEmpty {
+                            Divider()
+                            ForEach(presentSports, id: \.self) { sport in
+                                Button { sportFilter = sport } label: {
+                                    Label(sport.displayName, systemImage: sportFilter == sport ? "checkmark" : sport.symbolName)
+                                }
+                            }
+                        }
+                    } label: {
+                        Label(
+                            sportFilter?.displayName ?? "All sports",
+                            systemImage: sportFilter?.symbolName ?? "line.3.horizontal.decrease.circle"
+                        )
                         .font(.caption)
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .lineLimit(1)
+                    }
+                    .menuStyle(.borderlessButton)
+
+                    Spacer(minLength: 4)
+
+                    Button {
+                        groupBySport.toggle()
+                    } label: {
+                        Image(systemName: "rectangle.3.group")
+                            .font(.caption)
+                            .foregroundStyle(groupBySport ? Color.accentColor : Color.secondary)
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 3)
+                            .background(
+                                groupBySport ? Color.accentColor.opacity(0.14) : Color.clear,
+                                in: RoundedRectangle(cornerRadius: 4)
+                            )
+                    }
+                    .buttonStyle(.plain)
+                    .help(groupBySport ? "Grouped by sport — click for a flat list" : "Group teams by sport")
+                    .accessibilityLabel("Group teams by sport")
+                    .accessibilityValue(groupBySport ? "On" : "Off")
                 }
-                .menuStyle(.borderlessButton)
             }
             .padding(.horizontal, 8)
             .padding(.vertical, 6)
@@ -119,27 +211,30 @@ struct TeamsLibraryContent: View {
             Divider()
 
             List(selection: $selection) {
-                ForEach(filteredTeams) { team in
-                    HStack(spacing: 8) {
-                        Circle()
-                            .fill(Color(team.primaryColor))
-                            .frame(width: 14, height: 14)
-                            .overlay(Circle().strokeBorder(.secondary.opacity(0.4)))
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text(team.name.isEmpty ? "Untitled Team" : team.name)
-                            Text("\(team.effectiveSport.displayName) · \(team.roster.count) player\(team.roster.count == 1 ? "" : "s")")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
+                if groupBySport {
+                    ForEach(groupedFilteredTeams, id: \.sport) { group in
+                        Section {
+                            ForEach(group.teams) { team in
+                                teamListRow(team, showsSportNameInSubtitle: false)
+                                    .tag(team.id)
+                            }
+                        } header: {
+                            Label("\(group.sport.displayName) (\(group.teams.count))", systemImage: group.sport.symbolName)
+                                .font(.caption.weight(.semibold))
                         }
                     }
-                    .tag(team.id)
+                } else {
+                    ForEach(filteredTeams) { team in
+                        teamListRow(team, showsSportNameInSubtitle: true)
+                            .tag(team.id)
+                    }
                 }
             }
 
             Divider()
 
-            // Add and delete sit together as a native source-list +/- control.
-            HStack(spacing: 2) {
+            // Source-list +/- controls on the left, multi-team import/export on the right.
+            HStack(spacing: 4) {
                 Button(action: addTeam) {
                     Image(systemName: "plus")
                 }
@@ -154,6 +249,19 @@ struct TeamsLibraryContent: View {
                 .disabled(selection == nil)
 
                 Spacer()
+
+                Button(action: beginLibraryImport) {
+                    Image(systemName: "square.and.arrow.down")
+                }
+                .help("Import teams from JSON file(s)…")
+                .accessibilityLabel("Import teams")
+
+                Button { showLibraryExportSheet = true } label: {
+                    Image(systemName: "square.and.arrow.up")
+                }
+                .help("Export teams to share with a colleague…")
+                .accessibilityLabel("Export teams")
+                .disabled(store.allTeams().isEmpty)
             }
             .buttonStyle(.borderless)
             .padding(.horizontal, 8)
@@ -200,6 +308,31 @@ struct TeamsLibraryContent: View {
         }
     }
 
+    private func teamListRow(_ team: Team, showsSportNameInSubtitle: Bool) -> some View {
+        HStack(spacing: 8) {
+            Circle()
+                .fill(Color(team.primaryColor))
+                .frame(width: 14, height: 14)
+                .overlay(Circle().strokeBorder(.secondary.opacity(0.4)))
+            VStack(alignment: .leading, spacing: 1) {
+                Text(team.name.isEmpty ? "Untitled Team" : team.name)
+                    .lineLimit(1)
+                let countText = "\(team.roster.count) player\(team.roster.count == 1 ? "" : "s")"
+                Text(showsSportNameInSubtitle ? "\(team.effectiveSport.displayName) · \(countText)" : countText)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 4)
+            Image(systemName: team.effectiveSport.symbolName)
+                .font(.system(size: 13))
+                .foregroundStyle(.secondary)
+                .frame(width: 18, alignment: .center)
+                .help(team.effectiveSport.displayName)
+                .accessibilityHidden(true)
+        }
+    }
+
     private func reportSaveFailure(_ error: Error) {
         // A superseded debounced save is replaced by the next one, not lost.
         guard !(error is CancellationError) else { return }
@@ -209,8 +342,14 @@ struct TeamsLibraryContent: View {
     @ViewBuilder
     private var editor: some View {
         if let id = selection, let team = store.team(byID: id) {
-            TeamEditorView(team: team, store: store, onSaveFailure: reportSaveFailure)
-                .id(id)
+            // Reusing a single editor instance (keying state transitions via `onChange(of: team.id)`)
+            // avoids tearing down and rebuilding the entire Form on every team switch.
+            TeamEditorView(
+                team: team,
+                store: store,
+                knownPeople: knownPeople,
+                onSaveFailure: reportSaveFailure
+            )
         } else {
             ContentUnavailableView("No Team Selected", systemImage: "tshirt",
                                    description: Text("Select a team, or add one with +."))
@@ -231,13 +370,66 @@ struct TeamsLibraryContent: View {
             }
         }
     }
+
+    private func beginLibraryImport() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.json]
+        panel.allowsMultipleSelection = true
+        panel.canChooseDirectories = false
+        panel.title = "Import Teams"
+        panel.prompt = "Import"
+        guard panel.runModal() == .OK, !panel.urls.isEmpty else { return }
+
+        let urls = panel.urls
+        Task {
+            do {
+                let decoded = try await Task.detached(priority: .userInitiated) {
+                    var combined: [Team] = []
+                    for url in urls {
+                        let data = try Data(contentsOf: url)
+                        combined.append(contentsOf: try TeamLibraryBundle.decodeTeams(from: data))
+                    }
+                    guard !combined.isEmpty else {
+                        throw TeamLibraryBundle.BundleError.emptyBundle
+                    }
+                    return combined
+                }.value
+                await MainActor.run {
+                    pendingLibraryImport = decoded
+                }
+            } catch {
+                await MainActor.run {
+                    libraryTransferErrorMessage = error.localizedDescription
+                }
+            }
+        }
+    }
 }
 
 /// Editor for one team — name, kit colours, and roster. Changes save
-/// automatically (debounced), so there is no explicit Save button.
+/// automatically (debounced) only when the user actually edits the team.
 private struct TeamEditorView: View {
+    let team: Team
     let store: RosterStore
+    let knownPeople: [KnownPersonOption]
+    let onSaveFailure: (Error) -> Void
 
+    private static let rowHeight: CGFloat = 44
+    private static let numberColumnWidth: CGFloat = 56
+    private static let removeColumnWidth: CGFloat = 24
+
+    private struct EditorSnapshot: Equatable {
+        let id: UUID
+        let name: String
+        let sport: TeamSport
+        let primary: TeamKitColor
+        let secondary: TeamKitColor?
+        let goalkeeper: TeamKitColor?
+        let roster: [RosterPlayer]
+    }
+
+    @State private var loadedTeamID: UUID
+    @State private var createdAt: Date
     @State private var name: String
     @State private var sport: TeamSport
     @State private var primary: Color
@@ -246,9 +438,11 @@ private struct TeamEditorView: View {
     @State private var hasGoalkeeper: Bool
     @State private var goalkeeper: Color
     @State private var roster: [RosterPlayer]
+    @State private var baselineSnapshot: EditorSnapshot
+    @State private var isDirty = false
+    @State private var activeFacePickerPlayerID: UUID?
     @State private var pasteText: String = ""
     @State private var showPaste = false
-    @State private var knownPeople: [KnownPerson] = []
     @State private var saveTask: Task<Void, Never>?
     @State private var exportTask: Task<Void, Never>?
     @State private var exportRequestID: UUID?
@@ -256,24 +450,47 @@ private struct TeamEditorView: View {
     @State private var textImportRequestID: UUID?
     @State private var textImportErrorMessage: String?
 
-    private let teamID: UUID
-    private let createdAt: Date
-
-    private let onSaveFailure: (Error) -> Void
-
-    init(team: Team, store: RosterStore, onSaveFailure: @escaping (Error) -> Void) {
+    init(
+        team: Team,
+        store: RosterStore,
+        knownPeople: [KnownPersonOption],
+        onSaveFailure: @escaping (Error) -> Void
+    ) {
+        self.team = team
         self.store = store
+        self.knownPeople = knownPeople
         self.onSaveFailure = onSaveFailure
-        self.teamID = team.id
-        self.createdAt = team.createdAt
+        let initialPrimary = Color(team.primaryColor)
+        let initialHasSecondary = team.secondaryColor != nil
+        let initialSecondary = Color(team.secondaryColor ?? TeamKitColor(r: 0.95, g: 0.95, b: 0.95))
+        let initialHasGoalkeeper = team.goalkeeperColor != nil
+        let initialGoalkeeper = Color(team.goalkeeperColor ?? TeamKitColor(r: 0.9, g: 0.8, b: 0.1))
+        let initialRoster = team.roster.sorted { $0.number < $1.number }
+        let initialSport = team.effectiveSport
+
+        _loadedTeamID = State(initialValue: team.id)
+        _createdAt = State(initialValue: team.createdAt)
         _name = State(initialValue: team.name)
-        _sport = State(initialValue: team.effectiveSport)
-        _primary = State(initialValue: Color(team.primaryColor))
-        _hasSecondary = State(initialValue: team.secondaryColor != nil)
-        _secondary = State(initialValue: Color(team.secondaryColor ?? TeamKitColor(r: 0.95, g: 0.95, b: 0.95)))
-        _hasGoalkeeper = State(initialValue: team.goalkeeperColor != nil)
-        _goalkeeper = State(initialValue: Color(team.goalkeeperColor ?? TeamKitColor(r: 0.9, g: 0.8, b: 0.1)))
-        _roster = State(initialValue: team.roster.sorted { $0.number < $1.number })
+        _sport = State(initialValue: initialSport)
+        _primary = State(initialValue: initialPrimary)
+        _hasSecondary = State(initialValue: initialHasSecondary)
+        _secondary = State(initialValue: initialSecondary)
+        _hasGoalkeeper = State(initialValue: initialHasGoalkeeper)
+        _goalkeeper = State(initialValue: initialGoalkeeper)
+        _roster = State(initialValue: initialRoster)
+        _baselineSnapshot = State(initialValue: EditorSnapshot(
+            id: team.id,
+            name: team.name,
+            sport: initialSport,
+            primary: initialPrimary.teamKitColor,
+            secondary: initialHasSecondary ? initialSecondary.teamKitColor : nil,
+            goalkeeper: initialHasGoalkeeper ? initialGoalkeeper.teamKitColor : nil,
+            roster: initialRoster
+        ))
+    }
+
+    private var knownPeopleByID: [UUID: KnownPersonOption] {
+        Dictionary(uniqueKeysWithValues: knownPeople.map { ($0.id, $0) })
     }
 
     var body: some View {
@@ -282,7 +499,7 @@ private struct TeamEditorView: View {
                 TextField("Name", text: $name)
                 Picker("Sport", selection: $sport) {
                     ForEach(TeamSport.allCases, id: \.self) { sport in
-                        Text(sport.displayName).tag(sport)
+                        Label(sport.displayName, systemImage: sport.symbolName).tag(sport)
                     }
                 }
                 ColorPicker("Home kit colour", selection: $primary, supportsOpacity: false)
@@ -297,47 +514,27 @@ private struct TeamEditorView: View {
             }
 
             Section {
-                // Grid so the number, name and trailing controls line up in fixed
-                // columns across every row — an HStack per row drifts because the
-                // optional "linked" badge changes each row's layout.
-                Grid(alignment: .leading, verticalSpacing: 6) {
-                    GridRow {
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(spacing: 10) {
                         Text("No.")
+                            .frame(width: Self.numberColumnWidth, alignment: .center)
                         Text("Player")
+                            .frame(maxWidth: .infinity, alignment: .leading)
                         Text("Face")
-                        Color.clear.frame(width: 1, height: 1)
+                            .frame(width: Self.rowHeight, alignment: .center)
+                        Color.clear
+                            .frame(width: Self.removeColumnWidth, height: 1)
                     }
                     .font(.caption)
                     .foregroundStyle(.secondary)
 
-                    ForEach($roster) { $player in
-                        GridRow {
-                            // labelsHidden() + prompt keeps the placeholder *inside*
-                            // the field; without it a grouped Form renders the title
-                            // as a separate leading label and the columns drift.
-                            TextField("No.", value: $player.number, format: .number, prompt: Text("No."))
-                                .labelsHidden()
-                                .multilineTextAlignment(.trailing)
-                                .frame(width: 52)
-                                .textFieldStyle(.roundedBorder)
-                            TextField("Player name", text: $player.playerName, prompt: Text("Player name"))
-                                .labelsHidden()
-                                .textFieldStyle(.roundedBorder)
-                                .frame(minWidth: 180)
-                            // Link this jersey number to a Known Person (face), and
-                            // show their thumbnail so the photographer can confirm
-                            // the right person at a glance.
-                            faceColumn(player: $player)
-                            Button {
-                                roster.removeAll { $0.id == player.id }
-                            } label: { Image(systemName: "minus.circle.fill").foregroundStyle(.red) }
-                            .buttonStyle(.plain)
-                            .accessibilityLabel("Remove player \(player.number)")
-                            .help("Remove player \(player.number)")
-                            .gridColumnAlignment(.trailing)
+                    LazyVStack(alignment: .leading, spacing: 8) {
+                        ForEach($roster) { $player in
+                            rosterRow(player: $player)
                         }
                     }
                 }
+
                 HStack {
                     Button {
                         roster.append(RosterPlayer(number: nextNumber(), playerName: ""))
@@ -361,22 +558,28 @@ private struct TeamEditorView: View {
             }
         }
         .formStyle(.grouped)
-        .onAppear { knownPeople = KnownPeopleService.shared.getAllPeople() }
-        .onChange(of: name) { scheduleSave() }
-        .onChange(of: sport) { scheduleSave() }
-        .onChange(of: primary) { scheduleSave() }
-        .onChange(of: hasSecondary) { scheduleSave() }
-        .onChange(of: secondary) { scheduleSave() }
-        .onChange(of: hasGoalkeeper) { scheduleSave() }
-        .onChange(of: goalkeeper) { scheduleSave() }
-        .onChange(of: roster) { scheduleSave() }
+        .onChange(of: team.id) { _, _ in
+            switchToTeam(team)
+        }
+        .onChange(of: team.updatedAt) { _, _ in
+            guard team.id == loadedTeamID, !isDirty else { return }
+            applyExternalRefresh(team)
+        }
+        .onChange(of: name) { markDirtyAndScheduleSave() }
+        .onChange(of: sport) { markDirtyAndScheduleSave() }
+        .onChange(of: primary) { markDirtyAndScheduleSave() }
+        .onChange(of: hasSecondary) { markDirtyAndScheduleSave() }
+        .onChange(of: secondary) { markDirtyAndScheduleSave() }
+        .onChange(of: hasGoalkeeper) { markDirtyAndScheduleSave() }
+        .onChange(of: goalkeeper) { markDirtyAndScheduleSave() }
+        .onChange(of: roster) { markDirtyAndScheduleSave() }
         .onDisappear {
             saveTask?.cancel()
             exportTask?.cancel()
             exportRequestID = nil
             textImportTask?.cancel()
             textImportRequestID = nil
-            saveIfPresent()
+            flushSaveIfDirty()
         }
         .sheet(isPresented: $showPaste) {
             pasteSheet
@@ -391,6 +594,83 @@ private struct TeamEditorView: View {
             Button("OK") { textImportErrorMessage = nil }
         } message: {
             Text(textImportErrorMessage ?? "")
+        }
+    }
+
+    private func rosterRow(player: Binding<RosterPlayer>) -> some View {
+        let playerID = player.wrappedValue.id
+        let linkedID = player.wrappedValue.knownPersonID
+        let linkedName = linkedID.flatMap { knownPeopleByID[$0]?.name }
+
+        return HStack(spacing: 10) {
+            TextField("No.", value: player.number, format: .number, prompt: Text("No."))
+                .labelsHidden()
+                .textFieldStyle(.plain)
+                .font(.title3.weight(.semibold).monospacedDigit())
+                .multilineTextAlignment(.center)
+                .padding(.horizontal, 6)
+                .frame(width: Self.numberColumnWidth, height: Self.rowHeight)
+                .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 8))
+                .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.primary.opacity(0.14), lineWidth: 1))
+
+            TextField("Player name", text: player.playerName, prompt: Text("Player name"))
+                .labelsHidden()
+                .textFieldStyle(.plain)
+                .font(.body)
+                .padding(.horizontal, 12)
+                .frame(maxWidth: .infinity, minHeight: Self.rowHeight, maxHeight: Self.rowHeight, alignment: .leading)
+                .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 8))
+                .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.primary.opacity(0.14), lineWidth: 1))
+
+            PlayerFaceTileButton(
+                personID: linkedID,
+                linkedName: linkedName,
+                size: Self.rowHeight
+            ) {
+                activeFacePickerPlayerID = playerID
+            }
+            .popover(
+                isPresented: Binding(
+                    get: { activeFacePickerPlayerID == playerID },
+                    set: { isPresented in
+                        if !isPresented && activeFacePickerPlayerID == playerID {
+                            activeFacePickerPlayerID = nil
+                        }
+                    }
+                ),
+                arrowEdge: .trailing
+            ) {
+                KnownPersonPickerPopover(
+                    playerName: player.wrappedValue.playerName,
+                    linkedPersonID: linkedID,
+                    knownPeople: knownPeople,
+                    onSelect: { person in
+                        player.wrappedValue.knownPersonID = person.id
+                        if player.wrappedValue.playerName.trimmingCharacters(in: .whitespaces).isEmpty {
+                            player.wrappedValue.playerName = person.name
+                        }
+                        activeFacePickerPlayerID = nil
+                    },
+                    onUnlink: {
+                        player.wrappedValue.knownPersonID = nil
+                        activeFacePickerPlayerID = nil
+                    }
+                )
+            }
+
+            Button {
+                if activeFacePickerPlayerID == playerID {
+                    activeFacePickerPlayerID = nil
+                }
+                roster.removeAll { $0.id == playerID }
+            } label: {
+                Image(systemName: "minus.circle.fill")
+                    .foregroundStyle(.red)
+            }
+            .buttonStyle(.plain)
+            .frame(width: Self.removeColumnWidth, height: Self.rowHeight)
+            .accessibilityLabel("Remove player \(player.wrappedValue.number)")
+            .help("Remove player \(player.wrappedValue.number)")
         }
     }
 
@@ -418,67 +698,66 @@ private struct TeamEditorView: View {
         .frame(width: 380)
     }
 
-    /// The "Face" column: a fixed-width thumbnail of the linked Known Person
-    /// (or an empty placeholder so the columns stay aligned) plus the link menu.
-    @ViewBuilder
-    private func faceColumn(player: Binding<RosterPlayer>) -> some View {
-        HStack(spacing: 6) {
-            if let id = player.wrappedValue.knownPersonID {
-                LinkedFaceThumbnail(personID: id)
-            } else {
-                Color.clear.frame(width: 56, height: 56)
-            }
-            faceLinkMenu(player: player)
+    private func currentSnapshot() -> EditorSnapshot {
+        EditorSnapshot(
+            id: loadedTeamID,
+            name: name,
+            sport: sport,
+            primary: primary.teamKitColor,
+            secondary: hasSecondary ? secondary.teamKitColor : nil,
+            goalkeeper: hasGoalkeeper ? goalkeeper.teamKitColor : nil,
+            roster: roster
+        )
+    }
+
+    private func switchToTeam(_ nextTeam: Team) {
+        saveTask?.cancel()
+        flushSaveIfDirty()
+        loadFields(from: nextTeam)
+    }
+
+    private func applyExternalRefresh(_ updatedTeam: Team) {
+        let nextRoster = updatedTeam.roster.sorted { $0.number < $1.number }
+        if name != updatedTeam.name
+            || sport != updatedTeam.effectiveSport
+            || roster != nextRoster
+            || hasSecondary != (updatedTeam.secondaryColor != nil)
+            || hasGoalkeeper != (updatedTeam.goalkeeperColor != nil)
+            || primary.teamKitColor != Color(updatedTeam.primaryColor).teamKitColor {
+            loadFields(from: updatedTeam)
         }
     }
 
-    /// Per-player control to bind a jersey number to a Known Person, so face
-    /// recognition and number recognition identify the same player.
-    @ViewBuilder
-    private func faceLinkMenu(player: Binding<RosterPlayer>) -> some View {
-        let linkedID = player.wrappedValue.knownPersonID
-        Menu {
-            if knownPeople.isEmpty {
-                Text("No known people yet — add people from the face manager first.")
-            } else {
-                ForEach(knownPeople) { person in
-                    Button {
-                        player.wrappedValue.knownPersonID = person.id
-                        if player.wrappedValue.playerName.trimmingCharacters(in: .whitespaces).isEmpty {
-                            player.wrappedValue.playerName = person.name
-                        }
-                    } label: {
-                        if linkedID == person.id {
-                            Label(person.name, systemImage: "checkmark")
-                        } else {
-                            Text(person.name)
-                        }
-                    }
-                }
-            }
-            if linkedID != nil {
-                Divider()
-                Button(role: .destructive) {
-                    player.wrappedValue.knownPersonID = nil
-                } label: { Label("Unlink", systemImage: "person.crop.circle.badge.xmark") }
-            }
-        } label: {
-            Image(systemName: linkedID != nil ? "person.crop.circle.badge.checkmark" : "person.crop.circle.badge.plus")
-                .foregroundStyle(linkedID != nil ? Color.green : Color.secondary)
-        }
-        .menuStyle(.borderlessButton)
-        .menuIndicator(.hidden)
-        .fixedSize()
-        .help(linkedID != nil
-              ? "Linked to \(linkedName(linkedID) ?? "a known person") — recognised by face. Click to change or unlink."
-              : "Link this number to a known person so their face and jersey number identify each other.")
-        .accessibilityLabel("Known person")
-        .accessibilityValue(linkedName(linkedID) ?? "Not linked")
-    }
+    private func loadFields(from nextTeam: Team) {
+        let nextPrimary = Color(nextTeam.primaryColor)
+        let nextHasSecondary = nextTeam.secondaryColor != nil
+        let nextSecondary = Color(nextTeam.secondaryColor ?? TeamKitColor(r: 0.95, g: 0.95, b: 0.95))
+        let nextHasGoalkeeper = nextTeam.goalkeeperColor != nil
+        let nextGoalkeeper = Color(nextTeam.goalkeeperColor ?? TeamKitColor(r: 0.9, g: 0.8, b: 0.1))
+        let nextRoster = nextTeam.roster.sorted { $0.number < $1.number }
+        let nextSport = nextTeam.effectiveSport
 
-    private func linkedName(_ id: UUID?) -> String? {
-        guard let id else { return nil }
-        return knownPeople.first { $0.id == id }?.name
+        activeFacePickerPlayerID = nil
+        loadedTeamID = nextTeam.id
+        createdAt = nextTeam.createdAt
+        name = nextTeam.name
+        sport = nextSport
+        primary = nextPrimary
+        hasSecondary = nextHasSecondary
+        secondary = nextSecondary
+        hasGoalkeeper = nextHasGoalkeeper
+        goalkeeper = nextGoalkeeper
+        roster = nextRoster
+        baselineSnapshot = EditorSnapshot(
+            id: nextTeam.id,
+            name: nextTeam.name,
+            sport: nextSport,
+            primary: nextPrimary.teamKitColor,
+            secondary: nextHasSecondary ? nextSecondary.teamKitColor : nil,
+            goalkeeper: nextHasGoalkeeper ? nextGoalkeeper.teamKitColor : nil,
+            roster: nextRoster
+        )
+        isDirty = false
     }
 
     private func nextNumber() -> Int {
@@ -493,7 +772,14 @@ private struct TeamEditorView: View {
 
     /// Debounce writes so each keystroke or colour-wheel drag doesn't trigger a
     /// coordinated (possibly iCloud) disk write.
-    private func scheduleSave() {
+    private func markDirtyAndScheduleSave() {
+        let snapshot = currentSnapshot()
+        guard snapshot != baselineSnapshot else {
+            isDirty = false
+            saveTask?.cancel()
+            return
+        }
+        isDirty = true
         saveTask?.cancel()
         saveTask = Task { @MainActor in
             try? await Task.sleep(for: .milliseconds(500))
@@ -505,21 +791,31 @@ private struct TeamEditorView: View {
     private func save() async {
         // If the team was deleted while its editor was on screen, onDisappear
         // would otherwise resurrect it via upsert. Skip when it's already gone.
-        guard store.team(byID: teamID) != nil else { return }
+        guard isDirty, store.team(byID: loadedTeamID) != nil else { return }
+        let editedSnapshot = currentSnapshot()
+        let teamToSave = currentTeam()
+        baselineSnapshot = editedSnapshot
+        isDirty = false
         do {
-            try await store.upsert(currentTeam())
+            try await store.upsert(teamToSave)
         } catch {
+            if loadedTeamID == teamToSave.id {
+                isDirty = true
+            }
             onSaveFailure(error)
         }
     }
 
-    private func saveIfPresent() {
-        guard store.team(byID: teamID) != nil else { return }
-        let team = currentTeam()
+    private func flushSaveIfDirty() {
+        guard isDirty, store.team(byID: loadedTeamID) != nil else { return }
+        let editedSnapshot = currentSnapshot()
+        let teamToSave = currentTeam()
+        baselineSnapshot = editedSnapshot
+        isDirty = false
         let onSaveFailure = onSaveFailure
         Task { @MainActor in
             do {
-                try await store.upsert(team)
+                try await store.upsert(teamToSave)
             } catch {
                 onSaveFailure(error)
             }
@@ -533,7 +829,7 @@ private struct TeamEditorView: View {
             .filter { !$0.playerName.trimmingCharacters(in: .whitespaces).isEmpty }
             .sorted { $0.number < $1.number }
         return Team(
-            id: teamID,
+            id: loadedTeamID,
             name: name.trimmingCharacters(in: .whitespaces),
             primaryColor: primary.teamKitColor,
             secondaryColor: hasSecondary ? secondary.teamKitColor : nil,
@@ -656,11 +952,490 @@ private struct TeamEditorView: View {
     }
 }
 
-/// A small rounded thumbnail of a Known Person's representative face, loaded
-/// from the Known People database. Falls back to a placeholder glyph.
+/// Clickable face tile matching the roster row height. Shows the linked Known Person's
+/// face thumbnail, or an inviting placeholder when unlinked so adding a face is one click.
+private struct PlayerFaceTileButton: View {
+    let personID: UUID?
+    let linkedName: String?
+    let size: CGFloat
+    let action: () -> Void
+
+    @State private var isHovering = false
+
+    var body: some View {
+        Button(action: action) {
+            ZStack(alignment: .bottomTrailing) {
+                if let personID {
+                    LinkedFaceThumbnail(personID: personID, size: size)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 8)
+                                .strokeBorder(
+                                    isHovering ? Color.accentColor : Color.primary.opacity(0.16),
+                                    lineWidth: isHovering ? 1.5 : 1
+                                )
+                        )
+
+                    Image(systemName: "checkmark.circle.fill")
+                        .font(.system(size: 12))
+                        .foregroundStyle(.white, .green)
+                        .offset(x: 2, y: 2)
+                } else {
+                    RoundedRectangle(cornerRadius: 8)
+                        .fill(Color.primary.opacity(isHovering ? 0.10 : 0.04))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 8)
+                                .strokeBorder(
+                                    isHovering ? Color.accentColor.opacity(0.75) : Color.secondary.opacity(0.35),
+                                    style: StrokeStyle(lineWidth: 1, dash: [4, 3])
+                                )
+                        )
+                        .overlay {
+                            Image(systemName: "person.crop.circle.badge.plus")
+                                .font(.system(size: 18))
+                                .foregroundStyle(isHovering ? Color.accentColor : Color.secondary)
+                        }
+                        .frame(width: size, height: size)
+                }
+            }
+            .contentShape(RoundedRectangle(cornerRadius: 8))
+        }
+        .buttonStyle(.plain)
+        .onHover { isHovering = $0 }
+        .help(personID != nil
+              ? "Linked to \(linkedName ?? "a known person") — click to change or unlink."
+              : "Click to link a known face to this player.")
+        .accessibilityLabel("Known person face")
+        .accessibilityValue(linkedName ?? "Not linked")
+    }
+}
+
+/// On-demand searchable popover for linking a roster player to a Known Person.
+/// Built only when the user clicks a player's face tile, keeping roster rendering fast.
+private struct KnownPersonPickerPopover: View {
+    let playerName: String
+    let linkedPersonID: UUID?
+    let knownPeople: [KnownPersonOption]
+    let onSelect: (KnownPersonOption) -> Void
+    let onUnlink: () -> Void
+
+    @State private var searchText = ""
+    @FocusState private var isSearchFocused: Bool
+
+    private var suggestedMatches: [KnownPersonOption] {
+        guard searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return [] }
+        let trimmed = playerName.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard trimmed.count >= 2 else { return [] }
+        let tokens = trimmed.split(whereSeparator: \.isWhitespace).map(String.init)
+        return knownPeople.filter { person in
+            let candidate = person.name.lowercased()
+            if candidate == trimmed || candidate.contains(trimmed) || trimmed.contains(candidate) {
+                return true
+            }
+            return tokens.count > 1 && tokens.allSatisfy { candidate.contains($0) }
+        }
+        .prefix(3)
+        .map { $0 }
+    }
+
+    private var filteredPeople: [KnownPersonOption] {
+        let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !query.isEmpty else {
+            let suggestedIDs = Set(suggestedMatches.map(\.id))
+            return knownPeople.filter { !suggestedIDs.contains($0.id) }
+        }
+        return knownPeople.filter { $0.name.lowercased().contains(query) }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 6) {
+                Image(systemName: "magnifyingglass")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                TextField("Search known people…", text: $searchText)
+                    .textFieldStyle(.plain)
+                    .font(.callout)
+                    .focused($isSearchFocused)
+                if !searchText.isEmpty {
+                    Button { searchText = "" } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 8)
+
+            Divider()
+
+            if knownPeople.isEmpty {
+                ContentUnavailableView(
+                    "No Known People",
+                    systemImage: "person.crop.circle",
+                    description: Text("Add people from Known People or Face Management first.")
+                )
+                .frame(height: 160)
+            } else if suggestedMatches.isEmpty && filteredPeople.isEmpty {
+                ContentUnavailableView(
+                    "No Matches",
+                    systemImage: "magnifyingglass",
+                    description: Text("No known people match \"\(searchText)\".")
+                )
+                .frame(height: 140)
+            } else {
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 2) {
+                        if !suggestedMatches.isEmpty {
+                            Text("Suggested Match")
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(.secondary)
+                                .padding(.horizontal, 10)
+                                .padding(.top, 6)
+                                .padding(.bottom, 2)
+                            ForEach(suggestedMatches) { person in
+                                personRow(person)
+                            }
+                            if !filteredPeople.isEmpty {
+                                Divider().padding(.vertical, 4)
+                            }
+                        }
+
+                        ForEach(filteredPeople) { person in
+                            personRow(person)
+                        }
+                    }
+                    .padding(.vertical, 4)
+                }
+                .frame(maxHeight: 240)
+            }
+
+            if linkedPersonID != nil {
+                Divider()
+                Button(role: .destructive, action: onUnlink) {
+                    Label("Unlink Face", systemImage: "person.crop.circle.badge.xmark")
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .buttonStyle(.borderless)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 8)
+            }
+        }
+        .frame(width: 260)
+        .onAppear { isSearchFocused = true }
+    }
+
+    private func personRow(_ person: KnownPersonOption) -> some View {
+        Button {
+            onSelect(person)
+        } label: {
+            HStack(spacing: 8) {
+                LinkedFaceThumbnail(personID: person.id, size: 28, cornerRadius: 5)
+                Text(person.name)
+                    .font(.callout)
+                    .lineLimit(1)
+                Spacer(minLength: 4)
+                if linkedPersonID == person.id {
+                    Image(systemName: "checkmark")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(Color.accentColor)
+                }
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 4)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+/// Multi-team export picker for sharing selected teams as a portable JSON bundle.
+private struct TeamLibraryExportSheet: View {
+    @Environment(\.dismiss) private var dismiss
+
+    let allTeams: [Team]
+    let onError: (Error) -> Void
+
+    @State private var selectedIDs: Set<UUID>
+    @State private var sportFilter: TeamSport?
+    @State private var isExporting = false
+
+    init(allTeams: [Team], initialSelection: Set<UUID>, onError: @escaping (Error) -> Void) {
+        self.allTeams = allTeams
+        self.onError = onError
+        let validInitial = initialSelection.intersection(Set(allTeams.map(\.id)))
+        _selectedIDs = State(initialValue: validInitial.isEmpty ? Set(allTeams.map(\.id)) : validInitial)
+    }
+
+    private var visibleTeams: [Team] {
+        allTeams.filter { sportFilter == nil || $0.effectiveSport == sportFilter }
+    }
+
+    private var presentSports: [TeamSport] {
+        let used = Set(allTeams.map(\.effectiveSport))
+        return TeamSport.allCases.filter { used.contains($0) }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Export Teams")
+                .font(.title2.weight(.semibold))
+            Text("Choose the teams to export into a portable JSON file for sharing with a colleague. Personal face links are excluded.")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+
+            HStack(spacing: 8) {
+                Button("Select All") {
+                    selectedIDs.formUnion(visibleTeams.map(\.id))
+                }
+                .controlSize(.small)
+                Button("Select None") {
+                    selectedIDs.subtract(visibleTeams.map(\.id))
+                }
+                .controlSize(.small)
+
+                Spacer()
+
+                if presentSports.count > 1 {
+                    Menu {
+                        Button { sportFilter = nil } label: {
+                            Label("All sports", systemImage: sportFilter == nil ? "checkmark" : "line.3.horizontal.decrease.circle")
+                        }
+                        Divider()
+                        ForEach(presentSports, id: \.self) { sport in
+                            Button { sportFilter = sport } label: {
+                                Label(sport.displayName, systemImage: sportFilter == sport ? "checkmark" : sport.symbolName)
+                            }
+                        }
+                    } label: {
+                        Label(
+                            sportFilter?.displayName ?? "All sports",
+                            systemImage: sportFilter?.symbolName ?? "line.3.horizontal.decrease.circle"
+                        )
+                        .font(.caption)
+                    }
+                    .menuStyle(.borderlessButton)
+                    .fixedSize()
+                }
+            }
+
+            List(visibleTeams) { team in
+                Toggle(isOn: Binding(
+                    get: { selectedIDs.contains(team.id) },
+                    set: { isOn in
+                        if isOn { selectedIDs.insert(team.id) } else { selectedIDs.remove(team.id) }
+                    }
+                )) {
+                    HStack(spacing: 8) {
+                        Circle()
+                            .fill(Color(team.primaryColor))
+                            .frame(width: 12, height: 12)
+                            .overlay(Circle().strokeBorder(.secondary.opacity(0.4)))
+                        Text(team.name.isEmpty ? "Untitled Team" : team.name)
+                            .lineLimit(1)
+                        Spacer()
+                        Label(team.effectiveSport.displayName, systemImage: team.effectiveSport.symbolName)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        Text("· \(team.roster.count) players")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
+            .frame(minHeight: 240, maxHeight: 340)
+
+            HStack {
+                Text("\(selectedIDs.count) of \(allTeams.count) selected")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Button("Cancel") { dismiss() }
+                    .keyboardShortcut(.cancelAction)
+                Button("Export \(selectedIDs.count) Team\(selectedIDs.count == 1 ? "" : "s")…") {
+                    exportSelected()
+                }
+                .buttonStyle(.borderedProminent)
+                .keyboardShortcut(.defaultAction)
+                .disabled(selectedIDs.isEmpty || isExporting)
+            }
+        }
+        .padding(20)
+        .frame(width: 480)
+    }
+
+    private func exportSelected() {
+        let chosen = allTeams.filter { selectedIDs.contains($0.id) }
+        guard !chosen.isEmpty else { return }
+
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [.json]
+        panel.canCreateDirectories = true
+        panel.title = "Export Teams"
+        panel.nameFieldStringValue = chosen.count == 1
+            ? "\(chosen[0].name.isEmpty ? "Team" : chosen[0].name).json"
+            : "Aagedal Teams.json"
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+
+        isExporting = true
+        Task {
+            do {
+                let data = try TeamLibraryBundle.exportData(for: chosen)
+                let artifact = TeamRosterExportArtifact(
+                    data: data,
+                    destinationURL: url,
+                    writingOptions: .atomic
+                )
+                let evidence = await TeamRosterExportService.shared.export([artifact], requestID: UUID())
+                await MainActor.run {
+                    isExporting = false
+                    if case .failed(let failure) = evidence.results.first {
+                        onError(failure.nsError)
+                    } else {
+                        dismiss()
+                    }
+                }
+            } catch {
+                await MainActor.run {
+                    isExporting = false
+                    onError(error)
+                }
+            }
+        }
+    }
+}
+
+/// Multi-team import preview with selection checkboxes and conflict handling.
+private struct TeamLibraryImportSheet: View {
+    @Environment(\.dismiss) private var dismiss
+
+    let incomingTeams: [Team]
+    let existingTeams: [Team]
+    let onImport: ([Team]) -> Void
+
+    @State private var selectedIDs: Set<UUID>
+    @State private var conflictStrategy: TeamLibraryBundle.ImportConflictStrategy = .updateExistingPreservingFaces
+
+    init(
+        incomingTeams: [Team],
+        existingTeams: [Team],
+        onImport: @escaping ([Team]) -> Void
+    ) {
+        self.incomingTeams = incomingTeams
+        self.existingTeams = existingTeams
+        self.onImport = onImport
+        _selectedIDs = State(initialValue: Set(incomingTeams.map(\.id)))
+    }
+
+    private var matchingCount: Int {
+        incomingTeams.filter {
+            selectedIDs.contains($0.id)
+                && TeamLibraryBundle.matchingExistingTeam(for: $0, in: existingTeams) != nil
+        }.count
+    }
+
+    private var preparedTeams: [Team] {
+        let chosen = incomingTeams.filter { selectedIDs.contains($0.id) }
+        return TeamLibraryBundle.prepareImport(chosen, existing: existingTeams, strategy: conflictStrategy)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Import Teams")
+                .font(.title2.weight(.semibold))
+            Text("Select the teams to add to your Teams library.")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+
+            HStack(spacing: 8) {
+                Button("Select All") { selectedIDs = Set(incomingTeams.map(\.id)) }
+                    .controlSize(.small)
+                Button("Select None") { selectedIDs.removeAll() }
+                    .controlSize(.small)
+                Spacer()
+            }
+
+            List(incomingTeams) { team in
+                let hasConflict = TeamLibraryBundle.matchingExistingTeam(for: team, in: existingTeams) != nil
+                Toggle(isOn: Binding(
+                    get: { selectedIDs.contains(team.id) },
+                    set: { isOn in
+                        if isOn { selectedIDs.insert(team.id) } else { selectedIDs.remove(team.id) }
+                    }
+                )) {
+                    HStack(spacing: 8) {
+                        Circle()
+                            .fill(Color(team.primaryColor))
+                            .frame(width: 12, height: 12)
+                            .overlay(Circle().strokeBorder(.secondary.opacity(0.4)))
+                        Text(team.name.isEmpty ? "Untitled Team" : team.name)
+                            .lineLimit(1)
+                        if hasConflict {
+                            Text("Exists")
+                                .font(.caption2.weight(.semibold))
+                                .padding(.horizontal, 5)
+                                .padding(.vertical, 1)
+                                .background(Color.orange.opacity(0.18), in: Capsule())
+                                .foregroundStyle(.orange)
+                        }
+                        Spacer()
+                        Label(team.effectiveSport.displayName, systemImage: team.effectiveSport.symbolName)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        Text("· \(team.roster.count) players")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
+            .frame(minHeight: 220, maxHeight: 320)
+
+            if matchingCount > 0 {
+                Picker("Existing teams (\(matchingCount))", selection: $conflictStrategy) {
+                    ForEach(TeamLibraryBundle.ImportConflictStrategy.allCases) { strategy in
+                        Text(strategy.title).tag(strategy)
+                    }
+                }
+            }
+
+            HStack {
+                let count = preparedTeams.count
+                Text(count == 0 ? "No teams will be imported" : "\(count) team\(count == 1 ? "" : "s") ready to import")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Button("Cancel") { dismiss() }
+                    .keyboardShortcut(.cancelAction)
+                Button("Import \(count) Team\(count == 1 ? "" : "s")") {
+                    onImport(preparedTeams)
+                    dismiss()
+                }
+                .buttonStyle(.borderedProminent)
+                .keyboardShortcut(.defaultAction)
+                .disabled(preparedTeams.isEmpty)
+            }
+        }
+        .padding(20)
+        .frame(width: 500)
+    }
+}
+
+/// A rounded thumbnail of a Known Person's representative face, seeded synchronously from
+/// the in-memory cache when available and loaded asynchronously on cache miss.
 private struct LinkedFaceThumbnail: View {
     let personID: UUID
+    var size: CGFloat = 44
+    var cornerRadius: CGFloat = 8
+
     @State private var image: NSImage?
+
+    init(personID: UUID, size: CGFloat = 44, cornerRadius: CGFloat = 8) {
+        self.personID = personID
+        self.size = size
+        self.cornerRadius = cornerRadius
+        _image = State(initialValue: KnownPeopleService.shared.cachedThumbnail(for: personID))
+    }
 
     var body: some View {
         Group {
@@ -673,15 +1448,18 @@ private struct LinkedFaceThumbnail: View {
                     .resizable()
                     .scaledToFit()
                     .foregroundStyle(.secondary)
-                    .padding(8)
+                    .padding(max(4, size * 0.16))
             }
         }
-        .frame(width: 56, height: 56)
-        .clipShape(RoundedRectangle(cornerRadius: 7))
-        .background(RoundedRectangle(cornerRadius: 7).fill(.quaternary))
-        .help("Linked known person's face")
+        .frame(width: size, height: size)
+        .clipShape(RoundedRectangle(cornerRadius: cornerRadius))
+        .background(RoundedRectangle(cornerRadius: cornerRadius).fill(.quaternary))
         .task(id: personID) {
-            image = await KnownPeopleService.shared.loadThumbnail(for: personID)
+            if let cached = KnownPeopleService.shared.cachedThumbnail(for: personID) {
+                image = cached
+            } else {
+                image = await KnownPeopleService.shared.loadThumbnail(for: personID)
+            }
         }
     }
 }

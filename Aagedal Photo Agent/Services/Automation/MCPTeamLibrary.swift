@@ -1,24 +1,33 @@
 import CoreFoundation
+import CryptoKit
 import Darwin
 import Foundation
 
-/// Create-only access to the shared Team record format. No caller-controlled filesystem paths.
+/// Validated access to the shared Team record format for local MCP automation.
+/// Supports inspecting existing teams (`list_teams`, `get_team`), creating new teams
+/// (`create_team`), and correcting existing teams (`update_team`). No caller-controlled
+/// filesystem paths are ever accepted; iCloud writes always go through in-app review.
 nonisolated struct MCPTeamLibrary: Sendable {
     static let didCreateNotification = "com.aagedal.photo-agent.teams-created"
+
     enum Failure: String, LocalizedError {
         case teamCreationDisabled = "team_creation_disabled"
         case cloudLibraryUnavailable = "cloud_library_unavailable"
         case invalidArguments = "invalid_arguments"
         case teamAlreadyExists = "team_already_exists"
+        case teamNotFound = "team_not_found"
+        case staleRevision = "stale_team_revision"
         case storageUnavailable = "team_storage_unavailable"
         case reviewQueueFull = "team_review_queue_full"
 
         var errorDescription: String? {
             switch self {
-            case .teamCreationDisabled: "Enable local automation and Allow team creation in Photo Agent Settings."
-            case .cloudLibraryUnavailable: "Team creation requires Teams iCloud sync to be off; the cloud library was not modified."
-            case .invalidArguments: "Supply a UUID teamID, nonempty name, supported sport, RGB colours in 0...1 and up to 1,000 uniquely numbered players (0...9999) with nonempty names."
-            case .teamAlreadyExists: "This teamID already exists with different content or was deleted. Use a new UUID to create another team."
+            case .teamCreationDisabled: "Enable local automation and Allow team creation and updates in Photo Agent Settings."
+            case .cloudLibraryUnavailable: "Direct team writes require Teams iCloud sync to be off; the cloud library was not modified."
+            case .invalidArguments: "Supply a UUID teamID, nonempty name, supported sport, RGB colours in 0...1 (or #RRGGBB hex), and up to 1,000 uniquely numbered players (0...9999) with nonempty names."
+            case .teamAlreadyExists: "This teamID already exists with different content or was deleted. Use update_team to modify an existing team, or a new UUID to create another team."
+            case .teamNotFound: "No team with that teamID exists in the Teams library. Call list_teams to inspect available teams."
+            case .staleRevision: "This team changed since you read it. Call get_team to fetch the latest revision before retrying."
             case .storageUnavailable: "The Teams storage is unavailable or changed. Refresh the review and try again."
             case .reviewQueueFull: "Review pending team imports in Photo Agent before submitting more teams."
             }
@@ -27,6 +36,7 @@ nonisolated struct MCPTeamLibrary: Sendable {
 
     let authorizationStore: MCPAuthorizationStore
     var resolveDirectory: @Sendable () throws -> URL = Self.localDirectory
+    var resolveReadDirectory: (@Sendable () throws -> (url: URL, storage: String))? = nil
     var resolveReviewDirectory: @Sendable () throws -> URL = MCPTeamReviewQueue.defaultDirectory
 
     static func localDirectory() throws -> URL {
@@ -38,70 +48,283 @@ nonisolated struct MCPTeamLibrary: Sendable {
         return base.appendingPathComponent("Aagedal Photo Agent/Teams/teams", isDirectory: true)
     }
 
-    static var properties: [String: MCPJSONValue] {
-        let color: MCPJSONValue = .object([
+    static func iCloudReadDirectory() throws -> URL {
+        let containerPath = FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/Mobile Documents/iCloud~aagedal~Aagedal-Photo-Agent/Documents/Teams/teams", isDirectory: true)
+        return containerPath
+    }
+
+    private func resolvedReadScope() throws -> (url: URL, storage: String) {
+        if let resolveReadDirectory {
+            return try resolveReadDirectory()
+        }
+        do {
+            return (try resolveDirectory(), "local")
+        } catch Failure.cloudLibraryUnavailable {
+            return (try Self.iCloudReadDirectory(), "icloud")
+        }
+    }
+
+    // MARK: - Tool Schemas
+
+    private static var colorSchema: MCPJSONValue {
+        let rgbObject: MCPJSONValue = .object([
             "type": .string("object"), "additionalProperties": .bool(false),
             "required": .array(["r", "g", "b"].map(MCPJSONValue.string)),
             "properties": .object(Dictionary(uniqueKeysWithValues: ["r", "g", "b"].map {
                 ($0, .object(["type": .string("number"), "minimum": .integer(0), "maximum": .integer(1)]))
             })),
         ])
-        let name: MCPJSONValue = .object(["type": .string("string"), "minLength": .integer(1), "maxLength": .integer(256)])
-        return [
+        let hexString: MCPJSONValue = .object([
+            "type": .string("string"),
+            "description": .string("Hex colour like #C8102E"),
+            "pattern": .string("^#?[0-9A-Fa-f]{6}$"),
+        ])
+        return .object([
+            "oneOf": .array([rgbObject, hexString]),
+            "description": .string("RGB object with r, g, b in 0...1, or #RRGGBB hex string."),
+        ])
+    }
+
+    private static var nullableColorSchema: MCPJSONValue {
+        let rgbObject: MCPJSONValue = .object([
+            "type": .string("object"), "additionalProperties": .bool(false),
+            "required": .array(["r", "g", "b"].map(MCPJSONValue.string)),
+            "properties": .object(Dictionary(uniqueKeysWithValues: ["r", "g", "b"].map {
+                ($0, .object(["type": .string("number"), "minimum": .integer(0), "maximum": .integer(1)]))
+            })),
+        ])
+        let hexString: MCPJSONValue = .object([
+            "type": .string("string"),
+            "pattern": .string("^#?[0-9A-Fa-f]{6}$"),
+        ])
+        return .object([
+            "oneOf": .array([rgbObject, hexString, .object(["type": .string("null")])]),
+            "description": .string("RGB object (0...1), #RRGGBB hex string, or null to clear this optional kit colour."),
+        ])
+    }
+
+    private static var nameSchema: MCPJSONValue {
+        .object(["type": .string("string"), "minLength": .integer(1), "maxLength": .integer(256)])
+    }
+
+    private static var sportSchema: MCPJSONValue {
+        .object(["type": .string("string"), "enum": .array(TeamSport.allCases.map { .string($0.rawValue) })])
+    }
+
+    private static var rosterArraySchema: MCPJSONValue {
+        .object([
+            "type": .string("array"), "maxItems": .integer(1_000),
+            "items": .object([
+                "type": .string("object"), "additionalProperties": .bool(false),
+                "required": .array([.string("number"), .string("playerName")]),
+                "properties": .object([
+                    "number": .object(["type": .string("integer"), "minimum": .integer(0), "maximum": .integer(9999)]),
+                    "playerName": nameSchema,
+                ]),
+            ]),
+        ])
+    }
+
+    static var properties: [String: MCPJSONValue] {
+        [
             "teamID": .object(["type": .string("string"), "format": .string("uuid"), "description": .string("Client-generated UUID; reuse the same ID and content when retrying.")]),
-            "name": name,
-            "sport": .object(["type": .string("string"), "enum": .array(TeamSport.allCases.map { .string($0.rawValue) })]),
-            "primaryColor": color, "secondaryColor": color, "goalkeeperColor": color,
+            "name": nameSchema,
+            "sport": sportSchema,
+            "primaryColor": colorSchema,
+            "secondaryColor": colorSchema,
+            "goalkeeperColor": colorSchema,
+            "roster": rosterArraySchema,
+        ]
+    }
+
+    static var listProperties: [String: MCPJSONValue] {
+        [
+            "sport": sportSchema,
+            "query": .object(["type": .string("string"), "maxLength": .integer(256), "description": .string("Optional case-insensitive substring filter on team name.")]),
+        ]
+    }
+
+    static var getProperties: [String: MCPJSONValue] {
+        [
+            "teamID": .object(["type": .string("string"), "format": .string("uuid"), "description": .string("UUID of the team from list_teams.")]),
+        ]
+    }
+
+    static var updateProperties: [String: MCPJSONValue] {
+        [
+            "teamID": .object(["type": .string("string"), "format": .string("uuid"), "description": .string("UUID of the existing team to update (from list_teams or get_team).")]),
+            "expectedRevision": .object(["type": .string("string"), "description": .string("Optional sha256 revision from list_teams or get_team to guard against concurrent edits.")]),
+            "name": nameSchema,
+            "sport": sportSchema,
+            "primaryColor": colorSchema,
+            "secondaryColor": nullableColorSchema,
+            "goalkeeperColor": nullableColorSchema,
             "roster": .object([
                 "type": .string("array"), "maxItems": .integer(1_000),
+                "description": .string("Complete replacement roster. Existing linked faces are preserved automatically by player name and jersey number. Cannot be combined with upsertPlayers or removeNumbers."),
                 "items": .object([
                     "type": .string("object"), "additionalProperties": .bool(false),
                     "required": .array([.string("number"), .string("playerName")]),
                     "properties": .object([
                         "number": .object(["type": .string("integer"), "minimum": .integer(0), "maximum": .integer(9999)]),
-                        "playerName": name,
+                        "playerName": nameSchema,
                     ]),
                 ]),
+            ]),
+            "upsertPlayers": .object([
+                "type": .string("array"), "maxItems": .integer(1_000),
+                "description": .string("Add or update individual players by jersey number without replacing untouched players. Existing face links are preserved. Cannot be combined with roster."),
+                "items": .object([
+                    "type": .string("object"), "additionalProperties": .bool(false),
+                    "required": .array([.string("number"), .string("playerName")]),
+                    "properties": .object([
+                        "number": .object(["type": .string("integer"), "minimum": .integer(0), "maximum": .integer(9999)]),
+                        "playerName": nameSchema,
+                    ]),
+                ]),
+            ]),
+            "removeNumbers": .object([
+                "type": .string("array"), "maxItems": .integer(1_000),
+                "description": .string("Jersey numbers to remove from the roster. Cannot be combined with roster."),
+                "items": .object(["type": .string("integer"), "minimum": .integer(0), "maximum": .integer(9999)]),
             ]),
         ]
     }
 
-    static func parse(_ arguments: [String: MCPJSONValue]) throws -> Team {
-        func name(_ value: MCPJSONValue?) throws -> String {
-            guard let raw = value?.stringValue else { throw Failure.invalidArguments }
-            let result = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !result.isEmpty, raw.count <= 256, raw.utf8.count <= 1_024, !result.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) }) else { throw Failure.invalidArguments }
-            return result
+    // MARK: - Parsing Helpers
+
+    private static func parseName(_ value: MCPJSONValue?) throws -> String {
+        guard let raw = value?.stringValue else { throw Failure.invalidArguments }
+        let result = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !result.isEmpty, raw.count <= 256, raw.utf8.count <= 1_024,
+              !result.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) }) else {
+            throw Failure.invalidArguments
         }
-        func color(_ value: MCPJSONValue?) throws -> TeamKitColor {
-            guard let object = value?.objectValue, Set(object.keys) == ["r", "g", "b"] else { throw Failure.invalidArguments }
-            func component(_ key: String) throws -> Double {
-                let number: Double
-                switch object[key] {
-                case .integer(let value): number = Double(value)
-                case .number(let value): number = value
-                default: throw Failure.invalidArguments
-                }
-                guard number.isFinite, (0...1).contains(number) else { throw Failure.invalidArguments }
-                return number
+        return result
+    }
+
+    private static func parseColor(_ value: MCPJSONValue?) throws -> TeamKitColor {
+        if let hex = value?.stringValue {
+            let trimmed = hex.trimmingCharacters(in: .whitespacesAndNewlines)
+            let digits = trimmed.hasPrefix("#") ? String(trimmed.dropFirst()) : trimmed
+            guard digits.count == 6, let packed = UInt32(digits, radix: 16) else {
+                throw Failure.invalidArguments
             }
-            return try TeamKitColor(r: component("r"), g: component("g"), b: component("b"))
+            let r = Double((packed >> 16) & 0xFF) / 255.0
+            let g = Double((packed >> 8) & 0xFF) / 255.0
+            let b = Double(packed & 0xFF) / 255.0
+            return TeamKitColor(r: r, g: g, b: b)
         }
-        guard Set(arguments.keys).isSubset(of: Set(properties.keys)),
-              let idString = arguments["teamID"]?.stringValue, let id = UUID(uuidString: idString),
-              let sportString = arguments["sport"]?.stringValue, let sport = TeamSport(rawValue: sportString),
-              case .array(let rows) = arguments["roster"], rows.count <= 1_000 else { throw Failure.invalidArguments }
+        guard let object = value?.objectValue, Set(object.keys) == ["r", "g", "b"] else {
+            throw Failure.invalidArguments
+        }
+        func component(_ key: String) throws -> Double {
+            let number: Double
+            switch object[key] {
+            case .integer(let value): number = Double(value)
+            case .number(let value): number = value
+            default: throw Failure.invalidArguments
+            }
+            guard number.isFinite, (0...1).contains(number) else { throw Failure.invalidArguments }
+            return number
+        }
+        return try TeamKitColor(r: component("r"), g: component("g"), b: component("b"))
+    }
+
+    private static func parseRosterRows(_ value: MCPJSONValue?) throws -> [RosterPlayer] {
+        guard case .array(let rows) = value, rows.count <= 1_000 else {
+            throw Failure.invalidArguments
+        }
         var numbers = Set<Int64>()
-        let roster = try rows.map { row -> RosterPlayer in
+        return try rows.map { row -> RosterPlayer in
             guard let object = row.objectValue, Set(object.keys) == ["number", "playerName"],
                   case .integer(let number) = object["number"], (0...9999).contains(number),
                   numbers.insert(number).inserted else { throw Failure.invalidArguments }
-            return try RosterPlayer(number: Int(number), playerName: name(object["playerName"]))
+            return try RosterPlayer(number: Int(number), playerName: parseName(object["playerName"]))
         }.sorted { $0.number < $1.number }
-        return try Team(id: id, name: name(arguments["name"]), primaryColor: color(arguments["primaryColor"]),
-                        secondaryColor: arguments["secondaryColor"].map { try color($0) },
-                        goalkeeperColor: arguments["goalkeeperColor"].map { try color($0) }, sport: sport, roster: roster)
     }
+
+    static func parse(_ arguments: [String: MCPJSONValue]) throws -> Team {
+        guard Set(arguments.keys).isSubset(of: Set(properties.keys)),
+              let idString = arguments["teamID"]?.stringValue, let id = UUID(uuidString: idString),
+              let sportString = arguments["sport"]?.stringValue, let sport = TeamSport(rawValue: sportString) else {
+            throw Failure.invalidArguments
+        }
+        let roster = try parseRosterRows(arguments["roster"])
+        return try Team(
+            id: id,
+            name: parseName(arguments["name"]),
+            primaryColor: parseColor(arguments["primaryColor"]),
+            secondaryColor: arguments["secondaryColor"].map { try parseColor($0) },
+            goalkeeperColor: arguments["goalkeeperColor"].map { try parseColor($0) },
+            sport: sport,
+            roster: roster
+        )
+    }
+
+    // MARK: - Read Operations
+
+    func list(arguments: [String: MCPJSONValue]) throws -> [String: MCPJSONValue] {
+        let configuration = try authorizationStore.load()
+        guard configuration.isEnabled else { throw MCPAuthorizationError.disabled }
+        guard Set(arguments.keys).isSubset(of: Set(Self.listProperties.keys)) else {
+            throw Failure.invalidArguments
+        }
+
+        let sportFilter: TeamSport?
+        if let rawSport = arguments["sport"] {
+            guard let string = rawSport.stringValue, let parsed = TeamSport(rawValue: string) else {
+                throw Failure.invalidArguments
+            }
+            sportFilter = parsed
+        } else {
+            sportFilter = nil
+        }
+
+        let queryFilter: String?
+        if let rawQuery = arguments["query"] {
+            guard let string = rawQuery.stringValue, string.count <= 256 else {
+                throw Failure.invalidArguments
+            }
+            let trimmed = string.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            queryFilter = trimmed.isEmpty ? nil : trimmed
+        } else {
+            queryFilter = nil
+        }
+
+        let scope = try resolvedReadScope()
+        let (records, undownloadedCount) = try readAllTeams(in: scope.url)
+        let filtered = records.filter { entry in
+            (sportFilter == nil || entry.team.effectiveSport == sportFilter)
+                && (queryFilter == nil || entry.team.name.lowercased().contains(queryFilter!))
+        }
+        .sorted { $0.team.name.localizedCaseInsensitiveCompare($1.team.name) == .orderedAscending }
+
+        return [
+            "teams": .array(filtered.map { summaryJSON($0.team, revision: $0.revision) }),
+            "count": .integer(Int64(filtered.count)),
+            "storage": .string(scope.storage),
+            "teamCreationEnabled": .bool(configuration.isEnabled && configuration.allowsTeamCreation == true),
+            "undownloadedCount": .integer(Int64(undownloadedCount)),
+        ]
+    }
+
+    func get(arguments: [String: MCPJSONValue]) throws -> [String: MCPJSONValue] {
+        let configuration = try authorizationStore.load()
+        guard configuration.isEnabled else { throw MCPAuthorizationError.disabled }
+        guard Set(arguments.keys) == ["teamID"],
+              let idString = arguments["teamID"]?.stringValue,
+              let id = UUID(uuidString: idString) else {
+            throw Failure.invalidArguments
+        }
+
+        let scope = try resolvedReadScope()
+        let (team, revision) = try readSingleTeam(id: id, in: scope.url)
+        return detailJSON(team, revision: revision, storage: scope.storage)
+    }
+
+    // MARK: - Create Operation
 
     func create(arguments: [String: MCPJSONValue]) throws -> [String: MCPJSONValue] {
         let configuration = try authorizationStore.load()
@@ -120,18 +343,8 @@ nonisolated struct MCPTeamLibrary: Sendable {
         }
         let reservation = try MCPProcessReservation.acquireFolder(directory)
         defer { reservation.release() }
-        // Walk from / with no-follow descriptors; never follow a replaced ancestor or file.
-        var descriptors = [Darwin.open("/", O_RDONLY | O_DIRECTORY | O_CLOEXEC)]
+        let descriptors = try openNoFollowDirectoryChain(directory, createIfMissing: true)
         defer { descriptors.reversed().forEach { _ = Darwin.close($0) } }
-        guard descriptors[0] >= 0 else { throw Failure.storageUnavailable }
-        let components = directory.pathComponents.dropFirst()
-        for component in components {
-            let parent = descriptors.last!
-            if Darwin.mkdirat(parent, component, 0o700) != 0 && errno != EEXIST { throw Failure.storageUnavailable }
-            let next = Darwin.openat(parent, component, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
-            guard next >= 0 else { throw Failure.storageUnavailable }
-            descriptors.append(next)
-        }
         let fd = descriptors.last!
         let filename = team.id.uuidString + ".json"
         var info = stat()
@@ -149,16 +362,17 @@ nonisolated struct MCPTeamLibrary: Sendable {
                   saved.goalkeeperColor == team.goalkeeperColor,
                   saved.roster.sorted(by: { $0.number < $1.number }).map({ "\($0.number):\($0.playerName)" }) == team.roster.map({ "\($0.number):\($0.playerName)" }) else { throw Failure.teamAlreadyExists }
             try validate(configuration: configuration, directory: directory, descriptors: descriptors)
-            return result(team, created: false)
+            return result(team, created: false, revision: Self.revision(for: bytes))
         }
         guard errno == ENOENT else { throw Failure.storageUnavailable }
+        let encoded = try JSONEncoder().encode(team)
         let temporary = ".mcp-\(UUID().uuidString).tmp"
         let output = Darwin.openat(fd, temporary, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
         guard output >= 0 else { throw Failure.storageUnavailable }
         defer { _ = Darwin.unlinkat(fd, temporary, 0) }
         let handle = FileHandle(fileDescriptor: output, closeOnDealloc: true)
         defer { try? handle.close() }
-        try handle.write(contentsOf: JSONEncoder().encode(team))
+        try handle.write(contentsOf: encoded)
         try handle.synchronize()
         try validate(configuration: configuration, directory: directory, descriptors: descriptors)
         // Atomic publication that cannot overwrite an existing record, including a racing writer.
@@ -168,7 +382,417 @@ nonisolated struct MCPTeamLibrary: Sendable {
         _ = Darwin.unlinkat(fd, temporary, 0)
         DistributedNotificationCenter.default().postNotificationName(
             NSNotification.Name(Self.didCreateNotification), object: nil, userInfo: nil, deliverImmediately: true)
-        return result(team, created: true)
+        return result(team, created: true, revision: Self.revision(for: encoded))
+    }
+
+    // MARK: - Update Operation
+
+    private struct UpdatePatch {
+        let teamID: UUID
+        let expectedRevision: String?
+        let name: String?
+        let sport: TeamSport?
+        let primaryColor: TeamKitColor?
+        let secondaryColor: OptionalColorPatch
+        let goalkeeperColor: OptionalColorPatch
+        let rosterReplacement: [RosterPlayer]?
+        let upsertPlayers: [RosterPlayer]?
+        let removeNumbers: Set<Int>?
+
+        enum OptionalColorPatch {
+            case unchanged
+            case clear
+            case set(TeamKitColor)
+        }
+    }
+
+    private static func parseUpdatePatch(_ arguments: [String: MCPJSONValue]) throws -> UpdatePatch {
+        guard Set(arguments.keys).isSubset(of: Set(updateProperties.keys)),
+              let idString = arguments["teamID"]?.stringValue,
+              let teamID = UUID(uuidString: idString) else {
+            throw Failure.invalidArguments
+        }
+
+        let expectedRevision: String?
+        if let rawRev = arguments["expectedRevision"] {
+            guard let rev = rawRev.stringValue, !rev.isEmpty else { throw Failure.invalidArguments }
+            expectedRevision = rev
+        } else {
+            expectedRevision = nil
+        }
+
+        let name = try arguments["name"].map { try parseName($0) }
+        let sport: TeamSport?
+        if let rawSport = arguments["sport"] {
+            guard let string = rawSport.stringValue, let parsed = TeamSport(rawValue: string) else {
+                throw Failure.invalidArguments
+            }
+            sport = parsed
+        } else {
+            sport = nil
+        }
+        let primaryColor = try arguments["primaryColor"].map { try parseColor($0) }
+
+        func parseOptionalColor(_ key: String) throws -> UpdatePatch.OptionalColorPatch {
+            guard let raw = arguments[key] else { return .unchanged }
+            if case .null = raw { return .clear }
+            return .set(try parseColor(raw))
+        }
+        let secondaryColor = try parseOptionalColor("secondaryColor")
+        let goalkeeperColor = try parseOptionalColor("goalkeeperColor")
+
+        let hasReplacement = arguments["roster"] != nil
+        let hasIncremental = arguments["upsertPlayers"] != nil || arguments["removeNumbers"] != nil
+        guard !(hasReplacement && hasIncremental) else { throw Failure.invalidArguments }
+
+        let rosterReplacement = try arguments["roster"].map { try parseRosterRows($0) }
+        let upsertPlayers = try arguments["upsertPlayers"].map { try parseRosterRows($0) }
+
+        let removeNumbers: Set<Int>?
+        if let rawRemove = arguments["removeNumbers"] {
+            guard case .array(let items) = rawRemove, items.count <= 1_000 else {
+                throw Failure.invalidArguments
+            }
+            var numbers = Set<Int>()
+            for item in items {
+                guard case .integer(let number) = item, (0...9999).contains(number) else {
+                    throw Failure.invalidArguments
+                }
+                numbers.insert(Int(number))
+            }
+            removeNumbers = numbers
+        } else {
+            removeNumbers = nil
+        }
+
+        let hasAnyChange = name != nil || sport != nil || primaryColor != nil
+            || !{ if case .unchanged = secondaryColor { true } else { false } }()
+            || !{ if case .unchanged = goalkeeperColor { true } else { false } }()
+            || rosterReplacement != nil || upsertPlayers != nil || removeNumbers != nil
+        guard hasAnyChange else { throw Failure.invalidArguments }
+
+        return UpdatePatch(
+            teamID: teamID,
+            expectedRevision: expectedRevision,
+            name: name,
+            sport: sport,
+            primaryColor: primaryColor,
+            secondaryColor: secondaryColor,
+            goalkeeperColor: goalkeeperColor,
+            rosterReplacement: rosterReplacement,
+            upsertPlayers: upsertPlayers,
+            removeNumbers: removeNumbers
+        )
+    }
+
+    private struct UpdateOutcome {
+        let team: Team
+        let playersAdded: Int
+        let playersUpdated: Int
+        let playersRemoved: Int
+        let preservedFaceLinks: Int
+    }
+
+    private static func apply(_ patch: UpdatePatch, to existing: Team, preserveFaceLinks: Bool) throws -> UpdateOutcome {
+        let updatedSecondary: TeamKitColor?
+        switch patch.secondaryColor {
+        case .unchanged: updatedSecondary = existing.secondaryColor
+        case .clear: updatedSecondary = nil
+        case .set(let color): updatedSecondary = color
+        }
+
+        let updatedGoalkeeper: TeamKitColor?
+        switch patch.goalkeeperColor {
+        case .unchanged: updatedGoalkeeper = existing.goalkeeperColor
+        case .clear: updatedGoalkeeper = nil
+        case .set(let color): updatedGoalkeeper = color
+        }
+
+        let finalRoster: [RosterPlayer]
+        if let replacement = patch.rosterReplacement {
+            finalRoster = preserveFaceLinks
+                ? Team.preservingFaceLinks(in: replacement, from: existing.roster)
+                : replacement
+        } else if patch.upsertPlayers != nil || patch.removeNumbers != nil {
+            var byNumber = Dictionary(
+                existing.roster.map { ($0.number, $0) },
+                uniquingKeysWith: { first, _ in first }
+            )
+            for number in patch.removeNumbers ?? [] {
+                byNumber.removeValue(forKey: number)
+            }
+            for incoming in patch.upsertPlayers ?? [] {
+                if var current = byNumber[incoming.number] {
+                    current.playerName = incoming.playerName
+                    if !preserveFaceLinks { current.knownPersonID = nil }
+                    byNumber[incoming.number] = current
+                } else {
+                    byNumber[incoming.number] = RosterPlayer(
+                        number: incoming.number,
+                        playerName: incoming.playerName,
+                        knownPersonID: nil
+                    )
+                }
+            }
+            guard byNumber.count <= 1_000 else { throw Failure.invalidArguments }
+            let merged = byNumber.values.sorted { $0.number < $1.number }
+            finalRoster = preserveFaceLinks
+                ? merged
+                : merged.map { RosterPlayer(id: $0.id, number: $0.number, playerName: $0.playerName, knownPersonID: nil) }
+        } else {
+            finalRoster = preserveFaceLinks
+                ? existing.roster.sorted { $0.number < $1.number }
+                : existing.roster.sorted { $0.number < $1.number }.map {
+                    RosterPlayer(id: $0.id, number: $0.number, playerName: $0.playerName, knownPersonID: nil)
+                }
+        }
+
+        let oldByNumber = Dictionary(existing.roster.map { ($0.number, $0.playerName) }, uniquingKeysWith: { first, _ in first })
+        let newByNumber = Dictionary(finalRoster.map { ($0.number, $0.playerName) }, uniquingKeysWith: { first, _ in first })
+        let added = newByNumber.keys.filter { oldByNumber[$0] == nil }.count
+        let removed = oldByNumber.keys.filter { newByNumber[$0] == nil }.count
+        let renamed = newByNumber.filter { key, value in
+            if let previous = oldByNumber[key] { return previous != value }
+            return false
+        }.count
+        let preserved = finalRoster.filter { $0.knownPersonID != nil }.count
+
+        let updated = Team(
+            id: existing.id,
+            name: patch.name ?? existing.name,
+            primaryColor: patch.primaryColor ?? existing.primaryColor,
+            secondaryColor: updatedSecondary,
+            goalkeeperColor: updatedGoalkeeper,
+            sport: patch.sport ?? existing.effectiveSport,
+            roster: finalRoster,
+            createdAt: existing.createdAt,
+            updatedAt: Date()
+        )
+        return UpdateOutcome(
+            team: updated,
+            playersAdded: added,
+            playersUpdated: renamed,
+            playersRemoved: removed,
+            preservedFaceLinks: preserved
+        )
+    }
+
+    func update(arguments: [String: MCPJSONValue]) throws -> [String: MCPJSONValue] {
+        let configuration = try authorizationStore.load()
+        guard configuration.isEnabled, configuration.allowsTeamCreation == true else {
+            throw Failure.teamCreationDisabled
+        }
+        let patch = try Self.parseUpdatePatch(arguments)
+
+        let directory: URL
+        do { directory = try resolveDirectory() }
+        catch Failure.cloudLibraryUnavailable {
+            let scope = try resolvedReadScope()
+            let (existing, revision) = try readSingleTeam(id: patch.teamID, in: scope.url)
+            if let expected = patch.expectedRevision, expected != revision {
+                throw Failure.staleRevision
+            }
+            let outcome = try Self.apply(patch, to: existing, preserveFaceLinks: false)
+            return try MCPTeamReviewQueue(directory: resolveReviewDirectory()).submitUpdate(
+                team: outcome.team,
+                baseRevision: revision,
+                changes: [
+                    "playersAdded": .integer(Int64(outcome.playersAdded)),
+                    "playersUpdated": .integer(Int64(outcome.playersUpdated)),
+                    "playersRemoved": .integer(Int64(outcome.playersRemoved)),
+                ],
+                authorizationStore: authorizationStore
+            )
+        }
+
+        let reservation = try MCPProcessReservation.acquireFolder(directory)
+        defer { reservation.release() }
+        let descriptors = try openNoFollowDirectoryChain(directory, createIfMissing: false)
+        defer { descriptors.reversed().forEach { _ = Darwin.close($0) } }
+        let fd = descriptors.last!
+        let filename = patch.teamID.uuidString + ".json"
+        var info = stat()
+        guard Darwin.fstatat(fd, patch.teamID.uuidString + ".deleted", &info, AT_SYMLINK_NOFOLLOW) != 0,
+              errno == ENOENT else {
+            throw Failure.teamNotFound
+        }
+        let existingFD = Darwin.openat(fd, filename, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+        guard existingFD >= 0 else {
+            throw errno == ENOENT ? Failure.teamNotFound : Failure.storageUnavailable
+        }
+        let existingBytes: Data
+        let existing: Team
+        do {
+            let handle = FileHandle(fileDescriptor: existingFD, closeOnDealloc: true)
+            defer { try? handle.close() }
+            guard Darwin.fstat(existingFD, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG,
+                  info.st_nlink == 1, info.st_size <= 2_097_152,
+                  let bytes = try handle.read(upToCount: 2_097_153), bytes.count <= 2_097_152,
+                  let decoded = try? JSONDecoder().decode(Team.self, from: bytes),
+                  decoded.id == patch.teamID else {
+                throw Failure.storageUnavailable
+            }
+            existingBytes = bytes
+            existing = decoded
+        }
+
+        let currentRevision = Self.revision(for: existingBytes)
+        if let expected = patch.expectedRevision, expected != currentRevision {
+            throw Failure.staleRevision
+        }
+
+        let outcome = try Self.apply(patch, to: existing, preserveFaceLinks: true)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        let encoded = try encoder.encode(outcome.team)
+
+        let temporary = ".mcp-update-\(UUID().uuidString).tmp"
+        let output = Darwin.openat(fd, temporary, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
+        guard output >= 0 else { throw Failure.storageUnavailable }
+        defer { _ = Darwin.unlinkat(fd, temporary, 0) }
+        let handle = FileHandle(fileDescriptor: output, closeOnDealloc: true)
+        defer { try? handle.close() }
+        try handle.write(contentsOf: encoded)
+        try handle.synchronize()
+        try validate(configuration: configuration, directory: directory, descriptors: descriptors)
+        guard Darwin.renameat(fd, temporary, fd, filename) == 0 else {
+            throw Failure.storageUnavailable
+        }
+        DistributedNotificationCenter.default().postNotificationName(
+            NSNotification.Name(Self.didCreateNotification), object: nil, userInfo: nil, deliverImmediately: true)
+        return [
+            "teamID": .string(outcome.team.id.uuidString.lowercased()),
+            "name": .string(outcome.team.name),
+            "sport": .string(outcome.team.effectiveSport.rawValue),
+            "playerCount": .integer(Int64(outcome.team.roster.count)),
+            "updated": .bool(true),
+            "storage": .string("local"),
+            "revision": .string(Self.revision(for: encoded)),
+            "changes": .object([
+                "playersAdded": .integer(Int64(outcome.playersAdded)),
+                "playersUpdated": .integer(Int64(outcome.playersUpdated)),
+                "playersRemoved": .integer(Int64(outcome.playersRemoved)),
+                "preservedFaceLinks": .integer(Int64(outcome.preservedFaceLinks)),
+            ]),
+        ]
+    }
+
+    // MARK: - Filesystem & Encoding Helpers
+
+    private func openNoFollowDirectoryChain(_ directory: URL, createIfMissing: Bool) throws -> [Int32] {
+        var descriptors = [Darwin.open("/", O_RDONLY | O_DIRECTORY | O_CLOEXEC)]
+        guard descriptors[0] >= 0 else { throw Failure.storageUnavailable }
+        let components = directory.pathComponents.dropFirst()
+        for component in components {
+            let parent = descriptors.last!
+            if createIfMissing {
+                if Darwin.mkdirat(parent, component, 0o700) != 0 && errno != EEXIST {
+                    descriptors.reversed().forEach { _ = Darwin.close($0) }
+                    throw Failure.storageUnavailable
+                }
+            }
+            let next = Darwin.openat(parent, component, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+            guard next >= 0 else {
+                let err = errno
+                descriptors.reversed().forEach { _ = Darwin.close($0) }
+                if !createIfMissing && err == ENOENT {
+                    throw Failure.teamNotFound
+                }
+                throw Failure.storageUnavailable
+            }
+            descriptors.append(next)
+        }
+        return descriptors
+    }
+
+    private func readAllTeams(in directory: URL) throws -> (records: [(team: Team, revision: String)], undownloadedCount: Int) {
+        let descriptors: [Int32]
+        do {
+            descriptors = try openNoFollowDirectoryChain(directory, createIfMissing: false)
+        } catch Failure.teamNotFound {
+            return ([], 0)
+        }
+        defer { descriptors.reversed().forEach { _ = Darwin.close($0) } }
+        let fd = descriptors.last!
+
+        let entries: [String]
+        do {
+            entries = try FileManager.default.contentsOfDirectory(atPath: directory.path)
+        } catch {
+            throw Failure.storageUnavailable
+        }
+
+        var tombstoned = Set<UUID>()
+        var undownloadedCount = 0
+        for name in entries {
+            if name.hasSuffix(".deleted") {
+                let stem = String(name.dropLast(".deleted".count))
+                if let id = UUID(uuidString: stem) {
+                    tombstoned.insert(id)
+                }
+            } else if name.hasPrefix(".") && name.hasSuffix(".json.icloud") {
+                undownloadedCount += 1
+            }
+        }
+
+        let decoder = JSONDecoder()
+        var results: [(Team, String)] = []
+        for name in entries where name.hasSuffix(".json") {
+            let stem = String(name.dropLast(".json".count))
+            guard let id = UUID(uuidString: stem), !tombstoned.contains(id) else { continue }
+            guard let bytes = readRegularFile(named: name, in: fd),
+                  let team = try? decoder.decode(Team.self, from: bytes),
+                  team.id == id else { continue }
+            results.append((team, Self.revision(for: bytes)))
+        }
+        return (results, undownloadedCount)
+    }
+
+    private func readSingleTeam(id: UUID, in directory: URL) throws -> (team: Team, revision: String) {
+        let descriptors = try openNoFollowDirectoryChain(directory, createIfMissing: false)
+        defer { descriptors.reversed().forEach { _ = Darwin.close($0) } }
+        let fd = descriptors.last!
+
+        var info = stat()
+        if Darwin.fstatat(fd, id.uuidString + ".deleted", &info, AT_SYMLINK_NOFOLLOW) == 0 {
+            throw Failure.teamNotFound
+        }
+        guard errno == ENOENT else { throw Failure.storageUnavailable }
+
+        let filename = id.uuidString + ".json"
+        let fileFD = Darwin.openat(fd, filename, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+        guard fileFD >= 0 else {
+            throw errno == ENOENT ? Failure.teamNotFound : Failure.storageUnavailable
+        }
+        let handle = FileHandle(fileDescriptor: fileFD, closeOnDealloc: true)
+        defer { try? handle.close() }
+        guard Darwin.fstat(fileFD, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG,
+              info.st_nlink == 1, info.st_size <= 2_097_152,
+              let bytes = try handle.read(upToCount: 2_097_153), bytes.count <= 2_097_152,
+              let team = try? JSONDecoder().decode(Team.self, from: bytes),
+              team.id == id else {
+            throw Failure.storageUnavailable
+        }
+        return (team, Self.revision(for: bytes))
+    }
+
+    private func readRegularFile(named filename: String, in directoryFD: Int32) -> Data? {
+        let fileFD = Darwin.openat(directoryFD, filename, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+        guard fileFD >= 0 else { return nil }
+        let handle = FileHandle(fileDescriptor: fileFD, closeOnDealloc: true)
+        defer { try? handle.close() }
+        var info = stat()
+        guard Darwin.fstat(fileFD, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG,
+              info.st_nlink == 1, info.st_size <= 2_097_152,
+              let bytes = try? handle.read(upToCount: 2_097_153), bytes.count <= 2_097_152 else {
+            return nil
+        }
+        return bytes
+    }
+
+    static func revision(for data: Data) -> String {
+        let digest = SHA256.hash(data: data)
+        return "sha256:" + digest.map { String(format: "%02x", $0) }.joined()
     }
 
     private func validate(configuration: MCPAuthorizationConfiguration, directory: URL, descriptors: [Int32]) throws {
@@ -182,15 +806,83 @@ nonisolated struct MCPTeamLibrary: Sendable {
         }
     }
 
-    private func result(_ team: Team, created: Bool) -> [String: MCPJSONValue] {
-        ["teamID": .string(team.id.uuidString.lowercased()), "name": .string(team.name),
-         "playerCount": .integer(Int64(team.roster.count)), "created": .bool(created), "storage": .string("local")]
+    private func colorJSON(_ color: TeamKitColor) -> MCPJSONValue {
+        .object(["r": .number(color.r), "g": .number(color.g), "b": .number(color.b)])
     }
+
+    private func summaryJSON(_ team: Team, revision: String) -> MCPJSONValue {
+        var object: [String: MCPJSONValue] = [
+            "teamID": .string(team.id.uuidString.lowercased()),
+            "name": .string(team.name),
+            "sport": .string(team.effectiveSport.rawValue),
+            "primaryColor": colorJSON(team.primaryColor),
+            "playerCount": .integer(Int64(team.roster.count)),
+            "linkedFaceCount": .integer(Int64(team.roster.filter { $0.knownPersonID != nil }.count)),
+            "updatedAt": .string(ISO8601DateFormatter().string(from: team.updatedAt)),
+            "revision": .string(revision),
+        ]
+        if let secondary = team.secondaryColor { object["secondaryColor"] = colorJSON(secondary) }
+        if let goalkeeper = team.goalkeeperColor { object["goalkeeperColor"] = colorJSON(goalkeeper) }
+        return .object(object)
+    }
+
+    private func detailJSON(_ team: Team, revision: String, storage: String) -> [String: MCPJSONValue] {
+        var object: [String: MCPJSONValue] = [
+            "teamID": .string(team.id.uuidString.lowercased()),
+            "name": .string(team.name),
+            "sport": .string(team.effectiveSport.rawValue),
+            "primaryColor": colorJSON(team.primaryColor),
+            "playerCount": .integer(Int64(team.roster.count)),
+            "updatedAt": .string(ISO8601DateFormatter().string(from: team.updatedAt)),
+            "revision": .string(revision),
+            "storage": .string(storage),
+            "roster": .array(team.roster.sorted { $0.number < $1.number }.map { player in
+                .object([
+                    "number": .integer(Int64(player.number)),
+                    "playerName": .string(player.playerName),
+                    "hasLinkedFace": .bool(player.knownPersonID != nil),
+                ])
+            }),
+        ]
+        if let secondary = team.secondaryColor { object["secondaryColor"] = colorJSON(secondary) }
+        if let goalkeeper = team.goalkeeperColor { object["goalkeeperColor"] = colorJSON(goalkeeper) }
+        return object
+    }
+
+    private func result(_ team: Team, created: Bool, revision: String) -> [String: MCPJSONValue] {
+        [
+            "teamID": .string(team.id.uuidString.lowercased()),
+            "name": .string(team.name),
+            "sport": .string(team.effectiveSport.rawValue),
+            "playerCount": .integer(Int64(team.roster.count)),
+            "created": .bool(created),
+            "storage": .string("local"),
+            "revision": .string(revision),
+        ]
+    }
+}
+
+/// A queued MCP proposal awaiting in-app review (either a new team creation or an update to an existing team).
+nonisolated struct MCPTeamReviewProposal: Identifiable, Codable, Sendable {
+    enum Kind: String, Codable, Sendable {
+        case create
+        case update
+    }
+
+    let id: UUID
+    let kind: Kind
+    let team: Team
+    let baseRevision: String?
+    let submittedAt: Date
 }
 
 /// Local, immutable requests awaiting an in-app decision. The helper never touches iCloud.
 nonisolated struct MCPTeamReviewQueue: Sendable {
     let directory: URL
+
+    private var updatesDirectory: URL {
+        directory.appendingPathComponent("updates", isDirectory: true)
+    }
 
     static func defaultDirectory() throws -> URL {
         guard let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else {
@@ -223,6 +915,92 @@ nonisolated struct MCPTeamReviewQueue: Sendable {
                     : "This request has already been reviewed in Photo Agent.")]
     }
 
+    func submitUpdate(
+        team: Team,
+        baseRevision: String,
+        changes: [String: MCPJSONValue],
+        authorizationStore: MCPAuthorizationStore
+    ) throws -> [String: MCPJSONValue] {
+        let configuration = try authorizationStore.load()
+        guard configuration.isEnabled, configuration.allowsTeamCreation == true else {
+            throw MCPTeamLibrary.Failure.teamCreationDisabled
+        }
+
+        try FileManager.default.createDirectory(at: updatesDirectory, withIntermediateDirectories: true)
+
+        // Deterministic proposal ID from teamID + baseRevision + canonical updated content so retries are idempotent.
+        let fingerprintInput = [
+            team.id.uuidString.lowercased(),
+            baseRevision,
+            team.name,
+            team.effectiveSport.rawValue,
+            "\(team.primaryColor.r),\(team.primaryColor.g),\(team.primaryColor.b)",
+            team.secondaryColor.map { "\($0.r),\($0.g),\($0.b)" } ?? "",
+            team.goalkeeperColor.map { "\($0.r),\($0.g),\($0.b)" } ?? "",
+            team.roster.sorted { $0.number < $1.number }.map { "\($0.number):\($0.playerName)" }.joined(separator: "|"),
+        ].joined(separator: "\n")
+        let digest = Array(SHA256.hash(data: Data(fingerprintInput.utf8)))
+        let uuidBytes = (
+            digest[0], digest[1], digest[2], digest[3],
+            digest[4], digest[5], (digest[6] & 0x0F) | 0x50, digest[7],
+            (digest[8] & 0x3F) | 0x80, digest[9], digest[10], digest[11],
+            digest[12], digest[13], digest[14], digest[15]
+        )
+        let proposalID = UUID(uuid: uuidBytes)
+
+        let proposalFile = updatesDirectory.appendingPathComponent(proposalID.uuidString + ".json")
+        if !FileManager.default.fileExists(atPath: proposalFile.path) {
+            let existingEntries = (try? FileManager.default.contentsOfDirectory(at: updatesDirectory, includingPropertiesForKeys: nil)) ?? []
+            var pendingCount = 0
+            for entry in existingEntries where entry.pathExtension == "json" {
+                if let id = UUID(uuidString: entry.deletingPathExtension().lastPathComponent),
+                   try updateDecision(for: id) == nil {
+                    pendingCount += 1
+                }
+                guard pendingCount < 256 else { throw MCPTeamLibrary.Failure.reviewQueueFull }
+            }
+            let sanitized = Team(
+                id: team.id,
+                name: team.name,
+                primaryColor: team.primaryColor,
+                secondaryColor: team.secondaryColor,
+                goalkeeperColor: team.goalkeeperColor,
+                sport: team.effectiveSport,
+                roster: team.roster.map { RosterPlayer(id: $0.id, number: $0.number, playerName: $0.playerName, knownPersonID: nil) },
+                createdAt: team.createdAt,
+                updatedAt: team.updatedAt
+            )
+            let proposal = MCPTeamReviewProposal(
+                id: proposalID,
+                kind: .update,
+                team: sanitized,
+                baseRevision: baseRevision,
+                submittedAt: Date()
+            )
+            let data = try JSONEncoder().encode(proposal)
+            guard try authorizationStore.load() == configuration else {
+                throw MCPTeamLibrary.Failure.teamCreationDisabled
+            }
+            try data.write(to: proposalFile, options: .atomic)
+        }
+
+        let status = try updateDecision(for: proposalID) ?? "awaiting_confirmation"
+        return [
+            "teamID": .string(team.id.uuidString.lowercased()),
+            "proposalID": .string(proposalID.uuidString.lowercased()),
+            "name": .string(team.name),
+            "sport": .string(team.effectiveSport.rawValue),
+            "playerCount": .integer(Int64(team.roster.count)),
+            "status": .string(status),
+            "updated": .bool(status == "accepted"),
+            "storage": .string("app-managed"),
+            "changes": .object(changes),
+            "nextAction": .string(status == "awaiting_confirmation"
+                ? "Open Teams in Photo Agent, choose Review Imports, inspect the proposed changes and click Apply Update. The app updates the team in your local or iCloud library while preserving linked faces. Retry this call with the same arguments to check the outcome."
+                : "This update request has already been reviewed in Photo Agent."),
+        ]
+    }
+
     func pending() throws -> [Team] {
         guard FileManager.default.fileExists(atPath: directory.path) else { return [] }
         let entries = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
@@ -241,8 +1019,66 @@ nonisolated struct MCPTeamReviewQueue: Sendable {
         return teams.sorted { $0.createdAt < $1.createdAt }
     }
 
+    func pendingProposals() throws -> [MCPTeamReviewProposal] {
+        var proposals = try pending().map { team in
+            MCPTeamReviewProposal(
+                id: team.id,
+                kind: .create,
+                team: team,
+                baseRevision: nil,
+                submittedAt: team.createdAt
+            )
+        }
+        if FileManager.default.fileExists(atPath: updatesDirectory.path) {
+            let entries = try FileManager.default.contentsOfDirectory(at: updatesDirectory, includingPropertiesForKeys: nil)
+            for entry in entries where entry.pathExtension == "json" {
+                guard let id = UUID(uuidString: entry.deletingPathExtension().lastPathComponent),
+                      try updateDecision(for: id) == nil else { continue }
+                guard proposals.count < 512 else { throw MCPTeamLibrary.Failure.storageUnavailable }
+                let data = try read(entry, limit: 2_097_152)
+                let proposal = try JSONDecoder().decode(MCPTeamReviewProposal.self, from: data)
+                guard proposal.id == id,
+                      proposal.kind == .update,
+                      proposal.team.roster.allSatisfy({ $0.knownPersonID == nil }) else {
+                    throw MCPTeamLibrary.Failure.invalidArguments
+                }
+                proposals.append(proposal)
+            }
+        }
+        return proposals.sorted { $0.submittedAt < $1.submittedAt }
+    }
+
     func decision(for id: UUID) throws -> String? {
-        let url = receiptURL(id)
+        try readDecision(at: receiptURL(id))
+    }
+
+    func updateDecision(for proposalID: UUID) throws -> String? {
+        try readDecision(at: updateReceiptURL(proposalID))
+    }
+
+    /// Called only by the app following a local UI decision, never exposed as an MCP tool.
+    func finish(_ team: Team, accepted: Bool) throws {
+        try writeDecision(at: receiptURL(team.id), accepted: accepted)
+    }
+
+    func finishProposal(_ proposal: MCPTeamReviewProposal, accepted: Bool) throws {
+        switch proposal.kind {
+        case .create:
+            try finish(proposal.team, accepted: accepted)
+        case .update:
+            try writeDecision(at: updateReceiptURL(proposal.id), accepted: accepted)
+        }
+    }
+
+    private func receiptURL(_ id: UUID) -> URL {
+        directory.appendingPathComponent(id.uuidString + ".decision")
+    }
+
+    private func updateReceiptURL(_ id: UUID) -> URL {
+        updatesDirectory.appendingPathComponent(id.uuidString + ".decision")
+    }
+
+    private func readDecision(at url: URL) throws -> String? {
         var info = stat()
         if Darwin.lstat(url.path, &info) != 0 {
             guard errno == ENOENT else { throw MCPTeamLibrary.Failure.storageUnavailable }
@@ -255,18 +1091,13 @@ nonisolated struct MCPTeamReviewQueue: Sendable {
         return status
     }
 
-    /// Called only by the app following a local UI decision, never exposed as an MCP tool.
-    func finish(_ team: Team, accepted: Bool) throws {
+    private func writeDecision(at url: URL, accepted: Bool) throws {
         let requested = accepted ? "accepted" : "rejected"
-        if let existing = try decision(for: team.id) {
+        if let existing = try readDecision(at: url) {
             guard existing == requested else { throw MCPTeamLibrary.Failure.teamAlreadyExists }
             return
         }
-        try Data(requested.utf8).write(to: receiptURL(team.id), options: .atomic)
-    }
-
-    private func receiptURL(_ id: UUID) -> URL {
-        directory.appendingPathComponent(id.uuidString + ".decision")
+        try Data(requested.utf8).write(to: url, options: .atomic)
     }
 
     private func read(_ url: URL, limit: Int) throws -> Data {

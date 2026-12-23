@@ -66,6 +66,22 @@ nonisolated enum TeamSport: String, Codable, Sendable, CaseIterable {
         case .other: "Other"
         }
     }
+
+    /// SF Symbol representing this sport category across lists, filters, and pickers.
+    var symbolName: String {
+        switch self {
+        case .football: "soccerball"
+        case .handball: "figure.handball"
+        case .basketball: "basketball"
+        case .iceHockey: "hockey.puck"
+        case .volleyball: "volleyball"
+        case .rugby: "figure.rugby"
+        case .americanFootball: "football"
+        case .athletics: "figure.run"
+        case .cycling: "figure.outdoor.cycle"
+        case .other: "sportscourt"
+        }
+    }
 }
 
 /// A team in the reusable, iCloud-synced Teams library.
@@ -116,6 +132,53 @@ nonisolated struct Team: Codable, Identifiable, Sendable {
     /// Find the roster entry for a given number, if any.
     func player(forNumber number: Int) -> RosterPlayer? {
         roster.first { $0.number == number }
+    }
+
+    /// Returns a copy of `incoming` with `knownPersonID` links preserved from `existing`.
+    /// Matches unique normalized player names first (so jersey number changes keep their face link),
+    /// then falls back to unclaimed matching jersey numbers (so spelling fixes keep their face link).
+    static func preservingFaceLinks(
+        in incoming: [RosterPlayer],
+        from existing: [RosterPlayer]
+    ) -> [RosterPlayer] {
+        let linkedExisting = existing.filter { $0.knownPersonID != nil }
+        guard !linkedExisting.isEmpty else { return incoming }
+
+        func normalized(_ name: String) -> String {
+            name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        }
+
+        let byName = Dictionary(grouping: linkedExisting) { normalized($0.playerName) }
+        var claimedExistingIDs = Set<UUID>()
+        var result = incoming
+
+        // Pass 1: unique normalized name match
+        for index in result.indices where result[index].knownPersonID == nil {
+            let key = normalized(result[index].playerName)
+            guard !key.isEmpty,
+                  let matches = byName[key],
+                  matches.count == 1,
+                  let match = matches.first,
+                  !claimedExistingIDs.contains(match.id),
+                  let personID = match.knownPersonID else { continue }
+            result[index].knownPersonID = personID
+            claimedExistingIDs.insert(match.id)
+        }
+
+        // Pass 2: unclaimed matching jersey number (preserves link across spelling corrections)
+        let byNumber = Dictionary(
+            linkedExisting.map { ($0.number, $0) },
+            uniquingKeysWith: { first, _ in first }
+        )
+        for index in result.indices where result[index].knownPersonID == nil {
+            guard let match = byNumber[result[index].number],
+                  !claimedExistingIDs.contains(match.id),
+                  let personID = match.knownPersonID else { continue }
+            result[index].knownPersonID = personID
+            claimedExistingIDs.insert(match.id)
+        }
+
+        return result
     }
 }
 

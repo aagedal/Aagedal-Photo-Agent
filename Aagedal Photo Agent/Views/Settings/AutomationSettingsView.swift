@@ -142,12 +142,12 @@ struct AutomationSettingsView: View {
                     ? "Authenticated client review is available while Photo Agent is running. Opening a request grants no transcription or face scan consent."
                     : "Client review requires the running app and its matching signed helper. You can also review retained requests below.")
                     .font(.caption).foregroundStyle(.secondary)
-                Toggle("Allow team creation", isOn: Binding(
+                Toggle("Allow team creation and updates", isOn: Binding(
                     get: { model.configuration.allowsTeamCreation == true },
                     set: { model.setTeamCreation($0) }
                 ))
                 .disabled(!model.configuration.isEnabled)
-                Text("Allows AI clients to add teams and player rosters. With Teams iCloud sync enabled, review each import in Teams → Review Imports before it is added and synced. Existing teams are never replaced.")
+                Text("Allows AI clients to add teams and update existing player rosters while preserving linked faces. With Teams iCloud sync enabled, review each addition or update in Teams → Review Imports before it is saved and synced.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             } header: {

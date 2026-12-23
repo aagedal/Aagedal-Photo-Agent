@@ -104,3 +104,230 @@ nonisolated enum SportsCaptionNumberResolver {
         return numbers.sorted().map(String.init).joined(separator: ", ")
     }
 }
+
+/// Portable JSON envelope for sharing one or more teams between Photo Agent installations.
+/// Personal face links (`knownPersonID`) are stripped on export and ignored on import so
+/// colleagues never receive broken UUIDs from another user's Known People database.
+nonisolated struct TeamLibraryBundle: Codable, Sendable {
+    static let currentSchemaVersion = 1
+
+    let schemaVersion: Int
+    let exportedAt: Date
+    let teams: [Team]
+
+    enum BundleError: LocalizedError, Equatable {
+        case unsupportedSchemaVersion(Int)
+        case invalidFormat
+        case emptyBundle
+
+        var errorDescription: String? {
+            switch self {
+            case .unsupportedSchemaVersion(let version):
+                "This teams file uses a newer format (version \(version)) than this version of Photo Agent supports."
+            case .invalidFormat:
+                "The selected file is not a valid Photo Agent teams export."
+            case .emptyBundle:
+                "The selected file does not contain any teams."
+            }
+        }
+    }
+
+    enum ImportConflictStrategy: String, CaseIterable, Identifiable, Sendable {
+        case updateExistingPreservingFaces
+        case skipExisting
+        case importAsNewCopies
+
+        var id: String { rawValue }
+
+        var title: String {
+            switch self {
+            case .updateExistingPreservingFaces: "Update existing (keep face links)"
+            case .skipExisting: "Skip existing teams"
+            case .importAsNewCopies: "Import as new copies"
+            }
+        }
+    }
+
+    /// Strips local Known People face links and normalizes roster order for portable sharing.
+    static func sanitizedForSharing(_ team: Team) -> Team {
+        let portableRoster = team.roster
+            .sorted { ($0.number, $0.playerName) < ($1.number, $1.playerName) }
+            .map { RosterPlayer(id: $0.id, number: $0.number, playerName: $0.playerName, knownPersonID: nil) }
+        return Team(
+            id: team.id,
+            name: team.name,
+            primaryColor: team.primaryColor,
+            secondaryColor: team.secondaryColor,
+            goalkeeperColor: team.goalkeeperColor,
+            sport: team.effectiveSport,
+            roster: portableRoster,
+            createdAt: team.createdAt,
+            updatedAt: team.updatedAt
+        )
+    }
+
+    static func exportData(for teams: [Team], exportedAt: Date = Date()) throws -> Data {
+        let sorted = teams
+            .map(sanitizedForSharing)
+            .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+        let bundle = TeamLibraryBundle(
+            schemaVersion: currentSchemaVersion,
+            exportedAt: exportedAt,
+            teams: sorted
+        )
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        encoder.dateEncodingStrategy = .iso8601
+        return try encoder.encode(bundle)
+    }
+
+    /// Decodes a `TeamLibraryBundle`, a bare `[Team]` array, or a single `Team` JSON file.
+    /// Supports both ISO-8601 dates (bundle export) and default Foundation dates (raw team JSON files).
+    static func decodeTeams(from data: Data) throws -> [Team] {
+        let isoDecoder = JSONDecoder()
+        isoDecoder.dateDecodingStrategy = .iso8601
+        let defaultDecoder = JSONDecoder()
+
+        for decoder in [isoDecoder, defaultDecoder] {
+            if let bundle = try? decoder.decode(TeamLibraryBundle.self, from: data) {
+                guard bundle.schemaVersion <= currentSchemaVersion else {
+                    throw BundleError.unsupportedSchemaVersion(bundle.schemaVersion)
+                }
+                let sanitized = deduplicated(bundle.teams.map(sanitizedForSharing))
+                guard !sanitized.isEmpty else { throw BundleError.emptyBundle }
+                return sanitized
+            }
+        }
+        for decoder in [isoDecoder, defaultDecoder] {
+            if let array = try? decoder.decode([Team].self, from: data) {
+                let sanitized = deduplicated(array.map(sanitizedForSharing))
+                guard !sanitized.isEmpty else { throw BundleError.emptyBundle }
+                return sanitized
+            }
+        }
+        for decoder in [isoDecoder, defaultDecoder] {
+            if let single = try? decoder.decode(Team.self, from: data) {
+                return [sanitizedForSharing(single)]
+            }
+        }
+        throw BundleError.invalidFormat
+    }
+
+    /// Finds an existing library team that matches `incoming` either by UUID or by
+    /// case-insensitive `(name, effectiveSport)` when the name is non-empty.
+    static func matchingExistingTeam(for incoming: Team, in existing: [Team]) -> Team? {
+        if let exact = existing.first(where: { $0.id == incoming.id }) {
+            return exact
+        }
+        let normalizedName = incoming.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !normalizedName.isEmpty else { return nil }
+        return existing.first {
+            $0.effectiveSport == incoming.effectiveSport
+                && $0.name.trimmingCharacters(in: .whitespacesAndNewlines)
+                    .caseInsensitiveCompare(normalizedName) == .orderedSame
+        }
+    }
+
+    /// Produces the final list of `Team` records to upsert into `RosterStore` according to `strategy`.
+    static func prepareImport(
+        _ incoming: [Team],
+        existing: [Team],
+        strategy: ImportConflictStrategy,
+        now: Date = Date()
+    ) -> [Team] {
+        var workingExisting = existing
+        var toUpsert: [Team] = []
+
+        for raw in incoming {
+            let clean = sanitizedForSharing(raw)
+            let match = matchingExistingTeam(for: clean, in: workingExisting)
+            switch strategy {
+            case .skipExisting:
+                if match != nil { continue }
+                let ready = Team(
+                    id: clean.id,
+                    name: clean.name,
+                    primaryColor: clean.primaryColor,
+                    secondaryColor: clean.secondaryColor,
+                    goalkeeperColor: clean.goalkeeperColor,
+                    sport: clean.effectiveSport,
+                    roster: clean.roster,
+                    createdAt: clean.createdAt,
+                    updatedAt: now
+                )
+                toUpsert.append(ready)
+                workingExisting.append(ready)
+
+            case .updateExistingPreservingFaces:
+                if let match {
+                    let mergedRoster = Team.preservingFaceLinks(in: clean.roster, from: match.roster)
+                    let updated = Team(
+                        id: match.id,
+                        name: clean.name,
+                        primaryColor: clean.primaryColor,
+                        secondaryColor: clean.secondaryColor,
+                        goalkeeperColor: clean.goalkeeperColor,
+                        sport: clean.effectiveSport,
+                        roster: mergedRoster,
+                        createdAt: match.createdAt,
+                        updatedAt: now
+                    )
+                    toUpsert.append(updated)
+                    if let idx = workingExisting.firstIndex(where: { $0.id == match.id }) {
+                        workingExisting[idx] = updated
+                    }
+                } else {
+                    let ready = Team(
+                        id: clean.id,
+                        name: clean.name,
+                        primaryColor: clean.primaryColor,
+                        secondaryColor: clean.secondaryColor,
+                        goalkeeperColor: clean.goalkeeperColor,
+                        sport: clean.effectiveSport,
+                        roster: clean.roster,
+                        createdAt: clean.createdAt,
+                        updatedAt: now
+                    )
+                    toUpsert.append(ready)
+                    workingExisting.append(ready)
+                }
+
+            case .importAsNewCopies:
+                let needsNewID = match != nil
+                let copyRoster = needsNewID
+                    ? clean.roster.map { RosterPlayer(id: UUID(), number: $0.number, playerName: $0.playerName, knownPersonID: nil) }
+                    : clean.roster
+                let ready = Team(
+                    id: needsNewID ? UUID() : clean.id,
+                    name: clean.name,
+                    primaryColor: clean.primaryColor,
+                    secondaryColor: clean.secondaryColor,
+                    goalkeeperColor: clean.goalkeeperColor,
+                    sport: clean.effectiveSport,
+                    roster: copyRoster,
+                    createdAt: needsNewID ? now : clean.createdAt,
+                    updatedAt: now
+                )
+                toUpsert.append(ready)
+                workingExisting.append(ready)
+            }
+        }
+        return toUpsert
+    }
+
+    private static func deduplicated(_ teams: [Team]) -> [Team] {
+        var byID: [UUID: Team] = [:]
+        var order: [UUID] = []
+        for team in teams {
+            if let existing = byID[team.id] {
+                if team.updatedAt >= existing.updatedAt {
+                    byID[team.id] = team
+                }
+            } else {
+                byID[team.id] = team
+                order.append(team.id)
+            }
+        }
+        return order.compactMap { byID[$0] }
+    }
+}
