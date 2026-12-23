@@ -116,6 +116,8 @@ actor FFmpegWhisperJobRunner {
         try Task.checkCancellation()
         do { try process.run() }
         catch { throw FFmpegWhisperJobError.launchFailed }
+        ActiveSubprocessRegistry.shared.register(process)
+        defer { ActiveSubprocessRegistry.shared.unregister(process) }
         let clock = ContinuousClock()
         let deadline = clock.now.advanced(by: .seconds(request.timeoutSeconds))
         do {

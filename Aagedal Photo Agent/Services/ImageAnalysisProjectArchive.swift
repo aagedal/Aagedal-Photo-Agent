@@ -446,7 +446,7 @@ nonisolated enum ImageAnalysisProjectArchive {
         guard let enumerator = FileManager.default.enumerator(
             at: directory,
             includingPropertiesForKeys: [.isRegularFileKey, .isSymbolicLinkKey],
-            options: [.skipsPackageDescendants]
+            options: []
         ) else { return [] }
         var files: [URL] = []
         for case let url as URL in enumerator {
@@ -563,8 +563,9 @@ nonisolated enum ImageAnalysisProjectArchive {
         }
 
         for fileURL in try regularFilesRecursively(in: payloadRoot) {
-            let suffix = String(fileURL.path.dropFirst(payloadRoot.path.count))
-                .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+            guard let suffix = relativePath(of: fileURL, inside: payloadRoot) else {
+                throw ArchiveError.unsafePath(fileURL.lastPathComponent)
+            }
             guard declaredPaths.contains(suffix) else {
                 throw ArchiveError.unexpectedPayloadFile(suffix)
             }

@@ -68,6 +68,32 @@ struct FullScreenShortcutTests {
         }
     }
 
+    @Test("Hold-D (.cropOnly) preserves local mask Anonymizer redactions while muting tonal adjustments")
+    func cropOnlyPreservesLocalAnonymizerRedactions() throws {
+        var mask = MaskAdjustment(name: "Blurred Face", geometry: EllipseMaskGeometry())
+        mask.exposure = 1.5
+        mask.saturation = 30
+        mask.anonymizer = AnonymizerSettings(amount: 80)
+
+        var tonalOnlyMask = MaskAdjustment(name: "Sky", geometry: EllipseMaskGeometry())
+        tonalOnlyMask.exposure = -1.0
+
+        var settings = CameraRawSettings()
+        settings.exposure2012 = 0.8
+        settings.localAdjustments = [mask, tonalOnlyMask]
+
+        let projected = try #require(
+            FullScreenEditRenderMode.cropOnly.projectedSettings(from: settings, isNativeHDR: false)
+        )
+        #expect(projected.exposure2012 == nil)
+        let keptMasks = try #require(projected.localAdjustments)
+        #expect(keptMasks.count == 1)
+        #expect(keptMasks[0].id == mask.id)
+        #expect(keptMasks[0].anonymizer?.amount == 80)
+        #expect(keptMasks[0].exposure == nil)
+        #expect(keptMasks[0].saturation == nil)
+    }
+
     @Test("Rating stars and color-label choices remain semantic buttons")
     func accessibleRatingAndLabelControls() throws {
         let workspace = URL(fileURLWithPath: #filePath)

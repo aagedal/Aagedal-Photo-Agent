@@ -74,6 +74,39 @@ nonisolated enum FTPUploadRedaction {
         }
         return result
     }
+
+    /// Returns URLs whose `.xmp` sidecar (or evicted `.icloud` placeholder) exists on disk
+    /// and could own Develop settings for `url`, yet failed to read or parse. Callers must
+    /// fail closed for as-is uploads rather than assuming the unreadable sidecar had no Anonymizer.
+    @concurrent
+    static func unverifiableSidecarURLs(_ urls: [URL]) async -> Set<URL> {
+        let sidecarService = XMPSidecarService()
+        var unverifiable: Set<URL> = []
+        for url in urls {
+            if Task.isCancelled { break }
+            guard !PhotoSidecarOwnership.stemSidecarDevelopBelongsToRawSibling(of: url) else {
+                continue
+            }
+            let sidecarURL = sidecarService.sidecarURL(for: url)
+            let existsLocally = FileManager.default.fileExists(atPath: sidecarURL.path)
+            let evictedPlaceholder = sidecarURL.deletingLastPathComponent()
+                .appendingPathComponent(".\(sidecarURL.lastPathComponent).icloud")
+            let existsAsPlaceholder = !existsLocally && FileManager.default.fileExists(atPath: evictedPlaceholder.path)
+            guard existsLocally || existsAsPlaceholder else { continue }
+            if existsAsPlaceholder {
+                unverifiable.insert(url)
+                continue
+            }
+            guard let data = try? Data(contentsOf: sidecarURL),
+                  !data.isEmpty,
+                  (try? XMLDocument(data: data)) != nil,
+                  sidecarService.loadSidecar(fromData: data, imageAspect: { ImagePixelAspect.aspect(at: url) }) != nil else {
+                unverifiable.insert(url)
+                continue
+            }
+        }
+        return unverifiable
+    }
 }
 
 /// Immutable file facts used to create one upload-history entry after filesystem work has
@@ -894,11 +927,12 @@ final class FTPViewModel {
             // in-memory CameraRaw first, the XMP sidecar for RAW files): they are the render
             // inputs, and they decide which files are redacted and must not go out as-is.
             var metadataMap: [URL: IPTCMetadata] = [:]
+            var embeddedReadFailed = false
             do {
                 metadataMap = try await readService.readBatchFullMetadata(urls: urls)
             } catch {
                 guard self.ownsUpload(generation) else { return }
-                // Continue without embedded metadata; live and sidecar settings still apply.
+                embeddedReadFailed = true
             }
             guard self.ownsUpload(generation) else { return }
             let embeddedMap = metadataMap
@@ -926,6 +960,30 @@ final class FTPViewModel {
                 ])
             })
             let effectiveRenderURLs = renderURLs.union(redactedURLs)
+
+            // Fail closed: any file headed for an as-is upload whose embedded metadata or
+            // existing .xmp sidecar could not be verified must not bypass Anonymizer redaction.
+            let asIsCandidates = urls.filter { !effectiveRenderURLs.contains($0) }
+            if !asIsCandidates.isEmpty {
+                let unverifiableSidecars = await FTPUploadRedaction.unverifiableSidecarURLs(asIsCandidates)
+                guard self.ownsUpload(generation) else { return }
+                let blockedAsIs = asIsCandidates.filter { url in
+                    unverifiableSidecars.contains(url)
+                        || (embeddedReadFailed && !SupportedImageFormats.isRaw(url: url))
+                }
+                if !blockedAsIs.isEmpty {
+                    let names = blockedAsIs.map(\.lastPathComponent).joined(separator: ", ")
+                    self.errorMessages = [
+                        "Could not verify redaction status for \(names). Unreadable metadata or XMP sidecars cannot be uploaded as-is; enable rendering or fix the unreadable metadata before uploading."
+                    ]
+                    self.showStopped(
+                        connection: connection,
+                        selectedFileNames: urls.map(\.lastPathComponent),
+                        sources: urls
+                    )
+                    return
+                }
+            }
             let renderTargets = urls.filter { effectiveRenderURLs.contains($0) }
             self.renderTotalCount = renderTargets.count
             if renderTargets.isEmpty {

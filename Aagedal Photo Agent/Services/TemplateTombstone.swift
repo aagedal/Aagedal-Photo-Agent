@@ -52,8 +52,12 @@ nonisolated struct TemplateTombstone: Codable, Sendable {
         try CloudCoordinatedIO.ensureDirectory(dst)
         guard CloudCoordinatedIO.itemExists(at: src) else { return }
         for item in try CloudCoordinatedIO.contentsOfDirectory(at: src) {
+            let itemValues = CloudCoordinatedIO.resourceValues(
+                at: item, forKeys: [.isDirectoryKey, .isSymbolicLinkKey, .contentModificationDateKey]
+            )
+            if itemValues?.isSymbolicLink == true { continue }
             let target = dst.appendingPathComponent(item.lastPathComponent)
-            if CloudCoordinatedIO.resourceValues(at: item, forKeys: [.isDirectoryKey])?.isDirectory == true {
+            if itemValues?.isDirectory == true {
                 try mergeCopyHonoringDeletions(from: item, to: target)
                 continue
             }
@@ -62,18 +66,36 @@ nonisolated struct TemplateTombstone: Codable, Sendable {
                hides(item, marker: url(for: id, in: src)) || hides(item, marker: url(for: id, in: dst)) {
                 continue
             }
-            if CloudCoordinatedIO.itemExists(at: target) {
-                guard let sourceDate = modificationDate(of: item),
+            let sourceDate = itemValues?.contentModificationDate
+            let preflightTargetExists = CloudCoordinatedIO.itemExists(at: target)
+            if preflightTargetExists {
+                guard let sourceDate,
                       let targetDate = modificationDate(of: target),
                       sourceDate > targetDate else { continue }
             }
-            try CloudCoordinatedIO.writeData(CloudCoordinatedIO.readData(at: item), to: target)
+            let payload = try CloudCoordinatedIO.readData(at: item)
+            try CloudCoordinatedIO.coordinateWrite(target, options: .forReplacing) { dest in
+                if CloudCoordinatedIO.itemExists(at: dest) {
+                    let currentTargetDate = try? dest.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
+                    guard let sourceDate, let currentTargetDate, sourceDate > currentTargetDate else {
+                        return
+                    }
+                } else if preflightTargetExists {
+                    return
+                }
+                try payload.write(to: dest, options: .atomic)
+            }
             if item.pathExtension.lowercased() == fileExtension, let id,
                let deletedAt = deletionDate(at: target) {
                 let file = dst.appendingPathComponent("\(id.uuidString).json")
-                if CloudCoordinatedIO.itemExists(at: file),
-                   let written = modificationDate(of: file), written <= deletedAt {
-                    try CloudCoordinatedIO.removeItem(at: file)
+                if CloudCoordinatedIO.itemExists(at: file) {
+                    try CloudCoordinatedIO.coordinateWrite(file, options: .forDeleting) { dest in
+                        guard FileManager.default.fileExists(atPath: dest.path) else { return }
+                        let written = try? dest.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
+                        if let written, written <= deletedAt {
+                            try FileManager.default.removeItem(at: dest)
+                        }
+                    }
                 }
             }
         }

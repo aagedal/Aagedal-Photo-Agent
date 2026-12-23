@@ -359,10 +359,11 @@ nonisolated final class SwiftExifWriteEngine: MetadataWriteEngine, MetadataField
                 if intended.latitude == nil || intended.longitude == nil {
                     fields[.gpsLatitude] = ""; fields[.gpsLongitude] = ""
                 }
-                attempted = true
                 try self.writeFieldsToFile(fields,
                     structuredData: StructuredWriteData(editorial: EditorialStructuredWriteData(metadata: intended)),
-                    url: url, completeEditorial: intended)
+                    url: url, completeEditorial: intended, beforePublication: {
+                        attempted = true
+                    })
                 let beforeRead = try await SourceImageRevision.capture(at: url)
                 let actual = try readMetadata(from: url)
                 let metadata = iptcMetadataFromDict(actual.asMetadataDict(fileURL: url))

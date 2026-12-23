@@ -296,12 +296,40 @@ nonisolated enum FullScreenEditRenderMode: Equatable, Hashable, Sendable {
             projected.toneCurve = nil
             projected.hslAdjustments = nil
             projected.filmEmulation = nil
-            projected.localAdjustments = nil
-            projected.layerOrder = nil
+            // Keep local masks that carry an active Anonymizer redaction, stripping their
+            // tonal/color adjustments so holding D never exposes redacted faces or regions.
+            let preservedRedactions: [MaskAdjustment] = (projected.localAdjustments ?? []).compactMap { mask in
+                guard mask.enabled, mask.anonymizer?.isEmpty == false else { return nil }
+                var redactionOnly = mask
+                redactionOnly.exposure = nil
+                redactionOnly.contrast = nil
+                redactionOnly.highlights = nil
+                redactionOnly.shadows = nil
+                redactionOnly.whites = nil
+                redactionOnly.blacks = nil
+                redactionOnly.saturation = nil
+                redactionOnly.vibrance = nil
+                redactionOnly.temperature = nil
+                redactionOnly.tint = nil
+                redactionOnly.colorTransform = nil
+                return redactionOnly
+            }
+            projected.localAdjustments = preservedRedactions.isEmpty ? nil : preservedRedactions
+            if let existingOrder = projected.layerOrder {
+                let keptMaskIDs = Set(preservedRedactions.map(\.id))
+                let filteredOrder = existingOrder.filter { ref in
+                    switch ref {
+                    case .global, .watermark: return true
+                    case .mask(let id): return keptMaskIDs.contains(id)
+                    }
+                }
+                projected.layerOrder = filteredOrder.isEmpty ? nil : filteredOrder
+            }
 
             let hasPreservedGeometryOrOverlay =
                 projected.crop?.isEffectiveCrop == true
                 || projected.anonymizer?.isEmpty == false
+                || projected.localAdjustments?.isEmpty == false
                 || projected.watermarkLayers?.isEmpty == false
             guard hasPreservedGeometryOrOverlay else { return nil }
             return FullScreenImageCache.hdrNormalized(projected, isNativeHDR: isNativeHDR)

@@ -2174,6 +2174,26 @@ struct FTPEditHandoffTests {
         #expect(!FTPUploadRedaction.isRedacted([off, nil]))
     }
 
+    @Test("Unreadable or corrupt XMP sidecars are flagged as unverifiable for as-is upload fail-closed")
+    func unverifiableSidecarFailsClosed() async throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ftp-unverifiable-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let cleanPhoto = dir.appendingPathComponent("clean.jpg")
+        try Data([0xFF, 0xD8, 0xFF, 0xD9]).write(to: cleanPhoto)
+
+        let corruptPhoto = dir.appendingPathComponent("corrupt.jpg")
+        try Data([0xFF, 0xD8, 0xFF, 0xD9]).write(to: corruptPhoto)
+        let corruptSidecar = dir.appendingPathComponent("corrupt.xmp")
+        try Data("not valid xml <<<".utf8).write(to: corruptSidecar)
+
+        let flagged = await FTPUploadRedaction.unverifiableSidecarURLs([cleanPhoto, corruptPhoto])
+        #expect(!flagged.contains(cleanPhoto))
+        #expect(flagged.contains(corruptPhoto))
+    }
+
     @Test("A redacted photo always renders: skip-edited, RAW-as-is and unedited JPEGs alike")
     func redactedAlwaysRenders() {
         var jpeg = UploadFileInfo(isRaw: false, hasDevelop: true, hasCrop: false)

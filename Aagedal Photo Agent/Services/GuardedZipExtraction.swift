@@ -76,7 +76,9 @@ nonisolated enum GuardedZipExtraction {
         isCancelled: @escaping @Sendable () -> Bool = { Task.isCancelled }
     ) throws {
         if isCancelled() { throw CancellationError() }
-        let summary = try preflight(archive, limits: limits)
+        let snapshot = try snapshotArchive(archive, maxBytes: limits.maxTotalBytes)
+        defer { try? FileManager.default.removeItem(at: snapshot.deletingLastPathComponent()) }
+        let summary = try preflight(snapshot, limits: limits)
         if let available = availableBytes(destination) {
             let usable = max(0, available - reservedFreeBytes)
             if summary.declaredUncompressedBytes > usable {
@@ -90,12 +92,73 @@ nonisolated enum GuardedZipExtraction {
         let slack = max(Int64(1_048_576), summary.declaredUncompressedBytes / 100)
         let (byteCap, overflowed) = summary.declaredUncompressedBytes.addingReportingOverflow(slack)
         try runWatched(
-            arguments: ["-x", "-k", archive.path, destination.path],
+            arguments: ["-x", "-k", snapshot.path, destination.path],
             destination: destination,
             byteCap: overflowed ? limits.maxTotalBytes : min(limits.maxTotalBytes, byteCap),
             entryCap: limits.maxEntries,
             isCancelled: isCancelled
         )
+    }
+
+    /// Copies the source archive via `O_NOFOLLOW` into a private `0o700` staging directory so
+    /// preflight and `ditto` inspect and extract the exact same bytes (closing shared-volume TOCTOU).
+    private static func snapshotArchive(_ archive: URL, maxBytes: Int64) throws -> URL {
+        let compressedCap = max(maxBytes, 16 * 1_048_576)
+        let fd = Darwin.open(archive.path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
+        guard fd >= 0 else { throw ExtractionError.notAZipArchive }
+        defer { Darwin.close(fd) }
+        var info = stat()
+        guard fstat(fd, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG else {
+            throw ExtractionError.notAZipArchive
+        }
+        if Int64(info.st_size) > compressedCap {
+            throw ExtractionError.tooLarge(limit: maxBytes)
+        }
+        let stageDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("apa-zip-stage-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(
+            at: stageDir,
+            withIntermediateDirectories: true,
+            attributes: [.posixPermissions: 0o700]
+        )
+        let stagedFile = stageDir.appendingPathComponent("archive.zip")
+        let outFD = Darwin.open(stagedFile.path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
+        guard outFD >= 0 else {
+            try? FileManager.default.removeItem(at: stageDir)
+            throw ExtractionError.notAZipArchive
+        }
+        defer { Darwin.close(outFD) }
+        var buffer = [UInt8](repeating: 0, count: 65_536)
+        var copied: Int64 = 0
+        while true {
+            let bytesRead = buffer.withUnsafeMutableBytes { ptr in
+                Darwin.read(fd, ptr.baseAddress, ptr.count)
+            }
+            if bytesRead == 0 { break }
+            if bytesRead < 0 {
+                if errno == EINTR { continue }
+                try? FileManager.default.removeItem(at: stageDir)
+                throw ExtractionError.notAZipArchive
+            }
+            copied += Int64(bytesRead)
+            if copied > compressedCap {
+                try? FileManager.default.removeItem(at: stageDir)
+                throw ExtractionError.tooLarge(limit: maxBytes)
+            }
+            var offset = 0
+            while offset < bytesRead {
+                let written = buffer.withUnsafeBytes { ptr in
+                    Darwin.write(outFD, ptr.baseAddress!.advanced(by: offset), bytesRead - offset)
+                }
+                if written < 0 {
+                    if errno == EINTR { continue }
+                    try? FileManager.default.removeItem(at: stageDir)
+                    throw ExtractionError.notAZipArchive
+                }
+                offset += written
+            }
+        }
+        return stagedFile
     }
 
     /// The same extraction for async callers: the blocking work runs on a utility queue, and
@@ -207,6 +270,9 @@ nonisolated enum GuardedZipExtraction {
             guard isSafeEntryName(nameSlice) else {
                 throw ExtractionError.unsafeEntry
             }
+            guard areExtraFieldNamesSafe(in: directory, extraStart: extraStart, extraLength: extraLength) else {
+                throw ExtractionError.unsafeEntry
+            }
             guard isSafeEntryAttributes(creatorOS: creatorOS, externalAttributes: externalAttributes) else {
                 throw ExtractionError.unsafeEntry
             }
@@ -293,6 +359,31 @@ nonisolated enum GuardedZipExtraction {
            unixFileType != 0o100000,
            unixFileType != 0o040000 {
             return false
+        }
+        return true
+    }
+
+    /// Validates Info-ZIP Unicode Path extra fields (`0x7075`) so a crafted archive cannot
+    /// smuggle traversal or absolute paths through extractors that prefer `0x7075` over the
+    /// primary filename bytes.
+    private static func areExtraFieldNamesSafe(
+        in data: Data,
+        extraStart: Int,
+        extraLength: Int
+    ) -> Bool {
+        var cursor = extraStart
+        let end = extraStart + extraLength
+        while cursor + 4 <= end {
+            let id = data.uint16(at: cursor)
+            let size = Int(data.uint16(at: cursor + 2))
+            guard cursor + 4 + size <= end else { return false }
+            if id == 0x7075 {
+                // Format: 1-byte version (1), 4-byte CRC32 of primary name, UTF-8 UnicodeName.
+                guard size >= 6, data[data.startIndex + cursor + 4] == 1 else { return false }
+                let unicodeSlice = data[(data.startIndex + cursor + 9)..<(data.startIndex + cursor + 4 + size)]
+                guard isSafeEntryName(unicodeSlice) else { return false }
+            }
+            cursor += 4 + size
         }
         return true
     }

@@ -1172,6 +1172,7 @@ enum KeywordListsArchive {
     }
 
     nonisolated fileprivate static func ditto(zip source: URL, into destination: URL) throws {
+        try Task.checkCancellation()
         if FileManager.default.fileExists(atPath: destination.path) {
             try FileManager.default.removeItem(at: destination)
         }
@@ -1179,7 +1180,25 @@ enum KeywordListsArchive {
         process.executableURL = URL(fileURLWithPath: "/usr/bin/ditto")
         process.arguments = ["-c", "-k", "--keepParent", source.path, destination.path]
         try process.run()
+        ActiveSubprocessRegistry.shared.register(process)
+        defer { ActiveSubprocessRegistry.shared.unregister(process) }
+        while process.isRunning {
+            if Task.isCancelled {
+                process.terminate()
+                let deadline = Date().addingTimeInterval(2.0)
+                while process.isRunning && Date() < deadline {
+                    Thread.sleep(forTimeInterval: 0.02)
+                }
+                if process.isRunning {
+                    kill(process.processIdentifier, SIGKILL)
+                }
+                process.waitUntilExit()
+                throw CancellationError()
+            }
+            Thread.sleep(forTimeInterval: 0.02)
+        }
         process.waitUntilExit()
+        try Task.checkCancellation()
         if process.terminationStatus != 0 {
             throw ArchiveError.dittoFailed(process.terminationStatus)
         }
