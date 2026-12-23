@@ -53,9 +53,7 @@ nonisolated enum EditedImageRenderer {
         case rawArchive
     }
 
-    private static let rawExtensions: Set<String> = [
-        "raw", "cr2", "cr3", "nef", "nrw", "arw", "raf", "dng", "rw2", "orf", "pef", "srw"
-    ]
+    private static var rawExtensions: Set<String> { SupportedImageFormats.rawExtensions }
 
     /// Decodes `sourceURL` for an export render.
     ///

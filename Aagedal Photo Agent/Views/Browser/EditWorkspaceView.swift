@@ -1333,7 +1333,7 @@ struct EditWorkspaceView: View {
                 ComparisonWorkspaceView(
                     images: [current, target],
                     navigationImages: browserViewModel.visibleImages,
-                    availableImages: browserViewModel.sortedImages.filter(\.isImageFile),
+                    availableImages: browserViewModel.imageOnlySortedImages,
                     fullScreenImageCache: browserViewModel.fullScreenImageCache,
                     origin: .develop,
                     initialLeftRepresentation: nil,

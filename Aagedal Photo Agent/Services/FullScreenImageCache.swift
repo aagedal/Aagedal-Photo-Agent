@@ -2619,14 +2619,8 @@ final class FullScreenImageCache: @unchecked Sendable {
         image.bytesPerRow * image.height
     }
 
-    // RAW extension check usable from nonisolated context (avoids MainActor-isolated SupportedImageFormats)
-    nonisolated private static let rawExtensions: Set<String> = [
-        "raw", "cr2", "cr3", "nef", "nrw", "arw", "raf",
-        "dng", "rw2", "orf", "pef", "srw",
-    ]
-
     nonisolated static func isRawFile(_ url: URL) -> Bool {
-        rawExtensions.contains(url.pathExtension.lowercased())
+        SupportedImageFormats.rawExtensions.contains(url.pathExtension.lowercased())
     }
 
     enum NavigationDirection {
