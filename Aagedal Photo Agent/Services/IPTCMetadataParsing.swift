@@ -659,12 +659,14 @@ nonisolated private func parseBrushGeometry(_ aggregate: [String: Any]) -> Brush
         else { return nil }
         // MaskValue is the per-sub-mask accumulated-opacity ceiling (ACR "Density"); Flow and
         // CenterWeight (hardness) seed the current brush state before any inline f/h records.
+        // MaskBlendMode=1 marks a subtract (erase) paint sub-mask; 0 (or absent) is additive.
         let density = parseDoubleValue(crsMaskField(sub, "MaskValue")) ?? 1.0
         let baseFlow = parseDoubleValue(crsMaskField(sub, "Flow")) ?? 1.0
         let baseHardness = parseDoubleValue(crsMaskField(sub, "CenterWeight")) ?? 0.0
+        let blendMode = parseIntValue(crsMaskField(sub, "MaskBlendMode")) ?? 0
         let dabs = parseDabs(dabsRaw, flow: baseFlow, hardness: baseHardness)
         guard !dabs.isEmpty else { continue }
-        strokes.append(BrushStroke(dabs: dabs, radius: radius, density: density, erase: false))
+        strokes.append(BrushStroke(dabs: dabs, radius: radius, density: density, erase: blendMode == 1))
     }
     return strokes.isEmpty ? nil : BrushMaskGeometry(strokes: strokes)
 }
@@ -953,17 +955,17 @@ nonisolated private func encodeEllipseMaskFields(_ mask: MaskAdjustment, index: 
 }
 
 /// The `CorrectionMasks` node tree for a brush mask: one `Mask/Aggregate` whose `Masks` are the
-/// per-stroke `Mask/Paint` sub-masks (each carrying its `Dabs`). Additive strokes only — an
-/// erase stroke can't be expressed as ACR `Dabs` (it round-trips through the app-private
-/// preserve path instead), so `erase` strokes are skipped here.
+/// per-stroke `Mask/Paint` sub-masks (each carrying its `Dabs`). Additive strokes use
+/// `MaskBlendMode="0"` and erase (subtract) strokes use `MaskBlendMode="1"` so erase strokes
+/// persist cleanly across XMP saves and reloads.
 nonisolated private func encodeBrushCorrectionMasks(_ brush: BrushMaskGeometry, name: String, inverted: Bool) -> [ACRMaskNode] {
     let paints: [ACRMaskNode] = brush.strokes.compactMap { stroke in
-        guard !stroke.erase, !stroke.dabs.isEmpty else { return nil }
+        guard !stroke.dabs.isEmpty else { return nil }
         var node = ACRMaskNode()
         node.fields = [
             ("What", "Mask/Paint"),
             ("MaskActive", "true"),
-            ("MaskBlendMode", "0"),
+            ("MaskBlendMode", stroke.erase ? "1" : "0"),
             ("MaskInverted", "false"),
             ("MaskSyncID", newMaskSyncID()),
             ("MaskValue", acrNum(stroke.density)),

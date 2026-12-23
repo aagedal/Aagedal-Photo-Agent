@@ -6868,6 +6868,7 @@ struct EditWorkspaceView: View {
             }
             .pickerStyle(.segmented)
             .labelsHidden()
+            .help("Switch between Add and Erase brush mode (shortcut: X)")
             brushSlider("Size", value: $maskInteraction.brushRadius, range: 0.005...0.20)
             brushSlider("Hardness", value: $maskInteraction.brushHardness, range: 0...1)
             brushSlider("Flow", value: $maskInteraction.brushFlow, range: 0.05...1)
@@ -10065,6 +10066,20 @@ struct EditWorkspaceView: View {
         let isKeyUp = event.type == .keyUp
 
         let inputState = keyboardTextInputState(in: event.window)
+
+        // X — swap the brush between Add and Erase (Photoshop swaps FG/BG on X) while in a
+        // brush context. Checked BEFORE culling shortcuts because the default profile binds
+        // bare `x` to Reject/Trash (`labelTrash`), which would otherwise swallow `X` and reject
+        // the photo instead of toggling brush erase mode.
+        if isKeyDown, chars == "x", modifiers.isDisjoint(with: [.command, .option, .control]),
+           !inputState.textEditorOwnsInput, !inputState.imeHasMarkedText,
+           canEditSingleImage, isBrushPainting || selectedMaskIsBrush {
+            if !event.isARepeat {
+                maskInteraction.brushErase.toggle()
+            }
+            return nil
+        }
+
         let profile = KeyboardShortcutProfileRegistry.shared.selectedProfile
         if let command = profile.command(for: chord) {
             if command.isCulling, isKeyDown {
@@ -10247,14 +10262,6 @@ struct EditWorkspaceView: View {
             maskInteraction.toggleBrushPainting()
             if isBrushPainting { whiteBalanceSession.deactivatePicker() }
             syncMaskOverlayTarget()
-            return nil
-        }
-
-        // X — swap the brush between Add and Erase (Photoshop swaps FG/BG on X). Only meaningful
-        // in a brush context, so pass the event through otherwise.
-        if chars == "x" && modifiers.isDisjoint(with: [.command, .option, .control]) {
-            guard canEditSingleImage, isBrushPainting || selectedMaskIsBrush else { return event }
-            maskInteraction.brushErase.toggle()
             return nil
         }
 
