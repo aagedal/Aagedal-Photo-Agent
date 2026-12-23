@@ -196,7 +196,9 @@ final class CollectionViewGridController: NSViewController, NSCollectionViewDele
     /// Matches ThumbnailItemView's internal padding and label area, so cell-height math lines up.
     private let cellInnerPadding: CGFloat = 6
     private let baseImageHeight: CGFloat = 140
-    private let textAreaHeight: CGFloat = 44
+    private var currentTextAreaHeight: CGFloat {
+        ThumbnailDisplayLayout.textAreaHeight(showFilenames: viewModel.showFilenames)
+    }
     /// Last width we reflowed at, so `viewDidLayout` only re-lays-out on real width changes.
     private var lastLayoutWidth: CGFloat = 0
     /// Displayed aspect ratios learned from loaded/cached thumbnails for justified rows.
@@ -376,6 +378,7 @@ final class CollectionViewGridController: NSViewController, NSCollectionViewDele
             self?.selectItemFromAccessibility(url)
         }
         item.thumbnailView.updateScale(viewModel.thumbnailScale)
+        item.thumbnailView.updateDisplayOptions(viewModel.thumbnailDisplayOptions)
     }
 
     private func selectItemFromAccessibility(_ url: URL) {
@@ -417,12 +420,15 @@ final class CollectionViewGridController: NSViewController, NSCollectionViewDele
         // keyboard/mouse changes; this catches external selection changes (menus, etc.)
         observeSelection()
 
-        // 3. Layout loop — watch thumbnailScale and gridLayoutMode
+        // 3. Layout loop — watch thumbnailScale, gridLayoutMode, and display options
         observationTasks.append(Task { [weak self] in
             while !Task.isCancelled {
                 await awaitObservationChange {
                     _ = viewModel.thumbnailScale
                     _ = viewModel.gridLayoutMode
+                    _ = viewModel.showFilenames
+                    _ = viewModel.colorLabelStyle
+                    _ = viewModel.starRatingStyle
                 }
                 guard !Task.isCancelled, let self, !self.isTornDown else { return }
                 self.updateLayout(scale: viewModel.thumbnailScale)
@@ -772,9 +778,12 @@ final class CollectionViewGridController: NSViewController, NSCollectionViewDele
         guard let layout = collectionView.collectionViewLayout as? NSCollectionViewFlowLayout else { return }
         updateLayoutItemSize(layout, scale: scale)
 
-        // Update scale on visible cells
+        // Update scale and display options on visible cells
+        let displayOptions = viewModel.thumbnailDisplayOptions
         for item in collectionView.visibleItems() {
-            (item as? ThumbnailCollectionViewItem)?.thumbnailView.updateScale(scale)
+            guard let thumbView = (item as? ThumbnailCollectionViewItem)?.thumbnailView else { continue }
+            thumbView.updateScale(scale)
+            thumbView.updateDisplayOptions(displayOptions)
         }
 
         layout.invalidateLayout()
@@ -818,7 +827,7 @@ final class CollectionViewGridController: NSViewController, NSCollectionViewDele
             interitemSpacing: interitemSpacing,
             gridPadding: gridPadding,
             cellInnerPadding: cellInnerPadding,
-            textAreaHeight: textAreaHeight
+            textAreaHeight: currentTextAreaHeight
         )
     }
 
@@ -860,7 +869,7 @@ final class CollectionViewGridController: NSViewController, NSCollectionViewDele
         let innerWidth = itemWidth - cellInnerPadding * 2
         let boxAspect = (baseMinWidth - cellInnerPadding * 2) / baseImageHeight
         let imageHeight = innerWidth / boxAspect
-        let itemHeight = (imageHeight + cellInnerPadding + textAreaHeight).rounded()
+        let itemHeight = (imageHeight + cellInnerPadding + currentTextAreaHeight).rounded()
         return NSSize(width: itemWidth, height: itemHeight)
     }
 

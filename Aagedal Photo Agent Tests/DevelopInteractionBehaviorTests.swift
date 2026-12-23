@@ -4164,4 +4164,66 @@ extension DevelopInteractionBehaviorTests {
         let recreated = BrowserViewModel()
         #expect(recreated.gridLayoutMode == .justified)
     }
+
+    @Test("ThumbnailDisplayLayout adapts swatch width, star compactness, and hidden-filename height cleanly")
+    func thumbnailDisplayLayoutAdaptsToWidthAndOptions() {
+        // Text area shrinks by 22 pt when filenames are hidden.
+        #expect(ThumbnailDisplayLayout.textAreaHeight(showFilenames: true) == 44)
+        #expect(ThumbnailDisplayLayout.textAreaHeight(showFilenames: false) == 22)
+
+        // Color swatch becomes a 1:1 square on narrow vertical thumbnails, bar on wider ones.
+        #expect(ThumbnailDisplayLayout.colorSwatchWidth(forImageWidth: 90) == 11)
+        #expect(ThumbnailDisplayLayout.colorSwatchWidth(forImageWidth: 160) == 41)
+
+        // Separate-stars mode stays expanded when there's room, auto-compacts when narrow + swatch.
+        #expect(!ThumbnailDisplayLayout.usesCompactStar(
+            style: .stars, starCount: 5, imageWidth: 160, hasBottomColorSwatch: true
+        ))
+        #expect(ThumbnailDisplayLayout.usesCompactStar(
+            style: .stars, starCount: 5, imageWidth: 75, hasBottomColorSwatch: true
+        ))
+        // Without a bottom swatch (e.g. color border mode), 5 stars fit comfortably in 75 pt.
+        #expect(!ThumbnailDisplayLayout.usesCompactStar(
+            style: .stars, starCount: 5, imageWidth: 75, hasBottomColorSwatch: false
+        ))
+        // Compact star mode always uses compact star-with-number when rated.
+        #expect(ThumbnailDisplayLayout.usesCompactStar(
+            style: .compact, starCount: 3, imageWidth: 200, hasBottomColorSwatch: false
+        ))
+        #expect(!ThumbnailDisplayLayout.usesCompactStar(
+            style: .compact, starCount: 0, imageWidth: 60, hasBottomColorSwatch: true
+        ))
+    }
+
+    @Test("Thumbnail display options persist across BrowserViewModel instances")
+    @MainActor
+    func thumbnailDisplayOptionsPersist() {
+        let defaults = AppDefaults.store
+        let keys = [
+            UserDefaultsKeys.browserShowFilenames,
+            UserDefaultsKeys.browserColorLabelStyle,
+            UserDefaultsKeys.browserStarRatingStyle,
+        ]
+        let originals = keys.map { defaults.object(forKey: $0) }
+        defer {
+            for (key, original) in zip(keys, originals) {
+                if let original { defaults.set(original, forKey: key) } else { defaults.removeObject(forKey: key) }
+            }
+        }
+
+        for key in keys { defaults.removeObject(forKey: key) }
+        let first = BrowserViewModel()
+        #expect(first.showFilenames)
+        #expect(first.colorLabelStyle == .bar)
+        #expect(first.starRatingStyle == .stars)
+
+        first.showFilenames = false
+        first.colorLabelStyle = .border
+        first.starRatingStyle = .compact
+
+        let recreated = BrowserViewModel()
+        #expect(!recreated.showFilenames)
+        #expect(recreated.colorLabelStyle == .border)
+        #expect(recreated.starRatingStyle == .compact)
+    }
 }

@@ -912,6 +912,36 @@ private struct BrowserThumbnailScaleSlider: View {
                         .help("Proportional rows — equal spacing by aspect ratio")
                         .accessibilityLabel("Proportional rows")
                         .accessibilityAddTraits(viewModel.gridLayoutMode == .justified ? .isSelected : [])
+
+                        Menu {
+                            Toggle("Show Filenames", isOn: $viewModel.showFilenames)
+
+                            Divider()
+
+                            Picker("Color Labels", selection: $viewModel.colorLabelStyle) {
+                                Text("Swatch Below Thumbnail").tag(BrowserColorLabelStyle.bar)
+                                Text("Border Around Thumbnail").tag(BrowserColorLabelStyle.border)
+                            }
+
+                            Picker("Star Ratings", selection: $viewModel.starRatingStyle) {
+                                Text("Separate Stars").tag(BrowserStarRatingStyle.stars)
+                                Text("Compact Star with Number").tag(BrowserStarRatingStyle.compact)
+                            }
+                        } label: {
+                            Image(systemName: "ellipsis.circle")
+                                .font(.caption2)
+                                .foregroundStyle(
+                                    (!viewModel.showFilenames || viewModel.colorLabelStyle != .bar || viewModel.starRatingStyle != .stars)
+                                        ? Color.accentColor
+                                        : Color.secondary
+                                )
+                                .padding(3)
+                        }
+                        .menuStyle(.borderlessButton)
+                        .menuIndicator(.hidden)
+                        .fixedSize()
+                        .help("Thumbnail display options (filenames, color labels, star ratings)")
+                        .accessibilityLabel("Thumbnail display options")
                     }
 
                     Divider()
