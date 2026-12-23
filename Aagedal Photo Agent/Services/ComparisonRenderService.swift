@@ -220,11 +220,13 @@ actor ComparisonRenderService {
         }
 
         try Task.checkCancellation()
+        let effectiveIsHDR = effectiveSettings?.hdrEditMode == 1
+            || (effectiveSettings?.hdrEditMode == nil && imageFile.isNativeHDR)
         return ComparisonRenderedSource(
             source: ComparisonSource(
                 revision: revision,
                 representation: representation,
-                dynamicRange: imageFile.isNativeHDR ? .hdr : .sdr
+                dynamicRange: effectiveIsHDR ? .hdr : .sdr
             ),
             image: rendered,
             rendersRedaction: effectiveSettings?.hasActiveRedaction == true
@@ -308,11 +310,13 @@ actor ComparisonRenderService {
         }
 
         try Task.checkCancellation()
+        let effectiveIsHDR = settings?.hdrEditMode == 1
+            || (settings?.hdrEditMode == nil && imageFile.isNativeHDR)
         return ComparisonRenderedSource(
             source: ComparisonSource(
                 revision: revision,
                 representation: representation ?? .liveEdit(renderToken: renderToken),
-                dynamicRange: imageFile.isNativeHDR ? .hdr : .sdr
+                dynamicRange: effectiveIsHDR ? .hdr : .sdr
             ),
             image: image,
             rendersRedaction: settings?.hasActiveRedaction == true

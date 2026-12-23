@@ -132,6 +132,47 @@ struct DevelopComparisonRenderCoordinatorTests {
         #expect(renderedTokens == ["frame-1", "frame-3-latest"])
     }
 
+    @Test("Develop comparison baseline normalizes RAW HDR headroom and native HDR mode identically to Develop")
+    func developComparisonBaselineMatchesDevelopPipeline() throws {
+        // Unedited SDR RAW still needs a non-nil CameraRawSettings with sourceHasHDRHeadroom
+        // so Compare decodes via CIRAWFilter instead of showing the camera embedded JPEG.
+        let sdrRaw = ImageFile(url: URL(fileURLWithPath: "/tmp/a.arw"))
+        let sdrRawBaseline = try #require(
+            ComparisonWorkspaceView.developComparisonBaselineSettings(nil, for: sdrRaw)
+        )
+        #expect(sdrRawBaseline.sourceHasHDRHeadroom == true)
+        #expect(sdrRawBaseline.hdrEditMode == nil)
+
+        // Unedited RAW with "Render RAW as HDR" (isNativeHDR) auto-enables hdrEditMode = 1.
+        var hdrRaw = ImageFile(url: URL(fileURLWithPath: "/tmp/b.arw"))
+        hdrRaw.isNativeHDR = true
+        let hdrRawBaseline = try #require(
+            ComparisonWorkspaceView.developComparisonBaselineSettings(nil, for: hdrRaw)
+        )
+        #expect(hdrRawBaseline.sourceHasHDRHeadroom == true)
+        #expect(hdrRawBaseline.hdrEditMode == 1)
+
+        // Explicit hdrEditMode = 0 (user turned HDR off) is respected.
+        let explicitSDR = CameraRawSettings(hdrEditMode: 0)
+        let explicitSDRBaseline = try #require(
+            ComparisonWorkspaceView.developComparisonBaselineSettings(explicitSDR, for: hdrRaw)
+        )
+        #expect(explicitSDRBaseline.sourceHasHDRHeadroom == true)
+        #expect(explicitSDRBaseline.hdrEditMode == 0)
+
+        // Unedited SDR JPEG stays nil; unedited native HDR JPEG/HEIC gets hdrEditMode = 1.
+        let sdrJPEG = ImageFile(url: URL(fileURLWithPath: "/tmp/c.jpg"))
+        #expect(ComparisonWorkspaceView.developComparisonBaselineSettings(nil, for: sdrJPEG) == nil)
+
+        var hdrHEIC = ImageFile(url: URL(fileURLWithPath: "/tmp/d.heic"))
+        hdrHEIC.isNativeHDR = true
+        let hdrHEICBaseline = try #require(
+            ComparisonWorkspaceView.developComparisonBaselineSettings(nil, for: hdrHEIC)
+        )
+        #expect(hdrHEICBaseline.sourceHasHDRHeadroom == nil)
+        #expect(hdrHEICBaseline.hdrEditMode == 1)
+    }
+
     private enum TestError: Error {
         case lateFailure
     }

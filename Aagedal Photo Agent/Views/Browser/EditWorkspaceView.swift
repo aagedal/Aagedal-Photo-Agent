@@ -407,6 +407,10 @@ struct EditWorkspaceView: View {
     /// Suppresses `closeDevelopComparison()` during an in-comparison pane focus switch so
     /// clicking another photo inside Compare keeps Compare open while retargeting the inspector.
     @State private var isSwitchingComparisonFocus = false
+    /// True while `sourceCIImage` / `metalPipeline.sourceTexture` only holds a Phase-1 embedded
+    /// RAW preview or browser thumbnail placeholder; suppresses publishing that temporary
+    /// non-RAW look into Develop Comparison so switching panes never shifts rendering mode.
+    @State private var isPreviewSourcePlaceholder = false
     @FocusState private var isWorkspaceFocused: Bool
     @ObservedObject private var scaling = ImageScalingController.shared
 
@@ -3879,6 +3883,7 @@ struct EditWorkspaceView: View {
                     sessionGeneration: previewSessionGeneration
                 )
             }
+            isPreviewSourcePlaceholder = false
             syncViewportToMetal()
             renderPreview()
             isLoadingPreview = false
@@ -3900,6 +3905,7 @@ struct EditWorkspaceView: View {
             return
         }
 
+        isPreviewSourcePlaceholder = true
         if let cachedBrowserThumbnail,
            let cgThumb = cachedBrowserThumbnail.cgImage(forProposedRect: nil, context: nil, hints: nil) {
             _ = previewSession.publishSource(
@@ -4100,6 +4106,7 @@ struct EditWorkspaceView: View {
                             maxPixelSize: previewMaxPixelSize
                         ) else { return }
                     }
+                    isPreviewSourcePlaceholder = false
                     let totalPhase2 = ContinuousClock.now - phase2Start
                     editLog.info("[\(filename)] Phase 2: complete in \(totalPhase2), hasTexture=\(pipeline.hasSourceTexture)")
                     syncViewportToMetal()
@@ -4170,6 +4177,9 @@ struct EditWorkspaceView: View {
                     syncViewportToMetal()
                 }
 
+                if hasDecodedPreview {
+                    isPreviewSourcePlaceholder = false
+                }
                 renderPreview()
                 isLoadingPreview = false
 
@@ -4219,6 +4229,7 @@ struct EditWorkspaceView: View {
                     sessionGeneration: previewSessionGeneration,
                     maxPixelSize: previewMaxPixelSize
                 ) else { return }
+                isPreviewSourcePlaceholder = false
                 syncViewportToMetal()
                 renderPreview()
 
@@ -4833,7 +4844,9 @@ struct EditWorkspaceView: View {
         guard isDevelopComparisonActive,
               let current = selectedImage,
               let sourceCIImage,
-              previewSession.activeImageURL == current.url else { return }
+              previewSession.activeImageURL == current.url,
+              !isPreviewSourcePlaceholder,
+              !isDecodingFullResolution else { return }
 
         if let versionTarget = developVersionComparisonTarget {
             scheduleDevelopVersionComparisonRender(
@@ -4850,12 +4863,11 @@ struct EditWorkspaceView: View {
             return
         }
 
-        var settings = overrideSettings ?? displayedCameraRaw
+        var liveSettings = settingsForPipeline(overrideSettings ?? displayedCameraRaw)
         if let asShot = whiteBalanceSession.asShotNeutral {
-            settings?.asShotNeutralTemperature = Double(asShot.temperature)
-            settings?.asShotNeutralTint = Double(asShot.tint)
+            liveSettings?.asShotNeutralTemperature = Double(asShot.temperature)
+            liveSettings?.asShotNeutralTint = Double(asShot.tint)
         }
-        let liveSettings = settingsForPipeline(settings)
         let renderToken = FullScreenImageCache.renderToken(
             settings: liveSettings,
             isEdited: true
@@ -4873,8 +4885,9 @@ struct EditWorkspaceView: View {
            let existingRevision {
             let maxLongEdge = Int(ComparisonRenderPolicy.boundedLongEdge(maxPixelSize))
             let orientation = current.exifOrientation
-            let isHDR = liveSettings?.hdrEditMode == 1
-            let dynamicRange: ComparisonDynamicRange = current.isNativeHDR ? .hdr : .sdr
+            let effectiveIsHDR = liveSettings?.hdrEditMode == 1
+                || (liveSettings?.hdrEditMode == nil && current.isNativeHDR)
+            let dynamicRange: ComparisonDynamicRange = effectiveIsHDR ? .hdr : .sdr
             let rendersRedaction = liveSettings?.hasActiveRedaction == true
             let renderSnapshot: @MainActor () async throws -> ComparisonRenderedSource = {
                 pipeline.updateParams(liveSettings)
@@ -4882,7 +4895,7 @@ struct EditWorkspaceView: View {
                     crop: liveSettings?.crop,
                     exifOrientation: orientation,
                     maxLongEdge: maxLongEdge,
-                    isHDR: isHDR
+                    isHDR: effectiveIsHDR
                 ) else {
                     return try await ComparisonRenderService().renderLiveEdit(
                         imageFile: current,

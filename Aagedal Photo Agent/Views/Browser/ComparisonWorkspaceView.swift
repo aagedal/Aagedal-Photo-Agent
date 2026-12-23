@@ -568,19 +568,49 @@ struct ComparisonWorkspaceView: View {
         for image: ImageFile,
         requestID: UUID
     ) async throws -> CameraRawSettings? {
-        if let settings = image.cameraRawSettings { return settings }
-
-        let result = await FullScreenImagePresentationFactsService.shared.load(
-            imageURL: image.url,
-            requestID: requestID
-        )
-        try Task.checkCancellation()
-        guard case .loaded(let facts) = result,
-              facts.requestID == requestID,
-              facts.imageURL == image.url else {
-            throw CancellationError()
+        let rawSettings: CameraRawSettings?
+        if let settings = image.cameraRawSettings {
+            rawSettings = settings
+        } else {
+            let result = await FullScreenImagePresentationFactsService.shared.load(
+                imageURL: image.url,
+                requestID: requestID
+            )
+            try Task.checkCancellation()
+            guard case .loaded(let facts) = result,
+                  facts.requestID == requestID,
+                  facts.imageURL == image.url else {
+                throw CancellationError()
+            }
+            rawSettings = facts.sidecarCameraRaw
         }
-        return facts.sidecarCameraRaw
+        guard origin == .develop else { return rawSettings }
+        return Self.developComparisonBaselineSettings(rawSettings, for: image)
+    }
+
+    /// Projects committed settings onto the same baseline Develop uses (CIRAWFilter + HDR
+    /// headroom + auto-enabled HDR when `isNativeHDR` and no explicit `hdrEditMode` is stored)
+    /// so non-focused comparison panes never show a camera embedded JPEG or a different SDR/HDR
+    /// mode than the focused Develop editor.
+    nonisolated static func developComparisonBaselineSettings(
+        _ settings: CameraRawSettings?,
+        for image: ImageFile
+    ) -> CameraRawSettings? {
+        let isRaw = SupportedImageFormats.isRaw(url: image.url)
+        if isRaw {
+            var resolved = settings ?? CameraRawSettings()
+            resolved.sourceHasHDRHeadroom = true
+            if image.isNativeHDR, resolved.hdrEditMode == nil {
+                resolved.hdrEditMode = 1
+            }
+            return resolved
+        }
+        if image.isNativeHDR, settings?.hdrEditMode == nil {
+            var resolved = settings ?? CameraRawSettings()
+            resolved.hdrEditMode = 1
+            return resolved
+        }
+        return settings
     }
 
     private func setLayout(_ layout: ComparisonLayout) {

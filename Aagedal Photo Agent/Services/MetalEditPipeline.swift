@@ -4225,19 +4225,24 @@ final class MetalEditPipeline: @unchecked Sendable {
                 from: MTLRegionMake2D(0, 0, outputWidth, outputHeight),
                 mipmapLevel: 0
             )
-            if isHDR {
-                let halfPixels = rawBuffer.bindMemory(to: Float16.self)
-                let totalHalfs = halfPixels.count
-                // Strided sample across RGB channels (~0.05 ms) to preserve EDR headroom accurately.
-                var idx = 0
-                while idx + 2 < totalHalfs {
-                    let r = Float(halfPixels[idx])
-                    let g = Float(halfPixels[idx + 1])
-                    let b = Float(halfPixels[idx + 2])
-                    let m = max(r, max(g, b))
-                    if m.isFinite && m > peakHeadroom { peakHeadroom = m }
-                    idx += 64
-                }
+            // Compute exact peak RGB headroom via monotonic IEEE-754 Float16 UInt16 ordering
+            // (0x3C00 = 1.0, 0x7C00 = +inf) so headroom matches `createDisplayCGImage` identically
+            // and never shifts display rendering mode between live and settled comparison panes.
+            let rawHalfBits = rawBuffer.bindMemory(to: UInt16.self)
+            let count = rawHalfBits.count
+            var maxBits: UInt16 = 0x3C00 // Float16(1.0)
+            var idx = 0
+            while idx + 2 < count {
+                let r = rawHalfBits[idx]
+                if r > maxBits && r < 0x7C00 { maxBits = r }
+                let g = rawHalfBits[idx + 1]
+                if g > maxBits && g < 0x7C00 { maxBits = g }
+                let b = rawHalfBits[idx + 2]
+                if b > maxBits && b < 0x7C00 { maxBits = b }
+                idx += 4
+            }
+            if maxBits > 0x3C00 {
+                peakHeadroom = Float(Float16(bitPattern: maxBits))
             }
         }
 
@@ -4261,7 +4266,7 @@ final class MetalEditPipeline: @unchecked Sendable {
             intent: .defaultIntent
         ) else { return nil }
 
-        if isHDR, #available(macOS 15.0, *), peakHeadroom > 1.0 {
+        if #available(macOS 15.0, *), peakHeadroom > 1.0 {
             return CGImageCreateCopyWithContentHeadroom(peakHeadroom, cgImage) ?? cgImage
         }
         return cgImage
