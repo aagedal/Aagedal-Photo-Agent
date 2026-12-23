@@ -2174,21 +2174,71 @@ struct FTPEditHandoffTests {
         #expect(!FTPUploadRedaction.isRedacted([off, nil]))
     }
 
-    @Test("A redacted photo always renders: skip-rendering, RAW-as-is and unedited JPEGs alike")
+    @Test("A redacted photo always renders: skip-edited, RAW-as-is and unedited JPEGs alike")
     func redactedAlwaysRenders() {
         var jpeg = UploadFileInfo(isRaw: false, hasDevelop: true, hasCrop: false)
-        #expect(!FTPUploadView.willRender(info: jpeg, alwaysRenderRAW: true, skipRenderingEdited: true, signsWithC2PA: false))
+        #expect(!FTPUploadView.willRender(info: jpeg, renderMode: .skipEdited, alwaysRenderRAW: true, signsWithC2PA: false))
         jpeg.isRedacted = true
-        #expect(FTPUploadView.willRender(info: jpeg, alwaysRenderRAW: true, skipRenderingEdited: true, signsWithC2PA: false))
+        #expect(FTPUploadView.willRender(info: jpeg, renderMode: .skipEdited, alwaysRenderRAW: true, signsWithC2PA: false))
         var raw = UploadFileInfo(isRaw: true, hasDevelop: false, hasCrop: false)
-        #expect(!FTPUploadView.willRender(info: raw, alwaysRenderRAW: false, skipRenderingEdited: true, signsWithC2PA: false))
+        #expect(!FTPUploadView.willRender(info: raw, renderMode: .skipEdited, alwaysRenderRAW: false, signsWithC2PA: false))
         raw.isRedacted = true
-        #expect(FTPUploadView.willRender(info: raw, alwaysRenderRAW: false, skipRenderingEdited: true, signsWithC2PA: false))
-        // A credentialed file that needs the overlay renders only when the upload is signed.
+        #expect(FTPUploadView.willRender(info: raw, renderMode: .skipEdited, alwaysRenderRAW: false, signsWithC2PA: false))
+        // A credentialed file that needs the overlay renders only when the upload is signed (or Render All).
         var credentialed = UploadFileInfo(isRaw: false, hasDevelop: false, hasCrop: false)
         credentialed.credentialedNeedsOverlay = true
-        #expect(!FTPUploadView.willRender(info: credentialed, alwaysRenderRAW: true, skipRenderingEdited: false, signsWithC2PA: false))
-        #expect(FTPUploadView.willRender(info: credentialed, alwaysRenderRAW: true, skipRenderingEdited: false, signsWithC2PA: true))
+        #expect(!FTPUploadView.willRender(info: credentialed, renderMode: .automatic, alwaysRenderRAW: true, signsWithC2PA: false))
+        #expect(FTPUploadView.willRender(info: credentialed, renderMode: .automatic, alwaysRenderRAW: true, signsWithC2PA: true))
+    }
+
+    @Test("Upload render modes decide RAW, edited, unedited, and Render All consistently")
+    func uploadRenderModeDecisions() {
+        let uneditedRAW = UploadFileInfo(isRaw: true, hasDevelop: false, hasCrop: false)
+        let editedRAW = UploadFileInfo(isRaw: true, hasDevelop: true, hasCrop: true)
+        let uneditedJPEG = UploadFileInfo(isRaw: false, hasDevelop: false, hasCrop: false)
+        let editedJPEG = UploadFileInfo(isRaw: false, hasDevelop: true, hasCrop: false)
+
+        // Default mode (.automatic) with default alwaysRenderRAW=true renders all RAWs and edited JPEGs.
+        #expect(FTPUploadView.renderDecision(info: uneditedRAW, renderMode: .automatic, alwaysRenderRAW: true, signsWithC2PA: false)
+            == .render(reasons: ["RAW"]))
+        #expect(FTPUploadView.renderDecision(info: editedRAW, renderMode: .automatic, alwaysRenderRAW: true, signsWithC2PA: false)
+            == .render(reasons: ["RAW", "develop edits", "crop"]))
+        #expect(FTPUploadView.renderDecision(info: editedJPEG, renderMode: .automatic, alwaysRenderRAW: true, signsWithC2PA: false)
+            == .render(reasons: ["develop edits"]))
+        #expect(FTPUploadView.renderDecision(info: uneditedJPEG, renderMode: .automatic, alwaysRenderRAW: true, signsWithC2PA: false)
+            == .original(skippedEdits: false))
+
+        // Render All forces JPEG rendering even for unedited JPEGs and when alwaysRenderRAW is off.
+        #expect(FTPUploadView.renderDecision(info: uneditedJPEG, renderMode: .renderAll, alwaysRenderRAW: true, signsWithC2PA: false)
+            == .render(reasons: ["Render All selected"]))
+        #expect(FTPUploadView.renderDecision(info: uneditedRAW, renderMode: .renderAll, alwaysRenderRAW: false, signsWithC2PA: false)
+            == .render(reasons: ["RAW"]))
+
+        // Skip Edited skips non-RAW edits (marking skippedEdits) while still rendering RAW when alwaysRenderRAW=true.
+        #expect(FTPUploadView.renderDecision(info: editedJPEG, renderMode: .skipEdited, alwaysRenderRAW: true, signsWithC2PA: false)
+            == .original(skippedEdits: true))
+        #expect(FTPUploadView.renderDecision(info: uneditedJPEG, renderMode: .skipEdited, alwaysRenderRAW: true, signsWithC2PA: false)
+            == .original(skippedEdits: false))
+        #expect(FTPUploadView.renderDecision(info: editedRAW, renderMode: .skipEdited, alwaysRenderRAW: true, signsWithC2PA: false)
+            == .render(reasons: ["RAW"]))
+        #expect(FTPUploadView.renderDecision(info: editedRAW, renderMode: .skipEdited, alwaysRenderRAW: false, signsWithC2PA: false)
+            == .original(skippedEdits: true))
+    }
+
+    @Test("Upload defaults render RAW files and process metadata variables")
+    func uploadDefaultsContract() throws {
+        let workspace = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let source = try String(
+            contentsOf: workspace.appendingPathComponent(
+                "Aagedal Photo Agent/Views/FTP/FTPUploadView.swift"
+            ),
+            encoding: .utf8
+        )
+        #expect(source.contains("@AppStorage(UserDefaultsKeys.ftpAlwaysRenderRAW) private var alwaysRenderRAW = true"))
+        #expect(source.contains("@AppStorage(UserDefaultsKeys.ftpProcessVariablesBeforeUpload) private var processVariablesBeforeUpload = true"))
+        #expect(source.contains("@State private var renderMode: FTPUploadRenderMode = .automatic"))
     }
 
     @Test("An anonymized photo sent with skip-rendering is rendered, never uploaded as the original")

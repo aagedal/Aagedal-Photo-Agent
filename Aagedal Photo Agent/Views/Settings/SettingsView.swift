@@ -3062,7 +3062,7 @@ struct SettingsView: View {
 
             VStack(alignment: .leading, spacing: 4) {
                 Toggle("Always render RAW files to JPEG before upload", isOn: $ftpAlwaysRenderRAW)
-                Text("When off, the upload dialog's “Skip automatic rendering” option also sends RAW files as their original containers.")
+                Text("When on (default), RAW files render to JPEG automatically. When off, unedited RAW files upload as their original containers (and “Skip Edited” also sends edited RAW files as originals).")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
