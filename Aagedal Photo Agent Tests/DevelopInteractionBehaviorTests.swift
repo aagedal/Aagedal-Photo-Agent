@@ -3895,4 +3895,188 @@ extension DevelopInteractionBehaviorTests {
         #expect(!viewModel.isFilteringActive)
         #expect(viewModel.visibleImages.count == 3)
     }
+
+    @Test("Multi-select Global patch updates only touched sliders and preserves peer settings and layers")
+    func multiSelectGlobalPatchPreservesUntouchedSettings() throws {
+        let before = CameraRawSettings(exposure2012: 0.2, contrast2012: 10)
+        var after = before
+        after.exposure2012 = 0.85
+
+        let patch = DevelopMultiSelectGlobalPatch.diff(from: before, to: after)
+        #expect(!patch.isEmpty)
+
+        let peerMask = MaskAdjustment(name: "Subject", exposure: -0.4)
+        let peerWatermark = WatermarkLayer(libraryAssetID: UUID())
+        let peerCrop = CameraRawCrop(top: 0.1, left: 0.1, bottom: 0.9, right: 0.9, angle: 1.5, hasCrop: true)
+        let peerOrder: [LayerRef] = [.mask(peerMask.id), .global, .watermark(peerWatermark.id)]
+        let peer = CameraRawSettings(
+            whiteBalance: "Custom",
+            temperature: 6100,
+            tint: 8,
+            exposure2012: -0.5,
+            contrast2012: 35,
+            highlights2012: -40,
+            saturation: 18,
+            crop: peerCrop,
+            localAdjustments: [peerMask],
+            watermarkLayers: [peerWatermark],
+            layerOrder: peerOrder
+        )
+
+        let applied = try #require(patch.applying(to: peer, isRaw: true))
+        #expect(applied.exposure2012 == 0.85)
+        #expect(applied.contrast2012 == 35)
+        #expect(applied.highlights2012 == -40)
+        #expect(applied.saturation == 18)
+        #expect(applied.temperature == 6100)
+        #expect(applied.tint == 8)
+        #expect(applied.crop == peerCrop)
+        #expect(applied.localAdjustments == [peerMask])
+        #expect(applied.watermarkLayers == [peerWatermark])
+        #expect(applied.layerOrder == peerOrder)
+    }
+
+    @Test("Multi-select Global patch propagates explicit slider reset to nil without touching other fields")
+    func multiSelectGlobalPatchSingleSliderReset() throws {
+        let before = CameraRawSettings(exposure2012: 1.0, saturation: 25)
+        var after = before
+        after.exposure2012 = nil
+
+        let patch = DevelopMultiSelectGlobalPatch.diff(from: before, to: after)
+        let peer = CameraRawSettings(exposure2012: -0.75, contrast2012: 20, saturation: -15)
+
+        let applied = try #require(patch.applying(to: peer, isRaw: true))
+        #expect(applied.exposure2012 == nil)
+        #expect(applied.contrast2012 == 20)
+        #expect(applied.saturation == -15)
+    }
+
+    @Test("Multi-select HSL and Film patches update per channel and per property")
+    func multiSelectHSLAndFilmGranularity() throws {
+        var before = CameraRawSettings()
+        before.hslAdjustments = HSLAdjustments(red: HSLColorAdjustment(saturation: 10, luminance: 5))
+        before.filmEmulation = FilmEmulationSettings(grain: 20, vignette: -15)
+
+        var after = before
+        after.hslAdjustments?.red?.saturation = 45
+        after.filmEmulation?.grain = 60
+
+        let patch = DevelopMultiSelectGlobalPatch.diff(from: before, to: after)
+
+        var peer = CameraRawSettings()
+        peer.hslAdjustments = HSLAdjustments(
+            red: HSLColorAdjustment(saturation: -10, luminance: -20, hueShift: 12),
+            blue: HSLColorAdjustment(saturation: 30)
+        )
+        peer.filmEmulation = FilmEmulationSettings(grain: 5, halation: 40, vignette: -35)
+
+        let applied = try #require(patch.applying(to: peer, isRaw: false))
+        #expect(applied.hslAdjustments?.red?.saturation == 45)
+        #expect(applied.hslAdjustments?.red?.luminance == -20)
+        #expect(applied.hslAdjustments?.red?.hueShift == 12)
+        #expect(applied.hslAdjustments?.blue?.saturation == 30)
+        #expect(applied.filmEmulation?.grain == 60)
+        #expect(applied.filmEmulation?.halation == 40)
+        #expect(applied.filmEmulation?.vignette == -35)
+    }
+
+    @Test("Multi-select White Balance respects RAW vs JPEG and preserves untouched tint on temperature reset")
+    func multiSelectWhiteBalanceMixedRawAndJPEG() throws {
+        // RAW Kelvin change should update RAW targets without injecting Kelvin into JPEGs.
+        let rawBefore = CameraRawSettings(whiteBalance: "As Shot")
+        let rawAfter = CameraRawSettings(whiteBalance: "Custom", temperature: 5600)
+        let kelvinPatch = DevelopMultiSelectGlobalPatch.diff(from: rawBefore, to: rawAfter)
+
+        let rawPeer = CameraRawSettings(whiteBalance: "Custom", temperature: 4800, tint: 12)
+        let jpegPeer = CameraRawSettings(whiteBalance: "Custom", incrementalTemperature: 15, incrementalTint: -6)
+
+        let updatedRaw = try #require(kelvinPatch.applying(to: rawPeer, isRaw: true))
+        #expect(updatedRaw.whiteBalance == "Custom")
+        #expect(updatedRaw.temperature == 5600)
+        #expect(updatedRaw.tint == 12)
+
+        let updatedJPEG = try #require(kelvinPatch.applying(to: jpegPeer, isRaw: false))
+        #expect(updatedJPEG.temperature == nil)
+        #expect(updatedJPEG.incrementalTemperature == 15)
+        #expect(updatedJPEG.incrementalTint == -6)
+
+        // Resetting temperature alone on an anchor without tint must keep a peer's custom tint.
+        let tempResetAnchorBefore = CameraRawSettings(whiteBalance: "Custom", temperature: 5600)
+        let tempResetAnchorAfter = CameraRawSettings(whiteBalance: "As Shot", temperature: nil)
+        let tempResetPatch = DevelopMultiSelectGlobalPatch.diff(from: tempResetAnchorBefore, to: tempResetAnchorAfter)
+        let peerAfterTempReset = try #require(tempResetPatch.applying(to: rawPeer, isRaw: true))
+        #expect(peerAfterTempReset.temperature == nil)
+        #expect(peerAfterTempReset.tint == 12)
+        #expect(peerAfterTempReset.whiteBalance == "Custom")
+
+        // Explicit color reset clears white balance cleanly for both RAW and JPEG.
+        // When color was the only edit, settings collapse to nil; when other edits remain,
+        // RAW resets WB to "As Shot" while preserving those other edits.
+        #expect(DevelopMultiSelectGlobalPatch.resetColor.applying(to: rawPeer, isRaw: true) == nil)
+        var rawWithExposure = rawPeer
+        rawWithExposure.exposure2012 = 0.6
+        let colorResetRaw = try #require(DevelopMultiSelectGlobalPatch.resetColor.applying(to: rawWithExposure, isRaw: true))
+        #expect(colorResetRaw.whiteBalance == "As Shot")
+        #expect(colorResetRaw.temperature == nil)
+        #expect(colorResetRaw.tint == nil)
+        #expect(colorResetRaw.exposure2012 == 0.6)
+
+        let colorResetJPEG = DevelopMultiSelectGlobalPatch.resetColor.applying(to: jpegPeer, isRaw: false)
+        #expect(colorResetJPEG?.whiteBalance == nil)
+        #expect(colorResetJPEG?.incrementalTemperature == nil)
+        #expect(colorResetJPEG?.incrementalTint == nil)
+    }
+
+    @Test("Multi-select globalReset clears Global adjustments while preserving masks, crops, and HDR mode")
+    func multiSelectGlobalResetPreservesLayersAndCrop() throws {
+        let mask = MaskAdjustment(name: "Local", exposure: 0.9)
+        let watermark = WatermarkLayer(libraryAssetID: UUID())
+        let crop = CameraRawCrop(top: 0.1, left: 0.2, bottom: 0.9, right: 0.8, angle: 0, hasCrop: true)
+        let peer = CameraRawSettings(
+            whiteBalance: "Custom",
+            temperature: 6500,
+            exposure2012: 1.5,
+            contrast2012: 40,
+            saturation: 22,
+            crop: crop,
+            hdrEditMode: 1,
+            localAdjustments: [mask],
+            watermarkLayers: [watermark]
+        )
+
+        let reset = try #require(DevelopMultiSelectGlobalPatch.globalReset.applying(to: peer, isRaw: true))
+        #expect(reset.whiteBalance == "As Shot")
+        #expect(reset.temperature == nil)
+        #expect(reset.exposure2012 == nil)
+        #expect(reset.contrast2012 == nil)
+        #expect(reset.saturation == nil)
+        #expect(reset.hdrEditMode == 1)
+        #expect(reset.crop == crop)
+        #expect(reset.localAdjustments == [mask])
+        #expect(reset.watermarkLayers == [watermark])
+    }
+
+    @Test("Multi-select Undo/Redo registers on DevelopPersistenceSessionCoordinator")
+    @MainActor
+    func multiSelectUndoRedoSession() {
+        let session = DevelopPersistenceSessionCoordinator()
+        session.beginWorkspace()
+        session.beginImageSession(URL(fileURLWithPath: "/tmp/a.arw"))
+
+        var value = 0
+        session.recordMultiSelectMutation(
+            actionName: "Exposure",
+            undo: { value = 0 },
+            redo: { value = 42 }
+        )
+        value = 42
+
+        #expect(session.canUndoFromMenu)
+        #expect(session.undoMenuTitle == "Undo Exposure")
+        session.undo()
+        #expect(value == 0)
+        #expect(session.canRedoFromMenu)
+        session.redo()
+        #expect(value == 42)
+    }
 }

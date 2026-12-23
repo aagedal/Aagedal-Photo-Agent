@@ -396,6 +396,17 @@ struct EditWorkspaceView: View {
     // AI subject/object selection owns one click over the preview. No layer is added until Vision
     // returns a real foreground instance, so cancelling or clicking the letterbox leaves no junk.
     @State private var aiMaskSelection = AIMaskSelectionCoordinator()
+    /// Multi-image Global-layer editing state: live anchor copy shown in the inspector/Metal
+    /// preview plus the incremental field-level patch accumulated during the current gesture.
+    @State private var multiSelectAnchorSettings: CameraRawSettings?
+    @State private var pendingMultiSelectPatch = DevelopMultiSelectGlobalPatch()
+    @State private var pendingMultiSelectActionName: String?
+    @State private var multiSelectAnchorLoadTask: Task<Void, Never>?
+    @State private var multiSelectPersistenceTask: Task<Void, Never>?
+    @State private var wasMultiImageDevelopEdit = false
+    /// Suppresses `closeDevelopComparison()` during an in-comparison pane focus switch so
+    /// clicking another photo inside Compare keeps Compare open while retargeting the inspector.
+    @State private var isSwitchingComparisonFocus = false
     @FocusState private var isWorkspaceFocused: Bool
     @ObservedObject private var scaling = ImageScalingController.shared
 
@@ -526,6 +537,33 @@ struct EditWorkspaceView: View {
         metadataViewModel.selectedCount == 1 && !metadataViewModel.isBatchEdit
     }
 
+    private var editableSelectedImages: [ImageFile] {
+        browserViewModel.selectedImages.filter { SupportedImageFormats.isViewableImage(url: $0.url) }
+    }
+
+    private var isMultiImageDevelopEdit: Bool {
+        editableSelectedImages.count > 1 && selectedImage != nil
+    }
+
+    private var canEditGlobalLayer: Bool {
+        canEditSingleImage || isMultiImageDevelopEdit
+    }
+
+    /// Global-layer settings bound by the inspector controls: the anchor photo's live buffer
+    /// during multi-select, or `metadataViewModel.editingMetadata.cameraRaw` for a single photo.
+    private var activeCameraRaw: CameraRawSettings? {
+        isMultiImageDevelopEdit
+            ? multiSelectAnchorSettings
+            : metadataViewModel.editingMetadata.cameraRaw
+    }
+
+    private var multiSelectSelectionKey: String {
+        guard isMultiImageDevelopEdit else { return "" }
+        let anchorPath = selectedImageURL?.path ?? ""
+        let paths = editableSelectedImages.map(\.url.path).sorted().joined(separator: "\n")
+        return "\(anchorPath)|\(paths)"
+    }
+
     /// The edit buffer belongs to the selected photo only once its metadata load has finished.
     /// Before that it is still the previous photo's (selection debounce) or an empty placeholder
     /// the load will overwrite, so Develop mutations are ignored and the inspector is disabled.
@@ -543,7 +581,10 @@ struct EditWorkspaceView: View {
     /// browser's already-loaded settings for that photo stand in, so navigation doesn't flash
     /// the unedited (or the previous photo's) rendering.
     private var displayedCameraRaw: CameraRawSettings? {
-        isSelectedImageMetadataReady
+        if isMultiImageDevelopEdit {
+            return multiSelectAnchorSettings ?? selectedImage?.cameraRawSettings
+        }
+        return isSelectedImageMetadataReady
             ? metadataViewModel.editingMetadata.cameraRaw
             : selectedImage?.cameraRawSettings
     }
@@ -761,7 +802,7 @@ struct EditWorkspaceView: View {
 
     private var hdrToggleBinding: Binding<Bool> {
         Binding(
-            get: { metadataViewModel.editingMetadata.cameraRaw?.hdrEditMode == 1 },
+            get: { activeCameraRaw?.hdrEditMode == 1 },
             set: { newValue in
                 // HDR output mode is a saved Develop setting: route it through the shared edit
                 // path so it is undoable and reaches the sidecar (or active named version). The
@@ -985,7 +1026,11 @@ struct EditWorkspaceView: View {
         .onChange(of: selectedImageURL) { oldURL, newURL in
             if oldURL != newURL {
                 restorableDevelopBackup = nil
-                closeDevelopComparison()
+                if isSwitchingComparisonFocus {
+                    isSwitchingComparisonFocus = false
+                } else {
+                    closeDevelopComparison()
+                }
                 handleDevelopVersionImageChange(from: oldURL, to: newURL)
             }
             editLog.info("[\(newURL?.lastPathComponent ?? "nil")] loadSelectedImagePreview triggered by: onChange(selectedImageURL) old=\(oldURL?.lastPathComponent ?? "nil")")
@@ -993,6 +1038,14 @@ struct EditWorkspaceView: View {
         }
         .onChange(of: metadataViewModel.editingMetadata.cameraRaw) { _, _ in
             renderPreview()
+        }
+        .onChange(of: multiSelectSelectionKey, initial: true) { _, _ in
+            syncMultiSelectState()
+        }
+        .onChange(of: multiSelectAnchorSettings) { _, _ in
+            if isMultiImageDevelopEdit {
+                renderPreview()
+            }
         }
         .onChange(of: editZoomScale) { _, _ in
             // Zooming past fit-view runs the screen-res texture out of detail — upgrade to full-res.
@@ -1329,10 +1382,11 @@ struct EditWorkspaceView: View {
     private var developPreviewArea: some View {
         if let target = developComparisonTarget,
            let current = selectedImage {
+            let left = developComparison.initialLeftImage ?? current
             if let developComparisonLiveSource {
                 ComparisonWorkspaceView(
-                    images: [current, target],
-                    navigationImages: browserViewModel.visibleImages,
+                    images: [left, target],
+                    navigationImages: developComparisonNavigationImages,
                     availableImages: browserViewModel.imageOnlySortedImages,
                     fullScreenImageCache: browserViewModel.fullScreenImageCache,
                     origin: .develop,
@@ -1341,9 +1395,13 @@ struct EditWorkspaceView: View {
                     initialRightSource: nil,
                     allowsSourceReplacement: true,
                     allowsDeletion: false,
-                    onFocusedImageChange: { _ in },
+                    onFocusedImageChange: { focusedImage in
+                        focusComparisonImage(focusedImage)
+                    },
                     onRequestDelete: { _ in },
-                    onClose: { _, _ in closeDevelopComparison() }
+                    onClose: { _, focusedURL in
+                        closeDevelopComparison(focusedURL: focusedURL)
+                    }
                 )
             } else if let developComparisonError {
                 ContentUnavailableView {
@@ -2012,8 +2070,41 @@ struct EditWorkspaceView: View {
                             .accessibilityLabel("Auto Draft Options")
                         }
 
+                        Button {
+                            saveCurrentRenderedImage()
+                        } label: {
+                            Image(systemName: exportSession.isExporting ? "hourglass" : "square.and.arrow.down")
+                                .font(.system(size: 11))
+                                .foregroundStyle(.secondary)
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(selectedImageURL == nil || exportSession.isExporting)
+                        .help(saveButtonLabel)
+                        .accessibilityLabel(saveButtonLabel)
+
+                        Button {
+                            toggleCropControls()
+                        } label: {
+                            Image(systemName: "crop")
+                                .font(.system(size: 11, weight: showCropControls ? .semibold : .regular))
+                                .foregroundStyle(showCropControls ? Color.accentColor : Color.secondary)
+                                .padding(4)
+                                .background(
+                                    showCropControls ? Color.accentColor.opacity(0.16) : Color.clear,
+                                    in: RoundedRectangle(cornerRadius: 4)
+                                )
+                        }
+                        .buttonStyle(.plain)
+                        .help(showCropControls ? "Finish Crop (C)" : "Crop (C)")
+                        .accessibilityLabel(showCropControls ? "Finish Crop" : "Crop")
+                    }
+                    if canEditGlobalLayer {
                         Menu {
-                            if let target = defaultDevelopComparisonTarget {
+                            if isMultiImageDevelopEdit {
+                                Button("Compare \(editableSelectedImages.count) Selected Photos") {
+                                    openDevelopComparisonFromMultiSelect()
+                                }
+                            } else if let target = defaultDevelopComparisonTarget {
                                 Button("Compare with \(target.filename)") {
                                     openDevelopComparison(with: target)
                                 }
@@ -2043,37 +2134,9 @@ struct EditWorkspaceView: View {
                         .menuStyle(.borderlessButton)
                         .menuIndicator(.hidden)
                         .fixedSize()
-                        .disabled(defaultDevelopComparisonTarget == nil && !isDevelopComparisonActive)
-                        .help(isDevelopComparisonActive ? "Develop comparison options" : "Compare the live edit with another image")
+                        .disabled(!isMultiImageDevelopEdit && defaultDevelopComparisonTarget == nil && !isDevelopComparisonActive)
+                        .help(isDevelopComparisonActive ? "Develop comparison options" : (isMultiImageDevelopEdit ? "Compare selected photos side by side for color matching" : "Compare the live edit with another image"))
                         .accessibilityLabel("Develop comparison")
-
-                        Button {
-                            saveCurrentRenderedImage()
-                        } label: {
-                            Image(systemName: exportSession.isExporting ? "hourglass" : "square.and.arrow.down")
-                                .font(.system(size: 11))
-                                .foregroundStyle(.secondary)
-                        }
-                        .buttonStyle(.plain)
-                        .disabled(selectedImageURL == nil || exportSession.isExporting)
-                        .help(saveButtonLabel)
-                        .accessibilityLabel(saveButtonLabel)
-
-                        Button {
-                            toggleCropControls()
-                        } label: {
-                            Image(systemName: "crop")
-                                .font(.system(size: 11, weight: showCropControls ? .semibold : .regular))
-                                .foregroundStyle(showCropControls ? Color.accentColor : Color.secondary)
-                                .padding(4)
-                                .background(
-                                    showCropControls ? Color.accentColor.opacity(0.16) : Color.clear,
-                                    in: RoundedRectangle(cornerRadius: 4)
-                                )
-                        }
-                        .buttonStyle(.plain)
-                        .help(showCropControls ? "Finish Crop (C)" : "Crop (C)")
-                        .accessibilityLabel(showCropControls ? "Finish Crop" : "Crop")
 
                         Button {
                             persistenceSession.undo()
@@ -2131,6 +2194,25 @@ struct EditWorkspaceView: View {
                 }
 
                 if canEditSingleImage {
+                    if isDevelopComparisonActive, developVersionComparisonTarget == nil, let current = selectedImage {
+                        HStack(spacing: 6) {
+                            Image(systemName: "rectangle.split.2x1")
+                                .font(.system(size: 10, weight: .semibold))
+                                .foregroundStyle(Color.accentColor)
+                            Text("Editing \(current.filename)")
+                                .font(.caption.weight(.medium))
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                            Spacer(minLength: 4)
+                            Text("Click a pane or Tab")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                        }
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 5)
+                        .background(Color.accentColor.opacity(0.08), in: RoundedRectangle(cornerRadius: 6))
+                        .padding(.bottom, 4)
+                    }
                     if showCropControls {
                         cropInspectorControls
                     } else {
@@ -2180,8 +2262,11 @@ struct EditWorkspaceView: View {
                         }
                     }
 
+                } else if isMultiImageDevelopEdit {
+                    multiSelectGlobalHeader
+                    globalAdjustmentSliders
                 } else {
-                    Text("Select exactly one image to edit.")
+                    Text("Select an image to edit.")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                 }
@@ -3422,6 +3507,8 @@ struct EditWorkspaceView: View {
         cropSession.endImageSession()
         whiteBalanceSession.endImageSession()
         cancelAutoDevelopDraft()
+        multiSelectAnchorLoadTask?.cancel()
+        multiSelectAnchorLoadTask = nil
         maskInteraction.endImageSession()
         metalSession.endImageSession()
         developComparison.close()
@@ -3606,8 +3693,8 @@ struct EditWorkspaceView: View {
                 developOwnsInput(in: NSApp.keyWindow) && !isTextFieldActive()
             },
             perform: { [self] redo in
-                // Same gate as the ⌘Z key handler: history belongs to the loaded photo.
-                guard isSelectedImageMetadataReady else { return }
+                // Same gate as the ⌘Z key handler: history belongs to the loaded photo or active multi-selection.
+                guard isSelectedImageMetadataReady || isMultiImageDevelopEdit else { return }
                 if redo { persistenceSession.redo() } else { persistenceSession.undo() }
             }
         ))
@@ -4373,7 +4460,7 @@ struct EditWorkspaceView: View {
             isEnabled: scopeViewModel.showClippedGamut,
             target: scopeViewModel.targetGamut
         )
-        pipeline.updateParams(settingsForPipeline(metadataViewModel.editingMetadata.cameraRaw))
+        pipeline.updateParams(settingsForPipeline(activeCameraRaw))
         metalSession.requestRedraw()
     }
 
@@ -4451,6 +4538,12 @@ struct EditWorkspaceView: View {
     /// the Browser's copy is available, and its settings may not have loaded yet.
     private var cleanFeedRedactionKnowledge: RedactionKnowledge {
         let browserKnowledge = selectedImage.map(RedactionPrivacyGuard.knowledge(for:)) ?? .unknown
+        if isMultiImageDevelopEdit {
+            if displayedCameraRaw?.hasActiveRedaction == true || browserKnowledge == .redacts {
+                return .redacts
+            }
+            return .none
+        }
         guard isSelectedImageMetadataReady else { return browserKnowledge }
         if metadataViewModel.editingMetadata.cameraRaw?.hasActiveRedaction == true
             || browserKnowledge == .redacts {
@@ -4633,14 +4726,76 @@ struct EditWorkspaceView: View {
         )
     }
 
+    private var developComparisonNavigationImages: [ImageFile] {
+        guard let navURLs = developComparison.navigationImageURLs, !navURLs.isEmpty else {
+            return browserViewModel.visibleImages
+        }
+        let resolved = navURLs.compactMap { browserViewModel.image(at: $0) }
+        return resolved.count >= 2 ? resolved : browserViewModel.visibleImages
+    }
+
     private func openDevelopComparison(with target: ImageFile) {
-        guard target.url != selectedImageURL,
+        if isMultiImageDevelopEdit {
+            openDevelopComparisonFromMultiSelect(preferredTarget: target)
+            return
+        }
+        guard let current = selectedImage,
+              target.url != selectedImageURL,
               SupportedImageFormats.isSupported(url: target.url) else { return }
         if showCropControls {
             toggleCropControls()
         }
-        developComparison.openImageComparison(target: target)
+        developComparison.openImageComparison(left: current, target: target)
         scheduleDevelopComparisonRender()
+    }
+
+    private func openDevelopComparisonFromMultiSelect(preferredTarget: ImageFile? = nil) {
+        let selected = editableSelectedImages
+        guard selected.count >= 2, let left = selectedImage else { return }
+        let right: ImageFile
+        if let preferredTarget,
+           preferredTarget.url != left.url,
+           SupportedImageFormats.isSupported(url: preferredTarget.url) {
+            right = preferredTarget
+        } else if let other = selected.first(where: { $0.url != left.url }) {
+            right = other
+        } else {
+            return
+        }
+        if showCropControls {
+            toggleCropControls()
+        }
+        let restoreSnapshot = DevelopComparisonRenderCoordinator.SelectionSnapshot(
+            ids: browserViewModel.selectedImageIDs,
+            active: browserViewModel.lastClickedImageURL
+        )
+        var navURLs = selected.map(\.url)
+        if !navURLs.contains(right.url) {
+            navURLs.append(right.url)
+        }
+        developComparison.openImageComparison(
+            left: left,
+            target: right,
+            navigationImageURLs: navURLs,
+            restoreSelectionOnClose: restoreSnapshot
+        )
+        // Focus the anchor photo for full single-photo Develop editing while viewing the
+        // compared photos; clicking another pane switches the Develop target live.
+        isSwitchingComparisonFocus = true
+        browserViewModel.applySelection(ids: [left.url], active: left.url)
+        isSwitchingComparisonFocus = false
+        scheduleDevelopComparisonRender()
+    }
+
+    private func focusComparisonImage(_ image: ImageFile) {
+        guard isDevelopComparisonActive,
+              developVersionComparisonTarget == nil,
+              image.url != selectedImageURL else { return }
+        if canEditSingleImage, isSelectedImageMetadataReady, metadataViewModel.hasChanges {
+            commitEditAdjustments()
+        }
+        isSwitchingComparisonFocus = true
+        browserViewModel.applySelection(ids: [image.url], active: image.url)
     }
 
     private func beginDevelopVersionComparison(with target: DevelopVersionComparisonTarget) {
@@ -4652,15 +4807,28 @@ struct EditWorkspaceView: View {
         scheduleDevelopComparisonRender()
     }
 
-    private func closeDevelopComparison() {
+    private func closeDevelopComparison(focusedURL: URL? = nil) {
+        let restore = developComparison.restoreSelectionOnClose
         developComparison.close()
+        isSwitchingComparisonFocus = false
+        if let restore {
+            let validIDs = restore.ids.filter { browserViewModel.urlToImageIndex[$0] != nil }
+            if validIDs.count > 1 {
+                let activeURL = focusedURL.flatMap { validIDs.contains($0) ? $0 : nil }
+                    ?? selectedImageURL.flatMap { validIDs.contains($0) ? $0 : nil }
+                    ?? restore.active.flatMap { validIDs.contains($0) ? $0 : nil }
+                    ?? validIDs.first
+                browserViewModel.applySelection(ids: validIDs, active: activeURL)
+            }
+        }
     }
 
-    private func scheduleDevelopComparisonRender() {
+    private func scheduleDevelopComparisonRender(overrideSettings: CameraRawSettings? = nil) {
         developComparison.cancelRender()
         guard isDevelopComparisonActive,
               let current = selectedImage,
-              let sourceCIImage else { return }
+              let sourceCIImage,
+              previewSession.activeImageURL == current.url else { return }
 
         if let versionTarget = developVersionComparisonTarget {
             scheduleDevelopVersionComparisonRender(
@@ -4671,7 +4839,13 @@ struct EditWorkspaceView: View {
             return
         }
 
-        var settings = metadataViewModel.editingMetadata.cameraRaw
+        // While switching focused panes in Compare, wait for the newly focused photo's metadata
+        // load to finish before publishing a live frame so the previous photo's edits never flash.
+        if canEditSingleImage && !isSelectedImageMetadataReady && overrideSettings == nil {
+            return
+        }
+
+        var settings = overrideSettings ?? displayedCameraRaw
         if let asShot = whiteBalanceSession.asShotNeutral {
             settings?.asShotNeutralTemperature = Double(asShot.temperature)
             settings?.asShotNeutralTint = Double(asShot.tint)
@@ -4681,7 +4855,9 @@ struct EditWorkspaceView: View {
             settings: liveSettings,
             isEdited: true
         ) ?? "live-unedited"
-        let existingRevision = developComparisonLiveSource?.source.revision
+        let existingRevision = developComparisonLiveSource?.source.revision.canonicalURL == current.url
+            ? developComparisonLiveSource?.source.revision
+            : nil
         let maxPixelSize = min(max(previewWorkingMaxPixelSize, 2_048), 4_096)
 
         developComparison.renderImage {
@@ -4816,7 +4992,7 @@ struct EditWorkspaceView: View {
     private func performScopeUpdate() {
         guard let sourceCIImage else { return }
         let settings: CameraRawSettings? = {
-            var s = metadataViewModel.editingMetadata.cameraRaw
+            var s = displayedCameraRaw
             if let asShot = whiteBalanceSession.asShotNeutral {
                 s?.asShotNeutralTemperature = Double(asShot.temperature)
                 s?.asShotNeutralTint = Double(asShot.tint)
@@ -4886,6 +5062,15 @@ struct EditWorkspaceView: View {
 
     @discardableResult
     private func commitEditAdjustments() -> Bool {
+        if isMultiImageDevelopEdit {
+            let patch = pendingMultiSelectPatch
+            let actionName = pendingMultiSelectActionName ?? DevelopUndoActionName.current ?? "Global Adjustment"
+            pendingMultiSelectPatch = DevelopMultiSelectGlobalPatch()
+            pendingMultiSelectActionName = nil
+            guard !patch.isEmpty else { return false }
+            applyMultiSelectGlobalPatch(patch, actionName: actionName)
+            return true
+        }
         // The placeholder buffer of a still-loading photo must never reach its sidecar or a
         // named version (see `updateCameraRaw`).
         guard isSelectedImageMetadataReady else { return false }
@@ -4974,7 +5159,8 @@ struct EditWorkspaceView: View {
     }
 
     private func syncCameraRawToImageFile() {
-        guard let url = selectedImageURL,
+        guard canEditSingleImage, isSelectedImageMetadataReady,
+              let url = selectedImageURL,
               let index = browserViewModel.urlToImageIndex[url] else { return }
         var newSettings = metadataViewModel.editingMetadata.cameraRaw
         // Propagate as-shot WB reference so thumbnail rendering computes the correct WB matrix
@@ -5010,7 +5196,7 @@ struct EditWorkspaceView: View {
     /// the user knows the result differs from ACR.
     private var hasUnrepresentableWhiteBalance: Bool {
         whiteBalanceSession.hasUnrepresentableTemperature(
-            in: metadataViewModel.editingMetadata.cameraRaw,
+            in: activeCameraRaw,
             usesIncrementalWhiteBalance: usesIncrementalWhiteBalance
         )
     }
@@ -5026,6 +5212,19 @@ struct EditWorkspaceView: View {
     /// `actionName` titles the Undo/Redo menu items ("Undo Crop"). Without one, a slider commit
     /// supplies its own label (see `DevelopUndoActionName`), else a generic "Adjustment".
     private func updateCameraRaw(actionName: String? = nil, _ update: (inout CameraRawSettings) -> Void) {
+        if isMultiImageDevelopEdit {
+            let before = multiSelectAnchorSettings
+            let after = DevelopSettingsMutation.applying(update, to: before)
+            multiSelectAnchorSettings = after
+            let delta = DevelopMultiSelectGlobalPatch.diff(from: before, to: after)
+            if !delta.isEmpty {
+                pendingMultiSelectPatch.merge(delta)
+                if let resolvedName = actionName ?? DevelopUndoActionName.current {
+                    pendingMultiSelectActionName = resolvedName
+                }
+            }
+            return
+        }
         // Until the selected photo's metadata has loaded, the edit buffer is a placeholder (or
         // still the previous photo's) that the load overwrites; an edit — and its Undo entry —
         // recorded against it would be lost or restore the wrong photo's settings.
@@ -5063,7 +5262,7 @@ struct EditWorkspaceView: View {
 
     private var hslAdjustmentsBinding: Binding<HSLAdjustments> {
         Binding(
-            get: { metadataViewModel.editingMetadata.cameraRaw?.hslAdjustments ?? HSLAdjustments() },
+            get: { activeCameraRaw?.hslAdjustments ?? HSLAdjustments() },
             set: { newValue in
                 updateCameraRaw { cameraRaw in
                     cameraRaw.hslAdjustments = newValue.isEmpty ? nil : newValue
@@ -5074,7 +5273,7 @@ struct EditWorkspaceView: View {
 
     private func toneSliderBinding(_ keyPath: WritableKeyPath<CameraRawSettings, Int?>) -> Binding<Double> {
         Binding(
-            get: { Double(metadataViewModel.editingMetadata.cameraRaw?[keyPath: keyPath] ?? 0) },
+            get: { Double(activeCameraRaw?[keyPath: keyPath] ?? 0) },
             set: { newValue in
                 updateCameraRaw { cameraRaw in
                     // Neutral (0) means "no adjustment" — store nil, not 0, so resetting a
@@ -5092,7 +5291,7 @@ struct EditWorkspaceView: View {
     ) -> Binding<Double> {
         Binding(
             get: {
-                metadataViewModel.editingMetadata.cameraRaw?.filmEmulation?[keyPath: keyPath] ?? 0
+                activeCameraRaw?.filmEmulation?[keyPath: keyPath] ?? 0
             },
             set: { newValue in
                 updateCameraRaw { cameraRaw in
@@ -5123,7 +5322,7 @@ struct EditWorkspaceView: View {
     private var filmGrainCoarsenessBinding: Binding<Double> {
         Binding(
             get: {
-                metadataViewModel.editingMetadata.cameraRaw?.filmEmulation?.resolvedGrainCoarseness
+                activeCameraRaw?.filmEmulation?.resolvedGrainCoarseness
                     ?? FilmEmulationSettings().resolvedGrainCoarseness
             },
             set: { newValue in
@@ -5144,7 +5343,7 @@ struct EditWorkspaceView: View {
 
     private var toneCurveBinding: Binding<ToneCurve?> {
         Binding(
-            get: { metadataViewModel.editingMetadata.cameraRaw?.toneCurve },
+            get: { activeCameraRaw?.toneCurve },
             set: { newValue in
                 updateCameraRaw(actionName: "Tone Curve") { cameraRaw in
                     cameraRaw.toneCurve = newValue
@@ -5155,7 +5354,7 @@ struct EditWorkspaceView: View {
 
     private var exposureBinding: Binding<Double> {
         Binding(
-            get: { metadataViewModel.editingMetadata.cameraRaw?.exposure2012 ?? 0.0 },
+            get: { activeCameraRaw?.exposure2012 ?? 0.0 },
             set: { newValue in
                 updateCameraRaw { cameraRaw in
                     // Neutral (0) means "no adjustment" — store nil so a reset-to-centre
@@ -5171,7 +5370,7 @@ struct EditWorkspaceView: View {
         Binding(
             get: {
                 AnonymizerToggleBehavior.isEnabled(
-                    metadataViewModel.editingMetadata.cameraRaw?.anonymizer
+                    activeCameraRaw?.anonymizer
                 )
             },
             set: { newValue in
@@ -5188,7 +5387,7 @@ struct EditWorkspaceView: View {
 
     private var anonymizerBlackOutBinding: Binding<Bool> {
         Binding(
-            get: { metadataViewModel.editingMetadata.cameraRaw?.anonymizer?.blackOut ?? false },
+            get: { activeCameraRaw?.anonymizer?.blackOut ?? false },
             set: { newValue in
                 updateCameraRaw(actionName: "Black Out") { cameraRaw in
                     if newValue {
@@ -5209,7 +5408,7 @@ struct EditWorkspaceView: View {
         Binding(
             get: {
                 whiteBalanceSession.displayedTemperature(
-                    in: metadataViewModel.editingMetadata.cameraRaw,
+                    in: activeCameraRaw,
                     usesIncrementalWhiteBalance: usesIncrementalWhiteBalance
                 )
             },
@@ -5256,20 +5455,23 @@ struct EditWorkspaceView: View {
                 }
             },
             onDragValueChanged: { dragValue in
+                var settings = activeCameraRaw ?? CameraRawSettings()
+                let kelvin = kelvinValue(forNormalizedLogScale: dragValue)
+                settings.whiteBalance = "Custom"
+                settings.temperature = Int(kelvin.rounded())
                 if let pipeline = metalPipeline, pipeline.hasSourceTexture {
-                    var settings = metadataViewModel.editingMetadata.cameraRaw ?? CameraRawSettings()
-                    let kelvin = kelvinValue(forNormalizedLogScale: dragValue)
-                    settings.whiteBalance = "Custom"
-                    settings.temperature = Int(kelvin.rounded())
                     pipeline.updateParams(settingsForPipeline(settings))
                     metalSession.requestRedraw()
+                }
+                if isDevelopComparisonActive {
+                    scheduleDevelopComparisonRender(overrideSettings: settings)
                 }
             },
             onReset: {
                 resetWhiteBalanceTemperature()
                 commitEditAdjustments()
             },
-            showReset: metadataViewModel.editingMetadata.cameraRaw?.temperature != nil,
+            showReset: activeCameraRaw?.temperature != nil,
             resetHelp: "Reset to \(Int(asShotTemperatureKelvin))K"
         )
     }
@@ -5277,7 +5479,7 @@ struct EditWorkspaceView: View {
     /// Shared by the HDR label, its accessibility action and the Toggle HDR command, so every
     /// route also moves the gamut warning to the matching export gamut.
     private func toggleHDRMode() {
-        guard canMutateSingleImageDevelop else { return }
+        guard canMutateSingleImageDevelop || isMultiImageDevelopEdit else { return }
         hdrToggleBinding.wrappedValue.toggle()
         // Auto-switch soft-proof target gamut and display gamut from format settings
         if scopeViewModel.showClippedGamut {
@@ -5326,7 +5528,7 @@ struct EditWorkspaceView: View {
         Binding(
             get: {
                 whiteBalanceSession.displayedTint(
-                    in: metadataViewModel.editingMetadata.cameraRaw,
+                    in: activeCameraRaw,
                     usesIncrementalWhiteBalance: usesIncrementalWhiteBalance
                 )
             },
@@ -5587,11 +5789,14 @@ struct EditWorkspaceView: View {
                 },
                 onDragValueChanged: settingsMutator.map { mutator in
                     { dragValue in
-                        var settings = metadataViewModel.editingMetadata.cameraRaw ?? CameraRawSettings()
+                        var settings = activeCameraRaw ?? CameraRawSettings()
                         mutator(&settings, dragValue)
                         if let pipeline = metalPipeline, pipeline.hasSourceTexture {
                             pipeline.updateParams(settingsForPipeline(settings))
                             metalSession.requestRedraw()
+                        }
+                        if isDevelopComparisonActive {
+                            scheduleDevelopComparisonRender(overrideSettings: settings)
                         }
                     }
                 },
@@ -5657,7 +5862,7 @@ struct EditWorkspaceView: View {
                     onReset: {
                         resetWhiteBalanceTemperature()
                     },
-                    showReset: metadataViewModel.editingMetadata.cameraRaw?.incrementalTemperature != nil
+                    showReset: activeCameraRaw?.incrementalTemperature != nil
                 )
             } else {
                 kelvinTemperatureSliderRow
@@ -5696,8 +5901,8 @@ struct EditWorkspaceView: View {
                     }
                 },
                 showReset: usesIncrementalWhiteBalance
-                    ? metadataViewModel.editingMetadata.cameraRaw?.incrementalTint != nil
-                    : metadataViewModel.editingMetadata.cameraRaw?.tint != nil
+                    ? activeCameraRaw?.incrementalTint != nil
+                    : activeCameraRaw?.tint != nil
             )
 
             sliderRow("Saturation", value: toneSliderBinding(\.saturation), range: -100...100, step: 1, gradientColors: [.gray, .red], formatter: signedIntString, visibility: .saturation, settingsMutator: { $0.saturation = Int($1.rounded()) }, onReset: {
@@ -5779,11 +5984,14 @@ struct EditWorkspaceView: View {
                 toneCurve: toneCurveBinding,
                 isMuted: sectionMuteBinding(.toneCurve),
                 onDragCurveChanged: { dragCurve in
+                    var settings = activeCameraRaw ?? CameraRawSettings()
+                    settings.toneCurve = dragCurve
                     if let pipeline = metalPipeline, pipeline.hasSourceTexture {
-                        var settings = metadataViewModel.editingMetadata.cameraRaw ?? CameraRawSettings()
-                        settings.toneCurve = dragCurve
                         pipeline.updateParams(settingsForPipeline(settings))
                         metalSession.requestRedraw()
+                    }
+                    if isDevelopComparisonActive {
+                        scheduleDevelopComparisonRender(overrideSettings: settings)
                     }
                 },
                 onEditingChanged: { editing in
@@ -5815,11 +6023,14 @@ struct EditWorkspaceView: View {
                         interactiveRender.setSliderInteraction(active: editing)
                     },
                     onDragChanged: { adjustments in
+                        var settings = activeCameraRaw ?? CameraRawSettings()
+                        settings.hslAdjustments = adjustments.isEmpty ? nil : adjustments
                         if let pipeline = metalPipeline, pipeline.hasSourceTexture {
-                            var settings = metadataViewModel.editingMetadata.cameraRaw ?? CameraRawSettings()
-                            settings.hslAdjustments = adjustments.isEmpty ? nil : adjustments
                             pipeline.updateParams(settingsForPipeline(settings))
                             metalSession.requestRedraw()
+                        }
+                        if isDevelopComparisonActive {
+                            scheduleDevelopComparisonRender(overrideSettings: settings)
                         }
                     },
                     onDragEnded: {
@@ -5863,9 +6074,9 @@ struct EditWorkspaceView: View {
                     visibility: .filmGrainCoarseness,
                     settingsMutator: { setFilmGrainCoarseness(&$0, value: $1) },
                     onReset: { filmGrainCoarsenessBinding.wrappedValue = 35 },
-                    showReset: (metadataViewModel.editingMetadata.cameraRaw?.filmEmulation?.grainCoarseness).map { $0 != 35 } ?? false
+                    showReset: (activeCameraRaw?.filmEmulation?.grainCoarseness).map { $0 != 35 } ?? false
                 )
-                .disabled((metadataViewModel.editingMetadata.cameraRaw?.filmEmulation?.grain ?? 0) <= 0)
+                .disabled((activeCameraRaw?.filmEmulation?.grain ?? 0) <= 0)
                 sliderRow(
                     "Halation",
                     value: filmSliderBinding(\.halation),
@@ -5957,7 +6168,7 @@ struct EditWorkspaceView: View {
     // MARK: - Redact Anonymizer Controls
 
     private func redactParameters(_ access: AnonymizerSettingsAccess) -> RedactParameters {
-        access.get(metadataViewModel.editingMetadata.cameraRaw)?.redactParameters ?? .defaults
+        access.get(activeCameraRaw)?.redactParameters ?? .defaults
     }
 
     private func redactBinding<Value>(
@@ -6237,7 +6448,7 @@ struct EditWorkspaceView: View {
                     .foregroundStyle(whiteBalanceSession.isPickerActive ? Color.accentColor : .secondary)
             }
             .buttonStyle(.plain)
-            .disabled(!canEditSingleImage || metalPipeline?.hasSourceTexture != true)
+            .disabled(!canEditGlobalLayer || metalPipeline?.hasSourceTexture != true)
             .help("Set white balance from the image — click a neutral grey, or drag to average an area")
             .accessibilityLabel("Set white balance from the image")
             Spacer()
@@ -9008,7 +9219,15 @@ struct EditWorkspaceView: View {
     }
 
     private var hasColorAdjustments: Bool {
-        guard let cameraRaw = metadataViewModel.editingMetadata.cameraRaw else { return false }
+        if isMultiImageDevelopEdit {
+            return hasColorAdjustments(in: activeCameraRaw)
+                || editableSelectedImages.contains { hasColorAdjustments(in: $0.cameraRawSettings) }
+        }
+        return hasColorAdjustments(in: activeCameraRaw)
+    }
+
+    private func hasColorAdjustments(in cameraRaw: CameraRawSettings?) -> Bool {
+        guard let cameraRaw else { return false }
         return cameraRaw.temperature != nil
             || cameraRaw.tint != nil
             || cameraRaw.incrementalTemperature != nil
@@ -9019,7 +9238,15 @@ struct EditWorkspaceView: View {
     }
 
     private var hasExposureAdjustments: Bool {
-        guard let cameraRaw = metadataViewModel.editingMetadata.cameraRaw else { return false }
+        if isMultiImageDevelopEdit {
+            return hasExposureAdjustments(in: activeCameraRaw)
+                || editableSelectedImages.contains { hasExposureAdjustments(in: $0.cameraRawSettings) }
+        }
+        return hasExposureAdjustments(in: activeCameraRaw)
+    }
+
+    private func hasExposureAdjustments(in cameraRaw: CameraRawSettings?) -> Bool {
+        guard let cameraRaw else { return false }
         return cameraRaw.exposure2012 != nil
             || cameraRaw.contrast2012 != nil
             || cameraRaw.highlights2012 != nil
@@ -9029,25 +9256,49 @@ struct EditWorkspaceView: View {
     }
 
     private var hasDetailAdjustments: Bool {
-        guard let cameraRaw = metadataViewModel.editingMetadata.cameraRaw else { return false }
+        if isMultiImageDevelopEdit {
+            return hasDetailAdjustments(in: activeCameraRaw)
+                || editableSelectedImages.contains { hasDetailAdjustments(in: $0.cameraRawSettings) }
+        }
+        return hasDetailAdjustments(in: activeCameraRaw)
+    }
+
+    private func hasDetailAdjustments(in cameraRaw: CameraRawSettings?) -> Bool {
+        guard let cameraRaw else { return false }
         return cameraRaw.sharpness != nil
             || cameraRaw.clarity2012 != nil
             || cameraRaw.dehaze != nil
     }
 
     private var hasHSLAdjustments: Bool {
-        !(metadataViewModel.editingMetadata.cameraRaw?.hslAdjustments?.isEmpty ?? true)
+        if isMultiImageDevelopEdit {
+            return !(activeCameraRaw?.hslAdjustments?.isEmpty ?? true)
+                || editableSelectedImages.contains { !($0.cameraRawSettings?.hslAdjustments?.isEmpty ?? true) }
+        }
+        return !(activeCameraRaw?.hslAdjustments?.isEmpty ?? true)
     }
 
     private var hasAnonymizerAdjustments: Bool {
-        !(metadataViewModel.editingMetadata.cameraRaw?.anonymizer?.isEmpty ?? true)
+        if isMultiImageDevelopEdit {
+            return !(activeCameraRaw?.anonymizer?.isEmpty ?? true)
+                || editableSelectedImages.contains { !($0.cameraRawSettings?.anonymizer?.isEmpty ?? true) }
+        }
+        return !(activeCameraRaw?.anonymizer?.isEmpty ?? true)
     }
 
     private var hasFilmAdjustments: Bool {
-        !(metadataViewModel.editingMetadata.cameraRaw?.filmEmulation?.isEmpty ?? true)
+        if isMultiImageDevelopEdit {
+            return !(activeCameraRaw?.filmEmulation?.isEmpty ?? true)
+                || editableSelectedImages.contains { !($0.cameraRawSettings?.filmEmulation?.isEmpty ?? true) }
+        }
+        return !(activeCameraRaw?.filmEmulation?.isEmpty ?? true)
     }
 
     private func resetColorAdjustments() {
+        if isMultiImageDevelopEdit {
+            applyMultiSelectGlobalPatch(.resetColor, actionName: "Reset Color")
+            return
+        }
         updateCameraRaw(actionName: "Reset Color") { cameraRaw in
             cameraRaw.whiteBalance = isSelectedImageRaw ? "As Shot" : nil
             cameraRaw.temperature = nil
@@ -9062,6 +9313,10 @@ struct EditWorkspaceView: View {
     }
 
     private func resetExposureAdjustments() {
+        if isMultiImageDevelopEdit {
+            applyMultiSelectGlobalPatch(.resetExposure, actionName: "Reset Exposure")
+            return
+        }
         updateCameraRaw(actionName: "Reset Exposure") { cameraRaw in
             cameraRaw.exposure2012 = nil
             cameraRaw.contrast2012 = nil
@@ -9074,6 +9329,10 @@ struct EditWorkspaceView: View {
     }
 
     private func resetDetailAdjustments() {
+        if isMultiImageDevelopEdit {
+            applyMultiSelectGlobalPatch(.resetDetail, actionName: "Reset Detail")
+            return
+        }
         updateCameraRaw(actionName: "Reset Detail") { cameraRaw in
             cameraRaw.sharpness = nil
             cameraRaw.clarity2012 = nil
@@ -9083,6 +9342,10 @@ struct EditWorkspaceView: View {
     }
 
     private func resetHSLAdjustments() {
+        if isMultiImageDevelopEdit {
+            applyMultiSelectGlobalPatch(.resetHSL, actionName: "Reset HSL")
+            return
+        }
         updateCameraRaw(actionName: "Reset HSL") { cameraRaw in
             cameraRaw.hslAdjustments = nil
         }
@@ -9090,6 +9353,10 @@ struct EditWorkspaceView: View {
     }
 
     private func resetAnonymizerAdjustments() {
+        if isMultiImageDevelopEdit {
+            applyMultiSelectGlobalPatch(.resetAnonymizer, actionName: "Reset Anonymizer")
+            return
+        }
         updateCameraRaw(actionName: "Reset Anonymizer") { cameraRaw in
             cameraRaw.anonymizer = nil
         }
@@ -9097,10 +9364,310 @@ struct EditWorkspaceView: View {
     }
 
     private func resetFilmAdjustments() {
+        if isMultiImageDevelopEdit {
+            applyMultiSelectGlobalPatch(.resetFilm, actionName: "Reset Film")
+            return
+        }
         updateCameraRaw(actionName: "Reset Film") { cameraRaw in
             cameraRaw.filmEmulation = nil
         }
         commitEditAdjustments()
+    }
+
+    // MARK: - Multi-Image Global Editing
+
+    private var multiSelectGlobalHeader: some View {
+        let count = editableSelectedImages.count
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 6) {
+                Image(systemName: "photo.stack")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(Color.accentColor)
+                Text("Global Layer · \(count) photos")
+                    .font(.subheadline.weight(.semibold))
+                Spacer()
+                Button {
+                    openDevelopComparisonFromMultiSelect()
+                } label: {
+                    Label("Compare", systemImage: "rectangle.split.2x1")
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.mini)
+                .help("Compare selected photos side by side and click any photo to adjust it individually")
+                Button("Reset Global") {
+                    applyMultiSelectGlobalPatch(.globalReset, actionName: "Reset Global")
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.mini)
+                .help("Reset Global layer adjustments on all \(count) selected photos (keeps masks, crops, and watermarks)")
+            }
+            Text("Only adjusted sliders apply to all \(count) photos. Untouched settings, masks, crops, and watermarks stay per photo.")
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(8)
+        .background(Color.accentColor.opacity(0.08), in: RoundedRectangle(cornerRadius: 6))
+        .padding(.bottom, 6)
+    }
+
+    private func syncMultiSelectState() {
+        multiSelectAnchorLoadTask?.cancel()
+        multiSelectAnchorLoadTask = nil
+        pendingMultiSelectPatch = DevelopMultiSelectGlobalPatch()
+        pendingMultiSelectActionName = nil
+
+        guard isMultiImageDevelopEdit, let anchor = selectedImage else {
+            multiSelectAnchorSettings = nil
+            if wasMultiImageDevelopEdit {
+                wasMultiImageDevelopEdit = false
+                persistenceSession.removeAllUndoActions()
+            }
+            return
+        }
+
+        wasMultiImageDevelopEdit = true
+        if showCropControls {
+            cropSession.isToolActive = false
+            syncViewportToMetal()
+            syncCleanFeed()
+        }
+        maskInteraction.stopBrushPainting()
+        aiMaskSelection.cancelSelectionIfIdle()
+        selectedLayer = .global
+        persistenceSession.removeAllUndoActions()
+
+        multiSelectAnchorSettings = anchor.cameraRawSettings
+        renderPreview()
+
+        guard !anchor.developSettingsLoaded else { return }
+        let anchorURL = anchor.url
+        let expectedKey = multiSelectSelectionKey
+        let readService = SwiftExifReadService()
+        multiSelectAnchorLoadTask = Task {
+            let loaded = await DevelopMultiSelectGlobalPersistence.loadEffectiveSettings(
+                for: anchorURL,
+                readService: readService
+            )
+            guard !Task.isCancelled else { return }
+            guard isMultiImageDevelopEdit,
+                  multiSelectSelectionKey == expectedKey,
+                  selectedImageURL == anchorURL else { return }
+            browserViewModel.updateImagesInPlace([anchorURL]) { image in
+                image.cameraRawSettings = loaded
+                image.hasDevelopEdits = loaded?.hasEffectiveEdits == true
+                image.hasCropEdits = loaded?.crop?.isEffectiveCrop == true
+                image.developSettingsLoaded = true
+            }
+            if pendingMultiSelectPatch.isEmpty {
+                multiSelectAnchorSettings = loaded
+            }
+        }
+    }
+
+    private func applyMultiSelectGlobalPatch(
+        _ patch: DevelopMultiSelectGlobalPatch,
+        actionName: String
+    ) {
+        let targets = editableSelectedImages
+        guard targets.count > 1, !patch.isEmpty else { return }
+        let targetURLs = targets.map(\.url)
+        let targetURLSet = Set(targetURLs)
+        let anchorURL = selectedImageURL
+
+        var beforeByURL: [URL: CameraRawSettings?] = [:]
+        var afterByURL: [URL: CameraRawSettings?] = [:]
+        browserViewModel.updateImagesInPlace(targetURLSet) { image in
+            let url = image.url
+            beforeByURL[url] = image.cameraRawSettings
+            var updated = patch.applying(
+                to: image.cameraRawSettings,
+                isRaw: SupportedImageFormats.isRaw(url: url)
+            )
+            if url == anchorURL, let asShot = whiteBalanceSession.asShotNeutral {
+                updated?.asShotNeutralTemperature = Double(asShot.temperature)
+                updated?.asShotNeutralTint = Double(asShot.tint)
+            }
+            image.cameraRawSettings = updated
+            image.hasDevelopEdits = updated?.hasEffectiveEdits == true
+            image.hasCropEdits = updated?.crop?.isEffectiveCrop == true
+            afterByURL[url] = updated
+        }
+        for url in targetURLs {
+            browserViewModel.thumbnailService.invalidateEditedThumbnail(for: url)
+            browserViewModel.fullScreenImageCache.invalidateEditedImage(for: url)
+        }
+        persistenceSession.recordPublishedSettingsChanges(for: targetURLs)
+        if let anchorURL, let anchorAfter = afterByURL[anchorURL] {
+            multiSelectAnchorSettings = anchorAfter
+        }
+
+        let snapshots = DevelopMultiSelectUndoSnapshots(
+            beforeByURL: beforeByURL,
+            afterByURL: afterByURL
+        )
+        persistenceSession.recordMultiSelectMutation(
+            actionName: actionName,
+            undo: { [self] in
+                restoreMultiSelectSnapshots(snapshots.beforeByURL, actionName: "Undid \(actionName)")
+            },
+            redo: { [self] in
+                restoreMultiSelectSnapshots(snapshots.afterByURL, actionName: "Redid \(actionName)")
+            }
+        )
+
+        showCopyPasteFeedback("\(actionName) (\(targets.count) photos)")
+
+        let readService = SwiftExifReadService()
+        let writeEngine = browserViewModel.writeEngine
+        let allowsCredentialedEmbed = MetadataWritePreset.current == .simple
+        let previousTask = multiSelectPersistenceTask
+        multiSelectPersistenceTask = Task {
+            await previousTask?.value
+            let outcome = await DevelopMultiSelectGlobalPersistence.persistPatch(
+                patch,
+                to: targetURLs,
+                readService: readService,
+                writeEngine: writeEngine,
+                allowsCredentialedEmbed: allowsCredentialedEmbed
+            )
+            applyMultiSelectPersistenceOutcome(
+                outcome,
+                snapshots: snapshots,
+                rollbackTo: beforeByURL,
+                anchorURL: anchorURL,
+                actionName: actionName
+            )
+        }
+    }
+
+    private func restoreMultiSelectSnapshots(
+        _ targetSettingsByURL: [URL: CameraRawSettings?],
+        actionName: String
+    ) {
+        guard !targetSettingsByURL.isEmpty else { return }
+        let targetURLs = Array(targetSettingsByURL.keys)
+        let anchorURL = selectedImageURL
+
+        var previousByURL: [URL: CameraRawSettings?] = [:]
+        browserViewModel.updateImagesInPlace(Set(targetURLs)) { image in
+            let url = image.url
+            previousByURL[url] = image.cameraRawSettings
+            var restored = targetSettingsByURL[url] ?? nil
+            if url == anchorURL, let asShot = whiteBalanceSession.asShotNeutral {
+                restored?.asShotNeutralTemperature = Double(asShot.temperature)
+                restored?.asShotNeutralTint = Double(asShot.tint)
+            }
+            image.cameraRawSettings = restored
+            image.hasDevelopEdits = restored?.hasEffectiveEdits == true
+            image.hasCropEdits = restored?.crop?.isEffectiveCrop == true
+        }
+        for url in targetURLs {
+            browserViewModel.thumbnailService.invalidateEditedThumbnail(for: url)
+            browserViewModel.fullScreenImageCache.invalidateEditedImage(for: url)
+        }
+        persistenceSession.recordPublishedSettingsChanges(for: targetURLs)
+        if let anchorURL, targetSettingsByURL.keys.contains(anchorURL) {
+            multiSelectAnchorSettings = targetSettingsByURL[anchorURL] ?? nil
+        }
+
+        showCopyPasteFeedback("\(actionName) (\(targetURLs.count) photos)")
+
+        let orderedSnapshots = targetURLs.map { (url: $0, settings: targetSettingsByURL[$0] ?? nil) }
+        let readService = SwiftExifReadService()
+        let writeEngine = browserViewModel.writeEngine
+        let allowsCredentialedEmbed = MetadataWritePreset.current == .simple
+        let previousTask = multiSelectPersistenceTask
+        multiSelectPersistenceTask = Task {
+            await previousTask?.value
+            let outcome = await DevelopMultiSelectGlobalPersistence.persistSnapshots(
+                orderedSnapshots,
+                readService: readService,
+                writeEngine: writeEngine,
+                allowsCredentialedEmbed: allowsCredentialedEmbed
+            )
+            applyMultiSelectPersistenceOutcome(
+                outcome,
+                snapshots: nil,
+                rollbackTo: previousByURL,
+                anchorURL: anchorURL,
+                actionName: actionName
+            )
+        }
+    }
+
+    private func applyMultiSelectPersistenceOutcome(
+        _ outcome: DevelopMultiSelectPersistenceOutcome,
+        snapshots: DevelopMultiSelectUndoSnapshots?,
+        rollbackTo previousByURL: [URL: CameraRawSettings?],
+        anchorURL: URL?,
+        actionName: String
+    ) {
+        if let snapshots {
+            for (url, diskBefore) in outcome.beforeByURL {
+                snapshots.beforeByURL[url] = diskBefore
+            }
+            for (url, diskMerged) in outcome.mergedByURL {
+                snapshots.afterByURL[url] = diskMerged
+            }
+        }
+
+        let mergedURLs = Set(outcome.mergedByURL.keys)
+        if !mergedURLs.isEmpty {
+            var changedURLs: [URL] = []
+            browserViewModel.updateImagesInPlace(mergedURLs) { image in
+                guard let diskMerged = outcome.mergedByURL[image.url] else { return }
+                var resolved = diskMerged
+                if image.url == anchorURL, let asShot = whiteBalanceSession.asShotNeutral {
+                    resolved?.asShotNeutralTemperature = Double(asShot.temperature)
+                    resolved?.asShotNeutralTint = Double(asShot.tint)
+                }
+                if image.cameraRawSettings != resolved {
+                    image.cameraRawSettings = resolved
+                    image.hasDevelopEdits = resolved?.hasEffectiveEdits == true
+                    image.hasCropEdits = resolved?.crop?.isEffectiveCrop == true
+                    changedURLs.append(image.url)
+                }
+                image.developSettingsLoaded = true
+            }
+            for url in changedURLs {
+                browserViewModel.thumbnailService.invalidateEditedThumbnail(for: url)
+                browserViewModel.fullScreenImageCache.invalidateEditedImage(for: url)
+            }
+            if let anchorURL,
+               changedURLs.contains(anchorURL),
+               isMultiImageDevelopEdit,
+               selectedImageURL == anchorURL,
+               pendingMultiSelectPatch.isEmpty,
+               let resolvedAnchor = outcome.mergedByURL[anchorURL] {
+                multiSelectAnchorSettings = resolvedAnchor
+            }
+        }
+
+        let failedURLs = Set(outcome.failures.keys)
+        if !failedURLs.isEmpty {
+            browserViewModel.updateImagesInPlace(failedURLs) { image in
+                guard let previous = previousByURL[image.url] else { return }
+                image.cameraRawSettings = previous
+                image.hasDevelopEdits = previous?.hasEffectiveEdits == true
+                image.hasCropEdits = previous?.crop?.isEffectiveCrop == true
+            }
+            for url in failedURLs {
+                browserViewModel.thumbnailService.invalidateEditedThumbnail(for: url)
+                browserViewModel.fullScreenImageCache.invalidateEditedImage(for: url)
+            }
+            if let anchorURL,
+               failedURLs.contains(anchorURL),
+               isMultiImageDevelopEdit,
+               selectedImageURL == anchorURL,
+               pendingMultiSelectPatch.isEmpty,
+               let previousAnchor = previousByURL[anchorURL] {
+                multiSelectAnchorSettings = previousAnchor
+            }
+            let failedNames = failedURLs.map(\.lastPathComponent).sorted().joined(separator: ", ")
+            showCopyPasteFeedback("\(actionName): failed on \(failedURLs.count) photo(s) (\(failedNames))")
+        }
+        onPendingStatusChanged?()
     }
 
     private func resetDevelopAdjustmentsKeepingCrop() {
@@ -10133,6 +10700,10 @@ struct EditWorkspaceView: View {
                 syncMaskOverlayTarget()
                 return nil
             }
+            if isDevelopComparisonActive {
+                closeDevelopComparison()
+                return nil
+            }
             requestEditWorkspaceExit()
             return nil
         }
@@ -10211,10 +10782,12 @@ struct EditWorkspaceView: View {
 
         // Arrow keys
         if event.keyCode == 123 { // left arrow
+            if isDevelopComparisonActive { return event }
             requestAdjacentDevelopImage(forward: false)
             return nil
         }
         if event.keyCode == 124 { // right arrow
+            if isDevelopComparisonActive { return event }
             requestAdjacentDevelopImage(forward: true)
             return nil
         }
@@ -10305,9 +10878,9 @@ struct EditWorkspaceView: View {
         // Cmd+Z / Cmd+Shift+Z — undo/redo
         if chord == KeyboardShortcutChord(key: "z", modifiers: .command)
             || chord == KeyboardShortcutChord(key: "z", modifiers: [.command, .shift]) {
-            // History belongs to the loaded photo; a restoration into a still-loading buffer
-            // would be overwritten by the load.
-            guard isSelectedImageMetadataReady else { return nil }
+            // History belongs to the loaded photo or active multi-selection; a restoration
+            // into a still-loading buffer would be overwritten by the load.
+            guard isSelectedImageMetadataReady || isMultiImageDevelopEdit else { return nil }
             if modifiers.contains(.shift) {
                 persistenceSession.redo()
             } else {

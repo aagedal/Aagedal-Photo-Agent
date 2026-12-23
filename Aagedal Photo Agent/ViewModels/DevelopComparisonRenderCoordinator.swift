@@ -16,7 +16,15 @@ final class DevelopComparisonRenderCoordinator {
         let target: ComparisonRenderedSource
     }
 
+    struct SelectionSnapshot: Equatable {
+        let ids: Set<URL>
+        let active: URL?
+    }
+
+    var initialLeftImage: ImageFile?
     var imageTarget: ImageFile?
+    var navigationImageURLs: [URL]?
+    var restoreSelectionOnClose: SelectionSnapshot?
     var versionTarget: DevelopVersionComparisonTarget?
     private(set) var liveSource: ComparisonRenderedSource?
     private(set) var versionTargetSource: ComparisonRenderedSource?
@@ -35,23 +43,37 @@ final class DevelopComparisonRenderCoordinator {
         imageTarget != nil || versionTarget != nil
     }
 
-    func openImageComparison(target: ImageFile) {
+    func openImageComparison(
+        left: ImageFile? = nil,
+        target: ImageFile,
+        navigationImageURLs: [URL]? = nil,
+        restoreSelectionOnClose: SelectionSnapshot? = nil
+    ) {
         invalidateRender()
+        initialLeftImage = left
         imageTarget = target
+        self.navigationImageURLs = navigationImageURLs
+        self.restoreSelectionOnClose = restoreSelectionOnClose
         versionTarget = nil
         clearOutput()
     }
 
     func openVersionComparison(target: DevelopVersionComparisonTarget) {
         invalidateRender()
+        initialLeftImage = nil
         imageTarget = nil
+        navigationImageURLs = nil
+        restoreSelectionOnClose = nil
         versionTarget = target
         clearOutput()
     }
 
     func close() {
         invalidateRender()
+        initialLeftImage = nil
         imageTarget = nil
+        navigationImageURLs = nil
+        restoreSelectionOnClose = nil
         versionTarget = nil
         clearOutput()
     }

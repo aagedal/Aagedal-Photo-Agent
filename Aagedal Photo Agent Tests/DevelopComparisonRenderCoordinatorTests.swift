@@ -73,6 +73,37 @@ struct DevelopComparisonRenderCoordinatorTests {
         #expect(coordinator.errorMessage == nil)
     }
 
+    @Test("multi-select image comparison preserves left pane, navigation URLs, and restore selection until closed")
+    func multiSelectImageComparisonMetadataLifecycle() {
+        let coordinator = DevelopComparisonRenderCoordinator(renderDelay: .zero)
+        let a = ImageFile(url: URL(fileURLWithPath: "/tmp/a.arw"))
+        let b = ImageFile(url: URL(fileURLWithPath: "/tmp/b.arw"))
+        let c = ImageFile(url: URL(fileURLWithPath: "/tmp/c.arw"))
+        let restore = DevelopComparisonRenderCoordinator.SelectionSnapshot(
+            ids: [a.url, b.url, c.url],
+            active: a.url
+        )
+
+        coordinator.openImageComparison(
+            left: a,
+            target: b,
+            navigationImageURLs: [a.url, b.url, c.url],
+            restoreSelectionOnClose: restore
+        )
+
+        #expect(coordinator.isActive)
+        #expect(coordinator.initialLeftImage?.url == a.url)
+        #expect(coordinator.imageTarget?.url == b.url)
+        #expect(coordinator.navigationImageURLs == [a.url, b.url, c.url])
+        #expect(coordinator.restoreSelectionOnClose == restore)
+
+        coordinator.close()
+        #expect(!coordinator.isActive)
+        #expect(coordinator.initialLeftImage == nil)
+        #expect(coordinator.navigationImageURLs == nil)
+        #expect(coordinator.restoreSelectionOnClose == nil)
+    }
+
     private enum TestError: Error {
         case lateFailure
     }

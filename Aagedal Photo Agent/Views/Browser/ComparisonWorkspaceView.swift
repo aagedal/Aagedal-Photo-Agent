@@ -78,7 +78,7 @@ struct ComparisonWorkspaceView: View {
                 : newInput.renameEvent?.mappings ?? []
             reconcileAvailableSources(renameMappings: mappings)
         }
-        .onChange(of: liveSource?.source.representation.renderToken) { _, _ in
+        .onChange(of: liveSourceIdentity) { _, _ in
             reconcileLiveSource()
         }
         .onKeyPress(.escape) {
@@ -112,6 +112,11 @@ struct ComparisonWorkspaceView: View {
 
     private var session: ComparisonSession? { coordinator?.session }
 
+    private var liveSourceIdentity: String? {
+        guard let liveSource else { return nil }
+        return "\(liveSource.source.revision.canonicalURL.path)|\(liveSource.source.representation.renderToken)"
+    }
+
     private var sourceInput: ComparisonWorkspaceSourceInput {
         ComparisonWorkspaceSourceInput(
             availableURLs: availableImages.map(\.url),
@@ -144,6 +149,29 @@ struct ComparisonWorkspaceView: View {
                 .help("Next image in focused pane (Right Arrow)")
                 .accessibilityLabel("Next image in focused comparison pane")
                 .disabled(replacementTarget(.next) == nil || replacingPane != nil)
+
+                if origin == .develop, navigationImages.count > 2, let focusedPane = session?.focusedPane {
+                    Menu {
+                        ForEach(navigationImages, id: \.url) { candidate in
+                            let inOtherPane = session?[focusedPane.other].source?.revision.canonicalURL == candidate.url
+                            let inFocusedPane = session?[focusedPane].source?.revision.canonicalURL == candidate.url
+                            Button {
+                                replaceSource(in: focusedPane, with: candidate)
+                            } label: {
+                                Label(
+                                    candidate.filename,
+                                    systemImage: inFocusedPane ? "checkmark" : (inOtherPane ? "rectangle.split.2x1" : "photo")
+                                )
+                            }
+                            .disabled(inOtherPane || inFocusedPane || replacingPane != nil)
+                        }
+                    } label: {
+                        Label("\(navigationImages.count) photos", systemImage: "photo.stack")
+                            .font(.caption)
+                    }
+                    .help("Pick which compared photo to show in the focused pane")
+                    .disabled(replacingPane != nil)
+                }
 
                 Button(role: .destructive) { requestDeleteFocusedSource() } label: {
                     Image(systemName: "trash")
@@ -415,6 +443,7 @@ struct ComparisonWorkspaceView: View {
                 file: imageFile(in: pane),
                 viewport: session[pane].viewport,
                 isFocused: session.focusedPane == pane,
+                isEditingInDevelop: origin == .develop && allowsSourceReplacement && session.focusedPane == pane,
                 onFocus: { focus(pane) },
                 onViewportChange: { updateViewport($0, in: pane) },
                 onGeometryChange: { geometry in geometries[pane] = geometry }
@@ -568,6 +597,7 @@ struct ComparisonWorkspaceView: View {
     }
 
     private func focus(_ pane: ComparisonPane) {
+        workspaceFocused = true
         mutateCoordinator { $0.setFocusedPane(pane) }
         if let image = imageFile(in: pane) {
             onFocusedImageChange(image)
@@ -663,15 +693,20 @@ struct ComparisonWorkspaceView: View {
             startLoading()
             return
         }
-        guard session.left.source?.revision.canonicalURL
-                == liveSource.source.revision.canonicalURL else {
-            startLoading()
-            return
+        let liveURL = liveSource.source.revision.canonicalURL
+        let targetPane: ComparisonPane?
+        if session.left.source?.revision.canonicalURL == liveURL {
+            targetPane = .left
+        } else if session.right.source?.revision.canonicalURL == liveURL {
+            targetPane = .right
+        } else {
+            targetPane = nil
         }
-        mutateCoordinator { $0.replaceSource(liveSource.source, in: .left) }
-        renderedImages[.left] = liveSource.image
-        paneRendersRedaction[.left] = liveSource.rendersRedaction
-        geometries[.left] = nil
+        guard let targetPane else { return }
+        mutateCoordinator { $0.replaceSource(liveSource.source, in: targetPane) }
+        renderedImages[targetPane] = liveSource.image
+        paneRendersRedaction[targetPane] = liveSource.rendersRedaction
+        geometries[targetPane] = nil
         publishComparisonToCleanFeed()
     }
 
@@ -948,6 +983,7 @@ private struct ComparisonImagePane: View {
     let file: ImageFile?
     let viewport: ViewportState
     let isFocused: Bool
+    var isEditingInDevelop = false
     let onFocus: () -> Void
     let onViewportChange: (ViewportState) -> Void
     let onGeometryChange: (ComparisonPaneGeometry) -> Void
@@ -1040,6 +1076,14 @@ private struct ComparisonImagePane: View {
                     .lineLimit(1)
                 Text(source.representationLabel)
                     .foregroundStyle(.secondary)
+                if isEditingInDevelop {
+                    Text("Editing")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 1)
+                        .background(Color.accentColor, in: Capsule())
+                }
                 ComparisonCullingBadge(file: file)
             }
             if source.dynamicRange != .unknown {
