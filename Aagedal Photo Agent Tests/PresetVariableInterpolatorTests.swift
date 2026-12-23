@@ -347,4 +347,41 @@ struct PresetVariableInterpolatorTests {
         #expect(result.utf8.count <= PresetVariableInterpolator.maximumExpandedFieldBytes)
         #expect(result.contains("{field:"))
     }
+
+    @Test("GPS place variables resolve when referenced only in sublocation, provinceState, instructions, or source")
+    func gpsPlaceVariablesResolveInSecondaryFields() async {
+        var metadata = IPTCMetadata()
+        metadata.latitude = 59.9139
+        metadata.longitude = 10.7522
+        metadata.sublocation = "Downtown {gps:city}"
+        metadata.provinceState = "{gps:country}"
+        metadata.instructions = "Filed from {gps:city}"
+        metadata.source = "Bureau {gps:country}"
+
+        let resolved = await interpolator.resolvingGPSPlaceVariables(
+            in: metadata,
+            placeLookup: { _, _ in (city: "Oslo", country: "Norway") }
+        )
+        #expect(resolved.sublocation == "Downtown Oslo")
+        #expect(resolved.provinceState == "Norway")
+        #expect(resolved.instructions == "Filed from Oslo")
+        #expect(resolved.source == "Bureau Norway")
+    }
+
+    @Test("Trailing-Z ISO timestamps with fractional seconds parse as UTC rather than local time")
+    func trailingZTimestampsParseAsUTC() {
+        var meta = IPTCMetadata()
+        meta.dateCreated = "2026-07-15T12:34:56.789Z"
+
+        let expectedFormatter = DateFormatter()
+        expectedFormatter.locale = Locale(identifier: "en_US_POSIX")
+        expectedFormatter.dateFormat = "yyyy-MM-dd HH:mm:ss"
+        let iso = ISO8601DateFormatter()
+        iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        let expectedDate = iso.date(from: "2026-07-15T12:34:56.789Z")!
+        let expectedLocalString = expectedFormatter.string(from: expectedDate)
+
+        let resolved = interpolator.resolve("{dateCreated:yyyy-MM-dd HH:mm:ss}", existingMetadata: meta)
+        #expect(resolved == expectedLocalString)
+    }
 }

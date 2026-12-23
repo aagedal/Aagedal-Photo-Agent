@@ -268,4 +268,29 @@ struct MetalScopeAndBradfordTests {
         #expect(chromFirst == chromSecond)
         #expect(chromFirst.contains { $0 > 0 })
     }
+
+    @Test("Collapsing all Develop multi-scope cards does not trigger hidden single-scope CPU rendering")
+    @MainActor
+    func collapsedDevelopMultiScopesSkipSingleScopeFallback() throws {
+        let vm = ScopeViewModel(scopeMode: .waveform, persistsScopeMode: false)
+        vm.isMultiScopeLayoutActive = true
+        vm.activeMultiScopeModes = []
+
+        let colorSpace = try #require(CGColorSpace(name: CGColorSpace.sRGB))
+        let ctx = try #require(CGContext(
+            data: nil,
+            width: 8,
+            height: 8,
+            bitsPerComponent: 8,
+            bytesPerRow: 32,
+            space: colorSpace,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ))
+        let img = try #require(ctx.makeImage())
+        vm.updateImage(img)
+
+        #expect(!vm.isComputing)
+        #expect(vm.scopeImage == nil)
+        #expect(vm.multiScopeImages.isEmpty)
+    }
 }

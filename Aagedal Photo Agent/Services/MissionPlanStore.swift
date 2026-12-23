@@ -124,6 +124,7 @@ final class MissionPlanStore {
     private var loadTask: Task<Void, Never>?
     private var saveTask: Task<Void, Never>?
     private var linkedFolderSyncTasks: [UUID: Task<Void, Never>] = [:]
+    private var sidecarRemovalTasks: [UUID: Task<Void, Never>] = [:]
     private var pendingUpsertsBeforeLoad: [UUID: PlannedMission] = [:]
     private var pendingDeletedIDsBeforeLoad: Set<UUID> = []
     private var hasModifiedQuickPresetsBeforeLoad = false
@@ -311,6 +312,10 @@ final class MissionPlanStore {
     }
 
     func unlinkFolder(_ path: String, from missionID: UUID, removeFolderSidecar: Bool = false) {
+        // Cancel any debounced sync for this mission so it cannot re-create the folder sidecar
+        // after unlinking.
+        linkedFolderSyncTasks[missionID]?.cancel()
+        linkedFolderSyncTasks.removeValue(forKey: missionID)
         guard var mission = mission(withID: missionID) else { return }
         let standardizedPath = URL(fileURLWithPath: path).standardizedFileURL.path
         let bookmarkData = mission.linkedFolderBookmarks?[path]
@@ -341,12 +346,12 @@ final class MissionPlanStore {
             if fallbackURL.path != resolvedPath {
                 targets.append(fallbackURL)
             }
-            Task {
+            let removalID = UUID()
+            sidecarRemovalTasks[removalID] = Task { @MainActor [weak self] in
+                defer { self?.sidecarRemovalTasks.removeValue(forKey: removalID) }
                 for folderURL in targets {
                     try? await FolderMissionContextService.shared.remove(from: folderURL)
-                    await MainActor.run {
-                        NotificationCenter.default.post(name: .folderMissionContextDidChange, object: folderURL)
-                    }
+                    NotificationCenter.default.post(name: .folderMissionContextDidChange, object: folderURL)
                 }
             }
         }
@@ -657,6 +662,10 @@ final class MissionPlanStore {
         await saveTask?.value
         let syncTasks = Array(linkedFolderSyncTasks.values)
         for task in syncTasks {
+            await task.value
+        }
+        let removalTasks = Array(sidecarRemovalTasks.values)
+        for task in removalTasks {
             await task.value
         }
         await saveTask?.value

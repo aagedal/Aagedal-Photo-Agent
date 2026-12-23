@@ -1949,6 +1949,13 @@ struct EditorialMetadataInteroperabilityTests {
         #expect(lineEndingDiff.summary == "Differs only in line breaks")
         #expect(String(lineEndingDiff.attributedXMP().characters).contains("LF↵\n"))
         #expect(String(lineEndingDiff.attributedIPTC().characters).contains("CRLF↵\n"))
+
+        let mixedTrailingDiff = DescriptionConflictDiff(
+            xmp: "Headline Oslo ",
+            iptc: "Headline Bergen"
+        )
+        #expect(!mixedTrailingDiff.isWhitespaceOnlyDifference)
+        #expect(String(mixedTrailingDiff.attributedXMP().characters).hasSuffix("Oslo·"))
     }
 
     @Test("legacy text recipes reach exact UTF-8 limits and round-trip without truncation")

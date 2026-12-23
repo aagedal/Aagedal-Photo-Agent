@@ -1593,8 +1593,10 @@ final class BrowserViewModel {
                 self.reconcileThumbnailCaches(against: files)
                 self.images = files
                 self.rebuildNow()
-                self.isLoading = false
-                AppStartupSignposts.shared.firstFolderLoadReady(itemCount: files.count)
+                if !files.isEmpty {
+                    self.isLoading = false
+                    AppStartupSignposts.shared.firstFolderLoadReady(itemCount: files.count)
+                }
 
                 // Phase 2: The filesystem actor retains a Dispatch worker for directory I/O.
                 // Await it directly so replacing the folder propagates cancellation to the scan.
@@ -1608,6 +1610,10 @@ final class BrowserViewModel {
                         self.expandedLocationFolders.insert(url)
                     }
                     self.prefetchGrandchildren(of: url)
+                }
+                if files.isEmpty {
+                    self.isLoading = false
+                    AppStartupSignposts.shared.firstFolderLoadReady(itemCount: 0)
                 }
 
                 // Phase 1.5: Read display orientations in the background, in grid order. Not

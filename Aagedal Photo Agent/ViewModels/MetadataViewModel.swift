@@ -5406,7 +5406,13 @@ final class MetadataViewModel {
             let baseMeta = referenceMetadata(for: refSource, embedded: embedded, xmp: xmpMeta, imageURL: url) ?? embedded
 
             self.embeddedMetadata = embedded
-            self.descriptionConflict = conflict
+            let imageHasC2PA = processedImages.first(where: { $0.url == url })?.hasC2PA ?? false
+            let sidecarOwnsDescription = refSource == .xmp && xmpMeta?.description != nil
+                && !MetadataWriteMode.current(
+                    forC2PA: imageHasC2PA,
+                    isRaw: SupportedImageFormats.isRaw(url: url)
+                ).writesEmbedded
+            self.descriptionConflict = sidecarOwnsDescription ? nil : conflict
             self.xmpMetadata = xmpMeta
             self.editorXMPWriteBaseline = (url, folderSnapshot, requestID,
                 sourceFacts.xmpWriteSnapshot, sourceFacts.xmpReadFailure)

@@ -91,8 +91,33 @@ final class ScopeViewModel {
     var isComputing = false
     private(set) var outputPixelSize: CGSize
 
+    /// Distinguishes Develop's multi-scope sidebar (where all 4 cards may be collapsed)
+    /// from the Browser's single-scope display so collapsing every Develop card does not
+    /// trigger hidden single-scope CPU rendering.
+    var isMultiScopeLayoutActive = false {
+        didSet {
+            guard isMultiScopeLayoutActive != oldValue else { return }
+            if isMultiScopeLayoutActive {
+                computeTask?.cancel()
+                computeTask = nil
+                isComputing = !multiScopeTasks.isEmpty
+            } else {
+                for task in multiScopeTasks.values {
+                    task.cancel()
+                }
+                multiScopeTasks.removeAll()
+                multiScopeImages.removeAll()
+                if let image = lastCGImage {
+                    render(image)
+                } else {
+                    isComputing = false
+                }
+            }
+        }
+    }
+
     /// Active modes rendered simultaneously when in Develop's multi-scope sidebar.
-    /// Empty when using the single-scope browser display.
+    /// Empty when all Develop cards are collapsed or when using the single-scope browser display.
     var activeMultiScopeModes: Set<ScopeMode> = [] {
         didSet {
             guard activeMultiScopeModes != oldValue else { return }
@@ -105,15 +130,22 @@ final class ScopeViewModel {
             if !activeMultiScopeModes.isEmpty {
                 computeTask?.cancel()
                 computeTask = nil
-                isComputing = false
                 if let image = lastCGImage {
                     let modesToRender = activeMultiScopeModes.filter {
                         multiScopeImages[$0] == nil && multiScopeTasks[$0] == nil
                     }
                     if !modesToRender.isEmpty {
                         renderMultiScopes(image, modes: modesToRender)
+                    } else {
+                        isComputing = !multiScopeTasks.isEmpty
                     }
+                } else {
+                    isComputing = false
                 }
+            } else if isMultiScopeLayoutActive {
+                computeTask?.cancel()
+                computeTask = nil
+                isComputing = false
             } else if let image = lastCGImage {
                 render(image)
             }
@@ -278,7 +310,13 @@ final class ScopeViewModel {
             return
         }
 
-        if !activeMultiScopeModes.isEmpty {
+        if isMultiScopeLayoutActive {
+            if !activeMultiScopeModes.isEmpty {
+                renderMultiScopes(cgImage)
+            } else {
+                isComputing = false
+            }
+        } else if !activeMultiScopeModes.isEmpty {
             renderMultiScopes(cgImage)
         } else {
             render(cgImage)
@@ -299,7 +337,11 @@ final class ScopeViewModel {
 
     private func rerender() {
         guard let image = lastCGImage else { return }
-        if !activeMultiScopeModes.isEmpty {
+        if isMultiScopeLayoutActive {
+            if !activeMultiScopeModes.isEmpty {
+                renderMultiScopes(image)
+            }
+        } else if !activeMultiScopeModes.isEmpty {
             renderMultiScopes(image)
         } else {
             render(image)
@@ -308,6 +350,11 @@ final class ScopeViewModel {
 
     private func renderMultiScopes(_ cgImage: CGImage, modes requestedModes: Set<ScopeMode>? = nil) {
         let modes = requestedModes ?? activeMultiScopeModes
+        guard !modes.isEmpty else {
+            isComputing = !multiScopeTasks.isEmpty
+            return
+        }
+        isComputing = true
         let scale = waveformScale
         let clipped = showClippedGamut
         let gamut = targetGamut
@@ -329,6 +376,7 @@ final class ScopeViewModel {
                 let result = await svc.render(request, from: cgImage)
                 guard !Task.isCancelled, let self else { return }
                 self.multiScopeTasks[mode] = nil
+                self.isComputing = !self.multiScopeTasks.isEmpty
                 if let result {
                     self.multiScopeImages[mode] = NSImage(
                         cgImage: result,

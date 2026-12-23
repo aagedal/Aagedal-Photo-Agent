@@ -527,7 +527,7 @@ private struct BrowserFilterPopoverContent: View {
                 }
 
                 if !Self.extraMissingFields.isEmpty {
-                    let isExpanded = showMoreMissingFields || activeExtraFieldCount > 0
+                    let isExpanded = showMoreMissingFields
                     Button {
                         withAnimation(.easeInOut(duration: 0.15)) {
                             showMoreMissingFields.toggle()
@@ -544,6 +544,11 @@ private struct BrowserFilterPopoverContent: View {
                         .foregroundStyle(.secondary)
                     }
                     .buttonStyle(.plain)
+                    .onAppear {
+                        if activeExtraFieldCount > 0 {
+                            showMoreMissingFields = true
+                        }
+                    }
 
                     if isExpanded {
                         ScrollView(.vertical) {

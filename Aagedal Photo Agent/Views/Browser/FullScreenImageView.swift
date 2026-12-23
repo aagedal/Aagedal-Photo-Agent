@@ -2845,6 +2845,7 @@ struct FullScreenImageView: View {
                 warmZoomCounterpartIfNeeded(for: url, facts: presentationFacts, activeEditRenderMode: requestedEditRenderMode)
             } else {
                 isFullResLoaded = false
+                isLoadingHires = false
                 loadFullResIfNeeded()
                 warmFitViewCounterpartsIfNeeded(for: url, facts: presentationFacts, activeEditRenderMode: requestedEditRenderMode)
             }
@@ -2953,6 +2954,7 @@ struct FullScreenImageView: View {
                         isLoadingHires = false
                     } else {
                         isFullResLoaded = false
+                        isLoadingHires = false
                         loadFullResIfNeeded()
                     }
                 }
@@ -3437,7 +3439,10 @@ struct FullScreenImageView: View {
 
     private func startFullResLoad(directForZoomSwitch: Bool) {
         // Trigger only when zoomed in
-        guard zoomScale > 1.0 else { return }
+        guard zoomScale > 1.0 else {
+            isLoadingHires = false
+            return
+        }
         cancelFitViewWarmTasks()
         guard let url = currentImageFile?.url,
               SupportedImageFormats.isViewableImage(url: url) else { return }

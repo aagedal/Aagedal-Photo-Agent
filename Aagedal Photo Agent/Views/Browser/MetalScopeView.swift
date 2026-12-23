@@ -41,6 +41,7 @@ struct MetalScopeView: NSViewRepresentable {
         context.coordinator.targetGamut = targetGamut
         context.coordinator.displayGamut = displayGamut
         context.coordinator.onUnregister = onUnregisterCoordinator
+        context.coordinator.observeWindowVisibility(for: mtkView.window)
         onRegisterCoordinator?(context.coordinator)
 
         // Idle scopes render on demand; active adjustments switch to display-rate rendering.
@@ -56,6 +57,7 @@ struct MetalScopeView: NSViewRepresentable {
         context.coordinator.clipMode = showClippedGamut
         context.coordinator.targetGamut = targetGamut
         context.coordinator.displayGamut = displayGamut
+        context.coordinator.observeWindowVisibility(for: mtkView.window)
         context.coordinator.setContinuousRendering(isContinuouslyRendering)
         if let metalLayer = mtkView.layer as? CAMetalLayer {
             let backingScale = mtkView.window?.backingScaleFactor ?? 2.0
@@ -75,6 +77,7 @@ struct MetalScopeView: NSViewRepresentable {
     }
 
     static func dismantleNSView(_ mtkView: MTKView, coordinator: Coordinator) {
+        coordinator.stopObservingWindowVisibility()
         coordinator.onUnregister?(coordinator)
         coordinator.onUnregister = nil
         coordinator.stopContinuousRendering()
@@ -100,9 +103,58 @@ struct MetalScopeView: NSViewRepresentable {
         var drawCount: Int = 0
         var drawLogStart: ContinuousClock.Instant = .now
         private var isRenderingContinuously = false
+        private weak var observedWindow: NSWindow?
+        nonisolated(unsafe) private var visibilityObservers: [NSObjectProtocol] = []
 
         init(scopePipeline: MetalScopePipeline) {
             self.scopePipeline = scopePipeline
+        }
+
+        deinit {
+            for token in visibilityObservers {
+                NotificationCenter.default.removeObserver(token)
+            }
+        }
+
+        /// Observe deminiaturize and occlusion-change notifications on the hosting window so
+        /// main-window and detached Metal scopes redraw automatically after returning on screen.
+        func observeWindowVisibility(for window: NSWindow?) {
+            guard observedWindow !== window else { return }
+            stopObservingWindowVisibility()
+            observedWindow = window
+            guard let window else { return }
+            let center = NotificationCenter.default
+            let demini = center.addObserver(
+                forName: NSWindow.didDeminiaturizeNotification,
+                object: window,
+                queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    self?.requestRedraw()
+                }
+            }
+            let occlusion = center.addObserver(
+                forName: NSWindow.didChangeOcclusionStateNotification,
+                object: window,
+                queue: .main
+            ) { [weak self] notification in
+                guard let win = notification.object as? NSWindow,
+                      win.isVisible,
+                      !win.isMiniaturized,
+                      win.occlusionState.contains(.visible) else { return }
+                MainActor.assumeIsolated {
+                    self?.requestRedraw()
+                }
+            }
+            visibilityObservers = [demini, occlusion]
+        }
+
+        func stopObservingWindowVisibility() {
+            for token in visibilityObservers {
+                NotificationCenter.default.removeObserver(token)
+            }
+            visibilityObservers.removeAll()
+            observedWindow = nil
         }
 
         /// Direct redraw while the view is in its idle, on-demand rendering mode.

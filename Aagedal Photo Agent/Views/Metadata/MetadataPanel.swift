@@ -172,6 +172,7 @@ struct MetadataPanel: View {
     var onTabTraversalRequested: ((MetadataFieldID, Bool) -> Void)?
 
     @State private var isShowingDescriptionVariables = false
+    @State private var comparisonConflict: DescriptionConflict?
     @State private var personSuggestionMemo = SuggestionCandidateMemo()
     @State private var keywordSuggestionMemo = SuggestionCandidateMemo()
     @State private var isShowingVariableReference = false
@@ -1980,7 +1981,12 @@ struct MetadataPanel: View {
                     }
                 }
                 if let conflict = viewModel.descriptionConflict {
-                    DescriptionConflictBanner(conflict: conflict) { keepXMP in
+                    DescriptionConflictBanner(
+                        conflict: conflict,
+                        onShowComparison: {
+                            comparisonConflict = conflict
+                        }
+                    ) { keepXMP in
                         viewModel.resolveDescriptionConflict(keepXMP: keepXMP)
                         // Save the choice so the file's description containers agree.
                         commitEdits()
@@ -2003,6 +2009,18 @@ struct MetadataPanel: View {
                 )
             }
             .metadataField(.description)
+            .sheet(isPresented: Binding(
+                get: { comparisonConflict != nil },
+                set: { if !$0 { comparisonConflict = nil } }
+            )) {
+                if let activeConflict = comparisonConflict {
+                    DescriptionConflictComparisonSheet(conflict: activeConflict) { keepXMP in
+                        comparisonConflict = nil
+                        viewModel.resolveDescriptionConflict(keepXMP: keepXMP)
+                        commitEdits()
+                    }
+                }
+            }
         }
 
         if field == .extendedDescription {
@@ -4250,10 +4268,10 @@ struct FlowLayout: Layout {
 
 struct DescriptionConflictBanner: View {
     let conflict: DescriptionConflict
+    let onShowComparison: () -> Void
     let onResolve: (Bool) -> Void
 
     @State private var isExpanded = false
-    @State private var isShowingComparison = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -4277,7 +4295,7 @@ struct DescriptionConflictBanner: View {
                 .buttonStyle(.plain)
 
                 Button {
-                    isShowingComparison = true
+                    onShowComparison()
                 } label: {
                     Image(systemName: "arrow.up.left.and.arrow.down.right")
                         .font(.caption2)
@@ -4303,7 +4321,7 @@ struct DescriptionConflictBanner: View {
             if isExpanded {
                 DescriptionConflictExpandedDetail(
                     conflict: conflict,
-                    onShowComparison: { isShowingComparison = true },
+                    onShowComparison: onShowComparison,
                     onResolve: onResolve
                 )
             }
@@ -4314,9 +4332,6 @@ struct DescriptionConflictBanner: View {
                 .fill(Color.yellow.opacity(0.08))
                 .strokeBorder(Color.yellow.opacity(0.3), lineWidth: 0.5)
         )
-        .sheet(isPresented: $isShowingComparison) {
-            DescriptionConflictComparisonSheet(conflict: conflict, onResolve: onResolve)
-        }
     }
 }
 
@@ -4468,15 +4483,20 @@ private struct DescriptionConflictComparisonSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var viewMode: ViewMode = .sideBySide
     @State private var showAllWhitespace: Bool
-
-    private let diff: DescriptionConflictDiff
+    @State private var cachedConflict: DescriptionConflict
+    @State private var cachedDiff: DescriptionConflictDiff
 
     init(conflict: DescriptionConflict, onResolve: @escaping (Bool) -> Void) {
         self.conflict = conflict
         self.onResolve = onResolve
         let computedDiff = DescriptionConflictDiff(conflict: conflict)
-        self.diff = computedDiff
+        _cachedConflict = State(initialValue: conflict)
+        _cachedDiff = State(initialValue: computedDiff)
         _showAllWhitespace = State(initialValue: computedDiff.isWhitespaceOnlyDifference)
+    }
+
+    private var diff: DescriptionConflictDiff {
+        cachedConflict == conflict ? cachedDiff : DescriptionConflictDiff(conflict: conflict)
     }
 
     var body: some View {
