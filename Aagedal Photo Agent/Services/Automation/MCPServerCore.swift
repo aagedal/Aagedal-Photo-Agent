@@ -75,6 +75,11 @@ nonisolated enum MCPJSONValue: Codable, Equatable, Sendable {
         return value
     }
 
+    var arrayValue: [MCPJSONValue]? {
+        guard case .array(let value) = self else { return nil }
+        return value
+    }
+
     var stringValue: String? {
         guard case .string(let value) = self else { return nil }
         return value
