@@ -361,6 +361,7 @@ nonisolated enum MissionColorPreset: String, CaseIterable, Codable, Sendable, Id
 /// and private shoot notes & contact info.
 nonisolated struct PlannedMission: Codable, Identifiable, Equatable, Sendable {
     static let currentSchemaVersion = 1
+    static let defaultDurationMinutes = 120
 
     var schemaVersion: Int
     var id: UUID
@@ -824,5 +825,124 @@ nonisolated enum MissionSuggestionMatcher {
               let month = Int(parts[1]),
               let day = Int(parts[2]) else { return nil }
         return calendar.date(from: DateComponents(year: year, month: month, day: day))
+    }
+}
+
+// MARK: - Quick Mission Presets
+
+/// User-editable reusable mission preset shown in the Planning sidebar.
+/// Click to schedule immediately or drag onto any day track in the timeline.
+nonisolated struct QuickMissionPreset: Codable, Identifiable, Equatable, Hashable, Sendable {
+    static let dragPayloadPrefix = "aagedal-mission-preset:"
+
+    var id: UUID
+    var title: String
+    var colorHex: String
+    var durationMinutes: Int
+    var keywords: [String]
+    var matchMode: MatchMode?
+    var defaultEvent: String?
+    var defaultCity: String?
+    var defaultSublocation: String?
+    var shootNotes: String
+
+    init(
+        id: UUID = UUID(),
+        title: String,
+        colorHex: String = MissionColorPreset.blue.rawValue,
+        durationMinutes: Int = PlannedMission.defaultDurationMinutes,
+        keywords: [String] = [],
+        matchMode: MatchMode? = nil,
+        defaultEvent: String? = nil,
+        defaultCity: String? = nil,
+        defaultSublocation: String? = nil,
+        shootNotes: String = ""
+    ) {
+        self.id = id
+        let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.title = trimmed.isEmpty ? "Untitled Preset" : trimmed
+        self.colorHex = colorHex
+        self.durationMinutes = min(24 * 60, max(15, durationMinutes))
+        self.keywords = keywords
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        self.matchMode = matchMode
+        self.defaultEvent = Self.cleanedOptional(defaultEvent)
+        self.defaultCity = Self.cleanedOptional(defaultCity)
+        self.defaultSublocation = Self.cleanedOptional(defaultSublocation)
+        self.shootNotes = shootNotes.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    var clampedDurationMinutes: Int {
+        min(24 * 60, max(15, durationMinutes))
+    }
+
+    var formattedDuration: String {
+        let mins = clampedDurationMinutes
+        let hours = mins / 60
+        let rem = mins % 60
+        if hours > 0 && rem > 0 { return "\(hours)h \(rem)m" }
+        if hours > 0 { return "\(hours)h" }
+        return "\(rem)m"
+    }
+
+    var dragPayload: String {
+        Self.dragPayloadPrefix + id.uuidString
+    }
+
+    static func presetID(fromDragPayload payload: String) -> UUID? {
+        let trimmed = payload.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.hasPrefix(dragPayloadPrefix) else { return nil }
+        return UUID(uuidString: String(trimmed.dropFirst(dragPayloadPrefix.count)))
+    }
+
+    func makeMission(startDate: Date) -> PlannedMission {
+        var meta = IPTCMetadata()
+        meta.keywords = keywords
+        meta.event = defaultEvent
+        meta.city = defaultCity
+        meta.sublocation = defaultSublocation
+        return PlannedMission(
+            title: title,
+            startDate: startDate,
+            endDate: startDate.addingTimeInterval(TimeInterval(clampedDurationMinutes * 60)),
+            colorHex: colorHex,
+            metadata: meta,
+            matchConfiguration: matchMode.map { MissionMatchConfiguration(mode: $0) },
+            shootNotes: shootNotes
+        )
+    }
+
+    static let defaults: [QuickMissionPreset] = [
+        QuickMissionPreset(
+            id: UUID(uuidString: "11111111-1111-1111-1111-111111111101")!,
+            title: "Sports Match",
+            colorHex: MissionColorPreset.blue.rawValue,
+            durationMinutes: PlannedMission.defaultDurationMinutes,
+            keywords: ["sports"],
+            matchMode: .team
+        ),
+        QuickMissionPreset(
+            id: UUID(uuidString: "11111111-1111-1111-1111-111111111102")!,
+            title: "Press Briefing",
+            colorHex: MissionColorPreset.teal.rawValue,
+            durationMinutes: PlannedMission.defaultDurationMinutes,
+            keywords: ["news", "press"]
+        ),
+        QuickMissionPreset(
+            id: UUID(uuidString: "11111111-1111-1111-1111-111111111103")!,
+            title: "Editorial Portrait",
+            colorHex: MissionColorPreset.purple.rawValue,
+            durationMinutes: PlannedMission.defaultDurationMinutes,
+            keywords: ["portrait", "editorial"]
+        ),
+    ]
+
+    private static func cleanedOptional(_ value: String?) -> String? {
+        guard let trimmed = value?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !trimmed.isEmpty else {
+            return nil
+        }
+        return trimmed
     }
 }

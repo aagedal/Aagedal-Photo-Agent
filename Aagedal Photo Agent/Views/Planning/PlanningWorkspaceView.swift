@@ -298,6 +298,7 @@ final class PlanningWorkspaceState {
     var selectedMissionID: UUID?
     var snapInterval: PlanningSnapInterval = .fifteenMinutes
     var hoursMode: PlanningTimelineHoursMode = .daytime
+    var draggingPreset: QuickMissionPreset?
 }
 
 /// Native left-sidebar content for the Planning workspace: mini month calendar,
@@ -311,6 +312,9 @@ struct PlanningSidebarView: View {
     var onIngestMission: ((PlannedMission) -> Void)? = nil
 
     @Environment(\.undoManager) private var undoManager
+    @State private var editingPreset: QuickMissionPreset?
+    @State private var isCreatingNewPreset = false
+    @State private var hoveredPresetID: UUID?
     private let calendar = Calendar.current
 
     private static let sidebarDayFormatter: DateFormatter = {
@@ -395,17 +399,76 @@ struct PlanningSidebarView: View {
             Divider()
 
             VStack(alignment: .leading, spacing: 6) {
-                Text("QUICK MISSION PRESETS")
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(.secondary)
+                HStack(spacing: 4) {
+                    Text("QUICK MISSION PRESETS")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                    Spacer(minLength: 4)
+                    Button {
+                        isCreatingNewPreset = true
+                        editingPreset = QuickMissionPreset(
+                            title: "",
+                            colorHex: MissionColorPreset.allCases[store.quickPresets.count % MissionColorPreset.allCases.count].rawValue,
+                            durationMinutes: PlannedMission.defaultDurationMinutes
+                        )
+                    } label: {
+                        Image(systemName: "plus")
+                            .font(.caption2.weight(.semibold))
+                    }
+                    .buttonStyle(.borderless)
+                    .help("Create a new quick mission preset")
+                    .accessibilityLabel("Add quick mission preset")
 
-                quickPresetButton(title: "Sports Match", color: .blue, mode: .team, keywords: ["sports"])
-                quickPresetButton(title: "Press Briefing", color: .teal, mode: nil, keywords: ["news", "press"])
-                quickPresetButton(title: "Editorial Portrait", color: .purple, mode: nil, keywords: ["portrait", "editorial"])
+                    Menu {
+                        Button("Reset Default Presets") {
+                            store.resetQuickPresetsToDefaults()
+                        }
+                    } label: {
+                        Image(systemName: "ellipsis.circle")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
+                    .menuStyle(.borderlessButton)
+                    .fixedSize()
+                    .help("Preset options")
+                }
+
+                if store.quickPresets.isEmpty {
+                    Text("No presets yet. Click + to add one, then drag it onto any day.")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .padding(.vertical, 2)
+                } else {
+                    ScrollView(.vertical) {
+                        VStack(spacing: 5) {
+                            ForEach(store.quickPresets) { preset in
+                                quickPresetRow(preset)
+                            }
+                        }
+                    }
+                    .frame(maxHeight: 150)
+                }
             }
         }
         .padding(12)
         .frame(minWidth: 180, maxHeight: .infinity, alignment: .top)
+        .sheet(item: $editingPreset) { preset in
+            QuickMissionPresetEditorSheet(
+                preset: preset,
+                isNew: isCreatingNewPreset,
+                onSave: { updated in
+                    store.upsertQuickPreset(updated)
+                    editingPreset = nil
+                },
+                onDelete: isCreatingNewPreset ? nil : {
+                    store.deleteQuickPreset(id: preset.id)
+                    editingPreset = nil
+                },
+                onCancel: {
+                    editingPreset = nil
+                }
+            )
+        }
     }
 
     private func sidebarMissionRow(_ mission: PlannedMission) -> some View {
@@ -554,8 +617,7 @@ struct PlanningSidebarView: View {
         let dayStart = calendar.startOfDay(for: day)
         let start = calendar.date(byAdding: .hour, value: 12, to: dayStart)
             ?? dayStart.addingTimeInterval(12 * 3600)
-        let end = calendar.date(byAdding: .hour, value: 15, to: dayStart)
-            ?? dayStart.addingTimeInterval(15 * 3600)
+        let end = start.addingTimeInterval(TimeInterval(PlannedMission.defaultDurationMinutes * 60))
         let colors = MissionColorPreset.allCases
         let color = colors[store.missions.count % colors.count]
         let created = PlannedMission(
@@ -632,50 +694,96 @@ struct PlanningSidebarView: View {
         undoManager?.setActionName("Delete Mission")
     }
 
-    private func quickPresetButton(
-        title: String,
-        color: MissionColorPreset,
-        mode: MatchMode?,
-        keywords: [String]
-    ) -> some View {
-        Button {
-            let day = calendar.startOfDay(for: state.windowStartDay)
-            let start = day.addingTimeInterval(12 * 3600)
-            let end = day.addingTimeInterval(15 * 3600)
-            var meta = IPTCMetadata()
-            meta.keywords = keywords
-            let created = PlannedMission(
-                title: title,
-                startDate: start,
-                endDate: end,
-                colorHex: color.rawValue,
-                metadata: meta,
-                matchConfiguration: mode.map { MissionMatchConfiguration(mode: $0) }
-            )
-            store.upsert(created)
-            state.selectedMissionID = created.id
-        } label: {
-            HStack {
-                Circle()
-                    .fill(Color(missionHex: color.rawValue))
-                    .frame(width: 7, height: 7)
-                Text(title)
-                    .font(.caption)
-                Spacer()
-                Image(systemName: "plus")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
+    private func schedulePreset(_ preset: QuickMissionPreset, onDay day: Date, startMinute: Int = 12 * 60) {
+        let dayStart = calendar.startOfDay(for: day)
+        let start = calendar.date(byAdding: .minute, value: startMinute, to: dayStart)
+            ?? dayStart.addingTimeInterval(TimeInterval(startMinute * 60))
+        let created = preset.makeMission(startDate: start)
+        store.upsert(created)
+        state.selectedMissionID = created.id
+    }
+
+    private func quickPresetRow(_ preset: QuickMissionPreset) -> some View {
+        HStack(spacing: 6) {
+            Button {
+                schedulePreset(preset, onDay: state.windowStartDay)
+            } label: {
+                HStack(spacing: 6) {
+                    Circle()
+                        .fill(Color(missionHex: preset.colorHex))
+                        .frame(width: 7, height: 7)
+                    Text(preset.title)
+                        .font(.caption)
+                        .lineLimit(1)
+                    Spacer(minLength: 2)
+                    Text(preset.formattedDuration)
+                        .font(.caption2.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                }
+                .contentShape(Rectangle())
             }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 5)
-            .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 6))
-            .overlay(
-                RoundedRectangle(cornerRadius: 6)
-                    .strokeBorder(style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
-                    .foregroundStyle(Color.primary.opacity(0.14))
-            )
+            .buttonStyle(.plain)
+
+            Button {
+                isCreatingNewPreset = false
+                editingPreset = preset
+            } label: {
+                Image(systemName: "pencil")
+                    .font(.caption2)
+                    .foregroundStyle(hoveredPresetID == preset.id ? .primary : .secondary)
+            }
+            .buttonStyle(.borderless)
+            .opacity(hoveredPresetID == preset.id ? 1 : 0.45)
+            .help("Edit preset")
+            .accessibilityLabel("Edit \(preset.title) preset")
         }
-        .buttonStyle(.plain)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 5)
+        .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 6))
+        .overlay(
+            RoundedRectangle(cornerRadius: 6)
+                .strokeBorder(style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
+                .foregroundStyle(Color.primary.opacity(0.14))
+        )
+        .onHover { isHovering in
+            hoveredPresetID = isHovering ? preset.id : (hoveredPresetID == preset.id ? nil : hoveredPresetID)
+        }
+        .onDrag {
+            state.draggingPreset = preset
+            return NSItemProvider(object: preset.dragPayload as NSString)
+        }
+        .help("Click to add on first visible day, or drag onto any day track in the timeline")
+        .contextMenu {
+            Button {
+                schedulePreset(preset, onDay: state.windowStartDay)
+            } label: {
+                Label("Schedule on First Visible Day", systemImage: "calendar.badge.plus")
+            }
+
+            Button {
+                isCreatingNewPreset = false
+                editingPreset = preset
+            } label: {
+                Label("Edit Preset…", systemImage: "pencil")
+            }
+
+            Button {
+                var copy = preset
+                copy.id = UUID()
+                copy.title = "\(preset.title) Copy"
+                store.upsertQuickPreset(copy)
+            } label: {
+                Label("Duplicate Preset", systemImage: "doc.on.doc")
+            }
+
+            Divider()
+
+            Button(role: .destructive) {
+                store.deleteQuickPreset(id: preset.id)
+            } label: {
+                Label("Delete Preset", systemImage: "trash")
+            }
+        }
     }
 
     private func sidebarSubtitle(for mission: PlannedMission) -> String {
@@ -739,9 +847,11 @@ struct PlanningWorkspaceView: View {
                     selectedMissionID: $state.selectedMissionID,
                     snapInterval: $state.snapInterval,
                     hoursMode: $state.hoursMode,
+                    draggingPreset: $state.draggingPreset,
                     activeFolderURL: activeFolderURL,
                     maxTracksViewportHeight: currentViewportHeight,
                     onCreateMission: createMission(onDay:startMinute:endMinute:),
+                    onDropPreset: createMissionFromPreset(_:onDay:startMinute:),
                     onDuplicateMission: duplicateMission(id:),
                     onCopyMissionDay: copyMission(id:byDays:),
                     onShiftMissionDay: shiftMission(id:byDays:),
@@ -819,7 +929,11 @@ struct PlanningWorkspaceView: View {
                 Text("Select a mission clip on the timeline above, or drag across a day track to plan a new shoot and pre-program its metadata.")
             } actions: {
                 Button("Plan a Mission") {
-                    createMission(onDay: state.windowStartDay, startMinute: 12 * 60, endMinute: 15 * 60)
+                    createMission(
+                        onDay: state.windowStartDay,
+                        startMinute: 12 * 60,
+                        endMinute: 12 * 60 + PlannedMission.defaultDurationMinutes
+                    )
                 }
                 .buttonStyle(.borderedProminent)
             }
@@ -828,6 +942,21 @@ struct PlanningWorkspaceView: View {
     }
 
     // MARK: - Helpers
+
+    private func createMissionFromPreset(_ preset: QuickMissionPreset, onDay day: Date, startMinute: Int) {
+        let dayStart = calendar.startOfDay(for: day)
+        let clampedStart = min(max(0, startMinute), 24 * 60 - 15)
+        let startDate = calendar.date(byAdding: .minute, value: clampedStart, to: dayStart)
+            ?? dayStart.addingTimeInterval(TimeInterval(clampedStart * 60))
+        let maxEnd = calendar.date(byAdding: .day, value: 1, to: dayStart)
+            ?? dayStart.addingTimeInterval(24 * 3600)
+        var created = preset.makeMission(startDate: startDate)
+        if created.endDate > maxEnd {
+            created.endDate = max(startDate.addingTimeInterval(15 * 60), maxEnd)
+        }
+        store.upsert(created)
+        state.selectedMissionID = created.id
+    }
 
     private func duplicateMission(id: UUID) {
         guard let original = store.mission(withID: id) else { return }
@@ -1360,5 +1489,179 @@ private struct PlanningMiniMonthCalendarView: View {
                 }
             }
         }
+    }
+}
+
+// MARK: - Quick Mission Preset Editor Sheet
+
+private struct QuickMissionPresetEditorSheet: View {
+    let originalID: UUID
+    let isNew: Bool
+    let onSave: (QuickMissionPreset) -> Void
+    let onDelete: (() -> Void)?
+    let onCancel: () -> Void
+
+    @State private var title: String
+    @State private var colorHex: String
+    @State private var durationMinutes: Int
+    @State private var keywordsText: String
+    @State private var matchModeSelection: MatchModeOption
+    @State private var defaultEvent: String
+    @State private var defaultCity: String
+    @State private var defaultSublocation: String
+    @State private var shootNotes: String
+
+    private enum MatchModeOption: String, CaseIterable, Identifiable {
+        case none = "None"
+        case team = "Team Match"
+        case event = "Event / Startlist"
+
+        var id: String { rawValue }
+
+        var matchMode: MatchMode? {
+            switch self {
+            case .none: return nil
+            case .team: return .team
+            case .event: return .event
+            }
+        }
+
+        init(_ mode: MatchMode?) {
+            switch mode {
+            case .team: self = .team
+            case .event: self = .event
+            case nil: self = .none
+            }
+        }
+    }
+
+    private static let durationOptions: [Int] = [30, 45, 60, 90, 120, 150, 180, 240, 300, 360, 480]
+
+    init(
+        preset: QuickMissionPreset,
+        isNew: Bool,
+        onSave: @escaping (QuickMissionPreset) -> Void,
+        onDelete: (() -> Void)?,
+        onCancel: @escaping () -> Void
+    ) {
+        self.originalID = preset.id
+        self.isNew = isNew
+        self.onSave = onSave
+        self.onDelete = onDelete
+        self.onCancel = onCancel
+        _title = State(initialValue: isNew ? "" : preset.title)
+        _colorHex = State(initialValue: preset.colorHex)
+        _durationMinutes = State(initialValue: preset.clampedDurationMinutes)
+        _keywordsText = State(initialValue: preset.keywords.joined(separator: ", "))
+        _matchModeSelection = State(initialValue: MatchModeOption(preset.matchMode))
+        _defaultEvent = State(initialValue: preset.defaultEvent ?? "")
+        _defaultCity = State(initialValue: preset.defaultCity ?? "")
+        _defaultSublocation = State(initialValue: preset.defaultSublocation ?? "")
+        _shootNotes = State(initialValue: preset.shootNotes)
+    }
+
+    private var canSave: Bool {
+        !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text(isNew ? "New Quick Mission Preset" : "Edit Quick Mission Preset")
+                .font(.headline)
+
+            Form {
+                TextField("Title", text: $title, prompt: Text("e.g. Sports Match, Press Briefing"))
+
+                HStack(spacing: 8) {
+                    Text("Color")
+                    Spacer()
+                    ForEach(MissionColorPreset.allCases) { preset in
+                        Button {
+                            colorHex = preset.rawValue
+                        } label: {
+                            Circle()
+                                .fill(Color(missionHex: preset.rawValue))
+                                .frame(width: 18, height: 18)
+                                .overlay {
+                                    if colorHex == preset.rawValue {
+                                        Circle()
+                                            .strokeBorder(.white, lineWidth: 2)
+                                            .padding(1)
+                                    }
+                                }
+                        }
+                        .buttonStyle(.plain)
+                        .help(preset.displayName)
+                    }
+                }
+
+                Picker("Default duration", selection: $durationMinutes) {
+                    ForEach(Self.durationOptions, id: \.self) { mins in
+                        Text(formatDuration(mins)).tag(mins)
+                    }
+                    if !Self.durationOptions.contains(durationMinutes) {
+                        Text(formatDuration(durationMinutes)).tag(durationMinutes)
+                    }
+                }
+
+                TextField("Keywords", text: $keywordsText, prompt: Text("Comma-separated, e.g. sports, football"))
+
+                Picker("Match / Event setup", selection: $matchModeSelection) {
+                    ForEach(MatchModeOption.allCases) { option in
+                        Text(option.rawValue).tag(option)
+                    }
+                }
+
+                Section("Optional Defaults") {
+                    TextField("Event", text: $defaultEvent, prompt: Text("e.g. Eliteserien"))
+                    TextField("City", text: $defaultCity, prompt: Text("e.g. Oslo"))
+                    TextField("Venue / Sublocation", text: $defaultSublocation, prompt: Text("e.g. Ullevaal Stadion"))
+                    TextField("Shoot notes", text: $shootNotes, prompt: Text("Optional default notes"), axis: .vertical)
+                        .lineLimit(2...4)
+                }
+            }
+            .formStyle(.grouped)
+
+            HStack {
+                if let onDelete {
+                    Button("Delete", role: .destructive, action: onDelete)
+                }
+                Spacer()
+                Button("Cancel", role: .cancel, action: onCancel)
+                    .keyboardShortcut(.cancelAction)
+                Button(isNew ? "Add Preset" : "Save") {
+                    let parsedKeywords = keywordsText
+                        .split(separator: ",")
+                        .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                        .filter { !$0.isEmpty }
+                    let saved = QuickMissionPreset(
+                        id: originalID,
+                        title: title,
+                        colorHex: colorHex,
+                        durationMinutes: durationMinutes,
+                        keywords: parsedKeywords,
+                        matchMode: matchModeSelection.matchMode,
+                        defaultEvent: defaultEvent,
+                        defaultCity: defaultCity,
+                        defaultSublocation: defaultSublocation,
+                        shootNotes: shootNotes
+                    )
+                    onSave(saved)
+                }
+                .buttonStyle(.borderedProminent)
+                .keyboardShortcut(.defaultAction)
+                .disabled(!canSave)
+            }
+        }
+        .padding(16)
+        .frame(width: 440)
+    }
+
+    private func formatDuration(_ minutes: Int) -> String {
+        let h = minutes / 60
+        let m = minutes % 60
+        if h > 0 && m > 0 { return "\(h)h \(m)m" }
+        if h > 0 { return h == 1 ? "1 hour" : "\(h) hours" }
+        return "\(m) min"
     }
 }
