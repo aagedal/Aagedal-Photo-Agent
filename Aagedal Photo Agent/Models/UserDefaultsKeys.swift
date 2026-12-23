@@ -83,8 +83,11 @@ nonisolated enum UserDefaultsKeys {
     static let ftpUploadHistory = "ftpUploadHistory"
     static let activityHistory = "activityHistory"
     /// When set (default true), RAW files are always rendered to JPEG before upload, even
-    /// when the "skip automatic rendering of edited files" toggle is on in the upload dialog.
+    /// when "Skip Edited" is selected in the upload dialog.
     static let ftpAlwaysRenderRAW = "ftpAlwaysRenderRAW"
+    /// When set (default true), metadata variables (e.g. `{seq}`, `{filename}`) are resolved
+    /// before uploading files via FTP.
+    static let ftpProcessVariablesBeforeUpload = "ftpProcessVariablesBeforeUpload"
 
     // MARK: - AI Masks
     /// Raw value of `AIMaskEngine`: which model click-to-select AI masks use (developer comparison).

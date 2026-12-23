@@ -42,10 +42,35 @@ private struct FaceInfo {
     var faceCount: Int
 }
 
+/// Controls which files in an FTP upload batch are rendered to JPEG before upload.
+enum FTPUploadRenderMode: String, CaseIterable, Identifiable, Equatable {
+    /// Renders RAW files (when `ftpAlwaysRenderRAW` is on) and any edited, cropped, rotated, or
+    /// redacted files to JPEG; uploads unedited non-RAW files as originals.
+    case automatic
+    /// Renders every file in the upload batch to JPEG, including unedited JPEGs and other formats.
+    case renderAll
+    /// Uploads edited files as originals instead of rendering them. RAW files still render when
+    /// `ftpAlwaysRenderRAW` is on, and redacted photos always render.
+    case skipEdited
+
+    var id: String { rawValue }
+}
+
+/// Whether one queued upload file will render to JPEG or upload as its original, and why.
+enum UploadRenderDecision: Equatable {
+    case render(reasons: [String])
+    case original(skippedEdits: Bool)
+
+    var willRender: Bool {
+        if case .render = self { return true }
+        return false
+    }
+}
+
 private struct FTPUploadInspectionRequestKey: Equatable {
     let files: [URL]
     let alwaysRenderRAW: Bool
-    let skipRenderingEdited: Bool
+    let renderMode: FTPUploadRenderMode
     let signsWithC2PA: Bool
     let revision: UUID
 }
@@ -63,16 +88,16 @@ struct FTPUploadView: View {
     var onStartUpload: (() -> Void)?
 
     @AppStorage(UserDefaultsKeys.ftpAlwaysRenderRAW) private var alwaysRenderRAW = true
+    @AppStorage(UserDefaultsKeys.ftpProcessVariablesBeforeUpload) private var processVariablesBeforeUpload = true
 
     @State private var activeFiles: [URL]
     @State private var selectedServerID: UUID?
-    @State private var skipRenderingEdited = false
+    @State private var renderMode: FTPUploadRenderMode = .automatic
     /// Per-file render-relevant facts (RAW?, edited?, cropped?), resolved once the dialog opens.
     @State private var fileInfo: [URL: UploadFileInfo] = [:]
     /// Per-file metadata-requirement evaluation (missing Require / Warn fields), resolved on open
     /// against the global config with the Person Shown face-scan rule applied.
     @State private var metadataStatus: [URL: UploadMetadataStatus] = [:]
-    @State private var processVariablesBeforeUpload = false
     @State private var signWithC2PABeforeUpload = false
     @State private var isProcessingVariables = false
     @State private var variablesProcessProgress = ""
@@ -147,7 +172,7 @@ struct FTPUploadView: View {
                         Spacer(minLength: 0)
                         uploadActionBar
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .frame(minWidth: 320, maxWidth: .infinity, alignment: .leading)
                 }
             } label: {
                 Label("Current Upload", systemImage: "arrow.up.circle")
@@ -172,7 +197,7 @@ struct FTPUploadView: View {
             }
         }
         .padding()
-        .frame(minWidth: 720)
+        .frame(minWidth: 800)
         .onAppear {
             activeFiles = files
             // Don't carry a refused request into a fresh dialog. The last run's errorMessages are
@@ -230,7 +255,8 @@ struct FTPUploadView: View {
     // MARK: - File List (left column)
 
     private var fileListColumn: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        let renderCount = activeFiles.reduce(into: 0) { $0 += needsRender($1) ? 1 : 0 }
+        return VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 6) {
                 Image(systemName: "photo.on.rectangle")
                     .foregroundStyle(.secondary)
@@ -238,33 +264,54 @@ struct FTPUploadView: View {
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
                 Spacer()
+                if !isInspectingFiles, !activeFiles.isEmpty {
+                    fileListRenderSummary(renderCount: renderCount)
+                }
             }
 
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 1) {
+                LazyVStack(alignment: .leading, spacing: 2) {
                     ForEach(activeFiles, id: \.self) { url in
                         UploadFileRow(
                             url: url,
                             info: fileInfo[url],
                             status: metadataStatus[url],
-                            willRender: needsRender(url),
+                            decision: renderDecision(for: url),
                             canMergeSidecar: sidecarMergeableURLs.contains(url),
                             onMergeSidecar: { mergeSidecar(for: url) },
                             thumbnailService: thumbnailService
                         )
                     }
                 }
-                .padding(4)
+                .padding(6)
             }
-            .frame(maxWidth: .infinity, maxHeight: 320, alignment: .leading)
+            .frame(maxWidth: .infinity, maxHeight: 340, alignment: .leading)
             .background(.quaternary.opacity(0.35), in: RoundedRectangle(cornerRadius: 6))
-
-            Toggle("Skip automatic rendering of edited files", isOn: $skipRenderingEdited)
-                .font(.caption)
-                .toggleStyle(.checkbox)
-                .help("When on, edited files upload as their originals instead of being rendered to JPEG. RAW files still render unless changed in Settings ▸ FTP. Photos with an Anonymizer always render.")
         }
-        .frame(width: 300)
+        .frame(width: 400)
+    }
+
+    @ViewBuilder
+    private func fileListRenderSummary(renderCount: Int) -> some View {
+        let originalCount = activeFiles.count - renderCount
+        HStack(spacing: 4) {
+            if renderCount > 0 {
+                Text("\(renderCount) to render")
+                    .font(.system(size: 10, weight: .semibold))
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(.green.opacity(0.16), in: Capsule())
+                    .foregroundStyle(.green)
+            }
+            if originalCount > 0 {
+                Text("\(originalCount) original")
+                    .font(.system(size: 10, weight: .medium))
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(.secondary.opacity(0.14), in: Capsule())
+                    .foregroundStyle(.secondary)
+            }
+        }
     }
 
     // MARK: - Options (right column)
@@ -310,9 +357,29 @@ struct FTPUploadView: View {
             }
         }
 
+        // Rendering mode
+        VStack(alignment: .leading, spacing: 5) {
+            Text("Render to JPEG")
+                .font(.subheadline)
+            Picker("Render to JPEG", selection: $renderMode) {
+                Text(alwaysRenderRAW ? "RAW & Edited" : "Edited").tag(FTPUploadRenderMode.automatic)
+                Text("All").tag(FTPUploadRenderMode.renderAll)
+                Text("Skip Edited").tag(FTPUploadRenderMode.skipEdited)
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .accessibilityIdentifier("ftp.renderMode")
+
+            Text(renderModeDescription)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+
         // Process metadata variables option
         Toggle("Process metadata variables before upload", isOn: $processVariablesBeforeUpload)
             .font(.subheadline)
+            .help("Resolves metadata template variables such as {seq} and {filename} before uploading.")
         if isProcessingVariables {
             progressRow("Processing variables... \(variablesProcessProgress)")
         }
@@ -348,6 +415,23 @@ struct FTPUploadView: View {
                 .font(.caption)
                 .foregroundStyle(.red)
                 .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private var renderModeDescription: String {
+        switch renderMode {
+        case .automatic:
+            if alwaysRenderRAW {
+                return "Renders all RAW files and edited photos to JPEG. Unedited non-RAW files upload as originals."
+            }
+            return "Renders edited photos to JPEG. Unedited files (including RAW) upload as originals."
+        case .renderAll:
+            return "Renders every file in this upload to JPEG, including unedited JPEGs and other formats."
+        case .skipEdited:
+            if alwaysRenderRAW {
+                return "Uploads edited non-RAW files as originals. RAW files still render (Settings ▸ FTP) and redacted photos always render."
+            }
+            return "Uploads originals without rendering edits or RAW files. Redacted photos always render."
         }
     }
 
@@ -415,7 +499,7 @@ struct FTPUploadView: View {
         } else if renderCount == total {
             return "Render \(total) file\(total == 1 ? "" : "s") to JPEG, then upload"
         } else {
-            return "Render \(renderCount), upload \(total - renderCount) as-is"
+            return "Render \(renderCount) to JPEG, upload \(total - renderCount) as-is"
         }
     }
 
@@ -425,32 +509,71 @@ struct FTPUploadView: View {
         FTPUploadInspectionRequestKey(
             files: activeFiles,
             alwaysRenderRAW: alwaysRenderRAW,
-            skipRenderingEdited: skipRenderingEdited,
+            renderMode: renderMode,
             signsWithC2PA: hasC2PASigningCertificate && signWithC2PABeforeUpload,
             revision: inspectionRevision
         )
     }
 
-    /// A file is rendered to JPEG before upload when it's redacted (always), a RAW (and the
-    /// always-render-RAW setting is on), a credentialed file that needs the sidecar overlay
-    /// while signing, or when it carries visible develop/crop edits (unless the user opted to
-    /// skip rendering edited files). Already-finished JPEGs with no edits upload untouched.
+    private func renderDecision(for url: URL) -> UploadRenderDecision? {
+        guard let info = fileInfo[url] else { return nil }
+        return Self.renderDecision(
+            info: info,
+            renderMode: renderMode,
+            alwaysRenderRAW: alwaysRenderRAW,
+            signsWithC2PA: inspectionRequestKey.signsWithC2PA
+        )
+    }
+
+    /// A file is rendered to JPEG before upload when it's redacted (always), when Render All is
+    /// selected, when it's a RAW (and the always-render-RAW setting is on), when it's a
+    /// credentialed file that needs the sidecar overlay while signing, or when it carries visible
+    /// develop/crop/rotation edits (unless Skip Edited is selected). Already-finished JPEGs with
+    /// no edits upload untouched in automatic mode.
     private func needsRender(_ url: URL) -> Bool {
         let info = fileInfo[url] ?? UploadFileInfo(isRaw: SupportedImageFormats.isRaw(url: url), hasDevelop: false, hasCrop: false)
-        return Self.willRender(info: info, alwaysRenderRAW: alwaysRenderRAW,
-                               skipRenderingEdited: skipRenderingEdited,
+        return Self.willRender(info: info, renderMode: renderMode, alwaysRenderRAW: alwaysRenderRAW,
                                signsWithC2PA: inspectionRequestKey.signsWithC2PA)
     }
 
-    /// Pure render-decision rule, shared by `needsRender` (view) and `detectFileInfo`
-    /// (metadata evaluation) so the warning logic and the badges can't disagree.
-    static func willRender(info: UploadFileInfo, alwaysRenderRAW: Bool,
-                           skipRenderingEdited: Bool, signsWithC2PA: Bool) -> Bool {
-        // Never upload an anonymized photo's original pixels, whatever the skip settings say.
-        if info.isRedacted { return true }
-        if info.isRaw && alwaysRenderRAW { return true }
-        if signsWithC2PA && info.credentialedNeedsOverlay { return true }
-        return info.hasAnyEdit && !skipRenderingEdited
+    /// Pure render-decision rule returning both the outcome and human-readable reasons, shared by
+    /// `renderDecision(for:)`, `needsRender(_:)`, and `detectFileInfo` so badges, tooltips, and
+    /// metadata warnings always agree.
+    static func renderDecision(
+        info: UploadFileInfo,
+        renderMode: FTPUploadRenderMode,
+        alwaysRenderRAW: Bool,
+        signsWithC2PA: Bool
+    ) -> UploadRenderDecision {
+        var reasons: [String] = []
+        // Never upload an anonymized photo's original pixels, whatever the render mode says.
+        if info.isRedacted { reasons.append("Anonymizer active") }
+        if info.isRaw && (alwaysRenderRAW || renderMode == .renderAll) { reasons.append("RAW") }
+        if signsWithC2PA && info.credentialedNeedsOverlay { reasons.append("C2PA metadata overlay") }
+        if renderMode != .skipEdited {
+            if info.hasDevelop { reasons.append("develop edits") }
+            if info.hasCrop { reasons.append("crop") }
+            if info.hasSidecarRotation { reasons.append("sidecar rotation") }
+        }
+        if renderMode == .renderAll && reasons.isEmpty {
+            reasons.append("Render All selected")
+        }
+
+        if !reasons.isEmpty {
+            return .render(reasons: reasons)
+        }
+        return .original(skippedEdits: renderMode == .skipEdited && info.hasAnyEdit)
+    }
+
+    /// Convenience boolean wrapper over `renderDecision(info:renderMode:alwaysRenderRAW:signsWithC2PA:)`.
+    static func willRender(info: UploadFileInfo, renderMode: FTPUploadRenderMode = .automatic,
+                           alwaysRenderRAW: Bool, signsWithC2PA: Bool) -> Bool {
+        renderDecision(
+            info: info,
+            renderMode: renderMode,
+            alwaysRenderRAW: alwaysRenderRAW,
+            signsWithC2PA: signsWithC2PA
+        ).willRender
     }
 
     /// Resolves RAW/edit/crop facts for every queued file using the same camera-raw resolution
@@ -563,8 +686,8 @@ struct FTPUploadView: View {
                     hasDevelop: false,
                     hasCrop: false
                 ),
+                renderMode: requestKey.renderMode,
                 alwaysRenderRAW: requestKey.alwaysRenderRAW,
-                skipRenderingEdited: requestKey.skipRenderingEdited,
                 signsWithC2PA: requestKey.signsWithC2PA
             )
             status[url] = Self.evaluateRequirements(url: url, embedded: embedded, sidecar: sidecar, willRender: renders, levels: levels, face: faceInfo[url])
@@ -1179,43 +1302,51 @@ struct FTPUploadView: View {
 
 // MARK: - Upload File Row
 
-/// One row in the upload file list: a tiny square thumbnail, the filename, and badges
-/// indicating RAW / develop edits / crop, plus whether the file will be rendered to JPEG.
+/// One row in the upload file list: a square thumbnail, filename + RAW/edit/redaction traits,
+/// metadata warning icon, and a clear right-aligned pill showing whether the file will render
+/// to JPEG or upload as its original.
 private struct UploadFileRow: View {
     let url: URL
     let info: UploadFileInfo?
     let status: UploadMetadataStatus?
-    let willRender: Bool
+    let decision: UploadRenderDecision?
     let canMergeSidecar: Bool
     let onMergeSidecar: () -> Void
     let thumbnailService: ThumbnailService
 
     @State private var thumbnail: NSImage?
 
+    private var hasSecondaryLine: Bool {
+        guard let info else { return canMergeSidecar }
+        return info.isRaw || info.hasDevelop || info.hasCrop || info.hasSidecarRotation
+            || info.isRedacted || canMergeSidecar
+    }
+
+    private var editsAreSkipped: Bool {
+        if case .original(let skippedEdits) = decision { return skippedEdits }
+        return false
+    }
+
     var body: some View {
         HStack(spacing: 8) {
             thumbView
-            metadataIcon
-                .frame(width: 14)
-            Text(url.lastPathComponent)
-                .font(.caption)
-                .lineLimit(1)
-                .truncationMode(.middle)
-            Spacer(minLength: 4)
-            if canMergeSidecar {
-                Button(action: onMergeSidecar) {
-                    Label("Sync from sidecar", systemImage: "arrow.down.doc")
-                        .font(.system(size: 9))
-                        .labelStyle(.titleAndIcon)
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 4) {
+                    metadataIcon
+                    Text(url.lastPathComponent)
+                        .font(.caption.weight(.medium))
+                        .lineLimit(1)
+                        .truncationMode(.middle)
                 }
-                .buttonStyle(.borderless)
-                .controlSize(.small)
-                .help("Write the .xmp sidecar's metadata (shown in the panel) into this file, so an as-is upload carries it.")
+                if hasSecondaryLine {
+                    traitBadges
+                }
             }
-            badges
+            Spacer(minLength: 6)
+            renderOutcomeBadge
         }
-        .padding(.vertical, 2)
-        .padding(.horizontal, 4)
+        .padding(.vertical, 4)
+        .padding(.horizontal, 6)
         .task(id: url) {
             thumbnail = await thumbnailService.loadThumbnail(for: url)
         }
@@ -1241,7 +1372,7 @@ private struct UploadFileRow: View {
 
     private var thumbView: some View {
         ZStack {
-            RoundedRectangle(cornerRadius: 3)
+            RoundedRectangle(cornerRadius: 4)
                 .fill(.quaternary)
             if let thumbnail {
                 Image(nsImage: thumbnail)
@@ -1253,53 +1384,127 @@ private struct UploadFileRow: View {
                     .foregroundStyle(.tertiary)
             }
         }
-        .frame(width: 32, height: 32)
-        .clipShape(RoundedRectangle(cornerRadius: 3))
+        .frame(width: 34, height: 34)
+        .clipShape(RoundedRectangle(cornerRadius: 4))
     }
 
     @ViewBuilder
-    private var badges: some View {
-        HStack(spacing: 4) {
+    private var traitBadges: some View {
+        HStack(spacing: 6) {
             if info?.isRaw == true {
                 Text("RAW")
-                    .font(.system(size: 8, weight: .semibold))
-                    .padding(.horizontal, 3)
+                    .font(.system(size: 8.5, weight: .semibold))
+                    .padding(.horizontal, 4)
                     .padding(.vertical, 1)
                     .background(.secondary.opacity(0.18), in: Capsule())
                     .foregroundStyle(.secondary)
+                    .fixedSize()
             }
             if info?.hasDevelop == true {
-                Image(systemName: "slider.horizontal.3")
-                    .font(.system(size: 10))
-                    .foregroundStyle(.orange)
-                    .help("Has develop edits")
+                traitTag(
+                    "Edited",
+                    systemImage: "slider.horizontal.3",
+                    color: editsAreSkipped ? .secondary : .orange,
+                    help: editsAreSkipped
+                        ? "Has develop edits (not rendered while Skip Edited is selected)"
+                        : "Has develop edits"
+                )
             }
             if info?.hasCrop == true {
-                Image(systemName: "crop")
-                    .font(.system(size: 10))
-                    .foregroundStyle(.blue)
-                    .help("Cropped")
+                traitTag(
+                    "Cropped",
+                    systemImage: "crop",
+                    color: editsAreSkipped ? .secondary : .blue,
+                    help: editsAreSkipped
+                        ? "Cropped (not rendered while Skip Edited is selected)"
+                        : "Cropped"
+                )
             }
             if info?.hasSidecarRotation == true {
-                Image(systemName: "rotate.right")
-                    .font(.system(size: 10))
-                    .foregroundStyle(.blue)
-                    .help("Rotated in the XMP sidecar")
+                traitTag(
+                    "Rotated",
+                    systemImage: "rotate.right",
+                    color: editsAreSkipped ? .secondary : .blue,
+                    help: editsAreSkipped
+                        ? "Rotated in XMP sidecar (not rendered while Skip Edited is selected)"
+                        : "Rotated in the XMP sidecar"
+                )
             }
             if info?.isRedacted == true {
-                Text("Redacted — will be rendered")
-                    .font(.system(size: 8, weight: .semibold))
-                    .padding(.horizontal, 3)
+                Text("Redacted")
+                    .font(.system(size: 8.5, weight: .semibold))
+                    .padding(.horizontal, 4)
                     .padding(.vertical, 1)
                     .background(.purple.opacity(0.18), in: Capsule())
                     .foregroundStyle(.purple)
-                    .help("This photo has an Anonymizer. It is always rendered, so the original's un-redacted pixels are never uploaded.")
-            } else if willRender {
-                Image(systemName: "arrow.triangle.2.circlepath")
-                    .font(.system(size: 9))
-                    .foregroundStyle(.green)
-                    .help("Will be rendered to JPEG before upload")
+                    .fixedSize()
+                    .help("This photo has an Anonymizer. It is always rendered so the original's un-redacted pixels are never uploaded.")
             }
+            if canMergeSidecar {
+                Button(action: onMergeSidecar) {
+                    HStack(spacing: 2) {
+                        Image(systemName: "arrow.down.doc")
+                            .font(.system(size: 9))
+                        Text("Sync sidecar")
+                            .font(.system(size: 9.5))
+                    }
+                }
+                .buttonStyle(.borderless)
+                .controlSize(.small)
+                .fixedSize()
+                .help("Write the .xmp sidecar's metadata (shown in the panel) into this file, so an as-is upload carries it.")
+            }
+        }
+    }
+
+    private func traitTag(_ title: String, systemImage: String, color: Color, help: String) -> some View {
+        HStack(spacing: 2) {
+            Image(systemName: systemImage)
+                .font(.system(size: 9))
+            Text(title)
+                .font(.system(size: 9.5))
+        }
+        .foregroundStyle(color)
+        .fixedSize()
+        .help(help)
+    }
+
+    @ViewBuilder
+    private var renderOutcomeBadge: some View {
+        switch decision {
+        case .render(let reasons):
+            let tint: Color = info?.isRedacted == true ? .purple : .green
+            HStack(spacing: 3) {
+                Image(systemName: "arrow.triangle.2.circlepath")
+                    .font(.system(size: 8.5, weight: .semibold))
+                Text("Render JPEG")
+                    .font(.system(size: 9.5, weight: .semibold))
+            }
+            .padding(.horizontal, 6)
+            .padding(.vertical, 2.5)
+            .background(tint.opacity(0.16), in: Capsule())
+            .overlay(Capsule().stroke(tint.opacity(0.32), lineWidth: 0.75))
+            .foregroundStyle(tint)
+            .fixedSize()
+            .help("Will render to JPEG before upload (\(reasons.joined(separator: ", "))).")
+        case .original(let skippedEdits):
+            let tint: Color = skippedEdits ? .orange : .secondary
+            Text("Original")
+                .font(.system(size: 9.5, weight: .medium))
+                .padding(.horizontal, 6)
+                .padding(.vertical, 2.5)
+                .background(tint.opacity(0.14), in: Capsule())
+                .overlay(Capsule().stroke(tint.opacity(skippedEdits ? 0.32 : 0.2), lineWidth: 0.75))
+                .foregroundStyle(tint)
+                .fixedSize()
+                .help(skippedEdits
+                    ? "Will upload original file without rendering edits (Skip Edited is selected)."
+                    : "Will upload original file as-is.")
+        case .none:
+            Text("Checking…")
+                .font(.system(size: 9.5))
+                .foregroundStyle(.tertiary)
+                .fixedSize()
         }
     }
 }
