@@ -15,8 +15,9 @@ final class BrowserPanesModel {
     /// while comfortably supporting Photo Mechanic-style multi-shoot ingest tabs.
     static let maximumPaneCount = 24
 
-    /// Every open pane. `panes[0]` is the primary pane: it owns the sidebar's folder-tree
-    /// state, so it can be moved anywhere but never closed.
+    /// Every open pane. `panes[0]` hosts the shared sidebar folder-tree state; if it is
+    /// closed, sidebar state transfers to the promoted `panes[0]` (or a fresh empty tab if it
+    /// was the last pane).
     private(set) var panes: [BrowserViewModel]
     /// Where each pane sits. Restored from `BrowserPaneSessionStore` at launch when a saved
     /// layout exists, or starts as a single pane otherwise.
@@ -58,15 +59,19 @@ final class BrowserPanesModel {
         self.tree = BrowserPaneTree(single: primaryID)
         self.activePaneID = primaryID
         self.visiblePaneIDs = [primaryID]
-        primary.paneOwningImages = { [weak self] urls, dragSource in
-            self?.pane(owningImagesAt: urls, draggedFrom: dragSource)
-        }
-        primary.paneDraggingImages = { [weak self] in self?.paneDraggingImages }
-        primary.folderOperationErrorReporter = { [weak self, weak primary] message in
-            (self?.active ?? primary)?.errorMessage = message
-        }
+        wirePrimaryHooks(for: primary)
         primary.onCurrentFolderChanged = { [weak self] _ in
             self?.notifySessionChanged(debounced: false)
+        }
+    }
+
+    private func wirePrimaryHooks(for pane: BrowserViewModel) {
+        pane.paneOwningImages = { [weak self] urls, dragSource in
+            self?.pane(owningImagesAt: urls, draggedFrom: dragSource)
+        }
+        pane.paneDraggingImages = { [weak self] in self?.paneDraggingImages }
+        pane.folderOperationErrorReporter = { [weak self, weak pane] message in
+            (self?.active ?? pane)?.errorMessage = message
         }
     }
 
@@ -187,15 +192,15 @@ final class BrowserPanesModel {
         activate(order[next])
     }
 
-    /// The active pane can be closed from the keyboard: there are other panes, and it isn't
-    /// the primary (which owns the sidebar state and has no close button either).
-    var canCloseActivePane: Bool { hasMultiplePanes && !isPrimary(activePaneID) }
+    /// Every tab can be closed: closing the active tab removes it (promoting the next pane if
+    /// it was primary), and closing the last remaining tab opens a fresh empty tab in its place.
+    var canCloseActivePane: Bool { true }
 
     // MARK: Creating and closing panes
 
     /// Make a new empty pane sharing the heavy services. Not yet placed in the tree.
-    private func makePane(persistedID: UUID = UUID()) -> BrowserViewModel? {
-        guard canAddPane else { return nil }
+    private func makePane(persistedID: UUID = UUID(), bypassLimit: Bool = false) -> BrowserViewModel? {
+        guard bypassLimit || canAddPane else { return nil }
         let pane = BrowserViewModel(
             thumbnailService: sharedThumbnailService,
             fullScreenImageCache: sharedFullScreenImageCache
@@ -237,8 +242,8 @@ final class BrowserPanesModel {
         return pane
     }
 
-    /// Close a pane (never the primary). Focus moves to whatever its group now shows,
-    /// or to the first visible pane when the whole group went away.
+    /// Close any pane, including the primary tab. When closing the last remaining tab,
+    /// opens a fresh empty tab in its place while preserving the shared sidebar state.
     func close(_ id: BrowserPaneID) {
         guard removePane(id) else { return }
         notifySessionChanged(debounced: false)
@@ -246,9 +251,27 @@ final class BrowserPanesModel {
 
     @discardableResult
     private func removePane(_ id: BrowserPaneID) -> Bool {
-        guard !isPrimary(id), let index = panes.firstIndex(where: { BrowserPaneID($0) == id }) else {
+        guard let index = panes.firstIndex(where: { BrowserPaneID($0) == id }) else {
             return false
         }
+
+        let closingPane = panes[index]
+        let wasPrimary = (index == 0)
+
+        // Closing the last remaining pane opens a fresh empty tab while keeping sidebar state intact.
+        if panes.count == 1 {
+            closingPane.cancelAutoDevelopBatch()
+            guard let fresh = makePane(bypassLimit: true) else { return false }
+            fresh.adoptSidebarState(from: closingPane)
+            wirePrimaryHooks(for: fresh)
+            let freshID = BrowserPaneID(fresh)
+            panes = [fresh]
+            persistedPaneIDs = [freshID: persistedPaneIDs[freshID] ?? UUID()]
+            updateTree { $0 = BrowserPaneTree(single: freshID) }
+            activePaneID = freshID
+            return true
+        }
+
         let replacement = tree.group(containing: id).flatMap { group -> BrowserPaneID? in
             guard group.paneIDs.count > 1, let tab = group.paneIDs.firstIndex(of: id) else { return nil }
             var remaining = group.paneIDs
@@ -256,9 +279,13 @@ final class BrowserPanesModel {
             return remaining[min(tab, remaining.count - 1)]
         }
         updateTree { $0.remove(id) }
-        panes[index].cancelAutoDevelopBatch()
+        closingPane.cancelAutoDevelopBatch()
         panes.remove(at: index)
         persistedPaneIDs.removeValue(forKey: id)
+        if wasPrimary, let newPrimary = panes.first {
+            newPrimary.adoptSidebarState(from: closingPane)
+            wirePrimaryHooks(for: newPrimary)
+        }
         if activePaneID == id {
             setActivePane(replacement ?? visiblePaneIDs.first ?? BrowserPaneID(panes[0]))
         }
