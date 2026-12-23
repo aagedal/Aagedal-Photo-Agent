@@ -1,5 +1,22 @@
 import SwiftUI
 
+nonisolated enum EditFilmstripLayout {
+    static let thumbnailHeight: CGFloat = 72
+    static let defaultWidth: CGFloat = 94
+    static let minimumWidth: CGFloat = 40
+    static let maximumWidth: CGFloat = 160
+
+    static func tileWidth(for thumbnailSize: CGSize?) -> CGFloat {
+        guard let size = thumbnailSize,
+              size.width.isFinite, size.height.isFinite,
+              size.width > 0, size.height > 0 else {
+            return defaultWidth
+        }
+        let ideal = thumbnailHeight * (size.width / size.height)
+        return min(max(ideal.rounded(), minimumWidth), maximumWidth)
+    }
+}
+
 struct EditFilmstripItemView: View {
     let image: ImageFile
     let thumbnailService: ThumbnailService
@@ -28,7 +45,13 @@ struct EditFilmstripItemView: View {
         let settings: CameraRawSettings?
     }
 
+    private var tileWidth: CGFloat {
+        EditFilmstripLayout.tileWidth(for: thumbnail?.size)
+    }
+
     var body: some View {
+        let width = tileWidth
+        let height = EditFilmstripLayout.thumbnailHeight
         VStack(spacing: 4) {
             ZStack {
                 Color(nsColor: .controlBackgroundColor)
@@ -37,17 +60,16 @@ struct EditFilmstripItemView: View {
                     Image(nsImage: thumbnail)
                         .resizable()
                         .interpolation(.high)
-                        .scaledToFill()
-                        .frame(width: 94, height: 72)
-                        .clipped()
+                        .scaledToFit()
+                        .frame(width: width, height: height)
                 } else {
                     ProgressView()
                         .controlSize(.small)
                 }
             }
-            .frame(width: 94, height: 72)
-            // Anchor badges to the clipped 94×72 tile rather than the overflowing
-            // scaledToFill image so portrait and 3:2 thumbnails never crop badges off.
+            .frame(width: width, height: height)
+            // Anchor badges to the aspect-fitted tile bounds so vertical and horizontal
+            // thumbnails keep equal spacing and never crop badges off.
             .overlay(alignment: .topTrailing) {
                 if image.hasDevelopEdits || image.hasCropEdits
                     || image.cameraRawSettings?.hdrEditMode == 1
@@ -110,7 +132,9 @@ struct EditFilmstripItemView: View {
             Text(image.filename)
                 .font(.caption2)
                 .lineLimit(1)
-                .frame(width: 94)
+                .truncationMode(.middle)
+                .frame(width: width)
+                .help(image.filename)
         }
         .task(id: ThumbnailRequest(url: image.url, settings: image.cameraRawSettings)) {
             let url = image.url

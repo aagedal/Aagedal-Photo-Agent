@@ -4079,4 +4079,19 @@ extension DevelopInteractionBehaviorTests {
         session.redo()
         #expect(value == 42)
     }
+
+    @Test("Develop filmstrip tile width matches aspect ratio for vertical, square, horizontal, and extreme panoramas")
+    func developFilmstripTileWidthAdaptsToAspectRatio() {
+        // 2:3 vertical portrait at 72 pt height → 48 pt wide (no horizontal dead space).
+        #expect(EditFilmstripLayout.tileWidth(for: CGSize(width: 200, height: 300)) == 48)
+        // 1:1 square → 72 pt.
+        #expect(EditFilmstripLayout.tileWidth(for: CGSize(width: 300, height: 300)) == 72)
+        // 3:2 horizontal → 108 pt.
+        #expect(EditFilmstripLayout.tileWidth(for: CGSize(width: 300, height: 200)) == 108)
+        // Ultra-tall and ultra-wide clamp cleanly within minimum/maximum bounds.
+        #expect(EditFilmstripLayout.tileWidth(for: CGSize(width: 50, height: 500)) == EditFilmstripLayout.minimumWidth)
+        #expect(EditFilmstripLayout.tileWidth(for: CGSize(width: 1000, height: 100)) == EditFilmstripLayout.maximumWidth)
+        // Nil / invalid size falls back to defaultWidth.
+        #expect(EditFilmstripLayout.tileWidth(for: nil) == EditFilmstripLayout.defaultWidth)
+    }
 }
