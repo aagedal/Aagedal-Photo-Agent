@@ -1,5 +1,22 @@
 import SwiftUI
 
+nonisolated enum EditFilmstripLayout {
+    static let thumbnailHeight: CGFloat = 72
+    static let defaultWidth: CGFloat = 94
+    static let minimumWidth: CGFloat = 40
+    static let maximumWidth: CGFloat = 160
+
+    static func tileWidth(for thumbnailSize: CGSize?) -> CGFloat {
+        guard let size = thumbnailSize,
+              size.width.isFinite, size.height.isFinite,
+              size.width > 0, size.height > 0 else {
+            return defaultWidth
+        }
+        let ideal = thumbnailHeight * (size.width / size.height)
+        return min(max(ideal.rounded(), minimumWidth), maximumWidth)
+    }
+}
+
 struct EditFilmstripItemView: View {
     let image: ImageFile
     let thumbnailService: ThumbnailService
@@ -28,93 +45,84 @@ struct EditFilmstripItemView: View {
         let settings: CameraRawSettings?
     }
 
+    private var tileWidth: CGFloat {
+        EditFilmstripLayout.tileWidth(for: thumbnail?.size)
+    }
+
     var body: some View {
+        let width = tileWidth
+        let height = EditFilmstripLayout.thumbnailHeight
         VStack(spacing: 4) {
             ZStack {
-                RoundedRectangle(cornerRadius: 6)
-                    .fill(Color(nsColor: .controlBackgroundColor))
+                Color(nsColor: .controlBackgroundColor)
 
                 if let thumbnail {
                     Image(nsImage: thumbnail)
                         .resizable()
                         .interpolation(.high)
-                        .scaledToFill()
+                        .scaledToFit()
+                        .frame(width: width, height: height)
                 } else {
                     ProgressView()
                         .controlSize(.small)
                 }
-
-                // Edit badges (top right)
+            }
+            .frame(width: width, height: height)
+            // Anchor badges to the aspect-fitted tile bounds so vertical and horizontal
+            // thumbnails keep equal spacing and never crop badges off.
+            .overlay(alignment: .topTrailing) {
                 if image.hasDevelopEdits || image.hasCropEdits
                     || image.cameraRawSettings?.hdrEditMode == 1
                     || image.hasPendingMetadataChanges {
-                    VStack {
-                        HStack {
-                            Spacer()
-                            VStack(alignment: .trailing, spacing: 2) {
-                                if image.hasDevelopEdits || image.hasPendingMetadataChanges {
-                                    Image(systemName: "slider.horizontal.3")
-                                        .font(.system(size: 7, weight: .semibold))
-                                        .foregroundStyle(.white)
-                                        .padding(2.5)
-                                        .background(.orange, in: Circle())
-                                }
-                                if image.hasCropEdits {
-                                    Image(systemName: "crop")
-                                        .font(.system(size: 7, weight: .semibold))
-                                        .foregroundStyle(.white)
-                                        .padding(2.5)
-                                        .background(.green, in: Circle())
-                                }
-                                if image.cameraRawSettings?.hdrEditMode == 1 {
-                                    Image(systemName: "sun.max.fill")
-                                        .font(.system(size: 7, weight: .semibold))
-                                        .foregroundStyle(.white)
-                                        .padding(2.5)
-                                        .background(.purple, in: Circle())
-                                }
-                            }
-                            .padding(3)
+                    VStack(alignment: .trailing, spacing: 2) {
+                        if image.hasDevelopEdits || image.hasPendingMetadataChanges {
+                            Image(systemName: "slider.horizontal.3")
+                                .font(.system(size: 7, weight: .semibold))
+                                .foregroundStyle(.white)
+                                .padding(2.5)
+                                .background(.orange, in: Circle())
                         }
-                        Spacer()
+                        if image.hasCropEdits {
+                            Image(systemName: "crop")
+                                .font(.system(size: 7, weight: .semibold))
+                                .foregroundStyle(.white)
+                                .padding(2.5)
+                                .background(.green, in: Circle())
+                        }
+                        if image.cameraRawSettings?.hdrEditMode == 1 {
+                            Image(systemName: "sun.max.fill")
+                                .font(.system(size: 7, weight: .semibold))
+                                .foregroundStyle(.white)
+                                .padding(2.5)
+                                .background(.purple, in: Circle())
+                        }
                     }
+                    .padding(4)
                 }
-
-                // Pending metadata indicator (top left)
+            }
+            .overlay(alignment: .topLeading) {
                 if image.hasPendingMetadataChanges {
-                    VStack {
-                        HStack {
-                            Circle()
-                                .fill(.yellow)
-                                .frame(width: 6, height: 6)
-                                .overlay(Circle().strokeBorder(.white.opacity(0.5), lineWidth: 0.5))
-                                .padding(3)
-                            Spacer()
-                        }
-                        Spacer()
-                    }
+                    Circle()
+                        .fill(.yellow)
+                        .frame(width: 6, height: 6)
+                        .overlay(Circle().strokeBorder(.white.opacity(0.5), lineWidth: 0.5))
+                        .padding(4)
                 }
-
+            }
+            .overlay(alignment: .bottomLeading) {
                 // Rating at a glance without spending permanent vertical space beneath the
                 // compact filmstrip thumbnail. Unrated images remain visually clean.
                 if image.starRating != .none {
-                    VStack {
-                        Spacer()
-                        HStack {
-                            Text(image.starRating.displayString)
-                                .font(.system(size: 7, weight: .semibold))
-                                .foregroundStyle(.yellow)
-                                .lineLimit(1)
-                                .padding(.horizontal, 4)
-                                .padding(.vertical, 2)
-                                .background(.black.opacity(0.62), in: Capsule())
-                                .padding(4)
-                            Spacer()
-                        }
-                    }
+                    Text(image.starRating.displayString)
+                        .font(.system(size: 7, weight: .semibold))
+                        .foregroundStyle(.yellow)
+                        .lineLimit(1)
+                        .padding(.horizontal, 4)
+                        .padding(.vertical, 2)
+                        .background(.black.opacity(0.62), in: Capsule())
+                        .padding(4)
                 }
             }
-            .frame(width: 94, height: 72)
             .clipShape(RoundedRectangle(cornerRadius: 6))
             .overlay(
                 RoundedRectangle(cornerRadius: 6)
@@ -124,7 +132,9 @@ struct EditFilmstripItemView: View {
             Text(image.filename)
                 .font(.caption2)
                 .lineLimit(1)
-                .frame(width: 94)
+                .truncationMode(.middle)
+                .frame(width: width)
+                .help(image.filename)
         }
         .task(id: ThumbnailRequest(url: image.url, settings: image.cameraRawSettings)) {
             let url = image.url

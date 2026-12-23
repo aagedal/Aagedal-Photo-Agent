@@ -202,14 +202,22 @@ struct MainWindowCloseObserver: NSViewRepresentable {
         nsView.onWillClose = onWillClose
     }
 
+    static func dismantleNSView(_ nsView: ObserverView, coordinator: ()) {
+        nsView.tearDown()
+    }
+
     final class ObserverView: NSView {
         var onWillClose: (@MainActor () -> Void)?
-        private var observer: NSObjectProtocol?
+        private nonisolated(unsafe) var observer: NSObjectProtocol?
+
+        func tearDown() {
+            if let observer { NotificationCenter.default.removeObserver(observer) }
+            observer = nil
+        }
 
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
-            if let observer { NotificationCenter.default.removeObserver(observer) }
-            observer = nil
+            tearDown()
             guard let window else { return }
             observer = NotificationCenter.default.addObserver(
                 forName: NSWindow.willCloseNotification, object: window, queue: .main
@@ -217,7 +225,10 @@ struct MainWindowCloseObserver: NSViewRepresentable {
                 MainActor.assumeIsolated { self?.onWillClose?() }
             }
         }
-        // Leaving the window (window == nil above) removes the observer, so no deinit is needed.
+
+        deinit {
+            if let observer { NotificationCenter.default.removeObserver(observer) }
+        }
     }
 }
 
@@ -237,6 +248,10 @@ struct MainWindowTabCloseKeyMonitor: NSViewRepresentable {
         nsView.handleCommandW = handleCommandW
     }
 
+    static func dismantleNSView(_ nsView: MonitorView, coordinator: ()) {
+        nsView.tearDown()
+    }
+
     nonisolated static func isCloseChord(_ event: NSEvent) -> Bool {
         // Characters, not the key code: menu key equivalents follow the keyboard layout.
         event.charactersIgnoringModifiers?.lowercased() == "w"
@@ -246,12 +261,16 @@ struct MainWindowTabCloseKeyMonitor: NSViewRepresentable {
 
     final class MonitorView: NSView {
         var handleCommandW: (@MainActor (NSWindow) -> Bool)?
-        private var monitor: Any?
+        private nonisolated(unsafe) var monitor: Any?
+
+        func tearDown() {
+            if let monitor { NSEvent.removeMonitor(monitor) }
+            monitor = nil
+        }
 
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
-            if let monitor { NSEvent.removeMonitor(monitor) }
-            monitor = nil
+            tearDown()
             guard window != nil else { return }
             monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
                 guard MainWindowTabCloseKeyMonitor.isCloseChord(event) else { return event }
@@ -265,7 +284,10 @@ struct MainWindowTabCloseKeyMonitor: NSViewRepresentable {
             guard let window, window.windowNumber == windowNumber else { return false }
             return handleCommandW?(window) == true
         }
-        // Leaving the window (window == nil above) removes the monitor, so no deinit is needed.
+
+        deinit {
+            if let monitor { NSEvent.removeMonitor(monitor) }
+        }
     }
 }
 
@@ -505,7 +527,7 @@ struct ContentView: View {
     @State private var pendingWriteAllC2PACount = 0
     @State private var saveTemplateName = ""
     @State private var saveDevelopTemplateName = ""
-    @State private var saveDevelopTemplateIncludesCrop = true
+    @State private var saveDevelopTemplateIncludesCrop = false
     @AppStorage(UserDefaultsKeys.metadataPanelWidth) private var metadataPanelWidth: Double = 320
     @State private var mainViewMode: MainViewMode = .browser
     @State private var didRestoreInitialWorkspaceTab = false
@@ -656,13 +678,24 @@ struct ContentView: View {
                 await deliveryWorkflowActivity.reload()
                 await runUITestWorkflowIfRequested()
             }
-            .task(id: deadlineLiveCaptureRevision) {
-                guard MainViewMode.isDeadlineAvailable,
-                      let request = makeDeadlineLiveCaptureRequest() else {
-                    await deadlineLiveSnapshot.clear()
-                    return
+            .overlay {
+                if mainViewMode == .deadline, MainViewMode.isDeadlineAvailable {
+                    DeadlineLiveCaptureObserverView(
+                        browserViewModel: browserViewModel,
+                        metadataViewModel: metadataViewModel,
+                        deadlineProfileLibrary: deadlineProfileLibrary,
+                        deadlineRenameRecipeLibrary: deadlineRenameRecipeLibrary,
+                        templateViewModel: templateViewModel,
+                        ftpViewModel: ftpViewModel,
+                        deadlineLiveSnapshot: deadlineLiveSnapshot,
+                        advancedExportConfiguration: advancedExportConfiguration
+                    )
                 }
-                await deadlineLiveSnapshot.refresh(request)
+            }
+            .onChange(of: mainViewMode) { _, newMode in
+                if newMode != .deadline {
+                    Task { await deadlineLiveSnapshot.clear() }
+                }
             }
             .onReceive(NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification).receive(on: DispatchQueue.main)) { _ in
                 if MainViewMode.isDeadlineAvailable {
@@ -1186,6 +1219,11 @@ struct ContentView: View {
                                 isShowingSaveTemplateName = true
                             }
                         },
+                        onManageTemplates: {
+                            closeTemplatePalette(restoringGridFocus: false)
+                            settingsViewModel.requestedDestination = .metadataTemplates
+                            openSettings()
+                        },
                         onDismiss: {
                             closeTemplatePalette(restoringGridFocus: true)
                         }
@@ -1207,8 +1245,13 @@ struct ContentView: View {
                         },
                         onSaveNew: {
                             closeDevelopTemplatePalette()
-                            saveDevelopTemplateIncludesCrop = true
+                            saveDevelopTemplateIncludesCrop = false
                             isShowingSaveDevelopTemplateName = true
+                        },
+                        onManageTemplates: {
+                            closeDevelopTemplatePalette()
+                            settingsViewModel.requestedDestination = .developTemplates
+                            openSettings()
                         },
                         onDismiss: {
                             closeDevelopTemplatePalette()
@@ -1578,7 +1621,7 @@ struct ContentView: View {
                 AnalysisWorkspaceTerminationFlush.shared.register(analysisWorkspaceModel)
                 restoreLastOpenedWorkspaceTabIfNeeded()
             }
-            .onChange(of: browserViewModel.visibleImages.count) { _, count in
+            .onChange(of: browserViewModel.visibleImageCount) { _, count in
                 guard count > 0 else { return }
                 if let pending = pendingImageDependentWorkspaceTab {
                     let currentFolder = browserViewModel.currentFolderURL?.standardizedFileURL
@@ -2667,153 +2710,6 @@ struct ContentView: View {
             recoverWorkflow: { try await session.recoverReservedBatch(for: $0) },
             releaseRecoveredWorkflow: { session.releaseResumeReservation(for: $0) }
         )
-    }
-
-    /// Value-only identity for scheduling a fresh background capture. No filesystem, image decode,
-    /// capacity, encoder, security-scope, or network work is performed here.
-    private var deadlineLiveCaptureRevision: DeadlineLiveCaptureRevision? {
-        guard mainViewMode == .deadline,
-              deadlineProfileLibrary.selectedProfile != nil else { return nil }
-        let selectedURLs = browserViewModel.selectedImageIDs
-        let images = browserViewModel.sortedImages.filter {
-            selectedURLs.contains($0.url) && $0.isImageFile
-        }
-        return DeadlineLiveCaptureRevision(
-            selectionSource: deadlineSelectionSourceRevision(images),
-            metadata: deadlineMetadataRevision(images),
-            profile: deadlineEncodableRevision(deadlineProfileLibrary.selectedProfile),
-            renameResources: deadlineEncodableRevision(deadlineRenameRecipeLibrary.presets),
-            templateResources: deadlineEncodableRevision(
-                templateViewModel.templates.map { $0.id.uuidString.lowercased() }.sorted()
-            ),
-            exportConfiguration: deadlineEncodableRevision(
-                DeadlineExportSnapshot(advancedExportConfiguration)
-            ),
-            developSettings: deadlineEncodableRevision(images.map {
-                browserViewModel.currentCameraRawSettings(for: $0.url)
-            }),
-            connectionInventory: deadlineRevision(
-                ftpViewModel.connections.map { $0.id.uuidString.lowercased() }.sorted()
-                    .joined(separator: "\n").utf8
-            ),
-            requiredLists: KeywordListsStore.shared.version,
-            renameDirectory: browserViewModel.currentFolderURL?.standardizedFileURL.path,
-            validationPreferences: deadlineLiveSnapshot.validationPreferences
-        )
-    }
-
-    /// Captures only already-owned value state on the main actor. Every live probe happens inside
-    /// `DeadlinePreflightLiveSnapshotCoordinator`'s detached capture task.
-    private func makeDeadlineLiveCaptureRequest() -> DeadlinePreflightLiveCaptureRequest? {
-        guard mainViewMode == .deadline,
-              let deadlineProfile = deadlineProfileLibrary.selectedProfile else { return nil }
-        let selectedURLs = browserViewModel.selectedImageIDs
-        let images = browserViewModel.sortedImages.filter {
-            selectedURLs.contains($0.url) && $0.isImageFile
-        }
-        let items = images.map { image in
-            var resolvedMetadata = image.metadata ?? IPTCMetadata()
-            resolvedMetadata.cameraRaw = browserViewModel.currentCameraRawSettings(for: image.url)
-            return DeadlineLiveSourceItem(
-                sourceURL: image.url,
-                metadata: resolvedMetadata,
-                sidecarState: image.hasPendingMetadataChanges ? .pending : .clean,
-                renameContext: BatchRenameContext(originalFilename: image.url.lastPathComponent),
-                byteCount: image.fileSize > 0 ? image.fileSize : nil,
-                isICloudDownloadPending: image.isICloudDownloadPending,
-                isSupportedFormat: image.isImageFile,
-                isHDR: image.isNativeHDR,
-                hasC2PA: image.hasC2PA,
-                exifOrientation: image.exifOrientation
-            )
-        }
-        let templateIdentifiers = Set(templateViewModel.templates.flatMap { template in
-            [template.id.uuidString, template.id.uuidString.lowercased()]
-        })
-        let validationProfiles = [
-            MetadataValidationProfile.currentRequirements(
-                levels: MetadataRequirements.load(from: AppDefaults.store),
-                minimumLengths: MetadataRequirements.loadMinimumLengths(from: AppDefaults.store)
-            ),
-            MetadataValidationProfile.iptcIIMCompatibility,
-        ]
-        let inventory = DeadlineLiveResourceInventory(
-            validationProfiles: validationProfiles,
-            metadataTemplateIdentifiers: templateIdentifiers,
-            renamePresets: deadlineRenameRecipeLibrary.presets,
-            exportConfigurations: [
-                DeadlineLiveExportConfiguration(
-                    identifier: DeadlineLiveResourceIdentifier.currentExportConfiguration,
-                    snapshot: DeadlineExportSnapshot(advancedExportConfiguration)
-                ),
-            ]
-        )
-        let connectionIdentifiers = Set(ftpViewModel.connections.flatMap {
-            [$0.id.uuidString, $0.id.uuidString.lowercased()]
-        })
-        return DeadlinePreflightLiveCaptureRequest(
-            profile: deadlineProfile,
-            items: items,
-            inventory: inventory,
-            requiredListCandidates: [
-                DeadlineLiveRequiredListCandidate(
-                    identifier: DeadlineLiveResourceIdentifier.approvedKeywords
-                ),
-            ],
-            renameDirectoryURL: browserViewModel.currentFolderURL,
-            stagingRootURL: nil,
-            useDefaultApplicationStagingRoot: true,
-            // Renderer-aware estimation is not yet exposed by the live export pipeline. Source
-            // byte counts are not a safe substitute for rendered TIFF/PNG output.
-            estimatedRequiredBytes: nil,
-            connectionIdentifiers: connectionIdentifiers,
-            selectionSourceRevision: deadlineSelectionSourceRevision(images),
-            metadataRevision: deadlineMetadataRevision(images),
-            profileRevision: deadlineEncodableRevision(deadlineProfile),
-            developSnapshots: images.map { image in
-                guard let settings = browserViewModel.currentCameraRawSettings(for: image.url) else {
-                    return nil
-                }
-                return DevelopVersionSnapshot(settings: settings)
-            }
-        )
-    }
-
-    private func deadlineSelectionSourceRevision(_ images: [ImageFile]) -> UInt64 {
-        let description = images.map {
-            [
-                $0.url.standardizedFileURL.path,
-                String($0.fileSize),
-                String($0.dateModified.timeIntervalSinceReferenceDate.bitPattern),
-                String($0.isICloudDownloadPending),
-                String($0.isNativeHDR),
-                String($0.hasC2PA),
-            ].joined(separator: "|")
-        }.joined(separator: "\n")
-        return deadlineRevision(description.utf8)
-    }
-
-    private func deadlineMetadataRevision(_ images: [ImageFile]) -> UInt64 {
-        let metadata = images.map { $0.metadata ?? IPTCMetadata() }
-        var revision = deadlineEncodableRevision(metadata)
-        revision ^= UInt64(metadataViewModel.metadataLoadGeneration)
-        for image in images where image.hasPendingMetadataChanges {
-            revision &*= 1_099_511_628_211
-            revision ^= deadlineRevision(image.url.standardizedFileURL.path.utf8)
-        }
-        return revision
-    }
-
-    private func deadlineEncodableRevision<Value: Encodable>(_ value: Value) -> UInt64 {
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.sortedKeys]
-        return (try? encoder.encode(value)).map(deadlineRevision) ?? 0
-    }
-
-    private func deadlineRevision<Bytes: Sequence>(_ bytes: Bytes) -> UInt64 where Bytes.Element == UInt8 {
-        bytes.reduce(14_695_981_039_346_656_037) { partial, byte in
-            (partial ^ UInt64(byte)) &* 1_099_511_628_211
-        }
     }
 
     private var selectedAnalysisImage: ImageFile? {
@@ -4031,7 +3927,7 @@ struct ContentView: View {
                 Button("Cancel") {
                     isShowingSaveDevelopTemplateName = false
                     saveDevelopTemplateName = ""
-                    saveDevelopTemplateIncludesCrop = true
+                    saveDevelopTemplateIncludesCrop = false
                 }
                 .keyboardShortcut(.cancelAction)
                 Button("Save") {
@@ -4047,7 +3943,7 @@ struct ContentView: View {
                     }
                     isShowingSaveDevelopTemplateName = false
                     saveDevelopTemplateName = ""
-                    saveDevelopTemplateIncludesCrop = true
+                    saveDevelopTemplateIncludesCrop = false
                 }
                 .buttonStyle(.borderedProminent)
                 .keyboardShortcut(.defaultAction)

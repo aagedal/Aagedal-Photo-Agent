@@ -135,7 +135,16 @@ nonisolated struct DescriptionConflictDiff: Sendable, Equatable {
         let showCRLabels = hasCarriageReturnDifference
 
         for segment in segments {
-            let showMarkersForSegment = showAllWhitespace || (segment.kind != .unchanged && segment.isWhitespaceOnly)
+            let hasBoundaryOrSpecialWhitespace = segment.kind != .unchanged && (
+                segment.isWhitespaceOnly
+                    || segment.text.first?.isWhitespace == true
+                    || segment.text.last?.isWhitespace == true
+                    || segment.text.contains("\r")
+                    || segment.text.contains("\n")
+                    || segment.text.contains("\t")
+                    || segment.text.contains("  ")
+            )
+            let showMarkersForSegment = showAllWhitespace || hasBoundaryOrSpecialWhitespace
             let highlightColor: Color?
             let markerTint: Color
 

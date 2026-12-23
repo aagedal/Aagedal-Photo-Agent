@@ -8,6 +8,135 @@ nonisolated struct GridScrollAnchor: Equatable, Sendable {
     let offset: CGFloat
 }
 
+/// Computes per-item cell sizes for justified aspect-ratio rows in Organize:
+/// every photo in a row shares the same image height and takes width proportional to its
+/// displayed aspect ratio so horizontal spacing between actual thumbnails is uniform.
+nonisolated enum BrowserJustifiedRowLayout {
+    static let defaultAspectRatio: CGFloat = 1.5
+    static let minAspectRatio: CGFloat = 0.45
+    static let maxAspectRatio: CGFloat = 2.4
+
+    static func clampedAspectRatio(for size: CGSize?) -> CGFloat {
+        guard let size,
+              size.width.isFinite, size.height.isFinite,
+              size.width > 0, size.height > 0 else {
+            return defaultAspectRatio
+        }
+        return min(max(size.width / size.height, minAspectRatio), maxAspectRatio)
+    }
+
+    static func computeItemSizes(
+        aspectRatios: [CGFloat],
+        containerWidth: CGFloat,
+        targetImageHeight: CGFloat,
+        interitemSpacing: CGFloat,
+        gridPadding: CGFloat,
+        cellInnerPadding: CGFloat,
+        textAreaHeight: CGFloat
+    ) -> [NSSize] {
+        guard !aspectRatios.isEmpty else { return [] }
+        let usableWidth = max(floor(containerWidth - gridPadding * 2), 80)
+        let horizontalPadding = cellInnerPadding * 2
+        let minRowHeight = max(targetImageHeight * 0.68, 48)
+        let maxRowHeight = targetImageHeight * 1.42
+
+        func solvedRowHeight(aspects: ArraySlice<CGFloat>) -> CGFloat {
+            let count = aspects.count
+            let fixedOverhead = CGFloat(count) * horizontalPadding + CGFloat(max(count - 1, 0)) * interitemSpacing
+            let sumAspect = aspects.reduce(0, +)
+            guard sumAspect > 0 else { return targetImageHeight }
+            return (usableWidth - fixedOverhead) / sumAspect
+        }
+
+        var result: [NSSize] = []
+        result.reserveCapacity(aspectRatios.count)
+
+        var rowStart = 0
+        while rowStart < aspectRatios.count {
+            var rowEnd = rowStart
+            var naturalWidth: CGFloat = 0
+
+            while rowEnd < aspectRatios.count {
+                let aspect = min(max(aspectRatios[rowEnd], minAspectRatio), maxAspectRatio)
+                let itemNatural = targetImageHeight * aspect + horizontalPadding
+                let spacing = rowEnd > rowStart ? interitemSpacing : 0
+                let candidateWidth = naturalWidth + spacing + itemNatural
+
+                if rowEnd > rowStart && candidateWidth >= usableWidth {
+                    // Choose between packing this item (shrinking row height) or ending the row
+                    // before it (growing row height) based on whichever stays closer to target.
+                    let heightWithout = solvedRowHeight(aspects: aspectRatios[rowStart..<rowEnd])
+                    let heightWith = solvedRowHeight(aspects: aspectRatios[rowStart...rowEnd])
+                    let errWithout = abs(heightWithout - targetImageHeight)
+                    let errWith = abs(heightWith - targetImageHeight)
+                    if errWith <= errWithout && heightWith >= minRowHeight {
+                        rowEnd += 1
+                    }
+                    break
+                }
+
+                naturalWidth = candidateWidth
+                rowEnd += 1
+                if naturalWidth >= usableWidth {
+                    break
+                }
+            }
+
+            let isFinalRow = rowEnd == aspectRatios.count
+            let slice = aspectRatios[rowStart..<rowEnd]
+            let count = slice.count
+            let fixedOverhead = CGFloat(count) * horizontalPadding + CGFloat(max(count - 1, 0)) * interitemSpacing
+            let rawHeight = solvedRowHeight(aspects: slice)
+
+            let rowImageHeight: CGFloat
+            let shouldFillRow: Bool
+            if isFinalRow && rawHeight > targetImageHeight {
+                // Keep an incomplete trailing row at natural target scale rather than stretching
+                // one or two leftover photos across the full window width.
+                rowImageHeight = targetImageHeight
+                shouldFillRow = false
+            } else {
+                rowImageHeight = min(max(rawHeight, minRowHeight), maxRowHeight)
+                shouldFillRow = rawHeight <= maxRowHeight
+            }
+
+            let cellHeight = (rowImageHeight + cellInnerPadding + textAreaHeight).rounded()
+            var rowWidths: [CGFloat] = slice.map { rawAspect in
+                let aspect = min(max(rawAspect, minAspectRatio), maxAspectRatio)
+                let cellWidth = (rowImageHeight * aspect + horizontalPadding).rounded(.down)
+                return max(cellWidth, horizontalPadding + 24)
+            }
+
+            // Ensure the row never exceeds usableWidth (preventing NSCollectionViewFlowLayout
+            // accidental wrap) and absorb rounding remainder cleanly into the last cell.
+            let maxSumWidths = usableWidth - CGFloat(max(count - 1, 0)) * interitemSpacing
+            var totalWidths = rowWidths.reduce(0, +)
+            if totalWidths > maxSumWidths {
+                var excess = totalWidths - maxSumWidths
+                for idx in stride(from: rowWidths.count - 1, through: 0, by: -1) where excess > 0 {
+                    let minAllowed = horizontalPadding + 24
+                    let reduction = min(excess, max(0, rowWidths[idx] - minAllowed))
+                    rowWidths[idx] -= reduction
+                    excess -= reduction
+                }
+                totalWidths = rowWidths.reduce(0, +)
+            } else if shouldFillRow && totalWidths < maxSumWidths && !rowWidths.isEmpty {
+                let remainder = maxSumWidths - totalWidths
+                if remainder <= CGFloat(count) * 2 {
+                    rowWidths[rowWidths.count - 1] += remainder
+                }
+            }
+
+            for width in rowWidths {
+                result.append(NSSize(width: width, height: cellHeight))
+            }
+            rowStart = rowEnd
+        }
+
+        return result
+    }
+}
+
 /// NSViewController managing the NSCollectionView with a diffable data source.
 final class CollectionViewGridController: NSViewController, NSCollectionViewDelegateFlowLayout, NSCollectionViewPrefetching {
 
@@ -67,9 +196,16 @@ final class CollectionViewGridController: NSViewController, NSCollectionViewDele
     /// Matches ThumbnailItemView's internal padding and label area, so cell-height math lines up.
     private let cellInnerPadding: CGFloat = 6
     private let baseImageHeight: CGFloat = 140
-    private let textAreaHeight: CGFloat = 44
+    private var currentTextAreaHeight: CGFloat {
+        ThumbnailDisplayLayout.textAreaHeight(showFilenames: viewModel.showFilenames)
+    }
     /// Last width we reflowed at, so `viewDidLayout` only re-lays-out on real width changes.
     private var lastLayoutWidth: CGFloat = 0
+    /// Displayed aspect ratios learned from loaded/cached thumbnails for justified rows.
+    private var cachedAspectRatios: [URL: CGFloat] = [:]
+    /// Precomputed cell sizes for the current snapshot when `gridLayoutMode == .justified`.
+    private var justifiedItemSizes: [NSSize] = []
+    private var aspectReflowTask: Task<Void, Never>?
 
     init(viewModel: BrowserViewModel, commandRouter: AppCommandRouter) {
         self.viewModel = viewModel
@@ -88,6 +224,7 @@ final class CollectionViewGridController: NSViewController, NSCollectionViewDele
         for task in prefetchTasks.values {
             task.cancel()
         }
+        aspectReflowTask?.cancel()
         NotificationCenter.default.removeObserver(self)
     }
 
@@ -113,6 +250,8 @@ final class CollectionViewGridController: NSViewController, NSCollectionViewDele
             task.cancel()
         }
         prefetchTasks.removeAll()
+        aspectReflowTask?.cancel()
+        aspectReflowTask = nil
         if let collectionView {
             for item in collectionView.visibleItems() {
                 (item as? ThumbnailCollectionViewItem)?.cancelTasks()
@@ -144,6 +283,7 @@ final class CollectionViewGridController: NSViewController, NSCollectionViewDele
         collectionView.onImproveDescriptions = { [weak self] in self?.onImproveDescriptions?() }
         collectionView.isSelectable = false // We handle selection ourselves
         collectionView.backgroundColors = [.clear]
+        collectionView.delegate = self
         collectionView.prefetchDataSource = self
 
         let layout = NSCollectionViewFlowLayout()
@@ -222,6 +362,9 @@ final class CollectionViewGridController: NSViewController, NSCollectionViewDele
         let isSelected = viewModel.selectedImageIDs.contains(url)
         let isActive = isSelected && url == viewModel.lastClickedImageURL
 
+        item.onThumbnailSizeResolved = { [weak self] resolvedURL, size in
+            self?.recordResolvedThumbnailSize(size, for: resolvedURL)
+        }
         item.configure(
             with: data,
             thumbnailService: viewModel.thumbnailService,
@@ -235,6 +378,7 @@ final class CollectionViewGridController: NSViewController, NSCollectionViewDele
             self?.selectItemFromAccessibility(url)
         }
         item.thumbnailView.updateScale(viewModel.thumbnailScale)
+        item.thumbnailView.updateDisplayOptions(viewModel.thumbnailDisplayOptions)
     }
 
     private func selectItemFromAccessibility(_ url: URL) {
@@ -276,11 +420,15 @@ final class CollectionViewGridController: NSViewController, NSCollectionViewDele
         // keyboard/mouse changes; this catches external selection changes (menus, etc.)
         observeSelection()
 
-        // 3. Layout loop — watch thumbnailScale
+        // 3. Layout loop — watch thumbnailScale, gridLayoutMode, and display options
         observationTasks.append(Task { [weak self] in
             while !Task.isCancelled {
                 await awaitObservationChange {
                     _ = viewModel.thumbnailScale
+                    _ = viewModel.gridLayoutMode
+                    _ = viewModel.showFilenames
+                    _ = viewModel.colorLabelStyle
+                    _ = viewModel.starRatingStyle
                 }
                 guard !Task.isCancelled, let self, !self.isTornDown else { return }
                 self.updateLayout(scale: viewModel.thumbnailScale)
@@ -395,8 +543,22 @@ final class CollectionViewGridController: NSViewController, NSCollectionViewDele
         let showOriginalsChanged = lastShowOriginalThumbnails.map { $0 != showOriginals } ?? false
         lastShowOriginalThumbnails = showOriginals
         if hasAppliedSnapshot, reconfigureInPlaceIfOrderUnchanged(images) {
-            if showOriginalsChanged { reconfigureVisibleItems() }
+            if showOriginalsChanged {
+                cachedAspectRatios.removeAll()
+                justifiedItemSizes = []
+                reconfigureVisibleItems()
+                if viewModel.gridLayoutMode == .justified {
+                    scheduleJustifiedReflow()
+                }
+            }
             return
+        }
+
+        if showOriginalsChanged {
+            cachedAspectRatios.removeAll()
+        }
+        if viewModel.gridLayoutMode == .justified {
+            justifiedItemSizes = []
         }
 
         let newURLs = images.map(\.url)
@@ -616,9 +778,12 @@ final class CollectionViewGridController: NSViewController, NSCollectionViewDele
         guard let layout = collectionView.collectionViewLayout as? NSCollectionViewFlowLayout else { return }
         updateLayoutItemSize(layout, scale: scale)
 
-        // Update scale on visible cells
+        // Update scale and display options on visible cells
+        let displayOptions = viewModel.thumbnailDisplayOptions
         for item in collectionView.visibleItems() {
-            (item as? ThumbnailCollectionViewItem)?.thumbnailView.updateScale(scale)
+            guard let thumbView = (item as? ThumbnailCollectionViewItem)?.thumbnailView else { continue }
+            thumbView.updateScale(scale)
+            thumbView.updateDisplayOptions(displayOptions)
         }
 
         layout.invalidateLayout()
@@ -630,6 +795,67 @@ final class CollectionViewGridController: NSViewController, NSCollectionViewDele
         let width = collectionView?.bounds.width ?? 0
         layout.itemSize = itemSize(forWidth: width, scale: scale)
         lastLayoutWidth = width
+        rebuildJustifiedSizesIfNeeded(forWidth: width, scale: scale)
+    }
+
+    private func rebuildJustifiedSizesIfNeeded(forWidth containerWidth: CGFloat, scale: Double) {
+        guard viewModel.gridLayoutMode == .justified else {
+            justifiedItemSizes = []
+            return
+        }
+        let images = viewModel.visibleImages
+        let service = viewModel.thumbnailService
+        let preferOriginal = viewModel.showOriginalThumbnails
+        var aspects: [CGFloat] = []
+        aspects.reserveCapacity(images.count)
+        for image in images {
+            let url = image.url
+            if let cached = cachedAspectRatios[url] {
+                aspects.append(cached)
+            } else if let thumb = service.thumbnail(for: url, preferOriginal: preferOriginal) {
+                let ratio = BrowserJustifiedRowLayout.clampedAspectRatio(for: thumb.size)
+                cachedAspectRatios[url] = ratio
+                aspects.append(ratio)
+            } else {
+                aspects.append(BrowserJustifiedRowLayout.defaultAspectRatio)
+            }
+        }
+        justifiedItemSizes = BrowserJustifiedRowLayout.computeItemSizes(
+            aspectRatios: aspects,
+            containerWidth: containerWidth,
+            targetImageHeight: baseImageHeight * scale,
+            interitemSpacing: interitemSpacing,
+            gridPadding: gridPadding,
+            cellInnerPadding: cellInnerPadding,
+            textAreaHeight: currentTextAreaHeight
+        )
+    }
+
+    private func recordResolvedThumbnailSize(_ size: NSSize, for url: URL) {
+        let ratio = BrowserJustifiedRowLayout.clampedAspectRatio(for: size)
+        let previous = cachedAspectRatios[url]
+        cachedAspectRatios[url] = ratio
+        guard viewModel.gridLayoutMode == .justified else { return }
+        if let previous, abs(previous - ratio) < 0.015 { return }
+        scheduleJustifiedReflow()
+    }
+
+    private func scheduleJustifiedReflow() {
+        guard aspectReflowTask == nil else { return }
+        aspectReflowTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(32))
+            guard let self, !self.isTornDown else { return }
+            self.aspectReflowTask = nil
+            guard self.viewModel.gridLayoutMode == .justified,
+                  let layout = self.collectionView?.collectionViewLayout as? NSCollectionViewFlowLayout else {
+                return
+            }
+            self.rebuildJustifiedSizesIfNeeded(
+                forWidth: self.collectionView.bounds.width,
+                scale: self.viewModel.thumbnailScale
+            )
+            layout.invalidateLayout()
+        }
     }
 
     /// Fill-the-row item size: each cell grows so a row's leftover space is absorbed into the
@@ -643,7 +869,7 @@ final class CollectionViewGridController: NSViewController, NSCollectionViewDele
         let innerWidth = itemWidth - cellInnerPadding * 2
         let boxAspect = (baseMinWidth - cellInnerPadding * 2) / baseImageHeight
         let imageHeight = innerWidth / boxAspect
-        let itemHeight = (imageHeight + cellInnerPadding + textAreaHeight).rounded()
+        let itemHeight = (imageHeight + cellInnerPadding + currentTextAreaHeight).rounded()
         return NSSize(width: itemWidth, height: itemHeight)
     }
 
@@ -656,13 +882,25 @@ final class CollectionViewGridController: NSViewController, NSCollectionViewDele
         guard abs(width - lastLayoutWidth) > 0.5 else { return }
         lastLayoutWidth = width
         layout.itemSize = itemSize(forWidth: width, scale: viewModel.thumbnailScale)
+        rebuildJustifiedSizesIfNeeded(forWidth: width, scale: viewModel.thumbnailScale)
         layout.invalidateLayout()
     }
 
     // MARK: - NSCollectionViewDelegateFlowLayout
 
     func collectionView(_ collectionView: NSCollectionView, layout collectionViewLayout: NSCollectionViewLayout, sizeForItemAt indexPath: IndexPath) -> NSSize {
-        itemSize(forWidth: collectionView.bounds.width, scale: viewModel.thumbnailScale)
+        if viewModel.gridLayoutMode == .justified {
+            if justifiedItemSizes.count != viewModel.visibleImages.count {
+                rebuildJustifiedSizesIfNeeded(
+                    forWidth: collectionView.bounds.width,
+                    scale: viewModel.thumbnailScale
+                )
+            }
+            if indexPath.item < justifiedItemSizes.count {
+                return justifiedItemSizes[indexPath.item]
+            }
+        }
+        return itemSize(forWidth: collectionView.bounds.width, scale: viewModel.thumbnailScale)
     }
 
     // MARK: - NSCollectionViewPrefetching

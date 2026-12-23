@@ -921,6 +921,37 @@ final class MetalEditPipeline: @unchecked Sendable {
         let resource: Resource
     }
 
+    /// 3-slot ring buffer for the 1D tone LUT texture so 120 Hz slider drags write into an
+    /// inactive slot and publish atomically instead of mutating a `.shared` texture while the
+    /// GPU preview or scope pass is still sampling it.
+    nonisolated private final class LUTTextureRingBuffer: @unchecked Sendable {
+        private let lock = NSLock()
+        private let slots: [MTLTexture]
+        private var activeIndex: Int = 0
+
+        init(slots: [MTLTexture]) {
+            precondition(!slots.isEmpty)
+            self.slots = slots
+        }
+
+        var activeTexture: MTLTexture {
+            lock.withLock { slots[activeIndex] }
+        }
+
+        func nextWritableSlot() -> (index: Int, texture: MTLTexture) {
+            lock.withLock {
+                let next = (activeIndex + 1) % slots.count
+                return (next, slots[next])
+            }
+        }
+
+        func publish(slotIndex: Int) {
+            lock.withLock {
+                activeIndex = slotIndex
+            }
+        }
+    }
+
     /// Lock-backed publication boundary for source pixels. Source decode/upload may finish on a
     /// worker while the main-thread preview reads the last completed texture. Keeping the pair in
     /// one storage object makes it impossible to publish the texture and its baked orientation
@@ -1109,6 +1140,9 @@ final class MetalEditPipeline: @unchecked Sendable {
             var lastBuiltAssetIDs: [UUID] = []
             var lastBuiltLibraryRevision = -1
             var lastBuiltAspects: [UUID: (slice: Int, aspect: Double)] = [:]
+            var lastFailedAssetIDs: [UUID] = []
+            var lastFailedLibraryRevision = -1
+            var failedRetryAfter: ContinuousClock.Instant?
             var activeDisplayLayers: [WatermarkLayer] = []
             var frame: UInt32 = 0
             var imageSize = MTLSize(width: 0, height: 0, depth: 0)
@@ -1168,6 +1202,7 @@ final class MetalEditPipeline: @unchecked Sendable {
         struct Storage {
             var ping: MTLTexture?
             var pong: MTLTexture?
+            var comparisonSnapshot: MTLTexture?
             var redactA: MTLTexture?
             var redactB: MTLTexture?
             var redactOut: MTLTexture?
@@ -1246,12 +1281,12 @@ final class MetalEditPipeline: @unchecked Sendable {
     /// shared buffer contents remain confined to state-executor-checked entry points. Main-actor
     /// computed properties expose the subset consumed by the live scope view.
     nonisolated private let paramsBufferHandle: StableMetalHandle<MTLBuffer?>
-    nonisolated private let lutTextureHandle: StableMetalHandle<MTLTexture>
+    nonisolated private let lutTextureRing: LUTTextureRingBuffer
     nonisolated private let identityLutTextureHandle: StableMetalHandle<MTLTexture>
     nonisolated private let maskBufferHandle: StableMetalHandle<MTLBuffer?>
     nonisolated private let hslBufferHandle: StableMetalHandle<MTLBuffer?>
     var paramsBuffer: MTLBuffer? { paramsBufferHandle.resource }
-    var lutTexture: MTLTexture { lutTextureHandle.resource }
+    var lutTexture: MTLTexture { lutTextureRing.activeTexture }
     var maskBuffer: MTLBuffer? { maskBufferHandle.resource }
     var hslBuffer: MTLBuffer? { hslBufferHandle.resource }
     /// Layer-processing order (buffer index 3): a sequence of `orderCount` UInt32 entries,
@@ -1389,6 +1424,7 @@ final class MetalEditPipeline: @unchecked Sendable {
         updateRenderScratchState {
             $0.ping = nil
             $0.pong = nil
+            $0.comparisonSnapshot = nil
             $0.redactA = nil
             $0.redactB = nil
             $0.redactOut = nil
@@ -1422,6 +1458,9 @@ final class MetalEditPipeline: @unchecked Sendable {
             $0.lastBuiltAssetIDs = []
             $0.lastBuiltLibraryRevision = -1
             $0.lastBuiltAspects = [:]
+            $0.lastFailedAssetIDs = []
+            $0.lastFailedLibraryRevision = -1
+            $0.failedRetryAfter = nil
         }
     }
 
@@ -2091,17 +2130,22 @@ final class MetalEditPipeline: @unchecked Sendable {
                                   bytesPerImage: MemoryLayout<UInt32>.size)
         self.emptyWatermarkTextureHandle = StableMetalHandle(resource: emptyWatermarkTex)
 
-        // Pre-allocate the main LUT texture (4096 entries, rgba16Float, ~32KB).
+        // Pre-allocate a 3-slot ring buffer of 4096-entry 1D RGBA16F LUT textures (~32KB each).
         // R/G/B channels carry per-channel LUT for curve editor support.
-        // Reused on every slider drag via replace(region:) — no per-frame allocation.
+        // Rotating slots on every upload prevents 120 Hz drags from racing in-flight GPU reads.
         let lutDesc = MTLTextureDescriptor()
         lutDesc.textureType = .type1D
         lutDesc.pixelFormat = .rgba16Float
         lutDesc.width = ToneCurveGenerator.lutSize
         lutDesc.usage = .shaderRead
         lutDesc.storageMode = .shared
-        guard let preallocLUT = device.makeTexture(descriptor: lutDesc) else { return nil }
-        self.lutTextureHandle = StableMetalHandle(resource: preallocLUT)
+        var lutSlots: [MTLTexture] = []
+        lutSlots.reserveCapacity(3)
+        for _ in 0..<3 {
+            guard let tex = device.makeTexture(descriptor: lutDesc) else { return nil }
+            lutSlots.append(tex)
+        }
+        self.lutTextureRing = LUTTextureRingBuffer(slots: lutSlots)
 
         let colorDesc = MTLTextureDescriptor()
         colorDesc.textureType = .type2DArray
@@ -2410,14 +2454,16 @@ final class MetalEditPipeline: @unchecked Sendable {
                     vImageConvert_PlanarFtoPlanar16F(&src, &dst, 0)
                 }
             }
+            let nextSlot = lutTextureRing.nextWritableSlot()
             cacheState.float16Buffer.withUnsafeBufferPointer { ptr in
-                lutTextureHandle.resource.replace(
+                nextSlot.texture.replace(
                     region: MTLRegionMake1D(0, count),
                     mipmapLevel: 0,
                     withBytes: ptr.baseAddress!,
                     bytesPerRow: count * 4 * MemoryLayout<UInt16>.size
                 )
             }
+            lutTextureRing.publish(slotIndex: nextSlot.index)
         }
     }
 
@@ -3484,6 +3530,16 @@ final class MetalEditPipeline: @unchecked Sendable {
            cached.lastBuiltLibraryRevision == libraryRevision {
             return cached.lastBuiltAspects
         }
+        // On the live main-thread path, avoid hammering CloudCoordinatedIO.readData at 120 Hz
+        // when a watermark asset is missing or iCloud-evicted: reuse the last partial/empty build
+        // for a short cooldown window unless the library revision or requested asset set changes.
+        if case .mainThread = stateExecutor,
+           distinctIDs == cached.lastFailedAssetIDs,
+           cached.lastFailedLibraryRevision == libraryRevision,
+           let retryAfter = cached.failedRetryAfter,
+           ContinuousClock.now < retryAfter {
+            return cached.lastBuiltAspects
+        }
 
         var decoded: [(id: UUID, image: CGImage)] = []
         var failedIDs: [UUID] = []
@@ -3502,9 +3558,15 @@ final class MetalEditPipeline: @unchecked Sendable {
         // PNG exists but its (coordinated) read failed, e.g. mid-sync.
         WatermarkTextureLoadFailures.record(failed: failedIDs, loaded: decoded.map(\.id))
         guard !decoded.isEmpty else {
-            watermarkTexture = nil
-            lastBuiltWatermarkAssetIDs = []
-            lastBuiltWatermarkAspects = [:]
+            updateWatermarkState {
+                $0.texture = nil
+                $0.lastBuiltAssetIDs = []
+                $0.lastBuiltLibraryRevision = libraryRevision
+                $0.lastBuiltAspects = [:]
+                $0.lastFailedAssetIDs = distinctIDs
+                $0.lastFailedLibraryRevision = libraryRevision
+                $0.failedRetryAfter = .now + .seconds(2)
+            }
             return [:]
         }
 
@@ -3553,12 +3615,15 @@ final class MetalEditPipeline: @unchecked Sendable {
 
         updateWatermarkState {
             $0.texture = tex
-            // A partial build (an asset failed to load) is used for this render but not cached
-            // as current, so the next render retries the missing asset instead of skipping it
-            // until the library revision changes.
+            // A partial build (an asset failed to load) is used for this render; on live preview
+            // we memoize the failure with a short cooldown so 120 Hz drags don't re-enter
+            // NSFileCoordinator on every tick, while exports still retry on the next render.
             $0.lastBuiltAssetIDs = failedIDs.isEmpty ? distinctIDs : []
             $0.lastBuiltLibraryRevision = libraryRevision
             $0.lastBuiltAspects = mapping
+            $0.lastFailedAssetIDs = failedIDs.isEmpty ? [] : distinctIDs
+            $0.lastFailedLibraryRevision = failedIDs.isEmpty ? -1 : libraryRevision
+            $0.failedRetryAfter = failedIDs.isEmpty ? nil : (.now + .seconds(2))
         }
         return mapping
     }
@@ -3666,7 +3731,7 @@ final class MetalEditPipeline: @unchecked Sendable {
         // their input (never sampled) so the slot is always valid.
         encoder.setTexture(redacted ?? source, index: 6)
         encoder.setTexture(destination, index: 1)
-        encoder.setTexture(lutTextureHandle.resource, index: 2)
+        encoder.setTexture(lutTextureRing.activeTexture, index: 2)
         encoder.setTexture(brushAlphaTexture ?? emptyBrushAlphaHandle.resource, index: 3)
         encoder.setTexture(watermarkTexture ?? emptyWatermarkTextureHandle.resource, index: 4)
         encoder.setTexture(colorLUTTextureHandle.resource, index: 5)
@@ -4034,6 +4099,179 @@ final class MetalEditPipeline: @unchecked Sendable {
         return commandBuffer.status == .completed
     }
 
+    /// Fast GPU snapshot directly from the already-uploaded `sourceTexture` and live `paramsBuffer`
+    /// for interactive Develop comparison rendering, avoiding Core Image re-upload and per-frame
+    /// texture reallocation. Preserves the live MTKView's stored viewport state untouched.
+    nonisolated func renderLiveSnapshotCGImage(
+        crop: CameraRawCrop?,
+        exifOrientation: Int,
+        maxLongEdge: Int,
+        isHDR: Bool
+    ) -> CGImage? {
+        preconditionOnStateExecutor()
+        guard let source = sourceTexture,
+              let buffer = paramsBufferHandle.resource,
+              source.width > 0, source.height > 0, maxLongEdge > 0 else { return nil }
+
+        let displayCrop: CameraRawCrop?
+        if let sensorCrop = crop, sensorCrop.isEffectiveCrop {
+            displayCrop = sensorCrop.transformedForDisplay(orientation: exifOrientation)
+        } else {
+            displayCrop = nil
+        }
+
+        let rawW: Double
+        let rawH: Double
+        if let displayCrop {
+            let left = min(displayCrop.left ?? 0, displayCrop.right ?? 1)
+            let right = max(displayCrop.left ?? 0, displayCrop.right ?? 1)
+            let top = min(displayCrop.top ?? 0, displayCrop.bottom ?? 1)
+            let bottom = max(displayCrop.top ?? 0, displayCrop.bottom ?? 1)
+            rawW = Double(source.width) * max(right - left, 0.0001)
+            rawH = Double(source.height) * max(bottom - top, 0.0001)
+        } else {
+            rawW = Double(source.width)
+            rawH = Double(source.height)
+        }
+
+        let longEdge = max(rawW, rawH)
+        let downscale = longEdge > Double(maxLongEdge) ? Double(maxLongEdge) / longEdge : 1.0
+        let outputWidth = max(1, Int((rawW * downscale).rounded()))
+        let outputHeight = max(1, Int((rawH * downscale).rounded()))
+
+        let outTexture: MTLTexture? = updateRenderScratchState { state in
+            if let existing = state.comparisonSnapshot,
+               existing.width == outputWidth,
+               existing.height == outputHeight {
+                return existing
+            }
+            let desc = MTLTextureDescriptor.texture2DDescriptor(
+                pixelFormat: .rgba16Float,
+                width: outputWidth,
+                height: outputHeight,
+                mipmapped: false
+            )
+            desc.usage = [.shaderRead, .shaderWrite]
+            desc.storageMode = .shared
+            let created = device.makeTexture(descriptor: desc)
+            state.comparisonSnapshot = created
+            return created
+        }
+        guard let outTexture,
+              let commandBuffer = commandQueue.makeCommandBuffer() else { return nil }
+
+        var snapshotParams = buffer.contents().bindMemory(to: EditParams.self, capacity: 1).pointee
+        snapshotParams.scale = SIMD2<Float>(
+            Float(outputWidth) / Float(source.width),
+            Float(outputHeight) / Float(source.height)
+        )
+        snapshotParams.sourceSize = SIMD2<Float>(Float(source.width), Float(source.height))
+        snapshotParams.drawableSize = SIMD2<Float>(Float(outputWidth), Float(outputHeight))
+        snapshotParams.useNearestNeighbor = 0
+
+        if let displayCrop {
+            let left = min(displayCrop.left ?? 0, displayCrop.right ?? 1)
+            let right = max(displayCrop.left ?? 0, displayCrop.right ?? 1)
+            let top = min(displayCrop.top ?? 0, displayCrop.bottom ?? 1)
+            let bottom = max(displayCrop.top ?? 0, displayCrop.bottom ?? 1)
+            let imgW = Double(source.width)
+            let imgH = Double(source.height)
+            let actualW = max(right - left, 0.0001) * imgW
+            let actualH = max(bottom - top, 0.0001) * imgH
+            let centerX = (left + right) / 2
+            let centerY = (top + bottom) / 2
+            let radians = (displayCrop.angle ?? 0) * .pi / 180.0
+            let fitScale = min(Double(outputWidth) / max(actualW, 1), Double(outputHeight) / max(actualH, 1))
+            let vpW = Double(outputWidth) / max(fitScale, 0.0001) / imgW
+            let vpH = Double(outputHeight) / max(fitScale, 0.0001) / imgH
+            let cropHalfX = (actualW * fitScale) / (2 * Double(outputWidth))
+            let cropHalfY = (actualH * fitScale) / (2 * Double(outputHeight))
+            snapshotParams.viewportOrigin = SIMD2<Float>(Float(centerX - vpW / 2), Float(centerY - vpH / 2))
+            snapshotParams.viewportSize = SIMD2<Float>(Float(vpW), Float(vpH))
+            snapshotParams.viewportCenter = SIMD2<Float>(Float(centerX), Float(centerY))
+            snapshotParams.viewportRotation = Float(radians)
+            snapshotParams.cropHalfExtent = SIMD2<Float>(Float(cropHalfX), Float(cropHalfY))
+            snapshotParams.watermarkFrame = 1
+        } else {
+            snapshotParams.viewportOrigin = .zero
+            snapshotParams.viewportSize = SIMD2<Float>(1.0, 1.0)
+            snapshotParams.viewportCenter = SIMD2<Float>(0.5, 0.5)
+            snapshotParams.viewportRotation = 0
+            snapshotParams.cropHalfExtent = SIMD2<Float>(0.5, 0.5)
+            snapshotParams.watermarkFrame = 0
+        }
+
+        guard encodeRenderGraph(
+            source: source,
+            destination: outTexture,
+            baseParams: snapshotParams,
+            workingInOutputFrame: displayCrop != nil,
+            commandBuffer: commandBuffer,
+            reuseIntermediates: true
+        ) else { return nil }
+        commandBuffer.commit()
+        commandBuffer.waitUntilCompleted()
+        guard commandBuffer.status == .completed else { return nil }
+
+        let bytesPerRow = outputWidth * 8
+        let byteCount = bytesPerRow * outputHeight
+        var pixelData = Data(count: byteCount)
+        var peakHeadroom: Float = 1.0
+        pixelData.withUnsafeMutableBytes { rawBuffer in
+            guard let baseAddress = rawBuffer.baseAddress else { return }
+            outTexture.getBytes(
+                baseAddress,
+                bytesPerRow: bytesPerRow,
+                from: MTLRegionMake2D(0, 0, outputWidth, outputHeight),
+                mipmapLevel: 0
+            )
+            // Compute exact peak RGB headroom via monotonic IEEE-754 Float16 UInt16 ordering
+            // (0x3C00 = 1.0, 0x7C00 = +inf) so headroom matches `createDisplayCGImage` identically
+            // and never shifts display rendering mode between live and settled comparison panes.
+            let rawHalfBits = rawBuffer.bindMemory(to: UInt16.self)
+            let count = rawHalfBits.count
+            var maxBits: UInt16 = 0x3C00 // Float16(1.0)
+            var idx = 0
+            while idx + 2 < count {
+                let r = rawHalfBits[idx]
+                if r > maxBits && r < 0x7C00 { maxBits = r }
+                let g = rawHalfBits[idx + 1]
+                if g > maxBits && g < 0x7C00 { maxBits = g }
+                let b = rawHalfBits[idx + 2]
+                if b > maxBits && b < 0x7C00 { maxBits = b }
+                idx += 4
+            }
+            if maxBits > 0x3C00 {
+                peakHeadroom = Float(Float16(bitPattern: maxBits))
+            }
+        }
+
+        guard let provider = CGDataProvider(data: pixelData as CFData) else { return nil }
+        let bitmapInfo = CGBitmapInfo(
+            rawValue: CGImageAlphaInfo.premultipliedLast.rawValue
+                | CGBitmapInfo.floatComponents.rawValue
+                | CGBitmapInfo.byteOrder16Little.rawValue
+        )
+        guard let cgImage = CGImage(
+            width: outputWidth,
+            height: outputHeight,
+            bitsPerComponent: 16,
+            bitsPerPixel: 64,
+            bytesPerRow: bytesPerRow,
+            space: Self.colorSpace,
+            bitmapInfo: bitmapInfo,
+            provider: provider,
+            decode: nil,
+            shouldInterpolate: true,
+            intent: .defaultIntent
+        ) else { return nil }
+
+        if #available(macOS 15.0, *), peakHeadroom > 1.0 {
+            return CGImageCreateCopyWithContentHeadroom(peakHeadroom, cgImage) ?? cgImage
+        }
+        return cgImage
+    }
+
     nonisolated private func encodeLiveFrame(
         destination: MTLTexture,
         drawableSize: CGSize,
@@ -4083,19 +4321,26 @@ final class MetalEditPipeline: @unchecked Sendable {
             reuseIntermediates: true
         ) else { return false }
 
-        // Overlay pass — composites mask overlay shapes onto the drawable
+        // Overlay pass — composites mask overlay shapes onto the drawable.
+        // Snapshot the small uniform struct via `setBytes` so rapid overlay/viewport updates
+        // never race an in-flight GPU frame on the shared buffer.
         if let overlayState = overlayPipelineState,
            let overlayBuf = overlayParamsBufferHandle.resource {
             let overlayPtr = overlayBuf.contents().bindMemory(to: MaskOverlayParams.self, capacity: 1)
             if overlayPtr.pointee.visible != 0 {
-                overlayPtr.pointee.scale = SIMD2<Float>(scaleX, scaleY)
-                overlayPtr.pointee.sourceSize = SIMD2<Float>(srcW, srcH)
-                overlayPtr.pointee.drawableSize = SIMD2<Float>(dstW, dstH)
+                var overlayParams = overlayPtr.pointee
+                overlayParams.scale = SIMD2<Float>(scaleX, scaleY)
+                overlayParams.sourceSize = SIMD2<Float>(srcW, srcH)
+                overlayParams.drawableSize = SIMD2<Float>(dstW, dstH)
 
                 if let overlayEncoder = commandBuffer.makeComputeCommandEncoder() {
                     overlayEncoder.setComputePipelineState(overlayState)
                     overlayEncoder.setTexture(destination, index: 0)
-                    overlayEncoder.setBuffer(overlayBuf, offset: 0, index: 0)
+                    overlayEncoder.setBytes(
+                        &overlayParams,
+                        length: MemoryLayout<MaskOverlayParams>.stride,
+                        index: 0
+                    )
                     overlayEncoder.dispatchThreads(gridSize, threadsPerThreadgroup: threadgroupSize)
                     overlayEncoder.endEncoding()
                 }
@@ -4154,38 +4399,14 @@ final class MetalEditPipeline: @unchecked Sendable {
         tint: Double,
         reference: (temperature: Double, tint: Double)? = nil
     ) -> simd_float3x3 {
-        let colorSpace = Self.colorSpace
-        // Use as-shot WB as the target neutral so that "Custom at as-shot" = identity.
-        // The CIRAWFilter already decoded the image referenced to the as-shot WB.
-        let reference = reference ?? whiteBalanceReference.snapshot()
-        let targetTemp = reference.temperature
-        let targetTint = reference.tint
-
-        func renderBasis(_ r: CGFloat, _ g: CGFloat, _ b: CGFloat) -> SIMD3<Float> {
-            let ciImage = CIImage(color: CIColor(red: r, green: g, blue: b, colorSpace: colorSpace)!)
-                .cropped(to: CGRect(x: 0, y: 0, width: 1, height: 1))
-
-            guard let filter = CIFilter(name: "CITemperatureAndTint") else {
-                return SIMD3<Float>(Float(r), Float(g), Float(b))
-            }
-            filter.setValue(ciImage, forKey: kCIInputImageKey)
-            filter.setValue(CIVector(x: CGFloat(temperature), y: CGFloat(tint)), forKey: "inputNeutral")
-            filter.setValue(CIVector(x: CGFloat(targetTemp), y: CGFloat(targetTint)), forKey: "inputTargetNeutral")
-
-            guard let output = filter.outputImage else {
-                return SIMD3<Float>(Float(r), Float(g), Float(b))
-            }
-
-            var pixel = [Float](repeating: 0, count: 4)
-            wbCIContext.render(output, toBitmap: &pixel, rowBytes: 16, bounds: CGRect(x: 0, y: 0, width: 1, height: 1), format: .RGBAf, colorSpace: colorSpace)
-            return SIMD3<Float>(pixel[0], pixel[1], pixel[2])
-        }
-
-        let colR = renderBasis(1, 0, 0)
-        let colG = renderBasis(0, 1, 0)
-        let colB = renderBasis(0, 0, 1)
-
-        return simd_float3x3(colR, colG, colB)
+        // Pure-CPU Bradford chromatic adaptation matching CITemperatureAndTint without any
+        // GPU→CPU readback stall during 120 Hz slider drags or eyedropper solves.
+        let targetReference = reference ?? whiteBalanceReference.snapshot()
+        return BradfordWhiteBalance.matrix(
+            temperature: temperature,
+            tint: tint,
+            reference: targetReference
+        )
     }
 
     /// White-balance eyedropper: solves for the (temperature, tint) that renders the
@@ -4260,24 +4481,11 @@ final class MetalEditPipeline: @unchecked Sendable {
         return (bestTemp, bestTint)
     }
 
-    /// Pre-warms the CIContext by rendering a dummy CITemperatureAndTint filter.
-    /// Core Image JIT-compiles its internal Metal kernels on first use, which takes ~5s.
-    /// Call once from a background task after pipeline creation so the user doesn't hit
-    /// this cost on their first white balance slider drag.
+    /// Kept for source compatibility with develop session warmup hooks.
+    /// White balance now runs via pure-CPU `BradfordWhiteBalance`, so Core Image
+    /// `CITemperatureAndTint` JIT compilation is no longer needed on startup.
     nonisolated func warmupCIContext() {
-        let colorSpace = Self.colorSpace
-        let ciImage = CIImage(color: CIColor(red: 0.5, green: 0.5, blue: 0.5, colorSpace: colorSpace)!)
-            .cropped(to: CGRect(x: 0, y: 0, width: 1, height: 1))
-        guard let filter = CIFilter(name: "CITemperatureAndTint") else { return }
-        filter.setValue(ciImage, forKey: kCIInputImageKey)
-        filter.setValue(CIVector(x: 5000, y: 10), forKey: "inputNeutral")
-        filter.setValue(CIVector(x: 6500, y: 0), forKey: "inputTargetNeutral")
-        guard let output = filter.outputImage else { return }
-        var pixel = [Float](repeating: 0, count: 4)
-        wbCIContext.render(output, toBitmap: &pixel, rowBytes: 16,
-                           bounds: CGRect(x: 0, y: 0, width: 1, height: 1),
-                           format: .RGBAf, colorSpace: colorSpace)
-        metalPipelineLog.info("CIContext warmup complete (CITemperatureAndTint)")
+        _ = BradfordWhiteBalance.matrix(temperature: 5000, tint: 10, reference: (6500, 0))
     }
 
     /// Starts an image-scoped publication lifetime and clears the previous editor/mirror texture
@@ -5278,6 +5486,20 @@ final class MetalLivePreviewPipeline {
     nonisolated var sourceTextureRevision: UInt64 { engine.sourceTextureRevision }
     func renderLiveFrameForTesting(into texture: MTLTexture) -> Bool {
         engine.renderLiveFrameForTesting(into: texture)
+    }
+
+    func renderLiveSnapshotCGImage(
+        crop: CameraRawCrop?,
+        exifOrientation: Int,
+        maxLongEdge: Int,
+        isHDR: Bool
+    ) -> CGImage? {
+        engine.renderLiveSnapshotCGImage(
+            crop: crop,
+            exifOrientation: exifOrientation,
+            maxLongEdge: maxLongEdge,
+            isHDR: isHDR
+        )
     }
 
     nonisolated func uploadSourceImage(_ image: CIImage, exifOrientation: Int = 1) {

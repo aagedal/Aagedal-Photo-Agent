@@ -95,15 +95,66 @@ nonisolated struct KnownPeoplePackageWriteAccess: Sendable {
     var beforeCleanupRemoval: @Sendable () throws -> Void = {}
 }
 
+/// Async per-parent-directory lock acquired before synchronous `openParent` so two concurrent
+/// tasks targeting the same parent suspend cooperatively instead of blocking a thread in
+/// `DispatchSemaphore.wait()` across an `await`.
+actor KnownPeoplePackageParentAsyncLockRegistry {
+    static let shared = KnownPeoplePackageParentAsyncLockRegistry()
+
+    private struct Waiter {
+        let id: UUID
+        let continuation: CheckedContinuation<Void, Never>
+    }
+
+    private var heldKeys: Set<String> = []
+    private var waitersByKey: [String: [Waiter]] = [:]
+
+    func acquire(for parentURL: URL) async -> String {
+        let key = parentURL.resolvingSymlinksInPath().standardizedFileURL.path
+        if heldKeys.insert(key).inserted {
+            return key
+        }
+        await withCheckedContinuation { continuation in
+            waitersByKey[key, default: []].append(Waiter(id: UUID(), continuation: continuation))
+        }
+        return key
+    }
+
+    func release(key: String) {
+        if var queue = waitersByKey[key], !queue.isEmpty {
+            let next = queue.removeFirst()
+            if queue.isEmpty {
+                waitersByKey.removeValue(forKey: key)
+            } else {
+                waitersByKey[key] = queue
+            }
+            next.continuation.resume()
+        } else {
+            heldKeys.remove(key)
+        }
+    }
+}
+
 /// Exports captured bytes only. No ZIP extraction, Known People store mutation or UI routing.
 /// The parent advisory lock serializes cooperating writer instances. Non-cooperating same-user
 /// mutation is outside this guarantee: held-descriptor checks detect changes observed at each
 /// boundary, but POSIX has no atomic compare-and-unlink operation for the final cleanup step.
 actor KnownPeoplePackageDirectoryWriter {
+    private let executorQueue = DispatchSerialQueue(
+        label: "com.aagedal.photo-agent.known-people-package-writer",
+        qos: .utility
+    )
+    nonisolated var unownedExecutor: UnownedSerialExecutor {
+        executorQueue.asUnownedSerialExecutor()
+    }
+
     private let access: KnownPeoplePackageWriteAccess
     init(access: KnownPeoplePackageWriteAccess = .init()) { self.access = access }
 
     func write(snapshot: KnownPeoplePackageSnapshot, destinationURL: URL) async -> KnownPeoplePackageWriteResult {
+        let asyncLockKey = await KnownPeoplePackageParentAsyncLockRegistry.shared.acquire(
+            for: destinationURL.deletingLastPathComponent()
+        )
         var parentTransaction: KnownPeoplePackageParentTransaction?
         var stageName: String?
         var stageDirectory: KnownPeoplePackageHeldDirectory?
@@ -301,6 +352,8 @@ actor KnownPeoplePackageDirectoryWriter {
                 replacedExistingDirectory: previousDestination != nil, parentDirectorySynced: synced,
                 installedSnapshotVerified: installedSnapshotVerified)
         } : nil
+        parentTransaction = nil
+        await KnownPeoplePackageParentAsyncLockRegistry.shared.release(key: asyncLockKey)
         return KnownPeoplePackageWriteResult(receipt: receipt, wasCancelled: cancelled,
             failure: failure, recoveryDirectories: recovery)
     }

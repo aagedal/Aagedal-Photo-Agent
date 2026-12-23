@@ -680,7 +680,7 @@ struct AnalysisReportSnapshotTests {
             exifOrientation: 1
         )
         var analysisCase = AnalysisCase.create(for: revision, appBuild: "test")
-        analysisCase.annotations = [
+        analysisCase.replaceAnnotations([
             AnalysisAnnotation(
                 kind: .rectangle,
                 geometry: .bounds(AnalysisNormalizedBounds(
@@ -725,7 +725,7 @@ struct AnalysisReportSnapshotTests {
                 ),
                 text: "Pointer"
             ),
-        ]
+        ])
 
         let snapshot = try await AnalysisReportSnapshot.capture(
             from: analysisCase,
@@ -735,7 +735,8 @@ struct AnalysisReportSnapshotTests {
         )
         #expect(snapshot.annotationCrops.map(\.title) == ["License plate", "Shadow edge", "Roofline"])
         #expect(snapshot.annotationCrops[0].note == "Check digit 4 spacing")
-        #expect(snapshot.annotationCrops[0].crop.sourcePixelRect == AnalysisReportPixelRect(x: 10, y: 16, width: 40, height: 32))
+        #expect(snapshot.annotationCrops[0].crop.displayPixelRect == AnalysisReportPixelRect(x: 10, y: 16, width: 40, height: 32))
+        #expect(snapshot.annotationCrops[0].crop.sourcePixelRect == AnalysisReportPixelRect(x: 10, y: 16, width: 40, height: 33))
 
         let encoded = try JSONEncoder().encode(snapshot)
         #expect(try JSONDecoder().decode(AnalysisReportSnapshot.self, from: encoded) == snapshot)
@@ -763,6 +764,51 @@ struct AnalysisReportSnapshotTests {
             .compactMap { docWithoutCrops.page(at: $0)?.string }
             .joined(separator: "\n")
         #expect(!textWithoutCrops.contains("Annotated region close-ups"))
+    }
+
+    @Test("report capture resolves image dimensions from disk when case source omits pixelWidth/Height")
+    func reportCaptureResolvesHeaderDimensionsForAnnotationCrops() async throws {
+        let fixture = try AnalysisReportFixture(pixelWidth: 120, pixelHeight: 80)
+        defer { fixture.remove() }
+        // Mirror AnalysisWorkspaceModel.open: SourceImageRevision captured without pixelWidth/Height.
+        let revision = try await SourceImageRevision.capture(
+            at: fixture.fileURL,
+            exifOrientation: 1
+        )
+        #expect(revision.pixelWidth == nil)
+        #expect(revision.pixelHeight == nil)
+
+        var analysisCase = AnalysisCase.create(for: revision, appBuild: "test")
+        analysisCase.replaceAnnotations([
+            AnalysisAnnotation(
+                kind: .rectangle,
+                geometry: .bounds(AnalysisNormalizedBounds(
+                    minimum: AnalysisNormalizedPoint(x: 0.25, y: 0.25),
+                    maximum: AnalysisNormalizedPoint(x: 0.75, y: 0.75)
+                )),
+                text: "Subject detail"
+            ),
+        ])
+
+        let snapshot = try await AnalysisReportSnapshot.capture(
+            from: analysisCase,
+            sourceURL: fixture.fileURL,
+            appVersion: "3.0",
+            appBuild: "test"
+        )
+        #expect(snapshot.annotationCrops.count == 1)
+        #expect(snapshot.annotationCrops[0].crop.sourcePixelRect == AnalysisReportPixelRect(x: 30, y: 20, width: 60, height: 40))
+
+        let pdfData = try await AnalysisPDFReportRenderer.makePDF(
+            snapshot: snapshot,
+            options: AnalysisReportExportOptions(includeAnnotationRegionCrops: true)
+        )
+        let document = try #require(PDFDocument(data: pdfData))
+        let text = (0..<document.pageCount)
+            .compactMap { document.page(at: $0)?.string }
+            .joined(separator: "\n")
+        #expect(text.contains("Annotated region close-ups (1)"))
+        #expect(!text.contains("Full-resolution source crop unavailable"))
     }
 
     @Test("renders a structured A4 PDF from only the immutable snapshot")

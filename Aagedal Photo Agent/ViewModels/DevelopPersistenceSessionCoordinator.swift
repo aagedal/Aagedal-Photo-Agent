@@ -493,6 +493,47 @@ final class DevelopPersistenceSessionCoordinator {
         historyRevision &+= 1
     }
 
+    /// Registers one multi-image Develop mutation on the shared workspace UndoManager so ⌘Z /
+    /// ⇧⌘Z, the toolbar buttons, and Edit ▸ Undo/Redo work identically in multi-select mode.
+    /// Scoped to `imageSessionID` so switching the anchor or leaving multi-select invalidates it.
+    func recordMultiSelectMutation(
+        actionName: String,
+        undo undoAction: @escaping @MainActor () -> Void,
+        redo redoAction: @escaping @MainActor () -> Void
+    ) {
+        guard isWorkspaceActive else { return }
+        let sessionID = imageSessionID
+        lastMutation = nil
+        registerMultiSelectRestoration(
+            sessionID: sessionID,
+            actionName: actionName,
+            apply: undoAction,
+            inverse: redoAction
+        )
+        historyRevision &+= 1
+    }
+
+    private func registerMultiSelectRestoration(
+        sessionID: UUID,
+        actionName: String,
+        apply: @escaping @MainActor () -> Void,
+        inverse: @escaping @MainActor () -> Void
+    ) {
+        undoManager.registerUndo(withTarget: self) { coordinator in
+            guard !coordinator.isDiscardingRestoration,
+                  coordinator.isWorkspaceActive,
+                  coordinator.imageSessionID == sessionID else { return }
+            apply()
+            coordinator.registerMultiSelectRestoration(
+                sessionID: sessionID,
+                actionName: actionName,
+                apply: inverse,
+                inverse: apply
+            )
+        }
+        undoManager.setActionName(actionName)
+    }
+
     private func registerRestoration(
         target: CameraRawSettings?,
         inverse: CameraRawSettings?,

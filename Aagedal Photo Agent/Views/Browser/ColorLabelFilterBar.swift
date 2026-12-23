@@ -6,6 +6,7 @@ struct ColorLabelFilterBar: View {
     @State private var isDragging = false
     @State private var dragSetMode = true
     @State private var visitedDuringDrag: Set<ColorLabel> = []
+    @State private var lastDraggedIndex: Int?
 
     private let circleSize: CGFloat = 11
     private let circleSpacing: CGFloat = 3
@@ -25,26 +26,35 @@ struct ColorLabelFilterBar: View {
         .gesture(
             DragGesture(minimumDistance: 0, coordinateSpace: .named("colorBar"))
                 .onChanged { value in
-                    guard let label = labelAt(x: value.location.x) else { return }
+                    guard let currentIndex = labelIndexAt(x: value.location.x) else { return }
+                    let currentLabel = allLabels[currentIndex]
 
                     if !isDragging {
                         isDragging = true
-                        dragSetMode = !selectedLabels.contains(label)
+                        dragSetMode = !selectedLabels.contains(currentLabel)
                         visitedDuringDrag = []
                     }
 
-                    if !visitedDuringDrag.contains(label) {
-                        visitedDuringDrag.insert(label)
-                        if dragSetMode {
-                            selectedLabels.insert(label)
-                        } else {
-                            selectedLabels.remove(label)
+                    let startIndex = lastDraggedIndex ?? currentIndex
+                    let low = min(startIndex, currentIndex)
+                    let high = max(startIndex, currentIndex)
+                    for idx in low...high {
+                        let label = allLabels[idx]
+                        if !visitedDuringDrag.contains(label) {
+                            visitedDuringDrag.insert(label)
+                            if dragSetMode {
+                                selectedLabels.insert(label)
+                            } else {
+                                selectedLabels.remove(label)
+                            }
                         }
                     }
+                    lastDraggedIndex = currentIndex
                 }
                 .onEnded { _ in
                     isDragging = false
                     visitedDuringDrag = []
+                    lastDraggedIndex = nil
                 }
         )
     }
@@ -93,10 +103,11 @@ struct ColorLabelFilterBar: View {
             }
     }
 
-    private func labelAt(x: CGFloat) -> ColorLabel? {
+    private func labelIndexAt(x: CGFloat) -> Int? {
+        guard x >= 0 else { return nil }
         let itemWidth = circleSize + circleSpacing
-        let index = Int(x / itemWidth)
+        let index = Int(floor(x / itemWidth))
         guard index >= 0, index < allLabels.count else { return nil }
-        return allLabels[index]
+        return index
     }
 }

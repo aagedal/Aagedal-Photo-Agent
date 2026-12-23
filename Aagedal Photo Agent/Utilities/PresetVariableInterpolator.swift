@@ -62,7 +62,9 @@ struct PresetVariableInterpolator: Sendable {
             metadata.credit, metadata.copyright, metadata.rightsUsageTerms,
             metadata.webStatementOfRights, metadata.digitalImageGUID, metadata.imageSupplierImageID,
             metadata.jobId,
-            metadata.dateCreated, metadata.city, metadata.country, metadata.event,
+            metadata.dateCreated, metadata.city, metadata.sublocation,
+            metadata.provinceState, metadata.country, metadata.event,
+            metadata.instructions, metadata.source,
         ].compactMap { $0 } + metadata.creators + metadata.keywords + metadata.personShown
             + metadata.organisationsShownNames + metadata.organisationsShownCodes + metadata.sceneCodes
             + metadata.subjectCodes
@@ -340,34 +342,61 @@ struct PresetVariableInterpolator: Sendable {
     /// Handles: "2024:03:15 14:30:45", "2024:03:15 14:30:45+02:00",
     /// "2024-03-15T14:30:45", "2024-03-15", "2024:03:15", etc.
     private func parseMetadataDate(_ raw: String?) -> Date? {
-        guard let raw, !raw.isEmpty else { return nil }
+        guard let raw else { return nil }
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+
+        // Handle trailing UTC 'Z' explicitly in GMT/UTC (with or without fractional seconds).
+        if trimmed.hasSuffix("Z") || trimmed.hasSuffix("z") {
+            let isoFractional = ISO8601DateFormatter()
+            isoFractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+            if let date = isoFractional.date(from: trimmed) { return date }
+
+            let isoStandard = ISO8601DateFormatter()
+            isoStandard.formatOptions = [.withInternetDateTime]
+            if let date = isoStandard.date(from: trimmed) { return date }
+
+            let utcFormatter = DateFormatter()
+            utcFormatter.locale = Locale(identifier: "en_US_POSIX")
+            utcFormatter.timeZone = TimeZone(secondsFromGMT: 0)
+            let utcFormats = [
+                "yyyy:MM:dd HH:mm:ss.SSS'Z'",
+                "yyyy:MM:dd HH:mm:ss'Z'",
+                "yyyy-MM-dd'T'HH:mm:ss.SSS'Z'",
+                "yyyy-MM-dd'T'HH:mm:ss'Z'",
+                "yyyy-MM-dd HH:mm:ss.SSS'Z'",
+                "yyyy-MM-dd HH:mm:ss'Z'",
+            ]
+            for format in utcFormats {
+                utcFormatter.dateFormat = format
+                if let date = utcFormatter.date(from: trimmed) {
+                    return date
+                }
+            }
+        }
 
         let formats = [
-            "yyyy:MM:dd HH:mm:ssxxx",  // EXIF with timezone offset
-            "yyyy:MM:dd HH:mm:ss",     // EXIF standard
-            "yyyy-MM-dd'T'HH:mm:ssxxx", // ISO 8601 with timezone
-            "yyyy-MM-dd'T'HH:mm:ss",   // ISO 8601
-            "yyyy-MM-dd HH:mm:ss",     // Dash-separated with time
-            "yyyy:MM:dd",              // Date only, colon
-            "yyyy-MM-dd",             // Date only, dash
+            "yyyy:MM:dd HH:mm:ss.SSSxxx", // EXIF with fractional seconds & timezone offset
+            "yyyy:MM:dd HH:mm:ssxxx",     // EXIF with timezone offset
+            "yyyy:MM:dd HH:mm:ss.SSS",    // EXIF with fractional seconds
+            "yyyy:MM:dd HH:mm:ss",        // EXIF standard
+            "yyyy-MM-dd'T'HH:mm:ss.SSSxxx", // ISO 8601 with fractional seconds & timezone
+            "yyyy-MM-dd'T'HH:mm:ssxxx",   // ISO 8601 with timezone
+            "yyyy-MM-dd'T'HH:mm:ss.SSS",  // ISO 8601 with fractional seconds
+            "yyyy-MM-dd'T'HH:mm:ss",      // ISO 8601
+            "yyyy-MM-dd HH:mm:ss.SSS",    // Dash-separated with fractional seconds
+            "yyyy-MM-dd HH:mm:ss",        // Dash-separated with time
+            "yyyy:MM:dd",                 // Date only, colon
+            "yyyy-MM-dd",                 // Date only, dash
         ]
 
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
         for format in formats {
             formatter.dateFormat = format
-            if let date = formatter.date(from: raw) {
+            if let date = formatter.date(from: trimmed) {
                 return date
             }
-        }
-
-        // Try trimming trailing timezone like "Z"
-        let trimmed = raw.trimmingCharacters(in: .whitespaces)
-        if trimmed.hasSuffix("Z") {
-            formatter.dateFormat = "yyyy:MM:dd HH:mm:ss'Z'"
-            if let date = formatter.date(from: trimmed) { return date }
-            formatter.dateFormat = "yyyy-MM-dd'T'HH:mm:ss'Z'"
-            if let date = formatter.date(from: trimmed) { return date }
         }
 
         return nil

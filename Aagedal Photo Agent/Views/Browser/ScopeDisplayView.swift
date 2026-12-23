@@ -294,6 +294,7 @@ struct DevelopMultiScopeView: View {
             }
         }
         .onAppear {
+            scopeViewModel.isMultiScopeLayoutActive = true
             scopeViewModel.activeMultiScopeModes = expandedModes
         }
         .onChange(of: storedScopeModes) { _, newValue in
@@ -302,6 +303,7 @@ struct DevelopMultiScopeView: View {
         .onDisappear {
             draggingMode = nil
             scopeViewModel.activeMultiScopeModes = []
+            scopeViewModel.isMultiScopeLayoutActive = false
         }
         .onContinuousHover { phase in
             if case .active = phase, NSEvent.pressedMouseButtons == 0, draggingMode != nil {

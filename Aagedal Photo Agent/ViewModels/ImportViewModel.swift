@@ -238,9 +238,22 @@ nonisolated struct ImportExecutionSecurityScopeRequest: Equatable, Sendable {
 }
 
 nonisolated struct ImportExecutionSecurityScopeClaim: Equatable, Sendable {
+    let claimID: UUID
     let requestID: UUID
     let roots: [URL]
     let startedRoots: [URL]
+
+    init(
+        claimID: UUID = UUID(),
+        requestID: UUID,
+        roots: [URL],
+        startedRoots: [URL]
+    ) {
+        self.claimID = claimID
+        self.requestID = requestID
+        self.roots = roots
+        self.startedRoots = startedRoots
+    }
 }
 
 nonisolated enum ImportExecutionSecurityScopeAcquisition: Equatable, Sendable {
@@ -298,8 +311,10 @@ actor ImportExecutionSecurityScopeService {
             }
         }
 
-        activeStartedRoots[request.requestID] = startedRoots
+        let claimID = UUID()
+        activeStartedRoots[claimID] = startedRoots
         return .acquired(ImportExecutionSecurityScopeClaim(
+            claimID: claimID,
             requestID: request.requestID,
             roots: request.roots,
             startedRoots: startedRoots
@@ -309,7 +324,7 @@ actor ImportExecutionSecurityScopeService {
     func release(
         _ claim: ImportExecutionSecurityScopeClaim
     ) -> ImportExecutionSecurityScopeRelease {
-        let startedRoots = activeStartedRoots.removeValue(forKey: claim.requestID) ?? []
+        let startedRoots = activeStartedRoots.removeValue(forKey: claim.claimID) ?? []
         return ImportExecutionSecurityScopeRelease(
             requestID: claim.requestID,
             releasedRoots: releaseStartedRoots(startedRoots)
@@ -935,6 +950,8 @@ final class ImportViewModel {
     @ObservationIgnored private let destinationBookmarkService: ImportDestinationBookmarkService
     @ObservationIgnored private var destinationBookmarkTask: Task<Void, Never>?
     @ObservationIgnored private var destinationBookmarkRequestID: UUID?
+    @ObservationIgnored private var backupBookmarkLoadTask: Task<Void, Never>?
+    @ObservationIgnored private var backupBookmarkLoadRequestID: UUID?
     @ObservationIgnored private var backupBookmarkTask: Task<Void, Never>?
     @ObservationIgnored private var backupBookmarkRequestID: UUID?
     @ObservationIgnored private var backupBookmarkDataByPath: [String: Data] = [:]
@@ -1030,6 +1047,7 @@ final class ImportViewModel {
         folderSuggestionTask?.cancel()
         importTask?.cancel()
         destinationBookmarkTask?.cancel()
+        backupBookmarkLoadTask?.cancel()
         backupBookmarkTask?.cancel()
         flatSampleTask?.cancel()
     }
@@ -2434,7 +2452,7 @@ final class ImportViewModel {
             roots: [primarySourceURL] + additionalSourceURLs.map { Optional($0) } + [rawBaseURL]
         )
         let backupSecurityScopeRequest = ImportExecutionSecurityScopeRequest(
-            requestID: requestID,
+            requestID: UUID(),
             roots: backupDestinations.map { Optional($0.url) }
         )
         importRequestID = requestID
@@ -3488,14 +3506,16 @@ final class ImportViewModel {
         let filename = url.lastPathComponent
         var reference = metadata
 
-        if let fileMetadata = try? await readService.readFullMetadata(url: url) {
+        let fileMetadata = try? await readService.readFullMetadata(url: url)
+        if let fileMetadata {
             reference = fileMetadata.merged(preferring: metadata)
-            // When the template's own dateCreated is a variable placeholder (e.g.
-            // `{dateCreated:yyyy-MM-dd}` or `{dateCaptured:yyyy-MM-dd}`), preserve the file's
-            // real dateCreated in `reference` so date variables don't self-clobber to "".
-            if let templateDate = metadata.dateCreated, templateDate.contains("{") {
-                reference.dateCreated = fileMetadata.dateCreated
-            }
+        }
+        // When the template's own dateCreated is a variable placeholder (e.g.
+        // `{dateCreated:yyyy-MM-dd}` or `{dateCaptured:yyyy-MM-dd}`), preserve the file's
+        // real dateCreated in `reference` (or clear the unresolved placeholder when absent)
+        // so date variables don't self-clobber to literals.
+        if let templateDate = metadata.dateCreated, templateDate.contains("{") {
+            reference.dateCreated = fileMetadata?.dateCreated
         }
 
         // Import presets usually don't carry GPS themselves; use coordinates read from the
@@ -3504,13 +3524,23 @@ final class ImportViewModel {
         variableMetadata.latitude = variableMetadata.latitude ?? reference.latitude
         variableMetadata.longitude = variableMetadata.longitude ?? reference.longitude
         let metadata = await interpolator.resolvingGPSPlaceVariables(in: variableMetadata, placeLookup: placeLookup)
-        // Propagate GPS-resolved location fields into `reference` so `{field:city}`,
-        // `{field:country}`, etc. see the resolved place names instead of `{gps:...}` literals.
-        if let city = metadata.city, !city.contains("{gps:") { reference.city = city }
-        if let sublocation = metadata.sublocation, !sublocation.contains("{gps:") { reference.sublocation = sublocation }
-        if let provinceState = metadata.provinceState, !provinceState.contains("{gps:") { reference.provinceState = provinceState }
-        if let country = metadata.country, !country.contains("{gps:") { reference.country = country }
-        if let countryCode = metadata.countryCode, !countryCode.contains("{gps:") { reference.countryCode = countryCode }
+        // Propagate non-empty GPS-resolved fields into `reference` so `{field:city}`,
+        // `{field:country}`, etc. see resolved place names without clobbering existing
+        // fileMetadata values with "" when the photo has no GPS coordinates.
+        func propagateResolved(_ value: String?, into target: inout String?) {
+            guard let value,
+                  !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                  !value.contains("{gps:") else { return }
+            target = value
+        }
+        propagateResolved(metadata.city, into: &reference.city)
+        propagateResolved(metadata.sublocation, into: &reference.sublocation)
+        propagateResolved(metadata.provinceState, into: &reference.provinceState)
+        propagateResolved(metadata.country, into: &reference.country)
+        propagateResolved(metadata.countryCode, into: &reference.countryCode)
+        propagateResolved(metadata.event, into: &reference.event)
+        propagateResolved(metadata.instructions, into: &reference.instructions)
+        propagateResolved(metadata.source, into: &reference.source)
         var resolved = metadata
         resolved.title = Self.resolveField(metadata.title, filename: filename, ref: reference, interpolator: interpolator, sequenceIndex: sequenceIndex, initials: initials)
         if let localizedTitles = metadata.localizedTitles {
@@ -4423,6 +4453,9 @@ final class ImportViewModel {
     }
 
     func clearBackupDestination() {
+        backupBookmarkLoadTask?.cancel()
+        backupBookmarkLoadTask = nil
+        backupBookmarkLoadRequestID = nil
         backupBookmarkTask?.cancel()
         backupBookmarkTask = nil
         backupBookmarkRequestID = nil
@@ -4458,6 +4491,7 @@ final class ImportViewModel {
 
     func waitForDestinationBookmarkRestoration() async {
         await destinationBookmarkTask?.value
+        await backupBookmarkLoadTask?.value
         await backupBookmarkTask?.value
     }
 
@@ -4506,9 +4540,9 @@ final class ImportViewModel {
             return
         }
 
-        backupBookmarkTask?.cancel()
+        backupBookmarkLoadTask?.cancel()
         let requestID = UUID()
-        backupBookmarkRequestID = requestID
+        backupBookmarkLoadRequestID = requestID
         let service = destinationBookmarkService
         let task = Task { @MainActor [weak self] in
             var loaded: [BackupDestination] = []
@@ -4517,7 +4551,7 @@ final class ImportViewModel {
             var seenPaths: Set<String> = []
             for entry in storedEntries {
                 let result = await service.resolve(entry.bookmarkData, requestID: requestID)
-                guard let self, self.backupBookmarkRequestID == requestID else { return }
+                guard let self, self.backupBookmarkLoadRequestID == requestID else { return }
                 if case .loaded(let snapshot) = result, snapshot.requestID == requestID {
                     let path = snapshot.url.standardizedFileURL.path
                     guard seenPaths.insert(path).inserted else { continue }
@@ -4530,15 +4564,22 @@ final class ImportViewModel {
                     unresolved.append(entry)
                 }
             }
-            guard let self, self.backupBookmarkRequestID == requestID else { return }
-            self.backupBookmarkTask = nil
-            self.backupBookmarkRequestID = nil
-            self.configuration.backupDestinations = loaded
-            self.backupBookmarkDataByPath = bookmarkByPath
+            guard let self, self.backupBookmarkLoadRequestID == requestID else { return }
+            self.backupBookmarkLoadTask = nil
+            self.backupBookmarkLoadRequestID = nil
+            // Merge with any backup destinations added while launch bookmark resolution ran.
+            let existingPaths = Set(self.configuration.backupDestinations.map { $0.url.standardizedFileURL.path })
+            let mergedLoaded = loaded.filter { !existingPaths.contains($0.url.standardizedFileURL.path) }
+            self.configuration.backupDestinations = mergedLoaded + self.configuration.backupDestinations
+            for (path, data) in bookmarkByPath where self.backupBookmarkDataByPath[path] == nil {
+                self.backupBookmarkDataByPath[path] = data
+            }
             self.unmountedBackupBookmarks = unresolved
-            self.persistBackupBookmarks()
+            if self.backupBookmarkTask == nil {
+                self.persistBackupBookmarks()
+            }
         }
-        backupBookmarkTask = task
+        backupBookmarkLoadTask = task
     }
 
     private func scheduleDestinationBookmarkCreation(for url: URL) {
@@ -4608,16 +4649,21 @@ final class ImportViewModel {
         backupBookmarkTask?.cancel()
         let requestID = UUID()
         backupBookmarkRequestID = requestID
-        let urlsToBookmark = configuration.backupDestinations.map(\.url).filter { url in
-            let path = url.standardizedFileURL.path
-            return backupBookmarkDataByPath[path] == nil
-                || targetURLs.contains(where: { $0.standardizedFileURL.path == path })
-        }
+        let pendingLoadTask = backupBookmarkLoadTask
         let service = destinationBookmarkService
         let task = Task { @MainActor [weak self] in
+            // Wait for any in-flight launch bookmark restoration so previously saved
+            // mounted and unmounted backup drives are merged instead of discarded.
+            await pendingLoadTask?.value
+            guard let self, self.backupBookmarkRequestID == requestID else { return }
+            let urlsToBookmark = self.configuration.backupDestinations.map(\.url).filter { url in
+                let path = url.standardizedFileURL.path
+                return self.backupBookmarkDataByPath[path] == nil
+                    || targetURLs.contains(where: { $0.standardizedFileURL.path == path })
+            }
             for url in urlsToBookmark {
                 let result = await service.createBookmark(for: url, requestID: requestID)
-                guard let self, self.backupBookmarkRequestID == requestID else { return }
+                guard self.backupBookmarkRequestID == requestID else { return }
                 if case .completed(let commit) = result, commit.requestID == requestID {
                     let path = url.standardizedFileURL.path
                     if let data = commit.bookmarkData {
@@ -4627,7 +4673,7 @@ final class ImportViewModel {
                     }
                 }
             }
-            guard let self, self.backupBookmarkRequestID == requestID else { return }
+            guard self.backupBookmarkRequestID == requestID else { return }
             self.backupBookmarkTask = nil
             self.backupBookmarkRequestID = nil
             self.persistBackupBookmarks()

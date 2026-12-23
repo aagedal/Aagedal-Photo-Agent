@@ -160,9 +160,16 @@ actor KnownPeopleUpgradeSourceStore {
         var count = 0, bytes: Int64 = 0
         for id in admittedIDs {
             let direct = Self.imageURL(for: id, knownPeopleRoot: knownPeopleRoot)
-            let url = hasRoot && Self.itemExists(direct, knownPeopleRoot: knownPeopleRoot)
+            let directExists = hasRoot && Self.itemExists(direct, knownPeopleRoot: knownPeopleRoot)
+            let url = directExists
                 ? direct : packageRoot.appendingPathComponent("\(id.uuidString.lowercased()).jpg")
-            guard FileManager.default.fileExists(atPath: url.path) else { continue }
+            if !FileManager.default.fileExists(atPath: url.path) {
+                // Account for evicted iCloud `.icloud` placeholder crops in the GDPR/data inventory.
+                if directExists {
+                    count += 1
+                }
+                continue
+            }
             let values = try url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey])
             guard values.isRegularFile == true, values.isSymbolicLink != true,
                   let size = values.fileSize, size > 0, size <= 1_000_000 else { continue }

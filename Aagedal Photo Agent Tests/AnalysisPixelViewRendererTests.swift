@@ -111,6 +111,18 @@ struct AnalysisPixelViewRendererTests {
         #expect(try renderedBytes(output) != renderedBytes(source))
     }
 
+    @Test("comparison loupe scales lower-resolution bounded previews to match full-resolution peer framing")
+    func comparisonLoupeScaleMatchesPeerFraming() {
+        let fullRes = CGSize(width: 7008, height: 4672)
+        let boundedNoise = CGSize(width: 2048, height: 1365)
+
+        #expect(AnalysisComparisonLoupeScale.matchedScale(sourceSize: fullRes, peerSize: boundedNoise) == 1)
+        let previewScale = AnalysisComparisonLoupeScale.matchedScale(sourceSize: boundedNoise, peerSize: fullRes)
+        #expect(abs(previewScale - (7008.0 / 2048.0)) < 1e-6)
+        #expect(AnalysisComparisonLoupeScale.matchedScale(sourceSize: boundedNoise, peerSize: boundedNoise) == 1)
+        #expect(AnalysisComparisonLoupeScale.matchedScale(sourceSize: nil, peerSize: fullRes) == 1)
+    }
+
     private func makeCloneFixture(perturbed: Bool) throws -> CGImage {
         var bytes = [UInt8](repeating: 96, count: 64 * 48 * 4)
         for i in stride(from: 3, to: bytes.count, by: 4) { bytes[i] = 255 }

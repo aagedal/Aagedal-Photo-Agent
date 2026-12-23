@@ -167,6 +167,53 @@ final class ThumbnailCollectionView: NSCollectionView {
         return max(count, 1)
     }
 
+    /// Finds the item in the row immediately above or below the current anchor whose horizontal
+    /// center is closest to the anchor's, for variable-width justified rows.
+    private func verticalNeighborIndex(movingDown: Bool) -> Int? {
+        guard let viewModel, !viewModel.visibleImages.isEmpty,
+              let layout = collectionViewLayout else { return nil }
+        guard let anchorURL = viewModel.lastClickedImageURL ?? viewModel.selectedImageIDs.first,
+              let currentIndex = viewModel.urlToVisibleIndex[anchorURL] else {
+            return 0
+        }
+        guard let currentFrame = layout.layoutAttributesForItem(
+            at: IndexPath(item: currentIndex, section: 0)
+        )?.frame else { return nil }
+
+        let total = viewModel.visibleImages.count
+        let targetX = currentFrame.midX
+        let step = movingDown ? 1 : -1
+        var probe = currentIndex + step
+        var targetRowMidY: CGFloat?
+        var bestIndex: Int?
+        var bestDX: CGFloat = .greatestFiniteMagnitude
+
+        while probe >= 0 && probe < total {
+            guard let frame = layout.layoutAttributesForItem(
+                at: IndexPath(item: probe, section: 0)
+            )?.frame else { break }
+            let sameRowAsCurrent = abs(frame.midY - currentFrame.midY) < currentFrame.height * 0.4
+            if sameRowAsCurrent {
+                probe += step
+                continue
+            }
+            if let rowY = targetRowMidY {
+                if abs(frame.midY - rowY) > frame.height * 0.4 {
+                    break
+                }
+            } else {
+                targetRowMidY = frame.midY
+            }
+            let dx = abs(frame.midX - targetX)
+            if dx < bestDX {
+                bestDX = dx
+                bestIndex = probe
+            }
+            probe += step
+        }
+        return bestIndex ?? currentIndex
+    }
+
     // MARK: - Mouse Handling
 
     override func mouseDown(with event: NSEvent) {
@@ -372,11 +419,21 @@ final class ThumbnailCollectionView: NSCollectionView {
             guard let sel = viewModel.computeNextSelection(extending: shift) else { break }
             applyDirectSelection(ids: sel.ids, active: sel.active, extending: shift)
         case 125: // Down arrow
-            guard let sel = viewModel.computeDownSelection(columns: columnCount, extending: shift) else { break }
-            applyDirectSelection(ids: sel.ids, active: sel.active, extending: shift)
+            if viewModel.gridLayoutMode == .justified,
+               let targetIndex = verticalNeighborIndex(movingDown: true),
+               let sel = viewModel.computeSelection(toIndex: targetIndex, extending: shift) {
+                applyDirectSelection(ids: sel.ids, active: sel.active, extending: shift)
+            } else if let sel = viewModel.computeDownSelection(columns: columnCount, extending: shift) {
+                applyDirectSelection(ids: sel.ids, active: sel.active, extending: shift)
+            }
         case 126: // Up arrow
-            guard let sel = viewModel.computeUpSelection(columns: columnCount, extending: shift) else { break }
-            applyDirectSelection(ids: sel.ids, active: sel.active, extending: shift)
+            if viewModel.gridLayoutMode == .justified,
+               let targetIndex = verticalNeighborIndex(movingDown: false),
+               let sel = viewModel.computeSelection(toIndex: targetIndex, extending: shift) {
+                applyDirectSelection(ids: sel.ids, active: sel.active, extending: shift)
+            } else if let sel = viewModel.computeUpSelection(columns: columnCount, extending: shift) {
+                applyDirectSelection(ids: sel.ids, active: sel.active, extending: shift)
+            }
         case 36, 76: // Return / Keypad Enter
             let modifiers = event.modifierFlags.intersection([.command, .option, .control, .shift])
             guard modifiers.isEmpty,

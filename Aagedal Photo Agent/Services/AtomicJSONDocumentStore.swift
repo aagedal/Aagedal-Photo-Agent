@@ -315,7 +315,11 @@ private actor AtomicJSONDocumentTransaction<Document: VersionedJSONDocument> {
 
     private func installBackup(_ data: Data) throws {
         let fileManager = FileManager.default
-        let stagingBackupURL = siblingTemporaryURL(label: "backup-staging")
+        let backupParent = backupURL.deletingLastPathComponent()
+        try fileManager.createDirectory(at: backupParent, withIntermediateDirectories: true)
+        let stagingBackupURL = backupParent.appendingPathComponent(
+            ".\(backupURL.lastPathComponent).backup-staging.\(UUID().uuidString).tmp"
+        )
         defer { try? fileManager.removeItem(at: stagingBackupURL) }
 
         try Self.writeAndSynchronize(data, to: stagingBackupURL)
@@ -423,6 +427,14 @@ private actor AtomicJSONDocumentTransaction<Document: VersionedJSONDocument> {
             _ = try fileManager.replaceItemAt(destinationURL, withItemAt: stagedURL)
         } else {
             try fileManager.moveItem(at: stagedURL, to: destinationURL)
+        }
+        let parentFD = Darwin.open(
+            destinationURL.deletingLastPathComponent().path,
+            O_RDONLY | O_DIRECTORY | O_CLOEXEC
+        )
+        if parentFD >= 0 {
+            _ = Darwin.fsync(parentFD)
+            Darwin.close(parentFD)
         }
     }
 }

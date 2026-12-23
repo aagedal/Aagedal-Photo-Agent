@@ -63,17 +63,20 @@ kernel void maskOverlay(
     // Skip overlay for letterbox pixels outside source bounds
     if (uv.x < 0.0 || uv.x >= 1.0 || uv.y < 0.0 || uv.y >= 1.0) return;
 
-    // Anti-aliasing size in UV space (approximately 1 drawable pixel)
+    // Anti-aliasing size in aspect-corrected space (1 drawable pixel).
+    // Both `d` and `corrRadii` live in aspect-corrected space (x scaled by `aspect`),
+    // so measuring dots, handles, and stroke thickness in that same space keeps circles
+    // round on non-square photos and line widths uniform regardless of mask size.
     float pixelSizeU = params.viewportSize.x / params.drawableSize.x;
     float pixelSizeV = params.viewportSize.y / params.drawableSize.y;
-    float aa = max(pixelSizeU, pixelSizeV);
+    float aspect = params.sourceSize.y > 0.0 ? params.sourceSize.x / params.sourceSize.y : 1.0;
+    float aspectAA = max(pixelSizeU * aspect, pixelSizeV);
 
     // Transform to ellipse local space. params.radii carries ACR's SIGNED
     // oriented-corner box half-extents (see EllipseMaskGeometry): un-rotating
     // the aspect-corrected corner vector recovers the true semi-axes. Rotation
     // happens in aspect-corrected (pixel) space — a raw-UV rotation shears the
     // ellipse by the image aspect ratio (see editAdjustments mask loop).
-    float aspect = params.sourceSize.y > 0.0 ? params.sourceSize.x / params.sourceSize.y : 1.0;
     float cosR = cos(params.rotation);
     float sinR = sin(params.rotation);
     float2 corner = params.radii * float2(aspect, 1.0);
@@ -100,39 +103,43 @@ kernel void maskOverlay(
         dist = radial / max(boundaryRadius, 1e-7);
     }
 
+    // Approximate local spatial scale converting normalized-radius SDF units into
+    // aspect-corrected screen distance so stroke width stays ~1.5px on tiny and huge masks alike.
+    float2 gradNormalized = normalized / max(length(normalized), 1e-5);
+    float invScalePerUnit = max(length(gradNormalized / max(corrRadii, float2(1e-5))), 1e-5);
+    float signedDistAspect = (dist - 1.0) / invScalePerUnit;
+
     // Accumulate overlay alpha and color
     half4 existing = destination.read(gid);
     float overlayAlpha = 0.0;
     float3 overlayColor = float3(1.0); // white for all overlay elements
 
     // --- Outer ellipse outline ---
-    float lineWidth = 1.5 * aa; // ~1.5 drawable pixels
-    float outerAlpha = lineAlpha(dist - 1.0, lineWidth, aa);
+    float lineWidth = 1.5 * aspectAA; // ~1.5 drawable pixels
+    float outerAlpha = lineAlpha(signedDistAspect, lineWidth, aspectAA);
     overlayAlpha = max(overlayAlpha, outerAlpha * 0.8);
 
     // --- Inner feather boundary (dashed) ---
     if (params.feather > 0.01) {
         float innerScale = max(1.0 - params.feather, 0.05);
-        float innerDist = dist / innerScale;
+        float innerSignedDistAspect = (dist - innerScale) / invScalePerUnit;
         // Arc position for dash pattern: use angle around ellipse
         float angle = atan2(local.y / corrRadii.y, local.x / corrRadii.x);
         float arcPos = (angle + M_PI_F) / (2.0 * M_PI_F); // [0,1]
         float dashLen = 0.04; // dash period in normalized arc units
-        float innerAlpha = dashedLineAlpha(innerDist - 1.0, lineWidth * 0.5, aa, arcPos, dashLen);
+        float innerAlpha = dashedLineAlpha(innerSignedDistAspect, lineWidth * 0.5, aspectAA, arcPos, dashLen);
         overlayAlpha = max(overlayAlpha, innerAlpha * 0.35);
     }
 
-    // --- Center dot ---
-    float dotRadius = 3.0 * aa; // ~3 drawable pixels
-    float dotAlpha = circleAlpha(uv, params.center, dotRadius, aa);
+    // --- Center dot (in aspect-corrected space so it stays circular) ---
+    float dotRadius = 3.0 * aspectAA; // ~3 drawable pixels
+    float dotAlpha = circleAlpha(d, float2(0.0), dotRadius, aspectAA);
     overlayAlpha = max(overlayAlpha, dotAlpha);
 
-    // --- Edge handles (4 positions along ellipse boundary) ---
-    float handleRadius = 5.0 * aa; // ~5 drawable pixels
-    float outlineRadius = handleRadius + 0.5 * aa;
+    // --- Edge handles (4 positions along ellipse boundary, in aspect-corrected space) ---
+    float handleRadius = 5.0 * aspectAA; // ~5 drawable pixels
+    float outlineRadius = handleRadius + 0.5 * aspectAA;
 
-    // Handle positions: top, right, bottom, left on the ellipse, computed in
-    // aspect-corrected space then mapped back to UV.
     float2 handleOffsets[4] = {
         float2(0, -corrRadii.y),  // top
         float2(corrRadii.x, 0),   // right
@@ -141,18 +148,16 @@ kernel void maskOverlay(
     };
 
     for (int i = 0; i < 4; i++) {
-        // Rotate handle offset back to image space
+        // Rotate handle offset into aspect-corrected world space around params.center
         float2 hLocal = handleOffsets[i];
         float2 hWorld = float2(
             hLocal.x * cosR - hLocal.y * sinR,
             hLocal.x * sinR + hLocal.y * cosR
         );
-        float2 hPos = params.center + hWorld / float2(aspect, 1.0);
 
         // Dark outline
-        float outline = circleAlpha(uv, hPos, outlineRadius, aa);
+        float outline = circleAlpha(d, hWorld, outlineRadius, aspectAA);
         if (outline > 0.001) {
-            // Blend dark outline
             float darkAlpha = outline * 0.3;
             float3 darkColor = float3(0.0);
             float combined = max(overlayAlpha, darkAlpha);
@@ -163,7 +168,7 @@ kernel void maskOverlay(
         }
 
         // White fill
-        float fill = circleAlpha(uv, hPos, handleRadius, aa);
+        float fill = circleAlpha(d, hWorld, handleRadius, aspectAA);
         overlayAlpha = max(overlayAlpha, fill);
         if (fill > 0.5) {
             overlayColor = float3(1.0);

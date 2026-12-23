@@ -2695,38 +2695,10 @@ nonisolated struct AutoDevelopDraftService: Sendable {
         tint: Double,
         reference: (temperature: Double, tint: Double)
     ) -> simd_float3x3 {
-        let colorSpace = linearColorSpace
-        let targetTemp = reference.temperature
-        let targetTint = reference.tint
-
-        func renderBasis(_ r: CGFloat, _ g: CGFloat, _ b: CGFloat) -> SIMD3<Float> {
-            let ciImage = CIImage(color: CIColor(red: r, green: g, blue: b, colorSpace: colorSpace)!)
-                .cropped(to: CGRect(x: 0, y: 0, width: 1, height: 1))
-            guard let filter = CIFilter(name: "CITemperatureAndTint") else {
-                return SIMD3<Float>(Float(r), Float(g), Float(b))
-            }
-            filter.setValue(ciImage, forKey: kCIInputImageKey)
-            filter.setValue(CIVector(x: CGFloat(temperature), y: CGFloat(tint)), forKey: "inputNeutral")
-            filter.setValue(CIVector(x: CGFloat(targetTemp), y: CGFloat(targetTint)), forKey: "inputTargetNeutral")
-            guard let output = filter.outputImage else {
-                return SIMD3<Float>(Float(r), Float(g), Float(b))
-            }
-            var pixel = [Float](repeating: 0, count: 4)
-            analysisCIContext.render(
-                output,
-                toBitmap: &pixel,
-                rowBytes: 16,
-                bounds: CGRect(x: 0, y: 0, width: 1, height: 1),
-                format: .RGBAf,
-                colorSpace: colorSpace
-            )
-            return SIMD3<Float>(pixel[0], pixel[1], pixel[2])
-        }
-
-        return simd_float3x3(
-            renderBasis(1, 0, 0),
-            renderBasis(0, 1, 0),
-            renderBasis(0, 0, 1)
+        BradfordWhiteBalance.matrix(
+            temperature: temperature,
+            tint: tint,
+            reference: reference
         )
     }
 

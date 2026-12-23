@@ -32,6 +32,36 @@ struct MetadataReviewEditorState {
     var sourceGeneration: UUID? = nil
 }
 
+/// Grid presentation mode in Organize: uniform equal-width cells or justified rows where
+/// each cell's width matches the photo's aspect ratio for equal spacing between images.
+nonisolated enum BrowserGridLayoutMode: String, CaseIterable, Sendable {
+    case uniform
+    case justified
+}
+
+/// How color labels are displayed on Organize thumbnails.
+nonisolated enum BrowserColorLabelStyle: String, CaseIterable, Sendable {
+    /// Swatch below thumbnail (bar when wide, automatically 1:1 square when narrow).
+    case bar
+    /// Crisp colored border wrapped tightly around the thumbnail image.
+    case border
+}
+
+/// How star ratings are displayed on Organize thumbnails.
+nonisolated enum BrowserStarRatingStyle: String, CaseIterable, Sendable {
+    /// Separate stars (automatically switches to compact star-with-number when narrow).
+    case stars
+    /// Always show a single compact star containing the rating number.
+    case compact
+}
+
+/// Value snapshot of Organize thumbnail display preferences passed to cells and layout.
+nonisolated struct ThumbnailDisplayOptions: Equatable, Sendable {
+    var showFilenames: Bool = true
+    var colorLabelStyle: BrowserColorLabelStyle = .bar
+    var starRatingStyle: BrowserStarRatingStyle = .stars
+}
+
 enum SidebarTree: Hashable {
     case favorites(rootID: UUID)
     /// The Locations tree: the home folder and mounted volumes (`SidebarLocations`).
@@ -397,6 +427,42 @@ final class BrowserViewModel {
         }
     }
 
+    var gridLayoutMode: BrowserGridLayoutMode = .uniform {
+        didSet {
+            guard gridLayoutMode != oldValue else { return }
+            AppDefaults.store.set(gridLayoutMode.rawValue, forKey: UserDefaultsKeys.browserGridLayoutMode)
+        }
+    }
+
+    var showFilenames: Bool = true {
+        didSet {
+            guard showFilenames != oldValue else { return }
+            AppDefaults.store.set(showFilenames, forKey: UserDefaultsKeys.browserShowFilenames)
+        }
+    }
+
+    var colorLabelStyle: BrowserColorLabelStyle = .bar {
+        didSet {
+            guard colorLabelStyle != oldValue else { return }
+            AppDefaults.store.set(colorLabelStyle.rawValue, forKey: UserDefaultsKeys.browserColorLabelStyle)
+        }
+    }
+
+    var starRatingStyle: BrowserStarRatingStyle = .stars {
+        didSet {
+            guard starRatingStyle != oldValue else { return }
+            AppDefaults.store.set(starRatingStyle.rawValue, forKey: UserDefaultsKeys.browserStarRatingStyle)
+        }
+    }
+
+    var thumbnailDisplayOptions: ThumbnailDisplayOptions {
+        ThumbnailDisplayOptions(
+            showFilenames: showFilenames,
+            colorLabelStyle: colorLabelStyle,
+            starRatingStyle: starRatingStyle
+        )
+    }
+
     var fileVisibility: BrowserFileVisibility = .photos {
         didSet {
             guard fileVisibility != oldValue else { return }
@@ -666,6 +732,21 @@ final class BrowserViewModel {
         let storedScale = AppDefaults.store.double(forKey: UserDefaultsKeys.thumbnailScale)
         if storedScale >= 0.5 && storedScale <= 2.0 {
             thumbnailScale = storedScale
+        }
+        if let rawLayout = AppDefaults.store.string(forKey: UserDefaultsKeys.browserGridLayoutMode),
+           let storedLayout = BrowserGridLayoutMode(rawValue: rawLayout) {
+            gridLayoutMode = storedLayout
+        }
+        if AppDefaults.store.object(forKey: UserDefaultsKeys.browserShowFilenames) != nil {
+            showFilenames = AppDefaults.store.bool(forKey: UserDefaultsKeys.browserShowFilenames)
+        }
+        if let rawColorStyle = AppDefaults.store.string(forKey: UserDefaultsKeys.browserColorLabelStyle),
+           let storedColorStyle = BrowserColorLabelStyle(rawValue: rawColorStyle) {
+            colorLabelStyle = storedColorStyle
+        }
+        if let rawStarStyle = AppDefaults.store.string(forKey: UserDefaultsKeys.browserStarRatingStyle),
+           let storedStarStyle = BrowserStarRatingStyle(rawValue: rawStarStyle) {
+            starRatingStyle = storedStarStyle
         }
         self.showOriginalThumbnails = AppDefaults.store.bool(forKey: UserDefaultsKeys.showOriginalThumbnails)
         self.fileVisibility = BrowserFileVisibility.saved()
@@ -1593,8 +1674,10 @@ final class BrowserViewModel {
                 self.reconcileThumbnailCaches(against: files)
                 self.images = files
                 self.rebuildNow()
-                self.isLoading = false
-                AppStartupSignposts.shared.firstFolderLoadReady(itemCount: files.count)
+                if !files.isEmpty {
+                    self.isLoading = false
+                    AppStartupSignposts.shared.firstFolderLoadReady(itemCount: files.count)
+                }
 
                 // Phase 2: The filesystem actor retains a Dispatch worker for directory I/O.
                 // Await it directly so replacing the folder propagates cancellation to the scan.
@@ -1608,6 +1691,10 @@ final class BrowserViewModel {
                         self.expandedLocationFolders.insert(url)
                     }
                     self.prefetchGrandchildren(of: url)
+                }
+                if files.isEmpty {
+                    self.isLoading = false
+                    AppStartupSignposts.shared.firstFolderLoadReady(itemCount: 0)
                 }
 
                 // Phase 1.5: Read display orientations in the background, in grid order. Not
@@ -2963,6 +3050,20 @@ final class BrowserViewModel {
         let targetIndex = max(currentIndex - columns, 0)
         let targetURL = visibleImages[targetIndex].url
         if extending {
+            return (ids: extendedSelection(to: targetIndex, from: currentIndex), active: targetURL)
+        } else {
+            return (ids: [targetURL], active: targetURL)
+        }
+    }
+
+    /// Compute selection to an explicit visible index (used by variable-width justified rows
+    /// where Up/Down moves to the geometrically closest item in the adjacent row).
+    func computeSelection(toIndex targetIndex: Int, extending: Bool = false) -> (ids: Set<URL>, active: URL?)? {
+        guard visibleImages.indices.contains(targetIndex) else { return nil }
+        let targetURL = visibleImages[targetIndex].url
+        if extending {
+            let anchor = lastClickedImageURL ?? selectedImageIDs.first
+            let currentIndex = anchor.flatMap { urlToVisibleIndex[$0] } ?? targetIndex
             return (ids: extendedSelection(to: targetIndex, from: currentIndex), active: targetURL)
         } else {
             return (ids: [targetURL], active: targetURL)

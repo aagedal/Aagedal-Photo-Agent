@@ -134,6 +134,7 @@ nonisolated struct AdvancedExportLoupeRenderRequest: @unchecked Sendable {
     let normalizedPoint: CGPoint
     let pixelSize: Int
     let cachedReferenceImage: CGImage?
+    let cachedDevelopedOutput: CIImage?
 }
 
 nonisolated struct AdvancedExportLoupeRenderer: Sendable {
@@ -143,6 +144,14 @@ nonisolated struct AdvancedExportLoupeRenderer: Sendable {
         let referenceImage: CGImage
         if let cached = request.cachedReferenceImage {
             referenceImage = cached
+        } else if let developed = request.cachedDevelopedOutput {
+            referenceImage = try EditedImageRenderer.makeLoupeCrop(
+                from: developed,
+                isHDR: request.item.isHDR,
+                configuration: request.configuration,
+                normalizedPoint: request.normalizedPoint,
+                pixelSize: request.pixelSize
+            )
         } else {
             referenceImage = try EditedImageRenderer.makeAdvancedReferenceLoupe(
                 from: request.item.sourceURL,
@@ -193,33 +202,123 @@ actor AdvancedExportPreviewService {
 
     private struct ReferenceLoupeCacheKey: Hashable {
         let reference: ReferenceCacheKey
-        let normalizedX: Double
-        let normalizedY: Double
+        /// Quantized to 1/1000th of image dimensions so minor pointer jitter hits cache
+        /// instead of creating an unbounded entry per sub-pixel drag position.
+        let quantizedX: Int
+        let quantizedY: Int
         let pixelSize: Int
+
+        init(reference: ReferenceCacheKey, normalizedPoint: CGPoint, pixelSize: Int) {
+            self.reference = reference
+            self.quantizedX = Int((normalizedPoint.x * 1_000).rounded())
+            self.quantizedY = Int((normalizedPoint.y * 1_000).rounded())
+            self.pixelSize = pixelSize
+        }
     }
+
+    private struct DevelopedOutputKey: Equatable {
+        let sourceURL: URL
+        let cameraRaw: CameraRawSettings?
+        let isHDR: Bool
+        let maximumPixelSize: Int?
+    }
+
+    private struct DevelopedOutputEntry {
+        let key: DevelopedOutputKey
+        let image: CIImage
+    }
+
+    private struct RenderWaiter {
+        let id: UUID
+        let continuation: CheckedContinuation<Void, Error>
+    }
+
+    private static let maxReferenceImages = 8
+    private static let maxReferenceLoupeImages = 16
+    private static let maxDevelopedOutputs = 2
 
     init(
         filesystemQueue: DispatchSerialQueue = DispatchSerialQueue(
             label: "com.aagedal.photo-agent.advanced-export-preview", qos: .utility
         ),
-        loupeRenderer: AdvancedExportLoupeRenderer = .system
+        loupeRenderer: AdvancedExportLoupeRenderer = .system,
+        memoryCoordinator: ImageMemoryCoordinator = .shared
     ) {
         self.filesystemQueue = filesystemQueue
         self.loupeRenderer = loupeRenderer
+        self.memoryCoordinator = memoryCoordinator
     }
 
     private let loupeRenderer: AdvancedExportLoupeRenderer
+    private let memoryCoordinator: ImageMemoryCoordinator
+    private var pressureRegistration: ImageMemoryCoordinator.Registration?
     private let maxDisplayPixelSize: CGFloat = 1_600
     private var isRendering = false
-    private var renderWaiters: [CheckedContinuation<Void, Never>] = []
+    private var renderWaiters: [RenderWaiter] = []
     private var referenceImages: [ReferenceCacheKey: CGImage] = [:]
+    private var referenceImageOrder: [ReferenceCacheKey] = []
     private var referenceLoupeImages: [ReferenceLoupeCacheKey: CGImage] = [:]
+    private var referenceLoupeOrder: [ReferenceLoupeCacheKey] = []
+    private var developedOutputs: [DevelopedOutputEntry] = []
+
+    private func ensurePressureRegistration() {
+        guard pressureRegistration == nil else { return }
+        pressureRegistration = memoryCoordinator.registerPressureEviction(level: .warning) { [weak self] in
+            Task { await self?.evictCachedReferences() }
+        }
+    }
+
+    func evictCachedReferences() {
+        referenceImages.removeAll()
+        referenceImageOrder.removeAll()
+        referenceLoupeImages.removeAll()
+        referenceLoupeOrder.removeAll()
+        developedOutputs.removeAll()
+    }
+
+    private func cachedDevelopedOutput(for key: DevelopedOutputKey) -> CIImage? {
+        guard let idx = developedOutputs.firstIndex(where: { $0.key == key }) else { return nil }
+        let entry = developedOutputs.remove(at: idx)
+        developedOutputs.append(entry)
+        return entry.image
+    }
+
+    private func storeDevelopedOutput(_ image: CIImage, for key: DevelopedOutputKey) {
+        ensurePressureRegistration()
+        developedOutputs.removeAll { $0.key == key }
+        developedOutputs.append(DevelopedOutputEntry(key: key, image: image))
+        while developedOutputs.count > Self.maxDevelopedOutputs {
+            developedOutputs.removeFirst()
+        }
+    }
+
+    private func storeReferenceImage(_ image: CGImage, for key: ReferenceCacheKey) {
+        ensurePressureRegistration()
+        referenceImages[key] = image
+        referenceImageOrder.removeAll { $0 == key }
+        referenceImageOrder.append(key)
+        while referenceImageOrder.count > Self.maxReferenceImages {
+            let evicted = referenceImageOrder.removeFirst()
+            referenceImages.removeValue(forKey: evicted)
+        }
+    }
+
+    private func storeReferenceLoupeImage(_ image: CGImage, for key: ReferenceLoupeCacheKey) {
+        ensurePressureRegistration()
+        referenceLoupeImages[key] = image
+        referenceLoupeOrder.removeAll { $0 == key }
+        referenceLoupeOrder.append(key)
+        while referenceLoupeOrder.count > Self.maxReferenceLoupeImages {
+            let evicted = referenceLoupeOrder.removeFirst()
+            referenceLoupeImages.removeValue(forKey: evicted)
+        }
+    }
 
     func makePreview(
         item: AdvancedExportItem,
         configuration: AdvancedExportConfiguration
     ) async throws -> AdvancedExportPreview {
-        await acquireRenderSlot()
+        try await acquireRenderSlot()
         defer { releaseRenderSlot() }
         try Task.checkCancellation()
 
@@ -233,9 +332,27 @@ actor AdvancedExportPreviewService {
             sourceURL: item.sourceURL,
             signature: configuration.referenceSignature(isHDR: item.isHDR)
         )
+        let developedKey = DevelopedOutputKey(
+            sourceURL: item.sourceURL,
+            cameraRaw: item.cameraRaw,
+            isHDR: item.isHDR,
+            maximumPixelSize: configuration.resolutionLimit.maximumPixelSize
+        )
 
         let artifact: AdvancedExportRenderedArtifact
         do {
+            let developedOutput: CIImage
+            if let cached = cachedDevelopedOutput(for: developedKey) {
+                developedOutput = cached
+            } else {
+                developedOutput = try await EditedImageRenderer.developAdvancedOutput(
+                    from: item.sourceURL,
+                    cameraRaw: item.cameraRaw,
+                    isHDR: item.isHDR,
+                    maximumPixelSize: configuration.resolutionLimit.maximumPixelSize
+                )
+                storeDevelopedOutput(developedOutput, for: developedKey)
+            }
             artifact = try await EditedImageRenderer.renderAdvancedPreview(
                 from: item.sourceURL,
                 cameraRaw: item.cameraRaw,
@@ -243,13 +360,14 @@ actor AdvancedExportPreviewService {
                 configuration: configuration,
                 outputFolder: previewFolder,
                 maxReferencePixelSize: maxDisplayPixelSize,
-                cachedReferenceImage: referenceImages[referenceKey]
+                cachedReferenceImage: referenceImages[referenceKey],
+                predevelopedOutput: developedOutput
             )
         } catch {
             try? FileManager.default.removeItem(at: previewFolder)
             throw error
         }
-        referenceImages[referenceKey] = artifact.referenceImage
+        storeReferenceImage(artifact.referenceImage, for: referenceKey)
         let storage = AdvancedExportPreviewStorage(
             folderURL: previewFolder,
             outputURL: artifact.outputURL
@@ -283,7 +401,7 @@ actor AdvancedExportPreviewService {
         normalizedPoint: CGPoint,
         pixelSize: Int
     ) async throws -> AdvancedExportLoupe {
-        await acquireRenderSlot()
+        try await acquireRenderSlot()
         defer { releaseRenderSlot() }
         try Task.checkCancellation()
 
@@ -294,44 +412,74 @@ actor AdvancedExportPreviewService {
         )
         let loupeKey = ReferenceLoupeCacheKey(
             reference: referenceKey,
-            normalizedX: normalizedPoint.x,
-            normalizedY: normalizedPoint.y,
+            normalizedPoint: normalizedPoint,
             pixelSize: pixelSize
         )
         let cachedReferenceImage = referenceLoupeImages[loupeKey]
+        let developedKey = DevelopedOutputKey(
+            sourceURL: item.sourceURL,
+            cameraRaw: item.cameraRaw,
+            isHDR: item.isHDR,
+            maximumPixelSize: configuration.resolutionLimit.maximumPixelSize
+        )
+        let cachedDeveloped = cachedDevelopedOutput(for: developedKey)
         let result = try loupeRenderer.render(AdvancedExportLoupeRenderRequest(
             item: item,
             configuration: configuration,
             outputURL: outputURL,
             normalizedPoint: normalizedPoint,
             pixelSize: pixelSize,
-            cachedReferenceImage: cachedReferenceImage
+            cachedReferenceImage: cachedReferenceImage,
+            cachedDevelopedOutput: cachedDeveloped
         ))
         // A synchronous render cannot be interrupted, but superseded work must neither
         // populate the reference cache nor escape to the preview owner after it finishes.
         try Task.checkCancellation()
-        referenceLoupeImages[loupeKey] = result.referenceImage
+        storeReferenceLoupeImage(result.referenceImage, for: loupeKey)
         return result
     }
 
     /// Full-resolution RAW processing and image encoding are deliberately serialized.
     /// Lazy rows may overlap while scrolling, and running several of these jobs at once
     /// can multiply Metal textures and temporary 16-bit intermediates.
-    private func acquireRenderSlot() async {
+    private func acquireRenderSlot() async throws {
+        try Task.checkCancellation()
         if !isRendering {
             isRendering = true
             return
         }
-        await withCheckedContinuation { continuation in
-            renderWaiters.append(continuation)
+        let waiterID = UUID()
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+                self.enqueueRenderWaiter(id: waiterID, continuation: continuation)
+            }
+        } onCancel: {
+            Task { await self.cancelRenderWaiter(id: waiterID) }
         }
+    }
+
+    private func enqueueRenderWaiter(id: UUID, continuation: CheckedContinuation<Void, Error>) {
+        if Task.isCancelled {
+            continuation.resume(throwing: CancellationError())
+        } else if !isRendering {
+            isRendering = true
+            continuation.resume()
+        } else {
+            renderWaiters.append(RenderWaiter(id: id, continuation: continuation))
+        }
+    }
+
+    private func cancelRenderWaiter(id: UUID) {
+        guard let index = renderWaiters.firstIndex(where: { $0.id == id }) else { return }
+        let waiter = renderWaiters.remove(at: index)
+        waiter.continuation.resume(throwing: CancellationError())
     }
 
     private func releaseRenderSlot() {
         if renderWaiters.isEmpty {
             isRendering = false
         } else {
-            renderWaiters.removeFirst().resume()
+            renderWaiters.removeFirst().continuation.resume()
         }
     }
 

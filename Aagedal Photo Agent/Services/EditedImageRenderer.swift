@@ -53,9 +53,7 @@ nonisolated enum EditedImageRenderer {
         case rawArchive
     }
 
-    private static let rawExtensions: Set<String> = [
-        "raw", "cr2", "cr3", "nef", "nrw", "arw", "raf", "dng", "rw2", "orf", "pef", "srw"
-    ]
+    private static var rawExtensions: Set<String> { SupportedImageFormats.rawExtensions }
 
     /// Decodes `sourceURL` for an export render.
     ///
@@ -427,6 +425,25 @@ nonisolated enum EditedImageRenderer {
     /// destination: an uncompressed, developed reference and a real encoded artifact.
     /// The artifact is full resolution so its file size and compression behavior match
     /// the final export; only the in-memory reference is reduced for display.
+    /// Develops and resolution-limits a source photo once so Advanced Export previews and
+    /// loupes can reuse the rendered pixels across format/quality/gamut changes without
+    /// re-demosaicing RAW files from disk.
+    @concurrent
+    static func developAdvancedOutput(
+        from sourceURL: URL,
+        cameraRaw: CameraRawSettings?,
+        isHDR: Bool,
+        maximumPixelSize: Int?
+    ) async throws -> CIImage {
+        let processed = try await loadAndProcessAsync(
+            from: sourceURL,
+            cameraRaw: cameraRaw,
+            outputIsHDR: isHDR,
+            maximumOutputPixelSize: maximumPixelSize
+        )
+        return limitedForExport(processed, maximumPixelSize: maximumPixelSize)
+    }
+
     @concurrent
     static func renderAdvancedPreview(
         from sourceURL: URL,
@@ -436,18 +453,23 @@ nonisolated enum EditedImageRenderer {
         outputFolder: URL,
         maxReferencePixelSize: CGFloat,
         cachedReferenceImage: CGImage? = nil,
+        predevelopedOutput: CIImage? = nil,
         reservationOwner: ExportOutputReservationOwner? = nil
     ) async throws -> AdvancedExportRenderedArtifact {
         let owner = reservationOwner ?? ExportOutputReservationOwner()
         defer { withExtendedLifetime(owner) {} }
         let maximumPixelSize = configuration.resolutionLimit.maximumPixelSize
-        let processed = try await loadAndProcessAsync(
-            from: sourceURL,
-            cameraRaw: cameraRaw,
-            outputIsHDR: isHDR,
-            maximumOutputPixelSize: maximumPixelSize
-        )
-        let output = limitedForExport(processed, maximumPixelSize: maximumPixelSize)
+        let output: CIImage
+        if let predevelopedOutput {
+            output = predevelopedOutput
+        } else {
+            output = try await developAdvancedOutput(
+                from: sourceURL,
+                cameraRaw: cameraRaw,
+                isHDR: isHDR,
+                maximumPixelSize: maximumPixelSize
+            )
+        }
         let reference: CGImage
         if let cachedReferenceImage {
             reference = cachedReferenceImage
@@ -1043,7 +1065,7 @@ nonisolated enum EditedImageRenderer {
             ) else {
                 throw RenderError.encodeFailed
             }
-            try writeTIFF(cgImage: cgImage, to: tempTIFF)
+            try writeTIFF(cgImage: cgImage, to: tempTIFF, compression: .none)
             try await writeAtomicallyAsync(to: destURL) { stagedURL in
                 try await FFmpegService.encodeAVIF(
                     input: tempTIFF.path,
@@ -1096,7 +1118,7 @@ nonisolated enum EditedImageRenderer {
             guard let cgImage = ctx.createCGImage(ciImage, from: ciImage.extent, format: .RGBA8, colorSpace: colorSpace) else {
                 throw RenderError.encodeFailed
             }
-            try writeTIFF(cgImage: cgImage, to: tempTIFF)
+            try writeTIFF(cgImage: cgImage, to: tempTIFF, compression: .none)
             try await writeAtomicallyAsync(to: destURL) { stagedURL in
                 try await FFmpegService.encodeJXL(
                     input: tempTIFF.path,

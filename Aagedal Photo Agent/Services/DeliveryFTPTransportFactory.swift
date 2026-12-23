@@ -376,7 +376,10 @@ extension FTPService {
             secretLoader: secretLoader
         )
         let netrcURL = try makeDeliveryNetrc(connection: connection, credential: credential)
-        defer { try? FileManager.default.removeItem(at: netrcURL) }
+        defer {
+            try? FileManager.default.removeItem(at: netrcURL)
+            TempCredentialFileRegistry.shared.unregister(netrcURL)
+        }
 
         let curlURL = URL(fileURLWithPath: "/usr/bin/curl")
         do {
@@ -416,7 +419,10 @@ extension FTPService {
             secretLoader: secretLoader
         )
         let netrcURL = try makeDeliveryNetrc(connection: connection, credential: credential)
-        defer { try? FileManager.default.removeItem(at: netrcURL) }
+        defer {
+            try? FileManager.default.removeItem(at: netrcURL)
+            TempCredentialFileRegistry.shared.unregister(netrcURL)
+        }
 
         let arguments = Self.deliveryRemoteStatArguments(
             remoteURL: Self.remoteUploadURL(for: outputFilename, connection: connection),

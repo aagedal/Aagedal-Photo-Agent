@@ -535,8 +535,9 @@ nonisolated func parseMaskGroupBasedCorrections(_ value: Any?) -> ParsedMaskCorr
         // Brush: a single additive Mask/Aggregate whose sub-masks are all Mask/Paint.
         if let firstMask, maskArray?.count == 1, what == "Mask/Aggregate",
            let brush = parseBrushGeometry(firstMask) {
+            let inverted = parseBoolValue(crsMaskField(firstMask, "MaskInverted")) ?? false
             var mask = makeMaskAdjustment(corr: corr, name: name, active: active, amount: amount,
-                                          inverted: false, geometry: EllipseMaskGeometry())
+                                          inverted: inverted, geometry: EllipseMaskGeometry())
             mask.brush = brush
             result.masks.append(mask)
             continue
@@ -546,8 +547,11 @@ nonisolated func parseMaskGroupBasedCorrections(_ value: Any?) -> ParsedMaskCorr
         if let firstMask, maskArray?.count == 1, what == "Mask/CircularGradient",
            let geometry = parseEllipseGeometry(firstMask) {
             // ACR Flipped=true means effect applies inside the ellipse;
-            // our inverted=true means effect applies outside. Negate.
-            let inverted = !(parseBoolValue(crsMaskField(firstMask, "Flipped")) ?? true)
+            // our inverted=true means effect applies outside. Negate, and also honor
+            // ACR's MaskInverted when present on imported corrections.
+            let flipped = parseBoolValue(crsMaskField(firstMask, "Flipped")) ?? true
+            let maskInverted = parseBoolValue(crsMaskField(firstMask, "MaskInverted")) ?? false
+            let inverted = (!flipped) != maskInverted
             let mask = makeMaskAdjustment(corr: corr, name: name, active: active, amount: amount,
                                           inverted: inverted, geometry: geometry)
             result.masks.append(mask)
@@ -655,12 +659,14 @@ nonisolated private func parseBrushGeometry(_ aggregate: [String: Any]) -> Brush
         else { return nil }
         // MaskValue is the per-sub-mask accumulated-opacity ceiling (ACR "Density"); Flow and
         // CenterWeight (hardness) seed the current brush state before any inline f/h records.
+        // MaskBlendMode=1 marks a subtract (erase) paint sub-mask; 0 (or absent) is additive.
         let density = parseDoubleValue(crsMaskField(sub, "MaskValue")) ?? 1.0
         let baseFlow = parseDoubleValue(crsMaskField(sub, "Flow")) ?? 1.0
         let baseHardness = parseDoubleValue(crsMaskField(sub, "CenterWeight")) ?? 0.0
+        let blendMode = parseIntValue(crsMaskField(sub, "MaskBlendMode")) ?? 0
         let dabs = parseDabs(dabsRaw, flow: baseFlow, hardness: baseHardness)
         guard !dabs.isEmpty else { continue }
-        strokes.append(BrushStroke(dabs: dabs, radius: radius, density: density, erase: false))
+        strokes.append(BrushStroke(dabs: dabs, radius: radius, density: density, erase: blendMode == 1))
     }
     return strokes.isEmpty ? nil : BrushMaskGeometry(strokes: strokes)
 }
@@ -901,7 +907,7 @@ nonisolated func encodeMaskGroupBasedCorrections(_ masks: [MaskAdjustment]) -> [
                 correctionFields: correctionFields,
                 maskFields: [],
                 appPrivateFields: appPrivateFields,
-                correctionMasks: encodeBrushCorrectionMasks(brush, name: mask.name)
+                correctionMasks: encodeBrushCorrectionMasks(brush, name: mask.name, inverted: mask.inverted)
             )
         }
 
@@ -949,17 +955,17 @@ nonisolated private func encodeEllipseMaskFields(_ mask: MaskAdjustment, index: 
 }
 
 /// The `CorrectionMasks` node tree for a brush mask: one `Mask/Aggregate` whose `Masks` are the
-/// per-stroke `Mask/Paint` sub-masks (each carrying its `Dabs`). Additive strokes only — an
-/// erase stroke can't be expressed as ACR `Dabs` (it round-trips through the app-private
-/// preserve path instead), so `erase` strokes are skipped here.
-nonisolated private func encodeBrushCorrectionMasks(_ brush: BrushMaskGeometry, name: String) -> [ACRMaskNode] {
+/// per-stroke `Mask/Paint` sub-masks (each carrying its `Dabs`). Additive strokes use
+/// `MaskBlendMode="0"` and erase (subtract) strokes use `MaskBlendMode="1"` so erase strokes
+/// persist cleanly across XMP saves and reloads.
+nonisolated private func encodeBrushCorrectionMasks(_ brush: BrushMaskGeometry, name: String, inverted: Bool) -> [ACRMaskNode] {
     let paints: [ACRMaskNode] = brush.strokes.compactMap { stroke in
-        guard !stroke.erase, !stroke.dabs.isEmpty else { return nil }
+        guard !stroke.dabs.isEmpty else { return nil }
         var node = ACRMaskNode()
         node.fields = [
             ("What", "Mask/Paint"),
             ("MaskActive", "true"),
-            ("MaskBlendMode", "0"),
+            ("MaskBlendMode", stroke.erase ? "1" : "0"),
             ("MaskInverted", "false"),
             ("MaskSyncID", newMaskSyncID()),
             ("MaskValue", acrNum(stroke.density)),
@@ -975,7 +981,7 @@ nonisolated private func encodeBrushCorrectionMasks(_ brush: BrushMaskGeometry, 
         ("What", "Mask/Aggregate"),
         ("MaskActive", "true"),
         ("MaskBlendMode", "0"),
-        ("MaskInverted", "false"),
+        ("MaskInverted", inverted ? "true" : "false"),
         ("MaskName", name),
         ("MaskSyncID", newMaskSyncID()),
         ("MaskValue", "1"),

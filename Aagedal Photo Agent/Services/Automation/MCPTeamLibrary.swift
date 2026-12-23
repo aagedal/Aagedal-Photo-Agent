@@ -593,9 +593,12 @@ nonisolated struct MCPTeamLibrary: Sendable {
                 throw Failure.staleRevision
             }
             let outcome = try Self.apply(patch, to: existing, preserveFaceLinks: false)
+            let alreadyMatchesExisting = MCPTeamReviewQueue.canonicalUpdateContentFingerprint(for: outcome.team)
+                == MCPTeamReviewQueue.canonicalUpdateContentFingerprint(for: existing)
             return try MCPTeamReviewQueue(directory: resolveReviewDirectory()).submitUpdate(
                 team: outcome.team,
                 baseRevision: revision,
+                alreadyMatchesExisting: alreadyMatchesExisting,
                 changes: [
                     "playersAdded": .integer(Int64(outcome.playersAdded)),
                     "playersUpdated": .integer(Int64(outcome.playersUpdated)),
@@ -915,9 +918,22 @@ nonisolated struct MCPTeamReviewQueue: Sendable {
                     : "This request has already been reviewed in Photo Agent.")]
     }
 
+    static func canonicalUpdateContentFingerprint(for team: Team) -> String {
+        [
+            team.id.uuidString.lowercased(),
+            team.name,
+            team.effectiveSport.rawValue,
+            "\(team.primaryColor.r),\(team.primaryColor.g),\(team.primaryColor.b)",
+            team.secondaryColor.map { "\($0.r),\($0.g),\($0.b)" } ?? "",
+            team.goalkeeperColor.map { "\($0.r),\($0.g),\($0.b)" } ?? "",
+            team.roster.sorted { $0.number < $1.number }.map { "\($0.number):\($0.playerName)" }.joined(separator: "|"),
+        ].joined(separator: "\n")
+    }
+
     func submitUpdate(
         team: Team,
         baseRevision: String,
+        alreadyMatchesExisting: Bool = false,
         changes: [String: MCPJSONValue],
         authorizationStore: MCPAuthorizationStore
     ) throws -> [String: MCPJSONValue] {
@@ -928,17 +944,42 @@ nonisolated struct MCPTeamReviewQueue: Sendable {
 
         try FileManager.default.createDirectory(at: updatesDirectory, withIntermediateDirectories: true)
 
+        let targetContentFingerprint = Self.canonicalUpdateContentFingerprint(for: team)
+
+        // When a client retries `update_team` after Photo Agent approved and wrote the update
+        // to disk, the file's revision has advanced and the team already matches the target
+        // state. Return the prior accepted decision instead of queuing a duplicate no-op review.
+        if alreadyMatchesExisting {
+            let existingEntries = (try? FileManager.default.contentsOfDirectory(
+                at: updatesDirectory,
+                includingPropertiesForKeys: nil
+            )) ?? []
+            for entry in existingEntries where entry.pathExtension == "json" {
+                guard let existingID = UUID(uuidString: entry.deletingPathExtension().lastPathComponent),
+                      try updateDecision(for: existingID) == "accepted",
+                      let data = try? read(entry, limit: 2_097_152),
+                      let prior = try? JSONDecoder().decode(MCPTeamReviewProposal.self, from: data),
+                      prior.kind == .update,
+                      Self.canonicalUpdateContentFingerprint(for: prior.team) == targetContentFingerprint else {
+                    continue
+                }
+                return [
+                    "teamID": .string(team.id.uuidString.lowercased()),
+                    "proposalID": .string(existingID.uuidString.lowercased()),
+                    "name": .string(team.name),
+                    "sport": .string(team.effectiveSport.rawValue),
+                    "playerCount": .integer(Int64(team.roster.count)),
+                    "status": .string("accepted"),
+                    "updated": .bool(true),
+                    "storage": .string("app-managed"),
+                    "changes": .object(changes),
+                    "nextAction": .string("This update request has already been reviewed in Photo Agent."),
+                ]
+            }
+        }
+
         // Deterministic proposal ID from teamID + baseRevision + canonical updated content so retries are idempotent.
-        let fingerprintInput = [
-            team.id.uuidString.lowercased(),
-            baseRevision,
-            team.name,
-            team.effectiveSport.rawValue,
-            "\(team.primaryColor.r),\(team.primaryColor.g),\(team.primaryColor.b)",
-            team.secondaryColor.map { "\($0.r),\($0.g),\($0.b)" } ?? "",
-            team.goalkeeperColor.map { "\($0.r),\($0.g),\($0.b)" } ?? "",
-            team.roster.sorted { $0.number < $1.number }.map { "\($0.number):\($0.playerName)" }.joined(separator: "|"),
-        ].joined(separator: "\n")
+        let fingerprintInput = [baseRevision, targetContentFingerprint].joined(separator: "\n")
         let digest = Array(SHA256.hash(data: Data(fingerprintInput.utf8)))
         let uuidBytes = (
             digest[0], digest[1], digest[2], digest[3],

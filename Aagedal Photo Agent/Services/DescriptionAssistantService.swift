@@ -92,7 +92,7 @@ actor DescriptionAssistantService {
             loadedDirectory = nil
             modelName = "Apple Foundation Models (on-device)"
             if request.action == .writeFromImage {
-                let image = try DescriptionAssistantImageInput.load(request.imageURL)
+                let image = try await DescriptionAssistantImageInput.loadAsync(request.imageURL)
                 try Task.checkCancellation()
                 text = try await appleImageGenerator(prompt, request.language, image)
             } else {
@@ -184,7 +184,12 @@ actor DescriptionAssistantService {
     }
 
     private func generateText(prompt: String, modelDirectory: URL, imageURL: URL? = nil) async throws -> String {
-        let image = try imageURL.map { try DescriptionAssistantImageInput.load($0) }
+        let image: CGImage?
+        if let imageURL {
+            image = try await DescriptionAssistantImageInput.loadAsync(imageURL)
+        } else {
+            image = nil
+        }
         try Task.checkCancellation()
         if DescriptionModelDiscovery.isGGUF(modelDirectory) {
             container = nil
@@ -520,6 +525,58 @@ nonisolated enum DescriptionAssistantImageInput {
         }
         if let settings = saved.persisted, settings.hasActiveRedaction {
             guard let redactedCI = MetalEditPipeline.renderOffscreen(
+                source: CIImage(cgImage: upright),
+                settings: settings,
+                exifOrientation: orientation.displayOrientation
+            ),
+            let redactedCG = CameraRawApproximation.createDisplayCGImage(
+                redactedCI,
+                from: redactedCI.extent
+            ) else {
+                throw DescriptionAssistantError.imageUnavailable
+            }
+            return redactedCG
+        }
+        return upright
+    }
+
+    /// Async counterpart to `load(_:)` that suspends on `MetalEditPipeline.renderOffscreenAsync`
+    /// instead of blocking a Swift cooperative thread when rendering Anonymizer redactions.
+    static func loadAsync(
+        _ url: URL,
+        sidecarOrientation: @Sendable (URL) -> Int? = ThumbnailSourceAccess.system.sidecarOrientation,
+        savedDevelopAccess: ExportSavedRedactionAccess = .system
+    ) async throws -> CGImage {
+        let accessing = url.startAccessingSecurityScopedResource()
+        defer { if accessing { url.stopAccessingSecurityScopedResource() } }
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary),
+              let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let width = properties[kCGImagePropertyPixelWidth] as? Int,
+              let height = properties[kCGImagePropertyPixelHeight] as? Int,
+              width > 0, height > 0,
+              let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+                kCGImageSourceCreateThumbnailFromImageAlways: true,
+                kCGImageSourceCreateThumbnailWithTransform: true,
+                kCGImageSourceThumbnailMaxPixelSize: thumbnailDimension(width: width, height: height),
+                kCGImageSourceShouldCacheImmediately: true
+              ] as CFDictionary), image.width * image.height <= maximumPixels else {
+            throw DescriptionAssistantError.imageUnavailable
+        }
+        let fileOrientation = (properties[kCGImagePropertyOrientation] as? NSNumber)?.intValue ?? 1
+        let orientation = FaceDisplayOrientation(
+            fileOrientation: fileOrientation,
+            displayOrientation: sidecarOrientation(url) ?? fileOrientation
+        )
+        guard let upright = orientation.orientImage(image) else {
+            throw DescriptionAssistantError.imageUnavailable
+        }
+
+        let saved = savedDevelopAccess.load(url)
+        if saved.embeddedReadFailed, saved.sidecar?.hasActiveRedaction == true {
+            throw DescriptionAssistantError.imageUnavailable
+        }
+        if let settings = saved.persisted, settings.hasActiveRedaction {
+            guard let redactedCI = await MetalEditPipeline.renderOffscreenAsync(
                 source: CIImage(cgImage: upright),
                 settings: settings,
                 exifOrientation: orientation.displayOrientation

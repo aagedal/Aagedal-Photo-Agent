@@ -242,18 +242,28 @@ nonisolated private enum KnownPeopleArchiveProcess {
         process.executableURL = URL(fileURLWithPath: "/usr/bin/ditto")
         process.arguments = arguments
 
-        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
-            process.terminationHandler = { process in
-                if process.terminationStatus == 0 {
-                    continuation.resume()
-                } else {
-                    continuation.resume(throwing: failure(process.terminationStatus))
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
+                process.terminationHandler = { process in
+                    ActiveSubprocessRegistry.shared.unregister(process)
+                    if Task.isCancelled {
+                        continuation.resume(throwing: CancellationError())
+                    } else if process.terminationStatus == 0 {
+                        continuation.resume()
+                    } else {
+                        continuation.resume(throwing: failure(process.terminationStatus))
+                    }
+                }
+                do {
+                    try process.run()
+                    ActiveSubprocessRegistry.shared.register(process)
+                } catch {
+                    continuation.resume(throwing: error)
                 }
             }
-            do {
-                try process.run()
-            } catch {
-                continuation.resume(throwing: error)
+        } onCancel: {
+            if process.isRunning {
+                process.terminate()
             }
         }
         try Task.checkCancellation()
@@ -633,9 +643,23 @@ actor KnownPeopleArchiveService {
             }
         }
 
+        let parentDir = destinationURL.deletingLastPathComponent()
+        let stagedArchive = parentDir.appendingPathComponent(
+            ".\(destinationURL.lastPathComponent).\(UUID().uuidString).partial"
+        )
+        defer { try? access.removeItem(stagedArchive) }
+
         try await access.runDitto([
-            "-c", "-k", "--keepParent", tempDirectory.path, destinationURL.path
+            "-c", "-k", "--keepParent", tempDirectory.path, stagedArchive.path
         ])
+        try Task.checkCancellation()
+
+        let fileManager = FileManager.default
+        if fileManager.fileExists(atPath: destinationURL.path) {
+            _ = try fileManager.replaceItemAt(destinationURL, withItemAt: stagedArchive)
+        } else {
+            try fileManager.moveItem(at: stagedArchive, to: destinationURL)
+        }
         try Task.checkCancellation()
     }
 

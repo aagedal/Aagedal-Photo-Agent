@@ -30,6 +30,41 @@ struct ThumbnailCellData: Equatable {
     }
 }
 
+/// Pure sizing and responsive badge policy for Organize thumbnail cells.
+nonisolated enum ThumbnailDisplayLayout {
+    static let fullTextAreaHeight: CGFloat = 44
+    static let compactTextAreaHeight: CGFloat = 22
+    static let wideColorSwatchWidth: CGFloat = 41
+    static let squareColorSwatchWidth: CGFloat = 11
+    static let swatchHeight: CGFloat = 11
+    /// Below this image width, the color swatch shrinks from a wide bar to a 1:1 square.
+    static let squareSwatchThresholdWidth: CGFloat = 120
+
+    static func textAreaHeight(showFilenames: Bool) -> CGFloat {
+        showFilenames ? fullTextAreaHeight : compactTextAreaHeight
+    }
+
+    static func colorSwatchWidth(forImageWidth imageWidth: CGFloat) -> CGFloat {
+        imageWidth < squareSwatchThresholdWidth ? squareColorSwatchWidth : wideColorSwatchWidth
+    }
+
+    static func usesCompactStar(
+        style: BrowserStarRatingStyle,
+        starCount: Int,
+        imageWidth: CGFloat,
+        hasBottomColorSwatch: Bool
+    ) -> Bool {
+        guard starCount > 0 else { return false }
+        if style == .compact { return true }
+        // Each rendered star glyph at 11 pt is ~12.5 pt wide; reserve swatch + spacing when shown.
+        let estimatedStarsWidth = CGFloat(starCount) * 13.0
+        let swatchAllowance: CGFloat = hasBottomColorSwatch
+            ? colorSwatchWidth(forImageWidth: imageWidth) + 8
+            : 0
+        return estimatedStarsWidth + swatchAllowance > imageWidth
+    }
+}
+
 /// Layer-backed NSView that renders a single thumbnail cell.
 final class ThumbnailItemView: NSView {
     var onAccessibilityPress: (() -> Void)?
@@ -53,7 +88,9 @@ final class ThumbnailItemView: NSView {
     private let downloadStatusField = NSTextField(labelWithString: "Downloading from iCloud")
     private let filenameField = NSTextField(labelWithString: "")
     private let starsField = NSTextField(labelWithString: "")
+    private let compactStarView = NSImageView()
     private let labelDot = NSView()
+    private var labelDotWidthConstraint: NSLayoutConstraint?
     private let labelDotLayer = CALayer()
     private let labelNameField = NSTextField(labelWithString: "")
     private let ratingLabelRow = NSStackView()
@@ -62,20 +99,80 @@ final class ThumbnailItemView: NSView {
 
     private var currentData: ThumbnailCellData?
     private var currentScale: Double = 1.0
+    private var displayOptions = ThumbnailDisplayOptions()
     private var accessibilitySelectedState = false
     private var isSelectedState = false
     private var isActiveState = false
     private var isActivePaneState = true
     private var hasAppliedSelection = false
     /// Height reserved below the image for the filename + rating/label row. Must match the
-    /// controller's cell-height math (CollectionViewGridController.textAreaHeight).
-    static let textAreaHeight: CGFloat = 44
+    /// controller's cell-height math.
+    static let textAreaHeight: CGFloat = ThumbnailDisplayLayout.fullTextAreaHeight
 
     // MARK: - Badge images (rendered once at 2x for Retina, shared)
 
     nonisolated(unsafe) private static var badgeImageCache: [String: CGImage] = [:]
+    nonisolated(unsafe) private static var compactStarCache: [Int: NSImage] = [:]
     nonisolated(unsafe) private static var placeholderImage: CGImage?
     private static let retinaScale: CGFloat = 2.0
+
+    /// Renders a crisp 2x Retina golden 5-point star with the rating digit (1–5) centered inside.
+    private static func compactStarImage(for rating: Int) -> NSImage? {
+        guard (1...5).contains(rating) else { return nil }
+        if let cached = compactStarCache[rating] { return cached }
+
+        let pointSize: CGFloat = 16
+        let pixelSize = Int(pointSize * retinaScale)
+        let colorSpace = CGColorSpaceCreateDeviceRGB()
+        guard let ctx = CGContext(
+            data: nil,
+            width: pixelSize,
+            height: pixelSize,
+            bitsPerComponent: 8,
+            bytesPerRow: 0,
+            space: colorSpace,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else { return nil }
+
+        let nsCtx = NSGraphicsContext(cgContext: ctx, flipped: false)
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = nsCtx
+        ctx.scaleBy(x: retinaScale, y: retinaScale)
+
+        // Draw a slightly fuller 5-point star so the numeral sits comfortably inside its core.
+        let center = CGPoint(x: pointSize / 2, y: pointSize / 2)
+        let outerRadius: CGFloat = pointSize * 0.48
+        let innerRadius: CGFloat = pointSize * 0.25
+        let starPath = NSBezierPath()
+        for i in 0..<10 {
+            let angle = CGFloat.pi / 2 + CGFloat(i) * (CGFloat.pi / 5)
+            let radius = i.isMultiple(of: 2) ? outerRadius : innerRadius
+            let pt = CGPoint(x: center.x + cos(angle) * radius, y: center.y + sin(angle) * radius)
+            if i == 0 { starPath.move(to: pt) } else { starPath.line(to: pt) }
+        }
+        starPath.close()
+        NSColor.systemYellow.setFill()
+        starPath.fill()
+
+        let text = "\(rating)" as NSString
+        let attrs: [NSAttributedString.Key: Any] = [
+            .font: NSFont.systemFont(ofSize: 8.5, weight: .heavy),
+            .foregroundColor: NSColor(calibratedWhite: 0.1, alpha: 1.0),
+        ]
+        let textSize = text.size(withAttributes: attrs)
+        let textOrigin = CGPoint(
+            x: (pointSize - textSize.width) / 2,
+            y: (pointSize - textSize.height) / 2 - 0.6
+        )
+        text.draw(at: textOrigin, withAttributes: attrs)
+
+        NSGraphicsContext.restoreGraphicsState()
+
+        guard let cgImage = ctx.makeImage() else { return nil }
+        let nsImage = NSImage(cgImage: cgImage, size: NSSize(width: pointSize, height: pointSize))
+        compactStarCache[rating] = nsImage
+        return nsImage
+    }
 
     /// Renders a complete badge: colored circle + white SF Symbol, at 2x resolution.
     private static func badgeImage(systemName: String, color: NSColor) -> CGImage? {
@@ -250,14 +347,26 @@ final class ThumbnailItemView: NSView {
         starsField.setContentHuggingPriority(.defaultHigh, for: .horizontal)
         starsField.setAccessibilityElement(false)
 
-        // Label color bar
+        // Compact star icon with rating number inside
+        compactStarView.imageScaling = .scaleProportionallyDown
+        compactStarView.translatesAutoresizingMaskIntoConstraints = false
+        compactStarView.setAccessibilityElement(false)
+        compactStarView.isHidden = true
+        NSLayoutConstraint.activate([
+            compactStarView.widthAnchor.constraint(equalToConstant: 16),
+            compactStarView.heightAnchor.constraint(equalToConstant: 16)
+        ])
+
+        // Label color bar (shrinks to a 1:1 square on narrow thumbnails)
         labelDot.wantsLayer = true
         labelDot.layer?.cornerRadius = 1.5
         labelDot.translatesAutoresizingMaskIntoConstraints = false
         labelDot.setAccessibilityElement(false)
+        let dotWidth = labelDot.widthAnchor.constraint(equalToConstant: ThumbnailDisplayLayout.wideColorSwatchWidth)
+        labelDotWidthConstraint = dotWidth
         NSLayoutConstraint.activate([
-            labelDot.widthAnchor.constraint(equalToConstant: 41),
-            labelDot.heightAnchor.constraint(equalToConstant: 11)
+            dotWidth,
+            labelDot.heightAnchor.constraint(equalToConstant: ThumbnailDisplayLayout.swatchHeight)
         ])
 
         // Label name
@@ -269,7 +378,7 @@ final class ThumbnailItemView: NSView {
         labelNameField.setAccessibilityElement(false)
 
         // Rating + label row
-        let starContainer = NSStackView(views: [starsField])
+        let starContainer = NSStackView(views: [starsField, compactStarView])
         starContainer.orientation = .horizontal
         starContainer.spacing = 0
 
@@ -308,13 +417,21 @@ final class ThumbnailItemView: NSView {
 
         let w = bounds.width
         let padding: CGFloat = 6
-        let imageWidth = w - padding * 2
+        let imageWidth = max(w - padding * 2, 1)
+        let activeTextAreaHeight = ThumbnailDisplayLayout.textAreaHeight(showFilenames: displayOptions.showFilenames)
         // The image box fills the cell minus the top padding and the text area below
-        // (filename + rating row). The controller sizes the cell so this height keeps the
-        // image-box aspect ratio; deriving from bounds keeps fill-the-row cells proportional.
-        let imageHeight = max(bounds.height - padding - Self.textAreaHeight, 1)
+        // (optional filename + rating/label row).
+        let imageHeight = max(bounds.height - padding - activeTextAreaHeight, 1)
         let imageFrame = CGRect(x: padding, y: bounds.height - padding - imageHeight, width: imageWidth, height: imageHeight)
         imageLayer.frame = imageFrame
+
+        // Responsive color swatch width + responsive star-rating style for narrow portrait tiles.
+        let swatchWidth = ThumbnailDisplayLayout.colorSwatchWidth(forImageWidth: imageWidth)
+        if labelDotWidthConstraint?.constant != swatchWidth {
+            labelDotWidthConstraint?.constant = swatchWidth
+        }
+        labelDot.layer?.cornerRadius = swatchWidth <= ThumbnailDisplayLayout.squareColorSwatchWidth ? 2.5 : 1.5
+        applyResponsiveRatingPresentation(imageWidth: imageWidth)
 
         // Placeholder centered in image layer, or stacked above the iCloud status label.
         if currentData?.isICloudDownloadPending == true {
@@ -329,9 +446,9 @@ final class ThumbnailItemView: NSView {
             placeholderLayer.frame = imageLayer.bounds
         }
 
-        // Badge positions (top-right of image, in view coordinates)
-        let badgeX = imageFrame.maxX - 24
-        var badgeY = imageFrame.maxY - 24
+        // Badge positions (top-right of image, clamped inside narrow portrait cells)
+        let badgeX = max(imageFrame.minX + 12, imageFrame.maxX - 16)
+        var badgeY = max(imageFrame.minY + 12, imageFrame.maxY - 16)
         for badge in [c2paBadge, editedBadge, pendingBadge, cropBadge, hdrBadge] where !badge.isHidden {
             badge.position = CGPoint(x: badgeX, y: badgeY)
             badgeY -= 24
@@ -339,8 +456,6 @@ final class ThumbnailItemView: NSView {
 
         // Keep the audio badge clear of the technical badge stack at small thumbnail sizes.
         voiceMemoBadge.position = CGPoint(x: imageFrame.minX + 16, y: imageFrame.minY + 16)
-
-
 
         // Text below image
         let textTop = imageFrame.minY - 4
@@ -352,13 +467,80 @@ final class ThumbnailItemView: NSView {
             height: 34
         )
         let filenameHeight: CGFloat = 16
-        filenameField.frame = CGRect(x: padding, y: textTop - filenameHeight, width: textWidth, height: filenameHeight)
-
-        // Rating+label row
-        let rowHeight: CGFloat = 14
-        ratingLabelRow.frame = CGRect(x: padding, y: filenameField.frame.minY - rowHeight - 1, width: textWidth, height: rowHeight)
+        let rowHeight: CGFloat = 16
+        if displayOptions.showFilenames {
+            filenameField.frame = CGRect(x: padding, y: textTop - filenameHeight, width: textWidth, height: filenameHeight)
+            ratingLabelRow.frame = CGRect(x: padding, y: filenameField.frame.minY - rowHeight - 1, width: textWidth, height: rowHeight)
+        } else {
+            filenameField.frame = .zero
+            ratingLabelRow.frame = CGRect(x: padding, y: textTop - rowHeight, width: textWidth, height: rowHeight)
+        }
 
         CATransaction.commit()
+    }
+
+    private func applyResponsiveRatingPresentation(imageWidth: CGFloat) {
+        guard let data = currentData, data.starRating != .none else {
+            starsField.isHidden = true
+            compactStarView.isHidden = true
+            return
+        }
+        let hasBottomColorSwatch = displayOptions.colorLabelStyle == .bar && data.colorLabel.nsColor != nil
+        let useCompact = ThumbnailDisplayLayout.usesCompactStar(
+            style: displayOptions.starRatingStyle,
+            starCount: data.starRating.rawValue,
+            imageWidth: imageWidth,
+            hasBottomColorSwatch: hasBottomColorSwatch
+        )
+        if useCompact {
+            starsField.isHidden = true
+            compactStarView.image = Self.compactStarImage(for: data.starRating.rawValue)
+            compactStarView.isHidden = false
+        } else {
+            compactStarView.isHidden = true
+            starsField.stringValue = data.starRating.displayString
+            starsField.isHidden = false
+        }
+    }
+
+    private func applyDisplayOptionsToCurrentData() {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+
+        filenameField.isHidden = !displayOptions.showFilenames
+
+        let labelColor = currentData?.colorLabel.nsColor
+        switch displayOptions.colorLabelStyle {
+        case .bar:
+            imageLayer.borderWidth = 0
+            imageLayer.borderColor = nil
+            if let nsColor = labelColor {
+                labelDot.layer?.backgroundColor = nsColor.cgColor
+                labelDot.isHidden = false
+            } else {
+                labelDot.isHidden = true
+            }
+        case .border:
+            labelDot.isHidden = true
+            if let nsColor = labelColor {
+                imageLayer.borderWidth = 2.5
+                imageLayer.borderColor = nsColor.cgColor
+            } else {
+                imageLayer.borderWidth = 0
+                imageLayer.borderColor = nil
+            }
+        }
+
+        let hasStars = (currentData?.starRating ?? .none) != .none
+        let hasBottomSwatch = displayOptions.colorLabelStyle == .bar && labelColor != nil
+        ratingLabelRow.isHidden = !hasStars && !hasBottomSwatch
+
+        let imageWidth = max(bounds.width - 12, 1)
+        applyResponsiveRatingPresentation(imageWidth: imageWidth)
+
+        CATransaction.commit()
+        refreshTooltip()
+        needsLayout = true
     }
 
     // MARK: - Configure
@@ -386,32 +568,8 @@ final class ThumbnailItemView: NSView {
         setAccessibilityLabel(data.filename)
         setAccessibilityIdentifier(data.url.path)
 
-        // Star rating
-        if data.starRating != .none {
-            starsField.stringValue = data.starRating.displayString
-            starsField.isHidden = false
-        } else {
-            starsField.stringValue = ""
-            starsField.isHidden = true
-        }
-
-        // Color label in row
-        if let nsColor = data.colorLabel.nsColor {
-            labelDot.layer?.backgroundColor = nsColor.cgColor
-            labelDot.isHidden = false
-//            labelNameField.stringValue = data.colorLabel.displayName
-//            labelNameField.isHidden = false
-        } else {
-            labelDot.isHidden = true
-//            labelNameField.stringValue = ""
-//            labelNameField.isHidden = true
-        }
-
-        // Show/hide the row if nothing to display
-        ratingLabelRow.isHidden = data.starRating == .none && data.colorLabel == .none
-
         CATransaction.commit()
-        needsLayout = true
+        applyDisplayOptionsToCurrentData()
     }
 
     // MARK: - Selection
@@ -501,6 +659,7 @@ final class ThumbnailItemView: NSView {
     private func refreshTooltip() {
         guard let data = currentData else { toolTip = nil; return }
         var details: [String] = []
+        if !displayOptions.showFilenames { details.append(data.filename) }
         if data.isICloudDownloadPending { details.append("Downloading from iCloud. The thumbnail will appear when the file is ready.") }
         if data.hasPendingMetadataChanges {
             details.append(data.pendingFieldNames.isEmpty ? "Pending metadata changes" : "Pending: " + data.pendingFieldNames.joined(separator: ", "))
@@ -547,11 +706,17 @@ final class ThumbnailItemView: NSView {
         setThumbnail(cgImage)
     }
 
-    // MARK: - Scale
+    // MARK: - Scale & Display Options
 
     func updateScale(_ scale: Double) {
         currentScale = scale
         needsLayout = true
+    }
+
+    func updateDisplayOptions(_ options: ThumbnailDisplayOptions) {
+        guard options != displayOptions else { return }
+        displayOptions = options
+        applyDisplayOptionsToCurrentData()
     }
 
     func reset() {
@@ -559,6 +724,10 @@ final class ThumbnailItemView: NSView {
         updateVoiceMemoStatus(.none)
         onAccessibilityPress = nil
         downloadStatusField.isHidden = true
+        compactStarView.isHidden = true
+        compactStarView.image = nil
+        imageLayer.borderWidth = 0
+        imageLayer.borderColor = nil
         setThumbnail(nil)
         hasAppliedSelection = false
         updateSelection(isSelected: false, isActive: false, isActivePane: true)

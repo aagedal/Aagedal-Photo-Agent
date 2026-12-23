@@ -1237,4 +1237,49 @@ struct PlannedMissionTests {
         let loadedCustom = try #require(reloaded.quickPreset(withID: custom.id))
         #expect(loadedCustom == custom)
     }
+
+    @Test("MissionTrackLayouter preserves wall-clock minutes across DST transitions and finds seams past contained clips")
+    func timelineLayoutDSTWallClockAndContainedSeams() throws {
+        var osloCalendar = Calendar(identifier: .gregorian)
+        osloCalendar.timeZone = try #require(TimeZone(identifier: "Europe/Oslo"))
+
+        // Spring-forward day (2026-03-29: 02:00 jumps to 03:00 — 23-hour day)
+        let springDay = try #require(osloCalendar.date(from: DateComponents(year: 2026, month: 3, day: 29)))
+        let springNoon = MissionTrackLayouter.wallClockDate(onDayStart: springDay, minuteOffset: 12 * 60, calendar: osloCalendar)
+        let springEnd = MissionTrackLayouter.wallClockDate(onDayStart: springDay, minuteOffset: 23 * 60 + 30, calendar: osloCalendar)
+        let springMission = PlannedMission(title: "Spring DST", startDate: springNoon, endDate: springEnd)
+        let springLayout = MissionTrackLayouter.layout(missions: [springMission], onDay: springDay, calendar: osloCalendar)
+        #expect(springLayout.clips.first?.startMinuteInDay == 12 * 60)
+        #expect(springLayout.clips.first?.endMinuteInDay == 23 * 60 + 30)
+
+        // Fall-back day (2026-10-25: 02:00 repeats — 25-hour day)
+        let fallDay = try #require(osloCalendar.date(from: DateComponents(year: 2026, month: 10, day: 25)))
+        let fallNoon = MissionTrackLayouter.wallClockDate(onDayStart: fallDay, minuteOffset: 12 * 60, calendar: osloCalendar)
+        let fallEnd = MissionTrackLayouter.wallClockDate(onDayStart: fallDay, minuteOffset: 23 * 60 + 30, calendar: osloCalendar)
+        let fallMission = PlannedMission(title: "Fall DST", startDate: fallNoon, endDate: fallEnd)
+        let fallLayout = MissionTrackLayouter.layout(missions: [fallMission], onDay: fallDay, calendar: osloCalendar)
+        #expect(fallLayout.clips.first?.startMinuteInDay == 12 * 60)
+        #expect(fallLayout.clips.first?.endMinuteInDay == 23 * 60 + 30)
+
+        // Flush seam between clip A (09:00-12:00) and clip C (12:00-15:00) despite contained clip B (10:00-11:00)
+        let normalDay = try #require(osloCalendar.date(from: DateComponents(year: 2026, month: 6, day: 15)))
+        let clipA = PlannedMission(
+            title: "Morning",
+            startDate: MissionTrackLayouter.wallClockDate(onDayStart: normalDay, minuteOffset: 9 * 60, calendar: osloCalendar),
+            endDate: MissionTrackLayouter.wallClockDate(onDayStart: normalDay, minuteOffset: 12 * 60, calendar: osloCalendar)
+        )
+        let clipB = PlannedMission(
+            title: "Sub-event",
+            startDate: MissionTrackLayouter.wallClockDate(onDayStart: normalDay, minuteOffset: 10 * 60, calendar: osloCalendar),
+            endDate: MissionTrackLayouter.wallClockDate(onDayStart: normalDay, minuteOffset: 11 * 60, calendar: osloCalendar)
+        )
+        let clipC = PlannedMission(
+            title: "Afternoon",
+            startDate: MissionTrackLayouter.wallClockDate(onDayStart: normalDay, minuteOffset: 12 * 60, calendar: osloCalendar),
+            endDate: MissionTrackLayouter.wallClockDate(onDayStart: normalDay, minuteOffset: 15 * 60, calendar: osloCalendar)
+        )
+        let laidOut = MissionTrackLayouter.layout(missions: [clipA, clipB, clipC], onDay: normalDay, calendar: osloCalendar)
+        let seams = MissionTrackLayouter.seams(in: laidOut.clips)
+        #expect(seams.contains { $0.leftClipID == clipA.id && $0.rightClipID == clipC.id && $0.indicatorMinute == 12 * 60 })
+    }
 }

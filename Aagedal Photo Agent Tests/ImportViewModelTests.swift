@@ -590,6 +590,32 @@ struct ImportExecutionSecurityScopeServiceTests {
         #expect(probe.stoppedURLs == [destination, source])
     }
 
+    @Test("Nested withAccess calls release both outer and inner roots even when sharing a requestID")
+    func nestedWithAccessReleasesAllRoots() async throws {
+        let source = URL(fileURLWithPath: "/tmp/nested-source")
+        let destination = URL(fileURLWithPath: "/tmp/nested-destination")
+        let backup = URL(fileURLWithPath: "/tmp/nested-backup")
+        let probe = ImportExecutionSecurityScopeProbe()
+        let service = ImportExecutionSecurityScopeService(
+            access: ImportExecutionSecurityScopeAccess(
+                start: { probe.start($0) },
+                stop: { probe.stop($0) }
+            )
+        )
+        let sharedID = UUID()
+        try await service.withAccess(
+            ImportExecutionSecurityScopeRequest(requestID: sharedID, roots: [source, destination])
+        ) {
+            try await service.withAccess(
+                ImportExecutionSecurityScopeRequest(requestID: sharedID, roots: [backup])
+            ) {
+                #expect(probe.startedURLs == [source, destination, backup])
+            }
+            #expect(probe.stoppedURLs == [backup])
+        }
+        #expect(probe.stoppedURLs == [backup, destination, source])
+    }
+
     @Test("Import execution delegates all security-scope ownership to the actor")
     func sourceContract() throws {
         let workspace = URL(fileURLWithPath: #filePath)

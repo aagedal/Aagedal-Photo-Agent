@@ -8,6 +8,7 @@ final class DevelopTemplateViewModel {
     var isEditingExistingTemplate = false
     var errorMessage: String?
     private(set) var saveError: TemplateSaveError?
+    var pendingImportPreview: DevelopTemplateImportPreview?
 
     @ObservationIgnored private var editingBaseline: DevelopTemplate?
     @ObservationIgnored private var inventoryAuthorities: [UUID: TemplateFileAuthority] = [:]
@@ -17,16 +18,24 @@ final class DevelopTemplateViewModel {
     @ObservationIgnored private var editingDirectoryURL: URL?
     @ObservationIgnored private var editingHasInventoryProvenance = false
 
+    private let storage: DevelopTemplateStorageService
     private let crudService: TemplateCRUDService<DevelopTemplate>
     @ObservationIgnored private var loadTask: Task<Void, Never>?
     @ObservationIgnored private var loadRequestID: UUID?
     @ObservationIgnored private var mutationTask: Task<TemplateMutationOperationResult<DevelopTemplate>, Error>?
     @ObservationIgnored private var mutationRequestID: UUID?
+    @ObservationIgnored private var exportTask: Task<Void, Never>?
+    @ObservationIgnored private var exportRequestID: UUID?
+    @ObservationIgnored private var importPreviewTask: Task<Void, Never>?
+    @ObservationIgnored private var importPreviewRequestID: UUID?
+    @ObservationIgnored private var importCommitTask: Task<Void, Never>?
+    @ObservationIgnored private var importCommitRequestID: UUID?
 
     init(
         storage: DevelopTemplateStorageService = DevelopTemplateStorageService(),
         crudService: TemplateCRUDService<DevelopTemplate>? = nil
     ) {
+        self.storage = storage
         self.crudService = crudService
             ?? TemplateCRUDService(access: .storage(storage))
     }
@@ -65,7 +74,7 @@ final class DevelopTemplateViewModel {
     func createTemplate(
         from settings: CameraRawSettings?,
         name: String,
-        includesCrop: Bool = true
+        includesCrop: Bool = false
     ) async -> Result<DevelopTemplate, TemplateSaveError> {
         await saveTemplate(
             DevelopTemplate(
@@ -176,13 +185,13 @@ final class DevelopTemplateViewModel {
         }
     }
 
-    func startEditing(_ template: DevelopTemplate) {
+    func startEditing(_ template: DevelopTemplate? = nil) {
         editingBaseline = template
-        editingAuthority = inventoryAuthorities[template.id]
-        editingDirectoryURL = inventoryDirectoryURL
-        editingHasInventoryProvenance = hasInventoryProvenance && templates.contains(template)
-        editingTemplate = template
-        isEditingExistingTemplate = true
+        editingAuthority = template.flatMap { inventoryAuthorities[$0.id] }
+        editingDirectoryURL = template == nil ? nil : inventoryDirectoryURL
+        editingHasInventoryProvenance = hasInventoryProvenance && template.map { templates.contains($0) } == true
+        editingTemplate = template ?? DevelopTemplate(includesCrop: false)
+        isEditingExistingTemplate = template != nil
         saveError = nil
         isEditing = true
     }
@@ -238,6 +247,102 @@ final class DevelopTemplateViewModel {
 
     func template(forSlot slot: Int) -> DevelopTemplate? {
         templates.first { $0.shortcutSlot == slot }
+    }
+
+    // MARK: - Export / Import
+
+    func exportAll(to destination: URL) {
+        exportTask?.cancel()
+        let requestID = UUID()
+        exportRequestID = requestID
+        let storage = self.storage
+        exportTask = Task { [weak self] in
+            do {
+                _ = try await Task.detached(priority: .userInitiated) {
+                    try storage.exportAll(to: destination)
+                }.value
+                guard let self,
+                      self.exportRequestID == requestID,
+                      !Task.isCancelled else { return }
+                self.exportTask = nil
+                self.exportRequestID = nil
+                self.errorMessage = nil
+            } catch {
+                guard let self,
+                      self.exportRequestID == requestID,
+                      !Task.isCancelled else { return }
+                self.exportTask = nil
+                self.exportRequestID = nil
+                self.errorMessage = error.localizedDescription
+            }
+        }
+    }
+
+    func preparePreview(from source: URL) {
+        importPreviewTask?.cancel()
+        let requestID = UUID()
+        importPreviewRequestID = requestID
+        pendingImportPreview = nil
+        errorMessage = nil
+        let storage = self.storage
+
+        importPreviewTask = Task { [weak self] in
+            do {
+                let preview = try await Task.detached(priority: .userInitiated) {
+                    try storage.previewImport(from: source)
+                }.value
+                guard let self,
+                      self.importPreviewRequestID == requestID,
+                      !Task.isCancelled else { return }
+                self.importPreviewTask = nil
+                self.importPreviewRequestID = nil
+                self.pendingImportPreview = preview
+            } catch {
+                guard let self,
+                      self.importPreviewRequestID == requestID,
+                      !Task.isCancelled else { return }
+                self.importPreviewTask = nil
+                self.importPreviewRequestID = nil
+                self.errorMessage = "Could not read bundle: \(error.localizedDescription)"
+            }
+        }
+    }
+
+    func commitPendingImport() {
+        guard let preview = pendingImportPreview else { return }
+        importCommitTask?.cancel()
+        let requestID = UUID()
+        importCommitRequestID = requestID
+        pendingImportPreview = nil
+        errorMessage = nil
+        let storage = self.storage
+
+        importCommitTask = Task { [weak self] in
+            do {
+                _ = try await Task.detached(priority: .userInitiated) {
+                    try storage.importBundle(preview.bundle)
+                }.value
+                guard let self, self.importCommitRequestID == requestID else { return }
+                self.importCommitTask = nil
+                self.importCommitRequestID = nil
+                self.loadTemplates()
+            } catch {
+                guard let self, self.importCommitRequestID == requestID else { return }
+                self.importCommitTask = nil
+                self.importCommitRequestID = nil
+                self.errorMessage = error.localizedDescription
+            }
+        }
+    }
+
+    func cancelPendingImport() {
+        importPreviewTask?.cancel()
+        importPreviewTask = nil
+        importPreviewRequestID = nil
+        importCommitTask?.cancel()
+        importCommitTask = nil
+        importCommitRequestID = nil
+        pendingImportPreview = nil
     }
 
     private func recordSaveFailure(reason: String, isSnapshotConflict: Bool = false) -> Result<DevelopTemplate, TemplateSaveError> {

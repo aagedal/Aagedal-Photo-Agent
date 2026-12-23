@@ -206,6 +206,7 @@ final class FaceRecognitionViewModel {
     }
     @ObservationIgnored private var warmFolderCache: [String: WarmFolderFaceEntry] = [:]
     @ObservationIgnored private var warmFolderOrder: [String] = []
+    @ObservationIgnored private var warmFolderPressureRegistration: ImageMemoryCoordinator.Registration?
     @ObservationIgnored private var hasCompletedLoadForDisplayedFolder = false
     private static let maxWarmFolders = 8
     private(set) var thumbnailReloadRevision: UInt64 = 0
@@ -867,6 +868,12 @@ final class FaceRecognitionViewModel {
             guard let change = notification.userInfo?[KnownPeopleIdentityChange.userInfoKey]
                 as? KnownPeopleIdentityChange else { return }
             MainActor.assumeIsolated { self?.handleKnownPeopleIdentityChange(change) }
+        }
+        warmFolderPressureRegistration = ImageMemoryCoordinator.shared.registerPressureEviction(level: .warning) { [weak self] in
+            Task { @MainActor [weak self] in
+                self?.warmFolderCache.removeAll()
+                self?.warmFolderOrder.removeAll()
+            }
         }
     }
 

@@ -4,13 +4,24 @@ struct DevelopTemplatePaletteView: View {
     let templates: [DevelopTemplate]
     let onApply: (DevelopTemplate) -> Void
     let onSaveNew: () -> Void
+    var onManageTemplates: (() -> Void)? = nil
     let onDismiss: () -> Void
 
     @State private var selectedIndex = 0
     @FocusState private var isFocused: Bool
 
+    private var manageRowIndex: Int? {
+        onManageTemplates != nil ? templates.count + 1 : nil
+    }
+
+    private var maxSelectableIndex: Int {
+        manageRowIndex ?? templates.count
+    }
+
     private var calculatedHeight: CGFloat {
-        templates.isEmpty ? 260 : min(CGFloat(templates.count * 52 + 100), 400)
+        let footerChrome = onManageTemplates != nil ? 142 : 100
+        let emptyHeight: CGFloat = onManageTemplates != nil ? 300 : 260
+        return templates.isEmpty ? emptyHeight : min(CGFloat(templates.count * 52 + footerChrome), 440)
     }
 
     var body: some View {
@@ -24,6 +35,10 @@ struct DevelopTemplatePaletteView: View {
             }
             Divider()
             saveNewButton
+            if let onManageTemplates {
+                Divider()
+                manageTemplatesButton(action: onManageTemplates)
+            }
         }
         .frame(width: 340, height: calculatedHeight)
         .background(.regularMaterial)
@@ -40,15 +55,32 @@ struct DevelopTemplatePaletteView: View {
             return .handled
         }
         .onKeyPress(.downArrow) {
-            if selectedIndex < templates.count { selectedIndex += 1 }
+            if selectedIndex < maxSelectableIndex { selectedIndex += 1 }
             return .handled
         }
         .onKeyPress(.return) {
             if selectedIndex == templates.count {
                 onSaveNew()
+            } else if let manageRowIndex, selectedIndex == manageRowIndex, let onManageTemplates {
+                onManageTemplates()
             } else if templates.indices.contains(selectedIndex) {
                 onApply(templates[selectedIndex])
             }
+            return .handled
+        }
+        .onKeyPress(characters: CharacterSet(charactersIn: "mM")) { press in
+            guard let onManageTemplates,
+                  press.modifiers.isDisjoint(with: [.command, .control, .option]) else {
+                return .ignored
+            }
+            onManageTemplates()
+            return .handled
+        }
+        .onKeyPress(characters: CharacterSet(charactersIn: ",")) { press in
+            guard let onManageTemplates, press.modifiers == .command else {
+                return .ignored
+            }
+            onManageTemplates()
             return .handled
         }
         .onKeyPress(.escape) {
@@ -118,6 +150,36 @@ struct DevelopTemplatePaletteView: View {
         }
     }
 
+    private func manageTemplatesButton(action: @escaping () -> Void) -> some View {
+        let isSelected = manageRowIndex == selectedIndex
+        return Button {
+            action()
+        } label: {
+            HStack {
+                Image(systemName: "gearshape")
+                Text("Manage Templates…")
+                Spacer()
+                Text("M")
+                    .font(.caption.monospaced())
+                    .foregroundStyle(.tertiary)
+                if isSelected {
+                    Image(systemName: "return")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 10)
+            .background(isSelected ? Color.accentColor.opacity(0.15) : Color.clear)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help("Open Develop Templates in Settings (M or ⌘,)")
+        .onHover { hovering in
+            if hovering, let manageRowIndex { selectedIndex = manageRowIndex }
+        }
+    }
+
     private var templateList: some View {
         ScrollViewReader { proxy in
             ScrollView {
@@ -150,7 +212,7 @@ struct DevelopTemplatePaletteView: View {
                 }
                 Spacer()
                 if let slot = template.shortcutSlot {
-                    Text("⌃\(slot)")
+                    Text(KeyboardShortcutProfileRegistry.shared.templateShortcutDisplayName(slot: slot))
                         .font(.caption.monospaced())
                         .foregroundStyle(.tertiary)
                 }

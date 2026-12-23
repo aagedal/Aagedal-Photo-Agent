@@ -1,103 +1,8 @@
 #include <metal_stdlib>
+#include "EditAdjustmentsShared.h"
 using namespace metal;
 
-// ============================================================
-// EditParams — must match Swift EditParams and EditAdjustments.metal exactly
-// ============================================================
-
-struct ScopeEditParams {
-    float globalDensity;
-    float vibrance;
-    float saturation;
-    uint gamutClipMode;      // 0=off (unused by scopes, kept for struct layout match)
-
-    float sharpness;
-    float clarity;
-    float dehaze;
-    float _padDetail;
-
-    float3x3 whiteBalanceMatrix;
-
-    uint activeFlags;    // bit0=toneLUT, bit1=vibrance, bit2=saturation, bit3=whiteBalance,
-                         // bit4=hdrMode, bit5=anonymizer, bit6=globalDensity,
-                         // bit7=source HDR, bit8=sharpness, bit9=clarity, bit10=dehaze
-    uint maskCount;
-
-    float2 scale;
-    float2 sourceSize;
-    float2 drawableSize;
-
-    float2 viewportOrigin;   // unused by scopes, kept for struct layout match
-    float2 viewportSize;     // unused by scopes, kept for struct layout match
-
-    float lutDomainMin;
-    float lutDomainMax;
-
-    // Tail fields kept so the scope can read the SAME EditParams buffer the edit pipeline
-    // fills (it binds editPipeline.paramsBuffer directly). Only orderCount is used here.
-    float2 viewportCenter;   // unused by scopes
-    float viewportRotation;  // unused by scopes
-    float _padViewport;
-    float2 cropHalfExtent;   // unused by scopes
-    uint orderCount;         // entries in the layer-order buffer (0 ⇒ legacy global-then-masks)
-    float anonymizerAmount;
-    float anonymizerBlackOut;
-    int maskOverlayIndex;
-    float maskOverlayOpacity;
-    uint watermarkCount;
-    uint watermarkFrame;
-    uint useNearestNeighbor;
-    uint maskOverlayMode;
-    uint orderOffset;         // unused by scopes
-    uint executionFlags;      // unused by scopes
-    uint _padExecution0;
-    uint _padExecution1;
-    float filmGrain;
-    float filmHalation;
-    float filmBloom;
-    float filmVignette;
-    float filmEdgeBlur;
-    float filmGrainCoarseness;
-    float _padFilm1;
-    float _padFilm2;
-};
-
-// The scope receives MetalEditPipeline.paramsBuffer directly. A field added to EditParams
-// must be mirrored above or every later value (including the white-balance matrix) is corrupt.
-static_assert(sizeof(ScopeEditParams) == 256,
-              "ScopeEditParams must stay byte-for-byte compatible with EditParams");
-
-// ============================================================
-// MaskParams — must match Swift MaskParams and EditAdjustments.metal exactly
-// ============================================================
-
-struct MaskParams {
-    float2 center;          // normalized [0,1] in image UV space
-    float2 radii;           // normalized radii
-    float rotation;         // radians
-    float feather;          // 0-1 (normalized from 0-100 on CPU side)
-    float inverted;         // 0 or 1
-    float amount;           // 0-1 overall strength
-
-    float exposure;         // EV delta
-    float contrast;         // -1..1
-    float highlights;       // -1..1
-    float shadows;          // -1..1
-    float whites;           // -1..1
-    float blacks;           // -1..1
-    float saturation;       // 0..2 (1=identity)
-    float vibrance;         // -1..1
-    uint  activeFlags;      // bitmask: bit0=exposure, bit1=contrast,
-                            // bit2=highlights, bit3=shadows, bit4=whites,
-                            // bit5=blacks, bit6=saturation, bit7=vibrance
-    float anonymizerAmount;
-    float anonymizerBlackOut;
-    float temperature;
-    float tint;
-    float cornerRadius;     // 1 = ACR ellipse, 0 = Photo Agent rectangle
-    uint  maskType;
-    uint  brushLayer;
-};
+using ScopeEditParams = EditParams;
 
 // ============================================================
 // ScopeParams — matches Swift ScopeParams struct
@@ -123,25 +28,6 @@ struct ScopeParams {
     uint clipMode;        // 0=unclipped, 1=clipped
     uint targetGamut;     // 0=sRGB, 1=displayP3, 2=rec2020, 3=adobeRGB
     uint displayGamut;    // gamut index for display capability indicator (same encoding)
-};
-
-// ============================================================
-// HSL per-color channel parameters — must match EditAdjustments.metal
-// ============================================================
-
-struct HSLChannelParams {
-    float saturation;       // -1..1
-    float luminance;        // -1..1
-    float hueShift;         // degrees (-30..30)
-    float _pad;
-};
-
-struct HSLParams {
-    HSLChannelParams channels[7]; // 0=Red, 1=Yellow, 2=Green, 3=Cyan, 4=Blue, 5=Magenta, 6=SkinTone
-    uint activeFlags;             // bit0 = any HSL active
-    uint _pad0;
-    uint _pad1;
-    uint _pad2;
 };
 
 // ============================================================
@@ -196,434 +82,38 @@ inline float3 vectorscopeEncode(float3 rgb, bool hdrMode) {
                               linearToSRGB(abs(rgb.b)));
 }
 
-// Mirror of EditAdjustments.metal's sdrOutputToneMap: rolls scene-referred super-whites into the
-// SDR range after the full layer chain when HDR edit mode is off.
 inline float scopeSDROutputToneMap(float x) {
-    if (x <= 0.7) return x;
-    float t = min((x - 0.7) / 0.9, 1.0);
-    float u = t - 1.0;
-    return 1.0 + 0.3 * u * u * u;
+    return sdrOutputToneMap(x);
 }
 
 // ============================================================
-// Apply edit adjustments (same logic as editAdjustments kernel)
+// Apply edit adjustments (delegates to EditAdjustmentsShared.h)
 // ============================================================
 
-// Global adjustment block (white balance, tone LUT, HSL, global density, vibrance, saturation) — the
-// scope's mirror of EditAdjustments.metal's applyGlobal. Factored out so the kernel can
-// apply it at its ordered position relative to the masks (see applyEdits).
 inline float3 applyScopeGlobal(
     float3 rgb,
     constant ScopeEditParams &params,
     texture1d<float, access::sample> toneLUT,
     constant HSLParams &hslParams)
 {
-    // 1. White Balance
-    if (params.activeFlags & (1u << 3)) {
-        rgb = params.whiteBalanceMatrix * rgb;
-    }
-
-    // 2. Tone LUT
-    if (params.activeFlags & (1u << 0)) {
-        float range = params.lutDomainMax - params.lutDomainMin;
-        constexpr sampler lutSampler(filter::linear, address::clamp_to_edge);
-        float ur = (rgb.r - params.lutDomainMin) / range;
-        float ug = (rgb.g - params.lutDomainMin) / range;
-        float ub = (rgb.b - params.lutDomainMin) / range;
-        float4 rS = toneLUT.sample(lutSampler, ur);
-        float4 gS = toneLUT.sample(lutSampler, ug);
-        float4 bS = toneLUT.sample(lutSampler, ub);
-        rgb = float3(rS.r, gS.g, bS.b);
-        // Highlight desaturation — HDR-aware thresholds (mirrors EditAdjustments.metal)
-        float lum = dot(rgb, float3(0.2126, 0.7152, 0.0722));
-        bool isHDR = (params.activeFlags & (1u << 4)) != 0;
-        float desatLow  = isHDR ? 1.5  : 0.85;
-        float desatHigh = isHDR ? 8.0  : 1.6;   // HDR ceiling ~1600 nits (+3 EV)
-        float desatMax  = isHDR ? 0.5  : 0.40;
-        float desat = smoothstep(desatLow, desatHigh, lum) * desatMax;
-        rgb = mix(rgb, float3(lum), desat);
-    }
-
-    // 3. Per-color HSL adjustments — mirrors EditAdjustments.metal
-    if (hslParams.activeFlags & 1u) {
-        float hdrPeak = max3(rgb.r, rgb.g, rgb.b);
-        float hdrScale = 1.0;
-        if (hdrPeak > 1.0) {
-            hdrScale = hdrPeak;
-            rgb /= hdrScale;
-        }
-
-        float maxC = max3(rgb.r, rgb.g, rgb.b);
-        float minC = min3(rgb.r, rgb.g, rgb.b);
-        float chroma = maxC - minC;
-
-        if (chroma > 0.001) {
-            float sat = (maxC > 0.001) ? (chroma / maxC) : 0.0;
-
-            float hue = 0.0;
-            if (maxC == rgb.r)      hue = fmod((rgb.g - rgb.b) / chroma + 6.0, 6.0) * 60.0;
-            else if (maxC == rgb.g) hue = ((rgb.b - rgb.r) / chroma + 2.0) * 60.0;
-            else                    hue = ((rgb.r - rgb.g) / chroma + 4.0) * 60.0;
-
-            float centers[7] = { 0.0, 60.0, 120.0, 180.0, 240.0, 300.0, 22.0 };
-            float sigmas[7] = { 30.0, 30.0, 30.0, 30.0, 30.0, 30.0, 15.0 };
-
-            float totalSatDelta = 0.0;
-            float totalDensDelta = 0.0;
-            float totalHueDelta = 0.0;
-
-            for (int i = 0; i < 7; i++) {
-                float dist = abs(hue - centers[i]);
-                if (dist > 180.0) dist = 360.0 - dist;
-                float weight = exp(-0.5 * (dist * dist) / (sigmas[i] * sigmas[i]));
-                if (i == 6) {
-                    weight *= smoothstep(0.05, 0.20, sat);
-                }
-                totalSatDelta += weight * hslParams.channels[i].saturation;
-                totalDensDelta += weight * hslParams.channels[i].luminance;
-                totalHueDelta += weight * hslParams.channels[i].hueShift;
-            }
-
-            if (abs(totalHueDelta) > 0.001) {
-                float mx = max3(rgb.r, rgb.g, rgb.b);
-                float mn = min3(rgb.r, rgb.g, rgb.b);
-                float ch = mx - mn;
-                float lum2 = (mx + mn) * 0.5;
-                float sat2 = 0.0;
-                if (ch > 0.001) {
-                    sat2 = ch / (1.0 - abs(2.0 * lum2 - 1.0) + 0.001);
-                    sat2 = clamp(sat2, 0.0, 1.0);
-                }
-                float hue2 = 0.0;
-                if (ch > 0.001) {
-                    if (mx == rgb.r)      hue2 = fmod((rgb.g - rgb.b) / ch + 6.0, 6.0) * 60.0;
-                    else if (mx == rgb.g) hue2 = ((rgb.b - rgb.r) / ch + 2.0) * 60.0;
-                    else                  hue2 = ((rgb.r - rgb.g) / ch + 4.0) * 60.0;
-                }
-                hue2 = fmod(hue2 + totalHueDelta + 360.0, 360.0);
-                float C = (1.0 - abs(2.0 * lum2 - 1.0)) * sat2;
-                float hP = hue2 / 60.0;
-                float X = C * (1.0 - abs(fmod(hP, 2.0) - 1.0));
-                float3 rgb1;
-                if      (hP < 1.0) rgb1 = float3(C, X, 0);
-                else if (hP < 2.0) rgb1 = float3(X, C, 0);
-                else if (hP < 3.0) rgb1 = float3(0, C, X);
-                else if (hP < 4.0) rgb1 = float3(0, X, C);
-                else if (hP < 5.0) rgb1 = float3(X, 0, C);
-                else               rgb1 = float3(C, 0, X);
-                rgb = rgb1 + float3(lum2 - C * 0.5);
-            }
-
-            if (abs(totalSatDelta) > 0.001) {
-                float lumR = dot(rgb, float3(0.2126, 0.7152, 0.0722));
-                rgb = mix(float3(lumR), rgb, 1.0 + totalSatDelta);
-            }
-
-            if (abs(totalDensDelta) > 0.001) {
-                float Y = dot(rgb, float3(0.2126, 0.7152, 0.0722));
-                float3 colorChroma = rgb - float3(Y);
-                float gain = pow(2.0, -totalDensDelta);
-                float Y_new = clamp(Y * gain, 0.0, 1.0);
-                rgb = float3(Y_new) + colorChroma;
-            }
-
-            rgb = max(rgb, 0.0) * hdrScale;
-        }
-    }
-
-    // 4. Global Density
-    if (params.activeFlags & (1u << 6)) {
-        float Y = dot(rgb, float3(0.2126, 0.7152, 0.0722));
-        float3 colorChroma = rgb - float3(Y);
-        float gain = pow(2.0, -params.globalDensity);
-        float Y_new = max(Y * gain, 0.0);
-        rgb = max(float3(Y_new) + colorChroma, 0.0);
-    }
-
-    // 5. Vibrance
-    if (params.activeFlags & (1u << 1)) {
-        float lum = dot(rgb, float3(0.2126, 0.7152, 0.0722));
-        float maxC = max3(rgb.r, rgb.g, rgb.b);
-        float minC = min3(rgb.r, rgb.g, rgb.b);
-        float sat = (maxC > 0.001) ? ((maxC - minC) / maxC) : 0.0;
-        float boost = params.vibrance * (1.0 - sat);
-        rgb = mix(float3(lum), rgb, 1.0 + boost);
-    }
-
-    // 6. Saturation
-    if (params.activeFlags & (1u << 2)) {
-        float lum = dot(rgb, float3(0.2126, 0.7152, 0.0722));
-        rgb = mix(float3(lum), rgb, params.saturation);
-    }
-
-    // 7. Dehaze — mirrors the main edit shader's neutral atmospheric-veil model.
-    if (params.activeFlags & (1u << 10)) {
-        rgb = max(rgb, 0.0);
-        if (params.dehaze > 0.0) {
-            float darkChannel = clamp(min3(rgb.r, rgb.g, rgb.b), 0.0, 1.0);
-            float transmission = clamp(1.0 - params.dehaze * 0.72 * darkChannel, 0.35, 1.0);
-            rgb = max((rgb - float3(1.0 - transmission)) / transmission, 0.0);
-        } else {
-            float veil = -params.dehaze * 0.35;
-            rgb = rgb * (1.0 - veil) + float3(veil);
-        }
-    }
-
-    return rgb;
+    return applySharedGlobal(rgb, params, toneLUT, hslParams);
 }
 
-// Neighbourhood-based detail stage. This intentionally matches applySpatialDetail in
-// EditAdjustments.metal so a live scope reacts to Sharpness and Clarity like the preview.
 inline float3 applyScopeSpatialDetail(
     float3 rgb,
     constant ScopeEditParams &params,
     texture2d<half, access::sample> source,
     float2 uv)
 {
-    constexpr sampler detailSampler(filter::linear, mip_filter::linear, address::clamp_to_edge);
-    float3 sourceCenter = max(float3(source.sample(detailSampler, uv, level(0.0)).rgb), 0.0);
-    float sourceY = dot(sourceCenter, float3(0.2126, 0.7152, 0.0722));
-    rgb = max(rgb, 0.0);
-
-    if (params.activeFlags & (1u << 9)) {
-        float shortSide = max(min(params.sourceSize.x, params.sourceSize.y), 1.0);
-        float radiusPx = clamp(shortSide * 0.008, 8.0, 64.0);
-        float maxLevel = float(source.get_num_mip_levels() - 1);
-        float mipLevel = clamp(log2(radiusPx), 0.0, maxLevel);
-        float3 localAverage = max(
-            float3(source.sample(detailSampler, uv, level(mipLevel)).rgb), 0.0
-        );
-        float localY = dot(localAverage, float3(0.2126, 0.7152, 0.0722));
-        float currentY = dot(rgb, float3(0.2126, 0.7152, 0.0722));
-        float midtoneWeight = smoothstep(0.02, 0.22, currentY)
-            * (1.0 - smoothstep(0.72, 1.35, currentY));
-        float targetY = max(
-            currentY + (sourceY - localY) * params.clarity * 0.75 * midtoneWeight,
-            0.0
-        );
-        float luminanceScale = clamp(targetY / max(currentY, 0.001), 0.0, 4.0);
-        rgb *= luminanceScale;
-    }
-
-    if (params.activeFlags & (1u << 8)) {
-        float2 sourcePixelsPerDrawable = params.viewportSize * params.sourceSize
-            / max(params.drawableSize, float2(1.0));
-        float2 texel = max(sourcePixelsPerDrawable, float2(1.0))
-            / max(params.sourceSize, float2(1.0));
-        float north = dot(float3(source.sample(detailSampler, uv + float2(0.0, -texel.y), level(0.0)).rgb), float3(0.2126, 0.7152, 0.0722));
-        float south = dot(float3(source.sample(detailSampler, uv + float2(0.0,  texel.y), level(0.0)).rgb), float3(0.2126, 0.7152, 0.0722));
-        float west  = dot(float3(source.sample(detailSampler, uv + float2(-texel.x, 0.0), level(0.0)).rgb), float3(0.2126, 0.7152, 0.0722));
-        float east  = dot(float3(source.sample(detailSampler, uv + float2( texel.x, 0.0), level(0.0)).rgb), float3(0.2126, 0.7152, 0.0722));
-        float blurredY = (sourceY * 4.0 + north + south + west + east) * 0.125;
-        float highPass = sourceY - blurredY;
-        float edgeGate = smoothstep(0.0001, 0.001, abs(highPass));
-        rgb = max(rgb + float3(highPass * params.sharpness * 6.0 * edgeGate), 0.0);
-    }
-
-    return rgb;
+    return applySharedSpatialDetail(rgb, params, source, uv);
 }
 
-// Keep scope-side analytic-mask rendering in lockstep with EditAdjustments.metal. A feathered
-// shape's nominal outline is the 10% contour; its Gaussian tail continues beyond the handles.
-inline float analyticFeatherCoverage(float dist, float feather) {
-    float f = clamp(feather, 0.0, 1.0);
-    if (f <= 0.0) return dist <= 1.0 ? 1.0 : 0.0;
-    float inner = 1.0 - f;
-    if (dist <= inner) return 1.0;
-    float t = (dist - inner) / f;
-    return exp2(-3.32192809489 * t * t);
-}
-
-inline float roundedRectangleGauge(float2 p, float radius) {
-    float r = clamp(radius, 0.0, 1.0);
-    float straight = 1.0 - r;
-    float2 a = abs(p);
-    float major = max(a.x, a.y);
-    float minor = min(a.x, a.y);
-    if (minor <= straight * major) return major;
-
-    float radial = length(a);
-    float2 direction = a / max(radial, 1e-7);
-    float directionSum = direction.x + direction.y;
-    float discriminant = straight * straight * directionSum * directionSum
-        - (2.0 * straight * straight - r * r);
-    float boundaryRadius = straight * directionSum + sqrt(max(discriminant, 0.0));
-    return radial / max(boundaryRadius, 1e-7);
-}
-
-// Analytic ellipse/rounded-rectangle coverage weight at `uv` (0 ⇒ no effect). Kept separate
-// from color application so the kernel can sequence nodes like the main edit shader.
 inline float applyScopeMaskWeight(constant MaskParams &mask, float2 uv, float2 sourceSize) {
-    float aspect = sourceSize.y > 0.0 ? sourceSize.x / sourceSize.y : 1.0;
-    float cosR = cos(mask.rotation);
-    float sinR = sin(mask.rotation);
-    float2 corner = mask.radii * float2(aspect, 1.0);
-    float2 ab = float2(corner.x * cosR + corner.y * sinR,
-                       -corner.x * sinR + corner.y * cosR);
-    if (ab.x <= 0.0 || ab.y <= 0.0) return 0.0;
-    float2 d = (uv - mask.center) * float2(aspect, 1.0);
-    float2 local = float2(d.x * cosR + d.y * sinR, -d.x * sinR + d.y * cosR);
-    float dist = roundedRectangleGauge(local / ab, mask.cornerRadius);
-    float weight = analyticFeatherCoverage(dist, mask.feather);
-    if (mask.inverted > 0.5) weight = 1.0 - weight;
-    weight *= mask.amount;
-    return weight;
+    return maskWeight(mask, uv, sourceSize);
 }
 
-// Per-mask local tonal adjustments (returns the adjusted color; the kernel blends by weight).
 inline float3 applyScopeMaskColor(float3 rgb, constant MaskParams &mask) {
-    float3 adjusted = rgb;
-
-    // Local white balance (Temperature/Tint), matching EditAdjustments.metal::applyMaskColor.
-    if (mask.activeFlags & (1u << 9)) {
-        adjusted.r *= (1.0 + mask.temperature * 0.3);
-        adjusted.b *= (1.0 - mask.temperature * 0.3);
-    }
-    if (mask.activeFlags & (1u << 10)) {
-        adjusted.g *= (1.0 - mask.tint * 0.3);
-    }
-
-    // Exposure: multiplicative EV shift
-    if (mask.activeFlags & (1u << 0)) {
-        adjusted *= exp2(mask.exposure);
-    }
-    // Contrast: ACR parametric sigmoid — gain peaks at midtones, falls at extremes
-    if (mask.activeFlags & (1u << 1)) {
-        for (int c = 0; c < 3; c++) {
-            float x = adjusted[c];
-            float centered = x - 0.5;
-            float falloff = min(4.0 * centered * centered, 1.0);
-            float gain = 1.0 + mask.contrast * 0.7 * (1.0 - falloff);
-            adjusted[c] = 0.5 + centered * max(gain, 0.1f);
-        }
-    }
-    // Blacks: tapered shadow-region adjustment in sqrt-space
-    if (mask.activeFlags & (1u << 5)) {
-        for (int c = 0; c < 3; c++) {
-            float x = adjusted[c];
-            float px = sqrt(max(0.0, x));
-            float boundary = mask.blacks < 0 ? 0.50 : 0.35;
-            float amplitude = mask.blacks < 0 ? 0.14 : 0.10;
-            float shadowRegion = max(0.0, 1.0 - px / boundary);
-            float delta = mask.blacks * amplitude * shadowRegion;
-            float pxNew = max(0.0, px + delta);
-            adjusted[c] = pxNew * pxNew;
-        }
-    }
-    // Shadows: Gaussian-weighted lift in sqrt-space
-    if (mask.activeFlags & (1u << 3)) {
-        for (int c = 0; c < 3; c++) {
-            float x = adjusted[c];
-            float px = sqrt(max(0.0, x));
-            float ctr = 0.15;
-            float w = 0.15;
-            float d = (px - ctr) / w;
-            float delta = mask.shadows * 0.08 * exp(-0.5 * d * d);
-            float pxNew = max(0.0, px + delta);
-            adjusted[c] = pxNew * pxNew;
-        }
-    }
-    // Highlights: one-sided ramp for upper tones
-    if (mask.activeFlags & (1u << 2)) {
-        float knee = 0.15;
-        for (int c = 0; c < 3; c++) {
-            float x = adjusted[c];
-            if (x > knee) {
-                float t = min((x - knee) / 0.85, 1.0);
-                float wt = t * t * (3.0 - 2.0 * t) * (1.0 - t * t * 0.3);
-                adjusted[c] = x + mask.highlights * 0.30 * wt;
-            }
-        }
-    }
-    // Whites: upper tone range adjustment
-    if (mask.activeFlags & (1u << 4)) {
-        float knee = 0.45;
-        for (int c = 0; c < 3; c++) {
-            float x = adjusted[c];
-            if (x > knee) {
-                float t = (x - knee) / (1.0 - knee);
-                float tClamped = min(t, 2.0);
-                if (mask.whites > 0) {
-                    float tSat = min(tClamped, 1.0);
-                    float wt = tSat * tSat * (3.0 - 2.0 * tSat);
-                    x += mask.whites * 1.2 * wt;
-                } else {
-                    float pull = sqrt(tClamped) * 0.25;
-                    x -= abs(mask.whites) * pull * (1.0 - knee);
-                }
-                adjusted[c] = x;
-            }
-        }
-    }
-    // Saturation
-    if (mask.activeFlags & (1u << 6)) {
-        float lum = dot(adjusted, float3(0.2126, 0.7152, 0.0722));
-        adjusted = mix(float3(lum), adjusted, mask.saturation);
-    }
-    // Vibrance: selective saturation boost
-    if (mask.activeFlags & (1u << 7)) {
-        float lum = dot(adjusted, float3(0.2126, 0.7152, 0.0722));
-        float maxC = max3(adjusted.r, adjusted.g, adjusted.b);
-        float minC = min3(adjusted.r, adjusted.g, adjusted.b);
-        float sat = (maxC > 0.001) ? ((maxC - minC) / maxC) : 0.0;
-        float boost = mask.vibrance * (1.0 - sat);
-        adjusted = mix(float3(lum), adjusted, 1.0 + boost);
-    }
-
-    return adjusted;
-}
-
-// Color Transform nodes share MaskParams with the main edit shader. maskType 3 repurposes
-// activeFlags as the transform mode (1=LUT, 2=CST), temperature/tint as CST space indices,
-// center/rotation and radii/feather as LUT domain min/max, and brushLayer as the first slice
-// of this node's 33-slice LUT allocation.
-constant float3x3 scopeSRGBtoP3 = float3x3(
-    float3( 0.8225929,  0.0331995,  0.0170854),
-    float3( 0.1775339,  0.9667835,  0.0723957),
-    float3( 0.0000000,  0.0000000,  0.9103014)
-);
-constant float3x3 scopeP3toSRGB = float3x3(
-    float3( 1.2247452, -0.0420579, -0.0196423),
-    float3(-0.2249043,  1.0420810, -0.0786548),
-    float3( 0.0000000,  0.0000000,  1.0985373)
-);
-constant float3x3 scopeSRGBtoRec2020 = float3x3(
-    float3( 0.6275037,  0.0691084,  0.0163940),
-    float3( 0.3292755,  0.9195192,  0.0880112),
-    float3( 0.0433027,  0.0113596,  0.8953803)
-);
-constant float3x3 scopeRec2020toSRGB = float3x3(
-    float3( 1.6602270, -0.1245536, -0.0181550),
-    float3(-0.5875478,  1.1329261, -0.1006030),
-    float3(-0.0728383, -0.0083496,  1.1189982)
-);
-constant float3x3 scopeSRGBtoAdobeRGB = float3x3(
-    float3( 0.7151522,  0.0000000,  0.0000000),
-    float3( 0.2848478,  0.9998940,  0.0411493),
-    float3( 0.0000000,  0.0000000,  0.9587507)
-);
-constant float3x3 scopeAdobeRGBtoSRGB = float3x3(
-    float3( 1.3982403,  0.0000000,  0.0000000),
-    float3(-0.3982659,  1.0001061, -0.0429013),
-    float3( 0.0000000,  0.0000000,  1.0427550)
-);
-
-inline float3 scopeTransformToSRGB(float3 rgb, uint space) {
-    switch (space) {
-        case 1u: return scopeP3toSRGB * rgb;
-        case 2u: return scopeRec2020toSRGB * rgb;
-        case 3u: return scopeAdobeRGBtoSRGB * rgb;
-        default: return rgb;
-    }
-}
-
-inline float3 scopeTransformFromSRGB(float3 rgb, uint space) {
-    switch (space) {
-        case 1u: return scopeSRGBtoP3 * rgb;
-        case 2u: return scopeSRGBtoRec2020 * rgb;
-        case 3u: return scopeSRGBtoAdobeRGB * rgb;
-        default: return rgb;
-    }
+    return applySharedMaskColor(rgb, mask);
 }
 
 inline float3 applyScopeColorTransform(
@@ -631,91 +121,7 @@ inline float3 applyScopeColorTransform(
     constant MaskParams &node,
     texture2d_array<half, access::sample> colorLUTs
 ) {
-    if (node.activeFlags == 2u) {
-        uint inputSpace = uint(max(node.temperature, 0.0));
-        uint outputSpace = uint(max(node.tint, 0.0));
-        return scopeTransformFromSRGB(scopeTransformToSRGB(input, inputSpace), outputSpace);
-    }
-
-    float3 domainMin = float3(node.center, node.rotation);
-    float3 domainMax = float3(node.radii, node.feather);
-    float3 coord = clamp(
-        (input - domainMin) / max(domainMax - domainMin, float3(0.000001)),
-        0.0, 1.0
-    );
-    constexpr float cubeSize = 33.0;
-    float2 sampleXY = (coord.rg * (cubeSize - 1.0) + 0.5) / cubeSize;
-    float blue = coord.b * (cubeSize - 1.0);
-    uint b0 = uint(floor(blue));
-    uint b1 = min(b0 + 1u, 32u);
-    float bt = blue - float(b0);
-    constexpr sampler cubeSampler(filter::linear, address::clamp_to_edge);
-    float3 low = float3(colorLUTs.sample(cubeSampler, sampleXY, node.brushLayer + b0).rgb);
-    float3 high = float3(colorLUTs.sample(cubeSampler, sampleXY, node.brushLayer + b1).rgb);
-    return mix(low, high, bt);
-}
-
-// Full edit applied to one sampled pixel, honoring the reorderable layer chain so the
-// scope matches the preview after Global is moved among the masks. The order buffer holds
-// `orderCount` entries: each is a mask index, or ≥ maskCount for the global node.
-// orderCount == 0 ⇒ legacy fixed order (global first, then masks) for safety.
-inline uint scopeFilmHash(uint x) {
-    x ^= x >> 16;
-    x *= 0x7feb352du;
-    x ^= x >> 15;
-    x *= 0x846ca68bu;
-    x ^= x >> 16;
-    return x;
-}
-
-inline float scopeFilmRand(int ix, int iy, uint seed, uint channel) {
-    uint h = scopeFilmHash(uint(ix) * 0x9E3779B1u
-                           ^ uint(iy) * 0x85EBCA77u
-                           ^ seed
-                           ^ channel * 0xC2B2AE3Du);
-    return float(h) * (1.0 / 4294967295.0);
-}
-
-inline float scopeFilmValueNoise(float2 point, uint seed, uint channel) {
-    int2 cell = int2(floor(point));
-    float2 fraction = fract(point);
-    float2 smoothFraction = fraction * fraction * (3.0 - 2.0 * fraction);
-    float a = scopeFilmRand(cell.x, cell.y, seed, channel);
-    float b = scopeFilmRand(cell.x + 1, cell.y, seed, channel);
-    float c = scopeFilmRand(cell.x, cell.y + 1, seed, channel);
-    float d = scopeFilmRand(cell.x + 1, cell.y + 1, seed, channel);
-    return mix(mix(a, b, smoothFraction.x), mix(c, d, smoothFraction.x), smoothFraction.y);
-}
-
-inline float3 sampleScopeFilmEdgeBlur(
-    texture2d<half, access::sample> source,
-    float2 uv,
-    float strength
-) {
-    constexpr sampler blurSampler(filter::linear, mip_filter::linear, address::clamp_to_edge);
-    float2 sourceSize = float2(source.get_width(), source.get_height());
-    float minimumDimension = max(min(sourceSize.x, sourceSize.y), 1.0);
-    float radiusPixels = mix(1.5, minimumDimension * 0.022, strength * strength);
-    float2 radius = radiusPixels / max(sourceSize, float2(1.0));
-    float maxLevel = float(source.get_num_mip_levels() - 1);
-    float lod = clamp(mix(0.5, 2.5, strength), 0.0, maxLevel);
-
-    float3 result = float3(source.sample(blurSampler, uv, level(lod)).rgb) * 0.16;
-    float2 inner = radius * 0.45;
-    result += float3(source.sample(blurSampler, uv + float2( inner.x, 0.0), level(lod)).rgb) * 0.09;
-    result += float3(source.sample(blurSampler, uv + float2(-inner.x, 0.0), level(lod)).rgb) * 0.09;
-    result += float3(source.sample(blurSampler, uv + float2(0.0,  inner.y), level(lod)).rgb) * 0.09;
-    result += float3(source.sample(blurSampler, uv + float2(0.0, -inner.y), level(lod)).rgb) * 0.09;
-    float2 diagonal = radius * 0.55;
-    result += float3(source.sample(blurSampler, uv + float2( diagonal.x,  diagonal.y), level(lod)).rgb) * 0.07;
-    result += float3(source.sample(blurSampler, uv + float2(-diagonal.x,  diagonal.y), level(lod)).rgb) * 0.07;
-    result += float3(source.sample(blurSampler, uv + float2( diagonal.x, -diagonal.y), level(lod)).rgb) * 0.07;
-    result += float3(source.sample(blurSampler, uv + float2(-diagonal.x, -diagonal.y), level(lod)).rgb) * 0.07;
-    result += float3(source.sample(blurSampler, uv + float2( radius.x, 0.0), level(lod)).rgb) * 0.05;
-    result += float3(source.sample(blurSampler, uv + float2(-radius.x, 0.0), level(lod)).rgb) * 0.05;
-    result += float3(source.sample(blurSampler, uv + float2(0.0,  radius.y), level(lod)).rgb) * 0.05;
-    result += float3(source.sample(blurSampler, uv + float2(0.0, -radius.y), level(lod)).rgb) * 0.05;
-    return result;
+    return applySharedColorTransform(input, node, colorLUTs);
 }
 
 inline float3 applyScopeFilm(
@@ -724,63 +130,38 @@ inline float3 applyScopeFilm(
     constant ScopeEditParams &params,
     texture2d<half, access::sample> source
 ) {
-    float3 rgb = input;
-    constexpr sampler mipSampler(filter::linear, mip_filter::linear, address::clamp_to_edge);
-    float maxLevel = float(source.get_num_mip_levels() - 1);
-    if (params.filmEdgeBlur > 0.0) {
-        float3 blurred = sampleScopeFilmEdgeBlur(source, uv, params.filmEdgeBlur);
-        float2 edgeCoord = abs(uv - 0.5) * 2.0;
-        float edge = smoothstep(mix(0.90, 0.46, params.filmEdgeBlur), 1.0,
-                                max(edgeCoord.x, edgeCoord.y));
-        rgb = mix(rgb, blurred, edge * params.filmEdgeBlur);
+    float2 sourceSize = float2(source.get_width(), source.get_height());
+    return applySharedFilmEmulation(input, source, uv, sourceSize, params);
+}
+
+inline float3 applyScopeMaskNode(
+    float3 rgb,
+    float2 uv,
+    constant ScopeEditParams &params,
+    constant MaskParams &mask,
+    texture2d_array<half, access::sample> colorLUTs,
+    texture2d_array<half, access::sample> brushAlpha
+) {
+    if (mask.maskType == 3u) {
+        float3 transformed = applyScopeColorTransform(rgb, mask, colorLUTs);
+        return mix(rgb, transformed, clamp(mask.amount, 0.0, 1.0));
     }
-    if (params.filmBloom > 0.0) {
-        float mipLevel = clamp(mix(3.5, 7.0, params.filmBloom), 0.0, maxLevel);
-        float3 blurred = float3(source.sample(mipSampler, uv, level(mipLevel)).rgb);
-        rgb += max(blurred - 0.35, 0.0) * (0.28 * params.filmBloom);
+    float weight;
+    if (mask.maskType == 2u) {
+        weight = clamp(mask.amount, 0.0, 1.0);
+    } else if (mask.maskType == 1u) {
+        constexpr sampler brushSampler(filter::linear, address::clamp_to_edge);
+        weight = float(brushAlpha.sample(brushSampler, uv, mask.brushLayer).r);
+        if (mask.inverted > 0.5) weight = 1.0 - weight;
+        weight *= clamp(mask.amount, 0.0, 1.0);
+    } else {
+        weight = applyScopeMaskWeight(mask, uv, params.sourceSize);
     }
-    if (params.filmHalation > 0.0) {
-        float mipLevel = clamp(mix(3.0, 6.0, params.filmHalation), 0.0, maxLevel);
-        float3 blurred = float3(source.sample(mipSampler, uv, level(mipLevel)).rgb);
-        float halo = max(dot(blurred, float3(0.2126, 0.7152, 0.0722))
-                         - dot(rgb, float3(0.2126, 0.7152, 0.0722)) * 0.55 - 0.12, 0.0);
-        rgb += float3(1.0, 0.20, 0.035) * halo * (0.55 * params.filmHalation);
+    if (weight < 0.001) return rgb;
+    if ((mask.activeFlags & (1u << 8)) != 0u && mask.anonymizerBlackOut > 0.5) {
+        return mix(rgb, float3(0.0), weight);
     }
-    if (params.filmVignette != 0.0) {
-        float radial = length((uv - 0.5) * 2.0) * 0.70710678;
-        float absVal = abs(params.filmVignette);
-        float vignette = smoothstep(mix(0.92, 0.05, absVal), 1.0, radial);
-        float amount = (0.80 * absVal + 0.60 * absVal * absVal);
-        if (params.filmVignette > 0.0) {
-            rgb *= 1.0 + vignette * amount;
-        } else {
-            rgb *= 1.0 - vignette * amount;
-        }
-    }
-    if (params.filmGrain > 0.0) {
-        float2 pixel = uv * float2(source.get_width(), source.get_height());
-        float grainScale = mix(0.9, 3.4, params.filmGrainCoarseness);
-        float fineA = scopeFilmValueNoise(
-            pixel / grainScale, 0xA341316Cu, 0u
-        ) * 2.0 - 1.0;
-        float fineB = scopeFilmValueNoise(
-            pixel / grainScale + float2(19.7, -7.3), 0xC8013EA4u, 1u
-        ) * 2.0 - 1.0;
-        float clump = scopeFilmValueNoise(
-            pixel / (grainScale * 2.5), 0xAD90777Du, 2u
-        ) * 2.0 - 1.0;
-        float lumaNoise = fineA * 0.42 + fineB * 0.42 + clump * 0.22;
-        float3 chroma = float3(
-            scopeFilmValueNoise(pixel / grainScale + float2(3.1, 8.2), 0xE1B3A57Fu, 3u),
-            scopeFilmValueNoise(pixel / grainScale + float2(-5.4, 2.7), 0x7C5F9E21u, 4u),
-            scopeFilmValueNoise(pixel / grainScale + float2(11.0, -9.3), 0x2A9D3B6Eu, 5u)
-        ) * 2.0 - 1.0;
-        float3 noise = mix(float3(lumaNoise), chroma, 0.22);
-        float luma = max(dot(rgb, float3(0.2126, 0.7152, 0.0722)), 0.0);
-        float response = mix(1.0, 0.18, smoothstep(0.05, 0.95, clamp(luma, 0.0, 1.0)));
-        rgb *= exp2(noise * response * (0.85 * params.filmGrain));
-    }
-    return max(rgb, 0.0);
+    return mix(rgb, applyScopeMaskColor(rgb, mask), weight);
 }
 
 inline float3 applyEditLayers(
@@ -790,30 +171,22 @@ inline float3 applyEditLayers(
     texture2d<half, access::sample> source,
     texture1d<float, access::sample> toneLUT,
     texture2d_array<half, access::sample> colorLUTs,
+    texture2d_array<half, access::sample> brushAlpha,
     constant MaskParams *masks,
     constant HSLParams &hslParams,
     constant uint *order)
 {
     if (params.orderCount == 0) {
+        if ((params.activeFlags & (1u << 5)) != 0u && params.anonymizerBlackOut > 0.5) {
+            return float3(0.0);
+        }
         rgb = applyScopeGlobal(rgb, params, toneLUT, hslParams);
         if (params.activeFlags & ((1u << 8) | (1u << 9))) {
             rgb = applyScopeSpatialDetail(rgb, params, source, uv);
         }
         rgb = applyScopeFilm(rgb, uv, params, source);
         for (uint m = 0; m < params.maskCount && m < 8; m++) {
-            if (masks[m].maskType == 3u) {
-                float3 transformed = applyScopeColorTransform(rgb, masks[m], colorLUTs);
-                rgb = mix(rgb, transformed, clamp(masks[m].amount, 0.0, 1.0));
-                continue;
-            }
-            if (masks[m].maskType == 2u) {
-                rgb = mix(rgb, applyScopeMaskColor(rgb, masks[m]),
-                          clamp(masks[m].amount, 0.0, 1.0));
-                continue;
-            }
-            float weight = applyScopeMaskWeight(masks[m], uv, params.sourceSize);
-            if (weight < 0.001) continue;
-            rgb = mix(rgb, applyScopeMaskColor(rgb, masks[m]), weight);
+            rgb = applyScopeMaskNode(rgb, uv, params, masks[m], colorLUTs, brushAlpha);
         }
         return rgb;
     }
@@ -821,6 +194,9 @@ inline float3 applyEditLayers(
     for (uint k = 0; k < params.orderCount; k++) {
         uint entry = order[params.orderOffset + k];
         if (entry == 0xFFFFFFFFu) {
+            if ((params.activeFlags & (1u << 5)) != 0u && params.anonymizerBlackOut > 0.5) {
+                return float3(0.0);
+            }
             rgb = applyScopeGlobal(rgb, params, toneLUT, hslParams);
             if (params.activeFlags & ((1u << 8) | (1u << 9))) {
                 rgb = applyScopeSpatialDetail(rgb, params, source, uv);
@@ -831,19 +207,7 @@ inline float3 applyEditLayers(
             // color here instead of accidentally treating a watermark entry as Global.
             continue;
         } else if (entry < params.maskCount) {
-            if (masks[entry].maskType == 3u) {
-                float3 transformed = applyScopeColorTransform(rgb, masks[entry], colorLUTs);
-                rgb = mix(rgb, transformed, clamp(masks[entry].amount, 0.0, 1.0));
-                continue;
-            }
-            if (masks[entry].maskType == 2u) {
-                rgb = mix(rgb, applyScopeMaskColor(rgb, masks[entry]),
-                          clamp(masks[entry].amount, 0.0, 1.0));
-                continue;
-            }
-            float weight = applyScopeMaskWeight(masks[entry], uv, params.sourceSize);
-            if (weight < 0.001) continue;
-            rgb = mix(rgb, applyScopeMaskColor(rgb, masks[entry]), weight);
+            rgb = applyScopeMaskNode(rgb, uv, params, masks[entry], colorLUTs, brushAlpha);
         }
     }
     return rgb;
@@ -856,11 +220,12 @@ inline float3 applyEdits(
     texture2d<half, access::sample> source,
     texture1d<float, access::sample> toneLUT,
     texture2d_array<half, access::sample> colorLUTs,
+    texture2d_array<half, access::sample> brushAlpha,
     constant MaskParams *masks,
     constant HSLParams &hslParams,
     constant uint *order)
 {
-    rgb = applyEditLayers(rgb, uv, params, source, toneLUT, colorLUTs, masks, hslParams, order);
+    rgb = applyEditLayers(rgb, uv, params, source, toneLUT, colorLUTs, brushAlpha, masks, hslParams, order);
     // Final SDR output transform, as in the preview's presentation pass. Without it the scopes
     // showed the un-rolled-off chain in SDR mode, so toggling HDR barely moved them while the
     // preview visibly regained saturated highlights.
@@ -882,6 +247,7 @@ kernel void waveformAccumulate(
     texture2d<half, access::sample> source [[texture(0)]],
     texture1d<float, access::sample> toneLUT [[texture(1)]],
     texture2d_array<half, access::sample> colorLUTs [[texture(2)]],
+    texture2d_array<half, access::sample> brushAlpha [[texture(3)]],
     device atomic_uint *bins [[buffer(0)]],
     constant ScopeEditParams &editParams [[buffer(1)]],
     constant ScopeParams &scopeParams [[buffer(2)]],
@@ -901,7 +267,7 @@ kernel void waveformAccumulate(
     constexpr sampler bilinear(filter::linear, address::clamp_to_edge);
     half4 color = source.sample(bilinear, uv);
     float3 rgb = float3(color.rgb);
-    rgb = applyEdits(rgb, uv, editParams, source, toneLUT, colorLUTs, masks, hslParams, order);
+    rgb = applyEdits(rgb, uv, editParams, source, toneLUT, colorLUTs, brushAlpha, masks, hslParams, order);
 
     int levels = int(scopeParams.levels);
     int level;
@@ -1066,6 +432,7 @@ kernel void paradeAccumulate(
     texture2d<half, access::sample> source [[texture(0)]],
     texture1d<float, access::sample> toneLUT [[texture(1)]],
     texture2d_array<half, access::sample> colorLUTs [[texture(2)]],
+    texture2d_array<half, access::sample> brushAlpha [[texture(3)]],
     device atomic_uint *bins [[buffer(0)]],
     constant ScopeEditParams &editParams [[buffer(1)]],
     constant ScopeParams &scopeParams [[buffer(2)]],
@@ -1087,7 +454,7 @@ kernel void paradeAccumulate(
     constexpr sampler bilinear(filter::linear, address::clamp_to_edge);
     half4 color = source.sample(bilinear, uv);
     float3 rgb = float3(color.rgb);
-    rgb = applyEdits(rgb, uv, editParams, source, toneLUT, colorLUTs, masks, hslParams, order);
+    rgb = applyEdits(rgb, uv, editParams, source, toneLUT, colorLUTs, brushAlpha, masks, hslParams, order);
 
     // Convert linear → sRGB before binning (matches CPU scope path)
     float r = linearToSRGB(saturate(rgb.r));
@@ -1241,6 +608,7 @@ kernel void vectorscopeAccumulate(
     texture2d<half, access::sample> source [[texture(0)]],
     texture1d<float, access::sample> toneLUT [[texture(1)]],
     texture2d_array<half, access::sample> colorLUTs [[texture(2)]],
+    texture2d_array<half, access::sample> brushAlpha [[texture(3)]],
     device atomic_uint *bins [[buffer(0)]],
     constant ScopeEditParams &editParams [[buffer(1)]],
     constant ScopeParams &scopeParams [[buffer(2)]],
@@ -1260,7 +628,7 @@ kernel void vectorscopeAccumulate(
     constexpr sampler bilinear(filter::linear, address::clamp_to_edge);
     half4 color = source.sample(bilinear, uv);
     float3 rgb = float3(color.rgb);
-    rgb = applyEdits(rgb, uv, editParams, source, toneLUT, colorLUTs, masks, hslParams, order);
+    rgb = applyEdits(rgb, uv, editParams, source, toneLUT, colorLUTs, brushAlpha, masks, hslParams, order);
 
     // Convert linear → sRGB before CbCr computation (matches CPU scope path), keeping
     // out-of-sRGB and HDR chroma that the extended-range preview displays.
@@ -1434,32 +802,11 @@ constant float3x3 rec2020toXYZ = float3x3(
     float3(0.1688810, 0.0593017, 1.0609851)
 );
 
-// sRGB -> Display P3 (for gamut clipping)
-constant float3x3 sRGBtoP3 = float3x3(
-    float3( 0.8225929,  0.0331995,  0.0170854),
-    float3( 0.1775339,  0.9667835,  0.0723957),
-    float3(-0.0000000,  0.0000000,  0.9103014)
-);
-
-// sRGB -> Rec.2020 (for gamut clipping)
-constant float3x3 sRGBtoRec2020 = float3x3(
-    float3( 0.6275037,  0.0691084,  0.0163940),
-    float3( 0.3292755,  0.9195192,  0.0880112),
-    float3( 0.0433027,  0.0113596,  0.8953803)
-);
-
 // Adobe RGB (1998) linear -> XYZ (D65)
 constant float3x3 adobeRGBtoXYZ = float3x3(
     float3(0.5767309, 0.2973769, 0.0270343),
     float3(0.1855540, 0.6273491, 0.0706872),
     float3(0.1881852, 0.0752741, 0.9911085)
-);
-
-// sRGB -> Adobe RGB (for gamut clipping)
-constant float3x3 sRGBtoAdobeRGB = float3x3(
-    float3( 0.7151522,  0.0000000,  0.0000000),
-    float3( 0.2848478,  0.9998940,  0.0411493),
-    float3( 0.0000000,  0.0000000,  0.9587507)
 );
 
 // XYZ -> sRGB (for background color)
@@ -1580,6 +927,7 @@ kernel void chromaticityAccumulate(
     texture2d<half, access::sample> source [[texture(0)]],
     texture1d<float, access::sample> toneLUT [[texture(1)]],
     texture2d_array<half, access::sample> colorLUTs [[texture(2)]],
+    texture2d_array<half, access::sample> brushAlpha [[texture(3)]],
     device atomic_uint *bins [[buffer(0)]],
     constant ScopeEditParams &editParams [[buffer(1)]],
     constant ScopeParams &scopeParams [[buffer(2)]],
@@ -1600,7 +948,7 @@ kernel void chromaticityAccumulate(
     constexpr sampler bilinear(filter::linear, address::clamp_to_edge);
     half4 color = source.sample(bilinear, uv);
     float3 rgb = float3(color.rgb);
-    rgb = applyEdits(rgb, uv, editParams, source, toneLUT, colorLUTs, masks, hslParams, order);
+    rgb = applyEdits(rgb, uv, editParams, source, toneLUT, colorLUTs, brushAlpha, masks, hslParams, order);
 
     // Work in linear space for chromaticity — do NOT apply linearToSRGB
     float3 linearRGB = rgb;
@@ -1616,15 +964,15 @@ kernel void chromaticityAccumulate(
             linearRGB = clamp(linearRGB, 0.0, gamutHi);
         } else if (scopeParams.targetGamut == 1) {
             // Display P3: convert, clamp, use P3 XYZ matrix
-            linearRGB = clamp(sRGBtoP3 * linearRGB, 0.0, gamutHi);
+            linearRGB = clamp(kSRGBtoP3 * linearRGB, 0.0, gamutHi);
             xyzMat = p3toXYZ;
         } else if (scopeParams.targetGamut == 2) {
             // Rec.2020: convert, clamp, use Rec.2020 XYZ matrix
-            linearRGB = clamp(sRGBtoRec2020 * linearRGB, 0.0, gamutHi);
+            linearRGB = clamp(kSRGBtoRec2020 * linearRGB, 0.0, gamutHi);
             xyzMat = rec2020toXYZ;
         } else {
             // Adobe RGB: convert, clamp, use Adobe RGB XYZ matrix
-            linearRGB = clamp(sRGBtoAdobeRGB * linearRGB, 0.0, gamutHi);
+            linearRGB = clamp(kSRGBtoAdobeRGB * linearRGB, 0.0, gamutHi);
             xyzMat = adobeRGBtoXYZ;
         }
     }
@@ -1661,28 +1009,22 @@ kernel void chromaticityAccumulate(
 }
 
 // ============================================================
-// Chromaticity Render
+// Chromaticity Static Background (cached per targetGamut/displayGamut)
 // ============================================================
 
-kernel void chromaticityRender(
-    texture2d<half, access::write> output [[texture(0)]],
-    device uint *bins [[buffer(0)]],
-    constant ScopeParams &params [[buffer(1)]],
-    constant uint &maxCount [[buffer(2)]],
+kernel void chromaticityBackground(
+    texture2d<half, access::write> background [[texture(0)]],
+    constant ScopeParams &params [[buffer(0)]],
     uint2 gid [[thread_position_in_grid]])
 {
     uint outW = params.outputWidth;
     uint outH = params.outputHeight;
     if (gid.x >= outW || gid.y >= outH) return;
 
-    uint pixelCount = outW * outH;
-
-    // Compute CIE xy for this pixel
     float cx = xyMin + (float(gid.x) + 0.5) / float(outW) * xyRange;
     float cy = xyMin + (float(outH - 1 - gid.y) + 0.5) / float(outH) * xyRange;
     float2 xyPos = float2(cx, cy);
 
-    // Background: dim colorful CIE diagram inside spectral locus
     float3 bg = float3(0);
     if (isInsideLocus(xyPos) && cy > 0.001) {
         float Y = 0.5;
@@ -1695,7 +1037,6 @@ kernel void chromaticityRender(
         bg = srgb * 0.12;
     }
 
-    // Spectral locus outline
     float minLocusDist = 1e10;
     for (uint i = 0; i < spectralLocusCount; i++) {
         uint j = (i + 1) % spectralLocusCount;
@@ -1708,20 +1049,15 @@ kernel void chromaticityRender(
         bg = max(bg, float3(0.25 * blend * 0.8));
     }
 
-    // Gamut triangles
-    // sRGB primaries
     float2 sRGBTri[3] = { float2(0.640, 0.330), float2(0.300, 0.600), float2(0.150, 0.060) };
-    // Display P3 primaries
     float2 p3Tri[3] = { float2(0.680, 0.320), float2(0.265, 0.690), float2(0.150, 0.060) };
-    // Rec.2020 primaries
     float2 r2020Tri[3] = { float2(0.708, 0.292), float2(0.170, 0.797), float2(0.131, 0.046) };
-    // Adobe RGB primaries (shares R and B with sRGB, different G)
     float2 adobeTri[3] = { float2(0.640, 0.330), float2(0.210, 0.710), float2(0.150, 0.060) };
 
     struct GamutInfo {
         float2 verts[3];
         float3 color;
-        uint gamutId;  // 0=sRGB, 1=P3, 2=Rec2020, 3=AdobeRGB
+        uint gamutId;
     };
 
     GamutInfo gamuts[4];
@@ -1730,7 +1066,6 @@ kernel void chromaticityRender(
     gamuts[2] = { { adobeTri[0], adobeTri[1], adobeTri[2] }, float3(0.6, 0.9, 0.4), 3 };
     gamuts[3] = { { sRGBTri[0], sRGBTri[1], sRGBTri[2] }, float3(0.8, 0.8, 0.8), 0 };
 
-    // Display gamut indicator: fill and enhanced outline showing the display's gamut capability
     if (params.displayGamut != 0 && params.displayGamut != params.targetGamut) {
         float2 dispTri[3];
         if (params.displayGamut == 1) { dispTri[0] = p3Tri[0]; dispTri[1] = p3Tri[1]; dispTri[2] = p3Tri[2]; }
@@ -1746,7 +1081,6 @@ kernel void chromaticityRender(
     for (int g = 0; g < 4; g++) {
         bool isTarget = (gamuts[g].gamutId == params.targetGamut);
         bool isDisplay = (gamuts[g].gamutId == params.displayGamut) && !isTarget;
-        // Dim sRGB when a wider gamut is active (target or display) so it doesn't compete visually
         bool widerGamutActive = (params.targetGamut != 0 || params.displayGamut != 0);
         bool dimSRGB = (gamuts[g].gamutId == 0 && widerGamutActive);
         float alpha = dimSRGB ? 0.12 : (isTarget ? 0.7 : (isDisplay ? 0.55 : 0.3));
@@ -1764,16 +1098,35 @@ kernel void chromaticityRender(
         }
     }
 
-    // D65 white point crosshair
     float2 d65 = float2(0.3127, 0.3290);
-    float d65DistX = abs(cx - d65.x);
-    float d65DistY = abs(cy - d65.y);
-    float d65PxX = d65DistX / xyRange * float(outW);
-    float d65PxY = d65DistY / xyRange * float(outH);
+    float d65PxX = abs(cx - d65.x) / xyRange * float(outW);
+    float d65PxY = abs(cy - d65.y) / xyRange * float(outH);
     float armLen = 5.0;
     if ((d65PxX < 0.6 && d65PxY < armLen) || (d65PxY < 0.6 && d65PxX < armLen)) {
         bg = max(bg, float3(0.56));
     }
+
+    background.write(half4(half3(bg), 1.0h), gid);
+}
+
+// ============================================================
+// Chromaticity Render
+// ============================================================
+
+kernel void chromaticityRender(
+    texture2d<half, access::write> output [[texture(0)]],
+    texture2d<half, access::read> background [[texture(1)]],
+    device uint *bins [[buffer(0)]],
+    constant ScopeParams &params [[buffer(1)]],
+    constant uint &maxCount [[buffer(2)]],
+    uint2 gid [[thread_position_in_grid]])
+{
+    uint outW = params.outputWidth;
+    uint outH = params.outputHeight;
+    if (gid.x >= outW || gid.y >= outH) return;
+
+    uint pixelCount = outW * outH;
+    float3 bg = float3(background.read(gid).rgb);
 
     // Bin lookup (Y is NOT flipped for chromaticity — we stored outY directly)
     uint idx = gid.y * outW + gid.x;

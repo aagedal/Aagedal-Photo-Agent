@@ -376,6 +376,14 @@ nonisolated struct KnownPeopleManagedStoreReplacementAccess: Sendable {
 /// Replaces one already-resolved local managed root. Planning is read-only and never calls
 /// `KnownPeopleService.loadDatabase()`, whose compatibility path may migrate or garbage collect.
 actor KnownPeopleManagedStoreReplacement {
+    private let executorQueue = DispatchSerialQueue(
+        label: "com.aagedal.photo-agent.known-people-managed-replacement",
+        qos: .utility
+    )
+    nonisolated var unownedExecutor: UnownedSerialExecutor {
+        executorQueue.asUnownedSerialExecutor()
+    }
+
     private let access: KnownPeopleManagedStoreReplacementAccess
     private let fileManager = FileManager.default
 
@@ -441,6 +449,8 @@ actor KnownPeopleManagedStoreReplacement {
         let commit = KnownPeopleManagedStoreCommitFlag()
         var recovery: URL?
         var installedState: KnownPeopleManagedStoreState?
+        var asyncLockKey: String?
+        let result: KnownPeopleManagedStoreReplacementResult
         do {
             guard decision == plan.requiredDecision else { throw KnownPeopleManagedStoreFailure.wrongDecision }
             try validateLocal(currentRoute)
@@ -456,6 +466,7 @@ actor KnownPeopleManagedStoreReplacement {
 
             let root = normalized(currentRoute.rootURL)
             let parentURL = root.deletingLastPathComponent().resolvingSymlinksInPath().standardizedFileURL
+            asyncLockKey = await KnownPeoplePackageParentAsyncLockRegistry.shared.acquire(for: parentURL)
             let transaction = try KnownPeoplePackageWriterFilesystem.openParent(parentURL)
             guard let heldRoot = try KnownPeoplePackageWriterFilesystem.openDirectory(transaction, root.lastPathComponent),
                   heldRoot.identity.sameDirectory(as: plan.inventory.rootIdentity) else {
@@ -531,15 +542,19 @@ actor KnownPeopleManagedStoreReplacement {
                 }
                 throw error
             }
-            return .init(committed: true, revision: plan.snapshot.manifest.revision,
+            result = .init(committed: true, revision: plan.snapshot.manifest.revision,
                 recoveryDirectory: recovery, installedState: installedState, failure: nil,
                 wasCancelled: false)
         } catch {
-            return .init(committed: commit.isCommitted, revision: commit.isCommitted ? plan.snapshot.manifest.revision : nil,
+            result = .init(committed: commit.isCommitted, revision: commit.isCommitted ? plan.snapshot.manifest.revision : nil,
                 recoveryDirectory: recovery, installedState: installedState,
                 failure: error is CancellationError ? nil : error.localizedDescription,
                 wasCancelled: error is CancellationError)
         }
+        if let asyncLockKey {
+            await KnownPeoplePackageParentAsyncLockRegistry.shared.release(key: asyncLockKey)
+        }
+        return result
     }
 
     /// Exact bytes retained under the managed root for byte-for-byte package re-export.

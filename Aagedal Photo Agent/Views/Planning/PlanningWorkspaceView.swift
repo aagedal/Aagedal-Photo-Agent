@@ -665,17 +665,14 @@ struct PlanningSidebarView: View {
             state.selectedMissionID = store.missions(inDayRange: state.windowStartDay, dayCount: state.visibleDayCount).first?.id
                 ?? store.missions.first?.id
         }
-        let storeRef = store
-        let stateRef = state
-        undoManager?.registerUndo(withTarget: storeRef) { target in
-            for mission in dayMissions {
-                target.upsert(mission, syncLinkedFolders: false, touchUpdatedAt: false)
-            }
-            if let first = dayMissions.first {
-                stateRef.selectedMissionID = first.id
-            }
-        }
-        undoManager?.setActionName(dayMissions.count == 1 ? "Delete Mission" : "Delete Missions")
+        let actionName = dayMissions.count == 1 ? "Delete Mission" : "Delete Missions"
+        registerMissionRestoreUndo(
+            missions: dayMissions,
+            store: store,
+            state: state,
+            undoManager: undoManager,
+            actionName: actionName
+        )
     }
 
     private func deleteMission(id: UUID) {
@@ -685,19 +682,22 @@ struct PlanningSidebarView: View {
             state.selectedMissionID = store.missions(inDayRange: state.windowStartDay, dayCount: state.visibleDayCount).first?.id
                 ?? store.missions.first?.id
         }
-        let storeRef = store
-        let stateRef = state
-        undoManager?.registerUndo(withTarget: storeRef) { target in
-            target.upsert(deleted, syncLinkedFolders: false, touchUpdatedAt: false)
-            stateRef.selectedMissionID = deleted.id
-        }
-        undoManager?.setActionName("Delete Mission")
+        registerMissionRestoreUndo(
+            missions: [deleted],
+            store: store,
+            state: state,
+            undoManager: undoManager,
+            actionName: "Delete Mission"
+        )
     }
 
     private func schedulePreset(_ preset: QuickMissionPreset, onDay day: Date, startMinute: Int = 12 * 60) {
         let dayStart = calendar.startOfDay(for: day)
-        let start = calendar.date(byAdding: .minute, value: startMinute, to: dayStart)
-            ?? dayStart.addingTimeInterval(TimeInterval(startMinute * 60))
+        let start = MissionTrackLayouter.wallClockDate(
+            onDayStart: dayStart,
+            minuteOffset: startMinute,
+            calendar: calendar
+        )
         let created = preset.makeMission(startDate: start)
         store.upsert(created)
         state.selectedMissionID = created.id
@@ -913,6 +913,7 @@ struct PlanningWorkspaceView: View {
            let binding = missionBinding(for: missionID) {
             MissionEditorPanelView(
                 mission: binding,
+                store: store,
                 templates: templates,
                 settingsViewModel: settingsViewModel,
                 activeFolderURL: activeFolderURL,
@@ -946,8 +947,11 @@ struct PlanningWorkspaceView: View {
     private func createMissionFromPreset(_ preset: QuickMissionPreset, onDay day: Date, startMinute: Int) {
         let dayStart = calendar.startOfDay(for: day)
         let clampedStart = min(max(0, startMinute), 24 * 60 - 15)
-        let startDate = calendar.date(byAdding: .minute, value: clampedStart, to: dayStart)
-            ?? dayStart.addingTimeInterval(TimeInterval(clampedStart * 60))
+        let startDate = MissionTrackLayouter.wallClockDate(
+            onDayStart: dayStart,
+            minuteOffset: clampedStart,
+            calendar: calendar
+        )
         let maxEnd = calendar.date(byAdding: .day, value: 1, to: dayStart)
             ?? dayStart.addingTimeInterval(24 * 3600)
         var created = preset.makeMission(startDate: startDate)
@@ -1015,13 +1019,13 @@ struct PlanningWorkspaceView: View {
             state.selectedMissionID = store.missions(inDayRange: state.windowStartDay, dayCount: state.visibleDayCount).first?.id
                 ?? store.missions.first?.id
         }
-        let storeRef = store
-        let stateRef = state
-        targetUndoManager?.registerUndo(withTarget: storeRef) { target in
-            target.upsert(deleted, syncLinkedFolders: false, touchUpdatedAt: false)
-            stateRef.selectedMissionID = deleted.id
-        }
-        targetUndoManager?.setActionName("Delete Mission")
+        registerMissionRestoreUndo(
+            missions: [deleted],
+            store: store,
+            state: state,
+            undoManager: targetUndoManager,
+            actionName: "Delete Mission"
+        )
     }
 
     private func missionBinding(for id: UUID) -> Binding<PlannedMission>? {
@@ -1037,11 +1041,17 @@ struct PlanningWorkspaceView: View {
 
     private func createMission(onDay day: Date, startMinute: Int, endMinute: Int) {
         let dayStart = calendar.startOfDay(for: day)
-        let startDate = calendar.date(byAdding: .minute, value: startMinute, to: dayStart)
-            ?? dayStart.addingTimeInterval(TimeInterval(startMinute * 60))
+        let startDate = MissionTrackLayouter.wallClockDate(
+            onDayStart: dayStart,
+            minuteOffset: startMinute,
+            calendar: calendar
+        )
         let endMinutes = max(startMinute + 30, endMinute)
-        let endDate = calendar.date(byAdding: .minute, value: endMinutes, to: dayStart)
-            ?? dayStart.addingTimeInterval(TimeInterval(endMinutes * 60))
+        let endDate = MissionTrackLayouter.wallClockDate(
+            onDayStart: dayStart,
+            minuteOffset: endMinutes,
+            calendar: calendar
+        )
         let colors = MissionColorPreset.allCases
         let color = colors[store.missions.count % colors.count]
         let created = PlannedMission(
@@ -1056,6 +1066,46 @@ struct PlanningWorkspaceView: View {
 }
 
 // MARK: - Gap-Free Timeline / Metadata Editor Split Divider
+
+@MainActor
+private func registerMissionRestoreUndo(
+    missions: [PlannedMission],
+    store storeRef: MissionPlanStore,
+    state stateRef: PlanningWorkspaceState,
+    undoManager targetUndoManager: UndoManager?,
+    actionName: String
+) {
+    targetUndoManager?.registerUndo(withTarget: storeRef) { [weak targetUndoManager] target in
+        for mission in missions {
+            target.upsert(mission, syncLinkedFolders: false, touchUpdatedAt: false)
+        }
+        if let first = missions.first {
+            stateRef.selectedMissionID = first.id
+        }
+        // Register the inverse delete so Redo (⇧⌘Z) works after Undo.
+        targetUndoManager?.registerUndo(withTarget: target) { redoTarget in
+            for mission in missions {
+                redoTarget.delete(id: mission.id)
+            }
+            if let selectedID = stateRef.selectedMissionID,
+               missions.contains(where: { $0.id == selectedID }) {
+                stateRef.selectedMissionID = redoTarget.missions(
+                    inDayRange: stateRef.windowStartDay,
+                    dayCount: stateRef.visibleDayCount
+                ).first?.id ?? redoTarget.missions.first?.id
+            }
+            registerMissionRestoreUndo(
+                missions: missions,
+                store: redoTarget,
+                state: stateRef,
+                undoManager: targetUndoManager,
+                actionName: actionName
+            )
+        }
+        targetUndoManager?.setActionName(actionName)
+    }
+    targetUndoManager?.setActionName(actionName)
+}
 
 private struct PlanningTimelineSplitDivider: View {
     let currentHeight: CGFloat

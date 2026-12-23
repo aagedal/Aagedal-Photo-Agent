@@ -75,6 +75,11 @@ nonisolated enum MCPJSONValue: Codable, Equatable, Sendable {
         return value
     }
 
+    var arrayValue: [MCPJSONValue]? {
+        guard case .array(let value) = self else { return nil }
+        return value
+    }
+
     var stringValue: String? {
         guard case .string(let value) = self else { return nil }
         return value
@@ -279,8 +284,26 @@ nonisolated final class MCPProcessReservationLease: @unchecked Sendable {
 }
 
 nonisolated enum MCPProcessReservation {
+    /// Uses the per-user `0o700` Darwin temporary directory (`_CS_DARWIN_USER_TEMP_DIR`) so
+    /// another local user cannot pre-create a sticky `/private/tmp` directory and DoS leases,
+    /// while remaining consistent across the app and bundled MCP helper even if `TMPDIR` differs.
     private static var directory: String {
-        "/private/tmp/aagedal-photo-agent-reservations-\(Darwin.getuid())"
+        var buffer = [CChar](repeating: 0, count: Int(PATH_MAX))
+        let written = confstr(_CS_DARWIN_USER_TEMP_DIR, &buffer, buffer.count)
+        let base: String
+        if written > 1, written <= buffer.count {
+            let raw = String(cString: buffer)
+            base = URL(fileURLWithPath: raw, isDirectory: true)
+                .resolvingSymlinksInPath()
+                .standardizedFileURL
+                .path
+        } else {
+            base = FileManager.default.temporaryDirectory
+                .resolvingSymlinksInPath()
+                .standardizedFileURL
+                .path
+        }
+        return (base as NSString).appendingPathComponent("aagedal-photo-agent-reservations-\(Darwin.getuid())")
     }
 
     static func acquirePhoto(_ photoURL: URL) throws -> MCPProcessReservationLease {

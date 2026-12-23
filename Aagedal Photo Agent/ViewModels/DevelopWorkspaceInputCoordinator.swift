@@ -33,9 +33,22 @@ final class DevelopWorkspaceInputCoordinator {
     /// workspace. The key monitor then passes every event through untouched.
     @ObservationIgnored var isOverlayPresented = false
 
-    @ObservationIgnored private var scrollMonitor: MonitorRegistration?
-    @ObservationIgnored private var keyMonitor: MonitorRegistration?
-    @ObservationIgnored private var middleMouseMonitor: MonitorRegistration?
+    @ObservationIgnored nonisolated(unsafe) private var scrollMonitor: MonitorRegistration?
+    @ObservationIgnored nonisolated(unsafe) private var keyMonitor: MonitorRegistration?
+    @ObservationIgnored nonisolated(unsafe) private var middleMouseMonitor: MonitorRegistration?
+
+    deinit {
+        let scroll = scrollMonitor
+        let key = keyMonitor
+        let middle = middleMouseMonitor
+        if scroll != nil || key != nil || middle != nil {
+            MainActor.assumeIsolated {
+                scroll?.cancel()
+                key?.cancel()
+                middle?.cancel()
+            }
+        }
+    }
 
     var hasScrollMonitor: Bool { scrollMonitor != nil }
     var hasKeyMonitor: Bool { keyMonitor != nil }

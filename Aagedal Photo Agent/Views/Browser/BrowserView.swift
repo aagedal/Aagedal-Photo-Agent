@@ -527,7 +527,7 @@ private struct BrowserFilterPopoverContent: View {
                 }
 
                 if !Self.extraMissingFields.isEmpty {
-                    let isExpanded = showMoreMissingFields || activeExtraFieldCount > 0
+                    let isExpanded = showMoreMissingFields
                     Button {
                         withAnimation(.easeInOut(duration: 0.15)) {
                             showMoreMissingFields.toggle()
@@ -544,6 +544,11 @@ private struct BrowserFilterPopoverContent: View {
                         .foregroundStyle(.secondary)
                     }
                     .buttonStyle(.plain)
+                    .onAppear {
+                        if activeExtraFieldCount > 0 {
+                            showMoreMissingFields = true
+                        }
+                    }
 
                     if isExpanded {
                         ScrollView(.vertical) {
@@ -862,7 +867,8 @@ private struct BrowserSelectionDevelopPrefetchObserver: View {
     }
 }
 
-/// Isolated zoom slider so dragging `thumbnailScale` doesn't invalidate `BrowserView.body`.
+/// Isolated zoom slider and layout mode toggle so changing `thumbnailScale` or
+/// `gridLayoutMode` doesn't invalidate `BrowserView.body`.
 private struct BrowserThumbnailScaleSlider: View {
     @Bindable var viewModel: BrowserViewModel
 
@@ -871,19 +877,90 @@ private struct BrowserThumbnailScaleSlider: View {
             Spacer()
             HStack {
                 Spacer()
-                HStack(spacing: 4) {
-                    Image(systemName: "square.grid.3x3")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                        .accessibilityHidden(true)
-                    Slider(value: $viewModel.thumbnailScale, in: 0.5...2.0, step: 0.1)
-                        .frame(width: 120)
-                        .accessibilityLabel("Thumbnail size")
-                        .accessibilityValue("\(Int((viewModel.thumbnailScale * 100).rounded())) percent")
-                    Image(systemName: "square.grid.2x2")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                        .accessibilityHidden(true)
+                HStack(spacing: 6) {
+                    HStack(spacing: 2) {
+                        Button {
+                            viewModel.gridLayoutMode = .uniform
+                        } label: {
+                            Image(systemName: "square.grid.2x2")
+                                .font(.caption2)
+                                .foregroundStyle(viewModel.gridLayoutMode == .uniform ? Color.accentColor : Color.secondary)
+                                .padding(3)
+                                .background(
+                                    viewModel.gridLayoutMode == .uniform ? Color.accentColor.opacity(0.16) : Color.clear,
+                                    in: RoundedRectangle(cornerRadius: 4)
+                                )
+                        }
+                        .buttonStyle(.plain)
+                        .help("Uniform grid")
+                        .accessibilityLabel("Uniform grid")
+                        .accessibilityAddTraits(viewModel.gridLayoutMode == .uniform ? .isSelected : [])
+
+                        Button {
+                            viewModel.gridLayoutMode = .justified
+                        } label: {
+                            Image(systemName: "rectangle.3.group")
+                                .font(.caption2)
+                                .foregroundStyle(viewModel.gridLayoutMode == .justified ? Color.accentColor : Color.secondary)
+                                .padding(3)
+                                .background(
+                                    viewModel.gridLayoutMode == .justified ? Color.accentColor.opacity(0.16) : Color.clear,
+                                    in: RoundedRectangle(cornerRadius: 4)
+                                )
+                        }
+                        .buttonStyle(.plain)
+                        .help("Proportional rows — equal spacing by aspect ratio")
+                        .accessibilityLabel("Proportional rows")
+                        .accessibilityAddTraits(viewModel.gridLayoutMode == .justified ? .isSelected : [])
+
+                        Menu {
+                            Toggle("Show Filenames", isOn: $viewModel.showFilenames)
+
+                            Divider()
+
+                            Picker("Color Labels", selection: $viewModel.colorLabelStyle) {
+                                Text("Swatch Below Thumbnail").tag(BrowserColorLabelStyle.bar)
+                                Text("Border Around Thumbnail").tag(BrowserColorLabelStyle.border)
+                            }
+
+                            Picker("Star Ratings", selection: $viewModel.starRatingStyle) {
+                                Text("Separate Stars").tag(BrowserStarRatingStyle.stars)
+                                Text("Compact Star with Number").tag(BrowserStarRatingStyle.compact)
+                            }
+                        } label: {
+                            Image(systemName: "ellipsis.circle")
+                                .font(.caption2)
+                                .foregroundStyle(
+                                    (!viewModel.showFilenames || viewModel.colorLabelStyle != .bar || viewModel.starRatingStyle != .stars)
+                                        ? Color.accentColor
+                                        : Color.secondary
+                                )
+                                .padding(3)
+                        }
+                        .menuStyle(.borderlessButton)
+                        .menuIndicator(.hidden)
+                        .fixedSize()
+                        .help("Thumbnail display options (filenames, color labels, star ratings)")
+                        .accessibilityLabel("Thumbnail display options")
+                    }
+
+                    Divider()
+                        .frame(height: 14)
+
+                    HStack(spacing: 4) {
+                        Image(systemName: "square.grid.3x3")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                            .accessibilityHidden(true)
+                        Slider(value: $viewModel.thumbnailScale, in: 0.5...2.0, step: 0.1)
+                            .frame(width: 120)
+                            .accessibilityLabel("Thumbnail size")
+                            .accessibilityValue("\(Int((viewModel.thumbnailScale * 100).rounded())) percent")
+                        Image(systemName: "square.grid.2x2")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                            .accessibilityHidden(true)
+                    }
                 }
                 .padding(.horizontal, 8)
                 .padding(.vertical, 4)

@@ -120,15 +120,18 @@ final class DetachedScopeWindowManager {
         scopeViewModel: ScopeViewModel
     ) {
         let id = DetachedScopeWindowID(context: .develop, mode: mode)
+        let visibility = DetachedScopeWindowVisibility()
         openWindow(
             id: id,
+            visibility: visibility,
             onBecomeVisible: { [weak scopeViewModel] in
                 scopeViewModel?.requestMetalScopeRedraw()
             }
         ) {
             DetachedDevelopScopeContentView(
                 mode: mode,
-                scopeViewModel: scopeViewModel
+                scopeViewModel: scopeViewModel,
+                visibility: visibility
             )
         }
     }
@@ -142,11 +145,13 @@ final class DetachedScopeWindowManager {
             context: isSelection ? .analysisSelection : .analysisFullImage,
             mode: mode
         )
-        openWindow(id: id) {
+        let visibility = DetachedScopeWindowVisibility()
+        openWindow(id: id, visibility: visibility) {
             DetachedAnalysisScopeContentView(
                 mode: mode,
                 isSelection: isSelection,
-                source: source
+                source: source,
+                visibility: visibility
             )
         }
     }
@@ -182,6 +187,7 @@ final class DetachedScopeWindowManager {
 
     private func openWindow<Content: View>(
         id: DetachedScopeWindowID,
+        visibility: DetachedScopeWindowVisibility,
         onBecomeVisible: (@MainActor () -> Void)? = nil,
         @ViewBuilder content: () -> Content
     ) {
@@ -213,9 +219,15 @@ final class DetachedScopeWindowManager {
 
         let delegate = WindowCloseDelegate(
             onClose: { [weak self] in
+                visibility.isVisible = false
                 self?.handleWindowDidClose(id)
             },
-            onBecomeVisible: onBecomeVisible
+            onVisibilityChanged: { isVisible in
+                visibility.isVisible = isVisible
+                if isVisible {
+                    onBecomeVisible?()
+                }
+            }
         )
         window.delegate = delegate
 
@@ -261,14 +273,14 @@ final class DetachedScopeWindowManager {
 
     private final class WindowCloseDelegate: NSObject, NSWindowDelegate {
         private let onClose: @MainActor () -> Void
-        private let onBecomeVisible: (@MainActor () -> Void)?
+        private let onVisibilityChanged: (@MainActor (Bool) -> Void)?
 
         init(
             onClose: @escaping @MainActor () -> Void,
-            onBecomeVisible: (@MainActor () -> Void)? = nil
+            onVisibilityChanged: (@MainActor (Bool) -> Void)? = nil
         ) {
             self.onClose = onClose
-            self.onBecomeVisible = onBecomeVisible
+            self.onVisibilityChanged = onVisibilityChanged
         }
 
         func windowWillClose(_ notification: Notification) {
@@ -277,22 +289,34 @@ final class DetachedScopeWindowManager {
             }
         }
 
+        func windowDidMiniaturize(_ notification: Notification) {
+            MainActor.assumeIsolated {
+                onVisibilityChanged?(false)
+            }
+        }
+
         func windowDidDeminiaturize(_ notification: Notification) {
             MainActor.assumeIsolated {
-                onBecomeVisible?()
+                onVisibilityChanged?(true)
             }
         }
 
         func windowDidChangeOcclusionState(_ notification: Notification) {
-            guard let window = notification.object as? NSWindow,
-                  window.isVisible,
-                  !window.isMiniaturized,
-                  window.occlusionState.contains(.visible) else { return }
+            guard let window = notification.object as? NSWindow else { return }
+            let isVisible = window.isVisible
+                && !window.isMiniaturized
+                && window.occlusionState.contains(.visible)
             MainActor.assumeIsolated {
-                onBecomeVisible?()
+                onVisibilityChanged?(isVisible)
             }
         }
     }
+}
+
+@Observable
+@MainActor
+private final class DetachedScopeWindowVisibility {
+    var isVisible: Bool = true
 }
 
 /// Header button shared by Develop and Analysis scope cards to open a scope in its own
@@ -370,13 +394,19 @@ struct DetachedScopeWindowButton: View {
 private struct DetachedDevelopScopeContentView: View {
     let mode: ScopeViewModel.ScopeMode
     let scopeViewModel: ScopeViewModel
+    let visibility: DetachedScopeWindowVisibility
     @Environment(\.displayScale) private var displayScale
     @State private var cpuFallbackModel: ScopeViewModel
     @State private var hasAppliedInitialSize = false
 
-    init(mode: ScopeViewModel.ScopeMode, scopeViewModel: ScopeViewModel) {
+    init(
+        mode: ScopeViewModel.ScopeMode,
+        scopeViewModel: ScopeViewModel,
+        visibility: DetachedScopeWindowVisibility
+    ) {
         self.mode = mode
         self.scopeViewModel = scopeViewModel
+        self.visibility = visibility
         _cpuFallbackModel = State(
             initialValue: ScopeViewModel(
                 scopeMode: mode,
@@ -422,6 +452,11 @@ private struct DetachedDevelopScopeContentView: View {
         }
         .onChange(of: scopeViewModel.displayGamut) {
             syncCPUFallback()
+        }
+        .onChange(of: visibility.isVisible) { _, isVisible in
+            if isVisible {
+                syncCPUFallback()
+            }
         }
         .onDisappear {
             cpuFallbackModel.updateImage(nil)
@@ -519,6 +554,7 @@ private struct DetachedDevelopScopeContentView: View {
             cpuFallbackModel.updateImage(nil)
             return
         }
+        guard visibility.isVisible else { return }
         cpuFallbackModel.waveformScale = scopeViewModel.waveformScale
         cpuFallbackModel.showClippedGamut = scopeViewModel.showClippedGamut
         cpuFallbackModel.targetGamut = scopeViewModel.targetGamut
@@ -531,6 +567,7 @@ private struct DetachedAnalysisScopeContentView: View {
     let mode: ScopeViewModel.ScopeMode
     let isSelection: Bool
     let source: AnalysisDetachedScopeSource
+    let visibility: DetachedScopeWindowVisibility
     @Environment(\.displayScale) private var displayScale
     @State private var model: ScopeViewModel
     @State private var hasAppliedInitialSize = false
@@ -538,11 +575,13 @@ private struct DetachedAnalysisScopeContentView: View {
     init(
         mode: ScopeViewModel.ScopeMode,
         isSelection: Bool,
-        source: AnalysisDetachedScopeSource
+        source: AnalysisDetachedScopeSource,
+        visibility: DetachedScopeWindowVisibility
     ) {
         self.mode = mode
         self.isSelection = isSelection
         self.source = source
+        self.visibility = visibility
         _model = State(
             initialValue: ScopeViewModel(
                 scopeMode: mode,
@@ -618,7 +657,14 @@ private struct DetachedAnalysisScopeContentView: View {
         .padding(8)
         .background(Color.black)
         .onChange(of: activeRevision, initial: true) {
-            model.updateImage(activeImage)
+            if visibility.isVisible {
+                model.updateImage(activeImage)
+            }
+        }
+        .onChange(of: visibility.isVisible) { _, isVisible in
+            if isVisible {
+                model.updateImage(activeImage)
+            }
         }
         .onDisappear {
             model.updateImage(nil)

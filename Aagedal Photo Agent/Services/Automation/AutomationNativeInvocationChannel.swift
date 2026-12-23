@@ -21,7 +21,27 @@ nonisolated enum AutomationNativeInvocationChannel {
     typealias Handler = @Sendable (Request) throws -> Response
     static let maximumMessageBytes = 512
     static let maximumConnections = 4
-    static let defaultDirectory = URL(fileURLWithPath: "/private/tmp/apa-native-\(geteuid())", isDirectory: true)
+    static let defaultDirectory: URL = {
+        var buffer = [CChar](repeating: 0, count: Int(PATH_MAX))
+        let written = confstr(_CS_DARWIN_USER_TEMP_DIR, &buffer, buffer.count)
+        let candidateBase: URL
+        if written > 1, written <= buffer.count {
+            let raw = String(cString: buffer)
+            candidateBase = URL(fileURLWithPath: raw, isDirectory: true)
+                .resolvingSymlinksInPath()
+                .standardizedFileURL
+        } else {
+            candidateBase = FileManager.default.temporaryDirectory
+                .resolvingSymlinksInPath()
+                .standardizedFileURL
+        }
+        let candidate = candidateBase.appendingPathComponent("apa-native-\(geteuid())", isDirectory: true)
+        // Ensure `<dir>/review.sock` stays safely under macOS `sockaddr_un.sun_path` (104 bytes).
+        if candidate.appendingPathComponent(socketName).path.utf8.count < 98 {
+            return candidate
+        }
+        return URL(fileURLWithPath: "/private/tmp/apa-native-\(geteuid())", isDirectory: true)
+    }()
     private static let socketName = "review.sock"
     private static let ownerName = "review.owner.lock"
     /// A fixed non-sensitive readiness marker. Darwin publishes a connected

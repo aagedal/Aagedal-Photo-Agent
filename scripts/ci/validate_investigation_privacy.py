@@ -49,17 +49,17 @@ REQUIREMENTS = (
     ),
     required(
         "report UI defaults omit exact coordinates",
-        "Aagedal Photo Agent/Views/Analysis/AnalysisWorkspaceView.swift",
+        "Aagedal Photo Agent/Views/Analysis/AnalysisInspectorComponents.swift",
         r"@State\s+private\s+var\s+includeLocationCoordinates\s*=\s*false",
     ),
     required(
         "report UI defaults omit raw metadata",
-        "Aagedal Photo Agent/Views/Analysis/AnalysisWorkspaceView.swift",
+        "Aagedal Photo Agent/Views/Analysis/AnalysisInspectorComponents.swift",
         r"@State\s+private\s+var\s+includeRawMetadata\s*=\s*false",
     ),
     required(
         "report UI defaults to an offline schematic map",
-        "Aagedal Photo Agent/Views/Analysis/AnalysisWorkspaceView.swift",
+        "Aagedal Photo Agent/Views/Analysis/AnalysisInspectorComponents.swift",
         r"@State\s+private\s+var\s+mapBasemap:\s*AnalysisReportMapBasemap\s*=\s*\.schematic",
     ),
     required(

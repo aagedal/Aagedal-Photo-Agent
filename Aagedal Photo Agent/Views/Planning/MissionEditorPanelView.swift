@@ -5,6 +5,7 @@ import UniformTypeIdentifiers
 /// Inline editor displayed directly underneath the 7-day Planning timeline for the currently selected mission.
 struct MissionEditorPanelView: View {
     @Binding var mission: PlannedMission
+    var store: MissionPlanStore = .shared
     let templates: [MetadataTemplate]
     let settingsViewModel: SettingsViewModel
     let activeFolderURL: URL?
@@ -86,8 +87,10 @@ struct MissionEditorPanelView: View {
             expandedCategoryKeys = []
             lastPeopleUndoSnapshot = nil
         }
-        .onReceive(NotificationCenter.default.publisher(for: .NSUndoManagerDidUndoChange)) { _ in
-            lastPeopleUndoSnapshot = nil
+        .onReceive(NotificationCenter.default.publisher(for: .NSUndoManagerDidUndoChange)) { notification in
+            if let undoManager, notification.object as AnyObject? === undoManager {
+                lastPeopleUndoSnapshot = nil
+            }
         }
         .onReceive(NotificationCenter.default.publisher(for: .folderMissionContextDidChange)) { _ in
             linkedFolderRefreshToken &+= 1
@@ -611,7 +614,7 @@ struct MissionEditorPanelView: View {
             }
 
             Button {
-                MissionPlanStore.shared.unlinkFolder(rawPath, from: mission.id, removeFolderSidecar: true)
+                store.unlinkFolder(rawPath, from: mission.id, removeFolderSidecar: true)
             } label: {
                 Image(systemName: "xmark")
                     .font(.system(size: 9, weight: .bold))
@@ -649,8 +652,9 @@ struct MissionEditorPanelView: View {
                     if let roster = currentMission.matchConfiguration?.makeMatchRoster(for: folderURL) {
                         _ = try? await MatchRosterService.shared.save(roster, requestID: UUID())
                     }
+                    let targetStore = store
                     await MainActor.run {
-                        MissionPlanStore.shared.recordIngestedFolder(folderURL, for: currentMission.id)
+                        targetStore.recordIngestedFolder(folderURL, for: currentMission.id)
                         NotificationCenter.default.post(name: .folderMissionContextDidChange, object: folderURL)
                         linkedFolderRefreshToken &+= 1
                     }
@@ -674,7 +678,7 @@ struct MissionEditorPanelView: View {
             let missionID = mission.id
             Task {
                 do {
-                    try await MissionPlanStore.shared.relocateLinkedFolder(
+                    try await store.relocateLinkedFolder(
                         oldPath: oldPath,
                         to: newURL,
                         for: missionID
@@ -870,8 +874,6 @@ struct MissionEditorPanelView: View {
             set: { updated in
                 if let index = mission.contacts.firstIndex(where: { $0.id == id }) {
                     mission.contacts[index] = updated
-                } else {
-                    mission.contacts.append(updated)
                 }
             }
         )
@@ -1426,9 +1428,9 @@ struct MissionEditorPanelView: View {
         actionName: String,
         previousPeople: [MissionPerson]
     ) {
-        let store = MissionPlanStore.shared
+        let storeRef = store
         let targetUndoManager = undoManager
-        targetUndoManager?.registerUndo(withTarget: store) { [weak targetUndoManager] target in
+        targetUndoManager?.registerUndo(withTarget: storeRef) { [weak targetUndoManager] target in
             guard var current = target.mission(withID: missionID) else { return }
             let redoPeople = current.prioritizedPeople
             current.prioritizedPeople = previousPeople
@@ -1641,8 +1643,14 @@ struct MissionEditorPanelView: View {
 
     private func openMail(_ email: String, subject: String) {
         let cleanEmail = email.trimmingCharacters(in: .whitespacesAndNewlines)
-        let encodedSubject = subject.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""
-        if let url = URL(string: "mailto:\(cleanEmail)?subject=\(encodedSubject)") {
+        guard !cleanEmail.isEmpty else { return }
+        var components = URLComponents()
+        components.scheme = "mailto"
+        components.path = cleanEmail
+        if !subject.isEmpty {
+            components.queryItems = [URLQueryItem(name: "subject", value: subject)]
+        }
+        if let url = components.url {
             NSWorkspace.shared.open(url)
         }
     }

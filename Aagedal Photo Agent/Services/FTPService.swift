@@ -319,7 +319,10 @@ struct FTPService: Sendable {
             .appendingPathComponent(UUID().uuidString)
             .appendingPathExtension("curlrc")
         try writePrivateFile(Data(curlConfigContent(quoteCommands: quoteCommands).utf8), to: url)
-        defer { try? FileManager.default.removeItem(at: url) }
+        defer {
+            try? FileManager.default.removeItem(at: url)
+            TempCredentialFileRegistry.shared.unregister(url)
+        }
         return try await body(url.path)
     }
 

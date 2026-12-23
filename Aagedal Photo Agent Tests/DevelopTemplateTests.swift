@@ -393,6 +393,71 @@ struct DevelopTemplateTests {
         #expect(withCrop.summary == "Global • Crop")
     }
 
+    @Test("Creating a develop template through DevelopTemplateViewModel excludes crop by default")
+    @MainActor
+    func createTemplateExcludesCropByDefault() async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("apa-dev-template-default-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        let storage = DevelopTemplateStorageService(directoryURL: directory)
+        let viewModel = DevelopTemplateViewModel(storage: storage)
+        var settings = CameraRawSettings(exposure2012: 0.4)
+        settings.crop = CameraRawCrop(top: 0.1, left: 0.1, bottom: 0.9, right: 0.9, angle: 0, hasCrop: true)
+
+        let result = await viewModel.createTemplate(from: settings, name: "Default Crop Off")
+        let saved = try result.get()
+        #expect(!saved.includesCrop)
+    }
+
+    @Test("Develop templates export, preview, and import bundles cleanly while rejecting metadata bundles")
+    func developTemplateBundleExportAndImport() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("apa-dev-bundle-\(UUID().uuidString)")
+        let sourceDir = root.appendingPathComponent("source")
+        let destDir = root.appendingPathComponent("dest")
+        try FileManager.default.createDirectory(at: sourceDir, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: destDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let sourceStorage = DevelopTemplateStorageService(directoryURL: sourceDir)
+        let destStorage = DevelopTemplateStorageService(directoryURL: destDir)
+
+        let existing = DevelopTemplate(name: "Existing", settings: CameraRawSettings(exposure2012: 0.3), includesCrop: false)
+        let added = DevelopTemplate(name: "Added", settings: CameraRawSettings(contrast2012: 20), shortcutSlot: 2, includesCrop: false)
+        try sourceStorage.save(existing)
+        try sourceStorage.save(added)
+        try destStorage.save(existing)
+
+        let bundleURL = root.appendingPathComponent("AagedalDevelopTemplates.json")
+        let exportedCount = try sourceStorage.exportAll(to: bundleURL)
+        #expect(exportedCount == 2)
+
+        let preview = try destStorage.previewImport(from: bundleURL)
+        #expect(preview.bundle.templates.count == 2)
+        #expect(preview.newCount == 1)
+        #expect(preview.overwriteCount == 1)
+
+        let imported = try destStorage.importBundle(preview.bundle)
+        #expect(imported.added == 1)
+        #expect(imported.overwritten == 1)
+        let loaded = try destStorage.loadAll()
+        #expect(loaded.map(\.name) == ["Added", "Existing"])
+        #expect(loaded.first { $0.id == added.id }?.shortcutSlot == 2)
+
+        // Importing a Metadata TemplateBundle into Develop storage fails clearly instead of
+        // silently importing zero items.
+        let metadataBundleURL = root.appendingPathComponent("MetadataBundle.json")
+        let metadataEncoder = JSONEncoder()
+        metadataEncoder.dateEncodingStrategy = .iso8601
+        try metadataEncoder.encode(TemplateBundle(templates: [MetadataTemplate(name: "Caption")]))
+            .write(to: metadataBundleURL)
+        #expect(throws: Error.self) {
+            _ = try destStorage.previewImport(from: metadataBundleURL)
+        }
+    }
+
     @Test("Templates saved before crop options continue to include crop")
     func legacyTemplatesIncludeCrop() throws {
         let legacy = LegacyDevelopTemplate(

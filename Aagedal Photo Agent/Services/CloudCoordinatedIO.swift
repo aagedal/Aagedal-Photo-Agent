@@ -146,7 +146,9 @@ nonisolated enum CloudCoordinatedIO {
         guard itemExists(at: src) else { return }
         let items = try contentsOfDirectory(at: src)
         for item in items {
-            let isDir = resourceValues(at: item, forKeys: [.isDirectoryKey])?.isDirectory ?? false
+            let values = resourceValues(at: item, forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
+            if values?.isSymbolicLink == true { continue }
+            let isDir = values?.isDirectory ?? false
             let target = dst.appendingPathComponent(item.lastPathComponent)
             if isDir {
                 try mergeCopy(from: item, to: target)
@@ -168,17 +170,23 @@ nonisolated enum CloudCoordinatedIO {
         for item in items {
             let target = dst.appendingPathComponent(item.lastPathComponent)
             var isDir = false
+            var isSymlink = false
             var sourceDate: Date?
             var data: Data?
             kickDownloadIfNeeded(item)
             try coordinateRead(item, options: []) { coordinatedSrc in
-                let values = try coordinatedSrc.resourceValues(forKeys: [.isDirectoryKey, .contentModificationDateKey])
+                let values = try coordinatedSrc.resourceValues(forKeys: [
+                    .isDirectoryKey, .isSymbolicLinkKey, .contentModificationDateKey
+                ])
+                isSymlink = values.isSymbolicLink == true
+                if isSymlink { return }
                 isDir = values.isDirectory == true
                 sourceDate = values.contentModificationDate
                 if !isDir {
                     data = try Data(contentsOf: coordinatedSrc)
                 }
             }
+            if isSymlink { continue }
             if isDir {
                 try mergeCopyPreservingNewer(from: item, to: target)
                 continue
@@ -226,7 +234,7 @@ nonisolated enum CloudCoordinatedIO {
         try? fm.startDownloadingUbiquitousItem(at: url)
     }
 
-    private static func coordinateWrite(
+    static func coordinateWrite(
         _ url: URL,
         options: NSFileCoordinator.WritingOptions,
         _ body: (URL) throws -> Void

@@ -100,6 +100,23 @@ fileprivate class ZoomController {
     @ObservationIgnored var stepVideoFrameAction: ((Int) -> Void)?
     @ObservationIgnored var seekVideoAction: ((Double) -> Void)?
 
+    /// Breaks strong closures registered by `FullScreenImageView` (which itself retains this
+    /// controller) so closing full screen releases the SwiftUI state and decoded full-res bitmaps.
+    func clearActions() {
+        toggleZoomAction = nil
+        scrollZoomAction = nil
+        toggleUIAction = nil
+        toggleScalingAction = nil
+        toggleFaceRectanglesAction = nil
+        toggleEditRenderingAction = nil
+        openComparisonAction = nil
+        isVideoActive = nil
+        toggleVideoPlayPauseAction = nil
+        toggleVideoMuteAction = nil
+        stepVideoFrameAction = nil
+        seekVideoAction = nil
+    }
+
     func toggleZoom(at location: CGPoint) {
         toggleZoomAction?(location)
     }
@@ -279,12 +296,40 @@ nonisolated enum FullScreenEditRenderMode: Equatable, Hashable, Sendable {
             projected.toneCurve = nil
             projected.hslAdjustments = nil
             projected.filmEmulation = nil
-            projected.localAdjustments = nil
-            projected.layerOrder = nil
+            // Keep local masks that carry an active Anonymizer redaction, stripping their
+            // tonal/color adjustments so holding D never exposes redacted faces or regions.
+            let preservedRedactions: [MaskAdjustment] = (projected.localAdjustments ?? []).compactMap { mask in
+                guard mask.enabled, mask.anonymizer?.isEmpty == false else { return nil }
+                var redactionOnly = mask
+                redactionOnly.exposure = nil
+                redactionOnly.contrast = nil
+                redactionOnly.highlights = nil
+                redactionOnly.shadows = nil
+                redactionOnly.whites = nil
+                redactionOnly.blacks = nil
+                redactionOnly.saturation = nil
+                redactionOnly.vibrance = nil
+                redactionOnly.temperature = nil
+                redactionOnly.tint = nil
+                redactionOnly.colorTransform = nil
+                return redactionOnly
+            }
+            projected.localAdjustments = preservedRedactions.isEmpty ? nil : preservedRedactions
+            if let existingOrder = projected.layerOrder {
+                let keptMaskIDs = Set(preservedRedactions.map(\.id))
+                let filteredOrder = existingOrder.filter { ref in
+                    switch ref {
+                    case .global, .watermark: return true
+                    case .mask(let id): return keptMaskIDs.contains(id)
+                    }
+                }
+                projected.layerOrder = filteredOrder.isEmpty ? nil : filteredOrder
+            }
 
             let hasPreservedGeometryOrOverlay =
                 projected.crop?.isEffectiveCrop == true
                 || projected.anonymizer?.isEmpty == false
+                || projected.localAdjustments?.isEmpty == false
                 || projected.watermarkLayers?.isEmpty == false
             guard hasPreservedGeometryOrOverlay else { return nil }
             return FullScreenImageCache.hdrNormalized(projected, isNativeHDR: isNativeHDR)
@@ -1568,6 +1613,7 @@ struct FullScreenImageView: View {
         .onDisappear {
             zoomController?.endHoldDisableEdits()
             zoomController?.endHoldBefore()
+            zoomController?.clearActions()
             renderGeneration += 1
             fullLoadTask?.cancel()
             phase05Task?.cancel()
@@ -1576,6 +1622,8 @@ struct FullScreenImageView: View {
             manualReloadTask?.cancel()
             cancelFitViewWarmTasks()
             cachedPresentationFacts = nil
+            currentImage = nil
+            originalCGImage = nil
             videoController.stop()
             imageCache.cancelForegroundEditedPreview()
             imageCache.clearFullRes()
@@ -2797,6 +2845,7 @@ struct FullScreenImageView: View {
                 warmZoomCounterpartIfNeeded(for: url, facts: presentationFacts, activeEditRenderMode: requestedEditRenderMode)
             } else {
                 isFullResLoaded = false
+                isLoadingHires = false
                 loadFullResIfNeeded()
                 warmFitViewCounterpartsIfNeeded(for: url, facts: presentationFacts, activeEditRenderMode: requestedEditRenderMode)
             }
@@ -2905,6 +2954,7 @@ struct FullScreenImageView: View {
                         isLoadingHires = false
                     } else {
                         isFullResLoaded = false
+                        isLoadingHires = false
                         loadFullResIfNeeded()
                     }
                 }
@@ -3389,7 +3439,10 @@ struct FullScreenImageView: View {
 
     private func startFullResLoad(directForZoomSwitch: Bool) {
         // Trigger only when zoomed in
-        guard zoomScale > 1.0 else { return }
+        guard zoomScale > 1.0 else {
+            isLoadingHires = false
+            return
+        }
         cancelFitViewWarmTasks()
         guard let url = currentImageFile?.url,
               SupportedImageFormats.isViewableImage(url: url) else { return }
@@ -4889,6 +4942,7 @@ struct FullScreenPresenter: ViewModifier {
         presenterState.returnWindow = nil
         presenterState.previousFirstResponder = nil
         presenterState.previousPresentationOptions = nil
+        presenterState.zoomController?.clearActions()
         presenterState.zoomController = nil
         presenterState.dismissalShouldRestoreFocus = true
 

@@ -182,6 +182,52 @@ nonisolated enum MissionClipSnapper {
 }
 
 nonisolated enum MissionTrackLayouter {
+    /// Converts a timestamp on `dayStart` into wall-clock minutes `[0, 1440]`, avoiding ±60m
+    /// drift on DST spring-forward/fall-back days where elapsed seconds differ from wall time.
+    static func wallClockMinute(
+        for date: Date,
+        onDayStart dayStart: Date,
+        dayEnd: Date,
+        calendar: Calendar = .current
+    ) -> Int {
+        if date <= dayStart { return 0 }
+        if date >= dayEnd { return 24 * 60 }
+        let comps = calendar.dateComponents([.hour, .minute], from: date)
+        let minutes = (comps.hour ?? 0) * 60 + (comps.minute ?? 0)
+        return min(max(0, minutes), 24 * 60)
+    }
+
+    /// Resolves a wall-clock minute offset `[0, 1440]` on `dayStart` without shifting by ±1h
+    /// across DST transitions.
+    static func wallClockDate(
+        onDayStart dayStart: Date,
+        minuteOffset: Int,
+        calendar: Calendar = .current
+    ) -> Date {
+        let clamped = min(max(0, minuteOffset), 24 * 60)
+        if clamped == 24 * 60 {
+            return calendar.date(byAdding: .day, value: 1, to: dayStart)
+                ?? dayStart.addingTimeInterval(24 * 60 * 60)
+        }
+        if clamped == 0 {
+            return dayStart
+        }
+        let hour = clamped / 60
+        let minute = clamped % 60
+        if let exact = calendar.date(
+            bySettingHour: hour,
+            minute: minute,
+            second: 0,
+            of: dayStart,
+            matchingPolicy: .nextTime,
+            repeatedTimePolicy: .first
+        ) {
+            return exact
+        }
+        return calendar.date(byAdding: .minute, value: clamped, to: dayStart)
+            ?? dayStart.addingTimeInterval(TimeInterval(clamped * 60))
+    }
+
     /// Places clips on a given day into non-overlapping horizontal sub-lanes.
     static func layout(
         missions: [PlannedMission],
@@ -204,8 +250,19 @@ nonisolated enum MissionTrackLayouter {
         for mission in sorted {
             let clampedStart = max(mission.startDate, dayStart)
             let clampedEnd = min(mission.endDate, dayEnd)
-            let startMin = max(0, Int(clampedStart.timeIntervalSince(dayStart) / 60))
-            let endMin = min(24 * 60, max(startMin + 15, Int(clampedEnd.timeIntervalSince(dayStart) / 60)))
+            let startMin = wallClockMinute(
+                for: clampedStart,
+                onDayStart: dayStart,
+                dayEnd: dayEnd,
+                calendar: calendar
+            )
+            let rawEndMin = wallClockMinute(
+                for: clampedEnd,
+                onDayStart: dayStart,
+                dayEnd: dayEnd,
+                calendar: calendar
+            )
+            let endMin = min(24 * 60, max(startMin + 15, rawEndMin))
 
             var assignedLane: Int?
             for (idx, laneEnd) in laneEndMinutes.enumerated() where laneEnd <= startMin {
@@ -228,8 +285,9 @@ nonisolated enum MissionTrackLayouter {
         return (placed, max(1, laneEndMinutes.count))
     }
 
-    /// Finds flush or colliding adjacent clip pairs on a day so a rolling-edit slider can adjust
-    /// the left clip's out-point and right clip's in-point simultaneously.
+    /// Finds flush or colliding clip pairs on a day so a rolling-edit slider can adjust
+    /// the left clip's out-point and right clip's in-point simultaneously, even when a
+    /// shorter contained clip sorts between the two touching clips.
     static func seams(in clips: [PlacedMissionClip]) -> [MissionClipSeam] {
         guard clips.count >= 2 else { return [] }
         let ordered = clips.sorted {
@@ -237,25 +295,30 @@ nonisolated enum MissionTrackLayouter {
             return $0.endMinuteInDay < $1.endMinuteInDay
         }
         var result: [MissionClipSeam] = []
-        for idx in 0..<(ordered.count - 1) {
-            let left = ordered[idx]
-            let right = ordered[idx + 1]
-            let isFlush = left.endMinuteInDay == right.startMinuteInDay
-            let isColliding = left.endMinuteInDay > right.startMinuteInDay
-                && left.startMinuteInDay < right.startMinuteInDay
-                && left.endMinuteInDay < right.endMinuteInDay
-            if isFlush || isColliding {
-                let seam = MissionClipSeam(
-                    leftClipID: left.mission.id,
-                    rightClipID: right.mission.id,
-                    leftStartMinute: left.startMinuteInDay,
-                    leftEndMinute: left.endMinuteInDay,
-                    rightStartMinute: right.startMinuteInDay,
-                    rightEndMinute: right.endMinuteInDay,
-                    isOverlapping: isColliding
-                )
-                if seam.rollingBounds() != nil {
-                    result.append(seam)
+        for leftIdx in 0..<(ordered.count - 1) {
+            let left = ordered[leftIdx]
+            for rightIdx in (leftIdx + 1)..<ordered.count {
+                let right = ordered[rightIdx]
+                // Ordered by startMinuteInDay: once right starts strictly past left's end,
+                // no later clip can be flush or colliding with left.
+                if right.startMinuteInDay > left.endMinuteInDay { break }
+                let isFlush = left.endMinuteInDay == right.startMinuteInDay
+                let isColliding = left.endMinuteInDay > right.startMinuteInDay
+                    && left.startMinuteInDay < right.startMinuteInDay
+                    && left.endMinuteInDay < right.endMinuteInDay
+                if isFlush || isColliding {
+                    let seam = MissionClipSeam(
+                        leftClipID: left.mission.id,
+                        rightClipID: right.mission.id,
+                        leftStartMinute: left.startMinuteInDay,
+                        leftEndMinute: left.endMinuteInDay,
+                        rightStartMinute: right.startMinuteInDay,
+                        rightEndMinute: right.endMinuteInDay,
+                        isOverlapping: isColliding
+                    )
+                    if seam.rollingBounds() != nil {
+                        result.append(seam)
+                    }
                 }
             }
         }
@@ -753,7 +816,11 @@ struct PlanningTimelineView: View {
                     }
 
                     // Rolling-edit sliding seam indicators between touching or colliding clips
-                    let seams = MissionTrackLayouter.seams(in: laidOut.clips)
+                    // whose boundary falls inside the currently visible hours window.
+                    let seams = MissionTrackLayouter.seams(in: laidOut.clips).filter {
+                        $0.indicatorMinute >= hoursMode.startMinute
+                            && $0.indicatorMinute <= hoursMode.endMinute
+                    }
                     ForEach(seams) { seam in
                         RollingSeamHandleView(
                             seam: seam,
@@ -1111,12 +1178,11 @@ struct PlanningTimelineView: View {
     }
 
     private func date(onDay dayStart: Date, minuteOffset: Int) -> Date {
-        if minuteOffset == 24 * 60,
-           let nextDay = calendar.date(byAdding: .day, value: 1, to: dayStart) {
-            return nextDay
-        }
-        return calendar.date(byAdding: .minute, value: minuteOffset, to: dayStart)
-            ?? dayStart.addingTimeInterval(TimeInterval(minuteOffset * 60))
+        MissionTrackLayouter.wallClockDate(
+            onDayStart: dayStart,
+            minuteOffset: minuteOffset,
+            calendar: calendar
+        )
     }
 
     private func updateMissionTimes(missionID: UUID, onDay day: Date, startMinute: Int, endMinute: Int) {
@@ -1337,6 +1403,19 @@ private struct TimelineMissionClipView: View {
         Color(missionHex: placed.mission.colorHex)
     }
 
+    private var startsBeforeDay: Bool {
+        let dayStart = Calendar.current.startOfDay(for: day)
+        return placed.mission.startDate < dayStart
+    }
+
+    private var endsAfterDay: Bool {
+        let calendar = Calendar.current
+        let dayStart = calendar.startOfDay(for: day)
+        let nextDayStart = calendar.date(byAdding: .day, value: 1, to: dayStart)
+            ?? dayStart.addingTimeInterval(24 * 60 * 60)
+        return placed.mission.endDate > nextDayStart
+    }
+
     var body: some View {
         let visibleStart = max(hoursMode.startMinute, displayedStartMin)
         let visibleEnd = min(hoursMode.endMinute, displayedEndMin)
@@ -1387,11 +1466,15 @@ private struct TimelineMissionClipView: View {
             .padding(.vertical, 3)
             .frame(maxWidth: .infinity, alignment: .leading)
 
-            // Left & right resize handles
+            // Left & right resize handles (hide/disable edges anchored to another day)
             HStack {
-                resizeHandle(isLeft: true)
+                if !startsBeforeDay {
+                    resizeHandle(isLeft: true)
+                }
                 Spacer(minLength: 0)
-                resizeHandle(isLeft: false)
+                if !endsAfterDay {
+                    resizeHandle(isLeft: false)
+                }
             }
         }
         .frame(width: min(width, max(56, laneWidth - xOffset)), height: subLaneHeight - 8)
@@ -1404,6 +1487,7 @@ private struct TimelineMissionClipView: View {
             DragGesture(minimumDistance: 0, coordinateSpace: .global)
                 .onChanged { value in
                     guard hypot(value.translation.width, value.translation.height) >= 3 else { return }
+                    guard !startsBeforeDay && !endsAfterDay else { return }
                     guard placed.endMinuteInDay > hoursMode.startMinute,
                           placed.startMinuteInDay < hoursMode.endMinute else { return }
                     if !isSelected {
@@ -1411,13 +1495,15 @@ private struct TimelineMissionClipView: View {
                     }
                     let rawDelta = Int((Double(value.translation.width / max(1, laneWidth)) * Double(hoursMode.totalMinutes)).rounded())
                     let duration = placed.endMinuteInDay - placed.startMinuteInDay
+                    let moveMin = min(hoursMode.startMinute, placed.startMinuteInDay)
+                    let moveMax = max(hoursMode.endMinute, placed.endMinuteInDay)
                     let snapped = MissionClipSnapper.snapMove(
                         rawStart: placed.startMinuteInDay + rawDelta,
                         duration: duration,
                         otherClips: otherClips,
                         snapMinutes: snapMinutes,
-                        minMinute: hoursMode.startMinute,
-                        maxMinute: hoursMode.endMinute
+                        minMinute: moveMin,
+                        maxMinute: moveMax
                     )
                     previewStartMinute = snapped.start
                     previewEndMinute = snapped.start + duration
@@ -1561,27 +1647,31 @@ private struct TimelineMissionClipView: View {
                 let rawDelta = Int((Double(translationWidth / max(1, laneWidth)) * Double(hoursMode.totalMinutes)).rounded())
                 let minDuration = max(15, snapMinutes)
                 if isLeft {
+                    guard !startsBeforeDay else { return }
+                    let minBound = min(hoursMode.startMinute, placed.startMinuteInDay)
                     let maxBound = placed.endMinuteInDay - minDuration
-                    guard hoursMode.startMinute <= maxBound else { return }
+                    guard minBound <= maxBound else { return }
                     let snapped = MissionClipSnapper.snapEdge(
                         rawMinute: placed.startMinuteInDay + rawDelta,
                         otherClips: otherClips,
                         snapMinutes: snapMinutes,
-                        minBound: hoursMode.startMinute,
+                        minBound: minBound,
                         maxBound: maxBound
                     )
                     previewStartMinute = snapped.minute
                     previewEndMinute = placed.endMinuteInDay
                     onSnapGuideChanged(snapped.snappedGuideMinute)
                 } else {
+                    guard !endsAfterDay else { return }
                     let minBound = placed.startMinuteInDay + minDuration
-                    guard minBound <= hoursMode.endMinute else { return }
+                    let maxBound = max(hoursMode.endMinute, placed.endMinuteInDay)
+                    guard minBound <= maxBound else { return }
                     let snapped = MissionClipSnapper.snapEdge(
                         rawMinute: placed.endMinuteInDay + rawDelta,
                         otherClips: otherClips,
                         snapMinutes: snapMinutes,
                         minBound: minBound,
-                        maxBound: hoursMode.endMinute
+                        maxBound: maxBound
                     )
                     previewStartMinute = placed.startMinuteInDay
                     previewEndMinute = snapped.minute

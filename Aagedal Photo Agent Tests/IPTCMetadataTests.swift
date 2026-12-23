@@ -1949,6 +1949,13 @@ struct EditorialMetadataInteroperabilityTests {
         #expect(lineEndingDiff.summary == "Differs only in line breaks")
         #expect(String(lineEndingDiff.attributedXMP().characters).contains("LF↵\n"))
         #expect(String(lineEndingDiff.attributedIPTC().characters).contains("CRLF↵\n"))
+
+        let mixedTrailingDiff = DescriptionConflictDiff(
+            xmp: "Headline Oslo ",
+            iptc: "Headline Bergen"
+        )
+        #expect(!mixedTrailingDiff.isWhitespaceOnlyDifference)
+        #expect(String(mixedTrailingDiff.attributedXMP().characters).hasSuffix("Oslo·"))
     }
 
     @Test("legacy text recipes reach exact UTF-8 limits and round-trip without truncation")
@@ -5338,12 +5345,101 @@ struct BrushMaskTests {
 
         let reloaded = try #require(svc.loadSidecar(for: imageURL)?.cameraRaw?.localAdjustments?.first)
         #expect(reloaded.layerKind == .brushMask)
+        #expect(reloaded.inverted == false)
         let stroke = try #require(reloaded.brush?.strokes.first)
         #expect(abs(stroke.radius - 0.395627) < 1e-6)
         #expect(stroke.dabs.count == 2)
         #expect(abs(stroke.dabs[0].x - 0.533385) < 1e-6)
         #expect(abs(stroke.dabs[1].y - 0.442002) < 1e-6)
         #expect(reloaded.exposure.map { abs($0 - 0.8) < 1e-6 } == true)
+    }
+
+    @Test("an inverted brush mask encodes MaskInverted and round-trips through an XMP sidecar")
+    func invertedBrushMaskRoundTripsThroughSidecar() throws {
+        let svc = XMPSidecarService()
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        let imageURL = tmp.appendingPathComponent("test-inverted-brush.jpg")
+
+        var mask = MaskAdjustment(name: "Painted Inverted", inverted: true)
+        mask.exposure = -0.6
+        mask.brush = BrushMaskGeometry(strokes: [
+            BrushStroke(dabs: [
+                BrushDab(x: 0.25, y: 0.5, flow: 0.8, hardness: 0.5),
+            ], radius: 0.15, density: 1.0, erase: false)
+        ])
+
+        let corr = try #require(encodeMaskGroupBasedCorrections([mask]).first)
+        let aggregate = try #require(corr.correctionMasks?.first)
+        #expect(aggregate.fields.contains { $0.name == "MaskInverted" && $0.value == "true" })
+
+        var settings = CameraRawSettings()
+        settings.localAdjustments = [mask]
+        try svc.saveCameraRawOnly(settings, orientation: nil, for: imageURL)
+
+        let reloaded = try #require(svc.loadSidecar(for: imageURL)?.cameraRaw?.localAdjustments?.first)
+        #expect(reloaded.layerKind == .brushMask)
+        #expect(reloaded.inverted == true)
+        #expect(reloaded.exposure.map { abs($0 - (-0.6)) < 1e-6 } == true)
+
+        let roundTripped = try #require(DevelopUndoHistoryPolicy.roundTripped(settings)?.localAdjustments?.first)
+        #expect(roundTripped.inverted == true)
+    }
+
+    @Test("brush erase strokes encode MaskBlendMode=1 and round-trip through XMP sidecar")
+    func brushEraseStrokeRoundTripsThroughSidecar() throws {
+        let svc = XMPSidecarService()
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        let imageURL = tmp.appendingPathComponent("test-erase-brush.jpg")
+
+        var mask = MaskAdjustment(name: "Painted With Erase")
+        mask.exposure = 1.0
+        mask.brush = BrushMaskGeometry(strokes: [
+            BrushStroke(dabs: [BrushDab(x: 0.5, y: 0.5, flow: 1.0, hardness: 0.5)], radius: 0.2, density: 1.0, erase: false),
+            BrushStroke(dabs: [BrushDab(x: 0.5, y: 0.5, flow: 1.0, hardness: 0.5)], radius: 0.1, density: 1.0, erase: true),
+        ])
+
+        let corr = try #require(encodeMaskGroupBasedCorrections([mask]).first)
+        let aggregate = try #require(corr.correctionMasks?.first)
+        let paints = try #require(aggregate.children.first { $0.name == "Masks" }?.nodes)
+        #expect(paints.count == 2)
+        #expect(paints[0].fields.contains { $0.name == "MaskBlendMode" && $0.value == "0" })
+        #expect(paints[1].fields.contains { $0.name == "MaskBlendMode" && $0.value == "1" })
+
+        var settings = CameraRawSettings()
+        settings.localAdjustments = [mask]
+        try svc.saveCameraRawOnly(settings, orientation: nil, for: imageURL)
+
+        let reloaded = try #require(svc.loadSidecar(for: imageURL)?.cameraRaw?.localAdjustments?.first)
+        let strokes = try #require(reloaded.brush?.strokes)
+        #expect(strokes.count == 2)
+        #expect(strokes.map(\.erase) == [false, true])
+
+        let roundTripped = try #require(DevelopUndoHistoryPolicy.roundTripped(settings)?.localAdjustments?.first?.brush?.strokes)
+        #expect(roundTripped.map(\.erase) == [false, true])
+    }
+
+    @Test("parses an ACR Mask/CircularGradient with MaskInverted=true")
+    func parsesEllipseWithMaskInverted() throws {
+        let corrections: [[String: Any]] = [[
+            "\(crs)CorrectionActive": "true",
+            "\(crs)CorrectionName": "Radial Inverted",
+            "\(crs)CorrectionMasks": [[
+                "\(crs)What": "Mask/CircularGradient",
+                "\(crs)Top": "0.2",
+                "\(crs)Left": "0.2",
+                "\(crs)Bottom": "0.8",
+                "\(crs)Right": "0.8",
+                "\(crs)Flipped": "true",
+                "\(crs)MaskInverted": "true",
+            ]],
+        ]]
+        let parsed = try #require(parseMaskGroupBasedCorrections(corrections))
+        let mask = try #require(parsed.masks.first)
+        #expect(mask.inverted == true)
     }
 
     /// The core data-loss fix: an unmodeled (erase-brush) correction must survive a develop
