@@ -2579,6 +2579,19 @@ private struct AnalysisComparisonLoupeLayer: View {
     }
 }
 
+/// Computes the magnification factor needed so a lower-resolution loupe source (such as a
+/// 2048 px bounded forensic view like Noise Residual) displays the exact same spatial field
+/// of view as its full-resolution comparison peer.
+nonisolated enum AnalysisComparisonLoupeScale {
+    static func matchedScale(sourceSize: CGSize?, peerSize: CGSize?) -> CGFloat {
+        guard let sourceSize, let peerSize else { return 1 }
+        let sourceLongest = max(sourceSize.width, sourceSize.height)
+        let peerLongest = max(peerSize.width, peerSize.height)
+        guard sourceLongest > 0, peerLongest > sourceLongest else { return 1 }
+        return peerLongest / sourceLongest
+    }
+}
+
 private struct AnalysisComparisonLoupe: View {
     let normalizedDisplayPoint: CGPoint
     let primarySourcePixel: SourcePixelCoordinate
@@ -2599,6 +2612,20 @@ private struct AnalysisComparisonLoupe: View {
 
     private var pixelSize: Int {
         max(1, Int((displaySize * displayScale).rounded()))
+    }
+
+    private var primaryResolutionScale: CGFloat {
+        AnalysisComparisonLoupeScale.matchedScale(
+            sourceSize: primarySourceImage.map { CGSize(width: $0.width, height: $0.height) },
+            peerSize: comparisonSourceImage.map { CGSize(width: $0.width, height: $0.height) }
+        )
+    }
+
+    private var comparisonResolutionScale: CGFloat {
+        AnalysisComparisonLoupeScale.matchedScale(
+            sourceSize: comparisonSourceImage.map { CGSize(width: $0.width, height: $0.height) },
+            peerSize: primarySourceImage.map { CGSize(width: $0.width, height: $0.height) }
+        )
     }
 
     private var primaryCrop: ImageInspectionLoupeCrop? {
@@ -2640,7 +2667,8 @@ private struct AnalysisComparisonLoupe: View {
                 pixelCoords: "x \(primarySourcePixel.x), y \(primarySourcePixel.y)",
                 crop: primaryCrop,
                 isUnavailable: primaryIsUnavailable,
-                isBoundedPreview: primaryIsBoundedPreview
+                isBoundedPreview: primaryIsBoundedPreview,
+                resolutionScale: primaryResolutionScale
             )
 
             Divider()
@@ -2653,7 +2681,8 @@ private struct AnalysisComparisonLoupe: View {
                     : "x \(primarySourcePixel.x), y \(primarySourcePixel.y)",
                 crop: comparisonCrop,
                 isUnavailable: comparisonIsUnavailable,
-                isBoundedPreview: comparisonIsBoundedPreview
+                isBoundedPreview: comparisonIsBoundedPreview,
+                resolutionScale: comparisonResolutionScale
             )
         }
         .fixedSize()
@@ -2676,7 +2705,8 @@ private struct AnalysisComparisonLoupe: View {
         pixelCoords: String,
         crop: ImageInspectionLoupeCrop?,
         isUnavailable: Bool,
-        isBoundedPreview: Bool
+        isBoundedPreview: Bool,
+        resolutionScale: CGFloat
     ) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             VStack(alignment: .leading, spacing: 1) {
@@ -2701,14 +2731,14 @@ private struct AnalysisComparisonLoupe: View {
                 title: isBoundedPreview ? "100% preview" : "100%",
                 crop: crop,
                 isUnavailable: isUnavailable,
-                magnification: 1
+                magnification: 1 * resolutionScale
             )
 
             loupeSquare(
                 title: isBoundedPreview ? "400% preview" : "400%",
                 crop: crop,
                 isUnavailable: isUnavailable,
-                magnification: 4
+                magnification: 4 * resolutionScale
             )
         }
     }
