@@ -555,6 +555,12 @@ struct SettingsView: View {
         case .metadataFields:
             metadataSubtab = .fields
             showDestination(.metadata)
+        case .metadataTemplates:
+            selectedTemplateKind = .metadata
+            showDestination(.templates)
+        case .developTemplates:
+            selectedTemplateKind = .develop
+            showDestination(.templates)
         case .transcription: showDestination(.transcription)
         case .descriptionAssistant: showDestination(.descriptionAssistant)
         case .descriptionModels: showDestination(.descriptionModels)

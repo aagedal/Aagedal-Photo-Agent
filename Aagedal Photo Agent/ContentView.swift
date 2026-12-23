@@ -527,7 +527,7 @@ struct ContentView: View {
     @State private var pendingWriteAllC2PACount = 0
     @State private var saveTemplateName = ""
     @State private var saveDevelopTemplateName = ""
-    @State private var saveDevelopTemplateIncludesCrop = true
+    @State private var saveDevelopTemplateIncludesCrop = false
     @AppStorage(UserDefaultsKeys.metadataPanelWidth) private var metadataPanelWidth: Double = 320
     @State private var mainViewMode: MainViewMode = .browser
     @State private var didRestoreInitialWorkspaceTab = false
@@ -1219,6 +1219,11 @@ struct ContentView: View {
                                 isShowingSaveTemplateName = true
                             }
                         },
+                        onManageTemplates: {
+                            closeTemplatePalette(restoringGridFocus: false)
+                            settingsViewModel.requestedDestination = .metadataTemplates
+                            openSettings()
+                        },
                         onDismiss: {
                             closeTemplatePalette(restoringGridFocus: true)
                         }
@@ -1240,8 +1245,13 @@ struct ContentView: View {
                         },
                         onSaveNew: {
                             closeDevelopTemplatePalette()
-                            saveDevelopTemplateIncludesCrop = true
+                            saveDevelopTemplateIncludesCrop = false
                             isShowingSaveDevelopTemplateName = true
+                        },
+                        onManageTemplates: {
+                            closeDevelopTemplatePalette()
+                            settingsViewModel.requestedDestination = .developTemplates
+                            openSettings()
                         },
                         onDismiss: {
                             closeDevelopTemplatePalette()
@@ -3917,7 +3927,7 @@ struct ContentView: View {
                 Button("Cancel") {
                     isShowingSaveDevelopTemplateName = false
                     saveDevelopTemplateName = ""
-                    saveDevelopTemplateIncludesCrop = true
+                    saveDevelopTemplateIncludesCrop = false
                 }
                 .keyboardShortcut(.cancelAction)
                 Button("Save") {
@@ -3933,7 +3943,7 @@ struct ContentView: View {
                     }
                     isShowingSaveDevelopTemplateName = false
                     saveDevelopTemplateName = ""
-                    saveDevelopTemplateIncludesCrop = true
+                    saveDevelopTemplateIncludesCrop = false
                 }
                 .buttonStyle(.borderedProminent)
                 .keyboardShortcut(.defaultAction)

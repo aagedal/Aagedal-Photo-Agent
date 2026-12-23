@@ -393,6 +393,24 @@ struct DevelopTemplateTests {
         #expect(withCrop.summary == "Global • Crop")
     }
 
+    @Test("Creating a develop template through DevelopTemplateViewModel excludes crop by default")
+    @MainActor
+    func createTemplateExcludesCropByDefault() async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("apa-dev-template-default-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        let storage = DevelopTemplateStorageService(directoryURL: directory)
+        let viewModel = DevelopTemplateViewModel(storage: storage)
+        var settings = CameraRawSettings(exposure2012: 0.4)
+        settings.crop = CameraRawCrop(top: 0.1, left: 0.1, bottom: 0.9, right: 0.9, angle: 0, hasCrop: true)
+
+        let result = await viewModel.createTemplate(from: settings, name: "Default Crop Off")
+        let saved = try result.get()
+        #expect(!saved.includesCrop)
+    }
+
     @Test("Templates saved before crop options continue to include crop")
     func legacyTemplatesIncludeCrop() throws {
         let legacy = LegacyDevelopTemplate(

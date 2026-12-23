@@ -65,7 +65,7 @@ final class DevelopTemplateViewModel {
     func createTemplate(
         from settings: CameraRawSettings?,
         name: String,
-        includesCrop: Bool = true
+        includesCrop: Bool = false
     ) async -> Result<DevelopTemplate, TemplateSaveError> {
         await saveTemplate(
             DevelopTemplate(

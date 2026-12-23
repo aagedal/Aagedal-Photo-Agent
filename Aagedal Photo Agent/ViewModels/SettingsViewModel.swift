@@ -268,6 +268,8 @@ nonisolated enum SettingsDestination: Equatable, Sendable {
     case general
     case metadata
     case metadataFields
+    case metadataTemplates
+    case developTemplates
     case transcription
     case descriptionAssistant
     case descriptionModels
