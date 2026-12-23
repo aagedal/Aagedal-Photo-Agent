@@ -212,7 +212,7 @@ struct DevelopTemplatePaletteView: View {
                 }
                 Spacer()
                 if let slot = template.shortcutSlot {
-                    Text("⌃\(slot)")
+                    Text(KeyboardShortcutProfileRegistry.shared.templateShortcutDisplayName(slot: slot))
                         .font(.caption.monospaced())
                         .foregroundStyle(.tertiary)
                 }

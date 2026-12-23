@@ -78,6 +78,71 @@ nonisolated struct DevelopTemplateStorageService: Sendable {
         }
     }
 
+    // MARK: - Export / Import
+
+    @discardableResult
+    func exportAll(to destination: URL) throws -> Int {
+        let templates = try loadAll()
+        let bundle = DevelopTemplateBundle(templates: templates)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        encoder.dateEncodingStrategy = .iso8601
+        let data = try encoder.encode(bundle)
+        try data.write(to: destination, options: .atomic)
+        return templates.count
+    }
+
+    func loadBundle(from source: URL) throws -> DevelopTemplateBundle {
+        let data = try Data(contentsOf: source)
+        try EditorialJSONSchema.requireWritableVersion(
+            in: data,
+            supportedVersion: DevelopTemplateBundle.currentSchemaVersion,
+            documentName: "develop template bundle",
+            legacyKey: "version",
+            unversionedLegacyVersion: 1
+        )
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        return try decoder.decode(DevelopTemplateBundle.self, from: data)
+    }
+
+    func previewImport(from source: URL) throws -> DevelopTemplateImportPreview {
+        let bundle = try loadBundle(from: source)
+        var existingIDs = Set(try loadAll().map(\.id))
+        var newCount = 0
+        var overwriteCount = 0
+        for template in bundle.templates {
+            if existingIDs.contains(template.id) { overwriteCount += 1 } else { newCount += 1 }
+            existingIDs.insert(template.id)
+        }
+        return DevelopTemplateImportPreview(
+            source: source,
+            bundle: bundle,
+            newCount: newCount,
+            overwriteCount: overwriteCount
+        )
+    }
+
+    @discardableResult
+    func importBundle(_ bundle: DevelopTemplateBundle, overwriteByID: Bool = true) throws -> TemplateImportResult {
+        var existingIDs = Set(try loadAll().map(\.id))
+        var added = 0
+        var overwritten = 0
+        for template in bundle.templates {
+            if existingIDs.contains(template.id) {
+                if overwriteByID {
+                    try save(template)
+                    overwritten += 1
+                }
+            } else {
+                try save(template)
+                added += 1
+                existingIDs.insert(template.id)
+            }
+        }
+        return TemplateImportResult(added: added, overwritten: overwritten)
+    }
+
     func resolvedForTransaction() -> TemplateStorageScope<Self> {
         let (directory, release, unavailable) = resolvedDirectoryReportingAvailability()
         let canonical = SafePathComponent.resolvingExistingSymlinks(in: directory)

@@ -411,6 +411,53 @@ struct DevelopTemplateTests {
         #expect(!saved.includesCrop)
     }
 
+    @Test("Develop templates export, preview, and import bundles cleanly while rejecting metadata bundles")
+    func developTemplateBundleExportAndImport() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("apa-dev-bundle-\(UUID().uuidString)")
+        let sourceDir = root.appendingPathComponent("source")
+        let destDir = root.appendingPathComponent("dest")
+        try FileManager.default.createDirectory(at: sourceDir, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: destDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let sourceStorage = DevelopTemplateStorageService(directoryURL: sourceDir)
+        let destStorage = DevelopTemplateStorageService(directoryURL: destDir)
+
+        let existing = DevelopTemplate(name: "Existing", settings: CameraRawSettings(exposure2012: 0.3), includesCrop: false)
+        let added = DevelopTemplate(name: "Added", settings: CameraRawSettings(contrast2012: 20), shortcutSlot: 2, includesCrop: false)
+        try sourceStorage.save(existing)
+        try sourceStorage.save(added)
+        try destStorage.save(existing)
+
+        let bundleURL = root.appendingPathComponent("AagedalDevelopTemplates.json")
+        let exportedCount = try sourceStorage.exportAll(to: bundleURL)
+        #expect(exportedCount == 2)
+
+        let preview = try destStorage.previewImport(from: bundleURL)
+        #expect(preview.bundle.templates.count == 2)
+        #expect(preview.newCount == 1)
+        #expect(preview.overwriteCount == 1)
+
+        let imported = try destStorage.importBundle(preview.bundle)
+        #expect(imported.added == 1)
+        #expect(imported.overwritten == 1)
+        let loaded = try destStorage.loadAll()
+        #expect(loaded.map(\.name) == ["Added", "Existing"])
+        #expect(loaded.first { $0.id == added.id }?.shortcutSlot == 2)
+
+        // Importing a Metadata TemplateBundle into Develop storage fails clearly instead of
+        // silently importing zero items.
+        let metadataBundleURL = root.appendingPathComponent("MetadataBundle.json")
+        let metadataEncoder = JSONEncoder()
+        metadataEncoder.dateEncodingStrategy = .iso8601
+        try metadataEncoder.encode(TemplateBundle(templates: [MetadataTemplate(name: "Caption")]))
+            .write(to: metadataBundleURL)
+        #expect(throws: Error.self) {
+            _ = try destStorage.previewImport(from: metadataBundleURL)
+        }
+    }
+
     @Test("Templates saved before crop options continue to include crop")
     func legacyTemplatesIncludeCrop() throws {
         let legacy = LegacyDevelopTemplate(

@@ -5,53 +5,38 @@ struct DevelopTemplateListView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("Develop Templates")
-                .font(.headline)
+            HStack {
+                Text("Develop Templates")
+                    .font(.headline)
+                Spacer()
+                Button {
+                    viewModel.startEditing()
+                } label: {
+                    Image(systemName: "plus")
+                }
+                .accessibilityLabel("New develop template")
+                .help("Create a develop template")
+            }
 
             if viewModel.templates.isEmpty {
                 ContentUnavailableView(
                     "No develop templates saved",
                     systemImage: "slider.horizontal.3",
-                    description: Text("In Develop, press Command-T and choose Save Current as Template.")
+                    description: Text("In Develop, press Command-T and choose Save Current as Template, or click + to create a neutral template.")
                 )
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 List {
                     ForEach(viewModel.templates) { template in
-                        HStack {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(template.name)
-                                Text(template.summary)
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                            }
-
-                            Spacer()
-
-                            if let slot = template.shortcutSlot {
-                                Text(KeyboardShortcutProfileRegistry.shared.templateShortcutDisplayName(slot: slot))
-                                    .font(.caption.monospaced())
-                                    .foregroundStyle(.secondary)
-                            }
-
-                            Button("Edit") {
-                                viewModel.startEditing(template)
-                            }
-                            .buttonStyle(.borderless)
-                            .accessibilityLabel("Edit \(template.name)")
-                            .accessibilityIdentifier("develop-template-edit-\(template.id.uuidString)")
-
-                            Button("Move to Trash", role: .destructive) {
-                                viewModel.deleteTemplate(template)
-                            }
-                            .buttonStyle(.borderless)
-                            .accessibilityLabel("Move \(template.name) to Trash")
-                            .accessibilityIdentifier("develop-template-trash-\(template.id.uuidString)")
-                        }
-                        // Keep both native buttons available to VoiceOver and keyboard
-                        // navigation instead of allowing List to combine the row.
-                        .accessibilityElement(children: .contain)
-                        .accessibilityLabel(template.name)
+                        TemplateManagementRow(
+                            name: template.name,
+                            subtitle: template.summary,
+                            shortcutSlot: template.shortcutSlot,
+                            editAccessibilityIdentifier: "develop-template-edit-\(template.id.uuidString)",
+                            trashAccessibilityIdentifier: "develop-template-trash-\(template.id.uuidString)",
+                            onEdit: { viewModel.startEditing(template) },
+                            onTrash: { viewModel.deleteTemplate(template) }
+                        )
                     }
                 }
             }
@@ -77,7 +62,7 @@ struct DevelopTemplateEditorView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Text("Edit Develop Template")
+            Text(viewModel.isEditingExistingTemplate ? "Edit Develop Template" : "New Develop Template")
                 .font(.headline)
 
             TextField("Template Name", text: $viewModel.editingTemplate.name)

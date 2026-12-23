@@ -1,5 +1,67 @@
 import SwiftUI
 
+/// Shared row presentation for Metadata and Develop templates in Settings so both lists
+/// share the same layout, shortcut badge, icon actions, tooltips, and accessibility semantics.
+struct TemplateManagementRow: View {
+    let name: String
+    let subtitle: String
+    let shortcutSlot: Int?
+    let editAccessibilityIdentifier: String
+    let trashAccessibilityIdentifier: String
+    let onEdit: () -> Void
+    let onTrash: () -> Void
+
+    var body: some View {
+        HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(name)
+                    .font(.body)
+                Text(subtitle)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
+            Spacer()
+
+            if let shortcutSlot {
+                Text(KeyboardShortcutProfileRegistry.shared.templateShortcutDisplayName(slot: shortcutSlot))
+                    .font(.caption.monospaced())
+                    .foregroundStyle(.secondary)
+            }
+
+            Button {
+                onEdit()
+            } label: {
+                Image(systemName: "pencil")
+                    .font(.system(size: 13))
+                    .frame(width: 22, height: 22)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.borderless)
+            .help("Edit template")
+            .accessibilityLabel("Edit \(name)")
+            .accessibilityIdentifier(editAccessibilityIdentifier)
+
+            Button(role: .destructive) {
+                onTrash()
+            } label: {
+                Image(systemName: "trash")
+                    .font(.system(size: 13))
+                    .frame(width: 22, height: 22)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.borderless)
+            .help("Move to Trash")
+            .accessibilityLabel("Move \(name) to Trash")
+            .accessibilityIdentifier(trashAccessibilityIdentifier)
+        }
+        // Keep both native buttons available to VoiceOver and keyboard
+        // navigation instead of allowing List to combine the row.
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(name)
+    }
+}
+
 struct TemplateListView: View {
     @Bindable var viewModel: TemplateViewModel
     var onApply: ((MetadataTemplate) -> Void)? = nil
@@ -7,7 +69,7 @@ struct TemplateListView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Text("Templates")
+                Text("Metadata Templates")
                     .font(.headline)
                 Spacer()
                 Button {
@@ -20,41 +82,25 @@ struct TemplateListView: View {
             }
 
             if viewModel.templates.isEmpty {
-                Text("No templates saved")
-                    .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
+                ContentUnavailableView(
+                    "No metadata templates saved",
+                    systemImage: "doc.on.clipboard",
+                    description: Text("Click + to create one, or press Command-T in the Browser and choose Save Current as Template.")
+                )
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 List {
                     ForEach(viewModel.templates) { template in
-                        HStack {
-                            VStack(alignment: .leading) {
-                                Text(template.name)
-                                    .font(.body)
-                                Text("\(template.fields.count) fields")
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                            }
-
-                            Spacer()
-
-                            Button("Edit") {
-                                viewModel.startEditing(template)
-                            }
-                            .buttonStyle(.borderless)
-                            .accessibilityLabel("Edit \(template.name)")
-                            .accessibilityIdentifier("metadata-template-edit-\(template.id.uuidString)")
-
-                            Button("Move to Trash", role: .destructive) {
-                                viewModel.deleteTemplate(template)
-                            }
-                            .buttonStyle(.borderless)
-                            .accessibilityLabel("Move \(template.name) to Trash")
-                            .accessibilityIdentifier("metadata-template-trash-\(template.id.uuidString)")
-                        }
-                        // Keep both native buttons available to VoiceOver and keyboard
-                        // navigation instead of allowing List to combine the row.
-                        .accessibilityElement(children: .contain)
-                        .accessibilityLabel(template.name)
+                        let count = template.fields.count
+                        TemplateManagementRow(
+                            name: template.name,
+                            subtitle: count == 1 ? "1 field" : "\(count) fields",
+                            shortcutSlot: template.shortcutSlot,
+                            editAccessibilityIdentifier: "metadata-template-edit-\(template.id.uuidString)",
+                            trashAccessibilityIdentifier: "metadata-template-trash-\(template.id.uuidString)",
+                            onEdit: { viewModel.startEditing(template) },
+                            onTrash: { viewModel.deleteTemplate(template) }
+                        )
                     }
                 }
             }

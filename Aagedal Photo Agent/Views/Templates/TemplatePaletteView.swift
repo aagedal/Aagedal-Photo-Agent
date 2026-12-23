@@ -248,6 +248,11 @@ struct TemplatePaletteView: View {
                         .foregroundStyle(.secondary)
                 }
                 Spacer()
+                if let slot = template.shortcutSlot {
+                    Text(KeyboardShortcutProfileRegistry.shared.templateShortcutDisplayName(slot: slot))
+                        .font(.caption.monospaced())
+                        .foregroundStyle(.tertiary)
+                }
                 if index == selectedIndex {
                     Image(systemName: "return")
                         .font(.caption)

@@ -3158,27 +3158,41 @@ struct SettingsView: View {
 
             if selectedTemplateKind == .metadata {
                 TemplateListView(viewModel: templateViewModel)
-
-                GroupBox("Import / Export") {
-                    VStack(alignment: .leading, spacing: 8) {
-                        HStack {
-                            Button("Export All…") {
-                                exportTemplates()
-                            }
-                            .disabled(templateViewModel.templates.isEmpty)
-                            Button("Import…") {
-                                importTemplates()
-                            }
-                            Spacer()
-                        }
-                        Text("Exports all metadata templates as a single .json bundle, or imports templates from one. Importing merges by template, with a confirmation showing how many are new or will be overwritten.")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                    .padding(.vertical, 4)
-                }
             } else {
                 DevelopTemplateListView(viewModel: developTemplateViewModel)
+            }
+
+            GroupBox("Import / Export") {
+                let isMetadata = selectedTemplateKind == .metadata
+                let isEmpty = isMetadata
+                    ? templateViewModel.templates.isEmpty
+                    : developTemplateViewModel.templates.isEmpty
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack {
+                        Button("Export All…") {
+                            if isMetadata {
+                                exportTemplates()
+                            } else {
+                                exportDevelopTemplates()
+                            }
+                        }
+                        .disabled(isEmpty)
+                        Button("Import…") {
+                            if isMetadata {
+                                importTemplates()
+                            } else {
+                                importDevelopTemplates()
+                            }
+                        }
+                        Spacer()
+                    }
+                    Text(isMetadata
+                         ? "Exports all metadata templates as a single .json bundle, or imports templates from one. Importing merges by template, with a confirmation showing how many are new or will be overwritten."
+                         : "Exports all develop templates as a single .json bundle, or imports templates from one. Importing merges by template, with a confirmation showing how many are new or will be overwritten.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                .padding(.vertical, 4)
             }
         }
         .padding()
@@ -3190,12 +3204,31 @@ struct SettingsView: View {
         }
         .sheet(item: $templateViewModel.pendingImportPreview) { preview in
             TemplateImportConfirmationView(
-                preview: preview,
+                title: "Import Metadata Templates",
+                sourceFilename: preview.source.lastPathComponent,
+                totalCount: preview.bundle.templates.count,
+                newCount: preview.newCount,
+                overwriteCount: preview.overwriteCount,
                 onConfirm: {
                     templateViewModel.commitPendingImport()
                 },
                 onCancel: {
                     templateViewModel.cancelPendingImport()
+                }
+            )
+        }
+        .sheet(item: $developTemplateViewModel.pendingImportPreview) { preview in
+            TemplateImportConfirmationView(
+                title: "Import Develop Templates",
+                sourceFilename: preview.source.lastPathComponent,
+                totalCount: preview.bundle.templates.count,
+                newCount: preview.newCount,
+                overwriteCount: preview.overwriteCount,
+                onConfirm: {
+                    developTemplateViewModel.commitPendingImport()
+                },
+                onCancel: {
+                    developTemplateViewModel.cancelPendingImport()
                 }
             )
         }
@@ -3239,6 +3272,28 @@ struct SettingsView: View {
 
         guard panel.runModal() == .OK, let url = panel.url else { return }
         templateViewModel.preparePreview(from: url)
+    }
+
+    private func exportDevelopTemplates() {
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [.json]
+        panel.nameFieldStringValue = "AagedalDevelopTemplates.json"
+        panel.message = "Export all develop templates as a JSON bundle"
+
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        developTemplateViewModel.exportAll(to: url)
+    }
+
+    private func importDevelopTemplates() {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        panel.allowedContentTypes = [.json]
+        panel.message = "Select a develop templates bundle (.json)"
+
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        developTemplateViewModel.preparePreview(from: url)
     }
 }
 
@@ -3298,27 +3353,31 @@ private struct KnownPeoplePrivacyDisclosureView: View {
 }
 
 private struct TemplateImportConfirmationView: View {
-    let preview: TemplateImportPreview
+    let title: String
+    let sourceFilename: String
+    let totalCount: Int
+    let newCount: Int
+    let overwriteCount: Int
     let onConfirm: () -> Void
     let onCancel: () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Text("Import Templates")
+            Text(title)
                 .font(.headline)
 
             VStack(alignment: .leading, spacing: 4) {
-                Text("From: \(preview.source.lastPathComponent)")
+                Text("From: \(sourceFilename)")
                     .font(.callout)
                     .foregroundStyle(.secondary)
-                Text("\(preview.bundle.templates.count) templates in bundle")
+                Text("\(totalCount) templates in bundle")
                     .font(.callout)
-                Text("\(preview.newCount) new")
+                Text("\(newCount) new")
                     .font(.callout)
                     .foregroundStyle(.green)
-                Text("\(preview.overwriteCount) will overwrite existing templates")
+                Text("\(overwriteCount) will overwrite existing templates")
                     .font(.callout)
-                    .foregroundStyle(preview.overwriteCount > 0 ? .orange : .secondary)
+                    .foregroundStyle(overwriteCount > 0 ? .orange : .secondary)
             }
 
             HStack {
