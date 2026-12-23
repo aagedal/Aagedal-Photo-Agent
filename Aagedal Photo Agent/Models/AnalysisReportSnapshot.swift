@@ -312,6 +312,17 @@ nonisolated struct AnalysisReportEvidenceCrop: Codable, Equatable, Sendable {
     }
 }
 
+/// One zoomed true-pixel crop extracted for a visible region annotation (`rectangle`, `ellipse`, or `polygon`).
+nonisolated struct AnalysisReportAnnotationCrop: Codable, Equatable, Sendable, Identifiable {
+    let annotationID: UUID
+    let annotationKind: AnalysisAnnotationKind
+    let title: String
+    let note: String?
+    let crop: AnalysisReportEvidenceCrop
+
+    var id: UUID { annotationID }
+}
+
 /// A deep value snapshot used as the sole input to report rendering.
 ///
 /// Report generators must not retain an `AnalysisCase` or workspace model. Creating this value
@@ -336,10 +347,102 @@ nonisolated struct AnalysisReportSnapshot: Codable, Equatable, Sendable {
     let rawMetadata: [AnalysisRawMetadataEntry]
     let includedFindings: [AnalysisFinding]
     let evidenceCrop: AnalysisReportEvidenceCrop?
+    let annotationCrops: [AnalysisReportAnnotationCrop]
     let photoAnnotations: [AnalysisAnnotation]
     let timestampEvidence: [AnalysisTimestampEvidence]
     let observations: [AnalysisObservation]
     let mapEvidence: AnalysisReportMapEvidence?
+
+    private enum CodingKeys: String, CodingKey {
+        case schemaVersion
+        case id
+        case createdAt
+        case appVersion
+        case appBuild
+        case caseID
+        case caseTitle
+        case caseUpdatedAt
+        case source
+        case representation
+        case analyzerRuns
+        case sourceFacts
+        case rawMetadata
+        case includedFindings
+        case evidenceCrop
+        case annotationCrops
+        case photoAnnotations
+        case timestampEvidence
+        case observations
+        case mapEvidence
+    }
+
+    init(
+        schemaVersion: Int,
+        id: UUID,
+        createdAt: Date,
+        appVersion: String,
+        appBuild: String,
+        caseID: UUID,
+        caseTitle: String,
+        caseUpdatedAt: Date,
+        source: SourceImageRevision,
+        representation: AnalysisSourceRepresentation,
+        analyzerRuns: [AnalysisReportAnalyzerRun],
+        sourceFacts: AnalysisSourceFacts?,
+        rawMetadata: [AnalysisRawMetadataEntry],
+        includedFindings: [AnalysisFinding],
+        evidenceCrop: AnalysisReportEvidenceCrop?,
+        annotationCrops: [AnalysisReportAnnotationCrop] = [],
+        photoAnnotations: [AnalysisAnnotation],
+        timestampEvidence: [AnalysisTimestampEvidence],
+        observations: [AnalysisObservation],
+        mapEvidence: AnalysisReportMapEvidence?
+    ) {
+        self.schemaVersion = schemaVersion
+        self.id = id
+        self.createdAt = createdAt
+        self.appVersion = appVersion
+        self.appBuild = appBuild
+        self.caseID = caseID
+        self.caseTitle = caseTitle
+        self.caseUpdatedAt = caseUpdatedAt
+        self.source = source
+        self.representation = representation
+        self.analyzerRuns = analyzerRuns
+        self.sourceFacts = sourceFacts
+        self.rawMetadata = rawMetadata
+        self.includedFindings = includedFindings
+        self.evidenceCrop = evidenceCrop
+        self.annotationCrops = annotationCrops
+        self.photoAnnotations = photoAnnotations
+        self.timestampEvidence = timestampEvidence
+        self.observations = observations
+        self.mapEvidence = mapEvidence
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        schemaVersion = try container.decode(Int.self, forKey: .schemaVersion)
+        id = try container.decode(UUID.self, forKey: .id)
+        createdAt = try container.decode(Date.self, forKey: .createdAt)
+        appVersion = try container.decode(String.self, forKey: .appVersion)
+        appBuild = try container.decode(String.self, forKey: .appBuild)
+        caseID = try container.decode(UUID.self, forKey: .caseID)
+        caseTitle = try container.decode(String.self, forKey: .caseTitle)
+        caseUpdatedAt = try container.decode(Date.self, forKey: .caseUpdatedAt)
+        source = try container.decode(SourceImageRevision.self, forKey: .source)
+        representation = try container.decode(AnalysisSourceRepresentation.self, forKey: .representation)
+        analyzerRuns = try container.decode([AnalysisReportAnalyzerRun].self, forKey: .analyzerRuns)
+        sourceFacts = try container.decodeIfPresent(AnalysisSourceFacts.self, forKey: .sourceFacts)
+        rawMetadata = try container.decode([AnalysisRawMetadataEntry].self, forKey: .rawMetadata)
+        includedFindings = try container.decode([AnalysisFinding].self, forKey: .includedFindings)
+        evidenceCrop = try container.decodeIfPresent(AnalysisReportEvidenceCrop.self, forKey: .evidenceCrop)
+        annotationCrops = try container.decodeIfPresent([AnalysisReportAnnotationCrop].self, forKey: .annotationCrops) ?? []
+        photoAnnotations = try container.decode([AnalysisAnnotation].self, forKey: .photoAnnotations)
+        timestampEvidence = try container.decode([AnalysisTimestampEvidence].self, forKey: .timestampEvidence)
+        observations = try container.decode([AnalysisObservation].self, forKey: .observations)
+        mapEvidence = try container.decodeIfPresent(AnalysisReportMapEvidence.self, forKey: .mapEvidence)
+    }
 
     var counterEvidence: [AnalysisCounterEvidence] {
         AnalysisCounterEvidence.summaries(for: photoAnnotations)
@@ -460,6 +563,24 @@ nonisolated struct AnalysisReportSnapshot: Codable, Equatable, Sendable {
                 AnalysisReportEvidenceCrop(
                     originalDisplayNormalizedRect: $0,
                     source: validatedSource
+                )
+            },
+            annotationCrops: analysisCase.annotations.enumerated().compactMap { index, annotation in
+                guard annotation.isVisible,
+                      let normalizedRect = annotation.regionNormalizedRect,
+                      let crop = AnalysisReportEvidenceCrop(
+                          originalDisplayNormalizedRect: normalizedRect,
+                          source: validatedSource
+                      ) else {
+                    return nil
+                }
+                let trimmedNote = annotation.note?.trimmingCharacters(in: .whitespacesAndNewlines)
+                return AnalysisReportAnnotationCrop(
+                    annotationID: annotation.id,
+                    annotationKind: annotation.kind,
+                    title: annotation.reportTitle(layerIndex: index),
+                    note: trimmedNote?.isEmpty == false ? trimmedNote : nil,
+                    crop: crop
                 )
             },
             // Annotation order is user-authored layer order and must not be normalized away.

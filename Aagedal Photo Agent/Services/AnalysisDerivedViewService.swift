@@ -175,6 +175,56 @@ nonisolated private final class AnalysisDerivedRenderRegistry: @unchecked Sendab
     }
 }
 
+/// Lock-protected, tiny LRU cache of 8-bit luminance planes for Level Sweep so scrubbing
+/// the brightness slider can apply a 256-byte LUT synchronously without actor or GPU hops.
+nonisolated private final class AnalysisLevelSweepPlaneCache: @unchecked Sendable {
+    struct Key: Hashable, Sendable {
+        let sourceIdentifier: String
+        let channel: AnalysisPixelChannel
+        let pixelWidth: Int
+        let pixelHeight: Int
+        let maximumPixelSize: Int
+    }
+
+    private struct Entry {
+        let plane: AnalysisLevelSweepLuminancePlane
+        var lastAccess: UInt64
+    }
+
+    private let lock = NSLock()
+    private let maximumEntryCount = 4
+    private var entries: [Key: Entry] = [:]
+    private var accessClock: UInt64 = 0
+
+    func plane(for key: Key) -> AnalysisLevelSweepLuminancePlane? {
+        lock.withLock {
+            guard var entry = entries[key] else { return nil }
+            accessClock &+= 1
+            entry.lastAccess = accessClock
+            entries[key] = entry
+            return entry.plane
+        }
+    }
+
+    func insert(_ plane: AnalysisLevelSweepLuminancePlane, for key: Key) {
+        lock.withLock {
+            if entries[key] == nil, entries.count >= maximumEntryCount,
+               let leastRecent = entries.min(by: { $0.value.lastAccess < $1.value.lastAccess }) {
+                entries.removeValue(forKey: leastRecent.key)
+            }
+            accessClock &+= 1
+            entries[key] = Entry(plane: plane, lastAccess: accessClock)
+        }
+    }
+
+    func removeAll() {
+        lock.withLock {
+            entries.removeAll(keepingCapacity: false)
+            accessClock = 0
+        }
+    }
+}
+
 /// Serialize GPU submissions so cancelled slider updates waiting behind a render are skipped.
 private actor AnalysisDerivedRenderLane {
     func render(_ operation: @Sendable () -> CGImage?) -> CGImage? {
@@ -194,6 +244,7 @@ nonisolated final class AnalysisDerivedViewService: Sendable {
     static let shared = AnalysisDerivedViewService(memoryCoordinator: .shared)
 
     private let cache: AnalysisDerivedViewCache
+    private let levelSweepPlanes = AnalysisLevelSweepPlaneCache()
     private let renderer: Renderer
     private let renderRegistry = AnalysisDerivedRenderRegistry()
     private let renderLane = AnalysisDerivedRenderLane()
@@ -221,13 +272,52 @@ nonisolated final class AnalysisDerivedViewService: Sendable {
                 applyLimit: { [cache] limit in
                     Task { await cache.setMaximumCost(limit) }
                 },
-                evict: { [cache] in
+                evict: { [cache, levelSweepPlanes] in
+                    levelSweepPlanes.removeAll()
                     Task { await cache.removeAll() }
                 }
             )
         } else {
             memoryRegistration = nil
         }
+    }
+
+    private func levelSweepPlaneKey(for key: AnalysisDerivedViewCacheKey) -> AnalysisLevelSweepPlaneCache.Key {
+        AnalysisLevelSweepPlaneCache.Key(
+            sourceIdentifier: key.sourceIdentifier,
+            channel: key.channel,
+            pixelWidth: key.pixelWidth,
+            pixelHeight: key.pixelHeight,
+            maximumPixelSize: key.isInteracting ? 1024 : 2048
+        )
+    }
+
+    /// Synchronously renders a Level Sweep frame from the cached 8-bit luminance plane if ready,
+    /// allowing 60–120 Hz slider scrubbing with zero async scheduling or cancellation stutter.
+    func fastLevelSweepImage(for key: AnalysisDerivedViewCacheKey) -> CGImage? {
+        guard key.mode == .levelSweep else { return nil }
+        let preferredKey = levelSweepPlaneKey(for: key)
+        if let plane = levelSweepPlanes.plane(for: preferredKey) {
+            return AnalysisPixelViewRenderer.renderLevelSweep(from: plane, level: key.levelSweepCenter)
+        }
+        // If dragging starts right after viewing the settled 2048 px image, reuse the cached
+        // 2048 px plane immediately (~0.4 ms LUT) so even the very first drag tick is instant.
+        if key.isInteracting {
+            let settledKey = AnalysisLevelSweepPlaneCache.Key(
+                sourceIdentifier: key.sourceIdentifier,
+                channel: key.channel,
+                pixelWidth: key.pixelWidth,
+                pixelHeight: key.pixelHeight,
+                maximumPixelSize: 2048
+            )
+            if let settledPlane = levelSweepPlanes.plane(for: settledKey) {
+                return AnalysisPixelViewRenderer.renderLevelSweep(
+                    from: settledPlane,
+                    level: key.levelSweepCenter
+                )
+            }
+        }
+        return nil
     }
 
     func image(
@@ -248,6 +338,14 @@ nonisolated final class AnalysisDerivedViewService: Sendable {
             return Task.isCancelled ? nil : cached
         }
 
+        if key.mode == .levelSweep,
+           let plane = levelSweepPlanes.plane(for: levelSweepPlaneKey(for: key)),
+           let fast = AnalysisPixelViewRenderer.renderLevelSweep(from: plane, level: key.levelSweepCenter) {
+            guard !Task.isCancelled else { return nil }
+            if !key.isInteracting { await cache.insert(fast, for: key) }
+            return fast
+        }
+
         let selectedSource: CGImage
         if key.channel != .rgb, key.mode != .normal {
             let channelKey = AnalysisDerivedViewCacheKey(
@@ -261,6 +359,8 @@ nonisolated final class AnalysisDerivedViewService: Sendable {
         let mode = key.mode
         let renderer = renderer
         let renderLane = renderLane
+        let levelSweepPlanes = levelSweepPlanes
+        let planeKey = mode == .levelSweep ? levelSweepPlaneKey(for: key) : nil
         let renderTask = Task.detached(priority: .userInitiated) { () -> CGImage? in
             await renderLane.render {
                 guard !Task.isCancelled else { return nil }
@@ -271,10 +371,28 @@ nonisolated final class AnalysisDerivedViewService: Sendable {
                 } else {
                     input = selectedSource
                 }
-                let rendered = mode == .levelSweep
-                    ? AnalysisPixelViewRenderer.renderForensicView(input, mode: mode, level: key.levelSweepCenter,
-                                                                   maximumPixelSize: key.isInteracting ? 1024 : 2048)
-                    : renderer(input, mode)
+                let rendered: CGImage?
+                if mode == .levelSweep, let planeKey {
+                    if let cachedPlane = levelSweepPlanes.plane(for: planeKey) {
+                        rendered = AnalysisPixelViewRenderer.renderLevelSweep(
+                            from: cachedPlane,
+                            level: key.levelSweepCenter
+                        )
+                    } else if let plane = AnalysisPixelViewRenderer.makeLevelSweepLuminancePlane(
+                        input,
+                        maximumPixelSize: planeKey.maximumPixelSize
+                    ) {
+                        levelSweepPlanes.insert(plane, for: planeKey)
+                        rendered = AnalysisPixelViewRenderer.renderLevelSweep(
+                            from: plane,
+                            level: key.levelSweepCenter
+                        )
+                    } else {
+                        rendered = nil
+                    }
+                } else {
+                    rendered = renderer(input, mode)
+                }
                 return Task.isCancelled ? nil : rendered
             }
         }
@@ -300,6 +418,7 @@ nonisolated final class AnalysisDerivedViewService: Sendable {
     }
 
     func removeAllCachedImages() async {
+        levelSweepPlanes.removeAll()
         await cache.removeAll()
     }
 }

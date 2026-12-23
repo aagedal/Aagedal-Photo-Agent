@@ -3544,6 +3544,105 @@ struct AnalysisCaseTests {
         ) == nil)
     }
 
+    @Test("arrow midpoint anchor bends the arrow through the dragged point, translates with move, and snaps straight")
+    func arrowMidpointBendAndMove() throws {
+        let arrow = AnalysisAnnotation(
+            kind: .arrow,
+            geometry: .segment(
+                start: AnalysisNormalizedPoint(x: 0.2, y: 0.5),
+                end: AnalysisNormalizedPoint(x: 0.8, y: 0.5)
+            )
+        )
+
+        // Dragging the midpoint anchor sets curveMidpoint so the Bézier curve passes directly through it at t = 0.5.
+        let bentTarget = AnalysisNormalizedPoint(x: 0.5, y: 0.2)
+        let bent = try #require(AnalysisAnnotationGeometryEditor.resizingAnnotation(
+            arrow,
+            controlPoint: .arrowMidpoint,
+            to: bentTarget
+        ))
+        #expect(bent.curveMidpoint == bentTarget)
+        try bent.validate()
+
+        let startPt = CGPoint(x: 20, y: 50)
+        let midPt = CGPoint(x: 50, y: 20)
+        let endPt = CGPoint(x: 80, y: 50)
+        let control = AnalysisAnnotation.quadraticControlPoint(start: startPt, midpoint: midPt, end: endPt)
+        let evaluatedMid = AnalysisAnnotation.quadraticPoint(start: startPt, control: control, end: endPt, t: 0.5)
+        #expect(abs(evaluatedMid.x - midPt.x) < 1e-6)
+        #expect(abs(evaluatedMid.y - midPt.y) < 1e-6)
+
+        // Moving the bent arrow translates endpoints and curveMidpoint together.
+        let moved = AnalysisAnnotationGeometryEditor.movingAnnotation(
+            bent,
+            from: AnalysisNormalizedPoint(x: 0.5, y: 0.5),
+            to: AnalysisNormalizedPoint(x: 0.6, y: 0.6)
+        )
+        #expect(abs((moved.curveMidpoint?.x ?? 0) - 0.6) < 1e-9)
+        #expect(abs((moved.curveMidpoint?.y ?? 0) - 0.3) < 1e-9)
+
+        // Dragging the midpoint back onto the chord midpoint snaps curveMidpoint back to nil (straight).
+        let straightened = try #require(AnalysisAnnotationGeometryEditor.resizingAnnotation(
+            bent,
+            controlPoint: .arrowMidpoint,
+            to: AnalysisNormalizedPoint(x: 0.501, y: 0.501)
+        ))
+        #expect(straightened.curveMidpoint == nil)
+
+        // Non-arrow annotations cannot carry a curveMidpoint.
+        let invalidLine = AnalysisAnnotation(
+            kind: .line,
+            geometry: arrow.geometry,
+            curveMidpoint: bentTarget
+        )
+        #expect(throws: AnalysisAnnotationValidationError.invalidGeometry) {
+            try invalidLine.validate()
+        }
+    }
+
+    @Test("moving a group of annotations translates them rigidly and clamps to canvas bounds")
+    func movingAnnotationGroupClampsRigidly() throws {
+        let first = AnalysisAnnotation(
+            kind: .rectangle,
+            geometry: .bounds(AnalysisNormalizedBounds(
+                minimum: AnalysisNormalizedPoint(x: 0.1, y: 0.2),
+                maximum: AnalysisNormalizedPoint(x: 0.3, y: 0.4)
+            ))
+        )
+        let second = AnalysisAnnotation(
+            kind: .arrow,
+            geometry: .segment(
+                start: AnalysisNormalizedPoint(x: 0.5, y: 0.5),
+                end: AnalysisNormalizedPoint(x: 0.8, y: 0.6)
+            ),
+            curveMidpoint: AnalysisNormalizedPoint(x: 0.65, y: 0.45)
+        )
+
+        // Attempting to move right by +0.5 is clamped to +0.2 (the headroom of `second`'s x = 0.8),
+        // so both annotations shift by exactly +0.2 and maintain their relative spacing.
+        let moved = AnalysisAnnotationGeometryEditor.movingAnnotations(
+            [first, second],
+            from: AnalysisNormalizedPoint(x: 0.2, y: 0.3),
+            to: AnalysisNormalizedPoint(x: 0.7, y: 0.4)
+        )
+        #expect(moved.count == 2)
+        if case .bounds(let rect) = moved[0].geometry {
+            #expect(abs(rect.minimum.x - 0.3) < 1e-9)
+            #expect(abs(rect.maximum.x - 0.5) < 1e-9)
+            #expect(abs(rect.minimum.y - 0.3) < 1e-9)
+        } else {
+            Issue.record("Expected moved rectangle bounds")
+        }
+        if case .segment(let start, let end) = moved[1].geometry {
+            #expect(abs(start.x - 0.7) < 1e-9)
+            #expect(abs(end.x - 1.0) < 1e-9)
+            #expect(abs((moved[1].curveMidpoint?.x ?? 0) - 0.85) < 1e-9)
+            #expect(abs((moved[1].curveMidpoint?.y ?? 0) - 0.55) < 1e-9)
+        } else {
+            Issue.record("Expected moved arrow segment")
+        }
+    }
+
     @Test("a calibrated segment converts every source-pixel distance across units")
     func calibratedDistanceConversion() throws {
         let transform = try DisplayImageTransform(

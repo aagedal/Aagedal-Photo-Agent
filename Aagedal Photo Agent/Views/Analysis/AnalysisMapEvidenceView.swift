@@ -1106,11 +1106,15 @@ struct AnalysisMapEvidenceView: View {
                     }
                 if let text = annotation.text {
                     Text(text)
-                        .font(.caption2.weight(.semibold))
-                        .lineLimit(1)
-                        .padding(.horizontal, 4)
-                        .padding(.vertical, 2)
-                        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 4))
+                        .font(
+                            annotation.kind == .label
+                                ? .callout.weight(.semibold)
+                                : .caption.weight(.semibold)
+                        )
+                        .lineLimit(2)
+                        .padding(.horizontal, annotation.kind == .label ? 7 : 5)
+                        .padding(.vertical, annotation.kind == .label ? 3 : 2)
+                        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 5))
                 }
                 if let measurement = AnalysisMapDistanceMeasurement(annotation: annotation) {
                     Text(measurement.formatted)
@@ -1156,11 +1160,15 @@ struct AnalysisMapEvidenceView: View {
                 .padding(3)
                 .background(.ultraThinMaterial, in: Circle())
             Text(item.annotation.text ?? item.sourceName)
-                .font(.caption2.weight(.semibold))
+                .font(
+                    item.annotation.kind == .label
+                        ? .callout.weight(.semibold)
+                        : .caption.weight(.semibold)
+                )
                 .lineLimit(1)
-                .padding(.horizontal, 4)
-                .padding(.vertical, 2)
-                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 4))
+                .padding(.horizontal, item.annotation.kind == .label ? 6 : 4)
+                .padding(.vertical, item.annotation.kind == .label ? 3 : 2)
+                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 5))
         }
         .help(item.sourceName)
         .accessibilityLabel("\(item.sourceName), \(mapAnnotationTitle(item.annotation))")

@@ -669,6 +669,102 @@ struct AnalysisReportSnapshotTests {
         try writeQAReportIfRequested(data, filename: "analysis-report-evidence-crop.pdf")
     }
 
+    @Test("captures and renders zoomed PDF close-ups for visible rectangle, ellipse, and polygon annotations")
+    func rendersAnnotationRegionCloseUps() async throws {
+        let fixture = try AnalysisReportFixture(pixelWidth: 100, pixelHeight: 80)
+        defer { fixture.remove() }
+        let revision = try await SourceImageRevision.capture(
+            at: fixture.fileURL,
+            pixelWidth: 100,
+            pixelHeight: 80,
+            exifOrientation: 1
+        )
+        var analysisCase = AnalysisCase.create(for: revision, appBuild: "test")
+        analysisCase.annotations = [
+            AnalysisAnnotation(
+                kind: .rectangle,
+                geometry: .bounds(AnalysisNormalizedBounds(
+                    minimum: AnalysisNormalizedPoint(x: 0.1, y: 0.2),
+                    maximum: AnalysisNormalizedPoint(x: 0.5, y: 0.6)
+                )),
+                text: "License plate",
+                note: "Check digit 4 spacing"
+            ),
+            AnalysisAnnotation(
+                kind: .ellipse,
+                geometry: .bounds(AnalysisNormalizedBounds(
+                    minimum: AnalysisNormalizedPoint(x: 0.5, y: 0.1),
+                    maximum: AnalysisNormalizedPoint(x: 0.9, y: 0.5)
+                )),
+                text: "Shadow edge"
+            ),
+            AnalysisAnnotation(
+                kind: .polygon,
+                geometry: .polygon([
+                    AnalysisNormalizedPoint(x: 0.2, y: 0.7),
+                    AnalysisNormalizedPoint(x: 0.6, y: 0.7),
+                    AnalysisNormalizedPoint(x: 0.4, y: 0.95),
+                ]),
+                text: "Roofline"
+            ),
+            // Hidden region and non-region arrow must be excluded from annotationCrops.
+            AnalysisAnnotation(
+                kind: .rectangle,
+                geometry: .bounds(AnalysisNormalizedBounds(
+                    minimum: AnalysisNormalizedPoint(x: 0.0, y: 0.0),
+                    maximum: AnalysisNormalizedPoint(x: 0.2, y: 0.2)
+                )),
+                text: "Hidden box",
+                isVisible: false
+            ),
+            AnalysisAnnotation(
+                kind: .arrow,
+                geometry: .segment(
+                    start: AnalysisNormalizedPoint(x: 0.1, y: 0.1),
+                    end: AnalysisNormalizedPoint(x: 0.3, y: 0.3)
+                ),
+                text: "Pointer"
+            ),
+        ]
+
+        let snapshot = try await AnalysisReportSnapshot.capture(
+            from: analysisCase,
+            sourceURL: fixture.fileURL,
+            appVersion: "3.0",
+            appBuild: "test"
+        )
+        #expect(snapshot.annotationCrops.map(\.title) == ["License plate", "Shadow edge", "Roofline"])
+        #expect(snapshot.annotationCrops[0].note == "Check digit 4 spacing")
+        #expect(snapshot.annotationCrops[0].crop.sourcePixelRect == AnalysisReportPixelRect(x: 10, y: 16, width: 40, height: 32))
+
+        let encoded = try JSONEncoder().encode(snapshot)
+        #expect(try JSONDecoder().decode(AnalysisReportSnapshot.self, from: encoded) == snapshot)
+
+        let pdfWithCrops = try await AnalysisPDFReportRenderer.makePDF(
+            snapshot: snapshot,
+            options: AnalysisReportExportOptions(includeAnnotationRegionCrops: true)
+        )
+        let docWithCrops = try #require(PDFDocument(data: pdfWithCrops))
+        let textWithCrops = (0..<docWithCrops.pageCount)
+            .compactMap { docWithCrops.page(at: $0)?.string }
+            .joined(separator: "\n")
+        #expect(textWithCrops.contains("Annotated region close-ups (3)"))
+        #expect(textWithCrops.contains("License plate"))
+        #expect(textWithCrops.contains("Check digit 4 spacing"))
+        #expect(textWithCrops.contains("Shadow edge"))
+        #expect(textWithCrops.contains("Roofline"))
+
+        let pdfWithoutCrops = try await AnalysisPDFReportRenderer.makePDF(
+            snapshot: snapshot,
+            options: AnalysisReportExportOptions(includeAnnotationRegionCrops: false)
+        )
+        let docWithoutCrops = try #require(PDFDocument(data: pdfWithoutCrops))
+        let textWithoutCrops = (0..<docWithoutCrops.pageCount)
+            .compactMap { docWithoutCrops.page(at: $0)?.string }
+            .joined(separator: "\n")
+        #expect(!textWithoutCrops.contains("Annotated region close-ups"))
+    }
+
     @Test("renders a structured A4 PDF from only the immutable snapshot")
     func rendersStructuredA4PDF() async throws {
         let fixture = try AnalysisReportFixture(contents: "rendered report source")

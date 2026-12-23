@@ -111,6 +111,56 @@ enum AnalysisEvidenceJPEGRenderer {
         return nsImage(rendered)
     }
 
+    /// Decodes the full-resolution source once and extracts 1:1 true-pixel crops for every
+    /// region annotation (`rectangle`, `ellipse`, `polygon`). For non-rectangular shapes
+    /// (`ellipse`, `polygon`), draws the shape outline (without fill) so the exact annotated
+    /// boundary remains visible inside the rectangular crop.
+    static func annotatedRegionCropImages(
+        sourceURL: URL,
+        crops: [AnalysisReportAnnotationCrop],
+        annotations: [AnalysisAnnotation]
+    ) async throws -> [UUID: NSImage] {
+        guard !crops.isEmpty else { return [:] }
+        guard let source = await FullScreenImageCache.loadFullResolutionOffPool(from: sourceURL) else {
+            throw AnalysisEvidenceJPEGError.sourceImageUnavailable
+        }
+        try Task.checkCancellation()
+
+        let annotationsByID = Dictionary(uniqueKeysWithValues: annotations.map { ($0.id, $0) })
+        var renderedByID: [UUID: NSImage] = [:]
+        renderedByID.reserveCapacity(crops.count)
+
+        for item in crops {
+            try Task.checkCancellation()
+            guard source.width == item.crop.displayedSourceWidth,
+                  source.height == item.crop.displayedSourceHeight,
+                  let croppedSource = AnalysisScopeSelection.croppedImage(
+                      from: source,
+                      normalizedRect: item.crop.normalizedDisplayRect
+                  ) else {
+                continue
+            }
+
+            if item.annotationKind == .ellipse || item.annotationKind == .polygon,
+               var shapeAnnotation = annotationsByID[item.annotationID] {
+                shapeAnnotation.style.fillOpacity = 0
+                shapeAnnotation.text = nil
+                let relative = cropRelativeAnnotations([shapeAnnotation], cropRect: item.crop.normalizedDisplayRect)
+                if let rendered = try? await renderAnnotatedPhoto(
+                    source: croppedSource,
+                    annotations: relative,
+                    interpolationQuality: .none
+                ) {
+                    renderedByID[item.annotationID] = nsImage(rendered)
+                    continue
+                }
+            }
+
+            renderedByID[item.annotationID] = nsImage(croppedSource)
+        }
+        return renderedByID
+    }
+
     /// `usesOpenStreetMap` sends the map region's tile coordinates to OpenStreetMap; without it
     /// the figure is a plain schematic grid.
     static func mapJPEG(
@@ -289,13 +339,32 @@ enum AnalysisEvidenceJPEGRenderer {
                 let first = photoPoint(start, in: rect)
                 let last = photoPoint(end, in: rect)
                 path.move(to: first)
-                path.line(to: last)
-                color.setStroke()
-                path.stroke()
-                if annotation.kind == .arrow {
-                    drawArrowHead(from: first, to: last, color: color, scale: scale)
+                if annotation.kind == .arrow, let curveMidpoint = annotation.curveMidpoint {
+                    let midPt = photoPoint(curveMidpoint, in: rect)
+                    let quadControl = AnalysisAnnotation.quadraticControlPoint(start: first, midpoint: midPt, end: last)
+                    let c1 = CGPoint(
+                        x: first.x + (2.0 / 3.0) * (quadControl.x - first.x),
+                        y: first.y + (2.0 / 3.0) * (quadControl.y - first.y)
+                    )
+                    let c2 = CGPoint(
+                        x: last.x + (2.0 / 3.0) * (quadControl.x - last.x),
+                        y: last.y + (2.0 / 3.0) * (quadControl.y - last.y)
+                    )
+                    path.curve(to: last, controlPoint1: c1, controlPoint2: c2)
+                    color.setStroke()
+                    path.stroke()
+                    let tangentOrigin = hypot(last.x - quadControl.x, last.y - quadControl.y) > 0.001 ? quadControl : first
+                    drawArrowHead(from: tangentOrigin, to: last, color: color, scale: scale)
+                    drawPhotoLabel(annotation, near: midPt, scale: scale)
+                } else {
+                    path.line(to: last)
+                    color.setStroke()
+                    path.stroke()
+                    if annotation.kind == .arrow {
+                        drawArrowHead(from: first, to: last, color: color, scale: scale)
+                    }
+                    drawPhotoLabel(annotation, near: midpoint(first, last), scale: scale)
                 }
-                drawPhotoLabel(annotation, near: midpoint(first, last), scale: scale)
 
             case .bounds(let bounds):
                 let minimum = photoPoint(bounds.minimum, in: rect)
@@ -393,7 +462,7 @@ enum AnalysisEvidenceJPEGRenderer {
         }
 
         return annotations.compactMap { annotation in
-            guard annotationBounds(annotation.geometry).intersects(cropRect) else { return nil }
+            guard annotationBounds(annotation).intersects(cropRect) else { return nil }
             var relative = annotation
             switch annotation.geometry {
             case .segment(let start, let end):
@@ -408,17 +477,23 @@ enum AnalysisEvidenceJPEGRenderer {
             case .anchor(let point):
                 relative.geometry = .anchor(map(point))
             }
+            if let curveMidpoint = annotation.curveMidpoint {
+                relative.curveMidpoint = map(curveMidpoint)
+            }
             return relative
         }
     }
 
-    nonisolated private static func annotationBounds(_ geometry: AnalysisAnnotationGeometry) -> CGRect {
-        let points: [AnalysisNormalizedPoint]
-        switch geometry {
+    nonisolated private static func annotationBounds(_ annotation: AnalysisAnnotation) -> CGRect {
+        var points: [AnalysisNormalizedPoint]
+        switch annotation.geometry {
         case .segment(let start, let end): points = [start, end]
         case .bounds(let bounds): points = [bounds.minimum, bounds.maximum]
         case .polygon(let vertices): points = vertices
         case .anchor(let point): points = [point]
+        }
+        if let curveMidpoint = annotation.curveMidpoint {
+            points.append(curveMidpoint)
         }
         guard let minX = points.map(\.x).min(),
               let maxX = points.map(\.x).max(),
@@ -449,6 +524,8 @@ enum AnalysisEvidenceJPEGRenderer {
             text,
             at: CGPoint(x: point.x + offset * scale, y: point.y + offset * scale),
             color: nsColor(annotation.style.color),
+            textColor: contrastNSColor(for: annotation.style.color),
+            fontSize: annotation.kind == .label ? 20 : 15,
             scale: scale
         )
     }
@@ -572,38 +649,57 @@ enum AnalysisEvidenceJPEGRenderer {
             text,
             at: CGPoint(x: point.x + 8 * scale, y: point.y + 8 * scale),
             color: nsColor(annotation.style.color),
+            textColor: contrastNSColor(for: annotation.style.color),
+            fontSize: annotation.kind == .label ? 18 : 14,
             scale: scale
         )
+    }
+
+    nonisolated private static func contrastNSColor(for color: AnalysisAnnotationColor) -> NSColor {
+        switch color {
+        case .palette(.yellow), .palette(.green), .palette(.cyan), .palette(.white):
+            return .black
+        case .palette(.red), .palette(.blue), .palette(.orange), .palette(.purple), .palette(.black):
+            return .white
+        case .custom(let custom):
+            let luminance = 0.2126 * custom.red + 0.7152 * custom.green + 0.0722 * custom.blue
+            return luminance > 0.5 ? .black : .white
+        }
     }
 
     nonisolated private static func drawLabel(
         _ text: String,
         at point: CGPoint,
         color: NSColor,
+        textColor: NSColor = .white,
+        fontSize: CGFloat = 15,
         scale: CGFloat
     ) {
-        let font = NSFont.systemFont(ofSize: 14 * scale, weight: .semibold)
+        let font = NSFont.systemFont(ofSize: fontSize * scale, weight: .semibold)
         let attributes: [NSAttributedString.Key: Any] = [
             .font: font,
-            .foregroundColor: NSColor.white,
+            .foregroundColor: textColor,
         ]
         let attributed = NSAttributedString(string: text, attributes: attributes)
         let measured = attributed.size()
+        let horizontalPadding = round(fontSize * 0.45) * scale
+        let verticalPadding = round(fontSize * 0.25) * scale
+        let cornerRadius = round(fontSize * 0.3) * scale
         let labelRect = CGRect(
             x: point.x,
             y: point.y,
-            width: measured.width + 12 * scale,
-            height: measured.height + 7 * scale
+            width: measured.width + horizontalPadding * 2,
+            height: measured.height + verticalPadding * 2
         )
-        color.withAlphaComponent(0.90).setFill()
+        color.withAlphaComponent(0.92).setFill()
         NSBezierPath(
             roundedRect: labelRect,
-            xRadius: 4 * scale,
-            yRadius: 4 * scale
+            xRadius: cornerRadius,
+            yRadius: cornerRadius
         ).fill()
         attributed.draw(at: CGPoint(
-            x: labelRect.minX + 6 * scale,
-            y: labelRect.minY + 3 * scale
+            x: labelRect.minX + horizontalPadding,
+            y: labelRect.minY + verticalPadding
         ))
     }
 
