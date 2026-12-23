@@ -116,6 +116,92 @@ struct RosterStoreTests {
         #expect(!FileManager.default.fileExists(atPath: record.path))
     }
 
+    @Test("TeamLibraryBundle exports multiple teams without personal face links and round-trips with conflict strategies")
+    func teamLibraryBundleRoundTripAndStrategies() throws {
+        let localFaceID = UUID()
+        let sharedTeamID = UUID()
+        let existingTeam = Team(
+            id: sharedTeamID,
+            name: "Landslaget",
+            primaryColor: TeamKitColor(r: 0.8, g: 0.1, b: 0.1),
+            sport: .football,
+            roster: [
+                RosterPlayer(number: 9, playerName: "Erling Haaland", knownPersonID: localFaceID),
+                RosterPlayer(number: 10, playerName: "Martin Odegaard"),
+            ]
+        )
+        let secondTeam = Team(
+            name: "Kolstad",
+            primaryColor: TeamKitColor(r: 0.9, g: 0.1, b: 0.1),
+            sport: .handball,
+            roster: [RosterPlayer(number: 5, playerName: "Sander Sagosen", knownPersonID: UUID())]
+        )
+
+        let exportedData = try TeamLibraryBundle.exportData(for: [secondTeam, existingTeam])
+        let decoded = try TeamLibraryBundle.decodeTeams(from: exportedData)
+        #expect(decoded.map(\.name) == ["Kolstad", "Landslaget"])
+        #expect(decoded.allSatisfy { team in team.roster.allSatisfy { $0.knownPersonID == nil } })
+
+        // Single-team raw JSON also decodes cleanly without leaking face links
+        let singleRaw = try JSONEncoder().encode(existingTeam)
+        let singleDecoded = try TeamLibraryBundle.decodeTeams(from: singleRaw)
+        #expect(singleDecoded.count == 1)
+        #expect(singleDecoded[0].roster.allSatisfy { $0.knownPersonID == nil })
+
+        // Update strategy preserves local face links (even if spelling changes on the same number)
+        var correctedIncoming = decoded.first { $0.id == sharedTeamID }!
+        correctedIncoming.roster = [
+            RosterPlayer(number: 9, playerName: "Erling Braut Haaland"),
+            RosterPlayer(number: 10, playerName: "Martin Ødegaard"),
+        ]
+        let updatedBatch = TeamLibraryBundle.prepareImport(
+            [correctedIncoming, secondTeam],
+            existing: [existingTeam],
+            strategy: .updateExistingPreservingFaces
+        )
+        #expect(updatedBatch.count == 2)
+        let updatedLandslaget = try #require(updatedBatch.first { $0.id == sharedTeamID })
+        #expect(updatedLandslaget.player(forNumber: 9)?.knownPersonID == localFaceID)
+        #expect(updatedLandslaget.player(forNumber: 10)?.playerName == "Martin Ødegaard")
+
+        // Skip strategy imports only new teams
+        let skippedBatch = TeamLibraryBundle.prepareImport(
+            [correctedIncoming, secondTeam],
+            existing: [existingTeam],
+            strategy: .skipExisting
+        )
+        #expect(skippedBatch.map(\.name) == ["Kolstad"])
+
+        // Copy strategy mints fresh UUIDs for conflicting teams
+        let copiedBatch = TeamLibraryBundle.prepareImport(
+            [correctedIncoming],
+            existing: [existingTeam],
+            strategy: .importAsNewCopies
+        )
+        #expect(copiedBatch.count == 1)
+        #expect(copiedBatch[0].id != sharedTeamID)
+    }
+
+    @Test("upsertBatch saves multiple teams in one library update and every TeamSport defines a symbol")
+    func upsertBatchAndSportSymbols() async throws {
+        for sport in TeamSport.allCases {
+            #expect(!sport.symbolName.isEmpty)
+        }
+
+        let dir = makeTempDir()
+        defer { teardown(dir) }
+        let store = RosterStore(storageRoot: dir)
+        await store.loadIfNeeded()
+
+        let a = Team(name: "Brann", primaryColor: TeamKitColor(r: 0.8, g: 0.1, b: 0.1), sport: .football)
+        let b = Team(name: "Storhamar", primaryColor: TeamKitColor(r: 0.9, g: 0.8, b: 0.1), sport: .iceHockey)
+        try await store.upsertBatch([b, a])
+
+        #expect(store.allTeams().map(\.name) == ["Brann", "Storhamar"])
+        await store.reloadAfterStorageChange()
+        #expect(store.allTeams().map(\.name) == ["Brann", "Storhamar"])
+    }
+
     @Test("failed marker persistence keeps the original team usable")
     func failedMarkerPersistencePreservesTeam() async throws {
         let dir = makeTempDir()

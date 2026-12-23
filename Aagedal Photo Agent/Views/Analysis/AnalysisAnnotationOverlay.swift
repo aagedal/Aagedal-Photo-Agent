@@ -511,8 +511,8 @@ private struct AnalysisColorShortcutView: NSViewRepresentable {
 
 struct AnalysisAnnotationOverlay: View {
     let annotations: [AnalysisAnnotation]
-    let draft: AnalysisAnnotation?
-    let selectedAnnotationID: UUID?
+    var drafts: [AnalysisAnnotation] = []
+    let selectedAnnotationIDs: Set<UUID>
     let geometry: ImageInspectionGeometry
     let coordinateMapper: AnalysisAnnotationCoordinateMapper
     let measurementScale: AnalysisMeasurementScale?
@@ -525,19 +525,52 @@ struct AnalysisAnnotationOverlay: View {
 
     var body: some View {
         Canvas { context, _ in
-            for annotation in annotations where annotation.id != draft?.id {
+            let draftIDs = Set(drafts.map(\.id))
+            let isMultiSelection = selectedAnnotationIDs.count > 1
+            var renderedSelectedAnnotations: [AnalysisAnnotation] = []
+            for annotation in annotations where !draftIDs.contains(annotation.id) {
+                let isSelected = selectedAnnotationIDs.contains(annotation.id)
                 draw(
                     annotation,
-                    selected: annotation.id == selectedAnnotationID,
+                    selected: isSelected,
+                    isMultiSelection: isMultiSelection,
                     context: &context
                 )
+                if isSelected {
+                    renderedSelectedAnnotations.append(annotation)
+                }
             }
-            if let draft {
+            for draft in drafts {
+                let isSelected = selectedAnnotationIDs.contains(draft.id)
                 draw(
                     draft,
-                    selected: draft.id == selectedAnnotationID,
-                    isDraft: draft.id != selectedAnnotationID,
+                    selected: isSelected,
+                    isMultiSelection: isMultiSelection,
+                    isDraft: !isSelected,
                     context: &context
+                )
+                if isSelected {
+                    renderedSelectedAnnotations.append(draft)
+                }
+            }
+            if isMultiSelection,
+               let groupBounds = AnalysisAnnotationHitTester.groupBoundingRect(
+                   for: renderedSelectedAnnotations,
+                   geometry: geometry,
+                   coordinateMapper: coordinateMapper,
+                   unit: unit
+               ) {
+                let padded = groupBounds.insetBy(dx: -6 * unit, dy: -6 * unit)
+                let rectPath = Path(roundedRect: padded, cornerRadius: 4 * unit)
+                context.stroke(
+                    rectPath,
+                    with: .color(.white.opacity(0.85)),
+                    style: StrokeStyle(lineWidth: 2.5 * unit, dash: [6 * unit, 4 * unit])
+                )
+                context.stroke(
+                    rectPath,
+                    with: .color(.accentColor),
+                    style: StrokeStyle(lineWidth: 1.5 * unit, dash: [6 * unit, 4 * unit])
                 )
             }
         }
@@ -568,6 +601,7 @@ struct AnalysisAnnotationOverlay: View {
     private func draw(
         _ annotation: AnalysisAnnotation,
         selected: Bool,
+        isMultiSelection: Bool = false,
         isDraft: Bool = false,
         context: inout GraphicsContext
     ) {
@@ -644,15 +678,14 @@ struct AnalysisAnnotationOverlay: View {
                 coordinateMapper: coordinateMapper,
                 unit: unit
             )
-            let label = Text(text).font(.caption.weight(.semibold))
-            drawText(
-                label.foregroundColor(contrast),
-                at: CGPoint(x: placement.point.x + unit, y: placement.point.y + unit),
-                anchor: placement.anchor,
-                context: context
-            )
-            drawText(
-                label.foregroundColor(color),
+            drawLabelBadge(
+                text,
+                for: annotation,
+                color: color,
+                backdropColor: annotation.style.color.contrastColor.opacity(
+                    isDraft ? 0.62 : (annotation.style.color.contrastColor == .white ? 0.88 : 0.76)
+                ),
+                selected: selected,
                 at: placement.point,
                 anchor: placement.anchor,
                 context: context
@@ -721,22 +754,108 @@ struct AnalysisAnnotationOverlay: View {
         }
 
         if selected, annotation.kind != .counter {
-            let handles = AnalysisAnnotationViewGeometry.controlPoints(
-                for: annotation,
-                geometry: geometry,
-                coordinateMapper: coordinateMapper
-            )
-            for (_, point) in handles {
-                let handle = Path(ellipseIn: CGRect(
-                    x: point.x - 4 * unit,
-                    y: point.y - 4 * unit,
-                    width: 8 * unit,
-                    height: 8 * unit
-                ))
-                context.fill(handle, with: .color(.white))
-                context.stroke(handle, with: .color(.accentColor), lineWidth: 2 * unit)
+            if isMultiSelection {
+                if annotation.kind != .label {
+                    context.stroke(
+                        path,
+                        with: .color(.accentColor.opacity(0.85)),
+                        style: StrokeStyle(
+                            lineWidth: width + 4 * unit,
+                            lineCap: .round,
+                            lineJoin: .round
+                        )
+                    )
+                    context.stroke(
+                        path,
+                        with: .color(color),
+                        style: StrokeStyle(
+                            lineWidth: width,
+                            lineCap: .round,
+                            lineJoin: .round
+                        )
+                    )
+                }
+            } else {
+                let handles = AnalysisAnnotationViewGeometry.controlPoints(
+                    for: annotation,
+                    geometry: geometry,
+                    coordinateMapper: coordinateMapper
+                )
+                for (controlPoint, point) in handles {
+                    if controlPoint == .arrowMidpoint {
+                        let r = 4.5 * unit
+                        var diamond = Path()
+                        diamond.move(to: CGPoint(x: point.x, y: point.y - r))
+                        diamond.addLine(to: CGPoint(x: point.x + r, y: point.y))
+                        diamond.addLine(to: CGPoint(x: point.x, y: point.y + r))
+                        diamond.addLine(to: CGPoint(x: point.x - r, y: point.y))
+                        diamond.closeSubpath()
+                        context.fill(diamond, with: .color(.accentColor))
+                        context.stroke(diamond, with: .color(.white), lineWidth: 1.5 * unit)
+                    } else {
+                        let handle = Path(ellipseIn: CGRect(
+                            x: point.x - 4 * unit,
+                            y: point.y - 4 * unit,
+                            width: 8 * unit,
+                            height: 8 * unit
+                        ))
+                        context.fill(handle, with: .color(.white))
+                        context.stroke(handle, with: .color(.accentColor), lineWidth: 2 * unit)
+                    }
+                }
             }
         }
+    }
+
+    /// Draws an annotation label pill at its normal on-screen size regardless of zoom,
+    /// keeping standalone text annotations comfortable to read over bright or dark regions.
+    private func drawLabelBadge(
+        _ text: String,
+        for annotation: AnalysisAnnotation,
+        color: Color,
+        backdropColor: Color,
+        selected: Bool,
+        at point: CGPoint,
+        anchor: UnitPoint,
+        context: GraphicsContext
+    ) {
+        let style = AnalysisAnnotationViewGeometry.labelStyle(for: annotation.kind)
+        var scaled = context
+        scaled.translateBy(x: point.x, y: point.y)
+        scaled.scaleBy(x: unit, y: unit)
+
+        let resolved = scaled.resolve(
+            Text(text)
+                .font(.system(size: style.fontSize, weight: .semibold))
+                .foregroundColor(color)
+        )
+        let measured = resolved.measure(
+            in: CGSize(
+                width: AnalysisAnnotationViewGeometry.labelMaxWidth,
+                height: .greatestFiniteMagnitude
+            )
+        )
+        let badgeWidth = ceil(measured.width) + style.horizontalPadding * 2
+        let badgeHeight = ceil(measured.height) + style.verticalPadding * 2
+        let badgeRect = CGRect(
+            x: -anchor.x * badgeWidth,
+            y: -anchor.y * badgeHeight,
+            width: badgeWidth,
+            height: badgeHeight
+        )
+        let pill = Path(roundedRect: badgeRect, cornerRadius: style.cornerRadius)
+        scaled.fill(pill, with: .color(backdropColor))
+        let highlightBorder = selected && annotation.kind == .label
+        scaled.stroke(
+            pill,
+            with: .color(highlightBorder ? .accentColor : color.opacity(0.55)),
+            lineWidth: highlightBorder ? 1.75 : 1
+        )
+        let textRect = badgeRect.insetBy(
+            dx: style.horizontalPadding,
+            dy: style.verticalPadding
+        )
+        scaled.draw(resolved, in: textRect)
     }
 
     /// Draws text at its normal on-screen size regardless of the zoom, by shrinking the
@@ -764,6 +883,35 @@ private extension AnalysisAnnotationGeometry {
 }
 
 enum AnalysisAnnotationHitTester {
+    static func groupBoundingRect(
+        for annotations: [AnalysisAnnotation],
+        geometry: ImageInspectionGeometry,
+        coordinateMapper: AnalysisAnnotationCoordinateMapper,
+        unit: CGFloat
+    ) -> CGRect? {
+        var combined = CGRect.null
+        for annotation in annotations {
+            let pathRect = AnalysisAnnotationViewGeometry.path(
+                for: annotation,
+                geometry: geometry,
+                coordinateMapper: coordinateMapper,
+                unit: unit
+            ).boundingRect
+            if !pathRect.isNull {
+                combined = combined.union(pathRect)
+            }
+            if let badgeRect = AnalysisAnnotationViewGeometry.labelBadgeViewRect(
+                for: annotation,
+                geometry: geometry,
+                coordinateMapper: coordinateMapper,
+                unit: unit
+            ) {
+                combined = combined.union(badgeRect)
+            }
+        }
+        return combined.isNull ? nil : combined
+    }
+
     static func editTarget(
         at point: CGPoint,
         selectedAnnotationID: UUID?,
@@ -841,6 +989,25 @@ enum AnalysisAnnotationHitTester {
                 geometry: geometry,
                 coordinateMapper: coordinateMapper
             )
+            if annotation.kind == .arrow, let curveMidpoint = annotation.curveMidpoint {
+                let mid = AnalysisAnnotationViewGeometry.viewPoint(
+                    curveMidpoint,
+                    geometry: geometry,
+                    coordinateMapper: coordinateMapper
+                )
+                let control = AnalysisAnnotation.quadraticControlPoint(start: first, midpoint: mid, end: last)
+                let steps = 20
+                var previous = first
+                for step in 1...steps {
+                    let t = CGFloat(step) / CGFloat(steps)
+                    let current = AnalysisAnnotation.quadraticPoint(start: first, control: control, end: last, t: t)
+                    if point.distance(toSegmentFrom: previous, to: current) <= tolerance {
+                        return true
+                    }
+                    previous = current
+                }
+                return false
+            }
             return point.distance(toSegmentFrom: first, to: last) <= tolerance
 
         case .bounds:
@@ -883,7 +1050,18 @@ enum AnalysisAnnotationHitTester {
                 geometry: geometry,
                 coordinateMapper: coordinateMapper
             )
-            return hypot(point.x - location.x, point.y - location.y) <= 22 * unit
+            if hypot(point.x - location.x, point.y - location.y) <= 22 * unit {
+                return true
+            }
+            if let badgeRect = AnalysisAnnotationViewGeometry.labelBadgeViewRect(
+                for: annotation,
+                geometry: geometry,
+                coordinateMapper: coordinateMapper,
+                unit: unit
+            ) {
+                return badgeRect.insetBy(dx: -4 * unit, dy: -4 * unit).contains(point)
+            }
+            return false
         }
     }
 }
@@ -900,6 +1078,48 @@ enum AnalysisAnnotationEditTarget: Equatable {
 }
 
 private enum AnalysisAnnotationViewGeometry {
+    static let labelMaxWidth: CGFloat = 420
+
+    static func labelStyle(
+        for kind: AnalysisAnnotationKind
+    ) -> (fontSize: CGFloat, horizontalPadding: CGFloat, verticalPadding: CGFloat, cornerRadius: CGFloat) {
+        if kind == .label {
+            return (fontSize: 16, horizontalPadding: 8, verticalPadding: 4, cornerRadius: 6)
+        }
+        return (fontSize: 13, horizontalPadding: 6, verticalPadding: 3, cornerRadius: 4)
+    }
+
+    static func labelBadgeViewRect(
+        for annotation: AnalysisAnnotation,
+        geometry: ImageInspectionGeometry,
+        coordinateMapper: AnalysisAnnotationCoordinateMapper,
+        unit: CGFloat
+    ) -> CGRect? {
+        guard let text = annotation.text?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !text.isEmpty else { return nil }
+        let style = labelStyle(for: annotation.kind)
+        let placement = annotationLabelPlacement(
+            for: annotation,
+            geometry: geometry,
+            coordinateMapper: coordinateMapper,
+            unit: unit
+        )
+        let font = NSFont.systemFont(ofSize: style.fontSize, weight: .semibold)
+        let measured = (text as NSString).boundingRect(
+            with: CGSize(width: labelMaxWidth, height: .greatestFiniteMagnitude),
+            options: [.usesLineFragmentOrigin, .usesFontLeading],
+            attributes: [.font: font]
+        )
+        let badgeWidth = (ceil(measured.width) + style.horizontalPadding * 2) * unit
+        let badgeHeight = (ceil(measured.height) + style.verticalPadding * 2) * unit
+        return CGRect(
+            x: placement.point.x - placement.anchor.x * badgeWidth,
+            y: placement.point.y - placement.anchor.y * badgeHeight,
+            width: badgeWidth,
+            height: badgeHeight
+        )
+    }
+
     static func annotationLabelPlacement(
         for annotation: AnalysisAnnotation,
         geometry: ImageInspectionGeometry,
@@ -914,6 +1134,10 @@ private enum AnalysisAnnotationViewGeometry {
         case .segment(let start, let end):
             let first = viewPoint(start, geometry: geometry, coordinateMapper: coordinateMapper)
             let last = viewPoint(end, geometry: geometry, coordinateMapper: coordinateMapper)
+            if annotation.kind == .arrow, let curveMidpoint = annotation.curveMidpoint {
+                let mid = viewPoint(curveMidpoint, geometry: geometry, coordinateMapper: coordinateMapper)
+                return (CGPoint(x: mid.x, y: mid.y - 9 * unit), .bottom)
+            }
             return (
                 CGPoint(x: (first.x + last.x) / 2, y: min(first.y, last.y) - 7 * unit),
                 .bottom
@@ -944,11 +1168,19 @@ private enum AnalysisAnnotationViewGeometry {
             let last = viewPoint(end, geometry: geometry, coordinateMapper: coordinateMapper)
             var path = Path()
             path.move(to: first)
-            path.addLine(to: last)
-            if annotation.kind == .arrow {
-                addArrowHead(to: &path, start: first, end: last, unit: unit)
-            } else if annotation.kind == .distance {
-                addDistanceCaps(to: &path, start: first, end: last, unit: unit)
+            if annotation.kind == .arrow, let curveMidpoint = annotation.curveMidpoint {
+                let mid = viewPoint(curveMidpoint, geometry: geometry, coordinateMapper: coordinateMapper)
+                let control = AnalysisAnnotation.quadraticControlPoint(start: first, midpoint: mid, end: last)
+                path.addQuadCurve(to: last, control: control)
+                let tangentOrigin = hypot(last.x - control.x, last.y - control.y) > 0.001 ? control : first
+                addArrowHead(to: &path, start: tangentOrigin, end: last, unit: unit)
+            } else {
+                path.addLine(to: last)
+                if annotation.kind == .arrow {
+                    addArrowHead(to: &path, start: first, end: last, unit: unit)
+                } else if annotation.kind == .distance {
+                    addDistanceCaps(to: &path, start: first, end: last, unit: unit)
+                }
             }
             return path
 
@@ -1021,15 +1253,23 @@ private enum AnalysisAnnotationViewGeometry {
     ) -> [(controlPoint: AnalysisAnnotationControlPoint?, point: CGPoint)] {
         switch annotation.geometry {
         case .segment(let start, let end):
+            let first = viewPoint(start, geometry: geometry, coordinateMapper: coordinateMapper)
+            let last = viewPoint(end, geometry: geometry, coordinateMapper: coordinateMapper)
+            if annotation.kind == .arrow {
+                let midAnchor = annotation.curveMidpoint ?? AnalysisNormalizedPoint(
+                    x: (start.x + end.x) / 2,
+                    y: (start.y + end.y) / 2
+                )
+                let mid = viewPoint(midAnchor, geometry: geometry, coordinateMapper: coordinateMapper)
+                return [
+                    (.segmentStart, first),
+                    (.arrowMidpoint, mid),
+                    (.segmentEnd, last),
+                ]
+            }
             return [
-                (
-                    .segmentStart,
-                    viewPoint(start, geometry: geometry, coordinateMapper: coordinateMapper)
-                ),
-                (
-                    .segmentEnd,
-                    viewPoint(end, geometry: geometry, coordinateMapper: coordinateMapper)
-                ),
+                (.segmentStart, first),
+                (.segmentEnd, last),
             ]
         case .bounds(let bounds):
             let maximumXMinimumY = AnalysisNormalizedPoint(

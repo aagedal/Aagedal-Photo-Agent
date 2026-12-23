@@ -3836,6 +3836,28 @@ final class BrowserViewModel {
 
     var hasLoadedFavorites: Bool { favoritesDidLoad }
 
+    /// Transfers sidebar folder-tree state when the primary browser tab is closed and another
+    /// pane takes over as `panes[0]`, keeping favorites, cached subfolders, tree expansion, and
+    /// any pending sidebar folder alerts intact.
+    func adoptSidebarState(from previousPrimary: BrowserViewModel) {
+        favoriteFolders = previousPrimary.favoriteFolders
+        favoritesDidLoad = previousPrimary.favoritesDidLoad
+        for (url, children) in previousPrimary.subfoldersByOpenFolder where subfoldersByOpenFolder[url] == nil {
+            subfoldersByOpenFolder[url] = children
+        }
+        expandedFavoriteFolders = previousPrimary.expandedFavoriteFolders
+        expandedLocationFolders = previousPrimary.expandedLocationFolders
+        sidebarRevealRequest = previousPrimary.sidebarRevealRequest
+        showTrashSubfolderConfirmation = previousPrimary.showTrashSubfolderConfirmation
+        pendingTrashSubfolderURL = previousPrimary.pendingTrashSubfolderURL
+        showRenameSubfolderAlert = previousPrimary.showRenameSubfolderAlert
+        pendingRenameSubfolderURL = previousPrimary.pendingRenameSubfolderURL
+        renameSubfolderNewName = previousPrimary.renameSubfolderNewName
+        showNewSubfolderAlert = previousPrimary.showNewSubfolderAlert
+        pendingNewSubfolderParentURL = previousPrimary.pendingNewSubfolderParentURL
+        newSubfolderName = previousPrimary.newSubfolderName
+    }
+
     func loadFavorites() async {
         if favoritesDidLoad { return }
         if let favoriteLoadTask {

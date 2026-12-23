@@ -363,7 +363,7 @@ private struct BrowserPaneTabBar: View {
                         pane: pane,
                         isFront: id == group.selectedPaneID,
                         isActive: id == panes.activePaneID,
-                        canClose: !panes.isPrimary(id),
+                        canClose: true,
                         context: context
                     )
                 }

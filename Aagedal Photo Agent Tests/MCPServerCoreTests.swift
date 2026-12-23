@@ -675,6 +675,172 @@ struct MCPServerCoreTests {
         }
     }
 
+    @Test("MCP list_teams, get_team, and update_team inspect and correct teams while preserving face links")
+    func inspectsAndUpdatesExistingTeams() throws {
+        let root = try temporaryTeamFolder()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = store()
+        var config = MCPAuthorizationConfiguration()
+        config.isEnabled = true
+        config.allowsTeamCreation = true
+        try store.save(config)
+
+        let linkedPersonID = UUID()
+        let secondLinkedID = UUID()
+        let teamID = UUID()
+        let seeded = Team(
+            id: teamID,
+            name: "Marokko",
+            primaryColor: TeamKitColor(r: 0.75, g: 0.1, b: 0.1),
+            secondaryColor: TeamKitColor(r: 1, g: 1, b: 1),
+            goalkeeperColor: TeamKitColor(r: 0.1, g: 0.6, b: 0.3),
+            sport: .other,
+            roster: [
+                RosterPlayer(number: 1, playerName: "Yassine Bounou", knownPersonID: linkedPersonID),
+                RosterPlayer(number: 2, playerName: "Achraf Hakmi", knownPersonID: secondLinkedID),
+                RosterPlayer(number: 9, playerName: "Old Player"),
+            ]
+        )
+        try JSONEncoder().encode(seeded).write(to: root.appendingPathComponent("\(teamID.uuidString).json"))
+
+        let library = MCPTeamLibrary(authorizationStore: store, resolveDirectory: { root })
+        let tools = MCPFoundationTools(authorizationStore: store, teamLibrary: library)
+
+        // list_teams returns summary without requiring mutation flag
+        let listed = tools.callTool(name: "list_teams", arguments: ["query": .string("maro")])
+        #expect(listed.objectValue?["isError"] == .bool(false))
+        let listedTeams = try #require(listed.objectValue?["structuredContent"]?.objectValue?["teams"]?.arrayValue)
+        #expect(listedTeams.count == 1)
+        let revision = try #require(listedTeams.first?.objectValue?["revision"]?.stringValue)
+
+        // get_team exposes hasLinkedFace without leaking knownPersonID UUIDs
+        let fetched = tools.callTool(name: "get_team", arguments: ["teamID": .string(teamID.uuidString)])
+        #expect(fetched.objectValue?["isError"] == .bool(false))
+        let fetchedRoster = try #require(fetched.objectValue?["structuredContent"]?.objectValue?["roster"]?.arrayValue)
+        #expect(fetchedRoster.count == 3)
+        #expect(fetchedRoster[0].objectValue?["hasLinkedFace"] == .bool(true))
+        #expect(fetchedRoster[0].objectValue?["knownPersonID"] == nil)
+
+        // Stale expectedRevision is refused
+        #expect(throws: MCPTeamLibrary.Failure.staleRevision) {
+            try library.update(arguments: [
+                "teamID": .string(teamID.uuidString),
+                "expectedRevision": .string("sha256:stale"),
+                "sport": .string("football"),
+            ])
+        }
+
+        // Incremental update: change sport, clear away kit, fix #2 spelling, add #10, remove #9, hex colour
+        let updateResult = tools.callTool(name: "update_team", arguments: [
+            "teamID": .string(teamID.uuidString),
+            "expectedRevision": .string(revision),
+            "sport": .string("football"),
+            "primaryColor": .string("#C8102E"),
+            "secondaryColor": .null,
+            "upsertPlayers": .array([
+                .object(["number": .integer(2), "playerName": .string("Achraf Hakimi")]),
+                .object(["number": .integer(10), "playerName": .string("Brahim Diaz")]),
+            ]),
+            "removeNumbers": .array([.integer(9)]),
+        ])
+        #expect(updateResult.objectValue?["isError"] == .bool(false))
+        let saved = try JSONDecoder().decode(Team.self, from: Data(contentsOf: root.appendingPathComponent("\(teamID.uuidString).json")))
+        #expect(saved.effectiveSport == .football)
+        #expect(saved.secondaryColor == nil)
+        #expect(saved.goalkeeperColor != nil)
+        #expect(saved.roster.map(\.number) == [1, 2, 10])
+        #expect(saved.player(forNumber: 1)?.knownPersonID == linkedPersonID)
+        #expect(saved.player(forNumber: 2)?.playerName == "Achraf Hakimi")
+        #expect(saved.player(forNumber: 2)?.knownPersonID == secondLinkedID)
+        #expect(saved.player(forNumber: 10)?.knownPersonID == nil)
+
+        // Full roster replacement preserves face links even across a jersey number change
+        let replaceResult = tools.callTool(name: "update_team", arguments: [
+            "teamID": .string(teamID.uuidString),
+            "roster": .array([
+                .object(["number": .integer(12), "playerName": .string("Yassine Bounou")]),
+                .object(["number": .integer(2), "playerName": .string("Achraf Hakimi")]),
+            ]),
+        ])
+        #expect(replaceResult.objectValue?["isError"] == .bool(false))
+        let replaced = try JSONDecoder().decode(Team.self, from: Data(contentsOf: root.appendingPathComponent("\(teamID.uuidString).json")))
+        #expect(replaced.player(forNumber: 12)?.knownPersonID == linkedPersonID)
+        #expect(replaced.player(forNumber: 2)?.knownPersonID == secondLinkedID)
+    }
+
+    @Test("MCP update_team queues iCloud updates for in-app review and preserves linked faces on approval")
+    @MainActor
+    func cloudTeamUpdateReviewFlow() async throws {
+        let root = try temporaryTeamFolder()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let authorization = store()
+        var config = MCPAuthorizationConfiguration()
+        config.isEnabled = true
+        config.allowsTeamCreation = true
+        try authorization.save(config)
+
+        let destination = root.appendingPathComponent("cloud-library", isDirectory: true)
+        let teamsDir = destination.appendingPathComponent("teams", isDirectory: true)
+        try FileManager.default.createDirectory(at: teamsDir, withIntermediateDirectories: true)
+
+        let linkedPersonID = UUID()
+        let teamID = UUID()
+        let original = Team(
+            id: teamID,
+            name: "Vålerenga",
+            primaryColor: TeamKitColor(r: 0.1, g: 0.3, b: 0.8),
+            sport: .other,
+            roster: [RosterPlayer(number: 7, playerName: "Player Seven", knownPersonID: linkedPersonID)]
+        )
+        try JSONEncoder().encode(original).write(to: teamsDir.appendingPathComponent("\(teamID.uuidString).json"))
+
+        let reviewRoot = root.appendingPathComponent("reviews", isDirectory: true)
+        let library = MCPTeamLibrary(
+            authorizationStore: authorization,
+            resolveDirectory: { throw MCPTeamLibrary.Failure.cloudLibraryUnavailable },
+            resolveReadDirectory: { (teamsDir, "icloud") },
+            resolveReviewDirectory: { reviewRoot }
+        )
+
+        let updateArgs: [String: MCPJSONValue] = [
+            "teamID": .string(teamID.uuidString),
+            "sport": .string("football"),
+            "upsertPlayers": .array([
+                .object(["number": .integer(7), "playerName": .string("Player Seven Corrected")]),
+                .object(["number": .integer(11), "playerName": .string("New Striker")]),
+            ]),
+        ]
+        let queued = try library.update(arguments: updateArgs)
+        #expect(queued["status"] == .string("awaiting_confirmation"))
+        #expect(queued["updated"] == .bool(false))
+
+        let queue = MCPTeamReviewQueue(directory: reviewRoot)
+        let proposals = try queue.pendingProposals()
+        #expect(proposals.count == 1)
+        let proposal = try #require(proposals.first)
+        #expect(proposal.kind == .update)
+
+        let appStore = RosterStore(storageRoot: destination)
+        let coordinator = TeamImportReviewCoordinator()
+        try await coordinator.decide(
+            proposal,
+            accepted: true,
+            destination: destination,
+            cloudEnabled: true,
+            queue: queue,
+            store: appStore,
+            authorizationStore: authorization
+        )
+
+        let updatedTeam = try #require(appStore.team(byID: teamID))
+        #expect(updatedTeam.effectiveSport == .football)
+        #expect(updatedTeam.player(forNumber: 7)?.playerName == "Player Seven Corrected")
+        #expect(updatedTeam.player(forNumber: 7)?.knownPersonID == linkedPersonID)
+        #expect(updatedTeam.player(forNumber: 11)?.playerName == "New Striker")
+        #expect(try queue.pendingProposals().isEmpty)
+        #expect(try library.update(arguments: updateArgs)["status"] == .string("accepted"))
+    }
+
     @Test("Automation is disabled until the user explicitly opts in")
     func disabledByDefault() throws {
         let store = store()
@@ -923,12 +1089,12 @@ struct MCPServerCoreTests {
         #expect(tools.map { $0["name"] as? String } == [
             "start_voice_transcription",
             "open_voice_transcription_review",
-            "prepare_voice_transcription", "get_voice_transcription_plan", "get_voice_transcription_review_capacity", "list_voice_transcription_review_requests", "request_voice_transcription_review", "get_voice_transcription_review_request", "cancel_voice_transcription_review_request", "get_native_review_request_capacity", "request_iptc_patch_review", "get_native_review_request", "cancel_native_review_request", "list_operations", "get_operation_status", "cancel_operation", "create_team", "get_server_capabilities", "list_supported_photo_formats", "list_metadata_fields", "open_face_scan_review", "get_face_scan_review_capacity", "request_face_scan_review", "get_face_scan_review_request", "cancel_face_scan_review_request", "prepare_face_scan", "list_templates", "inspect_develop_template", "preview_develop_template", "preview_metadata_template", "preview_metadata_template_batch", "list_transcription_providers", "list_authorized_roots", "inspect_path_authorization",
+            "prepare_voice_transcription", "get_voice_transcription_plan", "get_voice_transcription_review_capacity", "list_voice_transcription_review_requests", "request_voice_transcription_review", "get_voice_transcription_review_request", "cancel_voice_transcription_review_request", "get_native_review_request_capacity", "request_iptc_patch_review", "get_native_review_request", "cancel_native_review_request", "list_operations", "get_operation_status", "cancel_operation", "list_teams", "get_team", "create_team", "update_team", "get_server_capabilities", "list_supported_photo_formats", "list_metadata_fields", "open_face_scan_review", "get_face_scan_review_capacity", "request_face_scan_review", "get_face_scan_review_request", "cancel_face_scan_review_request", "prepare_face_scan", "list_templates", "inspect_develop_template", "preview_develop_template", "preview_metadata_template", "preview_metadata_template_batch", "list_transcription_providers", "list_authorized_roots", "inspect_path_authorization",
             "inspect_photo_revision", "get_photo_metadata", "prepare_iptc_patch", "get_iptc_patch_plan", "inspect_iptc_patch_publication_requirements", "get_photo_voice_memo", "inspect_app_photo_draft",
         ])
         for tool in tools {
             let annotations = try #require(tool["annotations"] as? [String: Any])
-            #expect(annotations["readOnlyHint"] as? Bool == (!["open_face_scan_review", "get_face_scan_review_capacity", "request_face_scan_review", "cancel_face_scan_review_request", "start_voice_transcription", "open_voice_transcription_review", "create_team", "prepare_voice_transcription", "get_voice_transcription_review_capacity", "request_voice_transcription_review", "cancel_voice_transcription_review_request", "cancel_operation", "get_native_review_request_capacity", "request_iptc_patch_review", "cancel_native_review_request"].contains(tool["name"] as? String ?? "")))
+            #expect(annotations["readOnlyHint"] as? Bool == (!["open_face_scan_review", "get_face_scan_review_capacity", "request_face_scan_review", "cancel_face_scan_review_request", "start_voice_transcription", "open_voice_transcription_review", "create_team", "update_team", "prepare_voice_transcription", "get_voice_transcription_review_capacity", "request_voice_transcription_review", "cancel_voice_transcription_review_request", "cancel_operation", "get_native_review_request_capacity", "request_iptc_patch_review", "cancel_native_review_request"].contains(tool["name"] as? String ?? "")))
             #expect(annotations["destructiveHint"] as? Bool == false)
             #expect(annotations["openWorldHint"] as? Bool == false)
         }

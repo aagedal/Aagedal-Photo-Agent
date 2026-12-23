@@ -1190,4 +1190,51 @@ struct PlannedMissionTests {
         #expect(importVM.preselectedMissionID == nil)
         #expect(importVM.appliedFlatMissionID == nil)
     }
+
+    @Test("QuickMissionPreset defaults to 2 hours, round-trips drag payload, and persists in MissionPlanStore")
+    @MainActor
+    func quickMissionPresetDefaultsAndPersistence() async throws {
+        #expect(PlannedMission.defaultDurationMinutes == 120)
+        #expect(QuickMissionPreset.defaults.allSatisfy { $0.durationMinutes == 120 })
+
+        let custom = QuickMissionPreset(
+            title: "Cup Final",
+            colorHex: MissionColorPreset.rose.rawValue,
+            durationMinutes: 150,
+            keywords: ["football", "cup"],
+            matchMode: .team,
+            defaultEvent: "NM Cup",
+            defaultCity: "Oslo",
+            defaultSublocation: "Ullevaal Stadion",
+            shootNotes: "Gate 4 press entrance"
+        )
+        #expect(QuickMissionPreset.presetID(fromDragPayload: custom.dragPayload) == custom.id)
+        #expect(QuickMissionPreset.presetID(fromDragPayload: "random text") == nil)
+
+        let start = utcDate(2026, 12, 23, 14, 0)
+        let generated = custom.makeMission(startDate: start)
+        #expect(generated.title == "Cup Final")
+        #expect(generated.endDate.timeIntervalSince(generated.startDate) == 150 * 60)
+        #expect(generated.metadata.keywords == ["football", "cup"])
+        #expect(generated.metadata.event == "NM Cup")
+        #expect(generated.metadata.city == "Oslo")
+        #expect(generated.metadata.sublocation == "Ullevaal Stadion")
+        #expect(generated.matchConfiguration?.mode == .team)
+        #expect(generated.shootNotes == "Gate 4 press entrance")
+
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("QuickPresetStoreTests-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let file = dir.appendingPathComponent("mission_plans.json")
+
+        let store = MissionPlanStore(storageURL: file)
+        await store.loadIfNeeded()
+        store.upsertQuickPreset(custom)
+        await store.flushPendingSave()
+
+        let reloaded = MissionPlanStore(storageURL: file)
+        await reloaded.loadIfNeeded()
+        let loadedCustom = try #require(reloaded.quickPreset(withID: custom.id))
+        #expect(loadedCustom == custom)
+    }
 }

@@ -166,18 +166,45 @@ struct BrowserPanesModelTests {
         #expect(model.tree.group(containing: tab)?.selectedPaneID == tab)
     }
 
-    /// ⌘W closes the active tab only when it isn't the primary pane, which owns the sidebar.
-    @Test func onlyNonPrimaryActivePanesCanCloseFromTheKeyboard() throws {
+    /// Any tab (including the initial primary tab) can be closed; closing the primary promotes
+    /// the next pane and carries over sidebar state, and closing the last tab opens a fresh empty tab.
+    @Test func anyTabCanCloseAndClosingLastTabOpensFreshEmptyTab() throws {
         let model = makeModel()
-        #expect(!model.canCloseActivePane)
-        let tab = try #require(model.addTab())
+        let first = model.primary
+        let firstID = BrowserPaneID(first)
+        let folderA = URL(fileURLWithPath: "/tmp/panes-close-a", isDirectory: true)
+        let folderB = URL(fileURLWithPath: "/tmp/panes-close-b", isDirectory: true)
+        let favorite = FavoriteFolder(url: folderA, bookmarkData: nil)
+        first.currentFolderURL = folderA
+        first.favoriteFolders = [favorite]
+        first.expandedLocationFolders = [folderA]
+
         #expect(model.canCloseActivePane)
-        model.activate(BrowserPaneID(model.primary))
-        #expect(!model.canCloseActivePane)
-        model.activate(BrowserPaneID(tab))
-        model.close(model.activePaneID)
-        #expect(!model.hasMultiplePanes)
-        #expect(!model.canCloseActivePane)
+
+        // Add a second tab, then close the original primary tab.
+        let second = try #require(model.addTab())
+        let secondID = BrowserPaneID(second)
+        second.currentFolderURL = folderB
+        model.activate(firstID)
+        #expect(model.canCloseActivePane)
+
+        model.close(firstID)
+        #expect(model.panes.count == 1)
+        #expect(model.primary === second)
+        #expect(model.activePaneID == secondID)
+        #expect(model.primary.favoriteFolders == [favorite])
+        #expect(model.primary.expandedLocationFolders == [folderA])
+        #expect(model.primary.paneOwningImages != nil)
+
+        // Closing the last remaining tab replaces it with a fresh empty tab while keeping sidebar state.
+        model.close(secondID)
+        #expect(model.panes.count == 1)
+        #expect(model.primary !== second)
+        #expect(model.primary.currentFolderURL == nil)
+        #expect(model.activePaneID == BrowserPaneID(model.primary))
+        #expect(model.primary.favoriteFolders == [favorite])
+        #expect(model.primary.expandedLocationFolders == [folderA])
+        #expect(model.primary.paneOwningImages != nil)
     }
 
     /// Sidebar folder operations run on the primary pane (it owns the sidebar), which may be a

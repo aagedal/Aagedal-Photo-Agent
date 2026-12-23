@@ -3,6 +3,18 @@ import Combine
 import SwiftUI
 import UniformTypeIdentifiers
 
+private enum AnalysisLayersInspectorMode: String, CaseIterable {
+    case list
+    case closeUps
+
+    var label: String {
+        switch self {
+        case .list: "Layers"
+        case .closeUps: "Close-Ups"
+        }
+    }
+}
+
 private enum AnalysisPixelInspectorSection: String, CaseIterable {
     case evidence
     case scopes
@@ -42,6 +54,7 @@ struct AnalysisWorkspaceView: View {
     @State private var isVerificationToolsPresented = false
     @State private var selectedFindingID: String?
     @State private var isLoupeEnabled = true
+    @AppStorage("analysisNearestNeighborScaling") private var useNearestNeighborScaling = true
     /// Hover sample, read only by the readout and the loupe/crosshair layers so pointer moves
     /// do not re-evaluate the whole workspace body.
     @State private var pixelInspection = AnalysisPixelInspectionState()
@@ -54,14 +67,16 @@ struct AnalysisWorkspaceView: View {
     @State private var isLevelSweepEditing = false
     @State private var comparisonPixelMode: AnalysisPixelViewMode?
     @State private var comparisonPixelChannel: AnalysisPixelChannel = .rgb
+    @State private var comparisonImageFile: ImageFile?
     @State private var pixelComparisonLayout: ComparisonLayout = .sideBySide
     @State private var pixelWipePosition: CGFloat = 0.5
     @State private var pixelWipeAngle: CGFloat = 0
     @State private var pixelInspectorSection: AnalysisPixelInspectorSection = .evidence
+    @State private var layersInspectorMode: AnalysisLayersInspectorMode = .list
     @State private var photoAnnotationTool: AnalysisAnnotationTool = .select
     @State private var mapAnnotationTool: AnalysisAnnotationTool = .select
     @State private var annotationStyle = AnalysisAnnotationStyle.default
-    @State private var selectedAnnotationID: UUID?
+    @State private var selectedAnnotationIDs: Set<UUID> = []
     @State private var selectedMapAnnotationID: UUID?
     @State private var activeMarkupSurface: AnalysisMarkupSurface = .photo
     @State private var calibrationEditorRequest: AnalysisCalibrationEditorRequest?
@@ -157,6 +172,7 @@ struct AnalysisWorkspaceView: View {
         .sheet(isPresented: $isReportOptionsPresented) {
             AnalysisReportExportSheet(
                 hasSelectedEvidenceCrop: reportEvidenceCropRect != nil,
+                regionAnnotationCount: model.annotations.filter { $0.isVisible && $0.isRegionShape }.count,
                 onExport: { options in
                     isReportOptionsPresented = false
                     Task { @MainActor in
@@ -290,20 +306,20 @@ struct AnalysisWorkspaceView: View {
                 pixelInspectorSection = .layers
             }
         }
-        .onChange(of: selectedAnnotationID) {
-            guard let selectedAnnotationID,
-                  let annotation = model.annotations.first(where: {
-                      $0.id == selectedAnnotationID
-                  }) else { return }
+        .onChange(of: selectedAnnotationIDs) {
+            guard !selectedAnnotationIDs.isEmpty else { return }
             activeMarkupSurface = .photo
             selectedMapAnnotationID = nil
-            annotationStyle = annotation.style
+            if let singleID = singleSelectedAnnotationID,
+               let annotation = model.annotations.first(where: { $0.id == singleID }) {
+                annotationStyle = annotation.style
+            }
         }
         .onChange(of: selectedMapAnnotationID) {
             guard selectedMapAnnotationID != nil,
                   let annotation = selectedMapAnnotation else { return }
             activeMarkupSurface = .map
-            selectedAnnotationID = nil
+            selectedAnnotationIDs = []
             annotationStyle = AnalysisAnnotationStyle(
                 color: annotation.style.color,
                 lineWidthPoints: annotation.style.lineWidthPoints,
@@ -314,14 +330,15 @@ struct AnalysisWorkspaceView: View {
             updateSelectedAnnotationStyle()
         }
         .onChange(of: model.annotations) {
-            guard let selectedAnnotationID else { return }
-            guard let annotation = model.annotations.first(where: {
-                $0.id == selectedAnnotationID
-            }) else {
-                self.selectedAnnotationID = nil
-                return
+            guard !selectedAnnotationIDs.isEmpty else { return }
+            let validIDs = Set(model.annotations.map(\.id))
+            let pruned = selectedAnnotationIDs.intersection(validIDs)
+            if pruned != selectedAnnotationIDs {
+                selectedAnnotationIDs = pruned
             }
-            if annotationStyle != annotation.style {
+            if let singleID = singleSelectedAnnotationID,
+               let annotation = model.annotations.first(where: { $0.id == singleID }),
+               annotationStyle != annotation.style {
                 annotationStyle = annotation.style
             }
         }
@@ -334,16 +351,20 @@ struct AnalysisWorkspaceView: View {
             prefetchNextPreview(leaving: oldURL, opening: newURL)
             if let newURL { onShownImageChanged(newURL) }
         }
+        .task(id: comparisonImageFile?.url) {
+            guard let comparisonImageFile else { return }
+            await model.loadComparisonAnnotations(for: comparisonImageFile)
+        }
         .onChange(of: model.analysisCase?.id) {
             metadataNoteRequest = nil
-            selectedAnnotationID = nil
+            selectedAnnotationIDs = []
             selectedMapAnnotationID = nil
         }
         .onChange(of: model.displayPreference) {
             pixelInspection.update(nil)
             displayedScopeImage = nil
             selectedScopeRegion = nil
-            selectedAnnotationID = nil
+            selectedAnnotationIDs = []
             selectedMapAnnotationID = nil
         }
         .onChange(of: displayedScopeImage.map(ObjectIdentifier.init), initial: true) {
@@ -402,9 +423,15 @@ struct AnalysisWorkspaceView: View {
         selectedScopeRegion = nil
         pixelViewMode = .normal
         pixelChannel = .rgb
-        comparisonPixelMode = nil
-        comparisonPixelChannel = .rgb
-        selectedAnnotationID = nil
+        if let comparisonImageFile,
+           comparisonImageFile.url.standardizedFileURL == model.sourceURL?.standardizedFileURL {
+            self.comparisonImageFile = nil
+        }
+        if comparisonImageFile == nil {
+            comparisonPixelMode = nil
+            comparisonPixelChannel = .rgb
+        }
+        selectedAnnotationIDs = []
         selectedMapAnnotationID = nil
         mapDraftCoordinateCount = 0
         photoPolygonDraftCount = 0
@@ -456,8 +483,8 @@ struct AnalysisWorkspaceView: View {
             mapAnnotationTool = .select
             return true
         }
-        if selectedAnnotationID != nil || selectedMapAnnotationID != nil {
-            selectedAnnotationID = nil
+        if !selectedAnnotationIDs.isEmpty || selectedMapAnnotationID != nil {
+            selectedAnnotationIDs = []
             selectedMapAnnotationID = nil
             return true
         }
@@ -515,13 +542,15 @@ struct AnalysisWorkspaceView: View {
     private func updateSelectedAnnotationStyle() {
         switch activeMarkupSurface {
         case .photo:
-            guard let selectedAnnotationID,
-                  var annotation = model.annotations.first(where: {
-                      $0.id == selectedAnnotationID
-                  }),
-                  annotation.style != annotationStyle else { return }
-            annotation.style = annotationStyle
-            model.setAnnotationStyle(annotation)
+            guard !selectedAnnotationIDs.isEmpty else { return }
+            if let singleID = singleSelectedAnnotationID {
+                guard var annotation = model.annotations.first(where: { $0.id == singleID }),
+                      annotation.style != annotationStyle else { return }
+                annotation.style = annotationStyle
+                model.setAnnotationStyle(annotation)
+            } else {
+                model.setAnnotationsStyle(ids: selectedAnnotationIDs, style: annotationStyle)
+            }
         case .map:
             guard selectedMapAnnotationID != nil,
                   var annotation = selectedMapAnnotation else { return }
@@ -593,6 +622,19 @@ struct AnalysisWorkspaceView: View {
                 .disabled(model.analysisCase == nil)
                 .help("Compare two pixel view modes with linked zoom and pan")
             }
+
+            Toggle(isOn: $useNearestNeighborScaling) {
+                Label("Nearest", systemImage: "square.grid.3x3")
+            }
+            .toggleStyle(.button)
+            .disabled(model.analysisCase == nil)
+            .help(
+                useNearestNeighborScaling
+                    ? "Nearest-neighbor scaling is on (sharp individual pixels when zoomed). Click for smooth scaling."
+                    : "Smooth scaling is on. Click for nearest-neighbor pixel scaling."
+            )
+            .accessibilityLabel("Nearest-neighbor scaling")
+            .accessibilityValue(useNearestNeighborScaling ? "On" : "Off")
 
             Toggle(isOn: $isLoupeEnabled) {
                 Label("Loupe", systemImage: "magnifyingglass")
@@ -1239,6 +1281,7 @@ struct AnalysisWorkspaceView: View {
         AnalysisImageRail(
             images: folderImages,
             selectedURL: model.sourceURL,
+            comparisonURL: comparisonPixelMode != nil ? comparisonImageFile?.url : nil,
             thumbnailService: thumbnailService,
             copiedAnnotationCount: copiedPhotoAnnotations.count,
             copiedAnnotationSourceName: copiedAnnotationSourceName,
@@ -1250,6 +1293,13 @@ struct AnalysisWorkspaceView: View {
                     || (model.loadState == .ready && !model.sourceChanged)
             },
             onSelect: onSelectImage,
+            onCompareWith: { image in
+                guard image.url != model.sourceURL else { return }
+                if comparisonPixelMode == nil {
+                    comparisonPixelMode = .normal
+                }
+                comparisonImageFile = image
+            },
             onCopyAnnotations: copyAnnotations,
             onPasteAnnotations: pasteAnnotations
         )
@@ -1304,24 +1354,54 @@ struct AnalysisWorkspaceView: View {
                 )
                 .frame(minHeight: 300)
             case .layers:
-                VStack(alignment: .leading, spacing: 12) {
-                    AnalysisCounterEvidenceView(annotations: model.annotations)
-                    AnalysisAnnotationList(
-                        annotations: model.annotations,
-                        selectedAnnotationID: $selectedAnnotationID,
-                        isReadOnly: model.sourceChanged,
-                        onSetVisible: model.setPhotoAnnotationVisible,
-                        onSetAllVisible: model.setAllPhotoAnnotationsVisible,
-                        onSetGroupVisible: { model.setPhotoAnnotationsVisible(ids: $0, isVisible: $1) },
-                        onEdit: presentPhotoAnnotationEditor,
-                        onDelete: { id in
-                            model.removeAnnotation(id: id)
-                            if selectedAnnotationID == id { selectedAnnotationID = nil }
-                        },
-                        expandsToFill: true
-                    )
-                    // Layer filters belong to the photo they were set on.
-                    .id(model.sourceURL)
+                let regionCount = model.annotations.filter(\.isRegionShape).count
+                VStack(alignment: .leading, spacing: 10) {
+                    Picker("Layers View", selection: $layersInspectorMode) {
+                        Text("Layers").tag(AnalysisLayersInspectorMode.list)
+                        Text(regionCount > 0 ? "Close-Ups (\(regionCount))" : "Close-Ups")
+                            .tag(AnalysisLayersInspectorMode.closeUps)
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .accessibilityLabel("Layers View Mode")
+
+                    switch layersInspectorMode {
+                    case .list:
+                        AnalysisCounterEvidenceView(annotations: model.annotations)
+                        AnalysisAnnotationList(
+                            annotations: model.annotations,
+                            selectedAnnotationIDs: $selectedAnnotationIDs,
+                            isReadOnly: model.sourceChanged,
+                            onSetVisible: model.setPhotoAnnotationVisible,
+                            onSetAllVisible: model.setAllPhotoAnnotationsVisible,
+                            onSetGroupVisible: { model.setPhotoAnnotationsVisible(ids: $0, isVisible: $1) },
+                            onEdit: presentPhotoAnnotationEditor,
+                            onDelete: { ids in
+                                model.removeAnnotations(ids: ids)
+                                selectedAnnotationIDs.subtract(ids)
+                            },
+                            expandsToFill: true
+                        )
+                        // Layer filters belong to the photo they were set on.
+                        .id(model.sourceURL)
+
+                    case .closeUps:
+                        AnalysisRegionCloseUpsView(
+                            annotations: model.annotations,
+                            sourceURL: model.sourceURL,
+                            displayedImage: displayedScopeImage,
+                            representation: model.displayPreference,
+                            pixelViewMode: pixelViewMode,
+                            pixelChannel: pixelChannel,
+                            displayTransform: model.displayTransform,
+                            annotationTransform: model.annotationTransform,
+                            useNearestNeighborScaling: useNearestNeighborScaling,
+                            selectedAnnotationIDs: $selectedAnnotationIDs,
+                            isReadOnly: model.sourceChanged,
+                            onSetVisible: model.setPhotoAnnotationVisible,
+                            onEdit: presentPhotoAnnotationEditor
+                        )
+                    }
                 }
                 .padding(14)
             }
@@ -1399,14 +1479,17 @@ struct AnalysisWorkspaceView: View {
                         photoAnnotations: model.annotations,
                         folderAnnotations: model.workingFolderMapAnnotations,
                         currentCaseID: model.analysisCase?.id,
-                        selectedPhotoAnnotationID: $selectedAnnotationID,
+                        selectedPhotoAnnotationIDs: $selectedAnnotationIDs,
                         selectedAnnotationID: $selectedMapAnnotationID,
                         isReadOnly: model.sourceChanged,
                         onSetPhotoVisible: model.setPhotoAnnotationVisible,
-                                onSetAllPhotosVisible: model.setAllPhotoAnnotationsVisible,
-                                onSetPhotoGroupVisible: { model.setPhotoAnnotationsVisible(ids: $0, isVisible: $1) },
+                        onSetAllPhotosVisible: model.setAllPhotoAnnotationsVisible,
+                        onSetPhotoGroupVisible: { model.setPhotoAnnotationsVisible(ids: $0, isVisible: $1) },
                         onEditPhotoAnnotation: presentPhotoAnnotationEditor,
-                        onDeletePhotoAnnotation: model.removeAnnotation,
+                        onDeletePhotoAnnotations: { ids in
+                            model.removeAnnotations(ids: ids)
+                            selectedAnnotationIDs.subtract(ids)
+                        },
                         onSetGlobalVisible: model.setGlobalMapAnnotationVisible,
                         onSetAllGlobalsVisible: model.setAllGlobalMapAnnotationsVisible,
                         onEditGlobalAnnotation: presentMapAnnotationEditor,
@@ -1456,7 +1539,7 @@ struct AnalysisWorkspaceView: View {
             tool: $photoAnnotationTool,
             style: $annotationStyle,
             selectedAnnotationID: activeMarkupSurface == .photo
-                ? selectedAnnotationID
+                ? selectedAnnotationIDs.first
                 : selectedMapAnnotationID,
             isReadOnly: model.sourceChanged,
             canUndo: activeMarkupSurface == .photo
@@ -1726,6 +1809,66 @@ struct AnalysisWorkspaceView: View {
                 HStack(spacing: 10) {
                     Text("Compare").font(.caption)
                         .fixedSize()
+                    Menu {
+                        Button {
+                            comparisonImageFile = nil
+                        } label: {
+                            if comparisonImageFile == nil {
+                                Label("Same image", systemImage: "checkmark")
+                            } else {
+                                Text("Same image")
+                            }
+                        }
+                        let otherImages = folderImages.filter { $0.url != model.sourceURL }
+                        if !otherImages.isEmpty {
+                            Divider()
+                            ForEach(otherImages) { image in
+                                Button {
+                                    comparisonImageFile = image
+                                } label: {
+                                    if comparisonImageFile?.url == image.url {
+                                        Label(image.filename, systemImage: "checkmark")
+                                    } else {
+                                        Text(image.filename)
+                                    }
+                                }
+                            }
+                        }
+                        Divider()
+                        Button("Choose File…", systemImage: "folder") {
+                            chooseComparisonImageFile()
+                        }
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: comparisonImageFile == nil ? "photo" : "photo.on.rectangle")
+                                .font(.caption)
+                            Text(comparisonImageFile?.filename ?? "Same image")
+                                .font(.caption)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                        }
+                        .frame(maxWidth: 165, alignment: .leading)
+                    }
+                    .menuStyle(.borderlessButton)
+                    .fixedSize()
+                    .help("Choose the same image or another photo to compare side by side")
+                    .accessibilityLabel("Comparison image source")
+
+                    if let comparisonImageFile,
+                       let matchingFolderImage = folderImages.first(where: { $0.url == comparisonImageFile.url }),
+                       let currentImage = folderImages.first(where: { $0.url == model.sourceURL }) {
+                        Button {
+                            self.comparisonImageFile = currentImage
+                            onSelectImage(matchingFolderImage)
+                        } label: {
+                            Image(systemName: "arrow.left.arrow.right")
+                                .font(.caption)
+                        }
+                        .buttonStyle(.borderless)
+                        .help("Swap primary and comparison photos")
+                        .accessibilityLabel("Swap primary and comparison photos")
+                    }
+
                     Picker("Comparison pixel view", selection: Binding(
                         get: { comparisonPixelMode ?? .normal },
                         set: { comparisonPixelMode = $0 }
@@ -1735,14 +1878,14 @@ struct AnalysisWorkspaceView: View {
                         }
                     }
                     .labelsHidden()
-                    .frame(maxWidth: 200)
+                    .frame(maxWidth: 180)
                     Picker("Comparison channel", selection: $comparisonPixelChannel) {
                         ForEach(AnalysisPixelChannel.allCases, id: \.self) { channel in
                             Text(channel.displayName).tag(channel)
                         }
                     }
                     .labelsHidden()
-                    .frame(width: 120)
+                    .frame(width: 110)
                     .disabled(comparisonPixelMode == .alpha)
                     Picker("Comparison layout", selection: $pixelComparisonLayout) {
                         Text("Side by Side").tag(ComparisonLayout.sideBySide)
@@ -1779,14 +1922,18 @@ struct AnalysisWorkspaceView: View {
             }
 
             if pixelViewMode == .levelSweep || comparisonPixelMode == .levelSweep {
-                HStack {
+                let center = Int(levelSweepCenter)
+                let windowLow = max(0, center - 16)
+                let windowHigh = min(255, center + 16)
+                HStack(spacing: 8) {
                     Text("Brightness window")
                         .font(.caption)
                     Slider(value: $levelSweepCenter, in: 0...255, step: 1, onEditingChanged: { isLevelSweepEditing = $0 })
                         .accessibilityLabel("Level sweep brightness center")
-                    Text("\(Int(levelSweepCenter))/255")
+                    Text("\(windowLow)–\(windowHigh) (\(center))")
                         .font(.caption.monospacedDigit())
-                        .frame(width: 60, alignment: .trailing)
+                        .foregroundStyle(.secondary)
+                        .frame(minWidth: 86, alignment: .trailing)
                 }
             }
 
@@ -1807,6 +1954,9 @@ struct AnalysisWorkspaceView: View {
                 isLevelSweepEditing: isLevelSweepEditing,
                 comparisonPixelMode: model.workspaceMode == .pixelAnalysis ? comparisonPixelMode : nil,
                 comparisonPixelChannel: comparisonPixelChannel,
+                comparisonImageFile: model.workspaceMode == .pixelAnalysis ? comparisonImageFile : nil,
+                comparisonAnnotations: (model.workspaceMode == .pixelAnalysis ? comparisonImageFile : nil)
+                    .map { model.comparisonAnnotations(for: $0) } ?? [],
                 comparisonLayout: pixelComparisonLayout,
                 wipePosition: $pixelWipePosition,
                 wipeAngle: pixelWipeAngle,
@@ -1817,12 +1967,13 @@ struct AnalysisWorkspaceView: View {
                 inspection: pixelInspection,
                 developedRenderToken: model.developedRenderToken,
                 isLoupeEnabled: $isLoupeEnabled,
+                useNearestNeighborScaling: useNearestNeighborScaling,
                 allowsScopeSelection: model.workspaceMode == .pixelAnalysis,
                 selectedScopeRegion: $selectedScopeRegion,
                 annotations: model.annotations,
                 annotationTool: $photoAnnotationTool,
                 annotationStyle: annotationStyle,
-                selectedAnnotationID: $selectedAnnotationID,
+                selectedAnnotationIDs: $selectedAnnotationIDs,
                 annotationsAreReadOnly: model.sourceChanged,
                 thumbnailService: thumbnailService,
                 polygonFinishRequestID: photoPolygonFinishRequestID,
@@ -1830,8 +1981,24 @@ struct AnalysisWorkspaceView: View {
                 onPolygonDraftCountChanged: { photoPolygonDraftCount = $0 },
                 onImageLoaded: { displayedScopeImage = $0 },
                 onSetAnnotation: model.setAnnotation,
+                onSetAnnotations: model.setAnnotations,
                 onEditAnnotation: presentPhotoAnnotationEditor,
-                onRemoveAnnotation: model.removeAnnotation
+                onRemoveAnnotations: { ids in
+                    model.removeAnnotations(ids: ids)
+                    selectedAnnotationIDs.subtract(ids)
+                },
+                onSetComparisonAnnotation: { annotation in
+                    guard let comparisonImageFile else { return }
+                    model.setComparisonAnnotation(annotation, for: comparisonImageFile)
+                },
+                onSetComparisonAnnotations: { annotations in
+                    guard let comparisonImageFile else { return }
+                    model.setComparisonAnnotations(annotations, for: comparisonImageFile)
+                },
+                onRemoveComparisonAnnotations: { ids in
+                    guard let comparisonImageFile else { return }
+                    model.removeComparisonAnnotations(ids: ids, for: comparisonImageFile)
+                }
             )
             .frame(maxWidth: .infinity, maxHeight: .infinity)
 
@@ -1839,7 +2006,7 @@ struct AnalysisWorkspaceView: View {
                 AnalysisAnnotationToolbar(
                     tool: $photoAnnotationTool,
                     style: $annotationStyle,
-                    selectedAnnotationID: selectedAnnotationID,
+                    selectedAnnotationID: selectedAnnotationIDs.first,
                     isReadOnly: model.sourceChanged,
                     canUndo: model.canUndoPhotoAnnotation,
                     canRedo: model.canRedoPhotoAnnotation,
@@ -1851,11 +2018,11 @@ struct AnalysisWorkspaceView: View {
                     selectedIsCalibration: selectedDistanceAnnotation?.measurementCalibration != nil,
                     onCalibrate: presentCalibrationEditor,
                     onDelete: {
-                        guard let selectedAnnotationID else { return }
-                        model.removeAnnotation(id: selectedAnnotationID)
-                        self.selectedAnnotationID = nil
+                        guard !selectedAnnotationIDs.isEmpty else { return }
+                        model.removeAnnotations(ids: selectedAnnotationIDs)
+                        selectedAnnotationIDs = []
                     },
-                    canEditLabel: selectedAnnotationID != nil,
+                    canEditLabel: singleSelectedAnnotationID != nil,
                     selectedHasLabel: selectedPhotoAnnotation?.text?
                         .trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false,
                     photoFinishActionTitle: photoPolygonDraftCount >= 3
@@ -1874,16 +2041,51 @@ struct AnalysisWorkspaceView: View {
         .background(Color(nsColor: .windowBackgroundColor))
     }
 
+    private func chooseComparisonImageFile() {
+        let panel = NSOpenPanel()
+        panel.title = "Choose Comparison Image"
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        panel.allowedContentTypes = [.image]
+        if let currentFolder = model.sourceURL?.deletingLastPathComponent() {
+            panel.directoryURL = currentFolder
+        }
+        guard panel.runModal() == .OK, let chosenURL = panel.url else { return }
+        if chosenURL.standardizedFileURL == model.sourceURL?.standardizedFileURL {
+            comparisonImageFile = nil
+            return
+        }
+        if let folderMatch = folderImages.first(where: {
+            $0.url.standardizedFileURL == chosenURL.standardizedFileURL
+        }) {
+            comparisonImageFile = folderMatch
+            return
+        }
+        var file = ImageFile(url: chosenURL)
+        if let source = CGImageSourceCreateWithURL(chosenURL as CFURL, nil),
+           let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+           let orientation = props[kCGImagePropertyOrientation] as? Int,
+           (1...8).contains(orientation) {
+            file.exifOrientation = orientation
+        }
+        comparisonImageFile = file
+    }
+
+    private var singleSelectedAnnotationID: UUID? {
+        selectedAnnotationIDs.count == 1 ? selectedAnnotationIDs.first : nil
+    }
+
     private var selectedDistanceAnnotation: AnalysisAnnotation? {
-        guard let selectedAnnotationID else { return nil }
+        guard let singleID = singleSelectedAnnotationID else { return nil }
         return model.annotations.first {
-            $0.id == selectedAnnotationID && $0.kind == .distance
+            $0.id == singleID && $0.kind == .distance
         }
     }
 
     private var selectedPhotoAnnotation: AnalysisAnnotation? {
-        guard let selectedAnnotationID else { return nil }
-        return model.annotations.first { $0.id == selectedAnnotationID }
+        guard let singleID = singleSelectedAnnotationID else { return nil }
+        return model.annotations.first { $0.id == singleID }
     }
 
     private var selectedMapAnnotation: AnalysisMapAnnotation? {
@@ -1932,9 +2134,9 @@ struct AnalysisWorkspaceView: View {
     private func deleteActiveAnnotation() {
         switch activeMarkupSurface {
         case .photo:
-            guard let selectedAnnotationID else { return }
-            model.removeAnnotation(id: selectedAnnotationID)
-            self.selectedAnnotationID = nil
+            guard !selectedAnnotationIDs.isEmpty else { return }
+            model.removeAnnotations(ids: selectedAnnotationIDs)
+            selectedAnnotationIDs = []
         case .map:
             guard let selectedMapAnnotationID else { return }
             model.removeGlobalMapAnnotation(id: selectedMapAnnotationID)
@@ -1972,7 +2174,7 @@ struct AnalysisWorkspaceView: View {
             return
         }
         activeMarkupSurface = .photo
-        selectedAnnotationID = annotation.id
+        selectedAnnotationIDs = [annotation.id]
         selectedMapAnnotationID = nil
         annotationLabelEditorRequest = AnalysisAnnotationLabelEditorRequest(
             surface: .photo,
@@ -1993,7 +2195,7 @@ struct AnalysisWorkspaceView: View {
         }
         activeMarkupSurface = .map
         selectedMapAnnotationID = annotation.id
-        selectedAnnotationID = nil
+        selectedAnnotationIDs = []
         annotationLabelEditorRequest = AnalysisAnnotationLabelEditorRequest(
             surface: .map,
             annotationID: annotation.id,
@@ -2076,7 +2278,7 @@ struct AnalysisWorkspaceView: View {
                         },
                         onSelectAnnotation: { annotationID in
                             photoAnnotationTool = .select
-                            selectedAnnotationID = annotationID
+                            selectedAnnotationIDs = [annotationID]
                         }
                     )
                 } else {
@@ -2174,11 +2376,13 @@ struct AnalysisWorkspaceView: View {
 
 private struct AnalysisReportExportSheet: View {
     let hasSelectedEvidenceCrop: Bool
+    let regionAnnotationCount: Int
     let onExport: (AnalysisReportExportOptions) -> Void
     let onCancel: () -> Void
 
     @State private var pageFormat: AnalysisReportPageFormat = .a4
     @State private var includeSelectedEvidenceCrop = true
+    @State private var includeAnnotationRegionCrops = true
     @State private var includeAnalyticalScopes = true
     @State private var includeCanonicalPath = false
     @State private var includeCameraSerialNumber = false
@@ -2237,6 +2441,23 @@ private struct AnalysisReportExportSheet: View {
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
+
+                    Toggle(
+                        regionAnnotationCount > 0
+                            ? "Include annotated region close-ups (\(regionAnnotationCount))"
+                            : "Include annotated region close-ups",
+                        isOn: $includeAnnotationRegionCrops
+                    )
+                    .disabled(regionAnnotationCount == 0)
+                    if regionAnnotationCount > 0 {
+                        Text("Extracts each visible rectangle, ellipse, and polygon annotation at 1:1 source pixels with no interpolation.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    } else {
+                        Text("Draw a Rectangle, Ellipse, or Polygon annotation to include zoomed close-ups in the report.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
                 }
 
                 Section("Sensitive fields") {
@@ -2265,6 +2486,8 @@ private struct AnalysisReportExportSheet: View {
                         pageFormat: pageFormat,
                         includeSelectedEvidenceCrop: includeSelectedEvidenceCrop
                             && hasSelectedEvidenceCrop,
+                        includeAnnotationRegionCrops: includeAnnotationRegionCrops
+                            && regionAnnotationCount > 0,
                         includeAnalyticalScopes: includeAnalyticalScopes,
                         includeCanonicalPath: includeCanonicalPath,
                         includeCameraSerialNumber: includeCameraSerialNumber,
@@ -2423,15 +2646,23 @@ private struct AnalysisAnnotationLayerControls: View {
 
 private struct AnalysisAnnotationList: View {
     let annotations: [AnalysisAnnotation]
-    @Binding var selectedAnnotationID: UUID?
+    @Binding var selectedAnnotationIDs: Set<UUID>
     let isReadOnly: Bool
     let onSetVisible: (UUID, Bool) -> Void
     let onSetAllVisible: (Bool) -> Void
     let onSetGroupVisible: (Set<UUID>, Bool) -> Void
     let onEdit: (UUID) -> Void
-    let onDelete: (UUID) -> Void
+    let onDelete: (Set<UUID>) -> Void
     var expandsToFill = false
     @State private var filter = AnalysisAnnotationLayerFilter()
+
+    private var selectedAnnotations: [AnalysisAnnotation] {
+        annotations.filter { selectedAnnotationIDs.contains($0.id) }
+    }
+
+    private var anySelectedVisible: Bool {
+        selectedAnnotations.contains(where: \.isVisible)
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -2462,8 +2693,63 @@ private struct AnalysisAnnotationList: View {
                 isReadOnly: isReadOnly, onSetVisible: onSetGroupVisible
             )
 
-            List(selection: $selectedAnnotationID) {
+            if selectedAnnotations.count > 1 {
+                HStack(spacing: 8) {
+                    Text("\(selectedAnnotations.count) selected")
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(.secondary)
+
+                    Spacer(minLength: 4)
+
+                    Button {
+                        onSetGroupVisible(selectedAnnotationIDs, !anySelectedVisible)
+                    } label: {
+                        Label(
+                            anySelectedVisible ? "Hide" : "Show",
+                            systemImage: anySelectedVisible ? "eye.slash" : "eye"
+                        )
+                        .font(.caption)
+                    }
+                    .buttonStyle(.borderless)
+                    .disabled(isReadOnly)
+                    .help(
+                        anySelectedVisible
+                            ? "Hide all \(selectedAnnotations.count) selected layers"
+                            : "Show all \(selectedAnnotations.count) selected layers"
+                    )
+
+                    Button(role: .destructive) {
+                        onDelete(selectedAnnotationIDs)
+                    } label: {
+                        Image(systemName: "trash")
+                    }
+                    .buttonStyle(.borderless)
+                    .disabled(isReadOnly)
+                    .help("Delete all \(selectedAnnotations.count) selected layers")
+                    .accessibilityLabel("Delete \(selectedAnnotations.count) selected layers")
+
+                    Button {
+                        selectedAnnotationIDs = []
+                    } label: {
+                        Image(systemName: "xmark.circle")
+                            .foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.borderless)
+                    .help("Clear layer selection")
+                    .accessibilityLabel("Clear layer selection")
+                }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 5)
+                .background(
+                    RoundedRectangle(cornerRadius: 6)
+                        .fill(Color.accentColor.opacity(0.12))
+                )
+            }
+
+            List(selection: $selectedAnnotationIDs) {
                 ForEach(Array(annotations.enumerated()).filter { filter.includes($0.element) }, id: \.element.id) { index, annotation in
+                    let isMultiSelectedRow = selectedAnnotationIDs.count > 1
+                        && selectedAnnotationIDs.contains(annotation.id)
                     HStack(spacing: 7) {
                         Image(systemName: annotation.kind.systemImage)
                             .frame(width: 14)
@@ -2499,14 +2785,24 @@ private struct AnalysisAnnotationList: View {
                         Spacer(minLength: 2)
 
                         Button {
-                            onSetVisible(annotation.id, !annotation.isVisible)
+                            if isMultiSelectedRow {
+                                onSetGroupVisible(selectedAnnotationIDs, !annotation.isVisible)
+                            } else {
+                                onSetVisible(annotation.id, !annotation.isVisible)
+                            }
                         } label: {
                             Image(systemName: annotation.isVisible ? "eye" : "eye.slash")
                                 .foregroundStyle(annotation.isVisible ? .secondary : .tertiary)
                         }
                         .buttonStyle(.borderless)
                         .disabled(isReadOnly)
-                        .help(annotation.isVisible ? "Hide annotation" : "Show annotation")
+                        .help(
+                            isMultiSelectedRow
+                                ? (annotation.isVisible
+                                    ? "Hide all \(selectedAnnotationIDs.count) selected annotations"
+                                    : "Show all \(selectedAnnotationIDs.count) selected annotations")
+                                : (annotation.isVisible ? "Hide annotation" : "Show annotation")
+                        )
                         .accessibilityLabel(
                             annotation.isVisible
                                 ? "Hide \(annotation.listName(index: index))"
@@ -2520,27 +2816,395 @@ private struct AnalysisAnnotationList: View {
                             + (annotation.isVisible ? "visible" : "hidden")
                     )
                     .contextMenu {
-                        Button("Rename / Add Note…") {
-                            onEdit(annotation.id)
-                        }
-                        .disabled(isReadOnly)
+                        if isMultiSelectedRow {
+                            Button(
+                                anySelectedVisible
+                                    ? "Hide \(selectedAnnotationIDs.count) Selected Layers"
+                                    : "Show \(selectedAnnotationIDs.count) Selected Layers"
+                            ) {
+                                onSetGroupVisible(selectedAnnotationIDs, !anySelectedVisible)
+                            }
+                            .disabled(isReadOnly)
 
-                        Divider()
+                            Divider()
 
-                        Button("Delete Photo Annotation", role: .destructive) {
-                            onDelete(annotation.id)
+                            Button(
+                                "Delete \(selectedAnnotationIDs.count) Selected Layers",
+                                role: .destructive
+                            ) {
+                                onDelete(selectedAnnotationIDs)
+                            }
+                            .disabled(isReadOnly)
+                        } else {
+                            Button("Rename / Add Note…") {
+                                onEdit(annotation.id)
+                            }
+                            .disabled(isReadOnly)
+
+                            Button(annotation.isVisible ? "Hide Layer" : "Show Layer") {
+                                onSetVisible(annotation.id, !annotation.isVisible)
+                            }
+                            .disabled(isReadOnly)
+
+                            Divider()
+
+                            Button("Delete Photo Annotation", role: .destructive) {
+                                onDelete([annotation.id])
+                            }
+                            .disabled(isReadOnly)
                         }
-                        .disabled(isReadOnly)
                     }
                 }
             }
             .listStyle(.inset)
             .frame(minHeight: 90, idealHeight: 150, maxHeight: expandsToFill ? .infinity : 210)
             .onDeleteCommand {
-                guard !isReadOnly, let selectedAnnotationID else { return }
-                onDelete(selectedAnnotationID)
+                guard !isReadOnly, !selectedAnnotationIDs.isEmpty else { return }
+                onDelete(selectedAnnotationIDs)
             }
             .accessibilityLabel("Photo annotation layers")
+        }
+    }
+}
+
+/// Shows zoomed-in close-ups of every Rectangle, Ellipse, and Polygon annotation side by side
+/// so the investigator can inspect multiple areas of the photo simultaneously.
+private struct AnalysisRegionCloseUpsView: View {
+    let annotations: [AnalysisAnnotation]
+    let sourceURL: URL?
+    let displayedImage: CGImage?
+    let representation: AnalysisSourceRepresentation
+    let pixelViewMode: AnalysisPixelViewMode
+    let pixelChannel: AnalysisPixelChannel
+    let displayTransform: DisplayImageTransform?
+    let annotationTransform: DisplayImageTransform?
+    let useNearestNeighborScaling: Bool
+    @Binding var selectedAnnotationIDs: Set<UUID>
+    let isReadOnly: Bool
+    let onSetVisible: (UUID, Bool) -> Void
+    let onEdit: (UUID) -> Void
+
+    @State private var showVisibleOnly = true
+    @AppStorage("analysisRegionCloseUpsColumns") private var columnCount = 1
+    @State private var fullResSourceURL: URL?
+    @State private var fullResSourceImage: CGImage?
+
+    private var prefersFullResolutionSource: Bool {
+        representation == .original && pixelViewMode == .normal && pixelChannel == .rgb
+    }
+
+    /// Uses full-resolution pixels for Original Normal RGB (when loaded), and live `displayedImage`
+    /// for derived pixel views (ELA, Noise, Edges, Level Sweep, Channel) or Developed mode.
+    private var activeCropSource: CGImage? {
+        if prefersFullResolutionSource,
+           fullResSourceURL == sourceURL,
+           let fullResSourceImage {
+            return fullResSourceImage
+        }
+        return displayedImage
+    }
+
+    private var coordinateMapper: AnalysisAnnotationCoordinateMapper? {
+        guard let annotationTransform, let displayTransform else { return nil }
+        return AnalysisAnnotationCoordinateMapper(
+            annotationTransform: annotationTransform,
+            displayTransform: displayTransform
+        )
+    }
+
+    private var regionEntries: [(index: Int, annotation: AnalysisAnnotation)] {
+        annotations.enumerated().compactMap { index, annotation in
+            guard annotation.isRegionShape else { return nil }
+            if showVisibleOnly && !annotation.isVisible { return nil }
+            return (index, annotation)
+        }
+    }
+
+    private var totalRegionCount: Int {
+        annotations.filter(\.isRegionShape).count
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                Text("ANNOTATED REGIONS")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+
+                Spacer()
+
+                Toggle("Visible only", isOn: $showVisibleOnly)
+                    .toggleStyle(.checkbox)
+                    .controlSize(.small)
+                    .font(.caption)
+
+                Picker("Columns", selection: $columnCount) {
+                    Image(systemName: "rectangle.grid.1x2").tag(1)
+                    Image(systemName: "square.grid.2x2").tag(2)
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .frame(width: 62)
+                .controlSize(.small)
+                .help("Switch between 1-column and 2-column close-up layout")
+                .accessibilityLabel("Close-up layout columns")
+            }
+
+            if totalRegionCount == 0 {
+                ContentUnavailableView {
+                    Label("No Region Annotations", systemImage: "viewfinder")
+                } description: {
+                    Text("Draw a Rectangle, Ellipse, or Polygon on the photo to inspect zoomed close-up details side by side.")
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if regionEntries.isEmpty {
+                ContentUnavailableView {
+                    Label("All Regions Hidden", systemImage: "eye.slash")
+                } description: {
+                    Text("Unhide a region annotation or uncheck \"Visible only\" to inspect hidden regions.")
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                let columns = Array(
+                    repeating: GridItem(.flexible(minimum: 120), spacing: 10, alignment: .top),
+                    count: max(1, min(2, columnCount))
+                )
+                ScrollView {
+                    LazyVGrid(columns: columns, spacing: 10) {
+                        ForEach(regionEntries, id: \.annotation.id) { entry in
+                            AnalysisRegionCloseUpCard(
+                                annotation: entry.annotation,
+                                title: entry.annotation.listName(index: entry.index),
+                                cropSource: activeCropSource,
+                                coordinateMapper: prefersFullResolutionSource ? nil : coordinateMapper,
+                                useNearestNeighborScaling: useNearestNeighborScaling,
+                                isSelected: selectedAnnotationIDs.contains(entry.annotation.id),
+                                isCompact: columnCount == 2,
+                                isReadOnly: isReadOnly,
+                                onSelect: {
+                                    let flags = NSEvent.modifierFlags
+                                    if flags.contains(.shift) || flags.contains(.command) {
+                                        if selectedAnnotationIDs.contains(entry.annotation.id) {
+                                            selectedAnnotationIDs.remove(entry.annotation.id)
+                                        } else {
+                                            selectedAnnotationIDs.insert(entry.annotation.id)
+                                        }
+                                    } else {
+                                        selectedAnnotationIDs = [entry.annotation.id]
+                                    }
+                                },
+                                onToggleVisible: { onSetVisible(entry.annotation.id, !entry.annotation.isVisible) },
+                                onEdit: { onEdit(entry.annotation.id) }
+                            )
+                        }
+                    }
+                    .padding(.vertical, 2)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        }
+        .task(id: sourceURL) {
+            fullResSourceImage = nil
+            fullResSourceURL = sourceURL
+            guard let sourceURL else { return }
+            let loaded = await FullScreenImageCache.loadFullResolutionOffPool(from: sourceURL)
+            guard !Task.isCancelled, fullResSourceURL == sourceURL else { return }
+            fullResSourceImage = loaded
+        }
+    }
+}
+
+private struct AnalysisRegionCloseUpCard: View {
+    let annotation: AnalysisAnnotation
+    let title: String
+    let cropSource: CGImage?
+    let coordinateMapper: AnalysisAnnotationCoordinateMapper?
+    let useNearestNeighborScaling: Bool
+    let isSelected: Bool
+    let isCompact: Bool
+    let isReadOnly: Bool
+    let onSelect: () -> Void
+    let onToggleVisible: () -> Void
+    let onEdit: () -> Void
+
+    private var mappedNormalizedRect: CGRect? {
+        if let coordinateMapper {
+            let points: [CGPoint]
+            switch annotation.geometry {
+            case .bounds(let bounds):
+                let corners = [
+                    bounds.minimum,
+                    AnalysisNormalizedPoint(x: bounds.maximum.x, y: bounds.minimum.y),
+                    bounds.maximum,
+                    AnalysisNormalizedPoint(x: bounds.minimum.x, y: bounds.maximum.y),
+                ]
+                points = corners.map { coordinateMapper.displayPoint(from: $0) }
+            case .polygon(let vertices):
+                points = vertices.map { coordinateMapper.displayPoint(from: $0) }
+            case .segment, .anchor:
+                return nil
+            }
+            guard let minX = points.map(\.x).min(),
+                  let maxX = points.map(\.x).max(),
+                  let minY = points.map(\.y).min(),
+                  let maxY = points.map(\.y).max() else {
+                return nil
+            }
+            let clamped = CGRect(x: minX, y: minY, width: maxX - minX, height: maxY - minY)
+                .intersection(CGRect(x: 0, y: 0, width: 1, height: 1))
+            guard !clamped.isNull, clamped.width > 0, clamped.height > 0 else { return nil }
+            return clamped
+        }
+        return annotation.regionNormalizedRect
+    }
+
+    private var croppedResult: (image: NSImage, pixelRect: CGRect, normalizedRect: CGRect)? {
+        guard let cropSource,
+              let normalizedRect = mappedNormalizedRect,
+              let pixelRect = AnalysisScopeSelection.pixelRect(
+                  for: normalizedRect,
+                  imageWidth: cropSource.width,
+                  imageHeight: cropSource.height
+              ),
+              let cropped = cropSource.cropping(to: pixelRect) else {
+            return nil
+        }
+        let actualNormalized = CGRect(
+            x: pixelRect.minX / CGFloat(cropSource.width),
+            y: pixelRect.minY / CGFloat(cropSource.height),
+            width: pixelRect.width / CGFloat(cropSource.width),
+            height: pixelRect.height / CGFloat(cropSource.height)
+        )
+        return (
+            NSImage(cgImage: cropped, size: NSSize(width: cropped.width, height: cropped.height)),
+            pixelRect,
+            actualNormalized
+        )
+    }
+
+    private var relativePolygonPoints: [CGPoint] {
+        guard annotation.kind == .polygon,
+              case .polygon(let vertices) = annotation.geometry,
+              let cropRect = croppedResult?.normalizedRect,
+              cropRect.width > 0, cropRect.height > 0 else { return [] }
+        return vertices.map { vertex in
+            let p = coordinateMapper?.displayPoint(from: vertex) ?? CGPoint(x: vertex.x, y: vertex.y)
+            return CGPoint(
+                x: (p.x - cropRect.minX) / cropRect.width,
+                y: (p.y - cropRect.minY) / cropRect.height
+            )
+        }
+    }
+
+    var body: some View {
+        let result = croppedResult
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 6) {
+                Image(systemName: annotation.kind.systemImage)
+                    .font(.caption)
+                    .foregroundStyle(annotation.style.color.swiftUIColor)
+                Text(title)
+                    .font(.caption.weight(.semibold))
+                    .lineLimit(1)
+                Spacer(minLength: 2)
+                if let rect = result?.pixelRect {
+                    Text("\(Int(rect.width))×\(Int(rect.height))")
+                        .font(.caption2.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                }
+                Button(action: onToggleVisible) {
+                    Image(systemName: annotation.isVisible ? "eye" : "eye.slash")
+                        .font(.caption2)
+                        .foregroundStyle(annotation.isVisible ? .secondary : .tertiary)
+                }
+                .buttonStyle(.plain)
+                .disabled(isReadOnly)
+                .help(annotation.isVisible ? "Hide annotation" : "Show annotation")
+            }
+
+            ZStack {
+                CheckerboardBackground(tileSize: 8)
+                    .opacity(0.14)
+
+                if let result {
+                    Image(nsImage: result.image)
+                        .resizable()
+                        .interpolation(useNearestNeighborScaling ? .none : .high)
+                        .scaledToFit()
+                        .overlay {
+                            shapeBoundaryOverlay
+                        }
+                } else {
+                    Text("Preview unavailable")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .frame(maxWidth: .infinity)
+            .frame(minHeight: isCompact ? 96 : 130, maxHeight: isCompact ? 150 : 220)
+            .clipShape(RoundedRectangle(cornerRadius: 5))
+            .overlay(
+                RoundedRectangle(cornerRadius: 5)
+                    .strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.75)
+            )
+
+            if let note = annotation.note?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !note.isEmpty {
+                Text(note)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
+            }
+        }
+        .padding(8)
+        .background(
+            RoundedRectangle(cornerRadius: 8)
+                .fill(isSelected ? Color.accentColor.opacity(0.10) : Color(nsColor: .controlBackgroundColor))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 8)
+                .strokeBorder(
+                    isSelected ? Color.accentColor : Color.primary.opacity(0.10),
+                    lineWidth: isSelected ? 1.5 : 1
+                )
+        )
+        .contentShape(RoundedRectangle(cornerRadius: 8))
+        .onTapGesture(perform: onSelect)
+        .contextMenu {
+            Button("Rename / Add Note…", action: onEdit)
+                .disabled(isReadOnly)
+            Button(annotation.isVisible ? "Hide Annotation" : "Show Annotation", action: onToggleVisible)
+                .disabled(isReadOnly)
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("\(title) close-up")
+    }
+
+    @ViewBuilder
+    private var shapeBoundaryOverlay: some View {
+        let strokeColor = annotation.style.color.swiftUIColor
+        switch annotation.kind {
+        case .ellipse:
+            Ellipse()
+                .strokeBorder(strokeColor, lineWidth: 1.5)
+                .allowsHitTesting(false)
+        case .polygon:
+            let points = relativePolygonPoints
+            if points.count >= 3 {
+                Canvas { context, size in
+                    var path = Path()
+                    let first = CGPoint(x: points[0].x * size.width, y: points[0].y * size.height)
+                    path.move(to: first)
+                    for point in points.dropFirst() {
+                        path.addLine(to: CGPoint(x: point.x * size.width, y: point.y * size.height))
+                    }
+                    path.closeSubpath()
+                    context.stroke(path, with: .color(strokeColor), lineWidth: 1.5)
+                }
+                .allowsHitTesting(false)
+            }
+        default:
+            EmptyView()
         }
     }
 }
@@ -2822,20 +3486,33 @@ private struct AnalysisMapLayersView: View {
     let photoAnnotations: [AnalysisAnnotation]
     let folderAnnotations: [AnalysisImageMapAnnotation]
     let currentCaseID: UUID?
-    @Binding var selectedPhotoAnnotationID: UUID?
+    @Binding var selectedPhotoAnnotationIDs: Set<UUID>
     @Binding var selectedAnnotationID: UUID?
     let isReadOnly: Bool
     let onSetPhotoVisible: (UUID, Bool) -> Void
     let onSetAllPhotosVisible: (Bool) -> Void
     let onSetPhotoGroupVisible: (Set<UUID>, Bool) -> Void
     let onEditPhotoAnnotation: (UUID) -> Void
-    let onDeletePhotoAnnotation: (UUID) -> Void
+    let onDeletePhotoAnnotations: (Set<UUID>) -> Void
     let onSetGlobalVisible: (UUID, Bool) -> Void
     let onSetAllGlobalsVisible: (Bool) -> Void
     let onEditGlobalAnnotation: (UUID) -> Void
     let onDeleteGlobalAnnotation: (UUID) -> Void
     let onSetGlobalPhotoAnnotationLink: (UUID, UUID, Bool) -> Void
     @State private var photoFilter = AnalysisAnnotationLayerFilter()
+    @State private var photoSelectionAnchorID: UUID?
+
+    private var displayedPhotoRows: [(offset: Int, element: AnalysisAnnotation)] {
+        Array(photoAnnotations.enumerated().reversed()).filter { photoFilter.includes($0.element) }
+    }
+
+    private var selectedPhotoAnnotations: [AnalysisAnnotation] {
+        photoAnnotations.filter { selectedPhotoAnnotationIDs.contains($0.id) }
+    }
+
+    private var anySelectedPhotoVisible: Bool {
+        selectedPhotoAnnotations.contains(where: \.isVisible)
+    }
 
     var body: some View {
         HSplitView {
@@ -2866,6 +3543,46 @@ private struct AnalysisMapLayersView: View {
                 isReadOnly: isReadOnly, onSetVisible: onSetPhotoGroupVisible
             )
 
+            if selectedPhotoAnnotations.count > 1 {
+                HStack(spacing: 8) {
+                    Text("\(selectedPhotoAnnotations.count) selected")
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(.secondary)
+                    Spacer(minLength: 4)
+                    Button {
+                        onSetPhotoGroupVisible(selectedPhotoAnnotationIDs, !anySelectedPhotoVisible)
+                    } label: {
+                        Label(
+                            anySelectedPhotoVisible ? "Hide" : "Show",
+                            systemImage: anySelectedPhotoVisible ? "eye.slash" : "eye"
+                        )
+                        .font(.caption)
+                    }
+                    .buttonStyle(.borderless)
+                    .disabled(isReadOnly)
+                    Button(role: .destructive) {
+                        onDeletePhotoAnnotations(selectedPhotoAnnotationIDs)
+                    } label: {
+                        Image(systemName: "trash")
+                    }
+                    .buttonStyle(.borderless)
+                    .disabled(isReadOnly)
+                    Button {
+                        selectedPhotoAnnotationIDs = []
+                    } label: {
+                        Image(systemName: "xmark.circle")
+                            .foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.borderless)
+                }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 5)
+                .background(
+                    RoundedRectangle(cornerRadius: 6)
+                        .fill(Color.accentColor.opacity(0.12))
+                )
+            }
+
             if photoAnnotations.isEmpty {
                 ContentUnavailableView(
                     "No Photo Annotations",
@@ -2875,7 +3592,7 @@ private struct AnalysisMapLayersView: View {
             } else {
                 ScrollView {
                     LazyVStack(spacing: 5) {
-                        ForEach(Array(photoAnnotations.enumerated().reversed()).filter { photoFilter.includes($0.element) }, id: \.element.id) {
+                        ForEach(displayedPhotoRows, id: \.element.id) {
                             index, annotation in
                             photoLayerRow(annotation, index: index)
                         }
@@ -2887,6 +3604,33 @@ private struct AnalysisMapLayersView: View {
         .padding(14)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Photo annotations")
+    }
+
+    private func handlePhotoRowClick(_ annotationID: UUID) {
+        let flags = NSEvent.modifierFlags
+        let orderedIDs = displayedPhotoRows.map(\.element.id)
+        if flags.contains(.shift),
+           let anchorID = photoSelectionAnchorID ?? selectedPhotoAnnotationIDs.first,
+           let anchorIndex = orderedIDs.firstIndex(of: anchorID),
+           let clickedIndex = orderedIDs.firstIndex(of: annotationID) {
+            let range = min(anchorIndex, clickedIndex)...max(anchorIndex, clickedIndex)
+            let rangeIDs = Set(orderedIDs[range])
+            if flags.contains(.command) {
+                selectedPhotoAnnotationIDs.formUnion(rangeIDs)
+            } else {
+                selectedPhotoAnnotationIDs = rangeIDs
+            }
+        } else if flags.contains(.command) {
+            if selectedPhotoAnnotationIDs.contains(annotationID) {
+                selectedPhotoAnnotationIDs.remove(annotationID)
+            } else {
+                selectedPhotoAnnotationIDs.insert(annotationID)
+            }
+            photoSelectionAnchorID = annotationID
+        } else {
+            selectedPhotoAnnotationIDs = [annotationID]
+            photoSelectionAnchorID = annotationID
+        }
     }
 
     private var mapAnnotationsPane: some View {
@@ -2942,9 +3686,11 @@ private struct AnalysisMapLayersView: View {
 
     private func photoLayerRow(_ annotation: AnalysisAnnotation, index: Int) -> some View {
         let linkedMapAnnotations = globalMapAnnotationsLinked(to: annotation.id)
+        let isSelected = selectedPhotoAnnotationIDs.contains(annotation.id)
+        let isMultiSelectedRow = isSelected && selectedPhotoAnnotationIDs.count > 1
         return HStack(spacing: 8) {
             Button {
-                selectedPhotoAnnotationID = annotation.id
+                handlePhotoRowClick(annotation.id)
             } label: {
                 HStack(spacing: 8) {
                     Image(systemName: annotation.kind.systemImage)
@@ -3025,7 +3771,11 @@ private struct AnalysisMapLayersView: View {
             .accessibilityLabel("Edit photo annotation label and note")
 
             Button {
-                onSetPhotoVisible(annotation.id, !annotation.isVisible)
+                if isMultiSelectedRow {
+                    onSetPhotoGroupVisible(selectedPhotoAnnotationIDs, !annotation.isVisible)
+                } else {
+                    onSetPhotoVisible(annotation.id, !annotation.isVisible)
+                }
             } label: {
                 Image(systemName: annotation.isVisible ? "eye" : "eye.slash")
             }
@@ -3039,24 +3789,40 @@ private struct AnalysisMapLayersView: View {
         .background(
             RoundedRectangle(cornerRadius: 8)
                 .fill(
-                    selectedPhotoAnnotationID == annotation.id
+                    isSelected
                         ? Color.accentColor.opacity(0.16)
                         : Color.secondary.opacity(0.08)
                 )
         )
         .contextMenu {
-            Button("Rename / Add Note…") {
-                onEditPhotoAnnotation(annotation.id)
-            }
-            .disabled(isReadOnly)
-            Divider()
-            Button("Delete Photo Annotation", role: .destructive) {
-                onDeletePhotoAnnotation(annotation.id)
-                if selectedPhotoAnnotationID == annotation.id {
-                    selectedPhotoAnnotationID = nil
+            if isMultiSelectedRow {
+                Button(
+                    anySelectedPhotoVisible
+                        ? "Hide \(selectedPhotoAnnotationIDs.count) Selected Layers"
+                        : "Show \(selectedPhotoAnnotationIDs.count) Selected Layers"
+                ) {
+                    onSetPhotoGroupVisible(selectedPhotoAnnotationIDs, !anySelectedPhotoVisible)
                 }
+                .disabled(isReadOnly)
+                Divider()
+                Button(
+                    "Delete \(selectedPhotoAnnotationIDs.count) Selected Layers",
+                    role: .destructive
+                ) {
+                    onDeletePhotoAnnotations(selectedPhotoAnnotationIDs)
+                }
+                .disabled(isReadOnly)
+            } else {
+                Button("Rename / Add Note…") {
+                    onEditPhotoAnnotation(annotation.id)
+                }
+                .disabled(isReadOnly)
+                Divider()
+                Button("Delete Photo Annotation", role: .destructive) {
+                    onDeletePhotoAnnotations([annotation.id])
+                }
+                .disabled(isReadOnly)
             }
-            .disabled(isReadOnly)
         }
     }
 
@@ -3448,12 +4214,14 @@ private struct AnalysisObservationEditor: View {
 private struct AnalysisImageRail: View {
     let images: [ImageFile]
     let selectedURL: URL?
+    let comparisonURL: URL?
     let thumbnailService: ThumbnailService
     let copiedAnnotationCount: Int
     let copiedAnnotationSourceName: String?
     let annotationCount: (ImageFile) -> Int
     let canPasteAnnotations: (ImageFile) -> Bool
     let onSelect: (ImageFile) -> Void
+    let onCompareWith: (ImageFile) -> Void
     let onCopyAnnotations: (ImageFile) -> Void
     let onPasteAnnotations: (ImageFile) -> Void
 
@@ -3477,12 +4245,20 @@ private struct AnalysisImageRail: View {
                                 AnalysisRailThumbnail(
                                     image: image,
                                     isSelected: image.url == selectedURL,
+                                    isComparisonTarget: image.url == comparisonURL,
                                     thumbnailService: thumbnailService
                                 )
                             }
                             .id(image.url)
                             .buttonStyle(.plain)
                             .contextMenu {
+                                Button("Compare with This Photo", systemImage: "rectangle.split.2x1") {
+                                    onCompareWith(image)
+                                }
+                                .disabled(image.url == selectedURL)
+
+                                Divider()
+
                                 let count = annotationCount(image)
                                 Button("Copy All Photo Annotations", systemImage: "doc.on.doc") {
                                     onCopyAnnotations(image)
@@ -3539,6 +4315,7 @@ private struct AnalysisImageRail: View {
 private struct AnalysisRailThumbnail: View {
     let image: ImageFile
     let isSelected: Bool
+    var isComparisonTarget = false
     let thumbnailService: ThumbnailService
     @State private var thumbnail: NSImage?
     @State private var thumbnailUnavailable = false
@@ -3563,11 +4340,24 @@ private struct AnalysisRailThumbnail: View {
         }
         .frame(width: 58, height: 58)
         .clipShape(RoundedRectangle(cornerRadius: 7))
+        .overlay(alignment: .topTrailing) {
+            if isComparisonTarget {
+                Text("B")
+                    .font(.system(size: 9, weight: .bold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 4)
+                    .padding(.vertical, 1)
+                    .background(Color.orange, in: RoundedRectangle(cornerRadius: 4))
+                    .padding(3)
+            }
+        }
         .overlay {
             RoundedRectangle(cornerRadius: 7)
                 .stroke(
-                    isSelected ? Color.accentColor : Color.secondary.opacity(0.25),
-                    lineWidth: isSelected ? 3 : 0.5
+                    isSelected
+                        ? Color.accentColor
+                        : (isComparisonTarget ? Color.orange : Color.secondary.opacity(0.25)),
+                    lineWidth: (isSelected || isComparisonTarget) ? 3 : 0.5
                 )
         }
         .task(id: image.url) {
@@ -4169,11 +4959,20 @@ private extension String {
     }
 }
 
+private enum AnalysisComparisonPane: Equatable {
+    case primary
+    case comparison
+}
+
 private struct AnalysisAnnotationEditSession {
+    let pane: AnalysisComparisonPane
     let target: AnalysisAnnotationEditTarget
-    let original: AnalysisAnnotation
+    let originals: [AnalysisAnnotation]
     let dragStart: AnalysisNormalizedPoint
-    var updated: AnalysisAnnotation
+    var updated: [AnalysisAnnotation]
+
+    var primaryOriginal: AnalysisAnnotation { originals[0] }
+    var isGroupMove: Bool { originals.count > 1 }
 }
 
 private struct AnalysisSourceThumbnail: View {
@@ -4185,6 +4984,8 @@ private struct AnalysisSourceThumbnail: View {
     let isLevelSweepEditing: Bool
     let comparisonPixelMode: AnalysisPixelViewMode?
     let comparisonPixelChannel: AnalysisPixelChannel
+    let comparisonImageFile: ImageFile?
+    let comparisonAnnotations: [AnalysisAnnotation]
     let comparisonLayout: ComparisonLayout
     @Binding var wipePosition: CGFloat
     let wipeAngle: CGFloat
@@ -4196,12 +4997,13 @@ private struct AnalysisSourceThumbnail: View {
     /// `model.developedRenderToken`; computed once per settings change.
     let developedRenderToken: String?
     @Binding var isLoupeEnabled: Bool
+    var useNearestNeighborScaling: Bool = true
     let allowsScopeSelection: Bool
     @Binding var selectedScopeRegion: CGRect?
     let annotations: [AnalysisAnnotation]
     @Binding var annotationTool: AnalysisAnnotationTool
     let annotationStyle: AnalysisAnnotationStyle
-    @Binding var selectedAnnotationID: UUID?
+    @Binding var selectedAnnotationIDs: Set<UUID>
     let annotationsAreReadOnly: Bool
     let thumbnailService: ThumbnailService
     let polygonFinishRequestID: Int
@@ -4209,8 +5011,12 @@ private struct AnalysisSourceThumbnail: View {
     let onPolygonDraftCountChanged: (Int) -> Void
     let onImageLoaded: (CGImage?) -> Void
     let onSetAnnotation: (AnalysisAnnotation) -> Void
+    let onSetAnnotations: ([AnalysisAnnotation], String) -> Void
     let onEditAnnotation: (UUID) -> Void
-    let onRemoveAnnotation: (UUID) -> Void
+    let onRemoveAnnotations: (Set<UUID>) -> Void
+    let onSetComparisonAnnotation: (AnalysisAnnotation) -> Void
+    let onSetComparisonAnnotations: ([AnalysisAnnotation]) -> Void
+    let onRemoveComparisonAnnotations: (Set<UUID>) -> Void
     @State private var loadedSourceIdentity: SourcePreviewIdentity?
     @State private var sourceCGImage: CGImage?
     @State private var sourceImage: NSImage?
@@ -4219,6 +5025,17 @@ private struct AnalysisSourceThumbnail: View {
     @State private var comparisonImage: NSImage?
     @State private var loadedComparisonKey: AnalysisDerivedViewCacheKey?
     @State private var failedComparisonKey: AnalysisDerivedViewCacheKey?
+    @State private var externalComparisonSourceIdentity: SourcePreviewIdentity?
+    @State private var externalComparisonSourceCGImage: CGImage?
+    @State private var externalComparisonPreviewFailed = false
+    @State private var externalComparisonLoupeIdentity: SourcePreviewIdentity?
+    @State private var externalComparisonLoupeCGImage: CGImage?
+    @State private var externalComparisonLoupeFailedIdentity: SourcePreviewIdentity?
+    @State private var comparisonLoupeDerivedCGImage: CGImage?
+    @State private var loadedComparisonLoupeKey: AnalysisDerivedViewCacheKey?
+    @State private var failedComparisonLoupeKey: AnalysisDerivedViewCacheKey?
+    @State private var selectedComparisonAnnotationIDs: Set<UUID> = []
+    @State private var activeEditPane: AnalysisComparisonPane = .primary
     @State private var loupeSourceIdentity: SourcePreviewIdentity?
     @State private var loupeSourceCGImage: CGImage?
     @State private var loupeLoadFailedIdentity: SourcePreviewIdentity?
@@ -4284,6 +5101,9 @@ private struct AnalysisSourceThumbnail: View {
                 .gesture(
                     DragGesture(minimumDistance: 0, coordinateSpace: .local)
                         .onChanged { value in
+                            if Self.isEditableTextResponder(eventWindow.window?.firstResponder) {
+                                eventWindow.window?.makeFirstResponder(nil)
+                            }
                             if handleAnnotationDragChanged(value, image: image, size: geometry.size) {
                                 return
                             }
@@ -4384,22 +5204,33 @@ private struct AnalysisSourceThumbnail: View {
             .contextMenu {
                 // Built before the right-click monitor updates the selection, so the items
                 // don't depend on it; each acts on the annotation under the pointer.
-                Button("Rename / Add Note…") {
-                    guard let target = pointer.contextMenuAnnotationID
-                        ?? self.selectedAnnotationID else { return }
-                    onEditAnnotation(target)
-                }
-                .disabled(annotationsAreReadOnly)
+                if selectedAnnotationIDs.count > 1,
+                   let target = pointer.contextMenuAnnotationID,
+                   selectedAnnotationIDs.contains(target) {
+                    Button(
+                        "Delete \(selectedAnnotationIDs.count) Selected Annotations",
+                        role: .destructive
+                    ) {
+                        onRemoveAnnotations(selectedAnnotationIDs)
+                    }
+                    .disabled(annotationsAreReadOnly)
+                } else {
+                    Button("Rename / Add Note…") {
+                        guard let target = pointer.contextMenuAnnotationID
+                            ?? selectedAnnotationIDs.first else { return }
+                        onEditAnnotation(target)
+                    }
+                    .disabled(annotationsAreReadOnly)
 
-                Divider()
+                    Divider()
 
-                Button("Delete Photo Annotation", role: .destructive) {
-                    guard let target = pointer.contextMenuAnnotationID
-                        ?? self.selectedAnnotationID else { return }
-                    onRemoveAnnotation(target)
-                    if self.selectedAnnotationID == target { self.selectedAnnotationID = nil }
+                    Button("Delete Photo Annotation", role: .destructive) {
+                        guard let target = pointer.contextMenuAnnotationID
+                            ?? selectedAnnotationIDs.first else { return }
+                        onRemoveAnnotations([target])
+                    }
+                    .disabled(annotationsAreReadOnly)
                 }
-                .disabled(annotationsAreReadOnly)
                 }
                 .scaleEffect(zoomScale)
                 .offset(panOffset)
@@ -4436,42 +5267,98 @@ private struct AnalysisSourceThumbnail: View {
                     }
 
                     if let coordinateMapper {
-                        ForEach(
-                            Array(viewportGeometries.enumerated()),
-                            id: \.offset
-                        ) { _, inspectionGeometry in
-                            AnalysisAnnotationOverlay(
-                                annotations: visibleAnnotations,
-                                draft: draftAnnotation,
-                                selectedAnnotationID: selectedAnnotationID,
-                                geometry: inspectionGeometry,
-                                coordinateMapper: coordinateMapper,
-                                measurementScale: AnalysisMeasurementScale(
-                                    annotations: annotations,
-                                    annotationTransform: coordinateMapper.annotationTransform
-                                ),
-                                zoomScale: 1
-                            )
+                        if comparisonImageFile != nil, comparisonLayout != .wipe {
+                            if let primaryGeometry = viewportGeometries.first {
+                                AnalysisAnnotationOverlay(
+                                    annotations: visibleAnnotations,
+                                    drafts: activeEditPane == .primary ? draftAnnotations : [],
+                                    selectedAnnotationIDs: selectedAnnotationIDs,
+                                    geometry: primaryGeometry,
+                                    coordinateMapper: coordinateMapper,
+                                    measurementScale: AnalysisMeasurementScale(
+                                        annotations: annotations,
+                                        annotationTransform: coordinateMapper.annotationTransform
+                                    ),
+                                    zoomScale: 1
+                                )
+                            }
+                            if viewportGeometries.count > 1,
+                               let comparisonMapper = comparisonCoordinateMapper {
+                                AnalysisAnnotationOverlay(
+                                    annotations: visibleComparisonAnnotations,
+                                    drafts: activeEditPane == .comparison ? draftAnnotations : [],
+                                    selectedAnnotationIDs: selectedComparisonAnnotationIDs,
+                                    geometry: viewportGeometries[1],
+                                    coordinateMapper: comparisonMapper,
+                                    measurementScale: AnalysisMeasurementScale(
+                                        annotations: comparisonAnnotations,
+                                        annotationTransform: comparisonMapper.annotationTransform
+                                    ),
+                                    zoomScale: 1
+                                )
+                            }
+                        } else {
+                            ForEach(
+                                Array(viewportGeometries.enumerated()),
+                                id: \.offset
+                            ) { _, inspectionGeometry in
+                                AnalysisAnnotationOverlay(
+                                    annotations: visibleAnnotations,
+                                    drafts: draftAnnotations,
+                                    selectedAnnotationIDs: selectedAnnotationIDs,
+                                    geometry: inspectionGeometry,
+                                    coordinateMapper: coordinateMapper,
+                                    measurementScale: AnalysisMeasurementScale(
+                                        annotations: annotations,
+                                        annotationTransform: coordinateMapper.annotationTransform
+                                    ),
+                                    zoomScale: 1
+                                )
+                            }
                         }
                     }
                 }
 
                 if isLoupeEnabled, inspection.hasSample {
-                    AnalysisTruePixelLoupeLayer(
-                        inspection: inspection,
-                        sourceImage: loupeViewImage,
-                        isUnavailable: (loupeLoadFailedIdentity != nil
-                            && loupeLoadFailedIdentity == loupeLoadIdentity)
-                            || (inspectionRenderFailedIdentity != nil && inspectionRenderFailedIdentity == zoomedPreviewIdentity),
-                        viewLabel: pixelViewLabel(pixelViewMode, channel: pixelChannel),
-                        isBoundedPreview: [.compressionResidual, .noiseResidual, .levelSweep, .cloneDetection].contains(pixelViewMode),
-                        representation: representation,
-                        displaySize: loupeDisplaySize
-                    )
-                    .padding(12)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: loupeAlignment)
-                    .allowsHitTesting(false)
-                    .accessibilityHidden(false)
+                    if let compMode = comparisonPixelMode {
+                        AnalysisComparisonLoupeLayer(
+                            inspection: inspection,
+                            primaryTitle: comparisonImageFile != nil ? (url?.lastPathComponent ?? "Primary") : nil,
+                            primarySourceImage: loupeViewImage,
+                            primaryIsUnavailable: (loupeLoadFailedIdentity != nil
+                                && loupeLoadFailedIdentity == loupeLoadIdentity)
+                                || (inspectionRenderFailedIdentity != nil && inspectionRenderFailedIdentity == zoomedPreviewIdentity),
+                            primaryViewLabel: pixelViewLabel(pixelViewMode, channel: pixelChannel),
+                            primaryIsBoundedPreview: [.compressionResidual, .noiseResidual, .levelSweep, .cloneDetection].contains(pixelViewMode),
+                            comparisonTitle: comparisonImageFile?.filename,
+                            comparisonSourceImage: comparisonLoupeViewImage,
+                            comparisonIsUnavailable: comparisonLoupeIsUnavailable,
+                            comparisonViewLabel: pixelViewLabel(compMode, channel: comparisonPixelChannel),
+                            comparisonIsBoundedPreview: [.compressionResidual, .noiseResidual, .levelSweep, .cloneDetection].contains(compMode),
+                            representation: representation,
+                            displaySize: 152
+                        )
+                        .padding(12)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: loupeAlignment)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(false)
+                    } else {
+                        AnalysisTruePixelLoupeLayer(
+                            inspection: inspection,
+                            sourceImage: loupeViewImage,
+                            isUnavailable: (loupeLoadFailedIdentity != nil
+                                && loupeLoadFailedIdentity == loupeLoadIdentity)
+                                || (inspectionRenderFailedIdentity != nil && inspectionRenderFailedIdentity == zoomedPreviewIdentity),
+                            viewLabel: pixelViewLabel(pixelViewMode, channel: pixelChannel),
+                            isBoundedPreview: [.compressionResidual, .noiseResidual, .levelSweep, .cloneDetection].contains(pixelViewMode),
+                            representation: representation,
+                            displaySize: loupeDisplaySize
+                        )
+                        .padding(12)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: loupeAlignment)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(false)
+                    }
                 }
 
                 if annotationTool == .hand || isSpaceHandToolActive {
@@ -4517,9 +5404,13 @@ private struct AnalysisSourceThumbnail: View {
                 .focusable()
                 .focusEffectDisabled()
                 .onDeleteCommand {
-                    guard !annotationsAreReadOnly, let selectedAnnotationID else { return }
-                    onRemoveAnnotation(selectedAnnotationID)
-                    self.selectedAnnotationID = nil
+                    if !selectedComparisonAnnotationIDs.isEmpty, comparisonImageFile != nil {
+                        onRemoveComparisonAnnotations(selectedComparisonAnnotationIDs)
+                        selectedComparisonAnnotationIDs = []
+                        return
+                    }
+                    guard !annotationsAreReadOnly, !selectedAnnotationIDs.isEmpty else { return }
+                    onRemoveAnnotations(selectedAnnotationIDs)
                 }
                 .onContinuousHover(coordinateSpace: .local) { phase in
                     switch phase {
@@ -4694,10 +5585,16 @@ private struct AnalysisSourceThumbnail: View {
                 channel: pixelChannel,
                 isInteracting: isLevelSweepEditing
             )
-            let rendered = await AnalysisDerivedViewService.shared.image(
-                for: cacheKey,
-                source: source
-            )
+            let rendered: CGImage?
+            if mode == .levelSweep,
+               let fast = AnalysisDerivedViewService.shared.fastLevelSweepImage(for: cacheKey) {
+                rendered = fast
+            } else {
+                rendered = await AnalysisDerivedViewService.shared.image(
+                    for: cacheKey,
+                    source: source
+                )
+            }
             guard !Task.isCancelled else { return }
             guard let rendered else {
                 previewFailed = true
@@ -4710,6 +5607,110 @@ private struct AnalysisSourceThumbnail: View {
                 : NSImage(cgImage: rendered, size: loadedImage.size)
             if mode != .levelSweep || !isLevelSweepEditing { onImageLoaded(rendered) }
         }
+        .onChange(of: levelSweepCenter) {
+            applySynchronousLevelSweepIfCached()
+        }
+        .onChange(of: isLevelSweepEditing) {
+            applySynchronousLevelSweepIfCached()
+        }
+        .task(id: externalComparisonSourceRequest) {
+            externalComparisonPreviewFailed = false
+            selectedComparisonAnnotationIDs = []
+            guard let identity = externalComparisonSourceRequest else {
+                externalComparisonSourceIdentity = nil
+                externalComparisonSourceCGImage = nil
+                externalComparisonLoupeIdentity = nil
+                externalComparisonLoupeCGImage = nil
+                externalComparisonLoupeFailedIdentity = nil
+                return
+            }
+            if externalComparisonSourceIdentity == identity, externalComparisonSourceCGImage != nil {
+                return
+            }
+            externalComparisonSourceCGImage = nil
+            externalComparisonSourceIdentity = nil
+            if let decoded = await AnalysisSourcePreviewCache.shared.image(
+                for: identity,
+                settings: nil
+            ), !Task.isCancelled {
+                externalComparisonSourceIdentity = identity
+                externalComparisonSourceCGImage = decoded
+            } else if !Task.isCancelled {
+                externalComparisonPreviewFailed = true
+            }
+        }
+        .task(id: externalComparisonLoupeRequest) {
+            guard let identity = externalComparisonLoupeRequest else {
+                if externalComparisonLoupeIdentity != nil,
+                   externalComparisonLoupeIdentity != externalComparisonSourceRequest {
+                    externalComparisonLoupeIdentity = nil
+                    externalComparisonLoupeCGImage = nil
+                    externalComparisonLoupeFailedIdentity = nil
+                }
+                return
+            }
+            if externalComparisonLoupeIdentity == identity, externalComparisonLoupeCGImage != nil {
+                return
+            }
+            if zoomScale <= 1 {
+                try? await Task.sleep(for: .milliseconds(250))
+                guard !Task.isCancelled else { return }
+            }
+            externalComparisonLoupeCGImage = nil
+            externalComparisonLoupeIdentity = nil
+            externalComparisonLoupeFailedIdentity = nil
+            let fullRes = await FullScreenImageCache.decodedEditedPreview(
+                for: identity.url,
+                settings: nil,
+                orientation: identity.sourceOrientation,
+                screenMaxPx: 16_384
+            )
+            guard !Task.isCancelled else { return }
+            guard let fullRes else {
+                externalComparisonLoupeFailedIdentity = identity
+                return
+            }
+            externalComparisonLoupeIdentity = identity
+            externalComparisonLoupeCGImage = fullRes
+        }
+        .task(id: comparisonLoupeKey) {
+            guard let key = comparisonLoupeKey,
+                  let source = comparisonLoupeFullSource else {
+                comparisonLoupeDerivedCGImage = nil
+                loadedComparisonLoupeKey = nil
+                failedComparisonLoupeKey = nil
+                return
+            }
+            let isOnlyLevelSweep = loadedComparisonLoupeKey.map {
+                $0.sourceIdentifier == key.sourceIdentifier
+                    && $0.mode == key.mode
+                    && $0.channel == key.channel
+                    && $0.pixelWidth == key.pixelWidth
+                    && $0.pixelHeight == key.pixelHeight
+                    && key.mode == .levelSweep
+            } ?? false
+            if !isOnlyLevelSweep {
+                comparisonLoupeDerivedCGImage = nil
+                loadedComparisonLoupeKey = nil
+            }
+            failedComparisonLoupeKey = nil
+            if loadedComparisonLoupeKey == key, comparisonLoupeDerivedCGImage != nil {
+                return
+            }
+            let rendered: CGImage?
+            if key.mode == .normal && key.channel == .rgb {
+                rendered = source
+            } else if key.mode == .levelSweep,
+                      let fast = AnalysisDerivedViewService.shared.fastLevelSweepImage(for: key) {
+                rendered = fast
+            } else {
+                rendered = await AnalysisDerivedViewService.shared.image(for: key, source: source)
+            }
+            guard !Task.isCancelled else { return }
+            guard let rendered else { failedComparisonLoupeKey = key; return }
+            comparisonLoupeDerivedCGImage = rendered
+            loadedComparisonLoupeKey = key
+        }
         .task(id: comparisonRenderKey) {
             failedComparisonKey = nil
             guard let key = comparisonRenderKey,
@@ -4718,7 +5719,16 @@ private struct AnalysisSourceThumbnail: View {
                 loadedComparisonKey = nil
                 return
             }
-            let rendered = await AnalysisDerivedViewService.shared.image(for: key, source: source)
+            if loadedComparisonKey == key, comparisonImage != nil {
+                return
+            }
+            let rendered: CGImage?
+            if key.mode == .levelSweep,
+               let fast = AnalysisDerivedViewService.shared.fastLevelSweepImage(for: key) {
+                rendered = fast
+            } else {
+                rendered = await AnalysisDerivedViewService.shared.image(for: key, source: source)
+            }
             guard !Task.isCancelled else { return }
             guard let rendered else { failedComparisonKey = key; return }
             comparisonImage = NSImage(cgImage: rendered, size: NSSize(width: rendered.width, height: rendered.height))
@@ -4770,13 +5780,25 @@ private struct AnalysisSourceThumbnail: View {
             loupeSourceCGImage = fullResolutionImage
         }
         .task(id: zoomedPreviewIdentity) {
-            zoomedImage = nil
-            inspectionViewCGImage = nil
-            inspectionRenderFailedIdentity = nil
-            loadedZoomedPreviewIdentity = nil
             guard let identity = zoomedPreviewIdentity,
                   let sourceIdentity = loupeSourceIdentity,
-                  let source = loupeSourceCGImage else { return }
+                  let source = loupeSourceCGImage else {
+                zoomedImage = nil
+                inspectionViewCGImage = nil
+                inspectionRenderFailedIdentity = nil
+                loadedZoomedPreviewIdentity = nil
+                return
+            }
+            let isOnlyLevelSweepChange = loadedZoomedPreviewIdentity?.matchesExceptLevelSweep(identity) == true
+            if !isOnlyLevelSweepChange {
+                zoomedImage = nil
+                inspectionViewCGImage = nil
+                loadedZoomedPreviewIdentity = nil
+            }
+            inspectionRenderFailedIdentity = nil
+            if loadedZoomedPreviewIdentity == identity, zoomedImage != nil {
+                return
+            }
             let key = AnalysisDerivedViewCacheKey(
                 sourceIdentifier: sourceIdentity.derivedViewCacheIdentifier,
                 mode: identity.pixelViewMode,
@@ -4785,7 +5807,13 @@ private struct AnalysisSourceThumbnail: View {
                 channel: identity.pixelChannel,
                 isInteracting: identity.isLevelSweepEditing
             )
-            let rendered = await AnalysisDerivedViewService.shared.image(for: key, source: source)
+            let rendered: CGImage?
+            if identity.pixelViewMode == .levelSweep,
+               let fast = AnalysisDerivedViewService.shared.fastLevelSweepImage(for: key) {
+                rendered = fast
+            } else {
+                rendered = await AnalysisDerivedViewService.shared.image(for: key, source: source)
+            }
             guard !Task.isCancelled else { return }
             guard let rendered else { inspectionRenderFailedIdentity = identity; return }
             inspectionViewCGImage = rendered
@@ -4794,6 +5822,64 @@ private struct AnalysisSourceThumbnail: View {
                 size: NSSize(width: rendered.width, height: rendered.height)
             )
             loadedZoomedPreviewIdentity = identity
+        }
+    }
+
+    /// Updates Level Sweep previews synchronously on the exact frame the slider moves whenever
+    /// the bounded 8-bit luminance plane is already cached, avoiding async cancellation stutter.
+    private func applySynchronousLevelSweepIfCached() {
+        if pixelViewMode == .levelSweep,
+           let sourceIdentity = loadedSourceIdentity,
+           sourceIdentity == currentSourceIdentity,
+           let source = sourceCGImage,
+           let loadedImage = sourceImage {
+            let key = AnalysisDerivedViewCacheKey(
+                sourceIdentifier: sourceIdentity.derivedViewCacheIdentifier,
+                mode: .levelSweep,
+                source: source,
+                levelSweepCenter: levelSweepCenter,
+                channel: pixelChannel,
+                isInteracting: isLevelSweepEditing
+            )
+            if let fast = AnalysisDerivedViewService.shared.fastLevelSweepImage(for: key) {
+                image = NSImage(cgImage: fast, size: loadedImage.size)
+            }
+        }
+        if let identity = zoomedPreviewIdentity,
+           identity.pixelViewMode == .levelSweep,
+           let sourceIdentity = loupeSourceIdentity,
+           let source = loupeSourceCGImage {
+            let key = AnalysisDerivedViewCacheKey(
+                sourceIdentifier: sourceIdentity.derivedViewCacheIdentifier,
+                mode: .levelSweep,
+                source: source,
+                levelSweepCenter: identity.levelSweepCenter,
+                channel: identity.pixelChannel,
+                isInteracting: identity.isLevelSweepEditing
+            )
+            if let fast = AnalysisDerivedViewService.shared.fastLevelSweepImage(for: key) {
+                inspectionViewCGImage = fast
+                zoomedImage = NSImage(
+                    cgImage: fast,
+                    size: NSSize(width: fast.width, height: fast.height)
+                )
+                loadedZoomedPreviewIdentity = identity
+            }
+        }
+        if let key = comparisonRenderKey,
+           key.mode == .levelSweep,
+           let fast = AnalysisDerivedViewService.shared.fastLevelSweepImage(for: key) {
+            comparisonImage = NSImage(
+                cgImage: fast,
+                size: NSSize(width: fast.width, height: fast.height)
+            )
+            loadedComparisonKey = key
+        }
+        if let key = comparisonLoupeKey,
+           key.mode == .levelSweep,
+           let fast = AnalysisDerivedViewService.shared.fastLevelSweepImage(for: key) {
+            comparisonLoupeDerivedCGImage = fast
+            loadedComparisonLoupeKey = key
         }
     }
 
@@ -4872,32 +5958,152 @@ private struct AnalysisSourceThumbnail: View {
     private var loupeViewImage: CGImage? {
         guard loupeSourceIdentity == loupeLoadIdentity else { return nil }
         if pixelViewMode == .normal && pixelChannel == .rgb { return loupeSourceCGImage }
-        guard let identity = zoomedPreviewIdentity, loadedZoomedPreviewIdentity == identity else { return nil }
+        guard let identity = zoomedPreviewIdentity,
+              let loaded = loadedZoomedPreviewIdentity,
+              loaded == identity || (identity.pixelViewMode == .levelSweep && loaded.matchesExceptLevelSweep(identity)) else {
+            return nil
+        }
         return inspectionViewCGImage
     }
 
     private var displayedZoomedImage: NSImage? {
-        guard zoomScale > 1, let identity = zoomedPreviewIdentity,
-              loadedZoomedPreviewIdentity == identity else { return nil }
+        guard zoomScale > 1,
+              let identity = zoomedPreviewIdentity,
+              let loaded = loadedZoomedPreviewIdentity,
+              loaded == identity || (identity.pixelViewMode == .levelSweep && loaded.matchesExceptLevelSweep(identity)) else {
+            return nil
+        }
         return zoomedImage
     }
 
+    private var externalComparisonSourceRequest: SourcePreviewIdentity? {
+        guard comparisonPixelMode != nil, let file = comparisonImageFile else { return nil }
+        return SourcePreviewIdentity(
+            url: file.url,
+            representation: .original,
+            sourceOrientation: file.exifOrientation,
+            renderToken: nil
+        )
+    }
+
+    private var externalComparisonLoupeRequest: SourcePreviewIdentity? {
+        guard (isLoupeEnabled && inspection.hasSample) || zoomScale > 1 else { return nil }
+        return externalComparisonSourceRequest
+    }
+
+    private var comparisonLoupeFullSource: CGImage? {
+        guard comparisonPixelMode != nil,
+              (isLoupeEnabled && inspection.hasSample) || zoomScale > 1 else { return nil }
+        if comparisonImageFile != nil {
+            guard externalComparisonLoupeIdentity == externalComparisonLoupeRequest else { return nil }
+            return externalComparisonLoupeCGImage
+        }
+        guard loupeSourceIdentity == loupeLoadIdentity else { return nil }
+        return loupeSourceCGImage
+    }
+
+    private var comparisonLoupeKey: AnalysisDerivedViewCacheKey? {
+        guard let mode = comparisonPixelMode,
+              let source = comparisonLoupeFullSource else { return nil }
+        let sourceID: String
+        if let extIdentity = externalComparisonLoupeIdentity, comparisonImageFile != nil {
+            sourceID = extIdentity.derivedViewCacheIdentifier
+        } else if let primaryIdentity = loupeSourceIdentity {
+            sourceID = primaryIdentity.derivedViewCacheIdentifier
+        } else {
+            return nil
+        }
+        return AnalysisDerivedViewCacheKey(
+            sourceIdentifier: sourceID,
+            mode: mode,
+            source: source,
+            levelSweepCenter: levelSweepCenter,
+            channel: comparisonPixelChannel,
+            isInteracting: isLevelSweepEditing
+        )
+    }
+
+    private var comparisonLoupeViewImage: CGImage? {
+        guard let mode = comparisonPixelMode else { return nil }
+        if mode == .normal && comparisonPixelChannel == .rgb {
+            return comparisonLoupeFullSource
+        }
+        guard let requested = comparisonLoupeKey,
+              let loaded = loadedComparisonLoupeKey,
+              loaded == requested || (
+                  requested.mode == .levelSweep
+                  && loaded.sourceIdentifier == requested.sourceIdentifier
+                  && loaded.mode == requested.mode
+                  && loaded.channel == requested.channel
+                  && loaded.pixelWidth == requested.pixelWidth
+                  && loaded.pixelHeight == requested.pixelHeight
+              ) else {
+            return nil
+        }
+        return comparisonLoupeDerivedCGImage
+    }
+
+    private var comparisonLoupeIsUnavailable: Bool {
+        if comparisonImageFile != nil {
+            if externalComparisonPreviewFailed { return true }
+            if externalComparisonLoupeFailedIdentity != nil,
+               externalComparisonLoupeFailedIdentity == externalComparisonLoupeRequest {
+                return true
+            }
+        } else if loupeLoadFailedIdentity != nil, loupeLoadFailedIdentity == loupeLoadIdentity {
+            return true
+        }
+        return failedComparisonLoupeKey != nil && failedComparisonLoupeKey == comparisonLoupeKey
+    }
+
     private var comparisonRenderSource: CGImage? {
+        if comparisonImageFile != nil {
+            if zoomScale > 1,
+               externalComparisonLoupeIdentity == externalComparisonLoupeRequest,
+               let fullRes = externalComparisonLoupeCGImage {
+                return fullRes
+            }
+            guard externalComparisonSourceIdentity == externalComparisonSourceRequest else { return nil }
+            return externalComparisonSourceCGImage
+        }
         if zoomScale > 1, loupeSourceIdentity == loupeLoadIdentity,
            let source = loupeSourceCGImage { return source }
         return sourceCGImage
     }
 
     private var comparisonRenderKey: AnalysisDerivedViewCacheKey? {
-        guard let mode = comparisonPixelMode, let source = comparisonRenderSource,
-              let identity = loadedSourceIdentity else { return nil }
-        return AnalysisDerivedViewCacheKey(sourceIdentifier: identity.derivedViewCacheIdentifier,
-                                           mode: mode, source: source, levelSweepCenter: levelSweepCenter, channel: comparisonPixelChannel,
-                                           isInteracting: isLevelSweepEditing)
+        guard let mode = comparisonPixelMode, let source = comparisonRenderSource else { return nil }
+        let identity: SourcePreviewIdentity?
+        if comparisonImageFile != nil {
+            identity = externalComparisonSourceIdentity
+        } else {
+            identity = loadedSourceIdentity
+        }
+        guard let identity else { return nil }
+        return AnalysisDerivedViewCacheKey(
+            sourceIdentifier: identity.derivedViewCacheIdentifier,
+            mode: mode,
+            source: source,
+            levelSweepCenter: levelSweepCenter,
+            channel: comparisonPixelChannel,
+            isInteracting: isLevelSweepEditing
+        )
     }
 
     private func pixelViewLabel(_ mode: AnalysisPixelViewMode, channel: AnalysisPixelChannel) -> String {
         mode == .alpha ? mode.displayName : "\(channel.displayName) · \(mode.displayName)"
+    }
+
+    private var primaryPaneLabel: String {
+        let base = pixelViewLabel(pixelViewMode, channel: pixelChannel)
+        guard comparisonImageFile != nil, let name = url?.lastPathComponent else { return base }
+        return "\(name) · \(base)"
+    }
+
+    private func comparisonPaneLabel(_ mode: AnalysisPixelViewMode) -> String {
+        let base = pixelViewLabel(mode, channel: comparisonPixelChannel)
+        guard let name = comparisonImageFile?.filename else { return base }
+        return "\(name) · \(base)"
     }
 
     @ViewBuilder
@@ -4907,17 +6113,17 @@ private struct AnalysisSourceThumbnail: View {
             switch comparisonLayout {
             case .sideBySide:
                 HStack(spacing: 8) {
-                    analysisImagePane(primaryImage, label: pixelViewLabel(pixelViewMode, channel: pixelChannel))
+                    analysisImagePane(primaryImage, label: primaryPaneLabel)
                     comparisonImagePane(mode)
                 }
             case .stacked:
                 VStack(spacing: 8) {
-                    analysisImagePane(primaryImage, label: pixelViewLabel(pixelViewMode, channel: pixelChannel))
+                    analysisImagePane(primaryImage, label: primaryPaneLabel)
                     comparisonImagePane(mode)
                 }
             case .wipe:
                 ZStack {
-                    analysisImagePane(primaryImage, label: pixelViewLabel(pixelViewMode, channel: pixelChannel), showsLabel: false)
+                    analysisImagePane(primaryImage, label: primaryPaneLabel, showsLabel: false)
                     comparisonImagePane(mode, showsLabel: false)
                         .mask(ComparisonWipeMask(position: wipePosition, angleDegrees: wipeAngle))
                     GeometryReader { geometry in
@@ -4938,9 +6144,13 @@ private struct AnalysisSourceThumbnail: View {
                     }
                     VStack {
                         HStack {
-                            Text(pixelViewLabel(mode, channel: comparisonPixelChannel))
+                            Text(comparisonPaneLabel(mode))
+                                .lineLimit(1)
+                                .truncationMode(.middle)
                             Spacer()
-                            Text(pixelViewLabel(pixelViewMode, channel: pixelChannel))
+                            Text(primaryPaneLabel)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
                         }
                         .font(.caption).padding(6).background(.ultraThinMaterial)
                         Spacer()
@@ -4955,14 +6165,15 @@ private struct AnalysisSourceThumbnail: View {
 
     @ViewBuilder
     private func comparisonImagePane(_ mode: AnalysisPixelViewMode, showsLabel: Bool = true) -> some View {
-        if failedComparisonKey != nil, failedComparisonKey == comparisonRenderKey {
+        if externalComparisonPreviewFailed
+            || (failedComparisonKey != nil && failedComparisonKey == comparisonRenderKey) {
             ContentUnavailableView("Analysis Preview Unavailable", systemImage: "photo.badge.exclamationmark")
         } else if let loaded = loadedComparisonKey, let requested = comparisonRenderKey,
            loaded.sourceIdentifier == requested.sourceIdentifier,
            loaded.mode == requested.mode, loaded.channel == requested.channel,
            loaded.pixelWidth == requested.pixelWidth, loaded.pixelHeight == requested.pixelHeight,
            let comparisonImage {
-            analysisImagePane(comparisonImage, label: pixelViewLabel(mode, channel: comparisonPixelChannel), showsLabel: showsLabel)
+            analysisImagePane(comparisonImage, label: comparisonPaneLabel(mode), showsLabel: showsLabel)
         } else {
             ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
         }
@@ -5055,7 +6266,8 @@ private struct AnalysisSourceThumbnail: View {
         guard scrollEventMonitor == nil else { return }
         let livePointer = pointer
         scrollEventMonitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { event in
-            livePointer.handleScrollEvent?(event) ?? event
+            guard let handler = livePointer.handleScrollEvent else { return event }
+            return handler(event)
         }
     }
 
@@ -5069,7 +6281,8 @@ private struct AnalysisSourceThumbnail: View {
         guard keyEventMonitor == nil else { return }
         let livePointer = pointer
         keyEventMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp]) { event in
-            livePointer.handleKeyEvent?(event) ?? event
+            guard let handler = livePointer.handleKeyEvent else { return event }
+            return handler(event)
         }
     }
 
@@ -5088,10 +6301,14 @@ private struct AnalysisSourceThumbnail: View {
             }
             let target = pointer.hitTestAnnotation?(location)
             pointer.contextMenuAnnotationID = target
-            // Right-clicking empty canvas deselects, so the menu can't act on a selection
-            // made elsewhere (for example a hidden layer picked in the Layers list).
-            if target != selectedAnnotationID {
-                selectedAnnotationID = target
+            // Right-clicking an annotation that is already part of a multi-selection keeps the
+            // group selected so the context menu can delete all of them together.
+            if let target {
+                if !selectedAnnotationIDs.contains(target) {
+                    selectedAnnotationIDs = [target]
+                }
+            } else if !selectedAnnotationIDs.isEmpty {
+                selectedAnnotationIDs = []
             }
             return event
         }
@@ -5109,7 +6326,8 @@ private struct AnalysisSourceThumbnail: View {
         middleMouseMonitor = NSEvent.addLocalMonitorForEvents(
             matching: [.otherMouseDown, .otherMouseDragged, .otherMouseUp]
         ) { event in
-            livePointer.handleMiddleMouseEvent?(event) ?? event
+            guard let handler = livePointer.handleMiddleMouseEvent else { return event }
+            return handler(event)
         }
     }
 
@@ -5179,15 +6397,15 @@ private struct AnalysisSourceThumbnail: View {
             x: center.x + (point.x - panOffset.width - center.x) / zoomScale,
             y: center.y + (point.y - panOffset.height - center.y) / zoomScale
         )
-        guard let geometry = inspectionGeometry(
+        guard let hit = paneInspectionGeometry(
             containing: canvasPoint,
             image: image,
             containerSize: viewportSize
-        ) else { return nil }
+        ), hit.pane == .primary else { return nil }
         return AnalysisAnnotationHitTester.annotationID(
             at: canvasPoint,
             annotations: visibleAnnotations,
-            geometry: geometry,
+            geometry: hit.geometry,
             coordinateMapper: coordinateMapper,
             zoomScale: zoomScale
         )
@@ -5208,6 +6426,11 @@ private struct AnalysisSourceThumbnail: View {
         pointer.middleMousePanStartInWindow = nil
     }
 
+    private static func isEditableTextResponder(_ responder: NSResponder?) -> Bool {
+        guard let text = responder as? NSText else { return false }
+        return text.isEditable
+    }
+
     private func handleKeyEvent(_ event: NSEvent) -> NSEvent? {
         // Reset a held gesture on ownership loss, but leave the foreign key-up
         // untouched so its real window can finish its own interaction.
@@ -5218,8 +6441,10 @@ private struct AnalysisSourceThumbnail: View {
         let isKeyDown = event.type == .keyDown
         let isKeyUp = event.type == .keyUp
 
-        let responder = event.window?.firstResponder
-        let textEditorOwnsInput = responder is NSText || responder is NSTextView
+        // Only treat *editable* text responders as owning text input. Read-only selectable
+        // NSTextViews (`.textSelection(.enabled)` in the inspector) are NSTextView subclasses
+        // with `isEditable == false`; letting Space fall through to them triggers NSBeep().
+        let textEditorOwnsInput = Self.isEditableTextResponder(event.window?.firstResponder)
         let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
 
         // Space is a momentary override: handle key-down (including repeats) and key-up
@@ -5267,13 +6492,14 @@ private struct AnalysisSourceThumbnail: View {
         }
 
         guard isKeyDown,
-              !event.isARepeat,
               !annotationsAreReadOnly,
               let key = event.charactersIgnoringModifiers,
               let tool = AnalysisAnnotationTool.photoTool(forShortcut: key) else {
             return event
         }
-        annotationTool = tool
+        if !event.isARepeat {
+            annotationTool = tool
+        }
         return nil
     }
 
@@ -5301,6 +6527,7 @@ private struct AnalysisSourceThumbnail: View {
         ZStack(alignment: .topLeading) {
             Image(nsImage: image)
                 .resizable()
+                .interpolation(useNearestNeighborScaling ? .none : .high)
                 .scaledToFit()
                 .accessibilityLabel(
                     "\(label): \(url?.lastPathComponent ?? "analyzed image")"
@@ -5325,10 +6552,20 @@ private struct AnalysisSourceThumbnail: View {
         containerSize: CGSize
     ) -> [ImageInspectionGeometry] {
         guard image.size.width > 0, image.size.height > 0 else { return [] }
-        return paneRects(in: containerSize).compactMap {
-            try? ImageInspectionGeometry(
-                imagePixelSize: image.size,
-                containerRect: $0
+        let rects = paneRects(in: containerSize)
+        return rects.enumerated().compactMap { index, rect in
+            let size: CGSize
+            if index == 1,
+               comparisonImageFile != nil,
+               let comparisonSize = comparisonImage?.size,
+               comparisonSize.width > 0, comparisonSize.height > 0 {
+                size = comparisonSize
+            } else {
+                size = image.size
+            }
+            return try? ImageInspectionGeometry(
+                imagePixelSize: size,
+                containerRect: rect
             )
         }
     }
@@ -5347,7 +6584,7 @@ private struct AnalysisSourceThumbnail: View {
                 height: base.imageRectInView.height * zoomScale
             )
             return try? ImageInspectionGeometry(
-                imagePixelSize: image.size,
+                imagePixelSize: base.imagePixelSize,
                 containerRect: scaledRect
             )
         }
@@ -5360,6 +6597,21 @@ private struct AnalysisSourceThumbnail: View {
     ) -> ImageInspectionGeometry? {
         inspectionGeometries(image: image, containerSize: containerSize)
             .first { $0.imageRectInView.contains(point) }
+    }
+
+    private func paneInspectionGeometry(
+        containing point: CGPoint,
+        image: NSImage,
+        containerSize: CGSize
+    ) -> (pane: AnalysisComparisonPane, geometry: ImageInspectionGeometry)? {
+        let geometries = inspectionGeometries(image: image, containerSize: containerSize)
+        for (index, geometry) in geometries.enumerated() where geometry.imageRectInView.contains(point) {
+            let pane: AnalysisComparisonPane = (index == 1 && comparisonImageFile != nil && comparisonLayout != .wipe)
+                ? .comparison
+                : .primary
+            return (pane, geometry)
+        }
+        return nil
     }
 
     private func paneRects(in containerSize: CGSize) -> [CGRect] {
@@ -5405,20 +6657,92 @@ private struct AnalysisSourceThumbnail: View {
         )
     }
 
+    private var comparisonCoordinateMapper: AnalysisAnnotationCoordinateMapper? {
+        guard comparisonImageFile != nil else { return coordinateMapper }
+        let width: Int
+        let height: Int
+        if let cg = externalComparisonSourceCGImage {
+            width = cg.width
+            height = cg.height
+        } else if let size = comparisonImage?.size, size.width > 0, size.height > 0 {
+            width = Int(size.width.rounded())
+            height = Int(size.height.rounded())
+        } else {
+            return nil
+        }
+        guard let transform = try? DisplayImageTransform(
+            sourcePixelWidth: width,
+            sourcePixelHeight: height,
+            exifOrientation: 1
+        ) else {
+            return nil
+        }
+        return AnalysisAnnotationCoordinateMapper(
+            annotationTransform: transform,
+            displayTransform: transform
+        )
+    }
+
+    private func coordinateMapper(for pane: AnalysisComparisonPane) -> AnalysisAnnotationCoordinateMapper? {
+        pane == .comparison ? comparisonCoordinateMapper : coordinateMapper
+    }
+
     private var visibleAnnotations: [AnalysisAnnotation] {
         annotations.filter(\.isVisible)
     }
 
-    private var draftAnnotation: AnalysisAnnotation? {
+    private var visibleComparisonAnnotations: [AnalysisAnnotation] {
+        comparisonAnnotations.filter(\.isVisible)
+    }
+
+    private func visibleAnnotations(for pane: AnalysisComparisonPane) -> [AnalysisAnnotation] {
+        pane == .comparison ? visibleComparisonAnnotations : visibleAnnotations
+    }
+
+    private func selectedIDs(for pane: AnalysisComparisonPane) -> Set<UUID> {
+        pane == .comparison ? selectedComparisonAnnotationIDs : selectedAnnotationIDs
+    }
+
+    private func setSelectedIDs(_ ids: Set<UUID>, for pane: AnalysisComparisonPane) {
+        if pane == .comparison {
+            selectedComparisonAnnotationIDs = ids
+            if !ids.isEmpty { selectedAnnotationIDs = [] }
+        } else {
+            selectedAnnotationIDs = ids
+            if !ids.isEmpty { selectedComparisonAnnotationIDs = [] }
+        }
+    }
+
+    private func saveAnnotation(_ annotation: AnalysisAnnotation, for pane: AnalysisComparisonPane) {
+        if pane == .comparison {
+            onSetComparisonAnnotation(annotation)
+        } else {
+            onSetAnnotation(annotation)
+        }
+    }
+
+    private func saveAnnotations(
+        _ annotations: [AnalysisAnnotation],
+        actionName: String,
+        for pane: AnalysisComparisonPane
+    ) {
+        if pane == .comparison {
+            onSetComparisonAnnotations(annotations)
+        } else {
+            onSetAnnotations(annotations, actionName)
+        }
+    }
+
+    private var draftAnnotations: [AnalysisAnnotation] {
         if let annotationEditSession {
             return annotationEditSession.updated
         }
         if !polygonDraftPoints.isEmpty {
-            return AnalysisAnnotation(
+            return [AnalysisAnnotation(
                 kind: .polygon,
                 geometry: .polygon(polygonDraftPoints),
                 style: annotationStyle
-            )
+            )]
         }
         guard let annotationDraft,
               let geometry = AnalysisAnnotationGeometryBuilder.geometry(
@@ -5426,13 +6750,13 @@ private struct AnalysisSourceThumbnail: View {
                   start: annotationDraft.start,
                   end: annotationDraft.current
               ) else {
-            return nil
+            return []
         }
-        return AnalysisAnnotation(
+        return [AnalysisAnnotation(
             kind: annotationDraft.kind,
             geometry: geometry,
             style: annotationStyle
-        )
+        )]
     }
 
     private func handleAnnotationDragChanged(
@@ -5443,58 +6767,184 @@ private struct AnalysisSourceThumbnail: View {
         guard !annotationsAreReadOnly else { return false }
         if annotationTool == .select {
             guard let image,
-                  let coordinateMapper,
-                  let geometry = inspectionGeometry(
+                  let hit = paneInspectionGeometry(
                       containing: value.startLocation,
                       image: image,
                       containerSize: size
-                  ) else { return false }
+                  ),
+                  let mapper = coordinateMapper(for: hit.pane) else { return false }
+            let pane = hit.pane
+            let geometry = hit.geometry
+            let paneAnnotations = visibleAnnotations(for: pane)
+            let paneSelectedIDs = selectedIDs(for: pane)
 
             if annotationEditSession == nil {
-                guard let target = AnalysisAnnotationHitTester.editTarget(
-                    at: value.startLocation,
-                    selectedAnnotationID: selectedAnnotationID,
-                    annotations: visibleAnnotations,
-                    geometry: geometry,
-                    coordinateMapper: coordinateMapper,
-                    zoomScale: zoomScale
-                ), let original = visibleAnnotations.first(where: {
-                    $0.id == target.annotationID
-                }) else { return false }
-                let dragStart = coordinateMapper.annotationPoint(
+                if NSEvent.modifierFlags.contains(.shift) || NSEvent.modifierFlags.contains(.command) {
+                    return true
+                }
+                let singleSelectedID = paneSelectedIDs.count == 1
+                    ? paneSelectedIDs.first
+                    : nil
+                let dragStart = mapper.annotationPoint(
                     from: geometry.clampedNormalizedDisplayPoint(
                         fromViewPoint: value.startLocation
                     )
                 )
-                selectedAnnotationID = original.id
-                annotationEditSession = AnalysisAnnotationEditSession(
-                    target: target,
-                    original: original,
-                    dragStart: dragStart,
-                    updated: original
-                )
+                if let target = AnalysisAnnotationHitTester.editTarget(
+                    at: value.startLocation,
+                    selectedAnnotationID: singleSelectedID,
+                    annotations: paneAnnotations,
+                    geometry: geometry,
+                    coordinateMapper: mapper,
+                    zoomScale: zoomScale
+                ), let original = paneAnnotations.first(where: {
+                    $0.id == target.annotationID
+                }) {
+                    activeEditPane = pane
+                    if case .move = target,
+                       paneSelectedIDs.count > 1,
+                       paneSelectedIDs.contains(original.id) {
+                        let groupOriginals = paneAnnotations.filter {
+                            paneSelectedIDs.contains($0.id)
+                        }
+                        if !groupOriginals.isEmpty {
+                            annotationEditSession = AnalysisAnnotationEditSession(
+                                pane: pane,
+                                target: target,
+                                originals: groupOriginals,
+                                dragStart: dragStart,
+                                updated: groupOriginals
+                            )
+                        }
+                    } else {
+                        setSelectedIDs([original.id], for: pane)
+                        annotationEditSession = AnalysisAnnotationEditSession(
+                            pane: pane,
+                            target: target,
+                            originals: [original],
+                            dragStart: dragStart,
+                            updated: [original]
+                        )
+                    }
+                } else if paneSelectedIDs.count > 1 {
+                    let groupOriginals = paneAnnotations.filter {
+                        paneSelectedIDs.contains($0.id)
+                    }
+                    let unit = 1 / max(zoomScale, 1)
+                    if let groupBounds = AnalysisAnnotationHitTester.groupBoundingRect(
+                        for: groupOriginals,
+                        geometry: geometry,
+                        coordinateMapper: mapper,
+                        unit: unit
+                    ),
+                    groupBounds.insetBy(dx: -6 * unit, dy: -6 * unit).contains(value.startLocation),
+                    let primary = groupOriginals.first {
+                        activeEditPane = pane
+                        annotationEditSession = AnalysisAnnotationEditSession(
+                            pane: pane,
+                            target: .move(annotationID: primary.id),
+                            originals: groupOriginals,
+                            dragStart: dragStart,
+                            updated: groupOriginals
+                        )
+                    } else {
+                        return false
+                    }
+                } else {
+                    return false
+                }
             }
 
-            guard var session = annotationEditSession else { return false }
-            let current = coordinateMapper.annotationPoint(
+            guard var session = annotationEditSession,
+                  let sessionMapper = coordinateMapper(for: session.pane) else { return false }
+            let current = sessionMapper.annotationPoint(
                 from: geometry.clampedNormalizedDisplayPoint(fromViewPoint: value.location)
             )
             switch session.target {
             case .move:
-                session.updated.geometry = AnalysisAnnotationGeometryEditor.moving(
-                    session.original.geometry,
-                    from: session.dragStart,
-                    to: current
-                )
+                if session.isGroupMove {
+                    session.updated = AnalysisAnnotationGeometryEditor.movingAnnotations(
+                        session.originals,
+                        from: session.dragStart,
+                        to: current
+                    )
+                } else {
+                    session.updated = [AnalysisAnnotationGeometryEditor.movingAnnotation(
+                        session.primaryOriginal,
+                        from: session.dragStart,
+                        to: current
+                    )]
+                }
             case .resize(_, let controlPoint):
-                session.updated.geometry = AnalysisAnnotationGeometryEditor.resizing(
-                    session.original.geometry,
+                let resized = AnalysisAnnotationGeometryEditor.resizingAnnotation(
+                    session.primaryOriginal,
                     controlPoint: controlPoint,
                     to: current
-                ) ?? session.original.geometry
+                ) ?? session.primaryOriginal
+                session.updated = [resized]
             }
             annotationEditSession = session
             return true
+        }
+
+        // Allow grabbing the midpoint bend handle (or endpoint handles) of the just-drawn
+        // arrow directly while still on the Arrow tool without switching to Select first.
+        if annotationTool == .arrow, annotationDraft == nil {
+            if let image,
+               let hit = paneInspectionGeometry(
+                   containing: value.startLocation,
+                   image: image,
+                   containerSize: size
+               ),
+               let mapper = coordinateMapper(for: hit.pane) {
+                let pane = hit.pane
+                let geometry = hit.geometry
+                let paneSelectedIDs = selectedIDs(for: pane)
+                let paneAnnotations = visibleAnnotations(for: pane)
+                if annotationEditSession == nil,
+                   paneSelectedIDs.count == 1,
+                   let selectedAnnotationID = paneSelectedIDs.first,
+                   let selectedArrow = paneAnnotations.first(where: {
+                       $0.id == selectedAnnotationID && $0.kind == .arrow
+                   }),
+                   case .resize(let targetID, let controlPoint) = AnalysisAnnotationHitTester.editTarget(
+                       at: value.startLocation,
+                       selectedAnnotationID: selectedAnnotationID,
+                       annotations: [selectedArrow],
+                       geometry: geometry,
+                       coordinateMapper: mapper,
+                       zoomScale: zoomScale
+                   ),
+                   targetID == selectedArrow.id {
+                    activeEditPane = pane
+                    let dragStart = mapper.annotationPoint(
+                        from: geometry.clampedNormalizedDisplayPoint(fromViewPoint: value.startLocation)
+                    )
+                    annotationEditSession = AnalysisAnnotationEditSession(
+                        pane: pane,
+                        target: .resize(annotationID: selectedArrow.id, controlPoint: controlPoint),
+                        originals: [selectedArrow],
+                        dragStart: dragStart,
+                        updated: [selectedArrow]
+                    )
+                }
+
+                if var session = annotationEditSession,
+                   case .resize(_, let controlPoint) = session.target,
+                   let sessionMapper = coordinateMapper(for: session.pane) {
+                    let current = sessionMapper.annotationPoint(
+                        from: geometry.clampedNormalizedDisplayPoint(fromViewPoint: value.location)
+                    )
+                    let resized = AnalysisAnnotationGeometryEditor.resizingAnnotation(
+                        session.primaryOriginal,
+                        controlPoint: controlPoint,
+                        to: current
+                    ) ?? session.primaryOriginal
+                    session.updated = [resized]
+                    annotationEditSession = session
+                    return true
+                }
+            }
         }
 
         guard let kind = annotationTool.annotationKind else {
@@ -5503,19 +6953,20 @@ private struct AnalysisSourceThumbnail: View {
         if kind == .polygon { return true }
         guard kind != .label, kind != .counter else { return true }
         guard let image,
-              let coordinateMapper,
-              let geometry = inspectionGeometry(
+              let hit = paneInspectionGeometry(
                   containing: value.startLocation,
                   image: image,
                   containerSize: size
-              ) else {
+              ),
+              let mapper = coordinateMapper(for: hit.pane) else {
             return true
         }
-        let start = annotationDraft?.start ?? coordinateMapper.annotationPoint(
-            from: geometry.clampedNormalizedDisplayPoint(fromViewPoint: value.startLocation)
+        activeEditPane = hit.pane
+        let start = annotationDraft?.start ?? mapper.annotationPoint(
+            from: hit.geometry.clampedNormalizedDisplayPoint(fromViewPoint: value.startLocation)
         )
-        let current = coordinateMapper.annotationPoint(
-            from: geometry.clampedNormalizedDisplayPoint(fromViewPoint: value.location)
+        let current = mapper.annotationPoint(
+            from: hit.geometry.clampedNormalizedDisplayPoint(fromViewPoint: value.location)
         )
         annotationDraft = AnalysisAnnotationGestureDraft(
             kind: kind,
@@ -5531,39 +6982,94 @@ private struct AnalysisSourceThumbnail: View {
         size: CGSize
     ) -> Bool {
         guard let image,
-              let coordinateMapper,
-              let geometry = inspectionGeometry(
+              let hit = paneInspectionGeometry(
                   containing: value.startLocation,
                   image: image,
                   containerSize: size
-              ) else {
+              ),
+              let mapper = coordinateMapper(for: hit.pane) else {
             annotationDraft = nil
             return annotationTool != .select
         }
+        let pane = hit.pane
+        let geometry = hit.geometry
+        let paneAnnotations = visibleAnnotations(for: pane)
 
         if annotationTool == .select {
-            if let annotationEditSession {
-                defer { self.annotationEditSession = nil }
-                selectedAnnotationID = annotationEditSession.original.id
-                if annotationEditSession.updated != annotationEditSession.original {
-                    onSetAnnotation(annotationEditSession.updated)
-                }
-                return true
-            }
             let dragDistance = hypot(
                 value.location.x - value.startLocation.x,
                 value.location.y - value.startLocation.y
             )
+            let isAdditiveClick = dragDistance < 3 * viewPointUnit
+                && (NSEvent.modifierFlags.contains(.shift) || NSEvent.modifierFlags.contains(.command))
+
+            if let annotationEditSession {
+                defer { self.annotationEditSession = nil }
+                let sessionPane = annotationEditSession.pane
+                if isAdditiveClick {
+                    let hitID = AnalysisAnnotationHitTester.annotationID(
+                        at: value.location,
+                        annotations: visibleAnnotations(for: sessionPane),
+                        geometry: geometry,
+                        coordinateMapper: mapper,
+                        zoomScale: zoomScale
+                    )
+                    if let hitID {
+                        var updatedSelection = selectedIDs(for: sessionPane)
+                        if updatedSelection.contains(hitID) {
+                            updatedSelection.remove(hitID)
+                        } else {
+                            updatedSelection.insert(hitID)
+                        }
+                        setSelectedIDs(updatedSelection, for: sessionPane)
+                    }
+                    return true
+                }
+                if annotationEditSession.isGroupMove {
+                    if annotationEditSession.updated != annotationEditSession.originals {
+                        saveAnnotations(annotationEditSession.updated, actionName: "Move Annotations", for: sessionPane)
+                    }
+                } else {
+                    setSelectedIDs([annotationEditSession.primaryOriginal.id], for: sessionPane)
+                    if annotationEditSession.updated[0] != annotationEditSession.primaryOriginal {
+                        saveAnnotation(annotationEditSession.updated[0], for: sessionPane)
+                    }
+                }
+                return true
+            }
             if allowsScopeSelection, dragDistance >= 3 * viewPointUnit {
                 return false
             }
-            selectedAnnotationID = AnalysisAnnotationHitTester.annotationID(
+            let hitID = AnalysisAnnotationHitTester.annotationID(
                 at: value.location,
-                annotations: visibleAnnotations,
+                annotations: paneAnnotations,
                 geometry: geometry,
-                coordinateMapper: coordinateMapper,
+                coordinateMapper: mapper,
                 zoomScale: zoomScale
             )
+            if isAdditiveClick {
+                if let hitID {
+                    var updatedSelection = selectedIDs(for: pane)
+                    if updatedSelection.contains(hitID) {
+                        updatedSelection.remove(hitID)
+                    } else {
+                        updatedSelection.insert(hitID)
+                    }
+                    setSelectedIDs(updatedSelection, for: pane)
+                }
+            } else {
+                setSelectedIDs(hitID.map { [$0] } ?? [], for: pane)
+            }
+            return true
+        }
+
+        if let annotationEditSession {
+            defer { self.annotationEditSession = nil }
+            let sessionPane = annotationEditSession.pane
+            setSelectedIDs([annotationEditSession.primaryOriginal.id], for: sessionPane)
+            if annotationEditSession.updated[0] != annotationEditSession.primaryOriginal {
+                saveAnnotation(annotationEditSession.updated[0], for: sessionPane)
+            }
             return true
         }
 
@@ -5573,16 +7079,21 @@ private struct AnalysisSourceThumbnail: View {
         }
 
         if kind == .polygon {
-            let point = coordinateMapper.annotationPoint(
+            if polygonDraftPoints.isEmpty {
+                activeEditPane = pane
+            } else if activeEditPane != pane {
+                return true
+            }
+            let point = mapper.annotationPoint(
                 from: geometry.clampedNormalizedDisplayPoint(fromViewPoint: value.location)
             )
             let viewPoint = geometry.viewPoint(
-                fromNormalizedDisplay: coordinateMapper.displayPoint(from: point)
+                fromNormalizedDisplay: mapper.displayPoint(from: point)
             )
             if polygonDraftPoints.count >= 3,
                let first = polygonDraftPoints.first {
                 let firstViewPoint = geometry.viewPoint(
-                    fromNormalizedDisplay: coordinateMapper.displayPoint(from: first)
+                    fromNormalizedDisplay: mapper.displayPoint(from: first)
                 )
                 if hypot(viewPoint.x - firstViewPoint.x, viewPoint.y - firstViewPoint.y)
                     <= 12 * viewPointUnit {
@@ -5592,7 +7103,7 @@ private struct AnalysisSourceThumbnail: View {
             }
             if let last = polygonDraftPoints.last {
                 let lastViewPoint = geometry.viewPoint(
-                    fromNormalizedDisplay: coordinateMapper.displayPoint(from: last)
+                    fromNormalizedDisplay: mapper.displayPoint(from: last)
                 )
                 guard hypot(viewPoint.x - lastViewPoint.x, viewPoint.y - lastViewPoint.y)
                         > 3 * viewPointUnit else {
@@ -5617,18 +7128,19 @@ private struct AnalysisSourceThumbnail: View {
             }
             let annotation = AnalysisAnnotation(
                 kind: .counter,
-                geometry: .anchor(coordinateMapper.annotationPoint(from: point)),
+                geometry: .anchor(mapper.annotationPoint(from: point)),
                 style: annotationStyle
             )
-            onSetAnnotation(annotation)
+            saveAnnotation(annotation, for: pane)
             // Leave the new marker unselected so choosing another color starts
             // a separate counter instead of recoloring the marker just placed.
-            selectedAnnotationID = nil
+            setSelectedIDs([], for: pane)
             return true
         }
 
         if kind == .label {
-            pendingLabelAnchor = coordinateMapper.annotationPoint(
+            activeEditPane = pane
+            pendingLabelAnchor = mapper.annotationPoint(
                 from: geometry.clampedNormalizedDisplayPoint(fromViewPoint: value.location)
             )
             labelText = ""
@@ -5654,8 +7166,8 @@ private struct AnalysisSourceThumbnail: View {
             geometry: completedGeometry,
             style: annotationStyle
         )
-        onSetAnnotation(annotation)
-        selectedAnnotationID = annotation.id
+        saveAnnotation(annotation, for: activeEditPane)
+        setSelectedIDs([annotation.id], for: activeEditPane)
         return true
     }
 
@@ -5667,8 +7179,8 @@ private struct AnalysisSourceThumbnail: View {
             style: annotationStyle
         )
         guard (try? annotation.validate()) != nil else { return }
-        onSetAnnotation(annotation)
-        selectedAnnotationID = annotation.id
+        saveAnnotation(annotation, for: activeEditPane)
+        setSelectedIDs([annotation.id], for: activeEditPane)
         polygonDraftPoints.removeAll(keepingCapacity: false)
         onPolygonDraftCountChanged(0)
     }
@@ -5694,8 +7206,8 @@ private struct AnalysisSourceThumbnail: View {
             text: text,
             style: annotationStyle
         )
-        onSetAnnotation(annotation)
-        selectedAnnotationID = annotation.id
+        saveAnnotation(annotation, for: activeEditPane)
+        setSelectedIDs([annotation.id], for: activeEditPane)
     }
 }
 
@@ -5708,6 +7220,15 @@ private struct PreviewIdentity: Hashable {
     let isLevelSweepEditing: Bool
     let sourceOrientation: Int
     let renderToken: String?
+
+    func matchesExceptLevelSweep(_ other: Self) -> Bool {
+        url == other.url
+            && representation == other.representation
+            && pixelViewMode == other.pixelViewMode
+            && pixelChannel == other.pixelChannel
+            && sourceOrientation == other.sourceOrientation
+            && renderToken == other.renderToken
+    }
 }
 
 private struct SourcePreviewIdentity: Hashable {
@@ -5895,6 +7416,250 @@ private struct PixelInspectionCrosshairLayer: View {
                 )
             }
         }
+    }
+}
+
+/// Paired dual loupe shown during Compare mode so the user sees 100% and 400% true-pixel
+/// detail for both the primary side and the comparison side simultaneously.
+private struct AnalysisComparisonLoupeLayer: View {
+    let inspection: AnalysisPixelInspectionState
+    let primaryTitle: String?
+    let primarySourceImage: CGImage?
+    let primaryIsUnavailable: Bool
+    let primaryViewLabel: String
+    let primaryIsBoundedPreview: Bool
+    let comparisonTitle: String?
+    let comparisonSourceImage: CGImage?
+    let comparisonIsUnavailable: Bool
+    let comparisonViewLabel: String
+    let comparisonIsBoundedPreview: Bool
+    let representation: AnalysisSourceRepresentation
+    let displaySize: CGFloat
+
+    var body: some View {
+        if let sample = inspection.sample {
+            AnalysisComparisonLoupe(
+                normalizedDisplayPoint: sample.normalizedDisplayPoint,
+                primarySourcePixel: sample.sourcePixel,
+                primaryTitle: primaryTitle,
+                primarySourceImage: primarySourceImage,
+                primaryIsUnavailable: primaryIsUnavailable,
+                primaryViewLabel: primaryViewLabel,
+                primaryIsBoundedPreview: primaryIsBoundedPreview,
+                comparisonTitle: comparisonTitle,
+                comparisonSourceImage: comparisonSourceImage,
+                comparisonIsUnavailable: comparisonIsUnavailable,
+                comparisonViewLabel: comparisonViewLabel,
+                comparisonIsBoundedPreview: comparisonIsBoundedPreview,
+                representation: representation,
+                displaySize: displaySize
+            )
+        }
+    }
+}
+
+private struct AnalysisComparisonLoupe: View {
+    let normalizedDisplayPoint: CGPoint
+    let primarySourcePixel: SourcePixelCoordinate
+    let primaryTitle: String?
+    let primarySourceImage: CGImage?
+    let primaryIsUnavailable: Bool
+    let primaryViewLabel: String
+    let primaryIsBoundedPreview: Bool
+    let comparisonTitle: String?
+    let comparisonSourceImage: CGImage?
+    let comparisonIsUnavailable: Bool
+    let comparisonViewLabel: String
+    let comparisonIsBoundedPreview: Bool
+    let representation: AnalysisSourceRepresentation
+    let displaySize: CGFloat
+
+    @Environment(\.displayScale) private var displayScale
+
+    private var pixelSize: Int {
+        max(1, Int((displaySize * displayScale).rounded()))
+    }
+
+    private var primaryCrop: ImageInspectionLoupeCrop? {
+        primarySourceImage.flatMap {
+            ImageInspectionLoupeCrop.make(
+                from: $0,
+                normalizedDisplayPoint: normalizedDisplayPoint,
+                pixelSize: pixelSize
+            )
+        }
+    }
+
+    private var comparisonCrop: ImageInspectionLoupeCrop? {
+        comparisonSourceImage.flatMap {
+            ImageInspectionLoupeCrop.make(
+                from: $0,
+                normalizedDisplayPoint: normalizedDisplayPoint,
+                pixelSize: pixelSize
+            )
+        }
+    }
+
+    private var comparisonPixelCoordinate: String {
+        guard let comparisonSourceImage else {
+            return "x \(primarySourcePixel.x), y \(primarySourcePixel.y)"
+        }
+        let maxX = max(0, comparisonSourceImage.width - 1)
+        let maxY = max(0, comparisonSourceImage.height - 1)
+        let px = min(maxX, max(0, Int((normalizedDisplayPoint.x * CGFloat(comparisonSourceImage.width)).rounded(.down))))
+        let py = min(maxY, max(0, Int((normalizedDisplayPoint.y * CGFloat(comparisonSourceImage.height)).rounded(.down))))
+        return "x \(px), y \(py)"
+    }
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 10) {
+            loupeColumn(
+                title: primaryTitle ?? "Primary",
+                viewLabel: primaryViewLabel,
+                pixelCoords: "x \(primarySourcePixel.x), y \(primarySourcePixel.y)",
+                crop: primaryCrop,
+                isUnavailable: primaryIsUnavailable,
+                isBoundedPreview: primaryIsBoundedPreview
+            )
+
+            Divider()
+
+            loupeColumn(
+                title: comparisonTitle ?? "Comparison",
+                viewLabel: comparisonViewLabel,
+                pixelCoords: comparisonTitle != nil
+                    ? comparisonPixelCoordinate
+                    : "x \(primarySourcePixel.x), y \(primarySourcePixel.y)",
+                crop: comparisonCrop,
+                isUnavailable: comparisonIsUnavailable,
+                isBoundedPreview: comparisonIsBoundedPreview
+            )
+        }
+        .fixedSize()
+        .padding(10)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 9))
+        .overlay {
+            RoundedRectangle(cornerRadius: 9)
+                .strokeBorder(.primary.opacity(0.2), lineWidth: 1)
+        }
+        .shadow(color: .black.opacity(0.22), radius: 8, y: 3)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(
+            "Comparison loupe: \(primaryTitle ?? primaryViewLabel) vs \(comparisonTitle ?? comparisonViewLabel)"
+        )
+    }
+
+    private func loupeColumn(
+        title: String,
+        viewLabel: String,
+        pixelCoords: String,
+        crop: ImageInspectionLoupeCrop?,
+        isUnavailable: Bool,
+        isBoundedPreview: Bool
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: 1) {
+                HStack(spacing: 4) {
+                    Text(title)
+                        .font(.caption.weight(.semibold))
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                    Spacer(minLength: 4)
+                    Text(pixelCoords)
+                        .font(.caption2.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                }
+                Text(viewLabel)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            .frame(width: displaySize)
+
+            loupeSquare(
+                title: isBoundedPreview ? "100% preview" : "100%",
+                crop: crop,
+                isUnavailable: isUnavailable,
+                magnification: 1
+            )
+
+            loupeSquare(
+                title: isBoundedPreview ? "400% preview" : "400%",
+                crop: crop,
+                isUnavailable: isUnavailable,
+                magnification: 4
+            )
+        }
+    }
+
+    private func loupeSquare(
+        title: String,
+        crop: ImageInspectionLoupeCrop?,
+        isUnavailable: Bool,
+        magnification: CGFloat
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(title)
+                .font(.caption2.weight(.semibold))
+                .foregroundStyle(.secondary)
+
+            ZStack {
+                Color.black.opacity(0.94)
+                if let crop {
+                    Image(decorative: crop.image, scale: displayScale, orientation: .up)
+                        .interpolation(.none)
+                        .scaleEffect(magnification)
+                        .offset(magnifiedImageOffset(for: crop, magnification: magnification))
+
+                    PixelInspectionLoupeReticle()
+                        .position(reticlePosition(for: crop, magnification: magnification))
+                } else if isUnavailable {
+                    Image(systemName: "exclamationmark.triangle")
+                        .foregroundStyle(.orange)
+                } else {
+                    ProgressView()
+                        .controlSize(.small)
+                        .tint(.white)
+                }
+            }
+            .frame(width: displaySize, height: displaySize)
+            .clipShape(RoundedRectangle(cornerRadius: 6))
+        }
+    }
+
+    private func magnifiedImageOffset(
+        for crop: ImageInspectionLoupeCrop,
+        magnification: CGFloat
+    ) -> CGSize {
+        guard magnification > 1 else { return .zero }
+        let nativeCenter = CGPoint(
+            x: CGFloat(crop.image.width) / displayScale / 2,
+            y: CGFloat(crop.image.height) / displayScale / 2
+        )
+        let focus = CGPoint(
+            x: crop.focusPointInCrop.x / displayScale,
+            y: crop.focusPointInCrop.y / displayScale
+        )
+        return CGSize(
+            width: (nativeCenter.x - focus.x) * magnification,
+            height: (nativeCenter.y - focus.y) * magnification
+        )
+    }
+
+    private func reticlePosition(
+        for crop: ImageInspectionLoupeCrop,
+        magnification: CGFloat
+    ) -> CGPoint {
+        let center = CGPoint(x: displaySize / 2, y: displaySize / 2)
+        guard magnification == 1 else { return center }
+        let nativeCenter = CGPoint(
+            x: CGFloat(crop.image.width) / displayScale / 2,
+            y: CGFloat(crop.image.height) / displayScale / 2
+        )
+        return CGPoint(
+            x: center.x + crop.focusPointInCrop.x / displayScale - nativeCenter.x,
+            y: center.y + crop.focusPointInCrop.y / displayScale - nativeCenter.y
+        )
     }
 }
 

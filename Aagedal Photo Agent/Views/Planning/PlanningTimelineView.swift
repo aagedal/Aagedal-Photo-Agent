@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import UniformTypeIdentifiers
 
 // MARK: - Color Hex Helper
 
@@ -271,12 +272,14 @@ struct PlanningTimelineView: View {
     @Binding var selectedMissionID: UUID?
     @Binding var snapInterval: PlanningSnapInterval
     @Binding var hoursMode: PlanningTimelineHoursMode
+    @Binding var draggingPreset: QuickMissionPreset?
     var activeFolderURL: URL? = nil
     /// Maximum vertical height for the day-tracks scroll viewport. The viewport automatically
     /// shrinks to the exact height of the visible days so no empty gap ever appears below them.
     var maxTracksViewportHeight: CGFloat? = nil
 
     let onCreateMission: (Date, Int, Int) -> Void
+    var onDropPreset: (QuickMissionPreset, Date, Int) -> Void = { _, _, _ in }
     var onDuplicateMission: (UUID) -> Void = { _ in }
     var onCopyMissionDay: (UUID, Int) -> Void = { _, _ in }
     var onShiftMissionDay: (UUID, Int) -> Void = { _, _ in }
@@ -298,6 +301,13 @@ struct PlanningTimelineView: View {
         var durationMinutes: Int { max(0, endMinute - startMinute) }
     }
 
+    private struct PendingPresetDrop {
+        let day: Date
+        let preset: QuickMissionPreset
+        let startMinute: Int
+        let endMinute: Int
+    }
+
     private struct ActiveRollingEdit {
         let leftClipID: UUID
         let rightClipID: UUID
@@ -306,6 +316,7 @@ struct PlanningTimelineView: View {
 
     @State private var activeSnapGuide: (day: Date, minute: Int)?
     @State private var pendingCreation: PendingDragCreation?
+    @State private var pendingPresetDrop: PendingPresetDrop?
     @State private var activeRollingEdit: ActiveRollingEdit?
 
     static let defaultBaseTrackHeight: CGFloat = 56
@@ -467,7 +478,7 @@ struct PlanningTimelineView: View {
                     .flatMap { store.mission(withID: $0)?.startDate }
                     .map { calendar.startOfDay(for: $0) }
                     ?? calendar.startOfDay(for: windowStartDay)
-                onCreateMission(targetDay, 12 * 60, 15 * 60)
+                onCreateMission(targetDay, 12 * 60, 12 * 60 + PlannedMission.defaultDurationMinutes)
             } label: {
                 Label("Mission", systemImage: "plus")
             }
@@ -667,6 +678,11 @@ struct PlanningTimelineView: View {
                         pendingCreationPreview(draft: draft, laneWidth: laneWidth, trackHeight: trackHeight)
                     }
 
+                    // Live ghost preview while dragging a Quick Mission Preset onto this day
+                    if let drop = pendingPresetDrop, calendar.isDate(drop.day, inSameDayAs: day) {
+                        pendingPresetDropPreview(drop: drop, laneWidth: laneWidth)
+                    }
+
                     // Current time marker on Today
                     if isToday {
                         nowIndicator(width: laneWidth, height: trackHeight)
@@ -777,6 +793,40 @@ struct PlanningTimelineView: View {
                             .allowsHitTesting(false)
                     }
                 }
+                .onDrop(
+                    of: [.utf8PlainText],
+                    delegate: DayTrackPresetDropDelegate(
+                        day: day,
+                        laneWidth: laneWidth,
+                        otherClips: laidOut.clips,
+                        hoursMode: hoursMode,
+                        snapMinutes: snapInterval.rawValue,
+                        store: store,
+                        draggingPreset: $draggingPreset,
+                        onHoverChanged: { preview, guideMinute in
+                            if let preview {
+                                pendingPresetDrop = preview
+                            } else if let current = pendingPresetDrop,
+                                      calendar.isDate(current.day, inSameDayAs: day) {
+                                pendingPresetDrop = nil
+                            }
+                            if let guideMinute {
+                                activeSnapGuide = (day: day, minute: guideMinute)
+                            } else if let currentGuide = activeSnapGuide,
+                                      calendar.isDate(currentGuide.day, inSameDayAs: day) {
+                                activeSnapGuide = nil
+                            }
+                        },
+                        onDropCommitted: { preset, startMinute in
+                            pendingPresetDrop = nil
+                            if let currentGuide = activeSnapGuide,
+                               calendar.isDate(currentGuide.day, inSameDayAs: day) {
+                                activeSnapGuide = nil
+                            }
+                            onDropPreset(preset, day, startMinute)
+                        }
+                    )
+                )
             }
             .frame(height: trackHeight)
         }
@@ -787,7 +837,7 @@ struct PlanningTimelineView: View {
     private func dayContextMenuItems(for day: Date, dayMissions: [PlannedMission]) -> some View {
         Button {
             NSApp.keyWindow?.makeFirstResponder(nil)
-            onCreateMission(day, 12 * 60, 15 * 60)
+            onCreateMission(day, 12 * 60, 12 * 60 + PlannedMission.defaultDurationMinutes)
         } label: {
             Label("Add Mission on \(dayLabel(day))", systemImage: "plus")
         }
@@ -853,7 +903,7 @@ struct PlanningTimelineView: View {
 
     private var footerHintBar: some View {
         HStack {
-            Text("Drag or double-click empty space to add · Click to select · Right-click for options · ⌫ to delete · Drag clips or edges (\(snapInterval.label) snap)")
+            Text("Drag a preset or swipe/double-click empty space to add · Click to select · ⌫ to delete · Drag clips or edges (\(snapInterval.label) snap)")
                 .font(.caption2)
                 .foregroundStyle(.secondary)
             Spacer()
@@ -920,6 +970,134 @@ struct PlanningTimelineView: View {
         .frame(width: width, height: max(36, baseTrackHeight - 6))
         .offset(x: startX, y: 3)
         .allowsHitTesting(false)
+    }
+
+    @ViewBuilder
+    private func pendingPresetDropPreview(drop: PendingPresetDrop, laneWidth: CGFloat) -> some View {
+        let span = max(1, hoursMode.totalMinutes)
+        let clampedStart = max(hoursMode.startMinute, drop.startMinute)
+        let clampedEnd = min(hoursMode.endMinute, drop.endMinute)
+        let startX = CGFloat(clampedStart - hoursMode.startMinute) / CGFloat(span) * laneWidth
+        let width = max(24, CGFloat(clampedEnd - clampedStart) / CGFloat(span) * laneWidth)
+        let color = Color(missionHex: drop.preset.colorHex)
+
+        ZStack(alignment: .leading) {
+            RoundedRectangle(cornerRadius: 6)
+                .fill(color.opacity(0.32))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 6)
+                        .strokeBorder(
+                            color,
+                            style: StrokeStyle(lineWidth: 2, dash: [4, 3])
+                        )
+                )
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(drop.preset.title)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+                Text("\(formatMinute(drop.startMinute)) – \(formatMinute(drop.endMinute)) · \(formatDuration(drop.endMinute - drop.startMinute))")
+                    .font(.system(size: 10, weight: .medium, design: .monospaced))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            .padding(.horizontal, 8)
+        }
+        .frame(width: width, height: max(36, baseTrackHeight - 6))
+        .offset(x: startX, y: 3)
+        .allowsHitTesting(false)
+    }
+
+    private struct DayTrackPresetDropDelegate: DropDelegate {
+        let day: Date
+        let laneWidth: CGFloat
+        let otherClips: [PlacedMissionClip]
+        let hoursMode: PlanningTimelineHoursMode
+        let snapMinutes: Int
+        let store: MissionPlanStore
+        @Binding var draggingPreset: QuickMissionPreset?
+        let onHoverChanged: (PendingPresetDrop?, Int?) -> Void
+        let onDropCommitted: (QuickMissionPreset, Int) -> Void
+
+        func validateDrop(info: DropInfo) -> Bool {
+            draggingPreset != nil && info.hasItemsConforming(to: [.utf8PlainText])
+        }
+
+        func dropEntered(info: DropInfo) {
+            updateHover(info: info)
+        }
+
+        func dropUpdated(info: DropInfo) -> DropProposal? {
+            updateHover(info: info)
+            return draggingPreset != nil ? DropProposal(operation: .copy) : DropProposal(operation: .cancel)
+        }
+
+        func dropExited(info: DropInfo) {
+            onHoverChanged(nil, nil)
+        }
+
+        func performDrop(info: DropInfo) -> Bool {
+            if let preset = draggingPreset {
+                let placement = snappedPlacement(for: preset, locationX: info.location.x)
+                draggingPreset = nil
+                onDropCommitted(preset, placement.start)
+                return true
+            }
+            let providers = info.itemProviders(for: [.utf8PlainText])
+            guard let provider = providers.first else {
+                onHoverChanged(nil, nil)
+                return false
+            }
+            let dropX = info.location.x
+            provider.loadObject(ofClass: NSString.self) { item, _ in
+                guard let payload = item as? String,
+                      let presetID = QuickMissionPreset.presetID(fromDragPayload: payload) else {
+                    return
+                }
+                Task { @MainActor in
+                    guard let preset = store.quickPreset(withID: presetID) else { return }
+                    let placement = snappedPlacement(for: preset, locationX: dropX)
+                    onDropCommitted(preset, placement.start)
+                }
+            }
+            return true
+        }
+
+        private func updateHover(info: DropInfo) {
+            guard let preset = draggingPreset else {
+                onHoverChanged(nil, nil)
+                return
+            }
+            let placement = snappedPlacement(for: preset, locationX: info.location.x)
+            let preview = PendingPresetDrop(
+                day: day,
+                preset: preset,
+                startMinute: placement.start,
+                endMinute: placement.end
+            )
+            onHoverChanged(preview, placement.guideMinute)
+        }
+
+        private func snappedPlacement(
+            for preset: QuickMissionPreset,
+            locationX: CGFloat
+        ) -> (start: Int, end: Int, guideMinute: Int?) {
+            let ratio = min(max(0, locationX / max(1, laneWidth)), 1.0)
+            let cursorMinute = hoursMode.startMinute + Int((ratio * Double(hoursMode.totalMinutes)).rounded())
+            let duration = min(hoursMode.totalMinutes, max(15, preset.clampedDurationMinutes))
+            let rawStart = cursorMinute - duration / 2
+            let snapped = MissionClipSnapper.snapMove(
+                rawStart: rawStart,
+                duration: duration,
+                otherClips: otherClips,
+                snapMinutes: snapMinutes,
+                minMinute: hoursMode.startMinute,
+                maxMinute: hoursMode.endMinute
+            )
+            let endMinute = min(hoursMode.endMinute, snapped.start + duration)
+            return (snapped.start, endMinute, snapped.snappedGuideMinute)
+        }
     }
 
     private func shiftWindow(byDays delta: Int) {

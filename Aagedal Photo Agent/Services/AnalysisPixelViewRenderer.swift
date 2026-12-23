@@ -1,8 +1,17 @@
+import Accelerate
 import CoreGraphics
 import CoreImage
 import ImageIO
 import Metal
 import UniformTypeIdentifiers
+
+/// Pre-scaled, matte-composited 8-bit sRGB luminance buffer reused across Level Sweep slider
+/// updates so scrubbing evaluates only a 256-byte lookup table per pixel.
+nonisolated struct AnalysisLevelSweepLuminancePlane: Sendable {
+    let width: Int
+    let height: Int
+    let pixels: Data
+}
 
 /// Produces geometry-preserving channel, luminance, alpha, edge, and compression-residual visualizations
 /// for Pixel Analysis.
@@ -306,30 +315,146 @@ nonisolated enum AnalysisPixelViewRenderer {
             forensicContext.clearCaches()
         }
 
-    private static func renderLevelSweep(_ source: CGImage, level: Int, maximumPixelSize: Int) -> CGImage? {
-        _ = forensicContextPressureRegistration
+    private static let levelSweepGrayColorSpace =
+        CGColorSpace(name: CGColorSpace.genericGrayGamma2_2) ?? CGColorSpaceCreateDeviceGray()
+
+    /// Builds a bounded 8-bit sRGB luminance plane composited over mid-gray so repeated Level
+    /// Sweep slider ticks can evaluate a 256-byte lookup table without re-uploading or rescaling.
+    static func makeLevelSweepLuminancePlane(
+        _ source: CGImage,
+        maximumPixelSize: Int
+    ) -> AnalysisLevelSweepLuminancePlane? {
         guard !Task.isCancelled, let outputColorSpace else { return nil }
         let scale = min(1, CGFloat(maximumPixelSize) / CGFloat(max(source.width, source.height)))
-        let scaled = CIImage(cgImage: source).transformed(by: CGAffineTransform(scaleX: scale, y: scale))
-        let matte = CIImage(color: CIColor(red: 0.5, green: 0.5, blue: 0.5)).cropped(to: scaled.extent)
-        let input = scaled.composited(over: matte)
-        let gain: CGFloat = 255 / 32
-        let weights = CIVector(x: 0.2126 * gain, y: 0.7152 * gain, z: 0.0722 * gain, w: 0)
-        let bias = -CGFloat(min(255, max(0, level)) - 16) / 32
-        let output = input.applyingFilter("CIColorMatrix", parameters: [
-            "inputRVector": weights, "inputGVector": weights, "inputBVector": weights,
-            "inputAVector": CIVector(x: 0, y: 0, z: 0, w: 0),
-            "inputBiasVector": CIVector(x: bias, y: bias, z: bias, w: 1)
-        ])
-        let result = forensicContext.createCGImage(output, from: input.extent.integral,
-                                                   format: .RGBA8, colorSpace: outputColorSpace)
-        return Task.isCancelled ? nil : result
+        let width = max(1, Int((CGFloat(source.width) * scale).rounded()))
+        let height = max(1, Int((CGFloat(source.height) * scale).rounded()))
+        let rgbaRowBytes = width * 4
+        var rgba = [UInt8](repeating: 0, count: rgbaRowBytes * height)
+        let drew: Bool = rgba.withUnsafeMutableBytes { rawBuffer in
+            guard let baseAddress = rawBuffer.baseAddress,
+                  let context = CGContext(
+                      data: baseAddress,
+                      width: width,
+                      height: height,
+                      bitsPerComponent: 8,
+                      bytesPerRow: rgbaRowBytes,
+                      space: outputColorSpace,
+                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+                  ) else {
+                return false
+            }
+            context.setFillColor(CGColor(colorSpace: outputColorSpace, components: [0.5, 0.5, 0.5, 1])!)
+            context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+            context.interpolationQuality = scale < 1 ? .medium : .none
+            context.draw(source, in: CGRect(x: 0, y: 0, width: width, height: height))
+            return true
+        }
+        guard drew, !Task.isCancelled else { return nil }
+
+        var lumaData = Data(count: width * height)
+        let matrix: [Int16] = [54, 183, 19, 0]
+        let status: vImage_Error = rgba.withUnsafeMutableBytes { srcRaw in
+            lumaData.withUnsafeMutableBytes { dstRaw in
+                var srcBuffer = vImage_Buffer(
+                    data: srcRaw.baseAddress,
+                    height: vImagePixelCount(height),
+                    width: vImagePixelCount(width),
+                    rowBytes: rgbaRowBytes
+                )
+                var dstBuffer = vImage_Buffer(
+                    data: dstRaw.baseAddress,
+                    height: vImagePixelCount(height),
+                    width: vImagePixelCount(width),
+                    rowBytes: width
+                )
+                return vImageMatrixMultiply_ARGB8888ToPlanar8(
+                    &srcBuffer,
+                    &dstBuffer,
+                    matrix,
+                    256,
+                    nil,
+                    128,
+                    vImage_Flags(kvImageNoFlags)
+                )
+            }
+        }
+        guard status == kvImageNoError, !Task.isCancelled else { return nil }
+        return AnalysisLevelSweepLuminancePlane(width: width, height: height, pixels: lumaData)
+    }
+
+    /// Evaluates the 32-level brightness window centered on `level` from a cached luminance plane
+    /// via a SIMD-accelerated 256-byte lookup table.
+    static func renderLevelSweep(
+        from plane: AnalysisLevelSweepLuminancePlane,
+        level: Int
+    ) -> CGImage? {
+        guard !Task.isCancelled else { return nil }
+        let clampedLevel = min(255, max(0, level))
+        let low = clampedLevel - 16
+        var lut = [UInt8](repeating: 0, count: 256)
+        for value in 0..<256 {
+            let scaled = ((value - low) * 255 + 16) / 32
+            lut[value] = UInt8(min(255, max(0, scaled)))
+        }
+
+        let pixelCount = plane.width * plane.height
+        var outputData = Data(count: pixelCount)
+        let status: vImage_Error = plane.pixels.withUnsafeBytes { srcRaw in
+            outputData.withUnsafeMutableBytes { dstRaw in
+                var srcBuffer = vImage_Buffer(
+                    data: UnsafeMutableRawPointer(mutating: srcRaw.baseAddress),
+                    height: vImagePixelCount(plane.height),
+                    width: vImagePixelCount(plane.width),
+                    rowBytes: plane.width
+                )
+                var dstBuffer = vImage_Buffer(
+                    data: dstRaw.baseAddress,
+                    height: vImagePixelCount(plane.height),
+                    width: vImagePixelCount(plane.width),
+                    rowBytes: plane.width
+                )
+                return vImageTableLookUp_Planar8(
+                    &srcBuffer,
+                    &dstBuffer,
+                    &lut,
+                    vImage_Flags(kvImageNoFlags)
+                )
+            }
+        }
+        guard status == kvImageNoError, !Task.isCancelled,
+              let provider = CGDataProvider(data: outputData as CFData) else {
+            return nil
+        }
+        return CGImage(
+            width: plane.width,
+            height: plane.height,
+            bitsPerComponent: 8,
+            bitsPerPixel: 8,
+            bytesPerRow: plane.width,
+            space: levelSweepGrayColorSpace,
+            bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.none.rawValue),
+            provider: provider,
+            decode: nil,
+            shouldInterpolate: false,
+            intent: .defaultIntent
+        )
+    }
+
+    private static func renderLevelSweep(_ source: CGImage, level: Int, maximumPixelSize: Int) -> CGImage? {
+        guard let plane = makeLevelSweepLuminancePlane(source, maximumPixelSize: maximumPixelSize) else {
+            return nil
+        }
+        return renderLevelSweep(from: plane, level: level)
     }
 
     private static func renderNoiseResidual(_ source: CGImage) -> CGImage? {
+        _ = forensicContextPressureRegistration
         guard !Task.isCancelled, let outputColorSpace else { return nil }
         let scale = min(1, 2048 / CGFloat(max(source.width, source.height)))
-        let scaled = CIImage(cgImage: source).transformed(by: CGAffineTransform(scaleX: scale, y: scale))
+        let base = CIImage(cgImage: source)
+        let scaled = scale < 1
+            ? base.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
+            : base
         let extent = scaled.extent.integral
         let matte = CIImage(color: CIColor(red: 0.5, green: 0.5, blue: 0.5)).cropped(to: extent)
         let weights = CIVector(x: 0.2126, y: 0.7152, z: 0.0722, w: 0)
@@ -371,82 +496,154 @@ nonisolated enum AnalysisPixelViewRenderer {
         context.interpolationQuality = .high
         context.draw(source, in: CGRect(x: 0, y: 0, width: width, height: height))
         let bytes = data.bindMemory(to: UInt8.self, capacity: width * height * 4)
-        let original = Array(UnsafeBufferPointer(start: bytes, count: width * height * 4))
-        var luminance = [Int](repeating: 0, count: width * height)
-        for i in luminance.indices {
-            if i.isMultiple(of: width), Task.isCancelled { return nil }
-            let offset = i * 4
-            let red: Int = 54 * Int(original[offset])
-            let green: Int = 183 * Int(original[offset + 1])
-            let blue: Int = 19 * Int(original[offset + 2])
-            luminance[i] = (red + green + blue) / 256
+        var luminance = [UInt8](repeating: 0, count: width * height)
+        let matrix: [Int16] = [54, 183, 19, 0]
+        let lumaStatus: vImage_Error = luminance.withUnsafeMutableBufferPointer { dstPtr in
+            var srcBuffer = vImage_Buffer(
+                data: bytes,
+                height: vImagePixelCount(height),
+                width: vImagePixelCount(width),
+                rowBytes: width * 4
+            )
+            var dstBuffer = vImage_Buffer(
+                data: dstPtr.baseAddress,
+                height: vImagePixelCount(height),
+                width: vImagePixelCount(width),
+                rowBytes: width
+            )
+            return vImageMatrixMultiply_ARGB8888ToPlanar8(
+                &srcBuffer,
+                &dstBuffer,
+                matrix,
+                256,
+                nil,
+                0,
+                vImage_Flags(kvImageNoFlags)
+            )
         }
-        if mode == .cloneDetection {
+        guard lumaStatus == kvImageNoError, !Task.isCancelled else { return nil }
+
+        if mode == .cloneDetection, width >= 8, height >= 8 {
             struct Block {
                 let x: Int
                 let y: Int
-                let descriptor: [Int]
+                let descriptor: SIMD16<UInt8>
             }
             struct Match {
                 let first: Block
                 let second: Block
             }
+            let estimatedBlocks = ((height - 8) / 4 + 1) * ((width - 8) / 4 + 1)
             var buckets: [UInt64: [Block]] = [:]
+            buckets.reserveCapacity(min(estimatedBlocks, 65_536))
             var groups: [Int: [Match]] = [:]
             var matchCount = 0
-            if width >= 8 && height >= 8 {
+            var visited = Set<Int>()
+            visited.reserveCapacity(64)
+            let signatureIndices: (Int, Int, Int, Int, Int, Int, Int, Int) = (0, 2, 5, 7, 8, 10, 13, 15)
+
+            luminance.withUnsafeBufferPointer { luma in
+                guard let lumaBase = luma.baseAddress else { return }
                 for y in stride(from: 0, through: height - 8, by: 4) {
-                    guard !Task.isCancelled else { return nil }
+                    guard !Task.isCancelled else { return }
                     for x in stride(from: 0, through: width - 8, by: 4) {
-                        var descriptor: [Int] = []
+                        var descriptor = SIMD16<UInt8>()
+                        var minVal = 255
+                        var maxVal = 0
+                        var lane = 0
                         // Cell averages tolerate noise/recompression better than exact pixels.
                         for dy in stride(from: 0, to: 8, by: 2) {
+                            let row0 = (y + dy) * width + x
+                            let row1 = row0 + width
                             for dx in stride(from: 0, to: 8, by: 2) {
-                                var total = 0
-                                for yy in 0..<2 { for xx in 0..<2 {
-                                    total += luminance[(y + dy + yy) * width + x + dx + xx]
-                                }}
-                                descriptor.append(total / 4)
+                                let total = Int(lumaBase[row0 + dx])
+                                    + Int(lumaBase[row0 + dx + 1])
+                                    + Int(lumaBase[row1 + dx])
+                                    + Int(lumaBase[row1 + dx + 1])
+                                let avg = total >> 2
+                                descriptor[lane] = UInt8(avg)
+                                if avg < minVal { minVal = avg }
+                                if avg > maxVal { maxVal = avg }
+                                lane += 1
                             }
                         }
-                        guard descriptor.max()! - descriptor.min()! >= 24 else { continue }
+                        guard maxVal - minVal >= 24 else { continue }
                         let block = Block(x: x, y: y, descriptor: descriptor)
-                        var visited = Set<Int>()
+                        visited.removeAll(keepingCapacity: true)
+
                         // Offset quantizers reduce boundary misses. Confirm every candidate
                         // against all sixteen unquantized cells before accepting it.
-                        for offset in [0, 16] {
+                        for pass in 0..<2 {
+                            let offset = pass == 0 ? 0 : 16
                             var signature: UInt64 = 0
-                            for index in [0, 2, 5, 7, 8, 10, 13, 15] {
-                                signature = (signature << 4) | UInt64((descriptor[index] + offset) / 32)
-                            }
-                            signature |= UInt64(offset == 0 ? 0 : 1) << 40
-                            let candidates = buckets[signature] ?? []
-                            for candidate in candidates {
-                                guard abs(candidate.x - x) >= 16 || abs(candidate.y - y) >= 16,
-                                      visited.insert(candidate.y * width + candidate.x).inserted else { continue }
-                                let errors = zip(descriptor, candidate.descriptor).map { abs($0 - $1) }
-                                guard errors.max()! <= 24, errors.reduce(0, +) <= 16 * 10 else { continue }
-                                let displacement = (y - candidate.y) * (width * 2 + 1) + x - candidate.x
-                                if matchCount < 100_000, groups[displacement, default: []].count < 4096 {
-                                    matchCount += 1
-                                    groups[displacement, default: []].append(Match(first: candidate, second: block))
+                            signature = (signature << 4) | UInt64((Int(descriptor[signatureIndices.0]) + offset) >> 5)
+                            signature = (signature << 4) | UInt64((Int(descriptor[signatureIndices.1]) + offset) >> 5)
+                            signature = (signature << 4) | UInt64((Int(descriptor[signatureIndices.2]) + offset) >> 5)
+                            signature = (signature << 4) | UInt64((Int(descriptor[signatureIndices.3]) + offset) >> 5)
+                            signature = (signature << 4) | UInt64((Int(descriptor[signatureIndices.4]) + offset) >> 5)
+                            signature = (signature << 4) | UInt64((Int(descriptor[signatureIndices.5]) + offset) >> 5)
+                            signature = (signature << 4) | UInt64((Int(descriptor[signatureIndices.6]) + offset) >> 5)
+                            signature = (signature << 4) | UInt64((Int(descriptor[signatureIndices.7]) + offset) >> 5)
+                            signature |= UInt64(pass) << 40
+
+                            if let candidates = buckets[signature] {
+                                for candidate in candidates {
+                                    guard abs(candidate.x - x) >= 16 || abs(candidate.y - y) >= 16,
+                                          visited.insert(candidate.y * width + candidate.x).inserted else {
+                                        continue
+                                    }
+                                    var totalError = 0
+                                    var matched = true
+                                    for i in 0..<16 {
+                                        let diff = abs(Int(descriptor[i]) - Int(candidate.descriptor[i]))
+                                        if diff > 24 {
+                                            matched = false
+                                            break
+                                        }
+                                        totalError += diff
+                                        if totalError > 160 {
+                                            matched = false
+                                            break
+                                        }
+                                    }
+                                    guard matched else { continue }
+                                    let displacement = (y - candidate.y) * (width * 2 + 1) + x - candidate.x
+                                    if matchCount < 100_000, groups[displacement, default: []].count < 4096 {
+                                        matchCount += 1
+                                        groups[displacement, default: []].append(
+                                            Match(first: candidate, second: block)
+                                        )
+                                    }
                                 }
+                                if candidates.count < 32 {
+                                    buckets[signature]?.append(block)
+                                }
+                            } else {
+                                buckets[signature] = [block]
                             }
-                            if candidates.count < 32 { buckets[signature, default: []].append(block) }
                         }
                     }
                 }
+            }
+
+            guard !Task.isCancelled else { return nil }
+            let confirmedGroups = groups.values.filter { $0.count >= 3 }
+            if !confirmedGroups.isEmpty {
+                let original = Array(UnsafeBufferPointer(start: bytes, count: width * height * 4))
                 // Multiple matches with the same translation suppress isolated coincidences.
-                for matches in groups.values where matches.count >= 3 {
+                for matches in confirmedGroups {
                     guard !Task.isCancelled else { return nil }
                     for match in matches {
                         for block in [match.first, match.second] {
-                            for dy in 0..<8 { for dx in 0..<8 {
-                                let i = ((block.y + dy) * width + block.x + dx) * 4
-                                bytes[i] = original[i] / 2
-                                bytes[i + 1] = 180 + original[i + 1] / 4
-                                bytes[i + 2] = 180 + original[i + 2] / 4
-                            }}
+                            for dy in 0..<8 {
+                                let rowOffset = (block.y + dy) * width + block.x
+                                for dx in 0..<8 {
+                                    let i = (rowOffset + dx) * 4
+                                    bytes[i] = original[i] >> 1
+                                    bytes[i + 1] = 180 + (original[i + 1] >> 2)
+                                    bytes[i + 2] = 180 + (original[i + 2] >> 2)
+                                }
+                            }
                         }
                     }
                 }

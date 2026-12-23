@@ -300,6 +300,43 @@ actor RosterLibraryPersistenceService {
                                         cancellationRequestedAfterCommit: Task.isCancelled)
     }
 
+    /// Updates an existing team record during reviewed MCP update acceptance, preserving
+    /// any local `knownPersonID` face links on the current stored team.
+    func updateReviewedTeam(_ updatedTeam: Team, in rootDirectory: URL, requestID: UUID,
+                            validate: @Sendable () throws -> Void) throws -> RosterLibraryUpsertCommit {
+        try Task.checkCancellation()
+        let directory = teamsDirectory(in: rootDirectory)
+        try CloudCoordinatedIO.ensureDirectory(directory)
+        guard !CloudCoordinatedIO.itemExists(at: tombstoneURL(for: updatedTeam.id, in: directory)) else {
+            throw MCPTeamLibrary.Failure.teamNotFound
+        }
+        let record = teamFileURL(for: updatedTeam.id, in: directory)
+        guard CloudCoordinatedIO.itemExists(at: record) else {
+            throw MCPTeamLibrary.Failure.teamNotFound
+        }
+        try validate()
+        let existing = try JSONDecoder().decode(Team.self, from: CloudCoordinatedIO.readData(at: record))
+        guard existing.id == updatedTeam.id else {
+            throw MCPTeamLibrary.Failure.teamNotFound
+        }
+        let mergedRoster = Team.preservingFaceLinks(in: updatedTeam.roster, from: existing.roster)
+        let merged = Team(
+            id: existing.id,
+            name: updatedTeam.name,
+            primaryColor: updatedTeam.primaryColor,
+            secondaryColor: updatedTeam.secondaryColor,
+            goalkeeperColor: updatedTeam.goalkeeperColor,
+            sport: updatedTeam.sport ?? existing.sport,
+            roster: mergedRoster,
+            createdAt: existing.createdAt,
+            updatedAt: now()
+        )
+        try validate()
+        try writeTeam(merged, to: record)
+        return RosterLibraryUpsertCommit(requestID: requestID, team: merged, recordURL: record,
+                                        cancellationRequestedAfterCommit: Task.isCancelled)
+    }
+
     func delete(
         teamID: UUID,
         in rootDirectory: URL,
@@ -664,6 +701,75 @@ final class RosterStore {
         stampLocalWrite(commit.recordURL)
         if storageGeneration == generation {
             if !teams.contains(where: { $0.id == team.id }) { teams.append(commit.team) }
+            sortAndNotify()
+        }
+    }
+
+    /// Insert or update multiple teams in sequence, publishing a single library update at the end.
+    func upsertBatch(_ teamsToSave: [Team]) async throws {
+        guard !teamsToSave.isEmpty else { return }
+        let generation = storageGeneration
+        await loadIfNeeded()
+        guard storageGeneration == generation else { return }
+        let root = teamsRootDirectory
+        var committed: [Team] = []
+        for team in teamsToSave {
+            guard storageGeneration == generation else { break }
+            var updated = team
+            updated.updatedAt = Date()
+            let result = try await persistence.upsert(
+                updated,
+                in: root,
+                requestID: UUID()
+            )
+            if case .committed(let commit) = result {
+                stampLocalWrite(commit.recordURL)
+                committed.append(commit.team)
+            }
+        }
+        guard storageGeneration == generation, !committed.isEmpty else { return }
+        for team in committed {
+            if let index = teams.firstIndex(where: { $0.id == team.id }) {
+                teams[index] = team
+            } else {
+                teams.append(team)
+            }
+        }
+        sortAndNotify()
+    }
+
+    /// Applies a reviewed MCP update to an existing team, preserving its face links.
+    func applyReviewedTeamUpdate(_ team: Team, destination: URL, cloudEnabled: Bool,
+                                 authorizationStore: MCPAuthorizationStore = MCPAuthorizationStore()) async throws {
+        reviewedImportCount += 1
+        defer { reviewedImportCount -= 1 }
+        let generation = storageGeneration
+        let configuration = try authorizationStore.load()
+        guard configuration.isEnabled, configuration.allowsTeamCreation == true else {
+            throw MCPTeamLibrary.Failure.teamCreationDisabled
+        }
+        await loadIfNeeded()
+        guard storageGeneration == generation,
+              injectedStorageRoot != nil || (AppDefaults.store.bool(forKey: UserDefaultsKeys.teamsICloudEnabled) == cloudEnabled
+                  && !ICloudSyncCoordinator.shared.isTeamsRouting),
+              teamsRootDirectory.standardizedFileURL == destination.standardizedFileURL,
+              try authorizationStore.load() == configuration else {
+            throw MCPTeamLibrary.Failure.storageUnavailable
+        }
+        let usesInjectedStorage = injectedStorageRoot != nil
+        let commit = try await persistence.updateReviewedTeam(team, in: destination, requestID: UUID()) {
+            guard try authorizationStore.load() == configuration else { throw MCPTeamLibrary.Failure.teamCreationDisabled }
+            guard usesInjectedStorage || AppDefaults.store.bool(forKey: UserDefaultsKeys.teamsICloudEnabled) == cloudEnabled else {
+                throw MCPTeamLibrary.Failure.storageUnavailable
+            }
+        }
+        stampLocalWrite(commit.recordURL)
+        if storageGeneration == generation {
+            if let index = teams.firstIndex(where: { $0.id == commit.team.id }) {
+                teams[index] = commit.team
+            } else {
+                teams.append(commit.team)
+            }
             sortAndNotify()
         }
     }

@@ -19,17 +19,19 @@ nonisolated private struct MissionPlanLibraryDocument: Codable, Sendable {
 
     var schemaVersion: Int
     var missions: [PlannedMission]
+    var quickPresets: [QuickMissionPreset]?
 
-    init(missions: [PlannedMission]) {
+    init(missions: [PlannedMission], quickPresets: [QuickMissionPreset]? = nil) {
         self.schemaVersion = Self.currentSchemaVersion
         self.missions = missions
+        self.quickPresets = quickPresets
     }
 }
 
 // MARK: - Off-MainActor Mission Library Persistence Actor
 
 nonisolated enum MissionPlanLoadResult: Sendable {
-    case loaded([PlannedMission])
+    case loaded([PlannedMission], [QuickMissionPreset]?)
     case missing
     case failed(String)
 }
@@ -71,14 +73,19 @@ actor MissionPlanPersistenceService {
             let decoder = JSONDecoder()
             decoder.dateDecodingStrategy = .iso8601
             let doc = try decoder.decode(MissionPlanLibraryDocument.self, from: data)
-            return .loaded(doc.missions.sorted { $0.startDate < $1.startDate })
+            return .loaded(doc.missions.sorted { $0.startDate < $1.startDate }, doc.quickPresets)
         } catch {
             missionPlanLog.error("Failed to decode mission plans: \(error.localizedDescription, privacy: .private)")
             return .failed(error.localizedDescription)
         }
     }
 
-    func save(_ missions: [PlannedMission], to url: URL, backupUnreadableExistingFile: Bool = false) throws {
+    func save(
+        _ missions: [PlannedMission],
+        quickPresets: [QuickMissionPreset]? = nil,
+        to url: URL,
+        backupUnreadableExistingFile: Bool = false
+    ) throws {
         let directory = url.deletingLastPathComponent()
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         if backupUnreadableExistingFile, FileManager.default.fileExists(atPath: url.path) {
@@ -94,7 +101,7 @@ actor MissionPlanPersistenceService {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         encoder.dateEncodingStrategy = .iso8601
-        let data = try encoder.encode(MissionPlanLibraryDocument(missions: missions))
+        let data = try encoder.encode(MissionPlanLibraryDocument(missions: missions, quickPresets: quickPresets))
         try data.write(to: url, options: .atomic)
     }
 }
@@ -107,6 +114,7 @@ final class MissionPlanStore {
     static let shared = MissionPlanStore()
 
     private(set) var missions: [PlannedMission] = []
+    private(set) var quickPresets: [QuickMissionPreset] = QuickMissionPreset.defaults
     private(set) var isLoaded = false
     private(set) var lastLoadError: String?
     private(set) var lastSaveError: String?
@@ -118,6 +126,7 @@ final class MissionPlanStore {
     private var linkedFolderSyncTasks: [UUID: Task<Void, Never>] = [:]
     private var pendingUpsertsBeforeLoad: [UUID: PlannedMission] = [:]
     private var pendingDeletedIDsBeforeLoad: Set<UUID> = []
+    private var hasModifiedQuickPresetsBeforeLoad = false
     private var needsCorruptBackupBeforeNextSave = false
 
     init(
@@ -137,7 +146,7 @@ final class MissionPlanStore {
         let task = Task { @MainActor in
             let result = await persistence.load(from: storageURL)
             switch result {
-            case .loaded(let loaded):
+            case .loaded(let loaded, let loadedPresets):
                 // Merge disk state with any mutations made before initial load finished so
                 // early edits neither discard persisted missions nor get overwritten by disk.
                 var mergedByID: [UUID: PlannedMission] = [:]
@@ -148,6 +157,9 @@ final class MissionPlanStore {
                     mergedByID[id] = localMission
                 }
                 missions = mergedByID.values.sorted { $0.startDate < $1.startDate }
+                if !hasModifiedQuickPresetsBeforeLoad, let loadedPresets {
+                    quickPresets = loadedPresets
+                }
                 lastLoadError = nil
                 needsCorruptBackupBeforeNextSave = false
             case .missing:
@@ -159,6 +171,7 @@ final class MissionPlanStore {
             }
             pendingUpsertsBeforeLoad.removeAll()
             pendingDeletedIDsBeforeLoad.removeAll()
+            hasModifiedQuickPresetsBeforeLoad = false
             isLoaded = true
         }
         loadTask = task
@@ -170,12 +183,14 @@ final class MissionPlanStore {
         await flushPendingSave()
         let result = await persistence.load(from: storageURL)
         switch result {
-        case .loaded(let loaded):
+        case .loaded(let loaded, let loadedPresets):
             missions = loaded
+            quickPresets = loadedPresets ?? QuickMissionPreset.defaults
             lastLoadError = nil
             needsCorruptBackupBeforeNextSave = false
         case .missing:
             missions = []
+            quickPresets = QuickMissionPreset.defaults
             lastLoadError = nil
             needsCorruptBackupBeforeNextSave = false
         case .failed(let message):
@@ -184,7 +199,42 @@ final class MissionPlanStore {
         }
         pendingUpsertsBeforeLoad.removeAll()
         pendingDeletedIDsBeforeLoad.removeAll()
+        hasModifiedQuickPresetsBeforeLoad = false
         isLoaded = true
+    }
+
+    func quickPreset(withID id: UUID) -> QuickMissionPreset? {
+        quickPresets.first { $0.id == id }
+    }
+
+    func upsertQuickPreset(_ preset: QuickMissionPreset) {
+        if !isLoaded {
+            hasModifiedQuickPresetsBeforeLoad = true
+        }
+        if let idx = quickPresets.firstIndex(where: { $0.id == preset.id }) {
+            quickPresets[idx] = preset
+        } else {
+            quickPresets.append(preset)
+        }
+        persistAsync()
+    }
+
+    func deleteQuickPreset(id: UUID) {
+        let before = quickPresets.count
+        quickPresets.removeAll { $0.id == id }
+        guard quickPresets.count != before else { return }
+        if !isLoaded {
+            hasModifiedQuickPresetsBeforeLoad = true
+        }
+        persistAsync()
+    }
+
+    func resetQuickPresetsToDefaults() {
+        quickPresets = QuickMissionPreset.defaults
+        if !isLoaded {
+            hasModifiedQuickPresetsBeforeLoad = true
+        }
+        persistAsync()
     }
 
     func mission(withID id: UUID) -> PlannedMission? {
@@ -629,10 +679,12 @@ final class MissionPlanStore {
                 guard !Task.isCancelled else { return }
             }
             let snapshot = self.missions
+            let presetSnapshot = self.quickPresets
             let backupCorrupt = self.needsCorruptBackupBeforeNextSave
             do {
                 try await service.save(
                     snapshot,
+                    quickPresets: presetSnapshot,
                     to: destination,
                     backupUnreadableExistingFile: backupCorrupt
                 )

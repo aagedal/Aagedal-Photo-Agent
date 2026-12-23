@@ -217,6 +217,10 @@ nonisolated struct AnalysisAnnotation: Identifiable, Codable, Equatable, Sendabl
     let id: UUID
     var kind: AnalysisAnnotationKind
     var geometry: AnalysisAnnotationGeometry
+    /// Optional on-curve midpoint anchor (`0...1`, top-left origin) for `.arrow` annotations.
+    /// When `nil`, the arrow is straight; when set, the arrow renders as a smooth quadratic
+    /// Bézier curve passing directly through `curveMidpoint` at `t = 0.5`.
+    var curveMidpoint: AnalysisNormalizedPoint?
     var text: String?
     var note: String?
     var style: AnalysisAnnotationStyle
@@ -231,6 +235,7 @@ nonisolated struct AnalysisAnnotation: Identifiable, Codable, Equatable, Sendabl
         id: UUID = UUID(),
         kind: AnalysisAnnotationKind,
         geometry: AnalysisAnnotationGeometry,
+        curveMidpoint: AnalysisNormalizedPoint? = nil,
         text: String? = nil,
         note: String? = nil,
         style: AnalysisAnnotationStyle = .default,
@@ -243,6 +248,7 @@ nonisolated struct AnalysisAnnotation: Identifiable, Codable, Equatable, Sendabl
         self.id = id
         self.kind = kind
         self.geometry = geometry
+        self.curveMidpoint = curveMidpoint
         self.text = text
         self.note = note
         self.style = style
@@ -254,8 +260,84 @@ nonisolated struct AnalysisAnnotation: Identifiable, Codable, Equatable, Sendabl
         updatedAt = now
     }
 
+    /// Computes the quadratic Bézier control point `P1` so the curve from `start` (`P0`) to
+    /// `end` (`P2`) passes directly through `midpoint` at `t = 0.5`.
+    static func quadraticControlPoint(
+        start: CGPoint,
+        midpoint: CGPoint,
+        end: CGPoint
+    ) -> CGPoint {
+        CGPoint(
+            x: 2 * midpoint.x - (start.x + end.x) / 2,
+            y: 2 * midpoint.y - (start.y + end.y) / 2
+        )
+    }
+
+    /// Evaluates a quadratic Bézier curve `(start, control, end)` at parameter `t` in `0...1`.
+    static func quadraticPoint(
+        start: CGPoint,
+        control: CGPoint,
+        end: CGPoint,
+        t: CGFloat
+    ) -> CGPoint {
+        let u = 1 - t
+        return CGPoint(
+            x: u * u * start.x + 2 * u * t * control.x + t * t * end.x,
+            y: u * u * start.y + 2 * u * t * control.y + t * t * end.y
+        )
+    }
+
     mutating func markUpdated(now: Date = Date()) {
         updatedAt = max(now, createdAt)
+    }
+
+    /// True for region-defining shape annotations whose bounded image area can be inspected
+    /// as a zoomed close-up (`rectangle`, `ellipse`, `polygon`).
+    var isRegionShape: Bool {
+        switch kind {
+        case .rectangle, .ellipse, .polygon: true
+        case .line, .arrow, .distance, .label, .counter: false
+        }
+    }
+
+    /// Normalized display-space bounding box (`0...1`, top-left origin) for region annotations
+    /// (`rectangle`, `ellipse`, `polygon`). Returns `nil` for non-region annotations.
+    var regionNormalizedRect: CGRect? {
+        guard isRegionShape else { return nil }
+        switch geometry {
+        case .bounds(let bounds):
+            let width = bounds.maximum.x - bounds.minimum.x
+            let height = bounds.maximum.y - bounds.minimum.y
+            guard width > 0, height > 0 else { return nil }
+            return CGRect(x: bounds.minimum.x, y: bounds.minimum.y, width: width, height: height)
+        case .polygon(let points):
+            guard let minX = points.map(\.x).min(),
+                  let maxX = points.map(\.x).max(),
+                  let minY = points.map(\.y).min(),
+                  let maxY = points.map(\.y).max(),
+                  maxX > minX, maxY > minY else { return nil }
+            return CGRect(x: minX, y: minY, width: maxX - minX, height: maxY - minY)
+        case .segment, .anchor:
+            return nil
+        }
+    }
+
+    /// Human-readable title matching the Layers panel (custom label or numbered kind).
+    func reportTitle(layerIndex: Int) -> String {
+        if let text = text?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty {
+            return text
+        }
+        let kindLabel: String = switch kind {
+        case .line: "Line"
+        case .arrow: "Arrow"
+        case .distance: "Distance"
+        case .rectangle: "Rectangle"
+        case .ellipse: "Ellipse"
+        case .polygon: "Polygon"
+        case .label: "Label"
+        case .counter: "Counter"
+        }
+        return "\(kindLabel) \(layerIndex + 1)"
     }
 
     /// Adds or removes one stable analyzer-finding reference.
@@ -283,6 +365,11 @@ nonisolated struct AnalysisAnnotation: Identifiable, Codable, Equatable, Sendabl
     func validate() throws {
         guard geometry.isValid, geometry.matches(kind) else {
             throw AnalysisAnnotationValidationError.invalidGeometry
+        }
+        if let curveMidpoint {
+            guard kind == .arrow, curveMidpoint.isValid else {
+                throw AnalysisAnnotationValidationError.invalidGeometry
+            }
         }
         guard kind == .counter ? (counterNumber.map { $0 > 0 } ?? false) : counterNumber == nil else {
             throw AnalysisAnnotationValidationError.invalidCounterNumber
@@ -412,6 +499,7 @@ nonisolated enum AnalysisAnnotationGeometryBuilder {
 nonisolated enum AnalysisAnnotationControlPoint: Equatable, Sendable {
     case segmentStart
     case segmentEnd
+    case arrowMidpoint
     case boundsMinimum
     case boundsMaximumXMinimumY
     case boundsMaximum
@@ -425,6 +513,143 @@ nonisolated enum AnalysisAnnotationControlPoint: Equatable, Sendable {
 /// the current preview size, representation, and zoom. The view converts its drag points into this
 /// frame before asking the editor for an updated geometry.
 nonisolated enum AnalysisAnnotationGeometryEditor {
+    /// Translates an entire annotation (including an arrow's optional curve midpoint),
+    /// clamping movement so every control point stays within `0...1`.
+    static func movingAnnotation(
+        _ annotation: AnalysisAnnotation,
+        from start: AnalysisNormalizedPoint,
+        to current: AnalysisNormalizedPoint
+    ) -> AnalysisAnnotation {
+        var extent = extent(of: annotation.geometry)
+        if let midpoint = annotation.curveMidpoint {
+            extent = AnalysisNormalizedBounds(
+                minimum: AnalysisNormalizedPoint(
+                    x: min(extent.minimum.x, midpoint.x),
+                    y: min(extent.minimum.y, midpoint.y)
+                ),
+                maximum: AnalysisNormalizedPoint(
+                    x: max(extent.maximum.x, midpoint.x),
+                    y: max(extent.maximum.y, midpoint.y)
+                )
+            )
+        }
+        let deltaX = min(max(current.x - start.x, -extent.minimum.x), 1 - extent.maximum.x)
+        let deltaY = min(max(current.y - start.y, -extent.minimum.y), 1 - extent.maximum.y)
+        func translated(_ point: AnalysisNormalizedPoint) -> AnalysisNormalizedPoint {
+            AnalysisNormalizedPoint(x: point.x + deltaX, y: point.y + deltaY)
+        }
+
+        var updated = annotation
+        switch annotation.geometry {
+        case .segment(let segmentStart, let segmentEnd):
+            updated.geometry = .segment(start: translated(segmentStart), end: translated(segmentEnd))
+        case .bounds(let bounds):
+            updated.geometry = .bounds(AnalysisNormalizedBounds(
+                minimum: translated(bounds.minimum),
+                maximum: translated(bounds.maximum)
+            ))
+        case .polygon(let points):
+            updated.geometry = .polygon(points.map(translated))
+        case .anchor(let point):
+            updated.geometry = .anchor(translated(point))
+        }
+        if let midpoint = annotation.curveMidpoint {
+            updated.curveMidpoint = translated(midpoint)
+        }
+        return updated
+    }
+
+    /// Moves a group of annotations rigidly by the same clamped delta so their relative layout
+    /// stays intact when any member reaches an edge of the normalized `0...1` canvas.
+    static func movingAnnotations(
+        _ annotations: [AnalysisAnnotation],
+        from start: AnalysisNormalizedPoint,
+        to current: AnalysisNormalizedPoint
+    ) -> [AnalysisAnnotation] {
+        guard !annotations.isEmpty else { return annotations }
+        var minX = Double.greatestFiniteMagnitude
+        var maxX = -Double.greatestFiniteMagnitude
+        var minY = Double.greatestFiniteMagnitude
+        var maxY = -Double.greatestFiniteMagnitude
+        for annotation in annotations {
+            let bounds = extent(of: annotation.geometry)
+            minX = min(minX, bounds.minimum.x)
+            maxX = max(maxX, bounds.maximum.x)
+            minY = min(minY, bounds.minimum.y)
+            maxY = max(maxY, bounds.maximum.y)
+            if let midpoint = annotation.curveMidpoint {
+                minX = min(minX, midpoint.x)
+                maxX = max(maxX, midpoint.x)
+                minY = min(minY, midpoint.y)
+                maxY = max(maxY, midpoint.y)
+            }
+        }
+        guard minX.isFinite, maxX.isFinite, minY.isFinite, maxY.isFinite else {
+            return annotations
+        }
+        let deltaX = min(max(current.x - start.x, -minX), 1 - maxX)
+        let deltaY = min(max(current.y - start.y, -minY), 1 - maxY)
+
+        func translated(_ point: AnalysisNormalizedPoint) -> AnalysisNormalizedPoint {
+            AnalysisNormalizedPoint(x: point.x + deltaX, y: point.y + deltaY)
+        }
+
+        return annotations.map { annotation in
+            var updated = annotation
+            switch annotation.geometry {
+            case .segment(let segmentStart, let segmentEnd):
+                updated.geometry = .segment(
+                    start: translated(segmentStart),
+                    end: translated(segmentEnd)
+                )
+            case .bounds(let bounds):
+                updated.geometry = .bounds(AnalysisNormalizedBounds(
+                    minimum: translated(bounds.minimum),
+                    maximum: translated(bounds.maximum)
+                ))
+            case .polygon(let points):
+                updated.geometry = .polygon(points.map(translated))
+            case .anchor(let point):
+                updated.geometry = .anchor(translated(point))
+            }
+            if let midpoint = annotation.curveMidpoint {
+                updated.curveMidpoint = translated(midpoint)
+            }
+            return updated
+        }
+    }
+
+    /// Updates an annotation's geometry or arrow curve midpoint for a dragged control handle.
+    static func resizingAnnotation(
+        _ annotation: AnalysisAnnotation,
+        controlPoint: AnalysisAnnotationControlPoint,
+        to point: AnalysisNormalizedPoint
+    ) -> AnalysisAnnotation? {
+        guard point.isValid else { return nil }
+        if controlPoint == .arrowMidpoint {
+            guard annotation.kind == .arrow,
+                  case .segment(let start, let end) = annotation.geometry else {
+                return nil
+            }
+            var updated = annotation
+            let straightMidX = (start.x + end.x) / 2
+            let straightMidY = (start.y + end.y) / 2
+            // Gently snap back to a crisp straight arrow when dragged right onto the chord midpoint.
+            if hypot(point.x - straightMidX, point.y - straightMidY) < 0.004 {
+                updated.curveMidpoint = nil
+            } else {
+                updated.curveMidpoint = point
+            }
+            return updated
+        }
+        guard let resized = resizing(annotation.geometry, controlPoint: controlPoint, to: point) else {
+            return nil
+        }
+        var updated = annotation
+        updated.geometry = resized
+        return updated
+    }
+
     static func moving(
         _ geometry: AnalysisAnnotationGeometry,
         from start: AnalysisNormalizedPoint,

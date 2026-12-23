@@ -3896,6 +3896,22 @@ final class KnownPeopleService {
         return loadDatabase().people
     }
 
+    /// Lightweight `(id, name)` options for linking players to Known People without blocking
+    /// the main actor or decoding face embeddings.
+    func personOptionsForLinking() async -> [KnownPersonOption] {
+        if let database {
+            return database.people
+                .map { KnownPersonOption(id: $0.id, name: $0.name) }
+                .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+        }
+        guard let root = try? await resolveDirectoryInBackground(),
+              !Self.isReservedDestination(root) else { return [] }
+        let peopleDir = root.appendingPathComponent("people", isDirectory: true)
+        return await Self.readPersonSummaries(in: peopleDir, tombstoneRetention: Self.tombstoneRetention)
+            .map { KnownPersonOption(id: $0.id, name: $0.name) }
+            .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+    }
+
     /// Person names for autocomplete without loading the full database on the caller.
     /// Uses the in-memory database when it is loaded; otherwise reads only names from the
     /// person files off the main actor (no repair, migration or GC writes — `loadDatabase`
@@ -3959,6 +3975,12 @@ final class KnownPeopleService {
             return record
         }
     }
+}
+
+/// Lightweight Known Person reference for pickers (e.g., linking roster players to faces).
+nonisolated struct KnownPersonOption: Identifiable, Hashable, Sendable {
+    let id: UUID
+    let name: String
 }
 
 /// Identity, name and sample count of a person file. Embedding entries are counted without

@@ -24,10 +24,14 @@ private enum KnownPeopleSortMode: String, CaseIterable, Identifiable {
     }
 }
 
+enum KnownPeopleWindow {
+    static let id = "knownPeople"
+}
+
 // MARK: - Expanded Known People View
 
 struct ExpandedKnownPeopleView: View {
-    var onClose: () -> Void
+    var onClose: (() -> Void)? = nil
 
     @Environment(KnownPeopleInterchangeController.self) private var interchangeController
     @State private var interchangePresenterID = UUID()
@@ -132,14 +136,16 @@ struct ExpandedKnownPeopleView: View {
     @ViewBuilder
     private var toolbar: some View {
         HStack(spacing: 12) {
-            Button {
-                onClose()
-            } label: {
-                Label("Close", systemImage: "xmark")
-            }
+            if let onClose {
+                Button {
+                    onClose()
+                } label: {
+                    Label("Close", systemImage: "xmark")
+                }
 
-            Divider()
-                .frame(height: 16)
+                Divider()
+                    .frame(height: 16)
+            }
 
             // Search field
             HStack {

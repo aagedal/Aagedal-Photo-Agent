@@ -425,7 +425,7 @@ struct MatchSetupView: View {
                 HStack(spacing: 12) {
                     Picker("Sport", selection: $draft.sport) {
                         ForEach(TeamSport.allCases, id: \.self) { sport in
-                            Text(sport.displayName).tag(sport)
+                            Label(sport.displayName, systemImage: sport.symbolName).tag(sport)
                         }
                     }
                     .frame(maxWidth: .infinity)

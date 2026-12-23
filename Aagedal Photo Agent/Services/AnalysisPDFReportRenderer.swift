@@ -24,6 +24,7 @@ nonisolated enum AnalysisReportPageFormat: String, CaseIterable, Sendable {
 nonisolated struct AnalysisReportExportOptions: Equatable, Sendable {
     var pageFormat: AnalysisReportPageFormat = .a4
     var includeSelectedEvidenceCrop = true
+    var includeAnnotationRegionCrops = true
     var includeAnalyticalScopes = true
     var includeCanonicalPath = false
     var includeCameraSerialNumber = false
@@ -138,6 +139,7 @@ private final class Renderer {
     private var openStreetMapImage: NSImage?
     private var annotatedPhotoImage: NSImage?
     private var evidenceCropImage: NSImage?
+    private var annotationCropImages: [UUID: NSImage] = [:]
     private var analyticalScopeFigures: [AnalysisReportScopeFigure] = []
 
     private let ink = NSColor(srgbRed: 0.10, green: 0.12, blue: 0.15, alpha: 1)
@@ -175,6 +177,13 @@ private final class Renderer {
                 crop: crop,
                 annotations: snapshot.photoAnnotations
             )
+        }
+        if options.includeAnnotationRegionCrops, !snapshot.annotationCrops.isEmpty {
+            annotationCropImages = (try? await AnalysisEvidenceJPEGRenderer.annotatedRegionCropImages(
+                sourceURL: snapshot.source.canonicalURL,
+                crops: snapshot.annotationCrops,
+                annotations: snapshot.photoAnnotations
+            )) ?? [:]
         }
         if options.includeAnalyticalScopes,
            let scopeSource = try? await AnalysisEvidenceJPEGRenderer
@@ -548,43 +557,195 @@ private final class Renderer {
             ensureSpace(30 + evidenceCropFigureSize.height + 80)
         }
         drawSubheading("Selected true-pixel crop")
-        guard let crop = snapshot.evidenceCrop else {
+        if let crop = snapshot.evidenceCrop {
+            if let evidenceCropImage {
+                let figureSize = evidenceCropFigureSize ?? aspectFitSize(
+                    evidenceCropImage.size,
+                    maximum: CGSize(width: contentWidth, height: 400)
+                )
+                ensureSpace(figureSize.height + 80)
+                let figureRect = CGRect(
+                    x: margin + (contentWidth - figureSize.width) / 2,
+                    y: cursorY - figureSize.height,
+                    width: figureSize.width,
+                    height: figureSize.height
+                )
+                NSGraphicsContext.current?.cgContext.interpolationQuality = .none
+                evidenceCropImage.draw(
+                    in: figureRect,
+                    from: .zero,
+                    operation: .sourceOver,
+                    fraction: 1
+                )
+                hairline.setStroke()
+                let border = NSBezierPath(rect: figureRect)
+                border.lineWidth = 0.75
+                border.stroke()
+                cursorY = figureRect.minY - 13
+                drawEvidenceCropCaption(crop)
+            } else {
+                drawCallout(
+                    title: "Evidence crop unavailable",
+                    body: "The exact crop bounds remain frozen below, but the source could not be decoded at full resolution for this figure."
+                )
+                drawEvidenceCropCaption(crop)
+            }
+        } else {
             drawEmptyState("No source-pixel evidence crop was selected for this report.")
-            return
-        }
-        guard let evidenceCropImage else {
-            drawCallout(
-                title: "Evidence crop unavailable",
-                body: "The exact crop bounds remain frozen below, but the source could not be decoded at full resolution for this figure."
-            )
-            drawEvidenceCropCaption(crop)
-            return
         }
 
-        let figureSize = evidenceCropFigureSize ?? aspectFitSize(
-            evidenceCropImage.size,
-            maximum: CGSize(width: contentWidth, height: 400)
+        drawAnnotationRegionCrops()
+    }
+
+    private func drawAnnotationRegionCrops() {
+        guard options.includeAnnotationRegionCrops, !snapshot.annotationCrops.isEmpty else { return }
+
+        cursorY -= 16
+        let crops = snapshot.annotationCrops
+        let columnGap: CGFloat = 14
+        let rowGap: CGFloat = 16
+        let useTwoColumns = crops.count > 1
+        let cardWidth = useTwoColumns ? (contentWidth - columnGap) / 2 : contentWidth
+        let maxImageHeight: CGFloat = useTwoColumns ? 180 : 280
+        let cardHeaderHeight: CGFloat = 18
+        let cardCaptionHeight: CGFloat = 46
+
+        ensureSpace(34 + cardHeaderHeight + min(maxImageHeight, 120) + cardCaptionHeight)
+        drawSubheading("Annotated region close-ups (\(crops.count))")
+        drawFlowingText(
+            "Original representation · 1:1 source-pixel extraction with no interpolation for each visible rectangle, ellipse, and polygon annotation.",
+            font: .systemFont(ofSize: 8.5),
+            color: secondary,
+            lineSpacing: 1
         )
-        ensureSpace(figureSize.height + 80)
-        let figureRect = CGRect(
-            x: margin + (contentWidth - figureSize.width) / 2,
-            y: cursorY - figureSize.height,
-            width: figureSize.width,
-            height: figureSize.height
-        )
-        NSGraphicsContext.current?.cgContext.interpolationQuality = .none
-        evidenceCropImage.draw(
-            in: figureRect,
-            from: .zero,
-            operation: .sourceOver,
-            fraction: 1
-        )
+        cursorY -= 10
+
+        let step = useTwoColumns ? 2 : 1
+        for rowStart in stride(from: 0, to: crops.count, by: step) {
+            let rowItems = Array(crops[rowStart..<min(rowStart + step, crops.count)])
+            let imageSizes = rowItems.map { item -> CGSize in
+                if let image = annotationCropImages[item.annotationID] {
+                    return aspectFitSize(image.size, maximum: CGSize(width: cardWidth - 16, height: maxImageHeight))
+                }
+                return CGSize(width: cardWidth - 16, height: 72)
+            }
+            let rowImageHeight = imageSizes.map(\.height).max() ?? 90
+            let hasNotes = rowItems.contains { $0.note != nil }
+            let rowCardHeight = 10 + cardHeaderHeight + 6 + rowImageHeight + 8 + cardCaptionHeight + (hasNotes ? 20 : 0)
+
+            ensureSpace(rowCardHeight)
+
+            for (column, item) in rowItems.enumerated() {
+                let cardX = margin + CGFloat(column) * (cardWidth + columnGap)
+                let cardRect = CGRect(
+                    x: cardX,
+                    y: cursorY - rowCardHeight,
+                    width: cardWidth,
+                    height: rowCardHeight
+                )
+                drawAnnotationRegionCropCard(
+                    item,
+                    image: annotationCropImages[item.annotationID],
+                    imageAreaHeight: rowImageHeight,
+                    in: cardRect
+                )
+            }
+            cursorY -= rowCardHeight + rowGap
+        }
+    }
+
+    private func drawAnnotationRegionCropCard(
+        _ item: AnalysisReportAnnotationCrop,
+        image: NSImage?,
+        imageAreaHeight: CGFloat,
+        in cardRect: CGRect
+    ) {
+        panelFill.setFill()
+        let bg = NSBezierPath(roundedRect: cardRect, xRadius: 5, yRadius: 5)
+        bg.fill()
         hairline.setStroke()
-        let border = NSBezierPath(rect: figureRect)
-        border.lineWidth = 0.75
-        border.stroke()
-        cursorY = figureRect.minY - 13
-        drawEvidenceCropCaption(crop)
+        bg.lineWidth = 0.75
+        bg.stroke()
+
+        let inset: CGFloat = 8
+        let innerWidth = cardRect.width - inset * 2
+        let titleRect = CGRect(
+            x: cardRect.minX + inset,
+            y: cardRect.maxY - inset - 15,
+            width: innerWidth,
+            height: 15
+        )
+        let titleString = "\(item.title) · \(item.annotationKind.rawValue.capitalized)"
+        (titleString as NSString).draw(
+            in: titleRect,
+            withAttributes: [
+                .font: NSFont.systemFont(ofSize: 9.5, weight: .semibold),
+                .foregroundColor: ink,
+            ]
+        )
+
+        let imageAreaTop = titleRect.minY - 6
+        let imageAreaRect = CGRect(
+            x: cardRect.minX + inset,
+            y: imageAreaTop - imageAreaHeight,
+            width: innerWidth,
+            height: imageAreaHeight
+        )
+
+        if let image {
+            let fitted = aspectFitSize(image.size, maximum: imageAreaRect.size)
+            let drawRect = CGRect(
+                x: imageAreaRect.midX - fitted.width / 2,
+                y: imageAreaRect.midY - fitted.height / 2,
+                width: fitted.width,
+                height: fitted.height
+            )
+            NSGraphicsContext.current?.cgContext.saveGState()
+            NSGraphicsContext.current?.cgContext.interpolationQuality = .none
+            image.draw(in: drawRect, from: .zero, operation: .sourceOver, fraction: 1)
+            NSGraphicsContext.current?.cgContext.restoreGState()
+            hairline.setStroke()
+            let border = NSBezierPath(rect: drawRect)
+            border.lineWidth = 0.6
+            border.stroke()
+        } else {
+            let unavailableRect = CGRect(
+                x: imageAreaRect.minX,
+                y: imageAreaRect.midY - 8,
+                width: imageAreaRect.width,
+                height: 16
+            )
+            ("Full-resolution source crop unavailable" as NSString).draw(
+                in: unavailableRect,
+                withAttributes: [
+                    .font: NSFont.systemFont(ofSize: 8.5),
+                    .foregroundColor: secondary,
+                ]
+            )
+        }
+
+        let bounds = item.crop.sourcePixelRect
+        var caption = "x \(bounds.x), y \(bounds.y), \(bounds.width) × \(bounds.height) px · 1:1 source pixels · No interpolation"
+        if let note = item.note {
+            caption += "\nNote: \(note)"
+        }
+        let captionRect = CGRect(
+            x: cardRect.minX + inset,
+            y: cardRect.minY + inset,
+            width: innerWidth,
+            height: max(20, imageAreaRect.minY - 6 - (cardRect.minY + inset))
+        )
+        let style = NSMutableParagraphStyle()
+        style.lineSpacing = 1.5
+        style.lineBreakMode = .byTruncatingTail
+        (caption as NSString).draw(
+            in: captionRect,
+            withAttributes: [
+                .font: NSFont.systemFont(ofSize: 7.5),
+                .foregroundColor: secondary,
+                .paragraphStyle: style,
+            ]
+        )
     }
 
     private func drawEvidenceCropCaption(_ crop: AnalysisReportEvidenceCrop) {
