@@ -1,5 +1,6 @@
 import CoreGraphics
 import Foundation
+import ImageIO
 
 nonisolated enum AnalysisReportSnapshotError: Error, Equatable, LocalizedError, Sendable {
     case invalidCase
@@ -459,11 +460,30 @@ nonisolated struct AnalysisReportSnapshot: Codable, Equatable, Sendable {
         id: UUID = UUID(),
         now: Date = Date()
     ) async throws -> AnalysisReportSnapshot {
+        let caseSourceFacts = analysisCase.analyzerRuns
+            .sorted {
+                if $0.analyzerID != $1.analyzerID { return $0.analyzerID < $1.analyzerID }
+                return $0.analyzerVersion < $1.analyzerVersion
+            }
+            .lazy
+            .compactMap { $0.output?.sourceFacts }
+            .first
+        var pixelWidth = analysisCase.source.pixelWidth ?? caseSourceFacts?.pixelWidth
+        var pixelHeight = analysisCase.source.pixelHeight ?? caseSourceFacts?.pixelHeight
+        var exifOrientation = analysisCase.source.exifOrientation ?? caseSourceFacts?.orientation
+        if pixelWidth == nil || pixelHeight == nil {
+            let header = await Task.detached(priority: .userInitiated) {
+                Self.readImageHeaderDimensions(at: sourceURL)
+            }.value
+            pixelWidth = pixelWidth ?? header?.width
+            pixelHeight = pixelHeight ?? header?.height
+            exifOrientation = exifOrientation ?? header?.orientation
+        }
         let revision = try await SourceImageRevision.capture(
             at: sourceURL,
-            pixelWidth: analysisCase.source.pixelWidth,
-            pixelHeight: analysisCase.source.pixelHeight,
-            exifOrientation: analysisCase.source.exifOrientation
+            pixelWidth: pixelWidth,
+            pixelHeight: pixelHeight,
+            exifOrientation: exifOrientation
         )
         return try create(
             from: analysisCase,
@@ -475,6 +495,20 @@ nonisolated struct AnalysisReportSnapshot: Codable, Equatable, Sendable {
             id: id,
             now: now
         )
+    }
+
+    private static func readImageHeaderDimensions(
+        at url: URL
+    ) -> (width: Int, height: Int, orientation: Int?)? {
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+              let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let width = props[kCGImagePropertyPixelWidth] as? Int,
+              let height = props[kCGImagePropertyPixelHeight] as? Int,
+              width > 0, height > 0 else {
+            return nil
+        }
+        let orientation = props[kCGImagePropertyOrientation] as? Int
+        return (width, height, orientation)
     }
 
     private static func create(
@@ -544,6 +578,28 @@ nonisolated struct AnalysisReportSnapshot: Codable, Equatable, Sendable {
             throw AnalysisReportSnapshotError.solarCalculationFailed(error.localizedDescription)
         }
 
+        let cropSource: SourceImageRevision
+        if validatedSource.pixelWidth != nil, validatedSource.pixelHeight != nil {
+            cropSource = validatedSource
+        } else if let width = sourceFacts?.pixelWidth,
+                  let height = sourceFacts?.pixelHeight,
+                  width > 0, height > 0 {
+            cropSource = SourceImageRevision(
+                canonicalURL: validatedSource.canonicalURL,
+                fileResourceIdentifier: validatedSource.fileResourceIdentifier,
+                filenameAtCreation: validatedSource.filenameAtCreation,
+                byteCount: validatedSource.byteCount,
+                contentModificationDate: validatedSource.contentModificationDate,
+                pixelWidth: width,
+                pixelHeight: height,
+                exifOrientation: validatedSource.exifOrientation ?? sourceFacts?.orientation,
+                sha256: validatedSource.sha256,
+                hashCompletedAt: validatedSource.hashCompletedAt
+            )
+        } else {
+            cropSource = validatedSource
+        }
+
         return AnalysisReportSnapshot(
             schemaVersion: currentSchemaVersion,
             id: id,
@@ -562,7 +618,7 @@ nonisolated struct AnalysisReportSnapshot: Codable, Equatable, Sendable {
             evidenceCrop: originalDisplayEvidenceCrop.flatMap {
                 AnalysisReportEvidenceCrop(
                     originalDisplayNormalizedRect: $0,
-                    source: validatedSource
+                    source: cropSource
                 )
             },
             annotationCrops: analysisCase.annotations.enumerated().compactMap { index, annotation in
@@ -570,7 +626,7 @@ nonisolated struct AnalysisReportSnapshot: Codable, Equatable, Sendable {
                       let normalizedRect = annotation.regionNormalizedRect,
                       let crop = AnalysisReportEvidenceCrop(
                           originalDisplayNormalizedRect: normalizedRect,
-                          source: validatedSource
+                          source: cropSource
                       ) else {
                     return nil
                 }

@@ -80,6 +80,27 @@ enum AnalysisEvidenceJPEGRenderer {
         return source
     }
 
+    /// Verifies that a decoded bitmap is a genuine full-resolution upright decode matching the
+    /// frozen source dimensions while tolerating minor RAW active-area border differences (e.g.
+    /// `CIRAWFilter` outputting slightly fewer border pixels than the container header).
+    private static func isFullResolutionMatch(
+        decoded: CGImage,
+        expectedWidth: Int,
+        expectedHeight: Int
+    ) -> Bool {
+        guard decoded.width > 0, decoded.height > 0,
+              expectedWidth > 0, expectedHeight > 0 else {
+            return false
+        }
+        let widthRatio = Double(decoded.width) / Double(expectedWidth)
+        let heightRatio = Double(decoded.height) / Double(expectedHeight)
+        guard min(widthRatio, heightRatio) >= 0.90,
+              max(widthRatio, heightRatio) <= 1.12 else {
+            return false
+        }
+        return true
+    }
+
     /// Extracts an upright source crop without resampling, then flattens the visible annotations
     /// that intersect it. The returned bitmap retains the crop's exact displayed source-pixel
     /// dimensions; any later page-fit scaling is presentation only.
@@ -89,8 +110,11 @@ enum AnalysisEvidenceJPEGRenderer {
         annotations: [AnalysisAnnotation]
     ) async throws -> NSImage {
         guard let source = await FullScreenImageCache.loadFullResolutionOffPool(from: sourceURL),
-              source.width == crop.displayedSourceWidth,
-              source.height == crop.displayedSourceHeight,
+              isFullResolutionMatch(
+                  decoded: source,
+                  expectedWidth: crop.displayedSourceWidth,
+                  expectedHeight: crop.displayedSourceHeight
+              ),
               let croppedSource = AnalysisScopeSelection.croppedImage(
                   from: source,
                   normalizedRect: crop.normalizedDisplayRect
@@ -132,8 +156,11 @@ enum AnalysisEvidenceJPEGRenderer {
 
         for item in crops {
             try Task.checkCancellation()
-            guard source.width == item.crop.displayedSourceWidth,
-                  source.height == item.crop.displayedSourceHeight,
+            guard isFullResolutionMatch(
+                      decoded: source,
+                      expectedWidth: item.crop.displayedSourceWidth,
+                      expectedHeight: item.crop.displayedSourceHeight
+                  ),
                   let croppedSource = AnalysisScopeSelection.croppedImage(
                       from: source,
                       normalizedRect: item.crop.normalizedDisplayRect
