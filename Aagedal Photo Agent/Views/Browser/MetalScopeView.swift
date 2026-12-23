@@ -184,6 +184,7 @@ struct MetalScopeView: NSViewRepresentable {
                 editParamsBuffer: paramsBuffer,
                 lutTexture: editPipeline.lutTexture,
                 colorLUTTexture: editPipeline.colorLUTTexture,
+                brushAlphaTexture: editPipeline.brushAlphaTexture,
                 maskBuffer: editPipeline.maskBuffer,
                 hslBuffer: editPipeline.hslBuffer,
                 orderBuffer: editPipeline.orderBuffer,

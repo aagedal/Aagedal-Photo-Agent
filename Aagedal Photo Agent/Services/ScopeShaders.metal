@@ -134,6 +134,36 @@ inline float3 applyScopeFilm(
     return applySharedFilmEmulation(input, source, uv, sourceSize, params);
 }
 
+inline float3 applyScopeMaskNode(
+    float3 rgb,
+    float2 uv,
+    constant ScopeEditParams &params,
+    constant MaskParams &mask,
+    texture2d_array<half, access::sample> colorLUTs,
+    texture2d_array<half, access::sample> brushAlpha
+) {
+    if (mask.maskType == 3u) {
+        float3 transformed = applyScopeColorTransform(rgb, mask, colorLUTs);
+        return mix(rgb, transformed, clamp(mask.amount, 0.0, 1.0));
+    }
+    float weight;
+    if (mask.maskType == 2u) {
+        weight = clamp(mask.amount, 0.0, 1.0);
+    } else if (mask.maskType == 1u) {
+        constexpr sampler brushSampler(filter::linear, address::clamp_to_edge);
+        weight = float(brushAlpha.sample(brushSampler, uv, mask.brushLayer).r);
+        if (mask.inverted > 0.5) weight = 1.0 - weight;
+        weight *= clamp(mask.amount, 0.0, 1.0);
+    } else {
+        weight = applyScopeMaskWeight(mask, uv, params.sourceSize);
+    }
+    if (weight < 0.001) return rgb;
+    if ((mask.activeFlags & (1u << 8)) != 0u && mask.anonymizerBlackOut > 0.5) {
+        return mix(rgb, float3(0.0), weight);
+    }
+    return mix(rgb, applyScopeMaskColor(rgb, mask), weight);
+}
+
 inline float3 applyEditLayers(
     float3 rgb,
     float2 uv,
@@ -141,30 +171,22 @@ inline float3 applyEditLayers(
     texture2d<half, access::sample> source,
     texture1d<float, access::sample> toneLUT,
     texture2d_array<half, access::sample> colorLUTs,
+    texture2d_array<half, access::sample> brushAlpha,
     constant MaskParams *masks,
     constant HSLParams &hslParams,
     constant uint *order)
 {
     if (params.orderCount == 0) {
+        if ((params.activeFlags & (1u << 5)) != 0u && params.anonymizerBlackOut > 0.5) {
+            return float3(0.0);
+        }
         rgb = applyScopeGlobal(rgb, params, toneLUT, hslParams);
         if (params.activeFlags & ((1u << 8) | (1u << 9))) {
             rgb = applyScopeSpatialDetail(rgb, params, source, uv);
         }
         rgb = applyScopeFilm(rgb, uv, params, source);
         for (uint m = 0; m < params.maskCount && m < 8; m++) {
-            if (masks[m].maskType == 3u) {
-                float3 transformed = applyScopeColorTransform(rgb, masks[m], colorLUTs);
-                rgb = mix(rgb, transformed, clamp(masks[m].amount, 0.0, 1.0));
-                continue;
-            }
-            if (masks[m].maskType == 2u) {
-                rgb = mix(rgb, applyScopeMaskColor(rgb, masks[m]),
-                          clamp(masks[m].amount, 0.0, 1.0));
-                continue;
-            }
-            float weight = applyScopeMaskWeight(masks[m], uv, params.sourceSize);
-            if (weight < 0.001) continue;
-            rgb = mix(rgb, applyScopeMaskColor(rgb, masks[m]), weight);
+            rgb = applyScopeMaskNode(rgb, uv, params, masks[m], colorLUTs, brushAlpha);
         }
         return rgb;
     }
@@ -172,6 +194,9 @@ inline float3 applyEditLayers(
     for (uint k = 0; k < params.orderCount; k++) {
         uint entry = order[params.orderOffset + k];
         if (entry == 0xFFFFFFFFu) {
+            if ((params.activeFlags & (1u << 5)) != 0u && params.anonymizerBlackOut > 0.5) {
+                return float3(0.0);
+            }
             rgb = applyScopeGlobal(rgb, params, toneLUT, hslParams);
             if (params.activeFlags & ((1u << 8) | (1u << 9))) {
                 rgb = applyScopeSpatialDetail(rgb, params, source, uv);
@@ -182,19 +207,7 @@ inline float3 applyEditLayers(
             // color here instead of accidentally treating a watermark entry as Global.
             continue;
         } else if (entry < params.maskCount) {
-            if (masks[entry].maskType == 3u) {
-                float3 transformed = applyScopeColorTransform(rgb, masks[entry], colorLUTs);
-                rgb = mix(rgb, transformed, clamp(masks[entry].amount, 0.0, 1.0));
-                continue;
-            }
-            if (masks[entry].maskType == 2u) {
-                rgb = mix(rgb, applyScopeMaskColor(rgb, masks[entry]),
-                          clamp(masks[entry].amount, 0.0, 1.0));
-                continue;
-            }
-            float weight = applyScopeMaskWeight(masks[entry], uv, params.sourceSize);
-            if (weight < 0.001) continue;
-            rgb = mix(rgb, applyScopeMaskColor(rgb, masks[entry]), weight);
+            rgb = applyScopeMaskNode(rgb, uv, params, masks[entry], colorLUTs, brushAlpha);
         }
     }
     return rgb;
@@ -207,11 +220,12 @@ inline float3 applyEdits(
     texture2d<half, access::sample> source,
     texture1d<float, access::sample> toneLUT,
     texture2d_array<half, access::sample> colorLUTs,
+    texture2d_array<half, access::sample> brushAlpha,
     constant MaskParams *masks,
     constant HSLParams &hslParams,
     constant uint *order)
 {
-    rgb = applyEditLayers(rgb, uv, params, source, toneLUT, colorLUTs, masks, hslParams, order);
+    rgb = applyEditLayers(rgb, uv, params, source, toneLUT, colorLUTs, brushAlpha, masks, hslParams, order);
     // Final SDR output transform, as in the preview's presentation pass. Without it the scopes
     // showed the un-rolled-off chain in SDR mode, so toggling HDR barely moved them while the
     // preview visibly regained saturated highlights.
@@ -233,6 +247,7 @@ kernel void waveformAccumulate(
     texture2d<half, access::sample> source [[texture(0)]],
     texture1d<float, access::sample> toneLUT [[texture(1)]],
     texture2d_array<half, access::sample> colorLUTs [[texture(2)]],
+    texture2d_array<half, access::sample> brushAlpha [[texture(3)]],
     device atomic_uint *bins [[buffer(0)]],
     constant ScopeEditParams &editParams [[buffer(1)]],
     constant ScopeParams &scopeParams [[buffer(2)]],
@@ -252,7 +267,7 @@ kernel void waveformAccumulate(
     constexpr sampler bilinear(filter::linear, address::clamp_to_edge);
     half4 color = source.sample(bilinear, uv);
     float3 rgb = float3(color.rgb);
-    rgb = applyEdits(rgb, uv, editParams, source, toneLUT, colorLUTs, masks, hslParams, order);
+    rgb = applyEdits(rgb, uv, editParams, source, toneLUT, colorLUTs, brushAlpha, masks, hslParams, order);
 
     int levels = int(scopeParams.levels);
     int level;
@@ -417,6 +432,7 @@ kernel void paradeAccumulate(
     texture2d<half, access::sample> source [[texture(0)]],
     texture1d<float, access::sample> toneLUT [[texture(1)]],
     texture2d_array<half, access::sample> colorLUTs [[texture(2)]],
+    texture2d_array<half, access::sample> brushAlpha [[texture(3)]],
     device atomic_uint *bins [[buffer(0)]],
     constant ScopeEditParams &editParams [[buffer(1)]],
     constant ScopeParams &scopeParams [[buffer(2)]],
@@ -438,7 +454,7 @@ kernel void paradeAccumulate(
     constexpr sampler bilinear(filter::linear, address::clamp_to_edge);
     half4 color = source.sample(bilinear, uv);
     float3 rgb = float3(color.rgb);
-    rgb = applyEdits(rgb, uv, editParams, source, toneLUT, colorLUTs, masks, hslParams, order);
+    rgb = applyEdits(rgb, uv, editParams, source, toneLUT, colorLUTs, brushAlpha, masks, hslParams, order);
 
     // Convert linear → sRGB before binning (matches CPU scope path)
     float r = linearToSRGB(saturate(rgb.r));
@@ -592,6 +608,7 @@ kernel void vectorscopeAccumulate(
     texture2d<half, access::sample> source [[texture(0)]],
     texture1d<float, access::sample> toneLUT [[texture(1)]],
     texture2d_array<half, access::sample> colorLUTs [[texture(2)]],
+    texture2d_array<half, access::sample> brushAlpha [[texture(3)]],
     device atomic_uint *bins [[buffer(0)]],
     constant ScopeEditParams &editParams [[buffer(1)]],
     constant ScopeParams &scopeParams [[buffer(2)]],
@@ -611,7 +628,7 @@ kernel void vectorscopeAccumulate(
     constexpr sampler bilinear(filter::linear, address::clamp_to_edge);
     half4 color = source.sample(bilinear, uv);
     float3 rgb = float3(color.rgb);
-    rgb = applyEdits(rgb, uv, editParams, source, toneLUT, colorLUTs, masks, hslParams, order);
+    rgb = applyEdits(rgb, uv, editParams, source, toneLUT, colorLUTs, brushAlpha, masks, hslParams, order);
 
     // Convert linear → sRGB before CbCr computation (matches CPU scope path), keeping
     // out-of-sRGB and HDR chroma that the extended-range preview displays.
@@ -910,6 +927,7 @@ kernel void chromaticityAccumulate(
     texture2d<half, access::sample> source [[texture(0)]],
     texture1d<float, access::sample> toneLUT [[texture(1)]],
     texture2d_array<half, access::sample> colorLUTs [[texture(2)]],
+    texture2d_array<half, access::sample> brushAlpha [[texture(3)]],
     device atomic_uint *bins [[buffer(0)]],
     constant ScopeEditParams &editParams [[buffer(1)]],
     constant ScopeParams &scopeParams [[buffer(2)]],
@@ -930,7 +948,7 @@ kernel void chromaticityAccumulate(
     constexpr sampler bilinear(filter::linear, address::clamp_to_edge);
     half4 color = source.sample(bilinear, uv);
     float3 rgb = float3(color.rgb);
-    rgb = applyEdits(rgb, uv, editParams, source, toneLUT, colorLUTs, masks, hslParams, order);
+    rgb = applyEdits(rgb, uv, editParams, source, toneLUT, colorLUTs, brushAlpha, masks, hslParams, order);
 
     // Work in linear space for chromaticity — do NOT apply linearToSRGB
     float3 linearRGB = rgb;
@@ -991,28 +1009,22 @@ kernel void chromaticityAccumulate(
 }
 
 // ============================================================
-// Chromaticity Render
+// Chromaticity Static Background (cached per targetGamut/displayGamut)
 // ============================================================
 
-kernel void chromaticityRender(
-    texture2d<half, access::write> output [[texture(0)]],
-    device uint *bins [[buffer(0)]],
-    constant ScopeParams &params [[buffer(1)]],
-    constant uint &maxCount [[buffer(2)]],
+kernel void chromaticityBackground(
+    texture2d<half, access::write> background [[texture(0)]],
+    constant ScopeParams &params [[buffer(0)]],
     uint2 gid [[thread_position_in_grid]])
 {
     uint outW = params.outputWidth;
     uint outH = params.outputHeight;
     if (gid.x >= outW || gid.y >= outH) return;
 
-    uint pixelCount = outW * outH;
-
-    // Compute CIE xy for this pixel
     float cx = xyMin + (float(gid.x) + 0.5) / float(outW) * xyRange;
     float cy = xyMin + (float(outH - 1 - gid.y) + 0.5) / float(outH) * xyRange;
     float2 xyPos = float2(cx, cy);
 
-    // Background: dim colorful CIE diagram inside spectral locus
     float3 bg = float3(0);
     if (isInsideLocus(xyPos) && cy > 0.001) {
         float Y = 0.5;
@@ -1025,7 +1037,6 @@ kernel void chromaticityRender(
         bg = srgb * 0.12;
     }
 
-    // Spectral locus outline
     float minLocusDist = 1e10;
     for (uint i = 0; i < spectralLocusCount; i++) {
         uint j = (i + 1) % spectralLocusCount;
@@ -1038,20 +1049,15 @@ kernel void chromaticityRender(
         bg = max(bg, float3(0.25 * blend * 0.8));
     }
 
-    // Gamut triangles
-    // sRGB primaries
     float2 sRGBTri[3] = { float2(0.640, 0.330), float2(0.300, 0.600), float2(0.150, 0.060) };
-    // Display P3 primaries
     float2 p3Tri[3] = { float2(0.680, 0.320), float2(0.265, 0.690), float2(0.150, 0.060) };
-    // Rec.2020 primaries
     float2 r2020Tri[3] = { float2(0.708, 0.292), float2(0.170, 0.797), float2(0.131, 0.046) };
-    // Adobe RGB primaries (shares R and B with sRGB, different G)
     float2 adobeTri[3] = { float2(0.640, 0.330), float2(0.210, 0.710), float2(0.150, 0.060) };
 
     struct GamutInfo {
         float2 verts[3];
         float3 color;
-        uint gamutId;  // 0=sRGB, 1=P3, 2=Rec2020, 3=AdobeRGB
+        uint gamutId;
     };
 
     GamutInfo gamuts[4];
@@ -1060,7 +1066,6 @@ kernel void chromaticityRender(
     gamuts[2] = { { adobeTri[0], adobeTri[1], adobeTri[2] }, float3(0.6, 0.9, 0.4), 3 };
     gamuts[3] = { { sRGBTri[0], sRGBTri[1], sRGBTri[2] }, float3(0.8, 0.8, 0.8), 0 };
 
-    // Display gamut indicator: fill and enhanced outline showing the display's gamut capability
     if (params.displayGamut != 0 && params.displayGamut != params.targetGamut) {
         float2 dispTri[3];
         if (params.displayGamut == 1) { dispTri[0] = p3Tri[0]; dispTri[1] = p3Tri[1]; dispTri[2] = p3Tri[2]; }
@@ -1076,7 +1081,6 @@ kernel void chromaticityRender(
     for (int g = 0; g < 4; g++) {
         bool isTarget = (gamuts[g].gamutId == params.targetGamut);
         bool isDisplay = (gamuts[g].gamutId == params.displayGamut) && !isTarget;
-        // Dim sRGB when a wider gamut is active (target or display) so it doesn't compete visually
         bool widerGamutActive = (params.targetGamut != 0 || params.displayGamut != 0);
         bool dimSRGB = (gamuts[g].gamutId == 0 && widerGamutActive);
         float alpha = dimSRGB ? 0.12 : (isTarget ? 0.7 : (isDisplay ? 0.55 : 0.3));
@@ -1094,16 +1098,35 @@ kernel void chromaticityRender(
         }
     }
 
-    // D65 white point crosshair
     float2 d65 = float2(0.3127, 0.3290);
-    float d65DistX = abs(cx - d65.x);
-    float d65DistY = abs(cy - d65.y);
-    float d65PxX = d65DistX / xyRange * float(outW);
-    float d65PxY = d65DistY / xyRange * float(outH);
+    float d65PxX = abs(cx - d65.x) / xyRange * float(outW);
+    float d65PxY = abs(cy - d65.y) / xyRange * float(outH);
     float armLen = 5.0;
     if ((d65PxX < 0.6 && d65PxY < armLen) || (d65PxY < 0.6 && d65PxX < armLen)) {
         bg = max(bg, float3(0.56));
     }
+
+    background.write(half4(half3(bg), 1.0h), gid);
+}
+
+// ============================================================
+// Chromaticity Render
+// ============================================================
+
+kernel void chromaticityRender(
+    texture2d<half, access::write> output [[texture(0)]],
+    texture2d<half, access::read> background [[texture(1)]],
+    device uint *bins [[buffer(0)]],
+    constant ScopeParams &params [[buffer(1)]],
+    constant uint &maxCount [[buffer(2)]],
+    uint2 gid [[thread_position_in_grid]])
+{
+    uint outW = params.outputWidth;
+    uint outH = params.outputHeight;
+    if (gid.x >= outW || gid.y >= outH) return;
+
+    uint pixelCount = outW * outH;
+    float3 bg = float3(background.read(gid).rgb);
 
     // Bin lookup (Y is NOT flipped for chromaticity — we stored outY directly)
     uint idx = gid.y * outW + gid.x;

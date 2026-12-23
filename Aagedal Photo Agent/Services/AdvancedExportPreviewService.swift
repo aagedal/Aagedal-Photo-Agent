@@ -134,6 +134,7 @@ nonisolated struct AdvancedExportLoupeRenderRequest: @unchecked Sendable {
     let normalizedPoint: CGPoint
     let pixelSize: Int
     let cachedReferenceImage: CGImage?
+    let cachedDevelopedOutput: CIImage?
 }
 
 nonisolated struct AdvancedExportLoupeRenderer: Sendable {
@@ -143,6 +144,14 @@ nonisolated struct AdvancedExportLoupeRenderer: Sendable {
         let referenceImage: CGImage
         if let cached = request.cachedReferenceImage {
             referenceImage = cached
+        } else if let developed = request.cachedDevelopedOutput {
+            referenceImage = try EditedImageRenderer.makeLoupeCrop(
+                from: developed,
+                isHDR: request.item.isHDR,
+                configuration: request.configuration,
+                normalizedPoint: request.normalizedPoint,
+                pixelSize: request.pixelSize
+            )
         } else {
             referenceImage = try EditedImageRenderer.makeAdvancedReferenceLoupe(
                 from: request.item.sourceURL,
@@ -207,6 +216,18 @@ actor AdvancedExportPreviewService {
         }
     }
 
+    private struct DevelopedOutputKey: Equatable {
+        let sourceURL: URL
+        let cameraRaw: CameraRawSettings?
+        let isHDR: Bool
+        let maximumPixelSize: Int?
+    }
+
+    private struct DevelopedOutputEntry {
+        let key: DevelopedOutputKey
+        let image: CIImage
+    }
+
     private struct RenderWaiter {
         let id: UUID
         let continuation: CheckedContinuation<Void, Error>
@@ -214,6 +235,7 @@ actor AdvancedExportPreviewService {
 
     private static let maxReferenceImages = 8
     private static let maxReferenceLoupeImages = 16
+    private static let maxDevelopedOutputs = 2
 
     init(
         filesystemQueue: DispatchSerialQueue = DispatchSerialQueue(
@@ -237,6 +259,7 @@ actor AdvancedExportPreviewService {
     private var referenceImageOrder: [ReferenceCacheKey] = []
     private var referenceLoupeImages: [ReferenceLoupeCacheKey: CGImage] = [:]
     private var referenceLoupeOrder: [ReferenceLoupeCacheKey] = []
+    private var developedOutputs: [DevelopedOutputEntry] = []
 
     private func ensurePressureRegistration() {
         guard pressureRegistration == nil else { return }
@@ -250,6 +273,23 @@ actor AdvancedExportPreviewService {
         referenceImageOrder.removeAll()
         referenceLoupeImages.removeAll()
         referenceLoupeOrder.removeAll()
+        developedOutputs.removeAll()
+    }
+
+    private func cachedDevelopedOutput(for key: DevelopedOutputKey) -> CIImage? {
+        guard let idx = developedOutputs.firstIndex(where: { $0.key == key }) else { return nil }
+        let entry = developedOutputs.remove(at: idx)
+        developedOutputs.append(entry)
+        return entry.image
+    }
+
+    private func storeDevelopedOutput(_ image: CIImage, for key: DevelopedOutputKey) {
+        ensurePressureRegistration()
+        developedOutputs.removeAll { $0.key == key }
+        developedOutputs.append(DevelopedOutputEntry(key: key, image: image))
+        while developedOutputs.count > Self.maxDevelopedOutputs {
+            developedOutputs.removeFirst()
+        }
     }
 
     private func storeReferenceImage(_ image: CGImage, for key: ReferenceCacheKey) {
@@ -292,9 +332,27 @@ actor AdvancedExportPreviewService {
             sourceURL: item.sourceURL,
             signature: configuration.referenceSignature(isHDR: item.isHDR)
         )
+        let developedKey = DevelopedOutputKey(
+            sourceURL: item.sourceURL,
+            cameraRaw: item.cameraRaw,
+            isHDR: item.isHDR,
+            maximumPixelSize: configuration.resolutionLimit.maximumPixelSize
+        )
 
         let artifact: AdvancedExportRenderedArtifact
         do {
+            let developedOutput: CIImage
+            if let cached = cachedDevelopedOutput(for: developedKey) {
+                developedOutput = cached
+            } else {
+                developedOutput = try await EditedImageRenderer.developAdvancedOutput(
+                    from: item.sourceURL,
+                    cameraRaw: item.cameraRaw,
+                    isHDR: item.isHDR,
+                    maximumPixelSize: configuration.resolutionLimit.maximumPixelSize
+                )
+                storeDevelopedOutput(developedOutput, for: developedKey)
+            }
             artifact = try await EditedImageRenderer.renderAdvancedPreview(
                 from: item.sourceURL,
                 cameraRaw: item.cameraRaw,
@@ -302,7 +360,8 @@ actor AdvancedExportPreviewService {
                 configuration: configuration,
                 outputFolder: previewFolder,
                 maxReferencePixelSize: maxDisplayPixelSize,
-                cachedReferenceImage: referenceImages[referenceKey]
+                cachedReferenceImage: referenceImages[referenceKey],
+                predevelopedOutput: developedOutput
             )
         } catch {
             try? FileManager.default.removeItem(at: previewFolder)
@@ -357,13 +416,21 @@ actor AdvancedExportPreviewService {
             pixelSize: pixelSize
         )
         let cachedReferenceImage = referenceLoupeImages[loupeKey]
+        let developedKey = DevelopedOutputKey(
+            sourceURL: item.sourceURL,
+            cameraRaw: item.cameraRaw,
+            isHDR: item.isHDR,
+            maximumPixelSize: configuration.resolutionLimit.maximumPixelSize
+        )
+        let cachedDeveloped = cachedDevelopedOutput(for: developedKey)
         let result = try loupeRenderer.render(AdvancedExportLoupeRenderRequest(
             item: item,
             configuration: configuration,
             outputURL: outputURL,
             normalizedPoint: normalizedPoint,
             pixelSize: pixelSize,
-            cachedReferenceImage: cachedReferenceImage
+            cachedReferenceImage: cachedReferenceImage,
+            cachedDevelopedOutput: cachedDeveloped
         ))
         // A synchronous render cannot be interrupted, but superseded work must neither
         // populate the reference cache nor escape to the preview owner after it finishes.

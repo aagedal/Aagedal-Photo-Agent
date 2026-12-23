@@ -83,10 +83,16 @@ struct MetalPreviewView: NSViewRepresentable {
         // Opaque when HDR to prevent alpha compositing from clipping EDR values.
         mtkView.layer?.isOpaque = isHDR
         // Walk the entire view hierarchy from the MTKView up to the window content view
-        // and enable EDR on every ancestor layer. SwiftUI inserts intermediate
-        // NSView/CALayer objects that can block EDR propagation if not opted in.
-        Self.enableEDRAncestors(for: mtkView, isHDR: isHDR)
-        mtkView.setNeedsDisplay(mtkView.bounds)
+        // and enable EDR on every ancestor layer only when HDR mode or hosting window changes.
+        let windowID = mtkView.window.map(ObjectIdentifier.init)
+        if context.coordinator.lastEDRIsHDR != isHDR || context.coordinator.lastEDRWindowID != windowID {
+            Self.enableEDRAncestors(for: mtkView, isHDR: isHDR)
+            context.coordinator.lastEDRIsHDR = isHDR
+            context.coordinator.lastEDRWindowID = windowID
+        }
+        if mtkView.isPaused {
+            mtkView.setNeedsDisplay(mtkView.bounds)
+        }
     }
 
     static func dismantleNSView(_ mtkView: MTKView, coordinator: Coordinator) {
@@ -146,6 +152,8 @@ struct MetalPreviewView: NSViewRepresentable {
         var useComputeShader: Bool = false
         var useNearestNeighbor: Bool = false
         weak var mtkView: MTKView?
+        var lastEDRIsHDR: Bool?
+        var lastEDRWindowID: ObjectIdentifier?
 
         /// Viewport for CIImage fallback rendering (set from EditWorkspaceView)
         var viewportOrigin: SIMD2<Float> = .zero
@@ -158,18 +166,19 @@ struct MetalPreviewView: NSViewRepresentable {
 
         /// Direct redraw bypassing SwiftUI state propagation.
         func requestRedraw() {
-            guard let mtkView else { return }
+            guard let mtkView, mtkView.isPaused else { return }
             mtkView.setNeedsDisplay(mtkView.bounds)
         }
 
         /// Switch MTKView to continuous rendering at the display's native refresh rate.
         /// Call when slider drag begins — decouples render rate from input event rate.
         func startContinuousRendering() {
-            guard let mtkView else { return }
+            guard let mtkView, mtkView.isPaused else { return }
+            let targetFPS = (mtkView.window?.screen ?? NSScreen.main)?.maximumFramesPerSecond ?? 60
             drawCount = 0
             drawLogStart = .now
-            metalPreviewLog.info("⏱ Continuous rendering started (target: \(NSScreen.main?.maximumFramesPerSecond ?? 60) FPS)")
-            mtkView.preferredFramesPerSecond = NSScreen.main?.maximumFramesPerSecond ?? 60
+            metalPreviewLog.debug("⏱ Continuous rendering started (target: \(targetFPS) FPS)")
+            mtkView.preferredFramesPerSecond = targetFPS
             mtkView.isPaused = false
             mtkView.enableSetNeedsDisplay = false
         }
@@ -177,14 +186,14 @@ struct MetalPreviewView: NSViewRepresentable {
         /// Return MTKView to manual rendering mode.
         /// Call when slider drag ends — avoids burning GPU cycles when idle.
         func stopContinuousRendering() {
-            guard let mtkView else { return }
+            guard let mtkView, !mtkView.isPaused else { return }
             // `.components.attoseconds` is only the sub-second remainder — must add `.seconds`
             // or any drag past 1s under-reports the elapsed time and wildly inflates the FPS.
             let elapsed = ContinuousClock.now - drawLogStart
             let totalSeconds = Double(elapsed.components.seconds) + Double(elapsed.components.attoseconds) / 1e18
             let totalMs = Int(totalSeconds * 1000)
             let rate = drawCount > 0 && totalSeconds > 0 ? Double(drawCount) / totalSeconds : 0
-            metalPreviewLog.info("⏱ Continuous rendering stopped: \(self.drawCount) draws over \(totalMs)ms = \(rate, format: .fixed(precision: 1)) FPS")
+            metalPreviewLog.debug("⏱ Continuous rendering stopped: \(self.drawCount) draws over \(totalMs)ms = \(rate, format: .fixed(precision: 1)) FPS")
             mtkView.isPaused = true
             mtkView.enableSetNeedsDisplay = true
             mtkView.setNeedsDisplay(mtkView.bounds)
@@ -197,13 +206,22 @@ struct MetalPreviewView: NSViewRepresentable {
         }
 
         nonisolated func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {
-            // Drawable resized — redraw on next display refresh
+            MainActor.assumeIsolated {
+                requestRedraw()
+            }
         }
 
         private func performDraw(in view: MTKView) {
-            guard let drawable = view.currentDrawable else { return }
+            if let window = view.window,
+               window.isMiniaturized || !window.occlusionState.contains(.visible) {
+                return
+            }
             let drawableSize = view.drawableSize
             guard drawableSize.width > 0, drawableSize.height > 0 else { return }
+
+            let canUseCompute = useComputeShader && (metalPipeline?.hasSourceTexture == true)
+            guard canUseCompute || ciImage != nil else { return }
+            guard let drawable = view.currentDrawable else { return }
 
             drawCount += 1
             let now = ContinuousClock.now
@@ -212,11 +230,11 @@ struct MetalPreviewView: NSViewRepresentable {
                 + Double(sinceLast.components.attoseconds) / 1e18) * 1000)
             lastDrawTimestamp = now
             if drawCount % 10 == 0 {
-                metalPreviewLog.info("⏱ Draw #\(self.drawCount) — \(sinceLastMs)ms since last")
+                metalPreviewLog.debug("⏱ Draw #\(self.drawCount) — \(sinceLastMs)ms since last")
             }
 
             // Fast path: Metal compute shader during slider drag
-            if useComputeShader, let pipeline = metalPipeline, pipeline.hasSourceTexture {
+            if canUseCompute, let pipeline = metalPipeline {
                 if pipeline.render(
                     to: drawable,
                     drawableSize: drawableSize,
