@@ -27,6 +27,7 @@ final class DevelopComparisonRenderCoordinator {
     var restoreSelectionOnClose: SelectionSnapshot?
     var versionTarget: DevelopVersionComparisonTarget?
     private(set) var liveSource: ComparisonRenderedSource?
+    private(set) var cachedRevisionsByURL: [URL: SourceImageRevision] = [:]
     private(set) var versionTargetSource: ComparisonRenderedSource?
     private(set) var errorMessage: String?
     private(set) var isRendering = false
@@ -34,6 +35,11 @@ final class DevelopComparisonRenderCoordinator {
     @ObservationIgnored private var renderTask: Task<Void, Never>?
     @ObservationIgnored private var requestID = UUID()
     @ObservationIgnored private let renderDelay: Duration
+    /// Coalesced latest-wins interactive render loop so continuous slider drags render at
+    /// display cadence instead of starving behind repeated debounce cancellations.
+    @ObservationIgnored private var interactiveTask: Task<Void, Never>?
+    @ObservationIgnored private var pendingInteractiveOperation: (@MainActor () async throws -> ComparisonRenderedSource)?
+    @ObservationIgnored private var sessionToken = UUID()
 
     init(renderDelay: Duration = .milliseconds(120)) {
         self.renderDelay = renderDelay
@@ -49,6 +55,7 @@ final class DevelopComparisonRenderCoordinator {
         navigationImageURLs: [URL]? = nil,
         restoreSelectionOnClose: SelectionSnapshot? = nil
     ) {
+        sessionToken = UUID()
         invalidateRender()
         initialLeftImage = left
         imageTarget = target
@@ -59,6 +66,7 @@ final class DevelopComparisonRenderCoordinator {
     }
 
     func openVersionComparison(target: DevelopVersionComparisonTarget) {
+        sessionToken = UUID()
         invalidateRender()
         initialLeftImage = nil
         imageTarget = nil
@@ -69,6 +77,7 @@ final class DevelopComparisonRenderCoordinator {
     }
 
     func close() {
+        sessionToken = UUID()
         invalidateRender()
         initialLeftImage = nil
         imageTarget = nil
@@ -85,20 +94,25 @@ final class DevelopComparisonRenderCoordinator {
     }
 
     func renderImage(
+        immediate: Bool = false,
         _ operation: @escaping @MainActor () async throws -> ComparisonRenderedSource
     ) {
         guard let targetURL = imageTarget?.url, versionTarget == nil else { return }
         let currentRequestID = beginRender()
+        let delay = immediate ? .zero : renderDelay
         renderTask = Task { [weak self] in
             do {
                 guard let self else { return }
-                try await Task.sleep(for: renderDelay)
+                if delay > .zero {
+                    try await Task.sleep(for: delay)
+                }
                 let result = try await operation()
                 try Task.checkCancellation()
                 guard requestID == currentRequestID,
                       imageTarget?.url == targetURL,
                       versionTarget == nil else { return }
                 liveSource = result
+                cachedRevisionsByURL[result.source.revision.canonicalURL] = result.source.revision
                 finishRender(requestID: currentRequestID)
             } catch is CancellationError {
                 self?.finishRender(requestID: currentRequestID)
@@ -108,6 +122,50 @@ final class DevelopComparisonRenderCoordinator {
                       versionTarget == nil else { return }
                 errorMessage = error.localizedDescription
                 finishRender(requestID: currentRequestID)
+            }
+        }
+    }
+
+    /// Runs an interactive drag update with zero debounce delay and 1-slot latest-wins
+    /// coalescing: if a frame is already in flight, only the newest closure is retained and
+    /// dispatched as soon as the current frame lands.
+    func renderImageInteractive(
+        _ operation: @escaping @MainActor () async throws -> ComparisonRenderedSource
+    ) {
+        guard let targetURL = imageTarget?.url, versionTarget == nil else { return }
+        // Cancel any pending debounced render so it doesn't overwrite newer drag frames.
+        renderTask?.cancel()
+        renderTask = nil
+        pendingInteractiveOperation = operation
+        guard interactiveTask == nil else { return }
+
+        let activeSession = sessionToken
+        interactiveTask = Task { [weak self] in
+            while let self,
+                  self.sessionToken == activeSession,
+                  self.imageTarget?.url == targetURL,
+                  self.versionTarget == nil,
+                  let nextOperation = self.pendingInteractiveOperation {
+                self.pendingInteractiveOperation = nil
+                do {
+                    let result = try await nextOperation()
+                    try Task.checkCancellation()
+                    guard self.sessionToken == activeSession,
+                          self.imageTarget?.url == targetURL,
+                          self.versionTarget == nil else { break }
+                    self.liveSource = result
+                    self.cachedRevisionsByURL[result.source.revision.canonicalURL] = result.source.revision
+                } catch is CancellationError {
+                    break
+                } catch {
+                    guard self.sessionToken == activeSession else { break }
+                    self.errorMessage = error.localizedDescription
+                }
+                // Yield once so incoming UI drag events can coalesce into `pendingInteractiveOperation`.
+                await Task.yield()
+            }
+            if let self, self.sessionToken == activeSession {
+                self.interactiveTask = nil
             }
         }
     }
@@ -153,6 +211,9 @@ final class DevelopComparisonRenderCoordinator {
     private func invalidateRender() {
         renderTask?.cancel()
         renderTask = nil
+        interactiveTask?.cancel()
+        interactiveTask = nil
+        pendingInteractiveOperation = nil
         requestID = UUID()
         isRendering = false
     }
@@ -165,6 +226,7 @@ final class DevelopComparisonRenderCoordinator {
 
     private func clearOutput() {
         liveSource = nil
+        cachedRevisionsByURL.removeAll()
         versionTargetSource = nil
         errorMessage = nil
     }

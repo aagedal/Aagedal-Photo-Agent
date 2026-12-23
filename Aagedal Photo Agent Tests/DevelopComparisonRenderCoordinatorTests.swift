@@ -104,6 +104,34 @@ struct DevelopComparisonRenderCoordinatorTests {
         #expect(coordinator.restoreSelectionOnClose == nil)
     }
 
+    @Test("interactive renders coalesce rapid drag ticks without starving and deliver the latest frame")
+    func interactiveRendersCoalesceWithoutStarving() async throws {
+        let coordinator = DevelopComparisonRenderCoordinator(renderDelay: .milliseconds(500))
+        coordinator.openImageComparison(target: ImageFile(url: URL(fileURLWithPath: "/tmp/right.jpg")))
+
+        var renderedTokens: [String] = []
+        coordinator.renderImageInteractive {
+            renderedTokens.append("frame-1")
+            try await Task.sleep(for: .milliseconds(25))
+            return renderedSource(token: "frame-1")
+        }
+        // Let frame-1 start before pushing rapid intermediate drag ticks.
+        await Task.yield()
+        coordinator.renderImageInteractive {
+            renderedTokens.append("frame-2-dropped")
+            return renderedSource(token: "frame-2-dropped")
+        }
+        coordinator.renderImageInteractive {
+            renderedTokens.append("frame-3-latest")
+            return renderedSource(token: "frame-3-latest")
+        }
+
+        try await eventually {
+            coordinator.liveSource?.source.representation.renderToken == "frame-3-latest"
+        }
+        #expect(renderedTokens == ["frame-1", "frame-3-latest"])
+    }
+
     private enum TestError: Error {
         case lateFailure
     }

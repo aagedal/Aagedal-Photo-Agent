@@ -703,10 +703,15 @@ struct ComparisonWorkspaceView: View {
             targetPane = nil
         }
         guard let targetPane else { return }
+        let previousImage = renderedImages[targetPane]
+        let dimensionsChanged = previousImage?.width != liveSource.image.width
+            || previousImage?.height != liveSource.image.height
         mutateCoordinator { $0.replaceSource(liveSource.source, in: targetPane) }
         renderedImages[targetPane] = liveSource.image
         paneRendersRedaction[targetPane] = liveSource.rendersRedaction
-        geometries[targetPane] = nil
+        if dimensionsChanged {
+            geometries[targetPane] = nil
+        }
         publishComparisonToCleanFeed()
     }
 

@@ -4823,8 +4823,13 @@ struct EditWorkspaceView: View {
         }
     }
 
-    private func scheduleDevelopComparisonRender(overrideSettings: CameraRawSettings? = nil) {
-        developComparison.cancelRender()
+    private func scheduleDevelopComparisonRender(
+        overrideSettings: CameraRawSettings? = nil,
+        interactive: Bool = false
+    ) {
+        if !interactive {
+            developComparison.cancelRender()
+        }
         guard isDevelopComparisonActive,
               let current = selectedImage,
               let sourceCIImage,
@@ -4855,12 +4860,58 @@ struct EditWorkspaceView: View {
             settings: liveSettings,
             isEdited: true
         ) ?? "live-unedited"
-        let existingRevision = developComparisonLiveSource?.source.revision.canonicalURL == current.url
-            ? developComparisonLiveSource?.source.revision
-            : nil
+        let existingRevision = developComparison.cachedRevisionsByURL[current.url]
+            ?? (developComparisonLiveSource?.source.revision.canonicalURL == current.url
+                ? developComparisonLiveSource?.source.revision
+                : nil)
         let maxPixelSize = min(max(previewWorkingMaxPixelSize, 2_048), 4_096)
 
-        developComparison.renderImage {
+        // Fast path: once we have this photo's revision and its source texture is hot in Metal,
+        // snapshot directly from `metalPipeline` (~2–4 ms) instead of re-uploading through CIImage.
+        if let pipeline = metalPipeline,
+           pipeline.hasSourceTexture,
+           let existingRevision {
+            let maxLongEdge = Int(ComparisonRenderPolicy.boundedLongEdge(maxPixelSize))
+            let orientation = current.exifOrientation
+            let isHDR = liveSettings?.hdrEditMode == 1
+            let dynamicRange: ComparisonDynamicRange = current.isNativeHDR ? .hdr : .sdr
+            let rendersRedaction = liveSettings?.hasActiveRedaction == true
+            let renderSnapshot: @MainActor () async throws -> ComparisonRenderedSource = {
+                pipeline.updateParams(liveSettings)
+                guard let cgImage = pipeline.renderLiveSnapshotCGImage(
+                    crop: liveSettings?.crop,
+                    exifOrientation: orientation,
+                    maxLongEdge: maxLongEdge,
+                    isHDR: isHDR
+                ) else {
+                    return try await ComparisonRenderService().renderLiveEdit(
+                        imageFile: current,
+                        sourceImage: sourceCIImage,
+                        settings: liveSettings,
+                        renderToken: renderToken,
+                        revision: existingRevision,
+                        maxPixelSize: maxPixelSize
+                    )
+                }
+                return ComparisonRenderedSource(
+                    source: ComparisonSource(
+                        revision: existingRevision,
+                        representation: .liveEdit(renderToken: renderToken),
+                        dynamicRange: dynamicRange
+                    ),
+                    image: cgImage,
+                    rendersRedaction: rendersRedaction
+                )
+            }
+            if interactive {
+                developComparison.renderImageInteractive(renderSnapshot)
+            } else {
+                developComparison.renderImage(immediate: true, renderSnapshot)
+            }
+            return
+        }
+
+        let slowRender: @MainActor () async throws -> ComparisonRenderedSource = {
             try await ComparisonRenderService().renderLiveEdit(
                 imageFile: current,
                 sourceImage: sourceCIImage,
@@ -4869,6 +4920,11 @@ struct EditWorkspaceView: View {
                 revision: existingRevision,
                 maxPixelSize: maxPixelSize
             )
+        }
+        if interactive {
+            developComparison.renderImageInteractive(slowRender)
+        } else {
+            developComparison.renderImage(immediate: true, slowRender)
         }
     }
 
@@ -5464,7 +5520,7 @@ struct EditWorkspaceView: View {
                     metalSession.requestRedraw()
                 }
                 if isDevelopComparisonActive {
-                    scheduleDevelopComparisonRender(overrideSettings: settings)
+                    scheduleDevelopComparisonRender(overrideSettings: settings, interactive: true)
                 }
             },
             onReset: {
@@ -5796,7 +5852,7 @@ struct EditWorkspaceView: View {
                             metalSession.requestRedraw()
                         }
                         if isDevelopComparisonActive {
-                            scheduleDevelopComparisonRender(overrideSettings: settings)
+                            scheduleDevelopComparisonRender(overrideSettings: settings, interactive: true)
                         }
                     }
                 },
@@ -5991,7 +6047,7 @@ struct EditWorkspaceView: View {
                         metalSession.requestRedraw()
                     }
                     if isDevelopComparisonActive {
-                        scheduleDevelopComparisonRender(overrideSettings: settings)
+                        scheduleDevelopComparisonRender(overrideSettings: settings, interactive: true)
                     }
                 },
                 onEditingChanged: { editing in
@@ -6030,7 +6086,7 @@ struct EditWorkspaceView: View {
                             metalSession.requestRedraw()
                         }
                         if isDevelopComparisonActive {
-                            scheduleDevelopComparisonRender(overrideSettings: settings)
+                            scheduleDevelopComparisonRender(overrideSettings: settings, interactive: true)
                         }
                     },
                     onDragEnded: {

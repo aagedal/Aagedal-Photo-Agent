@@ -1202,6 +1202,7 @@ final class MetalEditPipeline: @unchecked Sendable {
         struct Storage {
             var ping: MTLTexture?
             var pong: MTLTexture?
+            var comparisonSnapshot: MTLTexture?
             var redactA: MTLTexture?
             var redactB: MTLTexture?
             var redactOut: MTLTexture?
@@ -1423,6 +1424,7 @@ final class MetalEditPipeline: @unchecked Sendable {
         updateRenderScratchState {
             $0.ping = nil
             $0.pong = nil
+            $0.comparisonSnapshot = nil
             $0.redactA = nil
             $0.redactB = nil
             $0.redactOut = nil
@@ -4097,6 +4099,174 @@ final class MetalEditPipeline: @unchecked Sendable {
         return commandBuffer.status == .completed
     }
 
+    /// Fast GPU snapshot directly from the already-uploaded `sourceTexture` and live `paramsBuffer`
+    /// for interactive Develop comparison rendering, avoiding Core Image re-upload and per-frame
+    /// texture reallocation. Preserves the live MTKView's stored viewport state untouched.
+    nonisolated func renderLiveSnapshotCGImage(
+        crop: CameraRawCrop?,
+        exifOrientation: Int,
+        maxLongEdge: Int,
+        isHDR: Bool
+    ) -> CGImage? {
+        preconditionOnStateExecutor()
+        guard let source = sourceTexture,
+              let buffer = paramsBufferHandle.resource,
+              source.width > 0, source.height > 0, maxLongEdge > 0 else { return nil }
+
+        let displayCrop: CameraRawCrop?
+        if let sensorCrop = crop, sensorCrop.isEffectiveCrop {
+            displayCrop = sensorCrop.transformedForDisplay(orientation: exifOrientation)
+        } else {
+            displayCrop = nil
+        }
+
+        let rawW: Double
+        let rawH: Double
+        if let displayCrop {
+            let left = min(displayCrop.left ?? 0, displayCrop.right ?? 1)
+            let right = max(displayCrop.left ?? 0, displayCrop.right ?? 1)
+            let top = min(displayCrop.top ?? 0, displayCrop.bottom ?? 1)
+            let bottom = max(displayCrop.top ?? 0, displayCrop.bottom ?? 1)
+            rawW = Double(source.width) * max(right - left, 0.0001)
+            rawH = Double(source.height) * max(bottom - top, 0.0001)
+        } else {
+            rawW = Double(source.width)
+            rawH = Double(source.height)
+        }
+
+        let longEdge = max(rawW, rawH)
+        let downscale = longEdge > Double(maxLongEdge) ? Double(maxLongEdge) / longEdge : 1.0
+        let outputWidth = max(1, Int((rawW * downscale).rounded()))
+        let outputHeight = max(1, Int((rawH * downscale).rounded()))
+
+        let outTexture: MTLTexture? = updateRenderScratchState { state in
+            if let existing = state.comparisonSnapshot,
+               existing.width == outputWidth,
+               existing.height == outputHeight {
+                return existing
+            }
+            let desc = MTLTextureDescriptor.texture2DDescriptor(
+                pixelFormat: .rgba16Float,
+                width: outputWidth,
+                height: outputHeight,
+                mipmapped: false
+            )
+            desc.usage = [.shaderRead, .shaderWrite]
+            desc.storageMode = .shared
+            let created = device.makeTexture(descriptor: desc)
+            state.comparisonSnapshot = created
+            return created
+        }
+        guard let outTexture,
+              let commandBuffer = commandQueue.makeCommandBuffer() else { return nil }
+
+        var snapshotParams = buffer.contents().bindMemory(to: EditParams.self, capacity: 1).pointee
+        snapshotParams.scale = SIMD2<Float>(
+            Float(outputWidth) / Float(source.width),
+            Float(outputHeight) / Float(source.height)
+        )
+        snapshotParams.sourceSize = SIMD2<Float>(Float(source.width), Float(source.height))
+        snapshotParams.drawableSize = SIMD2<Float>(Float(outputWidth), Float(outputHeight))
+        snapshotParams.useNearestNeighbor = 0
+
+        if let displayCrop {
+            let left = min(displayCrop.left ?? 0, displayCrop.right ?? 1)
+            let right = max(displayCrop.left ?? 0, displayCrop.right ?? 1)
+            let top = min(displayCrop.top ?? 0, displayCrop.bottom ?? 1)
+            let bottom = max(displayCrop.top ?? 0, displayCrop.bottom ?? 1)
+            let imgW = Double(source.width)
+            let imgH = Double(source.height)
+            let actualW = max(right - left, 0.0001) * imgW
+            let actualH = max(bottom - top, 0.0001) * imgH
+            let centerX = (left + right) / 2
+            let centerY = (top + bottom) / 2
+            let radians = (displayCrop.angle ?? 0) * .pi / 180.0
+            let fitScale = min(Double(outputWidth) / max(actualW, 1), Double(outputHeight) / max(actualH, 1))
+            let vpW = Double(outputWidth) / max(fitScale, 0.0001) / imgW
+            let vpH = Double(outputHeight) / max(fitScale, 0.0001) / imgH
+            let cropHalfX = (actualW * fitScale) / (2 * Double(outputWidth))
+            let cropHalfY = (actualH * fitScale) / (2 * Double(outputHeight))
+            snapshotParams.viewportOrigin = SIMD2<Float>(Float(centerX - vpW / 2), Float(centerY - vpH / 2))
+            snapshotParams.viewportSize = SIMD2<Float>(Float(vpW), Float(vpH))
+            snapshotParams.viewportCenter = SIMD2<Float>(Float(centerX), Float(centerY))
+            snapshotParams.viewportRotation = Float(radians)
+            snapshotParams.cropHalfExtent = SIMD2<Float>(Float(cropHalfX), Float(cropHalfY))
+            snapshotParams.watermarkFrame = 1
+        } else {
+            snapshotParams.viewportOrigin = .zero
+            snapshotParams.viewportSize = SIMD2<Float>(1.0, 1.0)
+            snapshotParams.viewportCenter = SIMD2<Float>(0.5, 0.5)
+            snapshotParams.viewportRotation = 0
+            snapshotParams.cropHalfExtent = SIMD2<Float>(0.5, 0.5)
+            snapshotParams.watermarkFrame = 0
+        }
+
+        guard encodeRenderGraph(
+            source: source,
+            destination: outTexture,
+            baseParams: snapshotParams,
+            workingInOutputFrame: displayCrop != nil,
+            commandBuffer: commandBuffer,
+            reuseIntermediates: true
+        ) else { return nil }
+        commandBuffer.commit()
+        commandBuffer.waitUntilCompleted()
+        guard commandBuffer.status == .completed else { return nil }
+
+        let bytesPerRow = outputWidth * 8
+        let byteCount = bytesPerRow * outputHeight
+        var pixelData = Data(count: byteCount)
+        var peakHeadroom: Float = 1.0
+        pixelData.withUnsafeMutableBytes { rawBuffer in
+            guard let baseAddress = rawBuffer.baseAddress else { return }
+            outTexture.getBytes(
+                baseAddress,
+                bytesPerRow: bytesPerRow,
+                from: MTLRegionMake2D(0, 0, outputWidth, outputHeight),
+                mipmapLevel: 0
+            )
+            if isHDR {
+                let halfPixels = rawBuffer.bindMemory(to: Float16.self)
+                let totalHalfs = halfPixels.count
+                // Strided sample across RGB channels (~0.05 ms) to preserve EDR headroom accurately.
+                var idx = 0
+                while idx + 2 < totalHalfs {
+                    let r = Float(halfPixels[idx])
+                    let g = Float(halfPixels[idx + 1])
+                    let b = Float(halfPixels[idx + 2])
+                    let m = max(r, max(g, b))
+                    if m.isFinite && m > peakHeadroom { peakHeadroom = m }
+                    idx += 64
+                }
+            }
+        }
+
+        guard let provider = CGDataProvider(data: pixelData as CFData) else { return nil }
+        let bitmapInfo = CGBitmapInfo(
+            rawValue: CGImageAlphaInfo.premultipliedLast.rawValue
+                | CGBitmapInfo.floatComponents.rawValue
+                | CGBitmapInfo.byteOrder16Little.rawValue
+        )
+        guard let cgImage = CGImage(
+            width: outputWidth,
+            height: outputHeight,
+            bitsPerComponent: 16,
+            bitsPerPixel: 64,
+            bytesPerRow: bytesPerRow,
+            space: Self.colorSpace,
+            bitmapInfo: bitmapInfo,
+            provider: provider,
+            decode: nil,
+            shouldInterpolate: true,
+            intent: .defaultIntent
+        ) else { return nil }
+
+        if isHDR, #available(macOS 15.0, *), peakHeadroom > 1.0 {
+            return CGImageCreateCopyWithContentHeadroom(peakHeadroom, cgImage) ?? cgImage
+        }
+        return cgImage
+    }
+
     nonisolated private func encodeLiveFrame(
         destination: MTLTexture,
         drawableSize: CGSize,
@@ -5311,6 +5481,20 @@ final class MetalLivePreviewPipeline {
     nonisolated var sourceTextureRevision: UInt64 { engine.sourceTextureRevision }
     func renderLiveFrameForTesting(into texture: MTLTexture) -> Bool {
         engine.renderLiveFrameForTesting(into: texture)
+    }
+
+    func renderLiveSnapshotCGImage(
+        crop: CameraRawCrop?,
+        exifOrientation: Int,
+        maxLongEdge: Int,
+        isHDR: Bool
+    ) -> CGImage? {
+        engine.renderLiveSnapshotCGImage(
+            crop: crop,
+            exifOrientation: exifOrientation,
+            maxLongEdge: maxLongEdge,
+            isHDR: isHDR
+        )
     }
 
     nonisolated func uploadSourceImage(_ image: CIImage, exifOrientation: Int = 1) {
