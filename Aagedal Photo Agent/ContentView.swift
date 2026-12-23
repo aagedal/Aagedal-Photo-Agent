@@ -21,7 +21,6 @@ enum MainViewMode {
     case comparison        // Revision-bound two-image comparison workspace
     case editing           // Develop: dedicated GPU image editing workspace
     case faceManagement    // Expanded face management (existing)
-    case peopleDatabase    // Known People database view
 }
 
 /// A pending on-disk draft is not permission to embed it during navigation or backgrounding.
@@ -522,7 +521,6 @@ struct ContentView: View {
     @State private var pendingDeadlineCaptionField: MetadataFieldID?
     @State private var isShowingDeadlineStagingActivity = false
     @State private var isShowingDeadlineProfileManager = false
-    @State private var lastNonPeopleViewMode: MainViewMode = .browser
     @State private var navigationSplitViewVisibility: NavigationSplitViewVisibility = .all
     @State private var navigationSplitViewVisibilityBeforeAnalysis: NavigationSplitViewVisibility?
     /// Defers the Develop transition until the separate full-screen window has
@@ -1448,9 +1446,7 @@ struct ContentView: View {
                 case .showStructuredKeywords:
                     openWindow(id: "structuredKeywords")
                 case .showKnownPeopleDatabase:
-                    // Settings → Known People can fire this from Caption, Analysis or Develop; leave them
-                    // through their flush barriers like the toolbar toggle does.
-                    leaveEditWorkspaceIfNeeded { openPeopleDatabase() }
+                    openPeopleDatabase()
                 case .revealFolderInSidebar(let url):
                     panes.panes[0].revealFolderInSidebar(url, locations: sidebarLocations)
                 default:
@@ -1933,10 +1929,6 @@ struct ContentView: View {
                         browserViewModel.isFullScreen = true
                     }
                 )
-            case .peopleDatabase:
-                ExpandedKnownPeopleView(
-                    onClose: { closePeopleDatabase() }
-                )
             }
         }
     }
@@ -1944,24 +1936,11 @@ struct ContentView: View {
     // MARK: - People Database Navigation
 
     private func openPeopleDatabase() {
-        if mainViewMode != .peopleDatabase {
-            lastNonPeopleViewMode = mainViewMode
-        }
-        setMainViewMode(.peopleDatabase)
-    }
-
-    private func closePeopleDatabase() {
-        setMainViewMode(lastNonPeopleViewMode)
+        openWindow(id: KnownPeopleWindow.id)
     }
 
     private func togglePeopleDatabase() {
-        if mainViewMode == .peopleDatabase {
-            closePeopleDatabase()
-        } else {
-            leaveEditWorkspaceIfNeeded {
-                openPeopleDatabase()
-            }
-        }
+        openPeopleDatabase()
     }
 
     private func toggleEditWorkspace() {

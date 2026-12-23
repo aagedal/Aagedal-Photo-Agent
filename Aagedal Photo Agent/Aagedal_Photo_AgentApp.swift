@@ -97,7 +97,7 @@ struct Aagedal_Photo_AgentApp: App {
                         didOpenKnownPeopleUITestWorkflow = true
                         Task { @MainActor in
                             await Task.yield()
-                            commandRouter.send(.showKnownPeopleDatabase)
+                            openWindow(id: KnownPeopleWindow.id)
                         }
                     }
                 }
@@ -553,6 +553,13 @@ struct Aagedal_Photo_AgentApp: App {
             KeyboardShortcutEditorView()
         }
         .defaultSize(width: 1060, height: 840)
+
+        Window("Known People", id: KnownPeopleWindow.id) {
+            ExpandedKnownPeopleView()
+                .environment(knownPeopleInterchangeController)
+                .frame(minWidth: 740, minHeight: 480)
+        }
+        .defaultSize(width: 980, height: 680)
 
         Settings {
             SettingsView(settingsViewModel: settingsViewModel)

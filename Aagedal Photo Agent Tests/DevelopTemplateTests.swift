@@ -682,6 +682,5 @@ struct TemplateCommandRoutingTests {
         #expect(MainViewMode.metadataReview.templateCommandTarget == .metadata)
         #expect(MainViewMode.imageAnalysis.templateCommandTarget == .metadata)
         #expect(MainViewMode.faceManagement.templateCommandTarget == .metadata)
-        #expect(MainViewMode.peopleDatabase.templateCommandTarget == .metadata)
     }
 }

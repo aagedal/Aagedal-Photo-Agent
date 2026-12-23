@@ -10,6 +10,7 @@ import UniformTypeIdentifiers
 
 struct SettingsView: View {
     @State private var nativeInvocation = AutomationNativeInvocationController.shared
+    @Environment(\.openWindow) private var openWindow
     @Environment(AppCommandRouter.self) private var commandRouter
     @Environment(KnownPeopleInterchangeController.self) private var interchangeController
     @State private var settingsViewModel: SettingsViewModel
@@ -1140,8 +1141,8 @@ struct SettingsView: View {
                             }
 
                             Button("Browse...") {
+                                openWindow(id: KnownPeopleWindow.id)
                                 NSApp.activate(ignoringOtherApps: true)
-                                commandRouter.send(.showKnownPeopleDatabase)
                             }
                             .disabled((knownPeopleStats?.peopleCount ?? 0) == 0)
                         }
