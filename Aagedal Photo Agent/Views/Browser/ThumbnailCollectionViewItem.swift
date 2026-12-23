@@ -16,6 +16,8 @@ final class ThumbnailCollectionViewItem: NSCollectionViewItem {
     /// Identity of the image actually represented by this cell. During a diffable
     /// insertion its collection index can still belong to the previous snapshot.
     private(set) var currentURL: URL?
+    /// Reports the displayed thumbnail size so justified-row layout can refine item widths.
+    var onThumbnailSizeResolved: ((URL, NSSize) -> Void)?
 
     override func loadView() {
         let itemView = ThumbnailItemView(frame: .zero)
@@ -98,6 +100,7 @@ final class ThumbnailCollectionViewItem: NSCollectionViewItem {
         // Synchronous cache check — prefer edited unless showOriginals
         if let cached = thumbnailService.thumbnail(for: url, preferOriginal: showOriginals) {
             thumbnailView.setThumbnailNSImage(cached)
+            onThumbnailSizeResolved?(url, cached.size)
             // If we got the original but need the edited version, render it async
             if needsEditedRender, !thumbnailService.hasEditedThumbnail(for: url) {
                 let settings = imageFile.cameraRawSettings!
@@ -106,7 +109,10 @@ final class ThumbnailCollectionViewItem: NSCollectionViewItem {
                     let edited = await thumbnailService.renderEditedThumbnail(
                         for: url, settings: settings, exifOrientation: orientation)
                     guard !Task.isCancelled, let self, self.currentURL == url else { return }
-                    if let edited { self.thumbnailView.setThumbnailNSImage(edited) }
+                    if let edited {
+                        self.thumbnailView.setThumbnailNSImage(edited)
+                        self.onThumbnailSizeResolved?(url, edited.size)
+                    }
                 }
             }
             return
@@ -122,13 +128,19 @@ final class ThumbnailCollectionViewItem: NSCollectionViewItem {
                   let self,
                   self.currentURL == url else { return }
             self.thumbnailView.setThumbnailNSImage(image)
+            if let image {
+                self.onThumbnailSizeResolved?(url, image.size)
+            }
 
             // If this image has develop edits, render the edited thumbnail
             if let settings, !settings.isEmpty {
                 let edited = await thumbnailService.renderEditedThumbnail(
                     for: url, settings: settings, exifOrientation: orientation)
                 guard !Task.isCancelled, self.currentURL == url else { return }
-                if let edited { self.thumbnailView.setThumbnailNSImage(edited) }
+                if let edited {
+                    self.thumbnailView.setThumbnailNSImage(edited)
+                    self.onThumbnailSizeResolved?(url, edited.size)
+                }
             }
         }
     }

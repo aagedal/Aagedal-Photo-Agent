@@ -32,6 +32,13 @@ struct MetadataReviewEditorState {
     var sourceGeneration: UUID? = nil
 }
 
+/// Grid presentation mode in Organize: uniform equal-width cells or justified rows where
+/// each cell's width matches the photo's aspect ratio for equal spacing between images.
+nonisolated enum BrowserGridLayoutMode: String, CaseIterable, Sendable {
+    case uniform
+    case justified
+}
+
 enum SidebarTree: Hashable {
     case favorites(rootID: UUID)
     /// The Locations tree: the home folder and mounted volumes (`SidebarLocations`).
@@ -397,6 +404,13 @@ final class BrowserViewModel {
         }
     }
 
+    var gridLayoutMode: BrowserGridLayoutMode = .uniform {
+        didSet {
+            guard gridLayoutMode != oldValue else { return }
+            AppDefaults.store.set(gridLayoutMode.rawValue, forKey: UserDefaultsKeys.browserGridLayoutMode)
+        }
+    }
+
     var fileVisibility: BrowserFileVisibility = .photos {
         didSet {
             guard fileVisibility != oldValue else { return }
@@ -666,6 +680,10 @@ final class BrowserViewModel {
         let storedScale = AppDefaults.store.double(forKey: UserDefaultsKeys.thumbnailScale)
         if storedScale >= 0.5 && storedScale <= 2.0 {
             thumbnailScale = storedScale
+        }
+        if let rawLayout = AppDefaults.store.string(forKey: UserDefaultsKeys.browserGridLayoutMode),
+           let storedLayout = BrowserGridLayoutMode(rawValue: rawLayout) {
+            gridLayoutMode = storedLayout
         }
         self.showOriginalThumbnails = AppDefaults.store.bool(forKey: UserDefaultsKeys.showOriginalThumbnails)
         self.fileVisibility = BrowserFileVisibility.saved()
@@ -2969,6 +2987,20 @@ final class BrowserViewModel {
         let targetIndex = max(currentIndex - columns, 0)
         let targetURL = visibleImages[targetIndex].url
         if extending {
+            return (ids: extendedSelection(to: targetIndex, from: currentIndex), active: targetURL)
+        } else {
+            return (ids: [targetURL], active: targetURL)
+        }
+    }
+
+    /// Compute selection to an explicit visible index (used by variable-width justified rows
+    /// where Up/Down moves to the geometrically closest item in the adjacent row).
+    func computeSelection(toIndex targetIndex: Int, extending: Bool = false) -> (ids: Set<URL>, active: URL?)? {
+        guard visibleImages.indices.contains(targetIndex) else { return nil }
+        let targetURL = visibleImages[targetIndex].url
+        if extending {
+            let anchor = lastClickedImageURL ?? selectedImageIDs.first
+            let currentIndex = anchor.flatMap { urlToVisibleIndex[$0] } ?? targetIndex
             return (ids: extendedSelection(to: targetIndex, from: currentIndex), active: targetURL)
         } else {
             return (ids: [targetURL], active: targetURL)

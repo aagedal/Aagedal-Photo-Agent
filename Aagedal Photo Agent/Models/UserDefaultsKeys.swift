@@ -122,6 +122,7 @@ nonisolated enum UserDefaultsKeys {
     static let thumbnailSortOrder = "thumbnailSortOrder"
     static let thumbnailSortReversed = "thumbnailSortReversed"
     static let thumbnailScale = "thumbnailScale"
+    static let browserGridLayoutMode = "browserGridLayoutMode"
     static let previewMode = "previewMode"
     static let showOriginalThumbnails = "showOriginalThumbnails"
     static let fullScreenHideOverlays = "fullScreenHideOverlays"

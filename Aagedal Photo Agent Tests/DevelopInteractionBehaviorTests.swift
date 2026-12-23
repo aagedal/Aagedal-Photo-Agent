@@ -4094,4 +4094,74 @@ extension DevelopInteractionBehaviorTests {
         // Nil / invalid size falls back to defaultWidth.
         #expect(EditFilmstripLayout.tileWidth(for: nil) == EditFilmstripLayout.defaultWidth)
     }
+
+    @Test("Organize justified row layout gives proportional widths, uniform row heights, and never overflows width")
+    func organizeJustifiedRowLayoutMath() {
+        let aspects: [CGFloat] = [
+            0.667, 1.5, 0.667, 1.5, 1.0, // Row 1 + start of Row 2
+            1.5, 0.667, 0.667, 1.5, 1.778,
+            0.667 // Incomplete trailing row
+        ]
+        let containerWidth: CGFloat = 900
+        let gridPadding: CGFloat = 8
+        let spacing: CGFloat = 3
+        let cellPadding: CGFloat = 6
+        let textArea: CGFloat = 44
+        let usableWidth = floor(containerWidth - gridPadding * 2)
+
+        let sizes = BrowserJustifiedRowLayout.computeItemSizes(
+            aspectRatios: aspects,
+            containerWidth: containerWidth,
+            targetImageHeight: 140,
+            interitemSpacing: spacing,
+            gridPadding: gridPadding,
+            cellInnerPadding: cellPadding,
+            textAreaHeight: textArea
+        )
+
+        #expect(sizes.count == aspects.count)
+        // Portrait (index 0) is significantly narrower than landscape (index 1) in the same row,
+        // while sharing the exact same row height.
+        #expect(sizes[0].height == sizes[1].height)
+        #expect(sizes[0].width < sizes[1].width * 0.65)
+
+        // Verify simulated row packing never exceeds usableWidth and trailing item stays natural.
+        var rowWidth: CGFloat = 0
+        var rowCount = 0
+        for size in sizes {
+            let needed = rowCount == 0 ? size.width : rowWidth + spacing + size.width
+            if needed <= usableWidth {
+                rowWidth = needed
+                rowCount += 1
+            } else {
+                #expect(rowWidth <= usableWidth)
+                rowWidth = size.width
+                rowCount = 1
+            }
+        }
+        #expect(rowWidth <= usableWidth)
+        // Final lone portrait is not stretched across the entire 884 pt row.
+        #expect(sizes.last!.width < 200)
+    }
+
+    @Test("BrowserGridLayoutMode persists across BrowserViewModel instances")
+    @MainActor
+    func browserGridLayoutModePersists() {
+        let defaults = AppDefaults.store
+        let key = UserDefaultsKeys.browserGridLayoutMode
+        let original = defaults.string(forKey: key)
+        defer {
+            if let original { defaults.set(original, forKey: key) } else { defaults.removeObject(forKey: key) }
+        }
+
+        defaults.removeObject(forKey: key)
+        let first = BrowserViewModel()
+        #expect(first.gridLayoutMode == .uniform)
+
+        first.gridLayoutMode = .justified
+        #expect(defaults.string(forKey: key) == BrowserGridLayoutMode.justified.rawValue)
+
+        let recreated = BrowserViewModel()
+        #expect(recreated.gridLayoutMode == .justified)
+    }
 }

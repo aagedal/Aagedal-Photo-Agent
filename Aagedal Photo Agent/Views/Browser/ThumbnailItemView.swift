@@ -329,9 +329,9 @@ final class ThumbnailItemView: NSView {
             placeholderLayer.frame = imageLayer.bounds
         }
 
-        // Badge positions (top-right of image, in view coordinates)
-        let badgeX = imageFrame.maxX - 24
-        var badgeY = imageFrame.maxY - 24
+        // Badge positions (top-right of image, clamped inside narrow portrait cells)
+        let badgeX = max(imageFrame.minX + 12, imageFrame.maxX - 16)
+        var badgeY = max(imageFrame.minY + 12, imageFrame.maxY - 16)
         for badge in [c2paBadge, editedBadge, pendingBadge, cropBadge, hdrBadge] where !badge.isHidden {
             badge.position = CGPoint(x: badgeX, y: badgeY)
             badgeY -= 24
