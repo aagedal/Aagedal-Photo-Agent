@@ -202,14 +202,22 @@ struct MainWindowCloseObserver: NSViewRepresentable {
         nsView.onWillClose = onWillClose
     }
 
+    static func dismantleNSView(_ nsView: ObserverView, coordinator: ()) {
+        nsView.tearDown()
+    }
+
     final class ObserverView: NSView {
         var onWillClose: (@MainActor () -> Void)?
-        private var observer: NSObjectProtocol?
+        private nonisolated(unsafe) var observer: NSObjectProtocol?
+
+        func tearDown() {
+            if let observer { NotificationCenter.default.removeObserver(observer) }
+            observer = nil
+        }
 
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
-            if let observer { NotificationCenter.default.removeObserver(observer) }
-            observer = nil
+            tearDown()
             guard let window else { return }
             observer = NotificationCenter.default.addObserver(
                 forName: NSWindow.willCloseNotification, object: window, queue: .main
@@ -217,7 +225,10 @@ struct MainWindowCloseObserver: NSViewRepresentable {
                 MainActor.assumeIsolated { self?.onWillClose?() }
             }
         }
-        // Leaving the window (window == nil above) removes the observer, so no deinit is needed.
+
+        deinit {
+            if let observer { NotificationCenter.default.removeObserver(observer) }
+        }
     }
 }
 
@@ -237,6 +248,10 @@ struct MainWindowTabCloseKeyMonitor: NSViewRepresentable {
         nsView.handleCommandW = handleCommandW
     }
 
+    static func dismantleNSView(_ nsView: MonitorView, coordinator: ()) {
+        nsView.tearDown()
+    }
+
     nonisolated static func isCloseChord(_ event: NSEvent) -> Bool {
         // Characters, not the key code: menu key equivalents follow the keyboard layout.
         event.charactersIgnoringModifiers?.lowercased() == "w"
@@ -246,12 +261,16 @@ struct MainWindowTabCloseKeyMonitor: NSViewRepresentable {
 
     final class MonitorView: NSView {
         var handleCommandW: (@MainActor (NSWindow) -> Bool)?
-        private var monitor: Any?
+        private nonisolated(unsafe) var monitor: Any?
+
+        func tearDown() {
+            if let monitor { NSEvent.removeMonitor(monitor) }
+            monitor = nil
+        }
 
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
-            if let monitor { NSEvent.removeMonitor(monitor) }
-            monitor = nil
+            tearDown()
             guard window != nil else { return }
             monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
                 guard MainWindowTabCloseKeyMonitor.isCloseChord(event) else { return event }
@@ -265,7 +284,10 @@ struct MainWindowTabCloseKeyMonitor: NSViewRepresentable {
             guard let window, window.windowNumber == windowNumber else { return false }
             return handleCommandW?(window) == true
         }
-        // Leaving the window (window == nil above) removes the monitor, so no deinit is needed.
+
+        deinit {
+            if let monitor { NSEvent.removeMonitor(monitor) }
+        }
     }
 }
 

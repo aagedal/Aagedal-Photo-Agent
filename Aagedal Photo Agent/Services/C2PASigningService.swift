@@ -193,7 +193,9 @@ private actor C2PAValidationCache {
         let trustListModificationDates: [Date?]
     }
 
+    private static let maxEntries = 256
     private var values: [URL: (FileVersion, C2PAValidationResult)] = [:]
+    private var order: [URL] = []
 
     func value(for url: URL, version: FileVersion) -> C2PAValidationResult? {
         guard let cached = values[url], cached.0 == version else { return nil }
@@ -202,10 +204,17 @@ private actor C2PAValidationCache {
 
     func store(_ result: C2PAValidationResult, for url: URL, version: FileVersion) {
         values[url] = (version, result)
+        order.removeAll { $0 == url }
+        order.append(url)
+        while order.count > Self.maxEntries {
+            let evicted = order.removeFirst()
+            values.removeValue(forKey: evicted)
+        }
     }
 
     func removeValue(for url: URL) {
         values.removeValue(forKey: url)
+        order.removeAll { $0 == url }
     }
 }
 

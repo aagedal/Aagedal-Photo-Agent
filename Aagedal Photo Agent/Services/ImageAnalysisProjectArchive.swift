@@ -689,7 +689,25 @@ nonisolated enum ImageAnalysisProjectArchive {
         process.executableURL = URL(fileURLWithPath: "/usr/bin/ditto")
         process.arguments = arguments
         try process.run()
+        ActiveSubprocessRegistry.shared.register(process)
+        defer { ActiveSubprocessRegistry.shared.unregister(process) }
+        while process.isRunning {
+            if Task.isCancelled {
+                process.terminate()
+                let deadline = Date().addingTimeInterval(2.0)
+                while process.isRunning && Date() < deadline {
+                    Thread.sleep(forTimeInterval: 0.02)
+                }
+                if process.isRunning {
+                    kill(process.processIdentifier, SIGKILL)
+                }
+                process.waitUntilExit()
+                throw CancellationError()
+            }
+            Thread.sleep(forTimeInterval: 0.02)
+        }
         process.waitUntilExit()
+        try Task.checkCancellation()
         guard process.terminationStatus == 0 else {
             throw ArchiveError.archiveCommandFailed(process.terminationStatus)
         }
@@ -758,9 +776,21 @@ nonisolated struct ImageAnalysisProjectArchiveIO: Sendable {
 actor ImageAnalysisProjectArchiveService {
     static let shared = ImageAnalysisProjectArchiveService()
 
+    private let filesystemQueue: DispatchSerialQueue
+    nonisolated var unownedExecutor: UnownedSerialExecutor {
+        filesystemQueue.asUnownedSerialExecutor()
+    }
+
     private let io: ImageAnalysisProjectArchiveIO
 
-    init(io: ImageAnalysisProjectArchiveIO = .system) {
+    init(
+        filesystemQueue: DispatchSerialQueue = DispatchSerialQueue(
+            label: "com.aagedal.photo-agent.analysis-project-archive",
+            qos: .utility
+        ),
+        io: ImageAnalysisProjectArchiveIO = .system
+    ) {
+        self.filesystemQueue = filesystemQueue
         self.io = io
     }
 

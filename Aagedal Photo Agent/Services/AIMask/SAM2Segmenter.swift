@@ -67,12 +67,27 @@ nonisolated final class SAM2Segmenter: @unchecked Sendable {
     private weak var encodedImage: CIImage?
     private var encoding: MLFeatureProvider?
     private let context = CIContext(options: [.cacheIntermediates: false])
+    private var pressureRegistration: ImageMemoryCoordinator.Registration?
+
+    private init(memoryCoordinator: ImageMemoryCoordinator = .shared) {
+        pressureRegistration = memoryCoordinator.registerPressureEviction(level: .critical) { [weak self] in
+            self?.unloadModels()
+        }
+    }
 
     func unloadModels() {
         lock.withLock {
             models = nil
             encodedImage = nil
             encoding = nil
+        }
+    }
+
+    func evictEncodingIfImageDeallocated() {
+        lock.withLock {
+            if encodedImage == nil {
+                encoding = nil
+            }
         }
     }
 

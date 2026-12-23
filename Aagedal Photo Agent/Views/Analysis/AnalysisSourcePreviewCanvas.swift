@@ -570,6 +570,17 @@ struct AnalysisSourceThumbnail: View {
             removeKeyEventMonitor()
             removeContextClickMonitor()
             removeMiddleMouseMonitor()
+            pointer.clearHandlers()
+            sourceCGImage = nil
+            sourceImage = nil
+            image = nil
+            comparisonImage = nil
+            externalComparisonSourceCGImage = nil
+            externalComparisonLoupeCGImage = nil
+            comparisonLoupeDerivedCGImage = nil
+            loupeSourceCGImage = nil
+            zoomedImage = nil
+            inspectionViewCGImage = nil
         }
         .onChange(of: polygonFinishRequestID) {
             finishPolygonDraft()
@@ -2498,6 +2509,16 @@ private final class AnalysisPointerLocation {
     /// The annotation under the pointer when the context menu was opened; the menu's
     /// actions act on it rather than on whatever happened to be selected.
     var contextMenuAnnotationID: UUID?
+
+    func clearHandlers() {
+        hitTestAnnotation = nil
+        handleScrollEvent = nil
+        handleKeyEvent = nil
+        handleMiddleMouseEvent = nil
+        location = nil
+        middleMousePanStartInWindow = nil
+        contextMenuAnnotationID = nil
+    }
 }
 
 /// Reads the per-move sample so only this layer re-renders while the pointer moves.

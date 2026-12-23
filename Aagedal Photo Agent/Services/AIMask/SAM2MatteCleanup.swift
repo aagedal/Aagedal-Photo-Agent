@@ -140,6 +140,21 @@ nonisolated final class SAMAccumulationCache: @unchecked Sendable {
     private weak var image: CIImage?
     private var entries: [Key: [Float]] = [:]
     private var order: [Key] = []
+    private var pressureRegistration: ImageMemoryCoordinator.Registration?
+
+    private init(memoryCoordinator: ImageMemoryCoordinator = .shared) {
+        pressureRegistration = memoryCoordinator.registerPressureEviction(level: .warning) { [weak self] in
+            self?.clear()
+        }
+    }
+
+    func clear() {
+        lock.withLock {
+            image = nil
+            entries.removeAll()
+            order.removeAll()
+        }
+    }
 
     func logits(
         for image: CIImage,
@@ -148,7 +163,13 @@ nonisolated final class SAMAccumulationCache: @unchecked Sendable {
         size: AIMaskSelectionSize
     ) -> [Float]? {
         lock.withLock {
-            guard self.image === image else { return nil }
+            guard self.image === image else {
+                if self.image == nil {
+                    entries.removeAll()
+                    order.removeAll()
+                }
+                return nil
+            }
             return entries[Key(points: points, target: target, size: size)]
         }
     }

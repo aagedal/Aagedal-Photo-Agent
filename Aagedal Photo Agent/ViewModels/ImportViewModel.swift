@@ -238,9 +238,22 @@ nonisolated struct ImportExecutionSecurityScopeRequest: Equatable, Sendable {
 }
 
 nonisolated struct ImportExecutionSecurityScopeClaim: Equatable, Sendable {
+    let claimID: UUID
     let requestID: UUID
     let roots: [URL]
     let startedRoots: [URL]
+
+    init(
+        claimID: UUID = UUID(),
+        requestID: UUID,
+        roots: [URL],
+        startedRoots: [URL]
+    ) {
+        self.claimID = claimID
+        self.requestID = requestID
+        self.roots = roots
+        self.startedRoots = startedRoots
+    }
 }
 
 nonisolated enum ImportExecutionSecurityScopeAcquisition: Equatable, Sendable {
@@ -298,8 +311,10 @@ actor ImportExecutionSecurityScopeService {
             }
         }
 
-        activeStartedRoots[request.requestID] = startedRoots
+        let claimID = UUID()
+        activeStartedRoots[claimID] = startedRoots
         return .acquired(ImportExecutionSecurityScopeClaim(
+            claimID: claimID,
             requestID: request.requestID,
             roots: request.roots,
             startedRoots: startedRoots
@@ -309,7 +324,7 @@ actor ImportExecutionSecurityScopeService {
     func release(
         _ claim: ImportExecutionSecurityScopeClaim
     ) -> ImportExecutionSecurityScopeRelease {
-        let startedRoots = activeStartedRoots.removeValue(forKey: claim.requestID) ?? []
+        let startedRoots = activeStartedRoots.removeValue(forKey: claim.claimID) ?? []
         return ImportExecutionSecurityScopeRelease(
             requestID: claim.requestID,
             releasedRoots: releaseStartedRoots(startedRoots)
@@ -2434,7 +2449,7 @@ final class ImportViewModel {
             roots: [primarySourceURL] + additionalSourceURLs.map { Optional($0) } + [rawBaseURL]
         )
         let backupSecurityScopeRequest = ImportExecutionSecurityScopeRequest(
-            requestID: requestID,
+            requestID: UUID(),
             roots: backupDestinations.map { Optional($0.url) }
         )
         importRequestID = requestID

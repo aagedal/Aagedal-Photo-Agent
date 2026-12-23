@@ -100,6 +100,23 @@ fileprivate class ZoomController {
     @ObservationIgnored var stepVideoFrameAction: ((Int) -> Void)?
     @ObservationIgnored var seekVideoAction: ((Double) -> Void)?
 
+    /// Breaks strong closures registered by `FullScreenImageView` (which itself retains this
+    /// controller) so closing full screen releases the SwiftUI state and decoded full-res bitmaps.
+    func clearActions() {
+        toggleZoomAction = nil
+        scrollZoomAction = nil
+        toggleUIAction = nil
+        toggleScalingAction = nil
+        toggleFaceRectanglesAction = nil
+        toggleEditRenderingAction = nil
+        openComparisonAction = nil
+        isVideoActive = nil
+        toggleVideoPlayPauseAction = nil
+        toggleVideoMuteAction = nil
+        stepVideoFrameAction = nil
+        seekVideoAction = nil
+    }
+
     func toggleZoom(at location: CGPoint) {
         toggleZoomAction?(location)
     }
@@ -1568,6 +1585,7 @@ struct FullScreenImageView: View {
         .onDisappear {
             zoomController?.endHoldDisableEdits()
             zoomController?.endHoldBefore()
+            zoomController?.clearActions()
             renderGeneration += 1
             fullLoadTask?.cancel()
             phase05Task?.cancel()
@@ -1576,6 +1594,8 @@ struct FullScreenImageView: View {
             manualReloadTask?.cancel()
             cancelFitViewWarmTasks()
             cachedPresentationFacts = nil
+            currentImage = nil
+            originalCGImage = nil
             videoController.stop()
             imageCache.cancelForegroundEditedPreview()
             imageCache.clearFullRes()
@@ -4889,6 +4909,7 @@ struct FullScreenPresenter: ViewModifier {
         presenterState.returnWindow = nil
         presenterState.previousFirstResponder = nil
         presenterState.previousPresentationOptions = nil
+        presenterState.zoomController?.clearActions()
         presenterState.zoomController = nil
         presenterState.dismissalShouldRestoreFocus = true
 

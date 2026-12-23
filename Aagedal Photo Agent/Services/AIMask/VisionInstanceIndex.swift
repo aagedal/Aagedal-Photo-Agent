@@ -103,6 +103,20 @@ nonisolated final class VisionInstanceIndexCache: @unchecked Sendable {
     private let lock = NSLock()
     private weak var indexedImage: CIImage?
     private var indexes: [Model: VisionInstanceIndex] = [:]
+    private var pressureRegistration: ImageMemoryCoordinator.Registration?
+
+    private init(memoryCoordinator: ImageMemoryCoordinator = .shared) {
+        pressureRegistration = memoryCoordinator.registerPressureEviction(level: .warning) { [weak self] in
+            self?.clear()
+        }
+    }
+
+    func clear() {
+        lock.withLock {
+            indexedImage = nil
+            indexes.removeAll()
+        }
+    }
 
     func index(for image: CIImage, model: Model) throws -> VisionInstanceIndex {
         try lock.withLock {
