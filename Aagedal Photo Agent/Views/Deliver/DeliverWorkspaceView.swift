@@ -53,6 +53,16 @@ struct DeliverWorkspaceView: View {
         }
     }
 
+    private func defaultScopeForCurrentFolder() -> DeliverSelectionScope {
+        if browserViewModel.selectedImages.contains(where: \.isImageFile) {
+            return .selected
+        }
+        if browserViewModel.visibleImages.contains(where: { $0.isImageFile && $0.starRating.rawValue > 0 }) {
+            return .rated
+        }
+        return .allVisible
+    }
+
     private struct QueueSnapshot {
         let selectedCount: Int
         let ratedCount: Int
@@ -103,6 +113,9 @@ struct DeliverWorkspaceView: View {
 
             deliveryInspectorPane(snapshot: snapshot)
                 .frame(minWidth: 300, idealWidth: 340, maxWidth: 420, maxHeight: .infinity)
+        }
+        .onChange(of: browserViewModel.currentFolderURL) { _, _ in
+            scope = defaultScopeForCurrentFolder()
         }
         .background(Color(nsColor: .windowBackgroundColor))
     }
@@ -311,7 +324,7 @@ struct DeliverWorkspaceView: View {
                 // FTP Upload Card
                 GroupBox("FTP Upload") {
                     VStack(alignment: .leading, spacing: 8) {
-                        Text("Upload the queued photos directly to a configured agency or client FTP/SFTP destination.")
+                        Text("Upload the queued photos directly to a configured agency or client FTP/FTPS destination.")
                             .font(.caption)
                             .foregroundStyle(.secondary)
 

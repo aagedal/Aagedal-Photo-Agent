@@ -2945,8 +2945,12 @@ final class MetadataViewModel {
                 // A pending draft is the photo's record until it is written. Apply the same batch
                 // change to it (keeping it pending) so a later Write All cannot revert this write.
                 if let draftMutation, let writeFolderURL {
-                    let pendingNames = Set(await self.sidecarService.imagesWithPendingChanges(in: writeFolderURL)
-                        .map(\.lastPathComponent))
+                    let targetSidecars = await self.sidecarService.loadSidecars(for: urls, in: writeFolderURL)
+                    let pendingNames = Set(
+                        targetSidecars.values
+                            .filter(\.pendingChanges)
+                            .map(\.sourceFile)
+                    )
                     let draftURLs = urls.filter { pendingNames.contains($0.lastPathComponent) }
                     if !draftURLs.isEmpty {
                         let failure = await self.saveBatchSidecars(folderURL: writeFolderURL, pendingChanges: true,
@@ -5557,6 +5561,13 @@ final class MetadataViewModel {
             var skipped = 0
             var geocoded = 0
             var failed = 0
+            let pendingTargetNames: Set<String>
+            if let writeFolderURL {
+                let loaded = await self.sidecarService.loadSidecars(for: targetURLs, in: writeFolderURL)
+                pendingTargetNames = Set(loaded.values.filter(\.pendingChanges).map(\.sourceFile))
+            } else {
+                pendingTargetNames = []
+            }
 
             for url in targetURLs {
                 if Task.isCancelled || self.geocodingRequestID != requestID { break }
@@ -5605,17 +5616,16 @@ final class MetadataViewModel {
                                 semantics: .merge
                             )
                             if written.target == .embedded {
-                                _ = await self.mirrorEmbeddedStateToExistingSidecars(for: [url])
+                                let mirrorReport = await self.mirrorEmbeddedStateToExistingSidecars(for: [url])
+                                if let mirrorMessage = mirrorReport.message {
+                                    self.saveError = mirrorMessage
+                                }
                             }
-                            if let writeFolderURL {
-                                let pendingNames = Set(
-                                    await self.sidecarService.imagesWithPendingChanges(in: writeFolderURL)
-                                        .map(\.lastPathComponent)
-                                )
-                                if pendingNames.contains(url.lastPathComponent) {
-                                    var fallback = meta
-                                    fallback.cameraRaw = nil
-                                    _ = try? await self.sidecarService.updateMetadataSerialized(
+                            if let writeFolderURL, pendingTargetNames.contains(url.lastPathComponent) {
+                                var fallback = meta
+                                fallback.cameraRaw = nil
+                                do {
+                                    _ = try await self.sidecarService.updateMetadataSerialized(
                                         for: url,
                                         in: writeFolderURL,
                                         fallback: fallback,
@@ -5625,6 +5635,8 @@ final class MetadataViewModel {
                                         if let city = result.city { draft.city = city }
                                         if let country = result.country { draft.country = country }
                                     }
+                                } catch {
+                                    self.saveError = "Geocoded \(url.lastPathComponent), but its pending draft could not be updated: \(error.localizedDescription)"
                                 }
                             }
                         }
@@ -6366,7 +6378,8 @@ final class MetadataViewModel {
     /// later Write All cannot revert the paste. Photos without a pending draft are untouched.
     func applyPastedIPTCToPendingDrafts(_ copied: IPTCMetadata, urls: [URL], in folderURL: URL) async {
         guard !urls.isEmpty else { return }
-        let pendingNames = Set(await sidecarService.imagesWithPendingChanges(in: folderURL).map(\.lastPathComponent))
+        let targetSidecars = await sidecarService.loadSidecars(for: urls, in: folderURL)
+        let pendingNames = Set(targetSidecars.values.filter(\.pendingChanges).map(\.sourceFile))
         var pasted = copied
         pasted.cameraRaw = nil
         pasted.exifOrientation = nil
@@ -6543,44 +6556,7 @@ final class MetadataViewModel {
 
     var pendingFieldNames: [String] {
         guard let original = fieldComparisonMetadata else { return [] }
-        var names: [String] = []
-        if editingMetadata.title != original.title { names.append("Headline") }
-        if editingMetadata.description != original.description { names.append("Description") }
-        if editingMetadata.extendedDescription != original.extendedDescription { names.append("Extended Description") }
-        if editingMetadata.keywords != original.keywords { names.append("Keywords") }
-        if editingMetadata.personShown != original.personShown { names.append("Person Shown") }
-        if editingMetadata.organisationsShownNames != original.organisationsShownNames { names.append("Organisation Shown Name") }
-        if editingMetadata.organisationsShownCodes != original.organisationsShownCodes { names.append("Organisation Shown Code") }
-        if editingMetadata.sceneCodes != original.sceneCodes { names.append("Scene Code") }
-        if editingMetadata.subjectCodes != original.subjectCodes { names.append("Subject Code") }
-        if editingMetadata.mediaTopics != original.mediaTopics { names.append("Media Topic") }
-        if editingMetadata.genres != original.genres { names.append("Genre") }
-        if editingMetadata.copyright != original.copyright { names.append("Copyright") }
-        if editingMetadata.rightsUsageTerms != original.rightsUsageTerms { names.append("Rights Usage Terms") }
-        if editingMetadata.webStatementOfRights != original.webStatementOfRights { names.append("Web Statement of Rights") }
-        if editingMetadata.digitalImageGUID != original.digitalImageGUID { names.append("Digital Image GUID") }
-        if editingMetadata.imageSupplierImageID != original.imageSupplierImageID { names.append("Image Supplier Image ID") }
-        if editingMetadata.imageSuppliers != original.imageSuppliers { names.append("Image Supplier") }
-        if editingMetadata.jobId != original.jobId { names.append("Job ID") }
-        if editingMetadata.creators != original.creators { names.append("Creator") }
-        if editingMetadata.creatorJobTitle != original.creatorJobTitle { names.append("Creator Job Title") }
-        if editingMetadata.descriptionWriter != original.descriptionWriter { names.append("Description Writer") }
-        if editingMetadata.credit != original.credit { names.append("Credit") }
-        if editingMetadata.city != original.city { names.append("City") }
-        if editingMetadata.sublocation != original.sublocation { names.append("Sublocation") }
-        if editingMetadata.provinceState != original.provinceState { names.append("State / Province") }
-        if editingMetadata.country != original.country { names.append("Country") }
-        if editingMetadata.countryCode != original.countryCode { names.append("Country Code") }
-        if editingMetadata.event != original.event { names.append("Event") }
-        if editingMetadata.instructions != original.instructions { names.append("Instructions") }
-        if editingMetadata.source != original.source { names.append("Source") }
-        if editingMetadata.digitalSourceType != original.digitalSourceType { names.append("Digital Source Type") }
-        if editingMetadata.urgency != original.urgency { names.append("Urgency") }
-        if editingMetadata.rating != original.rating { names.append("Rating") }
-        if editingMetadata.label != original.label { names.append("Label") }
-        if editingMetadata.latitude != original.latitude || editingMetadata.longitude != original.longitude { names.append("GPS Coordinates") }
-        if editingMetadata.captureDate != original.captureDate { names.append("Capture Date") }
-        return names
+        return editingMetadata.changedFieldNames(from: original)
     }
 
     var showDiscardConfirmation = false

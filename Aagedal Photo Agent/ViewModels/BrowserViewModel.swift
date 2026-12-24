@@ -4681,45 +4681,30 @@ final class BrowserViewModel {
     }
 
 
+    /// Removes externally trashed photos (e.g., from Expanded Face Management) and ensures
+    /// derived browser indices/visible arrays stay consistent even if `suppressImagesCascade` is active.
+    func removeDeletedImages(_ trashedURLs: Set<URL>) {
+        guard !trashedURLs.isEmpty else { return }
+        let standardized = Set(trashedURLs.map(\.standardizedFileURL))
+        images.removeAll { standardized.contains($0.url.standardizedFileURL) }
+        selectedImageIDs.subtract(trashedURLs)
+        selectedImageIDs = selectedImageIDs.filter { !standardized.contains($0.standardizedFileURL) }
+        if suppressImagesCascade {
+            reindexAfterInventoryChange()
+        }
+    }
+
     // MARK: - Pending Status
 
     private func extractPendingFieldNames(from sidecar: MetadataSidecar?) -> [String] {
         guard let sidecar, sidecar.pendingChanges else { return [] }
         var names = sidecar.orientationDraft == nil ? [] : ["Orientation"]
         guard let original = sidecar.imageMetadataSnapshot else { return names }
-        let edited = sidecar.metadata
-        if edited.title != original.title { names.append("Headline") }
-        if edited.description != original.description { names.append("Description") }
-        if edited.extendedDescription != original.extendedDescription { names.append("Extended Description") }
-        if edited.keywords != original.keywords { names.append("Keywords") }
-        if edited.personShown != original.personShown { names.append("Person Shown") }
-        if edited.rating != original.rating { names.append("Rating") }
-        if edited.label != original.label { names.append("Label") }
-        if edited.copyright != original.copyright { names.append("Copyright") }
-        if edited.rightsUsageTerms != original.rightsUsageTerms { names.append("Rights Usage Terms") }
-        if edited.webStatementOfRights != original.webStatementOfRights { names.append("Web Statement of Rights") }
-        if edited.digitalImageGUID != original.digitalImageGUID { names.append("Digital Image GUID") }
-        if edited.imageSupplierImageID != original.imageSupplierImageID { names.append("Image Supplier Image ID") }
-        if edited.imageSuppliers != original.imageSuppliers { names.append("Image Supplier") }
-        if edited.jobId != original.jobId { names.append("Job ID") }
-        if edited.creators != original.creators { names.append("Creator") }
-        if edited.creatorJobTitle != original.creatorJobTitle { names.append("Creator Job Title") }
-        if edited.descriptionWriter != original.descriptionWriter { names.append("Description Writer") }
-        if edited.credit != original.credit { names.append("Credit") }
-        if edited.city != original.city { names.append("City") }
-        if edited.sublocation != original.sublocation { names.append("Sublocation") }
-        if edited.provinceState != original.provinceState { names.append("State / Province") }
-        if edited.country != original.country { names.append("Country") }
-        if edited.countryCode != original.countryCode { names.append("Country Code") }
-        if edited.event != original.event { names.append("Event") }
-        if edited.instructions != original.instructions { names.append("Instructions") }
-        if edited.source != original.source { names.append("Source") }
-        if edited.digitalSourceType != original.digitalSourceType { names.append("Digital Source Type") }
-        if edited.urgency != original.urgency { names.append("Urgency") }
-        if edited.sceneCodes != original.sceneCodes { names.append("Scene Code") }
-        if edited.exifOrientation != original.exifOrientation, !names.contains("Orientation") { names.append("Orientation") }
-        if edited.latitude != original.latitude || edited.longitude != original.longitude { names.append("GPS Coordinates") }
-        if edited.captureDate != original.captureDate { names.append("Capture Date") }
+        for field in sidecar.metadata.changedFieldNames(from: original, includeOrientation: true) {
+            if !names.contains(field) {
+                names.append(field)
+            }
+        }
         return names
     }
 

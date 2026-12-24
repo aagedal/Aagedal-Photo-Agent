@@ -1917,8 +1917,7 @@ struct ContentView: View {
                     },
                     onClose: { setMainViewMode(.browser) },
                     onPhotosDeleted: { trashedURLs in
-                        browserViewModel.images.removeAll { trashedURLs.contains($0.url) }
-                        browserViewModel.selectedImageIDs.subtract(trashedURLs)
+                        browserViewModel.removeDeletedImages(trashedURLs)
                     },
                     onOpenFullScreen: { imageURL, highlightedFaceID in
                         browserViewModel.selectedImageIDs = [imageURL]
@@ -4212,8 +4211,16 @@ struct ContentView: View {
 
                     // Step 3: Sign — preserve history if source already had C2PA, unless the
                     // render redacts: the parent ingredient would embed the unredacted original.
+                    let sourceHasC2PA: Bool
+                    if image.hasC2PA {
+                        sourceHasC2PA = true
+                    } else {
+                        sourceHasC2PA = await Task.detached(priority: .userInitiated) {
+                            SwiftExifReadService.fileHasContentCredentials(at: image.url)
+                        }.value
+                    }
                     let signingMode = C2PARenderSigningMode.forRender(
-                        sourceHasC2PA: image.hasC2PA, renderedSettings: cameraRaw)
+                        sourceHasC2PA: sourceHasC2PA, renderedSettings: cameraRaw)
                     if signingMode == .signWithParentIngredient {
                         try await C2PASigningService.signWithParentIngredient(
                             imageURL: renderedURL,
@@ -4246,7 +4253,22 @@ struct ContentView: View {
                     // render so it can't be mistaken for (or delivered as) a signed copy.
                     // A metadata-incomplete render throws after finalizing, before returning.
                     if let unsigned = unsignedRenderURL ?? (error as? ExportMetadataIncompleteError)?.renderedURL {
-                        try? FileManager.default.removeItem(at: unsigned)
+                        do {
+                            try FileManager.default.removeItem(at: unsigned)
+                        } catch let cleanupError as NSError
+                            where cleanupError.domain == NSCocoaErrorDomain
+                                && cleanupError.code == NSFileNoSuchFileError {
+                            // Already removed.
+                        } catch {
+                            signFailures.append(.init(
+                                filename: unsigned.lastPathComponent,
+                                error: NSError(
+                                    domain: "RenderAndSignCleanup",
+                                    code: 1,
+                                    userInfo: [NSLocalizedDescriptionKey: "Signing failed and the unsigned file could not be removed from \(outputFolder.lastPathComponent): \(error.localizedDescription)"]
+                                )
+                            ))
+                        }
                     }
                     if cancelled { break }
                 }

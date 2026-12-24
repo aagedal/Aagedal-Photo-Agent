@@ -201,6 +201,7 @@ struct MetadataPanel: View {
     @State private var editorBuffers = MetadataEditorBufferRegistry()
     @State private var showingCaptionAutocomplete = false
     @State private var captionAutocompleteField: MetadataFieldID?
+    @State private var activeAutocompleteSeeds: [CaptionAutocompleteSeed] = []
     @State private var captionAutocompleteRestoreFocusKey: String?
     @State private var lastCaptionEditorFocusKey: String?
     @State private var quickListCreationTask: Task<Void, Never>?
@@ -824,6 +825,7 @@ struct MetadataPanel: View {
         // FocusState prevents the popover's search field from being mistaken for a caption editor.
         flushBufferedFields()
         captionAutocompleteField = field
+        activeAutocompleteSeeds = captionAutocompleteSeeds(for: field)
         captionAutocompleteRestoreFocusKey = key
         focusedField = nil
         showingCaptionAutocomplete = true
@@ -832,6 +834,7 @@ struct MetadataPanel: View {
 
     private func closeCaptionAutocomplete() {
         showingCaptionAutocomplete = false
+        activeAutocompleteSeeds = []
     }
 
     private func restoreCaptionAutocompleteFocus() {
@@ -3079,7 +3082,7 @@ struct MetadataPanel: View {
                             CaptionAutocompletePopover(
                                 field: field,
                                 currentMetadata: viewModel.editingMetadata,
-                                seeds: captionAutocompleteSeeds(for: field),
+                                seeds: activeAutocompleteSeeds,
                                 onApply: applyCaptionAutocompleteSuggestion,
                                 onClose: closeCaptionAutocomplete
                             )
