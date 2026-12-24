@@ -328,6 +328,10 @@ nonisolated final class AutomationOperationRegistry: Sendable {
         return lease
     }
 
+    func ensureStorageInitialized() throws {
+        try persistence.ensureLockInitialized()
+    }
+
     /// Only a released kernel lock proves abandonment. Missing evidence, legacy
     /// records, elapsed time and process IDs never establish that writes have stopped.
     /// Work is never replayed: uncertain effects always require explicit recovery.

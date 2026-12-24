@@ -69,16 +69,25 @@ actor AutomationOperationExecutionCoordinator {
                 work: @escaping Work) throws -> AutomationOperationRegistry.Record {
         guard accepting else { throw Failure.stopped }
         guard tasks.count < maximumConcurrentOperations else { throw Failure.capacity }
-        if ownerLease == nil { ownerLease = try registry.acquireOwnerLease(ownerID: ownerID) }
-        guard let ownerLease else { throw Failure.unresolved }
-        // Persist intent admission before enqueue, then persist its operation link before
-        // scheduling work. A failure at either boundary never schedules the closure.
+        // Run lease-independent admission before creating the operations directory or owner lease
+        // so rejected work never touches disk unnecessarily.
         try admission()
-        try managedAdmission(ownerLease)
-        let record = try registry.enqueue(kind: kind, ownerID: ownerID, operationID: operationID, ownerLease: ownerLease)
+        let activeLease: AutomationOperationPersistence.OwnerLease
+        if let existingLease = ownerLease {
+            activeLease = existingLease
+        } else {
+            let createdLease = try registry.acquireOwnerLease(ownerID: ownerID)
+            try registry.ensureStorageInitialized()
+            ownerLease = createdLease
+            activeLease = createdLease
+        }
+        // Persist managed intent admission before enqueue, then persist its operation link before
+        // scheduling work. A failure at either boundary never schedules the closure.
+        try managedAdmission(activeLease)
+        let record = try registry.enqueue(kind: kind, ownerID: ownerID, operationID: operationID, ownerLease: activeLease)
         do {
             try didEnqueue(record)
-            try managedDidEnqueue(record, ownerLease)
+            try managedDidEnqueue(record, activeLease)
         }
         catch {
             _ = try? registry.finish(record.id, ownerID: ownerID, outcome: .failed)
