@@ -83,6 +83,16 @@
 				</array>
 			</dict>
 		</dict>
+		<dict>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.utf8-plain-text</string>
+			</array>
+			<key>UTTypeDescription</key>
+			<string>Photo Agent Mission Preset</string>
+			<key>UTTypeIdentifier</key>
+			<string>com.aagedal.photo-agent.mission-preset</string>
+		</dict>
 	</array>
 	<key>NSHumanReadableCopyright</key>
 	<string>© 2026 Truls Aagedal</string>

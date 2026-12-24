@@ -4,6 +4,7 @@ struct ImportView: View {
     @Bindable var viewModel: ImportViewModel
     var templates: [MetadataTemplate]
     var thumbnailService: ThumbnailService
+    var settingsViewModel: SettingsViewModel
     /// Maximum height for the sheet (and the split-editor sub-sheet), so they don't
     /// span the full window height. `nil` leaves the height unconstrained.
     var maxSheetHeight: CGFloat?
@@ -15,7 +16,6 @@ struct ImportView: View {
         var id: String { rawValue }
     }
 
-    @State private var showAdditionalFields = false
     @State private var showAdvancedOptions = false
     /// Date group currently being edited in the shoot-split sheet.
     @State private var splitTarget: ImportDateGroup?
@@ -1516,7 +1516,44 @@ struct ImportView: View {
     @ViewBuilder
     private var metadataFields: some View {
         VStack(alignment: .leading, spacing: 6) {
-            // Headline reuses the import title from the Destination section
+            ForEach(settingsViewModel.visibleIPTCMetadataFieldsInOrder, id: \.self) { field in
+                metadataFieldView(for: field)
+            }
+
+            let structuredSections = settingsViewModel.visibleStructuredEditorialSections
+            if !structuredSections.isEmpty {
+                StructuredEditorialMetadataEditor(
+                    creatorContactInfo: $viewModel.configuration.metadata.creatorContactInfo,
+                    locationsCreated: $viewModel.configuration.metadata.locationsCreated,
+                    locationsShown: $viewModel.configuration.metadata.locationsShown,
+                    visibleSections: structuredSections,
+                    onChange: {},
+                    onCommit: {}
+                )
+            }
+
+            // Digital Source Type (matches MetadataPanel.classificationSection)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Digital Source Type")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Picker("", selection: $viewModel.configuration.metadata.digitalSourceType) {
+                    Text("None").tag(nil as DigitalSourceType?)
+                    ForEach(DigitalSourceType.allCases, id: \.self) { type in
+                        Text(type.displayName).tag(type as DigitalSourceType?)
+                    }
+                }
+                .labelsHidden()
+            }
+            .metadataField(.digitalSourceType)
+        }
+    }
+
+    @ViewBuilder
+    private func metadataFieldView(for field: MetadataFieldID) -> some View {
+        switch field {
+        case .headline:
+            // Headline reuses the import title from the Import Name section
             HStack(spacing: 4) {
                 Text("Headline")
                     .font(.caption)
@@ -1525,7 +1562,9 @@ struct ImportView: View {
                     .font(.caption2)
                     .foregroundStyle(.tertiary)
             }
+            .metadataField(.headline)
 
+        case .description:
             VStack(alignment: .leading, spacing: 2) {
                 Text("Description")
                     .font(.caption)
@@ -1540,7 +1579,9 @@ struct ImportView: View {
                 .userResizableHeight(key: "import.description", defaultHeight: 68)
                 .overlay(RoundedRectangle(cornerRadius: 5).stroke(.quaternary))
             }
+            .metadataField(.description)
 
+        case .extendedDescription:
             VStack(alignment: .leading, spacing: 2) {
                 Text("Extended Description")
                     .font(.caption)
@@ -1555,37 +1596,51 @@ struct ImportView: View {
                 .userResizableHeight(key: "import.extendedDescription", defaultHeight: 68)
                 .overlay(RoundedRectangle(cornerRadius: 5).stroke(.quaternary))
             }
+            .metadataField(.extendedDescription)
 
+        case .keywords:
             KeywordsEditor(
                 label: "Keywords",
                 keywords: $viewModel.configuration.metadata.keywords
             )
+            .metadataField(.keywords)
 
+        case .personShown:
             KeywordsEditor(
                 label: "Person Shown",
                 keywords: $viewModel.configuration.metadata.personShown
             )
+            .metadataField(.personShown)
 
+        case .organisationShownName:
             KeywordsEditor(
                 label: "Organisation Shown Name",
                 keywords: $viewModel.configuration.metadata.organisationsShownNames
             )
+            .metadataField(.organisationShownName)
 
+        case .organisationShownCode:
             KeywordsEditor(
                 label: "Organisation Shown Code",
                 keywords: $viewModel.configuration.metadata.organisationsShownCodes
             )
+            .metadataField(.organisationShownCode)
 
+        case .sceneCode:
             KeywordsEditor(
                 label: "Scene Code",
                 keywords: $viewModel.configuration.metadata.sceneCodes
             )
+            .metadataField(.sceneCode)
 
+        case .subjectCode:
             KeywordsEditor(
                 label: "Subject Code",
                 keywords: $viewModel.configuration.metadata.subjectCodes
             )
+            .metadataField(.subjectCode)
 
+        case .mediaTopic:
             KeywordsEditor(
                 label: "Media Topic",
                 keywords: Binding(
@@ -1597,7 +1652,9 @@ struct ImportView: View {
                     }
                 )
             )
+            .metadataField(.mediaTopic)
 
+        case .genre:
             KeywordsEditor(
                 label: "Genre",
                 keywords: Binding(
@@ -1609,7 +1666,9 @@ struct ImportView: View {
                     }
                 )
             )
+            .metadataField(.genre)
 
+        case .copyright:
             EditableTextField(
                 label: "Copyright",
                 text: Binding(
@@ -1617,7 +1676,19 @@ struct ImportView: View {
                     set: { viewModel.configuration.metadata.copyright = $0.isEmpty ? nil : $0 }
                 )
             )
+            .metadataField(.copyright)
 
+        case .creator:
+            EditableTextField(
+                label: "Creator",
+                text: Binding(
+                    get: { viewModel.configuration.metadata.creator ?? "" },
+                    set: { viewModel.configuration.metadata.creator = $0.isEmpty ? nil : $0 }
+                )
+            )
+            .metadataField(.creator)
+
+        case .rightsUsageTerms:
             VStack(alignment: .leading, spacing: 2) {
                 Text("Rights Usage Terms")
                     .font(.caption)
@@ -1632,7 +1703,9 @@ struct ImportView: View {
                 .userResizableHeight(key: "import.rightsUsageTerms", defaultHeight: 68)
                 .overlay(RoundedRectangle(cornerRadius: 5).stroke(.quaternary))
             }
+            .metadataField(.rightsUsageTerms)
 
+        case .webStatementOfRights:
             EditableTextField(
                 label: "Web Statement of Rights",
                 text: Binding(
@@ -1640,7 +1713,9 @@ struct ImportView: View {
                     set: { viewModel.configuration.metadata.webStatementOfRights = $0.isEmpty ? nil : $0 }
                 )
             )
+            .metadataField(.webStatementOfRights)
 
+        case .digitalImageGUID:
             EditableTextField(
                 label: "Digital Image GUID",
                 text: Binding(
@@ -1648,7 +1723,9 @@ struct ImportView: View {
                     set: { viewModel.configuration.metadata.digitalImageGUID = $0.isEmpty ? nil : $0 }
                 )
             )
+            .metadataField(.digitalImageGUID)
 
+        case .imageSupplierImageID:
             EditableTextField(
                 label: "Image Supplier Image ID",
                 text: Binding(
@@ -1656,7 +1733,16 @@ struct ImportView: View {
                     set: { viewModel.configuration.metadata.imageSupplierImageID = $0.isEmpty ? nil : $0 }
                 )
             )
+            .metadataField(.imageSupplierImageID)
 
+        case .imageSupplier:
+            ImageSupplierMetadataEditor(
+                suppliers: $viewModel.configuration.metadata.imageSuppliers,
+                onChange: {},
+                onCommit: {}
+            )
+
+        case .jobId:
             EditableTextField(
                 label: "Job ID",
                 text: Binding(
@@ -1664,21 +1750,19 @@ struct ImportView: View {
                     set: { viewModel.configuration.metadata.jobId = $0.isEmpty ? nil : $0 }
                 )
             )
+            .metadataField(.jobId)
 
-            // Digital Source Type
-            VStack(alignment: .leading, spacing: 2) {
-                Text("Digital Source Type")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                Picker("", selection: $viewModel.configuration.metadata.digitalSourceType) {
-                    Text("None").tag(nil as DigitalSourceType?)
-                    ForEach(DigitalSourceType.allCases, id: \.self) { type in
-                        Text(type.displayName).tag(type as DigitalSourceType?)
-                    }
-                }
-                .labelsHidden()
-            }
+        case .dateCreated:
+            EditableTextField(
+                label: "Date Created",
+                text: Binding(
+                    get: { viewModel.configuration.metadata.dateCreated ?? "" },
+                    set: { viewModel.configuration.metadata.dateCreated = $0.isEmpty ? nil : $0 }
+                )
+            )
+            .metadataField(.dateCreated)
 
+        case .urgency:
             VStack(alignment: .leading, spacing: 2) {
                 Text("Urgency")
                     .font(.caption)
@@ -1696,128 +1780,132 @@ struct ImportView: View {
                 }
                 .labelsHidden()
             }
+            .metadataField(.urgency)
 
-            // Additional fields
-            DisclosureGroup("Additional Fields", isExpanded: $showAdditionalFields) {
-                VStack(alignment: .leading, spacing: 6) {
-                    EditableTextField(
-                        label: "Creator",
-                        text: Binding(
-                            get: { viewModel.configuration.metadata.creator ?? "" },
-                            set: { viewModel.configuration.metadata.creator = $0.isEmpty ? nil : $0 }
-                        )
-                    )
+        case .creatorJobTitle:
+            EditableTextField(
+                label: "Creator Job Title",
+                text: Binding(
+                    get: { viewModel.configuration.metadata.creatorJobTitle ?? "" },
+                    set: { viewModel.configuration.metadata.creatorJobTitle = $0.isEmpty ? nil : $0 }
+                )
+            )
+            .metadataField(.creatorJobTitle)
 
-                    EditableTextField(
-                        label: "Creator Job Title",
-                        text: Binding(
-                            get: { viewModel.configuration.metadata.creatorJobTitle ?? "" },
-                            set: { viewModel.configuration.metadata.creatorJobTitle = $0.isEmpty ? nil : $0 }
-                        )
-                    )
+        case .descriptionWriter:
+            EditableTextField(
+                label: "Description Writer",
+                text: Binding(
+                    get: { viewModel.configuration.metadata.descriptionWriter ?? "" },
+                    set: { viewModel.configuration.metadata.descriptionWriter = $0.isEmpty ? nil : $0 }
+                )
+            )
+            .metadataField(.descriptionWriter)
 
-                    EditableTextField(
-                        label: "Description Writer",
-                        text: Binding(
-                            get: { viewModel.configuration.metadata.descriptionWriter ?? "" },
-                            set: { viewModel.configuration.metadata.descriptionWriter = $0.isEmpty ? nil : $0 }
-                        )
-                    )
+        case .credit:
+            EditableTextField(
+                label: "Credit",
+                text: Binding(
+                    get: { viewModel.configuration.metadata.credit ?? "" },
+                    set: { viewModel.configuration.metadata.credit = $0.isEmpty ? nil : $0 }
+                )
+            )
+            .metadataField(.credit)
 
-                    EditableTextField(
-                        label: "Credit",
-                        text: Binding(
-                            get: { viewModel.configuration.metadata.credit ?? "" },
-                            set: { viewModel.configuration.metadata.credit = $0.isEmpty ? nil : $0 }
-                        )
-                    )
+        case .source:
+            EditableTextField(
+                label: "Source",
+                text: Binding(
+                    get: { viewModel.configuration.metadata.source ?? "" },
+                    set: { viewModel.configuration.metadata.source = $0.isEmpty ? nil : $0 }
+                )
+            )
+            .metadataField(.source)
 
-                    EditableTextField(
-                        label: "Source",
-                        text: Binding(
-                            get: { viewModel.configuration.metadata.source ?? "" },
-                            set: { viewModel.configuration.metadata.source = $0.isEmpty ? nil : $0 }
-                        )
-                    )
+        case .city:
+            EditableTextField(
+                label: "City",
+                text: Binding(
+                    get: { viewModel.configuration.metadata.city ?? "" },
+                    set: { viewModel.configuration.metadata.city = $0.isEmpty ? nil : $0 }
+                )
+            )
+            .metadataField(.city)
 
-                    EditableTextField(
-                        label: "Date Created",
-                        text: Binding(
-                            get: { viewModel.configuration.metadata.dateCreated ?? "" },
-                            set: { viewModel.configuration.metadata.dateCreated = $0.isEmpty ? nil : $0 }
-                        )
-                    )
+        case .sublocation:
+            EditableTextField(
+                label: "Sublocation",
+                text: Binding(
+                    get: { viewModel.configuration.metadata.sublocation ?? "" },
+                    set: { viewModel.configuration.metadata.sublocation = $0.isEmpty ? nil : $0 }
+                )
+            )
+            .metadataField(.sublocation)
 
-                    EditableTextField(
-                        label: "City",
-                        text: Binding(
-                            get: { viewModel.configuration.metadata.city ?? "" },
-                            set: { viewModel.configuration.metadata.city = $0.isEmpty ? nil : $0 }
-                        )
-                    )
+        case .provinceState:
+            EditableTextField(
+                label: "State / Province",
+                text: Binding(
+                    get: { viewModel.configuration.metadata.provinceState ?? "" },
+                    set: { viewModel.configuration.metadata.provinceState = $0.isEmpty ? nil : $0 }
+                )
+            )
+            .metadataField(.provinceState)
 
-                    EditableTextField(
-                        label: "Sublocation",
-                        text: Binding(
-                            get: { viewModel.configuration.metadata.sublocation ?? "" },
-                            set: { viewModel.configuration.metadata.sublocation = $0.isEmpty ? nil : $0 }
-                        )
-                    )
+        case .country:
+            EditableTextField(
+                label: "Country",
+                text: Binding(
+                    get: { viewModel.configuration.metadata.country ?? "" },
+                    set: { viewModel.configuration.metadata.country = $0.isEmpty ? nil : $0 }
+                )
+            )
+            .metadataField(.country)
 
-                    EditableTextField(
-                        label: "State / Province",
-                        text: Binding(
-                            get: { viewModel.configuration.metadata.provinceState ?? "" },
-                            set: { viewModel.configuration.metadata.provinceState = $0.isEmpty ? nil : $0 }
-                        )
-                    )
-
-                    EditableTextField(
-                        label: "Country",
-                        text: Binding(
-                            get: { viewModel.configuration.metadata.country ?? "" },
-                            set: { viewModel.configuration.metadata.country = $0.isEmpty ? nil : $0 }
-                        )
-                    )
-
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Country Code")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                        Picker("", selection: $viewModel.configuration.metadata.countryCode) {
-                            Text("None").tag(nil as String?)
-                            if let current = viewModel.configuration.metadata.countryCode,
-                               !ISO3166Country.isValidAlpha3(current) {
-                                Text("Unknown code (\(current))").tag(current as String?)
-                            }
-                            ForEach(ISO3166Country.all.sorted {
-                                $0.localizedName().localizedStandardCompare($1.localizedName()) == .orderedAscending
-                            }) { country in
-                                Text("\(country.localizedName()) (\(country.alpha3))")
-                                    .tag(country.alpha3 as String?)
-                            }
-                        }
-                        .labelsHidden()
+        case .countryCode:
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Country Code")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Picker("", selection: $viewModel.configuration.metadata.countryCode) {
+                    Text("None").tag(nil as String?)
+                    if let current = viewModel.configuration.metadata.countryCode,
+                       !ISO3166Country.isValidAlpha3(current) {
+                        Text("Unknown code (\(current))").tag(current as String?)
                     }
-
-                    EditableTextField(
-                        label: "Event",
-                        text: Binding(
-                            get: { viewModel.configuration.metadata.event ?? "" },
-                            set: { viewModel.configuration.metadata.event = $0.isEmpty ? nil : $0 }
-                        )
-                    )
-
-                    EditableTextField(
-                        label: "Instructions",
-                        text: Binding(
-                            get: { viewModel.configuration.metadata.instructions ?? "" },
-                            set: { viewModel.configuration.metadata.instructions = $0.isEmpty ? nil : $0 }
-                        )
-                    )
+                    ForEach(ISO3166Country.all.sorted {
+                        $0.localizedName().localizedStandardCompare($1.localizedName()) == .orderedAscending
+                    }) { country in
+                        Text("\(country.localizedName()) (\(country.alpha3))")
+                            .tag(country.alpha3 as String?)
+                    }
                 }
-                .padding(.top, 4)
+                .labelsHidden()
             }
+            .metadataField(.countryCode)
+
+        case .event:
+            EditableTextField(
+                label: "Event",
+                text: Binding(
+                    get: { viewModel.configuration.metadata.event ?? "" },
+                    set: { viewModel.configuration.metadata.event = $0.isEmpty ? nil : $0 }
+                )
+            )
+            .metadataField(.event)
+
+        case .instructions:
+            EditableTextField(
+                label: "Instructions",
+                text: Binding(
+                    get: { viewModel.configuration.metadata.instructions ?? "" },
+                    set: { viewModel.configuration.metadata.instructions = $0.isEmpty ? nil : $0 }
+                )
+            )
+            .metadataField(.instructions)
+
+        case .digitalSourceType:
+            EmptyView()
         }
     }
 

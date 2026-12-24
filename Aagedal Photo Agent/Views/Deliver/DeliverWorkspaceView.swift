@@ -24,6 +24,7 @@ struct DeliverWorkspaceView: View {
     let onInspectInReview: (URL) -> Void
 
     @State private var scope: DeliverSelectionScope
+    @State private var hasManualScopeSelection = false
 
     init(
         browserViewModel: BrowserViewModel,
@@ -44,20 +45,24 @@ struct DeliverWorkspaceView: View {
         self.onUploadFTP = onUploadFTP
         self.onInspectInReview = onInspectInReview
 
-        let hasSelected = browserViewModel.selectedImages.contains(where: \.isImageFile)
+        let allVisible = browserViewModel.visibleImages.filter(\.isImageFile)
+        let selectedIDs = browserViewModel.selectedImageIDs
+        let hasSelected = allVisible.contains { selectedIDs.contains($0.url) }
         if hasSelected {
             _scope = State(initialValue: .selected)
         } else {
-            let hasRated = browserViewModel.visibleImages.contains { $0.isImageFile && $0.starRating.rawValue > 0 }
+            let hasRated = allVisible.contains { $0.starRating.rawValue > 0 }
             _scope = State(initialValue: hasRated ? .rated : .allVisible)
         }
     }
 
     private func defaultScopeForCurrentFolder() -> DeliverSelectionScope {
-        if browserViewModel.selectedImages.contains(where: \.isImageFile) {
+        let allVisible = browserViewModel.visibleImages.filter(\.isImageFile)
+        let selectedIDs = browserViewModel.selectedImageIDs
+        if allVisible.contains(where: { selectedIDs.contains($0.url) }) {
             return .selected
         }
-        if browserViewModel.visibleImages.contains(where: { $0.isImageFile && $0.starRating.rawValue > 0 }) {
+        if allVisible.contains(where: { $0.starRating.rawValue > 0 }) {
             return .rated
         }
         return .allVisible
@@ -76,7 +81,8 @@ struct DeliverWorkspaceView: View {
 
     private func computeSnapshot() -> QueueSnapshot {
         let allVisible = browserViewModel.visibleImages.filter(\.isImageFile)
-        let selected = browserViewModel.selectedImages.filter(\.isImageFile)
+        let selectedIDs = browserViewModel.selectedImageIDs
+        let selected = allVisible.filter { selectedIDs.contains($0.url) }
         let rated = allVisible.filter { $0.starRating.rawValue > 0 }
         let target: [ImageFile]
         switch scope {
@@ -115,7 +121,15 @@ struct DeliverWorkspaceView: View {
                 .frame(minWidth: 300, idealWidth: 340, maxWidth: 420, maxHeight: .infinity)
         }
         .onChange(of: browserViewModel.currentFolderURL) { _, _ in
-            scope = defaultScopeForCurrentFolder()
+            hasManualScopeSelection = false
+            if !browserViewModel.isLoading {
+                scope = defaultScopeForCurrentFolder()
+            }
+        }
+        .onChange(of: browserViewModel.isLoading) { wasLoading, isLoading in
+            if wasLoading, !isLoading, !hasManualScopeSelection {
+                scope = defaultScopeForCurrentFolder()
+            }
         }
         .background(Color(nsColor: .windowBackgroundColor))
     }
@@ -135,7 +149,15 @@ struct DeliverWorkspaceView: View {
 
                 Spacer()
 
-                Picker("Scope", selection: $scope) {
+                Picker("Scope", selection: Binding(
+                    get: { scope },
+                    set: { newValue in
+                        if newValue != scope {
+                            scope = newValue
+                            hasManualScopeSelection = true
+                        }
+                    }
+                )) {
                     Text("Selected (\(snapshot.selectedCount))").tag(DeliverSelectionScope.selected)
                     Text("Rated ★+ (\(snapshot.ratedCount))").tag(DeliverSelectionScope.rated)
                     Text("All (\(snapshot.allVisibleCount))").tag(DeliverSelectionScope.allVisible)

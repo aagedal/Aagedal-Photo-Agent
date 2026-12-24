@@ -1343,4 +1343,111 @@ struct PlannedMissionTests {
         #expect(reconciled.scheduledEnd == rescheduledEnd)
         await store.flushPendingSave()
     }
+
+    @Test("MissionPlanStore merges pre-load quick preset edits against persisted disk presets")
+    @MainActor
+    func missionPlanStoreMergesPreLoadQuickPresetEdits() async throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("PresetPreLoadMerge-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let storeFile = tempDir.appendingPathComponent("mission_plans.json")
+        let presetA = QuickMissionPreset(title: "Disk Preset A", durationMinutes: 90)
+        let presetB = QuickMissionPreset(title: "Disk Preset B", durationMinutes: 120)
+        let presetC = QuickMissionPreset(title: "Pre-load New Preset", durationMinutes: 60)
+
+        // Seed disk with presetA and presetB
+        let seedStore = MissionPlanStore(storageURL: storeFile)
+        await seedStore.loadIfNeeded()
+        for existing in seedStore.quickPresets {
+            seedStore.deleteQuickPreset(id: existing.id)
+        }
+        seedStore.upsertQuickPreset(presetA)
+        seedStore.upsertQuickPreset(presetB)
+        await seedStore.flushPendingSave()
+
+        // Mutate before loadIfNeeded() completes: edit A, delete B, add C
+        let freshStore = MissionPlanStore(storageURL: storeFile)
+        var editedA = presetA
+        editedA.title = "Disk Preset A (Edited)"
+        freshStore.upsertQuickPreset(editedA)
+        freshStore.deleteQuickPreset(id: presetB.id)
+        freshStore.upsertQuickPreset(presetC)
+        await freshStore.loadIfNeeded()
+        await freshStore.flushPendingSave()
+
+        #expect(freshStore.quickPresets.map(\.id) == [presetA.id, presetC.id])
+        #expect(freshStore.quickPresets.first?.title == "Disk Preset A (Edited)")
+
+        // Explicit reset before load discards disk presets and keeps defaults + post-reset additions
+        let resetStore = MissionPlanStore(storageURL: storeFile)
+        let postResetPreset = QuickMissionPreset(title: "After Reset", durationMinutes: 45)
+        resetStore.resetQuickPresetsToDefaults()
+        resetStore.upsertQuickPreset(postResetPreset)
+        await resetStore.loadIfNeeded()
+        await resetStore.flushPendingSave()
+
+        #expect(resetStore.quickPresets.map(\.id) == QuickMissionPreset.defaults.map(\.id) + [postResetPreset.id])
+    }
+
+    @Test("QuickMissionPreset.makeMission respects DST wall-clock endDate")
+    func quickMissionPresetMakeMissionRespectsDSTWallClockEndDate() throws {
+        var osloCalendar = Calendar(identifier: .gregorian)
+        osloCalendar.timeZone = try #require(TimeZone(identifier: "Europe/Oslo"))
+
+        let preset = QuickMissionPreset(
+            title: "Early Shift",
+            durationMinutes: 180,
+            keywords: ["news"]
+        )
+
+        // Fall-back day (2026-10-25 in Europe/Oslo): 01:00 + 3h wall-clock = 04:00 (4 elapsed hours)
+        let fallDay = try #require(osloCalendar.date(from: DateComponents(year: 2026, month: 10, day: 25)))
+        let fallStart = MissionTrackLayouter.wallClockDate(onDayStart: fallDay, minuteOffset: 60, calendar: osloCalendar)
+        let fallEnd = MissionTrackLayouter.wallClockDate(
+            onDayStart: fallDay,
+            minuteOffset: min(24 * 60, 60 + preset.clampedDurationMinutes),
+            calendar: osloCalendar
+        )
+        let fallMission = preset.makeMission(startDate: fallStart, endDate: fallEnd)
+        #expect(osloCalendar.component(.hour, from: fallMission.startDate) == 1)
+        #expect(osloCalendar.component(.hour, from: fallMission.endDate) == 4)
+        #expect(fallMission.endDate == fallEnd)
+
+        // Spring-forward day (2026-03-29 in Europe/Oslo): 01:00 + 3h wall-clock = 04:00 (2 elapsed hours)
+        let springDay = try #require(osloCalendar.date(from: DateComponents(year: 2026, month: 3, day: 29)))
+        let springStart = MissionTrackLayouter.wallClockDate(onDayStart: springDay, minuteOffset: 60, calendar: osloCalendar)
+        let springEnd = MissionTrackLayouter.wallClockDate(
+            onDayStart: springDay,
+            minuteOffset: min(24 * 60, 60 + preset.clampedDurationMinutes),
+            calendar: osloCalendar
+        )
+        let springMission = preset.makeMission(startDate: springStart, endDate: springEnd)
+        #expect(osloCalendar.component(.hour, from: springMission.startDate) == 1)
+        #expect(osloCalendar.component(.hour, from: springMission.endDate) == 4)
+        #expect(springMission.endDate == springEnd)
+    }
+
+    @Test("Deliver, Planning, and Analysis suppress hidden-selection commands appropriately")
+    func workspaceHiddenSelectionCommandSuppression() {
+        // Deliver suppresses mutation commands against the hidden Browser selection
+        #expect(MainViewMode.deliver.suppressesHiddenSelectionCommand(.deleteSelected))
+        #expect(MainViewMode.deliver.suppressesHiddenSelectionCommand(.setRating(.five)))
+        #expect(MainViewMode.deliver.suppressesHiddenSelectionCommand(.pasteIPTCMetadata))
+
+        // Planning suppresses hidden-folder export/upload/navigation commands
+        #expect(MainViewMode.planning.suppressesHiddenSelectionCommand(.uploadSelected))
+        #expect(MainViewMode.planning.suppressesHiddenSelectionCommand(.renderSelected))
+        #expect(MainViewMode.planning.suppressesHiddenSelectionCommand(.openInExternalEditor))
+        #expect(MainViewMode.planning.suppressesHiddenSelectionCommand(.selectNextImage))
+        #expect(MainViewMode.planning.suppressesHiddenSelectionCommand(.selectPreviousImage))
+
+        // Analysis suppresses hidden-folder export/upload commands while keeping adjacent image navigation
+        #expect(MainViewMode.imageAnalysis.suppressesHiddenSelectionCommand(.uploadSelected))
+        #expect(MainViewMode.imageAnalysis.suppressesHiddenSelectionCommand(.renderSelected))
+        #expect(MainViewMode.imageAnalysis.suppressesHiddenSelectionCommand(.writeAllPendingMetadata))
+        #expect(!MainViewMode.imageAnalysis.suppressesHiddenSelectionCommand(.selectNextImage))
+        #expect(!MainViewMode.imageAnalysis.suppressesHiddenSelectionCommand(.selectPreviousImage))
+    }
 }

@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// Pure mission-clip transformations shared by timeline/sidebar context menus and keyboard shortcuts.
 enum PlanningMissionActions {
@@ -693,12 +694,18 @@ struct PlanningSidebarView: View {
 
     private func schedulePreset(_ preset: QuickMissionPreset, onDay day: Date, startMinute: Int = 12 * 60) {
         let dayStart = calendar.startOfDay(for: day)
+        let clampedStart = min(max(0, startMinute), 24 * 60 - 15)
         let start = MissionTrackLayouter.wallClockDate(
             onDayStart: dayStart,
-            minuteOffset: startMinute,
+            minuteOffset: clampedStart,
             calendar: calendar
         )
-        let created = preset.makeMission(startDate: start)
+        let end = MissionTrackLayouter.wallClockDate(
+            onDayStart: dayStart,
+            minuteOffset: min(24 * 60, clampedStart + preset.clampedDurationMinutes),
+            calendar: calendar
+        )
+        let created = preset.makeMission(startDate: start, endDate: end)
         store.upsert(created)
         state.selectedMissionID = created.id
     }
@@ -750,7 +757,16 @@ struct PlanningSidebarView: View {
         }
         .onDrag {
             state.draggingPreset = preset
-            return NSItemProvider(object: preset.dragPayload as NSString)
+            let provider = NSItemProvider()
+            let data = Data(preset.dragPayload.utf8)
+            provider.registerDataRepresentation(
+                forTypeIdentifier: UTType.photoAgentMissionPreset.identifier,
+                visibility: .ownProcess
+            ) { completion in
+                completion(data, nil)
+                return nil
+            }
+            return provider
         }
         .help("Click to add on first visible day, or drag onto any day track in the timeline")
         .contextMenu {
@@ -952,12 +968,12 @@ struct PlanningWorkspaceView: View {
             minuteOffset: clampedStart,
             calendar: calendar
         )
-        let maxEnd = calendar.date(byAdding: .day, value: 1, to: dayStart)
-            ?? dayStart.addingTimeInterval(24 * 3600)
-        var created = preset.makeMission(startDate: startDate)
-        if created.endDate > maxEnd {
-            created.endDate = max(startDate.addingTimeInterval(15 * 60), maxEnd)
-        }
+        let endDate = MissionTrackLayouter.wallClockDate(
+            onDayStart: dayStart,
+            minuteOffset: min(24 * 60, clampedStart + preset.clampedDurationMinutes),
+            calendar: calendar
+        )
+        let created = preset.makeMission(startDate: startDate, endDate: endDate)
         store.upsert(created)
         state.selectedMissionID = created.id
     }

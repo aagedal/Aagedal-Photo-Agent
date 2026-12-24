@@ -2547,3 +2547,84 @@ struct FTPUncategorizedFailureReasonTests {
         #expect(FTPService.FTPError.plainReason(forUncategorizedExit: 99)?.contains("stopped unexpectedly") == true)
     }
 }
+
+@Suite("FTPUploadView variable resolution")
+struct FTPUploadVariableResolutionTests {
+    @Test("Detects GPS place variable changes against unresolved metadata")
+    func detectsGPSPlaceChangesAgainstUnresolvedMetadata() async throws {
+        var meta = IPTCMetadata()
+        meta.latitude = 59.9139
+        meta.longitude = 10.7522
+        meta.city = "{gps:city}"
+        meta.country = "{gps:country}"
+        meta.title = "Static Headline"
+
+        let result = await FTPUploadView.resolveVariables(
+            in: meta,
+            filename: "DSC00001.JPG",
+            sequenceIndex: 1,
+            initials: "TA",
+            placeLookup: { _, _ in (city: "Oslo", country: "Norway") }
+        )
+
+        #expect(result.resolved.city == "Oslo")
+        #expect(result.resolved.country == "Norway")
+        let delta = try #require(result.changedDelta)
+        #expect(delta.city == "Oslo")
+        #expect(delta.country == "Norway")
+        // Unchanged fields are omitted from the merge delta.
+        #expect(delta.title == nil)
+    }
+
+    @Test("Interpolates initials and list fields while preserving literal comma tokens")
+    func interpolatesInitialsAndListFields() async throws {
+        var meta = IPTCMetadata()
+        meta.description = "Photo by {initials} ({filename} #{seq:3})"
+        meta.keywords = ["{initials}", "Oslo, Norway", "{gps:city}"]
+        meta.personShown = ["Støre, Jonas Gahr", "{initials}"]
+        meta.organisationsShownNames = ["Agency {initials}"]
+        meta.organisationsShownCodes = ["CODE-{seq:3}"]
+        meta.sceneCodes = ["01020{seq}"]
+        meta.latitude = 59.9139
+        meta.longitude = 10.7522
+
+        let result = await FTPUploadView.resolveVariables(
+            in: meta,
+            filename: "IMG_0042.ARW",
+            sequenceIndex: 3,
+            initials: "TA",
+            placeLookup: { _, _ in (city: "Bergen", country: "Norway") }
+        )
+
+        #expect(result.resolved.description == "Photo by TA (IMG_0042 #003)")
+        #expect(result.resolved.keywords == ["TA", "Oslo, Norway", "Bergen"])
+        #expect(result.resolved.personShown == ["Støre, Jonas Gahr", "TA"])
+        #expect(result.resolved.organisationsShownNames == ["Agency TA"])
+        #expect(result.resolved.organisationsShownCodes == ["CODE-003"])
+        #expect(result.resolved.sceneCodes == ["010203"])
+
+        let delta = try #require(result.changedDelta)
+        #expect(delta.description == "Photo by TA (IMG_0042 #003)")
+        #expect(delta.keywords == ["TA", "Oslo, Norway", "Bergen"])
+        #expect(delta.personShown == ["Støre, Jonas Gahr", "TA"])
+        #expect(delta.organisationsShownNames == ["Agency TA"])
+        #expect(delta.organisationsShownCodes == ["CODE-003"])
+        #expect(delta.sceneCodes == ["010203"])
+    }
+
+    @Test("Returns nil delta when metadata contains no variables")
+    func returnsNilDeltaWhenUnchanged() async {
+        var meta = IPTCMetadata()
+        meta.title = "Plain Title"
+        meta.keywords = ["sports", "oslo"]
+
+        let result = await FTPUploadView.resolveVariables(
+            in: meta,
+            filename: "IMG_0001.JPG",
+            sequenceIndex: 1,
+            initials: "TA"
+        )
+
+        #expect(result.changedDelta == nil)
+    }
+}

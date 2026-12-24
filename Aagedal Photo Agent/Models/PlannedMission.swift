@@ -1,4 +1,12 @@
 import Foundation
+import UniformTypeIdentifiers
+
+extension UTType {
+    nonisolated static let photoAgentMissionPreset = UTType(
+        exportedAs: QuickMissionPreset.dragTypeIdentifier,
+        conformingTo: .utf8PlainText
+    )
+}
 
 // MARK: - Mission Person
 
@@ -835,6 +843,7 @@ nonisolated enum MissionSuggestionMatcher {
 /// User-editable reusable mission preset shown in the Planning sidebar.
 /// Click to schedule immediately or drag onto any day track in the timeline.
 nonisolated struct QuickMissionPreset: Codable, Identifiable, Equatable, Hashable, Sendable {
+    static let dragTypeIdentifier = "com.aagedal.photo-agent.mission-preset"
     static let dragPayloadPrefix = "aagedal-mission-preset:"
 
     var id: UUID
@@ -898,16 +907,17 @@ nonisolated struct QuickMissionPreset: Codable, Identifiable, Equatable, Hashabl
         return UUID(uuidString: String(trimmed.dropFirst(dragPayloadPrefix.count)))
     }
 
-    func makeMission(startDate: Date) -> PlannedMission {
+    func makeMission(startDate: Date, endDate: Date? = nil) -> PlannedMission {
         var meta = IPTCMetadata()
         meta.keywords = keywords
         meta.event = defaultEvent
         meta.city = defaultCity
         meta.sublocation = defaultSublocation
+        let resolvedEndDate = endDate ?? startDate.addingTimeInterval(TimeInterval(clampedDurationMinutes * 60))
         return PlannedMission(
             title: title,
             startDate: startDate,
-            endDate: startDate.addingTimeInterval(TimeInterval(clampedDurationMinutes * 60)),
+            endDate: resolvedEndDate,
             colorHex: colorHex,
             metadata: meta,
             matchConfiguration: matchMode.map { MissionMatchConfiguration(mode: $0) },

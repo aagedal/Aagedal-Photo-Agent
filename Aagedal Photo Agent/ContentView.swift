@@ -346,11 +346,12 @@ extension MainViewMode {
         self == .editing ? .develop : .metadata
     }
 
-    /// Image Analysis hides the Browser selection behind a source-bound evidence case. Commands
-    /// that would trash, move, rename, rotate, or rewrite the files of that hidden selection (and
-    /// so remove the evidence or change its source bytes) are ignored while Analysis is shown.
+    /// Image Analysis, Planning, and Deliver hide the Browser selection behind their own workspace.
+    /// Commands that would trash, move, rename, rotate, or rewrite the files of that hidden
+    /// selection are ignored while those workspaces are shown. Planning and Analysis also suppress
+    /// hidden-folder export, upload, external editor, transcription, copy, and write-all commands.
     func suppressesHiddenSelectionCommand(_ command: AppCommand) -> Bool {
-        guard self == .imageAnalysis || self == .planning else { return false }
+        guard self == .imageAnalysis || self == .planning || self == .deliver else { return false }
         switch command {
         case .deleteSelected, .moveRejectedToFolder,
              .rotateClockwise, .rotateCounterclockwise,
@@ -361,6 +362,13 @@ extension MainViewMode {
              .showTemplatePalette, .applyTemplateShortcut, .applyDevelopTemplate,
              .pasteIPTCMetadata, .addNewMask, .removeOrResetSelectedEditLayer:
             return true
+        case .renderSelected, .advancedExportSelected, .renderAll,
+             .saveAsJPEG, .saveAsPNG, .archiveRAW, .renderAndSignSelected,
+             .uploadSelected, .uploadAll, .openInExternalEditor,
+             .copyIPTCMetadata, .transcribeVoiceMemosSelected, .writeAllPendingMetadata:
+            return self == .planning || self == .imageAnalysis
+        case .selectPreviousImage, .selectNextImage:
+            return self == .planning
         default:
             return false
         }
@@ -605,14 +613,8 @@ struct ContentView: View {
         let fullScreenImageCache = FullScreenImageCache()
         let browser = BrowserViewModel(thumbnailService: thumbnailService, fullScreenImageCache: fullScreenImageCache)
         // Wire face deletion onto every pane (primary now, the split pane when created).
-        let configurePane: (BrowserViewModel) -> Void = { [weak faceRecognition, weak commandRouter, weak browser] vm in
+        let configurePane: (BrowserViewModel) -> Void = { [weak faceRecognition] vm in
             vm.onImagesDeleted = { urls in faceRecognition?.deleteFaces(forImageURLs: urls) }
-            vm.onRevealFolderInSidebar = { [weak commandRouter, weak browser] url in
-                // Secondary tabs/split panes don't load `favoriteFolders`; check the primary
-                // sidebar owner before asking Locations to expand.
-                if browser?.isAtOrBelowFavorite(url) == true { return }
-                commandRouter?.send(.revealFolderInSidebar(url))
-            }
         }
         let panesModel = BrowserPanesModel(
             primary: browser,
@@ -621,8 +623,14 @@ struct ContentView: View {
         )
         // Sidebar folder rename/move/trash runs on the primary pane; every other pane showing
         // that folder (or a descendant) must follow it too instead of keeping a dead path.
-        let configureWithPanes: (BrowserViewModel) -> Void = { [weak panesModel] vm in
+        let configureWithPanes: (BrowserViewModel) -> Void = { [weak panesModel, weak commandRouter] vm in
             configurePane(vm)
+            vm.onRevealFolderInSidebar = { [weak commandRouter, weak panesModel] url in
+                // Secondary tabs/split panes don't load `favoriteFolders`; check the current
+                // primary sidebar owner before asking Locations to expand.
+                if panesModel?.primary.isAtOrBelowFavorite(url) == true { return }
+                commandRouter?.send(.revealFolderInSidebar(url))
+            }
             // Quit waits for (and the quit prompts list) this pane's rating/label/rotate writes.
             BrowserFieldMutationTermination.register(vm)
             vm.onFolderRelocated = { [weak panesModel, weak vm] oldURL, newURL in
@@ -1763,18 +1771,22 @@ struct ContentView: View {
                     browserViewModel: browserViewModel,
                     onAdvancedExport: { urls in
                         guard !urls.isEmpty else { return }
+                        guard confirmPairedJPEGRedaction(allImages: false, explicitURLs: urls) else { return }
                         showAdvancedExportSelected(urls: urls)
                     },
                     onRenderEdited: { urls in
                         guard !urls.isEmpty else { return }
+                        guard confirmPairedJPEGRedaction(allImages: false, explicitURLs: urls) else { return }
                         renderAndSaveEditedFolder(urls: urls)
                     },
                     onSaveAsJPEG: { urls in
                         guard !urls.isEmpty else { return }
+                        guard confirmPairedJPEGRedaction(allImages: false, explicitURLs: urls) else { return }
                         saveSelectedAs(format: .jpeg, urls: urls)
                     },
                     onSaveAsPNG: { urls in
                         guard !urls.isEmpty else { return }
+                        guard confirmPairedJPEGRedaction(allImages: false, explicitURLs: urls) else { return }
                         saveSelectedAs(format: .png, urls: urls)
                     },
                     onRenderAndSign: { urls in
@@ -1783,6 +1795,7 @@ struct ContentView: View {
                     },
                     onUploadFTP: { urls in
                         guard !urls.isEmpty else { return }
+                        guard confirmPairedJPEGRedaction(allImages: false, explicitURLs: urls) else { return }
                         performAfterMetadataFileOperation {
                             ftpUploadItem = FTPUploadItem(urls: urls)
                         }
@@ -3281,6 +3294,7 @@ struct ContentView: View {
             viewModel: importViewModel,
             templates: templateViewModel.templates,
             thumbnailService: browserViewModel.thumbnailService,
+            settingsViewModel: settingsViewModel,
             maxSheetHeight: sheetMaxHeight,
             onDismiss: { isShowingImport = false }
         )

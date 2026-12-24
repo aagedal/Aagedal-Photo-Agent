@@ -4364,4 +4364,20 @@ struct ImportPreBetaRegressionTests {
         #expect(report.associations.isEmpty)
         #expect(report.ambiguous.count == 1)
     }
+
+    @Test("ImportViewModel.buildMetadataFields includes urgency when set")
+    @MainActor
+    func buildMetadataFieldsIncludesUrgency() {
+        var meta = IPTCMetadata()
+        meta.title = "Breaking News"
+        meta.urgency = 2
+
+        let fields = ImportViewModel.buildMetadataFields(from: meta)
+        #expect(fields[.headline] == "Breaking News")
+        #expect(fields[.urgency] == "2")
+
+        meta.urgency = nil
+        let fieldsWithoutUrgency = ImportViewModel.buildMetadataFields(from: meta)
+        #expect(fieldsWithoutUrgency[.urgency] == nil)
+    }
 }

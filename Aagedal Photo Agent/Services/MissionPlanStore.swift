@@ -127,7 +127,10 @@ final class MissionPlanStore {
     private var sidecarRemovalTasks: [UUID: Task<Void, Never>] = [:]
     private var pendingUpsertsBeforeLoad: [UUID: PlannedMission] = [:]
     private var pendingDeletedIDsBeforeLoad: Set<UUID> = []
-    private var hasModifiedQuickPresetsBeforeLoad = false
+    private var pendingQuickPresetUpsertsBeforeLoad: [UUID: QuickMissionPreset] = [:]
+    private var pendingQuickPresetUpsertOrderBeforeLoad: [UUID] = []
+    private var pendingQuickPresetDeletedIDsBeforeLoad: Set<UUID> = []
+    private var didResetQuickPresetsBeforeLoad = false
     private var needsCorruptBackupBeforeNextSave = false
 
     init(
@@ -158,8 +161,20 @@ final class MissionPlanStore {
                     mergedByID[id] = localMission
                 }
                 missions = mergedByID.values.sorted { $0.startDate < $1.startDate }
-                if !hasModifiedQuickPresetsBeforeLoad, let loadedPresets {
-                    quickPresets = loadedPresets
+                if didResetQuickPresetsBeforeLoad {
+                    quickPresets = Self.mergeQuickPresets(
+                        base: QuickMissionPreset.defaults,
+                        upserts: pendingQuickPresetUpsertsBeforeLoad,
+                        upsertOrder: pendingQuickPresetUpsertOrderBeforeLoad,
+                        deletedIDs: pendingQuickPresetDeletedIDsBeforeLoad
+                    )
+                } else if let loadedPresets {
+                    quickPresets = Self.mergeQuickPresets(
+                        base: loadedPresets,
+                        upserts: pendingQuickPresetUpsertsBeforeLoad,
+                        upsertOrder: pendingQuickPresetUpsertOrderBeforeLoad,
+                        deletedIDs: pendingQuickPresetDeletedIDsBeforeLoad
+                    )
                 }
                 lastLoadError = nil
                 needsCorruptBackupBeforeNextSave = false
@@ -172,12 +187,33 @@ final class MissionPlanStore {
             }
             pendingUpsertsBeforeLoad.removeAll()
             pendingDeletedIDsBeforeLoad.removeAll()
-            hasModifiedQuickPresetsBeforeLoad = false
+            pendingQuickPresetUpsertsBeforeLoad.removeAll()
+            pendingQuickPresetUpsertOrderBeforeLoad.removeAll()
+            pendingQuickPresetDeletedIDsBeforeLoad.removeAll()
+            didResetQuickPresetsBeforeLoad = false
             isLoaded = true
         }
         loadTask = task
         await task.value
         loadTask = nil
+    }
+
+    private static func mergeQuickPresets(
+        base: [QuickMissionPreset],
+        upserts: [UUID: QuickMissionPreset],
+        upsertOrder: [UUID],
+        deletedIDs: Set<UUID>
+    ) -> [QuickMissionPreset] {
+        var merged = base.filter { !deletedIDs.contains($0.id) }
+        for id in upsertOrder {
+            guard let localPreset = upserts[id] else { continue }
+            if let idx = merged.firstIndex(where: { $0.id == id }) {
+                merged[idx] = localPreset
+            } else {
+                merged.append(localPreset)
+            }
+        }
+        return merged
     }
 
     func reload() async {
@@ -200,7 +236,10 @@ final class MissionPlanStore {
         }
         pendingUpsertsBeforeLoad.removeAll()
         pendingDeletedIDsBeforeLoad.removeAll()
-        hasModifiedQuickPresetsBeforeLoad = false
+        pendingQuickPresetUpsertsBeforeLoad.removeAll()
+        pendingQuickPresetUpsertOrderBeforeLoad.removeAll()
+        pendingQuickPresetDeletedIDsBeforeLoad.removeAll()
+        didResetQuickPresetsBeforeLoad = false
         isLoaded = true
     }
 
@@ -210,7 +249,11 @@ final class MissionPlanStore {
 
     func upsertQuickPreset(_ preset: QuickMissionPreset) {
         if !isLoaded {
-            hasModifiedQuickPresetsBeforeLoad = true
+            pendingQuickPresetDeletedIDsBeforeLoad.remove(preset.id)
+            if pendingQuickPresetUpsertsBeforeLoad[preset.id] == nil {
+                pendingQuickPresetUpsertOrderBeforeLoad.append(preset.id)
+            }
+            pendingQuickPresetUpsertsBeforeLoad[preset.id] = preset
         }
         if let idx = quickPresets.firstIndex(where: { $0.id == preset.id }) {
             quickPresets[idx] = preset
@@ -223,9 +266,12 @@ final class MissionPlanStore {
     func deleteQuickPreset(id: UUID) {
         let before = quickPresets.count
         quickPresets.removeAll { $0.id == id }
-        guard quickPresets.count != before else { return }
         if !isLoaded {
-            hasModifiedQuickPresetsBeforeLoad = true
+            pendingQuickPresetUpsertsBeforeLoad.removeValue(forKey: id)
+            pendingQuickPresetUpsertOrderBeforeLoad.removeAll { $0 == id }
+            pendingQuickPresetDeletedIDsBeforeLoad.insert(id)
+        } else if quickPresets.count == before {
+            return
         }
         persistAsync()
     }
@@ -233,7 +279,10 @@ final class MissionPlanStore {
     func resetQuickPresetsToDefaults() {
         quickPresets = QuickMissionPreset.defaults
         if !isLoaded {
-            hasModifiedQuickPresetsBeforeLoad = true
+            didResetQuickPresetsBeforeLoad = true
+            pendingQuickPresetUpsertsBeforeLoad.removeAll()
+            pendingQuickPresetUpsertOrderBeforeLoad.removeAll()
+            pendingQuickPresetDeletedIDsBeforeLoad.removeAll()
         }
         persistAsync()
     }

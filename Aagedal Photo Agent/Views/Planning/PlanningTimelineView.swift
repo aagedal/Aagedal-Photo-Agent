@@ -470,6 +470,11 @@ struct PlanningTimelineView: View {
             Divider()
             footerHintBar
         }
+        .onDisappear {
+            draggingPreset = nil
+            pendingPresetDrop = nil
+            activeSnapGuide = nil
+        }
     }
 
     // MARK: - Header Controls
@@ -865,7 +870,7 @@ struct PlanningTimelineView: View {
                     }
                 }
                 .onDrop(
-                    of: [.utf8PlainText],
+                    of: [.photoAgentMissionPreset],
                     delegate: DayTrackPresetDropDelegate(
                         day: day,
                         laneWidth: laneWidth,
@@ -1092,7 +1097,14 @@ struct PlanningTimelineView: View {
         let onDropCommitted: (QuickMissionPreset, Int) -> Void
 
         func validateDrop(info: DropInfo) -> Bool {
-            draggingPreset != nil && info.hasItemsConforming(to: [.utf8PlainText])
+            guard info.hasItemsConforming(to: [.photoAgentMissionPreset]) else {
+                if draggingPreset != nil {
+                    draggingPreset = nil
+                }
+                onHoverChanged(nil, nil)
+                return false
+            }
+            return true
         }
 
         func dropEntered(info: DropInfo) {
@@ -1100,8 +1112,11 @@ struct PlanningTimelineView: View {
         }
 
         func dropUpdated(info: DropInfo) -> DropProposal? {
+            guard validateDrop(info: info) else {
+                return DropProposal(operation: .cancel)
+            }
             updateHover(info: info)
-            return draggingPreset != nil ? DropProposal(operation: .copy) : DropProposal(operation: .cancel)
+            return DropProposal(operation: .copy)
         }
 
         func dropExited(info: DropInfo) {
@@ -1109,25 +1124,27 @@ struct PlanningTimelineView: View {
         }
 
         func performDrop(info: DropInfo) -> Bool {
-            if let preset = draggingPreset {
-                let placement = snappedPlacement(for: preset, locationX: info.location.x)
-                draggingPreset = nil
-                onDropCommitted(preset, placement.start)
-                return true
-            }
-            let providers = info.itemProviders(for: [.utf8PlainText])
+            let providers = info.itemProviders(for: [.photoAgentMissionPreset])
+            let dropX = info.location.x
+            draggingPreset = nil
+            onHoverChanged(nil, nil)
             guard let provider = providers.first else {
-                onHoverChanged(nil, nil)
                 return false
             }
-            let dropX = info.location.x
-            provider.loadObject(ofClass: NSString.self) { item, _ in
-                guard let payload = item as? String,
+            provider.loadDataRepresentation(forTypeIdentifier: UTType.photoAgentMissionPreset.identifier) { data, _ in
+                guard let data,
+                      let payload = String(data: data, encoding: .utf8),
                       let presetID = QuickMissionPreset.presetID(fromDragPayload: payload) else {
+                    Task { @MainActor in
+                        onHoverChanged(nil, nil)
+                    }
                     return
                 }
                 Task { @MainActor in
-                    guard let preset = store.quickPreset(withID: presetID) else { return }
+                    guard let preset = store.quickPreset(withID: presetID) else {
+                        onHoverChanged(nil, nil)
+                        return
+                    }
                     let placement = snappedPlacement(for: preset, locationX: dropX)
                     onDropCommitted(preset, placement.start)
                 }

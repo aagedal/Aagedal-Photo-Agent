@@ -985,6 +985,7 @@ struct FTPUploadView: View {
                     .font(.caption)
                     .buttonStyle(.bordered)
                     .controlSize(.small)
+                    .disabled(isProcessingVariables || viewModel.isUploading || viewModel.isRendering)
                 }
             }
             .padding(.top, 4)
@@ -1104,12 +1105,26 @@ struct FTPUploadView: View {
         }
         guard !Task.isCancelled, activeFiles == filesAtAdmission,
               inspectionRequestKey == inspectionAtAdmission else { return }
+        var effectiveRenderURLs = renderURLs
+        var effectiveSidecarOverlayURLs = sidecarOverlayURLs
         if processVariablesBeforeUpload {
             isProcessingVariables = true
-            variablesProcessProgress = "0/\(activeFiles.count)"
-            await processVariables(for: activeFiles)
+            variablesProcessProgress = "0/\(filesAtAdmission.count)"
+            let sidecarOnlyOutcomes = await processVariables(for: filesAtAdmission)
             isProcessingVariables = false
             variablesProcessProgress = ""
+            guard !Task.isCancelled, activeFiles == filesAtAdmission,
+                  inspectionRequestKey == inspectionAtAdmission else { return }
+            let signsWithC2PA = hasC2PASigningCertificate && signWithC2PABeforeUpload
+            for outcome in sidecarOnlyOutcomes {
+                if outcome.isCredentialed {
+                    if signsWithC2PA {
+                        effectiveRenderURLs.insert(outcome.url)
+                    }
+                } else if !effectiveRenderURLs.contains(outcome.url) {
+                    effectiveSidecarOverlayURLs.insert(outcome.url)
+                }
+            }
         }
 
         var signingConfiguration: C2PAUploadSigningConfiguration?
@@ -1120,11 +1135,13 @@ struct FTPUploadView: View {
             signingConfiguration = configuration
         }
 
-        guard !Task.isCancelled else { return }
+        guard !Task.isCancelled, activeFiles == filesAtAdmission,
+              inspectionRequestKey == inspectionAtAdmission else { return }
         beginUpload(
-            files: activeFiles,
+            files: filesAtAdmission,
             connection: connection,
-            renderURLs: renderURLs,
+            renderURLs: effectiveRenderURLs,
+            sidecarOverlayURLs: effectiveSidecarOverlayURLs,
             signingConfiguration: signingConfiguration
         )
     }
@@ -1163,6 +1180,7 @@ struct FTPUploadView: View {
         files: [URL],
         connection: FTPConnection,
         renderURLs: Set<URL>,
+        sidecarOverlayURLs: Set<URL>,
         signingConfiguration: C2PAUploadSigningConfiguration?
     ) {
         // The view model renders only the files in renderURLs and uploads the rest as-is
@@ -1182,103 +1200,70 @@ struct FTPUploadView: View {
         onStartUpload?()
     }
 
-    private func processVariables(for files: [URL]) async {
+    nonisolated struct VariableResolutionResult: Equatable, Sendable {
+        let resolved: IPTCMetadata
+        /// Only the fields that changed compared to the unresolved input metadata, ready for
+        /// `.merge` writes through `DescriptiveMetadataWriteBoundary`. `nil` when unchanged.
+        let changedDelta: IPTCMetadata?
+    }
+
+    private struct SidecarOnlyVariableWriteOutcome: Equatable {
+        let url: URL
+        let isCredentialed: Bool
+    }
+
+    private func processVariables(for files: [URL]) async -> [SidecarOnlyVariableWriteOutcome] {
         let interpolator = PresetVariableInterpolator()
+        let writeModes = ImportMetadataWriteModes.current
+        let boundary = DescriptiveMetadataWriteBoundary(writeEngine: writeEngine)
+        let initials = AppDefaults.store.string(forKey: UserDefaultsKeys.creatorInitials) ?? ""
+        let sidecars: [URL: IPTCMetadata]
+        let sidecarResult = await sidecarLoadService.load(
+            imageURLs: files,
+            requestID: UUID()
+        )
+        if case .complete(let snapshot) = sidecarResult {
+            sidecars = snapshot.metadataByImageURL
+        } else {
+            sidecars = [:]
+        }
+
+        var sidecarOnlyOutcomes: [SidecarOnlyVariableWriteOutcome] = []
         var processed = 0
         var sequenceNumber = 1
 
         for url in files {
+            guard !Task.isCancelled else { break }
             do {
-                let unresolvedMeta = try await readService.readFullMetadata(url: url)
-                let meta = await interpolator.resolvingGPSPlaceVariables(in: unresolvedMeta)
-                let snapshot = meta
-                let filename = url.lastPathComponent
-
-                var changed = meta != unresolvedMeta
-                var resolved = meta
-
-                resolved.title = resolveIfChanged(meta.title, interpolator: interpolator, filename: filename, ref: snapshot, changed: &changed, sequenceIndex: sequenceNumber)
-                resolved.description = resolveIfChanged(meta.description, interpolator: interpolator, filename: filename, ref: snapshot, changed: &changed, sequenceIndex: sequenceNumber)
-                resolved.extendedDescription = resolveIfChanged(meta.extendedDescription, interpolator: interpolator, filename: filename, ref: snapshot, changed: &changed, sequenceIndex: sequenceNumber)
-                resolved.creators = IPTCMetadata.normalizedCreators(meta.creators.compactMap {
-                    resolveIfChanged($0, interpolator: interpolator, filename: filename, ref: snapshot, changed: &changed, sequenceIndex: sequenceNumber)
-                })
-                resolved.creatorJobTitle = resolveIfChanged(meta.creatorJobTitle, interpolator: interpolator, filename: filename, ref: snapshot, changed: &changed, sequenceIndex: sequenceNumber)
-                resolved.descriptionWriter = resolveIfChanged(meta.descriptionWriter, interpolator: interpolator, filename: filename, ref: snapshot, changed: &changed, sequenceIndex: sequenceNumber)
-                resolved.credit = resolveIfChanged(meta.credit, interpolator: interpolator, filename: filename, ref: snapshot, changed: &changed, sequenceIndex: sequenceNumber)
-                resolved.copyright = resolveIfChanged(meta.copyright, interpolator: interpolator, filename: filename, ref: snapshot, changed: &changed, sequenceIndex: sequenceNumber)
-                resolved.rightsUsageTerms = resolveIfChanged(meta.rightsUsageTerms, interpolator: interpolator, filename: filename, ref: snapshot, changed: &changed, sequenceIndex: sequenceNumber)
-                resolved.webStatementOfRights = resolveIfChanged(meta.webStatementOfRights, interpolator: interpolator, filename: filename, ref: snapshot, changed: &changed, sequenceIndex: sequenceNumber)
-                resolved.digitalImageGUID = resolveIfChanged(meta.digitalImageGUID, interpolator: interpolator, filename: filename, ref: snapshot, changed: &changed, sequenceIndex: sequenceNumber)
-                resolved.imageSupplierImageID = resolveIfChanged(meta.imageSupplierImageID, interpolator: interpolator, filename: filename, ref: snapshot, changed: &changed, sequenceIndex: sequenceNumber)
-                resolved.subjectCodes = IPTCSubjectCode.normalizedValues(meta.subjectCodes.compactMap {
-                    resolveIfChanged($0, interpolator: interpolator, filename: filename, ref: snapshot, changed: &changed, sequenceIndex: sequenceNumber)
-                })
-                resolved.imageSuppliers = EditorialImageSupplier.normalizedValues(
-                    meta.imageSuppliers.map { supplier in
-                        EditorialImageSupplier(
-                            identifier: resolveIfChanged(supplier.identifier, interpolator: interpolator, filename: filename, ref: snapshot, changed: &changed, sequenceIndex: sequenceNumber),
-                            name: resolveIfChanged(supplier.name, interpolator: interpolator, filename: filename, ref: snapshot, changed: &changed, sequenceIndex: sequenceNumber)
-                        )
-                    }
+                let embeddedMeta = try await readService.readFullMetadata(url: url)
+                let sidecarMeta = sidecars[url]
+                let unresolvedMeta = sidecarMeta.map { embeddedMeta.merged(preferring: $0) } ?? embeddedMeta
+                let resolution = await Self.resolveVariables(
+                    in: unresolvedMeta,
+                    filename: url.lastPathComponent,
+                    sequenceIndex: sequenceNumber,
+                    initials: initials,
+                    interpolator: interpolator
                 )
-                resolved.jobId = resolveIfChanged(meta.jobId, interpolator: interpolator, filename: filename, ref: snapshot, changed: &changed, sequenceIndex: sequenceNumber)
-                resolved.dateCreated = resolveIfChanged(meta.dateCreated, interpolator: interpolator, filename: filename, ref: snapshot, changed: &changed, sequenceIndex: sequenceNumber)
-                resolved.city = resolveIfChanged(meta.city, interpolator: interpolator, filename: filename, ref: snapshot, changed: &changed, sequenceIndex: sequenceNumber)
-                resolved.sublocation = resolveIfChanged(meta.sublocation, interpolator: interpolator, filename: filename, ref: snapshot, changed: &changed, sequenceIndex: sequenceNumber)
-                resolved.provinceState = resolveIfChanged(meta.provinceState, interpolator: interpolator, filename: filename, ref: snapshot, changed: &changed, sequenceIndex: sequenceNumber)
-                resolved.country = resolveIfChanged(meta.country, interpolator: interpolator, filename: filename, ref: snapshot, changed: &changed, sequenceIndex: sequenceNumber)
-                resolved.countryCode = ISO3166Country.normalizedAlpha3(meta.countryCode)
-                resolved.event = resolveIfChanged(meta.event, interpolator: interpolator, filename: filename, ref: snapshot, changed: &changed, sequenceIndex: sequenceNumber)
-                resolved.instructions = resolveIfChanged(meta.instructions, interpolator: interpolator, filename: filename, ref: snapshot, changed: &changed, sequenceIndex: sequenceNumber)
-                resolved.source = resolveIfChanged(meta.source, interpolator: interpolator, filename: filename, ref: snapshot, changed: &changed, sequenceIndex: sequenceNumber)
 
-                if changed {
-                    var fields: [MetadataFieldKey: String] = [:]
-                    if resolved.title != meta.title { fields[.headline] = resolved.title ?? "" }
-                    if resolved.description != meta.description { fields[.description] = resolved.description ?? "" }
-                    if resolved.extendedDescription != meta.extendedDescription {
-                        fields[.extendedDescription] = resolved.extendedDescription ?? ""
+                if let delta = resolution.changedDelta {
+                    let isRaw = SupportedImageFormats.isRaw(url: url)
+                    let isCredentialed = isRaw ? false : await Self.mayCarryC2PA(url)
+                    var mode = await writeModes.mode(for: url, hasC2PA: { _ in isCredentialed })
+                    if !isRaw, mode == .writeToFile, sidecarMeta != nil {
+                        // Keep an existing XMP sidecar in sync so stale unresolved tokens in
+                        // the sidecar cannot shadow the resolved embedded metadata on upload.
+                        mode = .writeToFileAndXMPSidecar
                     }
-                    if resolved.creators != meta.creators {
-                        fields[.creator] = resolved.creatorTransportValue ?? ""
-                    }
-                    if resolved.creatorJobTitle != meta.creatorJobTitle { fields[.creatorJobTitle] = resolved.creatorJobTitle ?? "" }
-                    if resolved.descriptionWriter != meta.descriptionWriter { fields[.descriptionWriter] = resolved.descriptionWriter ?? "" }
-                    if resolved.credit != meta.credit { fields[.credit] = resolved.credit ?? "" }
-                    if resolved.copyright != meta.copyright { fields[.rights] = resolved.copyright ?? "" }
-                    if resolved.rightsUsageTerms != meta.rightsUsageTerms { fields[.rightsUsageTerms] = resolved.rightsUsageTerms ?? "" }
-                    if resolved.webStatementOfRights != meta.webStatementOfRights { fields[.webStatementOfRights] = resolved.webStatementOfRights ?? "" }
-                    if resolved.digitalImageGUID != meta.digitalImageGUID { fields[.digitalImageGUID] = resolved.digitalImageGUID ?? "" }
-                    if resolved.imageSupplierImageID != meta.imageSupplierImageID { fields[.imageSupplierImageID] = resolved.imageSupplierImageID ?? "" }
-                    if resolved.subjectCodes != meta.subjectCodes {
-                        fields[.subjectCode] = resolved.subjectCodes.joined(separator: ", ")
-                    }
-                    if resolved.imageSuppliers != meta.imageSuppliers {
-                        fields[.imageSupplier] = EditorialImageSupplier.canonicalJSONString(
-                            for: resolved.imageSuppliers
-                        ) ?? ""
-                    }
-                    if resolved.jobId != meta.jobId {
-                        fields[.transmissionReference] = resolved.jobId ?? ""
-                    }
-                    if resolved.dateCreated != meta.dateCreated { fields[.dateCreated] = resolved.dateCreated ?? "" }
-                    if resolved.city != meta.city { fields[.city] = resolved.city ?? "" }
-                    if resolved.sublocation != meta.sublocation { fields[.sublocation] = resolved.sublocation ?? "" }
-                    if resolved.provinceState != meta.provinceState { fields[.provinceState] = resolved.provinceState ?? "" }
-                    if resolved.country != meta.country { fields[.country] = resolved.country ?? "" }
-                    if resolved.countryCode != meta.countryCode { fields[.countryCode] = resolved.countryCode ?? "" }
-                    if resolved.event != meta.event { fields[.event] = resolved.event ?? "" }
-                    if resolved.instructions != meta.instructions { fields[.instructions] = resolved.instructions ?? "" }
-                    if resolved.source != meta.source { fields[.source] = resolved.source ?? "" }
-
-                    if !fields.isEmpty, !SupportedImageFormats.isRaw(url: url) {
-                        try await writeEngine.writeFields(
-                            fields,
-                            to: [url],
-                            structuredData: StructuredWriteData(
-                                editorial: EditorialStructuredWriteData(metadata: resolved)
-                            )
+                    let writeResult = try await boundary.write(
+                        metadata: delta,
+                        for: url,
+                        requestedMode: mode,
+                        semantics: .merge
+                    )
+                    if !isRaw, writeResult.target == .xmpSidecar {
+                        sidecarOnlyOutcomes.append(
+                            SidecarOnlyVariableWriteOutcome(url: url, isCredentialed: isCredentialed)
                         )
                     }
                 }
@@ -1290,13 +1275,163 @@ struct FTPUploadView: View {
             sequenceNumber += 1
             variablesProcessProgress = "\(processed)/\(files.count)"
         }
+        return sidecarOnlyOutcomes
     }
 
-    private func resolveIfChanged(_ value: String?, interpolator: PresetVariableInterpolator, filename: String, ref: IPTCMetadata, changed: inout Bool, sequenceIndex: Int = 1) -> String? {
+    static func resolveVariables(
+        in unresolvedMeta: IPTCMetadata,
+        filename: String,
+        sequenceIndex: Int = 1,
+        initials: String = "",
+        interpolator: PresetVariableInterpolator = PresetVariableInterpolator(),
+        placeLookup: PresetVariableInterpolator.PlaceLookup? = nil
+    ) async -> VariableResolutionResult {
+        let meta = await interpolator.resolvingGPSPlaceVariables(
+            in: unresolvedMeta,
+            placeLookup: placeLookup
+        )
+        let snapshot = meta
+        var resolved = meta
+
+        resolved.title = resolveScalar(meta.title, interpolator: interpolator, filename: filename, ref: snapshot, sequenceIndex: sequenceIndex, initials: initials)
+        if let localizedTitles = meta.localizedTitles {
+            resolved.localizedTitles = localizedTitles.map { title in
+                LocalizedMetadataText(
+                    languageTag: title.languageTag,
+                    value: interpolator.resolve(
+                        title.value,
+                        filename: filename,
+                        existingMetadata: snapshot,
+                        sequenceIndex: sequenceIndex,
+                        initials: initials
+                    )
+                )
+            }
+        }
+        resolved.description = resolveScalar(meta.description, interpolator: interpolator, filename: filename, ref: snapshot, sequenceIndex: sequenceIndex, initials: initials)
+        resolved.extendedDescription = resolveScalar(meta.extendedDescription, interpolator: interpolator, filename: filename, ref: snapshot, sequenceIndex: sequenceIndex, initials: initials)
+        resolved.creators = IPTCMetadata.normalizedCreators(meta.creators.compactMap {
+            resolveScalar($0, interpolator: interpolator, filename: filename, ref: snapshot, sequenceIndex: sequenceIndex, initials: initials)
+        })
+        resolved.creatorJobTitle = resolveScalar(meta.creatorJobTitle, interpolator: interpolator, filename: filename, ref: snapshot, sequenceIndex: sequenceIndex, initials: initials)
+        resolved.descriptionWriter = resolveScalar(meta.descriptionWriter, interpolator: interpolator, filename: filename, ref: snapshot, sequenceIndex: sequenceIndex, initials: initials)
+        resolved.credit = resolveScalar(meta.credit, interpolator: interpolator, filename: filename, ref: snapshot, sequenceIndex: sequenceIndex, initials: initials)
+        resolved.copyright = resolveScalar(meta.copyright, interpolator: interpolator, filename: filename, ref: snapshot, sequenceIndex: sequenceIndex, initials: initials)
+        resolved.rightsUsageTerms = resolveScalar(meta.rightsUsageTerms, interpolator: interpolator, filename: filename, ref: snapshot, sequenceIndex: sequenceIndex, initials: initials)
+        resolved.webStatementOfRights = resolveScalar(meta.webStatementOfRights, interpolator: interpolator, filename: filename, ref: snapshot, sequenceIndex: sequenceIndex, initials: initials)
+        resolved.digitalImageGUID = resolveScalar(meta.digitalImageGUID, interpolator: interpolator, filename: filename, ref: snapshot, sequenceIndex: sequenceIndex, initials: initials)
+        resolved.imageSupplierImageID = resolveScalar(meta.imageSupplierImageID, interpolator: interpolator, filename: filename, ref: snapshot, sequenceIndex: sequenceIndex, initials: initials)
+        resolved.imageSuppliers = EditorialImageSupplier.normalizedValues(
+            meta.imageSuppliers.map { supplier in
+                EditorialImageSupplier(
+                    identifier: resolveScalar(supplier.identifier, interpolator: interpolator, filename: filename, ref: snapshot, sequenceIndex: sequenceIndex, initials: initials),
+                    name: resolveScalar(supplier.name, interpolator: interpolator, filename: filename, ref: snapshot, sequenceIndex: sequenceIndex, initials: initials)
+                )
+            }
+        )
+        resolved.jobId = resolveScalar(meta.jobId, interpolator: interpolator, filename: filename, ref: snapshot, sequenceIndex: sequenceIndex, initials: initials)
+        resolved.dateCreated = resolveScalar(meta.dateCreated, interpolator: interpolator, filename: filename, ref: snapshot, sequenceIndex: sequenceIndex, initials: initials)
+        resolved.city = resolveScalar(meta.city, interpolator: interpolator, filename: filename, ref: snapshot, sequenceIndex: sequenceIndex, initials: initials)
+        resolved.sublocation = resolveScalar(meta.sublocation, interpolator: interpolator, filename: filename, ref: snapshot, sequenceIndex: sequenceIndex, initials: initials)
+        resolved.provinceState = resolveScalar(meta.provinceState, interpolator: interpolator, filename: filename, ref: snapshot, sequenceIndex: sequenceIndex, initials: initials)
+        resolved.country = resolveScalar(meta.country, interpolator: interpolator, filename: filename, ref: snapshot, sequenceIndex: sequenceIndex, initials: initials)
+        resolved.countryCode = ISO3166Country.normalizedAlpha3(meta.countryCode)
+        resolved.event = resolveScalar(meta.event, interpolator: interpolator, filename: filename, ref: snapshot, sequenceIndex: sequenceIndex, initials: initials)
+        resolved.instructions = resolveScalar(meta.instructions, interpolator: interpolator, filename: filename, ref: snapshot, sequenceIndex: sequenceIndex, initials: initials)
+        resolved.source = resolveScalar(meta.source, interpolator: interpolator, filename: filename, ref: snapshot, sequenceIndex: sequenceIndex, initials: initials)
+
+        resolved.keywords = resolveList(meta.keywords, interpolator: interpolator, filename: filename, ref: snapshot, sequenceIndex: sequenceIndex, initials: initials, keepsLiteralTokens: true)
+        resolved.personShown = resolveList(meta.personShown, interpolator: interpolator, filename: filename, ref: snapshot, sequenceIndex: sequenceIndex, initials: initials, keepsLiteralTokens: true)
+        resolved.organisationsShownNames = resolveList(meta.organisationsShownNames, interpolator: interpolator, filename: filename, ref: snapshot, sequenceIndex: sequenceIndex, initials: initials, keepsLiteralTokens: true)
+        resolved.organisationsShownCodes = resolveList(meta.organisationsShownCodes, interpolator: interpolator, filename: filename, ref: snapshot, sequenceIndex: sequenceIndex, initials: initials, keepsLiteralTokens: true)
+        resolved.sceneCodes = IPTCSceneCode.normalizedValues(
+            resolveList(meta.sceneCodes, interpolator: interpolator, filename: filename, ref: snapshot, sequenceIndex: sequenceIndex, initials: initials)
+        )
+        resolved.subjectCodes = IPTCSubjectCode.normalizedValues(
+            resolveList(meta.subjectCodes, interpolator: interpolator, filename: filename, ref: snapshot, sequenceIndex: sequenceIndex, initials: initials)
+        )
+
+        var delta = IPTCMetadata()
+        var hasChanges = false
+        if resolved.title != unresolvedMeta.title { delta.title = resolved.title; hasChanges = true }
+        if resolved.localizedTitles != unresolvedMeta.localizedTitles { delta.localizedTitles = resolved.localizedTitles; hasChanges = true }
+        if resolved.description != unresolvedMeta.description { delta.description = resolved.description; hasChanges = true }
+        if resolved.extendedDescription != unresolvedMeta.extendedDescription { delta.extendedDescription = resolved.extendedDescription; hasChanges = true }
+        if resolved.creators != unresolvedMeta.creators { delta.creators = resolved.creators; hasChanges = true }
+        if resolved.creatorJobTitle != unresolvedMeta.creatorJobTitle { delta.creatorJobTitle = resolved.creatorJobTitle; hasChanges = true }
+        if resolved.descriptionWriter != unresolvedMeta.descriptionWriter { delta.descriptionWriter = resolved.descriptionWriter; hasChanges = true }
+        if resolved.credit != unresolvedMeta.credit { delta.credit = resolved.credit; hasChanges = true }
+        if resolved.copyright != unresolvedMeta.copyright { delta.copyright = resolved.copyright; hasChanges = true }
+        if resolved.rightsUsageTerms != unresolvedMeta.rightsUsageTerms { delta.rightsUsageTerms = resolved.rightsUsageTerms; hasChanges = true }
+        if resolved.webStatementOfRights != unresolvedMeta.webStatementOfRights { delta.webStatementOfRights = resolved.webStatementOfRights; hasChanges = true }
+        if resolved.digitalImageGUID != unresolvedMeta.digitalImageGUID { delta.digitalImageGUID = resolved.digitalImageGUID; hasChanges = true }
+        if resolved.imageSupplierImageID != unresolvedMeta.imageSupplierImageID { delta.imageSupplierImageID = resolved.imageSupplierImageID; hasChanges = true }
+        if resolved.imageSuppliers != unresolvedMeta.imageSuppliers { delta.imageSuppliers = resolved.imageSuppliers; hasChanges = true }
+        if resolved.jobId != unresolvedMeta.jobId { delta.jobId = resolved.jobId; hasChanges = true }
+        if resolved.dateCreated != unresolvedMeta.dateCreated { delta.dateCreated = resolved.dateCreated; hasChanges = true }
+        if resolved.city != unresolvedMeta.city { delta.city = resolved.city; hasChanges = true }
+        if resolved.sublocation != unresolvedMeta.sublocation { delta.sublocation = resolved.sublocation; hasChanges = true }
+        if resolved.provinceState != unresolvedMeta.provinceState { delta.provinceState = resolved.provinceState; hasChanges = true }
+        if resolved.country != unresolvedMeta.country { delta.country = resolved.country; hasChanges = true }
+        if resolved.countryCode != unresolvedMeta.countryCode { delta.countryCode = resolved.countryCode; hasChanges = true }
+        if resolved.event != unresolvedMeta.event { delta.event = resolved.event; hasChanges = true }
+        if resolved.instructions != unresolvedMeta.instructions { delta.instructions = resolved.instructions; hasChanges = true }
+        if resolved.source != unresolvedMeta.source { delta.source = resolved.source; hasChanges = true }
+        if resolved.keywords != unresolvedMeta.keywords { delta.keywords = resolved.keywords; hasChanges = true }
+        if resolved.personShown != unresolvedMeta.personShown { delta.personShown = resolved.personShown; hasChanges = true }
+        if resolved.organisationsShownNames != unresolvedMeta.organisationsShownNames { delta.organisationsShownNames = resolved.organisationsShownNames; hasChanges = true }
+        if resolved.organisationsShownCodes != unresolvedMeta.organisationsShownCodes { delta.organisationsShownCodes = resolved.organisationsShownCodes; hasChanges = true }
+        if resolved.sceneCodes != unresolvedMeta.sceneCodes { delta.sceneCodes = resolved.sceneCodes; hasChanges = true }
+        if resolved.subjectCodes != unresolvedMeta.subjectCodes { delta.subjectCodes = resolved.subjectCodes; hasChanges = true }
+
+        let writableDelta = (hasChanges && (delta.hasDescriptiveContent || delta.localizedTitles != nil)) ? delta : nil
+        return VariableResolutionResult(resolved: resolved, changedDelta: writableDelta)
+    }
+
+    private static func resolveScalar(
+        _ value: String?,
+        interpolator: PresetVariableInterpolator,
+        filename: String,
+        ref: IPTCMetadata,
+        sequenceIndex: Int = 1,
+        initials: String = ""
+    ) -> String? {
         guard let value, !value.isEmpty else { return value }
-        let resolved = interpolator.resolve(value, filename: filename, existingMetadata: ref, sequenceIndex: sequenceIndex)
-        if resolved != value { changed = true }
+        let resolved = interpolator.resolve(
+            value,
+            filename: filename,
+            existingMetadata: ref,
+            sequenceIndex: sequenceIndex,
+            initials: initials
+        )
         return resolved.isEmpty ? nil : resolved
+    }
+
+    private static func resolveList(
+        _ values: [String],
+        interpolator: PresetVariableInterpolator,
+        filename: String,
+        ref: IPTCMetadata,
+        sequenceIndex: Int,
+        initials: String = "",
+        keepsLiteralTokens: Bool = false
+    ) -> [String] {
+        values.flatMap { value -> [String] in
+            let expanded = interpolator.resolve(
+                value,
+                filename: filename,
+                existingMetadata: ref,
+                sequenceIndex: sequenceIndex,
+                initials: initials
+            )
+            if keepsLiteralTokens, expanded == value {
+                return value.isEmpty ? [] : [value]
+            }
+            return expanded
+                .components(separatedBy: CharacterSet(charactersIn: ",;"))
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty }
+        }.uniqued()
     }
 }
 

@@ -1430,6 +1430,12 @@ final class ImportViewModel {
                 guard self.configuration.sourceURL == url else { return }
                 self.importPhase = .idle
                 self.errorMessage = error.localizedDescription
+                if !self.configuration.additionalSourceURLs.isEmpty {
+                    self.refreshVoiceMemoAssociations()
+                    if self.sortByDate {
+                        self.scanCaptureDates()
+                    }
+                }
             }
         }
     }
@@ -3708,6 +3714,7 @@ final class ImportViewModel {
         if !meta.mediaTopics.isEmpty { fields[.mediaTopic] = meta.mediaTopics.map(\.termIdentifier).joined(separator: ", ") }
         if !meta.genres.isEmpty { fields[.genre] = meta.genres.map(\.termIdentifier).joined(separator: ", ") }
         if let v = meta.digitalSourceType { fields[.digitalSourceType] = v.newsCodeURI }
+        if let v = meta.urgency { fields[.urgency] = String(v) }
         if let v = meta.creatorTransportValue { fields[.creator] = v }
         if let v = meta.creatorJobTitle, !v.isEmpty { fields[.creatorJobTitle] = v }
         if let v = meta.descriptionWriter, !v.isEmpty { fields[.descriptionWriter] = v }
