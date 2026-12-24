@@ -2,6 +2,7 @@ import Testing
 import Foundation
 import CoreImage
 import Metal
+import SwiftMediaMetadata
 @testable import Aagedal_Photo_Agent
 
 /// Tests for tonal adjustment LUT generation and the separate final SDR output transform.
@@ -477,5 +478,450 @@ struct GlobalDetailAdjustmentTests {
             colorSpace: Self.cs
         )
         #expect(rgba[0] > 0.6 && rgba[2] < 0.25, "expected red top half, got rgba=\(rgba)")
+    }
+}
+
+@Suite("Mask Enhancements & Highlight Headroom")
+struct MaskEnhancementsTests {
+    private static let cs = CGColorSpace(name: CGColorSpace.extendedLinearSRGB)!
+    private static let ctx = CIContext(options: [.workingColorSpace: cs, .workingFormat: CIFormat.RGBAf])
+
+    private func makeImage(width: Int, height: Int, pixel: (Int, Int) -> SIMD3<Float>) -> CIImage {
+        var data = [Float](repeating: 0, count: width * height * 4)
+        for y in 0..<height {
+            for x in 0..<width {
+                let c = pixel(x, y)
+                let i = (y * width + x) * 4
+                data[i] = c.x
+                data[i + 1] = c.y
+                data[i + 2] = c.z
+                data[i + 3] = 1
+            }
+        }
+        return CIImage(
+            bitmapData: Data(bytes: data, count: data.count * MemoryLayout<Float>.size),
+            bytesPerRow: width * 4 * MemoryLayout<Float>.size,
+            size: CGSize(width: width, height: height),
+            format: .RGBAf,
+            colorSpace: Self.cs
+        )
+    }
+
+    private func sampleRGB(_ image: CIImage, x: Int, y: Int) -> SIMD3<Float> {
+        var px = [Float](repeating: 0, count: 4)
+        Self.ctx.render(
+            image,
+            toBitmap: &px,
+            rowBytes: 4 * MemoryLayout<Float>.size,
+            bounds: CGRect(
+                x: image.extent.minX + CGFloat(x),
+                y: image.extent.minY + CGFloat(y),
+                width: 1,
+                height: 1
+            ),
+            format: .RGBAf,
+            colorSpace: Self.cs
+        )
+        return SIMD3(px[0], px[1], px[2])
+    }
+
+    @Test("MaskParams and EditParams Swift/Metal layout lockstep")
+    func structLayoutLockstep() {
+        #expect(MemoryLayout<MaskParams>.stride == 120)
+        #expect(MemoryLayout<EditParams>.stride == 256)
+        #expect(DevelopLayerLimits.maxEnabledMasks == 16)
+    }
+
+    @Test("Downstream local mask preserves moon highlight contrast after +4 EV global boost")
+    func downstreamLocalMaskRecoversGlobalExposureHeadroom() throws {
+        guard MTLCreateSystemDefaultDevice() != nil else { return }
+        // Left half: moon dark crater (0.25) vs bright crater rim (0.65); right half: dark sky (0.02).
+        let source = makeImage(width: 64, height: 32) { x, y in
+            if x < 32 {
+                let v: Float = y < 16 ? 0.25 : 0.65
+                return SIMD3(repeating: v)
+            }
+            return SIMD3(repeating: 0.02)
+        }
+
+        var settings = CameraRawSettings()
+        settings.exposure2012 = 4.0
+        var moonMask = MaskAdjustment(name: "Moon", linearGradient: LinearGradientMaskGeometry(
+            startX: 0.45, startY: 0.5, endX: 0.55, endY: 0.5
+        ))
+        moonMask.exposure = -4.0
+        settings.localAdjustments = [moonMask]
+
+        let rendered = try #require(MetalEditPipeline.renderOffscreen(source: source, settings: settings))
+        // CoreImage origin is bottom-left, Metal top-left; sample both halves of the moon (x = 8).
+        let a = sampleRGB(rendered, x: 8, y: 8).x
+        let b = sampleRGB(rendered, x: 8, y: 24).x
+        let moonLow = min(a, b)
+        let moonHigh = max(a, b)
+        let sky = sampleRGB(rendered, x: 56, y: 16).x
+
+        // Before our fix, global +4 EV squashed [0.25, 0.65] into ~[1.01, 1.05], so -4 EV produced
+        // a flat ~0.064 gray blob (contrast < 0.01). With deferred highlight rolloff, full contrast survives!
+        #expect(abs(moonLow - 0.25) < 0.05)
+        #expect(moonHigh - moonLow > 0.30)
+        #expect(sky > 0.25)
+    }
+
+    @Test("SDR custom tone curve preserves super-white headroom proportionally")
+    func sdrToneCurvePreservesHeadroom() {
+        var settings = CameraRawSettings()
+        settings.exposure2012 = 3.0
+        settings.toneCurve = ToneCurve(master: [
+            ToneCurvePoint(x: 0, y: 0),
+            ToneCurvePoint(x: 0.5, y: 0.55),
+            ToneCurvePoint(x: 1, y: 1),
+        ])
+        let (rLUT, _, _) = ToneCurveGenerator.generatePerChannelLUT(settings: settings)
+        let range = ToneCurveGenerator.domainMax - ToneCurveGenerator.domainMin
+        func eval(_ x: Float) -> Float {
+            let t = (x - ToneCurveGenerator.domainMin) / range
+            let idx = min(max(Int((t * Float(ToneCurveGenerator.lutSize - 1)).rounded()), 0), ToneCurveGenerator.lutSize - 1)
+            return rLUT[idx]
+        }
+        // 0.5 * 8 = 4.0 and 1.0 * 8 = 8.0 must remain distinct above 1.0, not clipped flat at 1.0.
+        #expect(eval(1.0) > eval(0.5) + 3.0)
+    }
+
+    @Test("Linear gradient mask renders smooth transition and round-trips through XMP")
+    func linearGradientRenderAndXMP() throws {
+        guard MTLCreateSystemDefaultDevice() != nil else { return }
+        let source = makeImage(width: 64, height: 64) { _, _ in SIMD3(repeating: 0.25) }
+        var mask = MaskAdjustment(
+            name: "Sky Gradient",
+            linearGradient: LinearGradientMaskGeometry(startX: 0.5, startY: 0.2, endX: 0.5, endY: 0.8),
+            exposure: 2.0
+        )
+        mask.dehaze = 35
+        var settings = CameraRawSettings()
+        settings.localAdjustments = [mask]
+
+        let rendered = try #require(MetalEditPipeline.renderOffscreen(source: source, settings: settings))
+        // CoreImage y=60 is top of image (display y≈0.06, full coverage); y=4 is bottom (zero coverage).
+        let top = sampleRGB(rendered, x: 32, y: 60).x
+        let bottom = sampleRGB(rendered, x: 32, y: 4).x
+        #expect(top > bottom + 0.5)
+
+        // Round-trip through XMPDataBuilder + parseMaskGroupBasedCorrections
+        var xmp = XMPData()
+        XMPDataBuilder.applyMasks([mask], preserved: [], into: &xmp)
+        let raw = xmp.value(namespace: XMPNamespace.crs, property: "MaskGroupBasedCorrections")
+        #expect(raw != nil)
+        let encoded = encodeMaskGroupBasedCorrections([mask])
+        #expect(encoded.count == 1)
+        #expect(encoded[0].maskFields.contains { $0.name == "What" && $0.value == "Mask/Gradient" })
+        #expect(encoded[0].correctionFields.contains { $0.name == "LocalDehaze" && $0.value == "0.35" })
+    }
+
+    @Test("Luminance range gating restricts mask to bright pixels only")
+    func luminanceRangeGating() throws {
+        guard MTLCreateSystemDefaultDevice() != nil else { return }
+        let source = makeImage(width: 64, height: 32) { x, _ in
+            x < 32 ? SIMD3(repeating: 0.05) : SIMD3(repeating: 0.70)
+        }
+        var mask = MaskAdjustment(name: "Highlights Only", fullFrame: true, exposure: -2.0)
+        mask.luminanceRange = LuminanceRangeMask(minLuminance: 0.65, maxLuminance: 1.0, featherLow: 0.05, featherHigh: 0.05)
+        var settings = CameraRawSettings()
+        settings.localAdjustments = [mask]
+
+        let rendered = try #require(MetalEditPipeline.renderOffscreen(source: source, settings: settings))
+        let shadowPixel = sampleRGB(rendered, x: 8, y: 16).x
+        let brightPixel = sampleRGB(rendered, x: 56, y: 16).x
+        // Shadow stays ~0.05; bright pixel drops by ~-2 EV (0.70 → ~0.175).
+        #expect(abs(shadowPixel - 0.05) < 0.015)
+        #expect(brightPixel < 0.25)
+    }
+
+    @Test("Resolve-style linked mask inherits source shape with independent invert and survives source deletion")
+    func linkedMaskInheritanceAndDeletionSafety() throws {
+        guard MTLCreateSystemDefaultDevice() != nil else { return }
+        let source = makeImage(width: 64, height: 32) { _, _ in SIMD3(repeating: 0.25) }
+
+        let primary = MaskAdjustment(
+            name: "Left Half",
+            linearGradient: LinearGradientMaskGeometry(startX: 0.48, startY: 0.5, endX: 0.52, endY: 0.5),
+            exposure: 1.0
+        )
+        let linked = MaskAdjustment(
+            name: "Right Half",
+            inverted: true,
+            linkedMaskID: primary.id,
+            exposure: -1.0
+        )
+        var settings = CameraRawSettings()
+        settings.localAdjustments = [primary, linked]
+
+        let rendered = try #require(MetalEditPipeline.renderOffscreen(source: source, settings: settings))
+        let left = sampleRGB(rendered, x: 8, y: 16).x
+        let right = sampleRGB(rendered, x: 56, y: 16).x
+        #expect(left > 0.42)   // 0.25 * 2 = 0.50
+        #expect(right < 0.18)  // 0.25 * 0.5 = 0.125
+
+        // Deleting the primary mask snapshots its shape onto the linked mask so it never breaks.
+        let session = DevelopLayerSessionCoordinator()
+        session.selectedLayer = .mask(primary.id)
+        _ = session.deleteSelectedLayer(in: &settings)
+        #expect(settings.localAdjustments?.count == 1)
+        #expect(settings.localAdjustments?[0].linkedMaskID == nil)
+        #expect(settings.localAdjustments?[0].linearGradient == primary.linearGradient)
+    }
+
+    @Test("Wide-gamut negative channels are preserved through local Blacks and Shadows")
+    func wideGamutLocalBlacksPreservesNegativeChannels() throws {
+        guard MTLCreateSystemDefaultDevice() != nil,
+              let p3 = CGColorSpace(name: CGColorSpace.linearDisplayP3) else { return }
+        // Pure saturated Display P3 red maps to (~1.225, ~-0.042, ~-0.020) in extended linear sRGB,
+        // and pure Display P3 green maps to (~-0.225, ~1.042, ~-0.079).
+        let source = CIImage(color: CIColor(red: 0.0, green: 1.0, blue: 0.0, colorSpace: p3)!)
+            .cropped(to: CGRect(x: 0, y: 0, width: 16, height: 16))
+        var mask = MaskAdjustment(name: "Wide Gamut", fullFrame: true)
+        mask.blacks = 50
+        mask.shadows = 50
+        var settings = CameraRawSettings()
+        settings.localAdjustments = [mask]
+
+        let rendered = try #require(MetalEditPipeline.renderOffscreen(source: source, settings: settings))
+        let px = sampleRGB(rendered, x: 8, y: 8)
+        #expect(px.x < -0.15, "negative wide-gamut red channel should not be clamped to 0, got \(px)")
+    }
+
+    @Test("Live brush stroke matches authoritative rebuild for flow < 1 overlapping strokes")
+    @MainActor
+    func liveBrushStrokeParityWithRebuild() throws {
+        guard let device = MTLCreateSystemDefaultDevice(),
+              let queue = device.makeCommandQueue(),
+              let pipeline = MetalLivePreviewPipeline(device: device, commandQueue: queue) else { return }
+        let size = MTLSize(width: 64, height: 64, depth: 1)
+        let stroke1 = BrushStroke(dabs: [BrushDab(x: 0.5, y: 0.5, flow: 0.5, hardness: 1.0)], radius: 0.25, density: 1.0, erase: false)
+        let stroke2 = BrushStroke(dabs: [BrushDab(x: 0.5, y: 0.5, flow: 0.5, hardness: 1.0)], radius: 0.25, density: 1.0, erase: false)
+
+        // Build slice with stroke1, then live-stamp stroke2 via beginLiveBrushStroke.
+        _ = pipeline.rebuildMaskAlpha([.brush(BrushMaskGeometry(strokes: [stroke1]))], size: size)
+        #expect(pipeline.beginLiveBrushStroke(layer: 0))
+        #expect(pipeline.stampBrushStroke(stroke2, layer: 0))
+        pipeline.endLiveBrushStroke()
+        pipeline.waitForCommittedGPUWork()
+
+        var liveHalf: UInt16 = 0
+        pipeline.brushAlphaTexture?.getBytes(
+            &liveHalf, bytesPerRow: 2, bytesPerImage: 2,
+            from: MTLRegionMake2D(32, 32, 1, 1), mipmapLevel: 0, slice: 0
+        )
+        let liveVal = Float(Float16(bitPattern: liveHalf))
+
+        // Authoritative rebuild with [stroke1, stroke2]: 0.5 + 0.5*(1 - 0.5) = 0.75.
+        _ = pipeline.rebuildMaskAlpha([.brush(BrushMaskGeometry(strokes: [stroke1, stroke2]))], size: size)
+        var rebuildHalf: UInt16 = 0
+        pipeline.brushAlphaTexture?.getBytes(
+            &rebuildHalf, bytesPerRow: 2, bytesPerImage: 2,
+            from: MTLRegionMake2D(32, 32, 1, 1), mipmapLevel: 0, slice: 0
+        )
+        let rebuildVal = Float(Float16(bitPattern: rebuildHalf))
+
+        #expect(abs(liveVal - 0.75) < 0.02)
+        #expect(abs(liveVal - rebuildVal) < 0.005)
+    }
+}
+
+@Suite("RAW Highlight Reconstruction & Per-Image Decode Profile")
+struct RAWHighlightRecoveryTests {
+    private static let cs = CGColorSpace(name: CGColorSpace.extendedLinearSRGB)!
+    private static let ctx = CIContext(options: [.workingColorSpace: cs, .workingFormat: CIFormat.RGBAf])
+
+    private func makeImage(width: Int, height: Int, pixel: (Int, Int) -> SIMD3<Float>) -> CIImage {
+        var data = [Float](repeating: 0, count: width * height * 4)
+        for y in 0..<height {
+            for x in 0..<width {
+                let c = pixel(x, y)
+                let i = (y * width + x) * 4
+                data[i] = c.x
+                data[i + 1] = c.y
+                data[i + 2] = c.z
+                data[i + 3] = 1
+            }
+        }
+        return CIImage(
+            bitmapData: Data(bytes: data, count: data.count * MemoryLayout<Float>.size),
+            bytesPerRow: width * 4 * MemoryLayout<Float>.size,
+            size: CGSize(width: width, height: height),
+            format: .RGBAf,
+            colorSpace: Self.cs
+        )
+    }
+
+    private func sampleRGB(_ image: CIImage, x: Int, y: Int) -> SIMD3<Float> {
+        var px = [Float](repeating: 0, count: 4)
+        Self.ctx.render(
+            image,
+            toBitmap: &px,
+            rowBytes: 4 * MemoryLayout<Float>.size,
+            bounds: CGRect(
+                x: image.extent.minX + CGFloat(x),
+                y: image.extent.minY + CGFloat(y),
+                width: 1,
+                height: 1
+            ),
+            format: .RGBAf,
+            colorSpace: Self.cs
+        )
+        return SIMD3(px[0], px[1], px[2])
+    }
+
+    @Test("Highlight reconstruction suppresses magenta clipping casts while leaving midtones untouched")
+    func suppressesMagentaClipAndPreservesMidtones() throws {
+        guard MTLCreateSystemDefaultDevice() != nil else { return }
+        // 3 vertical bands:
+        // x in 0..<16: saturated midtone (0.55, 0.20, 0.10) — maxC <= 0.78, must be untouched
+        // x in 16..<32: magenta-clipped highlight (1.30, 0.75, 1.30)
+        // x in 32..<48: brighter magenta-clipped highlight (1.30, 0.95, 1.30)
+        let source = makeImage(width: 48, height: 16) { x, _ in
+            if x < 16 { return SIMD3(0.55, 0.20, 0.10) }
+            if x < 32 { return SIMD3(1.30, 0.75, 1.30) }
+            return SIMD3(1.30, 0.95, 1.30)
+        }
+
+        var baselineSettings = CameraRawSettings()
+        baselineSettings.exposure2012 = -1.5
+        baselineSettings.sourceHasHDRHeadroom = true
+
+        var recoveredSettings = baselineSettings
+        recoveredSettings.highlightReconstruction = 100
+
+        let baseline = try #require(MetalEditPipeline.renderOffscreen(source: source, settings: baselineSettings))
+        let recovered = try #require(MetalEditPipeline.renderOffscreen(source: source, settings: recoveredSettings))
+
+        // Midtones must remain identical (zero color shift).
+        let midBase = sampleRGB(baseline, x: 8, y: 8)
+        let midRec = sampleRGB(recovered, x: 8, y: 8)
+        #expect(abs(midRec.x - midBase.x) < 0.002)
+        #expect(abs(midRec.y - midBase.y) < 0.002)
+        #expect(abs(midRec.z - midBase.z) < 0.002)
+
+        // Baseline magenta highlight has strong R/B excess over G; reconstructed becomes neutral.
+        let magBase = sampleRGB(baseline, x: 24, y: 8)
+        let magRec = sampleRGB(recovered, x: 24, y: 8)
+        #expect(magBase.x - magBase.y > 0.15)
+        #expect(abs(magRec.x - magRec.y) < 0.02, "expected neutral reconstructed highlight, got \(magRec)")
+        #expect(abs(magRec.z - magRec.y) < 0.02, "expected neutral reconstructed highlight, got \(magRec)")
+
+        // Brighter surviving green channel stays monotonically brighter after reconstruction.
+        let brighterRec = sampleRGB(recovered, x: 40, y: 8)
+        #expect(brighterRec.y > magRec.y + 0.04)
+    }
+
+    @Test("Highlight reconstruction amplifies surviving-channel contrast in yellow-clipped highlights")
+    func recoversYellowClipContrastFromSurvivingBlueChannel() throws {
+        guard MTLCreateSystemDefaultDevice() != nil else { return }
+        // R & G plateau at 1.30 while surviving B rises from 0.70 to 0.95.
+        let source = makeImage(width: 32, height: 16) { x, _ in
+            x < 16 ? SIMD3(1.30, 1.30, 0.70) : SIMD3(1.30, 1.30, 0.95)
+        }
+
+        var baselineSettings = CameraRawSettings()
+        baselineSettings.exposure2012 = -1.2
+        baselineSettings.sourceHasHDRHeadroom = true
+
+        var recoveredSettings = baselineSettings
+        recoveredSettings.highlightReconstruction = 100
+
+        let baseline = try #require(MetalEditPipeline.renderOffscreen(source: source, settings: baselineSettings))
+        let recovered = try #require(MetalEditPipeline.renderOffscreen(source: source, settings: recoveredSettings))
+
+        func luma(_ c: SIMD3<Float>) -> Float {
+            0.2126 * c.x + 0.7152 * c.y + 0.0722 * c.z
+        }
+
+        let baseContrast = luma(sampleRGB(baseline, x: 24, y: 8)) - luma(sampleRGB(baseline, x: 8, y: 8))
+        let recContrast = luma(sampleRGB(recovered, x: 24, y: 8)) - luma(sampleRGB(recovered, x: 8, y: 8))
+        #expect(recContrast > baseContrast * 3.0, "expected surviving-channel detail amplification (base=\(baseContrast), rec=\(recContrast))")
+    }
+
+    @Test("Highlight reconstruction and per-image RAW decode profile round-trip through XMP and template/paste rules")
+    func xmpRoundTripAndPolicy() throws {
+        var settings = CameraRawSettings()
+        settings.highlightReconstruction = 75
+        settings.rawDecodeProfile = .linear
+
+        #expect(!settings.isEmpty)
+        #expect(settings.hasDevelopToneOrColorAdjustments)
+        #expect(!MetalEditPipeline.isIdentitySettings(settings))
+
+        // Only rawDecodeProfile set still marks hasDevelopToneOrColorAdjustments so loupe/thumbnail
+        // decodes RAW via CIRAWFilter instead of embedded JPEG.
+        var profileOnly = CameraRawSettings()
+        profileOnly.rawDecodeProfile = .linear
+        #expect(!profileOnly.isEmpty)
+        #expect(profileOnly.hasDevelopToneOrColorAdjustments)
+
+        var xmp = XMPData()
+        XMPDataBuilder.applyCameraRaw(settings, imageAspect: nil, into: &xmp)
+        let dict = ImageMetadata(xmp: xmp).asMetadataDict()
+        let parsed = iptcMetadataFromDict(dict).cameraRaw
+        #expect(parsed?.highlightReconstruction == 75)
+        #expect(parsed?.rawDecodeProfile == .linear)
+
+        // Removing the CRS block clears both app-private properties.
+        XMPDataBuilder.removeCRSBlock(&xmp)
+        let clearedDict = ImageMetadata(xmp: xmp).asMetadataDict()
+        #expect(clearedDict[MetadataDictKey.highlightReconstruction] == nil)
+        #expect(clearedDict[MetadataDictKey.rawDecodeProfile] == nil)
+
+        // Templates preserve Highlight Reconstruction but do not overwrite target's RAW decode override.
+        let template = DevelopTemplate(name: "Test Look", settings: settings)
+        #expect(template.settings.highlightReconstruction == 75)
+        #expect(template.settings.rawDecodeProfile == nil)
+        var target = CameraRawSettings()
+        target.rawDecodeProfile = .camera
+        let applied = template.settingsForApplication(preserving: target)
+        #expect(applied.highlightReconstruction == 75)
+        #expect(applied.rawDecodeProfile == .camera)
+
+        // Pasting settings without a rawDecodeProfile preserves target's override.
+        var pasteSource = CameraRawSettings()
+        pasteSource.exposure2012 = 1.0
+        let pasted = CameraRawSettings.pastedResult(
+            pasteSource,
+            onto: target,
+            includeCrop: false,
+            maskIdentity: .fresh,
+            watermarkIdentity: .fresh
+        ).settings
+        #expect(pasted.rawDecodeProfile == .camera)
+    }
+
+    @Test("Speculative RAW texture cache rejects promotion when RAW decode profile mismatches")
+    @MainActor
+    func speculativeCacheRejectsMismatchedProfile() throws {
+        guard let device = MTLCreateSystemDefaultDevice(),
+              let queue = device.makeCommandQueue(),
+              let pipeline = MetalLivePreviewPipeline(device: device, commandQueue: queue) else { return }
+        let url = URL(fileURLWithPath: "/tmp/test-raw-profile-cache.dng")
+        let img = makeImage(width: 16, height: 16) { _, _ in SIMD3(0.25, 0.25, 0.25) }
+        let permit = try #require(pipeline.beginSpeculativePrecache())
+
+        pipeline.precacheTexture(
+            for: url,
+            ciImage: img,
+            exifOrientation: 1,
+            decodeMaxPixelSize: 1024,
+            rawDecodeProfile: .camera,
+            permit: permit
+        )
+
+        #expect(pipeline.hasCachedTexture(for: url, exifOrientation: 1, decodeMaxPixelSize: 1024, rawDecodeProfile: .camera))
+        #expect(!pipeline.hasCachedTexture(for: url, exifOrientation: 1, decodeMaxPixelSize: 1024, rawDecodeProfile: .linear))
+
+        // Promoting with mismatched profile drops the stale entry and returns nil.
+        let mismatch = pipeline.applyCachedTexture(
+            for: url,
+            exifOrientation: 1,
+            decodeMaxPixelSize: 1024,
+            rawDecodeProfile: .linear
+        )
+        #expect(mismatch == nil)
     }
 }

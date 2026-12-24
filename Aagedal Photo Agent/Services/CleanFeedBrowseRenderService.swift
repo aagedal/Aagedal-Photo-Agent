@@ -119,7 +119,8 @@ actor CleanFeedBrowseRenderService {
         if FullScreenImageCache.isRawFile(request.imageURL) {
             base = await DevelopSourceDecodeService.shared.loadRAWPreviewSource(
                 from: request.imageURL,
-                maxPixelSize: request.maxPixelSize
+                maxPixelSize: request.maxPixelSize,
+                decodeProfile: request.settings?.rawDecodeProfile
             )
             isRawDecode = base != nil
             if base == nil,

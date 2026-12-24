@@ -101,6 +101,7 @@ nonisolated private extension CameraRawSettings {
         copy.asShotNeutralTemperature = nil
         copy.asShotNeutralTint = nil
         copy.sourceHasHDRHeadroom = nil
+        copy.rawDecodeProfile = nil
         copy.unparsedMaskCorrections = nil
         copy.embeddedRedactionsReviewed = nil
         return copy
@@ -124,6 +125,7 @@ nonisolated private extension CameraRawSettings {
             || sharpness != nil
             || clarity2012 != nil
             || dehaze != nil
+            || highlightReconstruction != nil
             || hdrEditMode != nil
             || hdrMaxValue != nil
             || sdrBrightness != nil

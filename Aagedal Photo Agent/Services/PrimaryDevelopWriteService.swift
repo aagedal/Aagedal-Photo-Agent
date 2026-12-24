@@ -305,6 +305,8 @@ nonisolated enum PrimaryDevelopWriteRequestBuilder {
         fields[.crsSaturation] = ""
         fields[.crsVibrance] = ""
         fields[.aaphotoGlobalDensity] = ""
+        fields[.aaphotoHighlightReconstruction] = ""
+        fields[.aaphotoRAWDecodeProfile] = ""
         fields[.crsSharpness] = ""
         fields[.crsClarity2012] = ""
         fields[.crsDehaze] = ""

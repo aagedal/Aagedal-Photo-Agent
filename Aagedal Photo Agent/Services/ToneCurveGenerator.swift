@@ -32,32 +32,12 @@ nonisolated struct ToneCurveGenerator: Sendable {
             let t = Float(i) / Float(lutSize - 1)
             var x = domainMin + t * range
 
-            // 1. Exposure: x * exp2(ev), then progressive highlight compression.
-            //    SDR: ACR-calibrated compression asymptoting near 1.0–1.2.
-            //    HDR: gentle shoulder starting at 2.0 (406 nits) that asymptotes at
-            //    domainMax (8.0 ≈ 1600 nits). Strength is ev-independent so increasing
-            //    exposure pushes highlights *up toward* the HDR ceiling instead of
-            //    compressing them back down (a previous ev-scaled strength capped the
-            //    asymptote at ~4× and lowered it as exposure rose).
+            // 1. Exposure: linear scene-referred scaling (`x * exp2(ev)`).
+            //    Positive-EV highlight compression is deliberately deferred to the final
+            //    post-layer output transform (`applyExposureHighlightShoulder` / Metal
+            //    `applyFinalOutputTransform`) so downstream local masks can pull globally
+            //    raised highlights (e.g. a bright moon) back down with full detail intact.
             x *= exp2f(ev)
-            if ev > 0.001 {
-                if isHDR {
-                    let threshold: Float = 2.0
-                    // asymptote = threshold + 1/strength = domainMax
-                    let strength: Float = 1.0 / (domainMax - threshold)
-                    let overshoot = max(Float(0), x - threshold)
-                    if overshoot > 0 {
-                        x = threshold + overshoot / (1.0 + overshoot * strength)
-                    }
-                } else {
-                    let threshold: Float = 0.7
-                    let strength: Float = 1.0 + ev * 0.45
-                    let overshoot = max(Float(0), x - threshold)
-                    if overshoot > 0 {
-                        x = threshold + overshoot / (1.0 + overshoot * strength)
-                    }
-                }
-            }
 
             // 2. Contrast: parametric sigmoid centered at 0.5.
             //    ACR: 0.5 + (x-0.5) * gain where gain peaks at midtones, falls at extremes.
@@ -103,7 +83,12 @@ nonisolated struct ToneCurveGenerator: Sendable {
             //    around linear 0.60-0.80. No effect below the knee.
             if abs(highlights) > 0.001 {
                 let knee: Float = 0.15
-                if x > knee {
+                if x > 1.0 && highlights < 0 {
+                    // Preserve proportional highlight recovery above 1.0 now that positive-EV
+                    // highlight rolloff runs after all layers. Continuous with x = 1.0
+                    // (where weight = 0.7 → 0.30 * 0.7 = 0.21) and strictly monotonic.
+                    x += highlights * 0.21 * x
+                } else if x > knee {
                     let t = min((x - knee) / 0.85, 1.0) // 0 at knee, 1 at linear 1.0
                     // Bell-shaped weight: ramps up from knee, peaks ~0.6, tapers at top
                     let weight = t * t * (3.0 - 2.0 * t) * (1.0 - t * t * 0.3)
@@ -138,9 +123,14 @@ nonisolated struct ToneCurveGenerator: Sendable {
             }
 
             // Compatibility path for the global-only Core Image fallback. The real Metal
-            // renderer leaves this out and performs the transform after its full layer chain.
-            if includeOutputToneMap && !isHDR && settings?.sourceHasHDRHeadroom == true {
-                x = sdrOutputToneMap(x)
+            // renderer leaves these out and performs them after its full layer chain.
+            if includeOutputToneMap {
+                if ev > 0.001 {
+                    x = applyExposureHighlightShoulder(x, positiveEV: ev, isHDR: isHDR)
+                }
+                if !isHDR && settings?.sourceHasHDRHeadroom == true {
+                    x = sdrOutputToneMap(x)
+                }
             }
 
             lut[i] = x
@@ -160,6 +150,26 @@ nonisolated struct ToneCurveGenerator: Sendable {
             && (s.whites2012 ?? 0) == 0
             && (s.blacks2012 ?? 0) == 0
             && (s.toneCurve?.isEmpty ?? true)
+    }
+
+    /// Positive-EV highlight compression shoulder applied in the final post-layer output
+    /// transform (and global-only CI fallback). Keeping this after all layers lets a downstream
+    /// local mask recover globally boosted highlights without crushing their dynamic range first.
+    static func applyExposureHighlightShoulder(_ x: Float, positiveEV: Float, isHDR: Bool) -> Float {
+        guard positiveEV > 0.001 else { return x }
+        if isHDR {
+            let threshold: Float = 2.0
+            let strength: Float = 1.0 / (domainMax - threshold)
+            let overshoot = max(Float(0), x - threshold)
+            guard overshoot > 0 else { return x }
+            return threshold + overshoot / (1.0 + overshoot * strength)
+        } else {
+            let threshold: Float = 0.7
+            let strength: Float = 1.0 + positiveEV * 0.45
+            let overshoot = max(Float(0), x - threshold)
+            guard overshoot > 0 else { return x }
+            return threshold + overshoot / (1.0 + overshoot * strength)
+        }
     }
 
     /// Final display transform for scene-referred sources edited in SDR mode.
@@ -196,33 +206,27 @@ nonisolated struct ToneCurveGenerator: Sendable {
             return (baseLUT, baseLUT, baseLUT)
         }
 
-        let isHDR = (settings?.hdrEditMode ?? 0) == 1
         var rLUT = [Float](repeating: 0, count: lutSize)
         var gLUT = [Float](repeating: 0, count: lutSize)
         var bLUT = [Float](repeating: 0, count: lutSize)
 
-        // Pre-compute curve scaling factor for HDR values > 1.0.
-        // Evaluates how the curve affects SDR peak white, then applies that
-        // ratio proportionally to HDR values (e.g. curve darkening white
-        // also proportionally darkens HDR highlights).
-        var hdrScaleR: Float = 1.0
-        var hdrScaleG: Float = 1.0
-        var hdrScaleB: Float = 1.0
-        if isHDR {
-            let masterAtOne = hasMaster ? evaluateCatmullRom(masterPoints!, at: 1.0) : 1.0
-            let rAtOne = hasR ? evaluateCatmullRom(rPoints!, at: masterAtOne) : masterAtOne
-            let gAtOne = hasG ? evaluateCatmullRom(gPoints!, at: masterAtOne) : masterAtOne
-            let bAtOne = hasB ? evaluateCatmullRom(bPoints!, at: masterAtOne) : masterAtOne
-            hdrScaleR = Float(pow(max(0, min(1, rAtOne)), 2.2))
-            hdrScaleG = Float(pow(max(0, min(1, gAtOne)), 2.2))
-            hdrScaleB = Float(pow(max(0, min(1, bAtOne)), 2.2))
-        }
+        // Pre-compute proportional curve scaling factor for values > 1.0 in BOTH SDR and HDR
+        // modes. Preserving super-white headroom through SDR curves lets downstream local masks
+        // pull globally raised highlights back down without flat white clipping.
+        let masterAtOne = hasMaster ? evaluateCatmullRom(masterPoints!, at: 1.0) : 1.0
+        let rAtOne = hasR ? evaluateCatmullRom(rPoints!, at: masterAtOne) : masterAtOne
+        let gAtOne = hasG ? evaluateCatmullRom(gPoints!, at: masterAtOne) : masterAtOne
+        let bAtOne = hasB ? evaluateCatmullRom(bPoints!, at: masterAtOne) : masterAtOne
+        let hdrScaleR = Float(pow(max(0, min(1, rAtOne)), 2.2))
+        let hdrScaleG = Float(pow(max(0, min(1, gAtOne)), 2.2))
+        let hdrScaleB = Float(pow(max(0, min(1, bAtOne)), 2.2))
 
         for i in 0..<lutSize {
             let val = baseLUT[i]
 
-            // HDR values above SDR white: pass through with proportional curve scaling
-            if isHDR && val > 1.0 {
+            // Values above 1.0: pass through with proportional curve scaling so headroom survives
+            // for downstream local masks and final output rolloff.
+            if val > 1.0 {
                 rLUT[i] = val * hdrScaleR
                 gLUT[i] = val * hdrScaleG
                 bLUT[i] = val * hdrScaleB

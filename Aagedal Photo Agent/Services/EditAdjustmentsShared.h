@@ -28,15 +28,26 @@ struct MaskParams {
                             // bit2=highlights, bit3=shadows, bit4=whites,
                             // bit5=blacks, bit6=saturation, bit7=vibrance,
                             // bit8=anonymizer (replaces the other tonal bits when set),
-                            // bit9=temperature, bit10=tint
+                            // bit9=temperature, bit10=tint, bit11=dehaze,
+                            // bit12=luminanceRange
     float anonymizerAmount;   // unused (1 when set); the Redact chain carries the parameters
     float anonymizerBlackOut; // 0 or 1 — full opaque redaction instead of the layered effect
     float temperature;       // -1..1, local white balance warm/cool shift
     float tint;              // -1..1, local white balance green/magenta shift
     float cornerRadius;      // 1 = ACR ellipse, 0 = Photo Agent rectangle
-    uint  maskType;          // 0 = analytic ellipse, 1 = raster alpha, 2 = full-frame adjustment, 3 = color transform
+    uint  maskType;          // 0 = analytic ellipse, 1 = raster alpha, 2 = full-frame adjustment,
+                             // 3 = color transform, 4 = linear gradient
     uint  brushLayer;        // slice index into the brush alpha array (maskType == 1) or color LUTs (maskType == 3)
+    float dehaze;            // -1..1 local dehaze
+    float lumMin;            // 0..1 perceptual lower bound
+    float lumMax;            // 0..1 perceptual upper bound
+    float lumFeatherLow;     // 0..0.5 lower transition width
+    float lumFeatherHigh;    // 0..0.5 upper transition width
+    float _padMask0;
 };
+
+static_assert(sizeof(MaskParams) == 120,
+              "MaskParams layout changed; keep Swift and Metal structs in lockstep");
 
 struct HSLChannelParams {
     float saturation;       // -1..1
@@ -62,7 +73,7 @@ struct EditParams {
     float sharpness;         // 0..1 (ACR amount 0..150)
     float clarity;           // -1..1
     float dehaze;            // -1..1
-    float _padDetail;
+    float globalPositiveEV;  // >0 when global exposure2012 > 0; drives deferred highlight shoulder
 
     float3x3 whiteBalanceMatrix; // Bradford chromatic adaptation (identity if no WB)
 
@@ -70,8 +81,9 @@ struct EditParams {
                              // bit2=saturation, bit3=whiteBalance, bit4=hdrMode,
                              // bit5=anonymizer (global), bit6=globalDensity,
                              // bit7=source has scene-referred HDR headroom,
-                             // bit8=sharpness, bit9=clarity, bit10=dehaze
-    uint maskCount;          // number of active masks (0-8)
+                             // bit8=sharpness, bit9=clarity, bit10=dehaze,
+                             // bit11=highlightReconstruction
+    uint maskCount;          // number of active masks (0-16)
 
     float2 scale;            // source→drawable scale (stretch-to-fill)
     float2 sourceSize;       // source texture dimensions
@@ -100,7 +112,7 @@ struct EditParams {
     uint watermarkCount;      // number of active watermark layers (0-4), see WatermarkParams
     uint watermarkFrame;      // 0 = source UV, 1 = crop-output UV
     uint useNearestNeighbor;  // shared viewer/editor display-scaling preference
-    uint maskOverlayMode;     // 0 = red coverage tint, 1 = black/white matte preview
+    uint maskOverlayMode;     // 0 = auto red tint (unadjusted only), 1 = B&W matte, 2 = forced red tint
 
     uint orderOffset;         // first order-buffer entry for this compute segment
     uint executionFlags;      // bit0=intermediate, bit1=input in drawable frame,
@@ -113,8 +125,8 @@ struct EditParams {
     float filmBloom;           // 0..1
     float filmVignette;        // -1..1
     float filmEdgeBlur;        // 0..1
-    float filmGrainCoarseness; // 0..1, particle size
-    float _padFilm1;
+    float filmGrainCoarseness;     // 0..1, particle size
+    float highlightReconstruction; // 0..1, linear highlight recovery before Tone LUT
     float _padFilm2;
 };
 
@@ -214,6 +226,48 @@ inline float3 applySharedColorTransform(
 // Shared edit math — consumed by both EditAdjustments.metal and ScopeShaders.metal
 // ============================================================
 
+/// Scene-referred linear highlight reconstruction operating on CIRAWFilter's extended-dynamic-range
+/// output after white balance and before the Tone LUT.
+///
+/// When 1–2 channels plateau near/above SDR white while another channel still carries live scene
+/// gradient, this function:
+///   1. Restores luminance modulation from the surviving unclipped channel(s) so pulling down
+///      Exposure, Highlights, or a local mask reveals smooth tonal detail instead of a flat slab.
+///   2. Suppresses false clipping color casts (especially magenta when green clips before WB gain)
+///      smoothly toward neutral luminance.
+/// Shadows and midtones (`maxC <= 0.78` linear, ~90% sRGB) are strictly untouched.
+inline float3 applySharedHighlightReconstruction(float3 rgb, float strength) {
+    float s = clamp(strength, 0.0, 1.0);
+    if (s <= 0.001) return rgb;
+
+    float maxC = max3(rgb.r, rgb.g, rgb.b);
+    if (maxC <= 0.78) return rgb;
+
+    float highlightMask = smoothstep(0.78, 1.20, maxC);
+    float weight = s * highlightMask;
+    if (weight <= 0.0001) return rgb;
+
+    float minC = min3(rgb.r, rgb.g, rgb.b);
+    float midC = rgb.r + rgb.g + rgb.b - maxC - minC;
+    float channelSpan = max(maxC - minC, 0.0);
+    float clipAsymmetry = clamp(channelSpan / max(maxC, 1e-4), 0.0, 1.0);
+
+    float yOrig = dot(max(rgb, 0.0), float3(0.2126, 0.7152, 0.0722));
+    // Distinguish 1-channel clip (midC near minC) vs 2-channel clip (midC near maxC).
+    float twoChanClip = smoothstep(0.35, 0.85, (midC - minC) / max(channelSpan, 1e-4));
+    float unclippedRef = mix(0.5 * (minC + midC), minC, twoChanClip);
+    float yDetail = mix(yOrig, max(unclippedRef, 0.0), 0.65 * clipAsymmetry);
+    float yRec = mix(yOrig, yDetail, weight);
+
+    // Magenta cast (G < min(R, B)) is the hallmark of sensor highlight clipping after WB gain.
+    float magentaClip = clamp((min(rgb.r, rgb.b) - rgb.g) / max(maxC, 1e-4), 0.0, 1.0);
+    float chromaSuppress = clamp(weight * (0.78 + 0.22 * smoothstep(0.05, 0.35, magentaClip)), 0.0, 1.0);
+
+    float lumaScale = (yOrig > 1e-4) ? (yRec / yOrig) : 1.0;
+    float3 lumaAdjusted = rgb * lumaScale;
+    return mix(lumaAdjusted, float3(yRec), chromaSuppress);
+}
+
 inline float3 applySharedGlobal(
     float3 rgb,
     constant EditParams &params,
@@ -223,6 +277,11 @@ inline float3 applySharedGlobal(
     // 1. White Balance (3x3 matrix) — chromatic adaptation before tonal (matches ACR)
     if (params.activeFlags & (1u << 3)) {
         rgb = params.whiteBalanceMatrix * rgb;
+    }
+
+    // 1.5. Highlight Reconstruction — recover partially-clipped linear highlights before Tone LUT
+    if (params.activeFlags & (1u << 11)) {
+        rgb = applySharedHighlightReconstruction(rgb, params.highlightReconstruction);
     }
 
     // 2. Tone LUT — per-channel lookup replacing exposure + all tonal operations.
@@ -238,15 +297,6 @@ inline float3 applySharedGlobal(
         float4 gSample = toneLUT.sample(lutSampler, ug);
         float4 bSample = toneLUT.sample(lutSampler, ub);
         rgb = float3(rSample.r, gSample.g, bSample.b);
-
-        // Highlight desaturation — HDR-aware thresholds.
-        float lum = dot(rgb, float3(0.2126, 0.7152, 0.0722));
-        bool isHDR = (params.activeFlags & (1u << 4)) != 0;
-        float desatLow  = isHDR ? 1.5  : 0.85;
-        float desatHigh = isHDR ? 8.0  : 1.6;
-        float desatMax  = isHDR ? 0.5  : 0.40;
-        float desat = smoothstep(desatLow, desatHigh, lum) * desatMax;
-        rgb = mix(rgb, float3(lum), desat);
     }
 
     // 2.5. Per-color HSL adjustments (Hue -> Saturation -> Density)
@@ -487,6 +537,43 @@ inline float analyticMaskCoverage(constant MaskParams &mask, float2 uv, float2 s
     return weight;
 }
 
+inline float linearGradientCoverage(constant MaskParams &mask, float2 uv, float2 sourceSize) {
+    float aspect = sourceSize.y > 0.0 ? sourceSize.x / sourceSize.y : 1.0;
+    float2 scale = float2(aspect, 1.0);
+    float2 start = mask.center * scale;
+    float2 end = mask.radii * scale;
+    float2 dir = end - start;
+    float lenSq = dot(dir, dir);
+    float weight;
+    if (lenSq < 1e-10) {
+        weight = 0.0;
+    } else {
+        float t = dot(uv * scale - start, dir) / lenSq;
+        weight = 1.0 - smoothstep(0.0, 1.0, clamp(t, 0.0, 1.0));
+    }
+    if (mask.inverted > 0.5) weight = 1.0 - weight;
+    return weight;
+}
+
+inline float luminanceRangeWeight(float3 rgb, constant MaskParams &mask) {
+    if ((mask.activeFlags & (1u << 12)) == 0u) return 1.0;
+    float luma = max(dot(rgb, float3(0.2126, 0.7152, 0.0722)), 0.0);
+    // Perceptual gamma scale in [0, 1]; super-white linear values (>1) saturate to 1.0 so
+    // `lumMax == 1.0` keeps all highlight headroom selected.
+    float pLuma = pow(min(luma, 1.0), 1.0 / 2.2);
+    float lowPass = (mask.lumMin <= 0.0001)
+        ? 1.0
+        : (mask.lumFeatherLow > 1e-5
+            ? smoothstep(mask.lumMin - mask.lumFeatherLow, mask.lumMin, pLuma)
+            : step(mask.lumMin, pLuma));
+    float highPass = (mask.lumMax >= 0.9999)
+        ? 1.0
+        : (mask.lumFeatherHigh > 1e-5
+            ? (1.0 - smoothstep(mask.lumMax, mask.lumMax + mask.lumFeatherHigh, pLuma))
+            : (1.0 - step(mask.lumMax, pLuma)));
+    return clamp(lowPass * highPass, 0.0, 1.0);
+}
+
 inline float maskWeight(constant MaskParams &mask, float2 uv, float2 sourceSize) {
     return analyticMaskCoverage(mask, uv, sourceSize) * mask.amount;
 }
@@ -516,7 +603,8 @@ inline float3 applySharedMaskColor(float3 rgb, constant MaskParams &mask) {
     if (mask.activeFlags & (1u << 5)) {
         for (int c = 0; c < 3; c++) {
             float x = adjusted[c];
-            float px = sqrt(max(0.0, x));
+            if (x < 0.0) continue; // preserve out-of-sRGB wide-gamut chromaticity
+            float px = sqrt(x);
             float boundary = mask.blacks < 0 ? 0.50 : 0.35;
             float amplitude = mask.blacks < 0 ? 0.14 : 0.10;
             float shadowRegion = max(0.0, 1.0 - px / boundary);
@@ -528,7 +616,8 @@ inline float3 applySharedMaskColor(float3 rgb, constant MaskParams &mask) {
     if (mask.activeFlags & (1u << 3)) {
         for (int c = 0; c < 3; c++) {
             float x = adjusted[c];
-            float px = sqrt(max(0.0, x));
+            if (x < 0.0) continue; // preserve out-of-sRGB wide-gamut chromaticity
+            float px = sqrt(x);
             float ctr = 0.15;
             float w = 0.15;
             float d = (px - ctr) / w;
@@ -579,6 +668,17 @@ inline float3 applySharedMaskColor(float3 rgb, constant MaskParams &mask) {
         float boost = mask.vibrance * (1.0 - sat);
         adjusted = mix(float3(lum), adjusted, 1.0 + boost);
     }
+    if (mask.activeFlags & (1u << 11)) {
+        adjusted = max(adjusted, 0.0);
+        if (mask.dehaze > 0.0) {
+            float darkChannel = clamp(min3(adjusted.r, adjusted.g, adjusted.b), 0.0, 1.0);
+            float transmission = clamp(1.0 - mask.dehaze * 0.72 * darkChannel, 0.35, 1.0);
+            adjusted = max((adjusted - float3(1.0 - transmission)) / transmission, 0.0);
+        } else {
+            float veil = -mask.dehaze * 0.35;
+            adjusted = adjusted * (1.0 - veil) + float3(veil);
+        }
+    }
 
     return adjusted;
 }
@@ -588,6 +688,49 @@ inline float sdrOutputToneMap(float x) {
     float t = min((x - 0.7) / 0.9, 1.0);
     float u = t - 1.0;
     return 1.0 + 0.3 * u * u * u;
+}
+
+inline float applyExposureHighlightShoulder(float x, float positiveEV, bool isHDR, float domainMax) {
+    if (positiveEV <= 0.001) return x;
+    if (isHDR) {
+        float threshold = 2.0;
+        float strength = 1.0 / max(domainMax - threshold, 0.001);
+        float overshoot = max(0.0, x - threshold);
+        return overshoot > 0.0 ? (threshold + overshoot / (1.0 + overshoot * strength)) : x;
+    } else {
+        float threshold = 0.7;
+        float strength = 1.0 + positiveEV * 0.45;
+        float overshoot = max(0.0, x - threshold);
+        return overshoot > 0.0 ? (threshold + overshoot / (1.0 + overshoot * strength)) : x;
+    }
+}
+
+/// Final post-layer output transform shared by the preview/export kernel and scopes.
+/// Running positive-EV highlight rolloff, highlight desaturation, and SDR display tone mapping
+/// after the full layer chain lets downstream local masks recover globally boosted highlights
+/// cleanly from linear headroom.
+inline float3 applyFinalOutputTransform(float3 rgb, constant EditParams &params) {
+    bool isHDR = (params.activeFlags & (1u << 4)) != 0;
+    if (params.globalPositiveEV > 0.001) {
+        rgb.r = applyExposureHighlightShoulder(rgb.r, params.globalPositiveEV, isHDR, params.lutDomainMax);
+        rgb.g = applyExposureHighlightShoulder(rgb.g, params.globalPositiveEV, isHDR, params.lutDomainMax);
+        rgb.b = applyExposureHighlightShoulder(rgb.b, params.globalPositiveEV, isHDR, params.lutDomainMax);
+    }
+    if ((params.activeFlags & (1u << 0)) != 0) {
+        float lum = dot(rgb, float3(0.2126, 0.7152, 0.0722));
+        float desatLow  = isHDR ? 1.5  : 0.85;
+        float desatHigh = isHDR ? 8.0  : 1.6;
+        float desatMax  = isHDR ? 0.5  : 0.40;
+        float desat = smoothstep(desatLow, desatHigh, lum) * desatMax;
+        rgb = mix(rgb, float3(lum), desat);
+    }
+    bool sourceHasHeadroom = (params.activeFlags & (1u << 7)) != 0;
+    if (sourceHasHeadroom && !isHDR) {
+        rgb.r = sdrOutputToneMap(rgb.r);
+        rgb.g = sdrOutputToneMap(rgb.g);
+        rgb.b = sdrOutputToneMap(rgb.b);
+    }
+    return rgb;
 }
 
 inline uint filmNoiseHash(uint x) {
@@ -665,6 +808,11 @@ inline float3 applySharedFilmEmulation(
     float2 sourceSize,
     constant EditParams &params
 ) {
+    if (params.filmEdgeBlur <= 0.0 && params.filmBloom <= 0.0
+        && params.filmHalation <= 0.0 && params.filmVignette == 0.0
+        && params.filmGrain <= 0.0) {
+        return rgb;
+    }
     constexpr sampler mipSampler(filter::linear, mip_filter::linear, address::clamp_to_edge);
     float maxLevel = float(source.get_num_mip_levels() - 1);
 

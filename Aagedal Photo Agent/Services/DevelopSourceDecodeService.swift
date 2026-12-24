@@ -21,6 +21,13 @@ actor DevelopSourceDecodeService {
         _ maxPixelSize: CGFloat?
     ) -> FullScreenImageCache.RAWDecodeResult?
 
+    typealias ProfiledRAWDecoder = @Sendable (
+        _ url: URL,
+        _ draftMode: Bool,
+        _ maxPixelSize: CGFloat?,
+        _ decodeProfile: RAWDecodeProfile?
+    ) -> FullScreenImageCache.RAWDecodeResult?
+
     typealias OrientationReader = @Sendable (_ url: URL) -> Int
 
     static let shared = DevelopSourceDecodeService()
@@ -30,15 +37,16 @@ actor DevelopSourceDecodeService {
         renderQueue.asUnownedSerialExecutor()
     }
 
-    private let rawDecoder: RAWDecoder
+    private let rawDecoder: ProfiledRAWDecoder
     private let orientationReader: OrientationReader
 
     init(
-        rawDecoder: @escaping RAWDecoder = { url, draftMode, maxPixelSize in
+        profiledRAWDecoder: @escaping ProfiledRAWDecoder = { url, draftMode, maxPixelSize, decodeProfile in
             FullScreenImageCache.loadRAWImage(
                 from: url,
                 draftMode: draftMode,
-                maxPixelSize: maxPixelSize
+                maxPixelSize: maxPixelSize,
+                decodeProfile: decodeProfile
             )
         },
         orientationReader: @escaping OrientationReader = {
@@ -49,8 +57,26 @@ actor DevelopSourceDecodeService {
         )
     ) {
         self.renderQueue = renderQueue
-        self.rawDecoder = rawDecoder
+        self.rawDecoder = profiledRAWDecoder
         self.orientationReader = orientationReader
+    }
+
+    init(
+        rawDecoder: @escaping RAWDecoder,
+        orientationReader: @escaping OrientationReader = {
+            FullScreenImageCache.fileEXIFOrientation(at: $0)
+        },
+        renderQueue: DispatchSerialQueue = DispatchSerialQueue(
+            label: "com.aagedal.photo-agent.develop-source-decode", qos: .userInitiated
+        )
+    ) {
+        self.init(
+            profiledRAWDecoder: { url, draftMode, maxPixelSize, _ in
+                rawDecoder(url, draftMode, maxPixelSize)
+            },
+            orientationReader: orientationReader,
+            renderQueue: renderQueue
+        )
     }
 
     /// Embedded RAW preview extraction uses ImageIO on its own dedicated decode executor, so
@@ -85,10 +111,11 @@ actor DevelopSourceDecodeService {
     /// or adjacent-image RAW requests on separate CIRAWFilter executors.
     func loadRAWPreviewSource(
         from url: URL,
-        maxPixelSize: CGFloat
+        maxPixelSize: CGFloat,
+        decodeProfile: RAWDecodeProfile? = nil
     ) -> CIImage? {
         guard !Task.isCancelled,
-              let result = rawDecoder(url, true, maxPixelSize),
+              let result = rawDecoder(url, true, maxPixelSize, decodeProfile),
               !Task.isCancelled else { return nil }
         return FullScreenImageCache.downsample(result.image, maxPixelSize: maxPixelSize)
     }
@@ -99,11 +126,12 @@ actor DevelopSourceDecodeService {
     func loadRAW(
         from url: URL,
         maxPixelSize: CGFloat?,
-        targetOrientation: Int
+        targetOrientation: Int,
+        decodeProfile: RAWDecodeProfile? = nil
     ) -> FullScreenImageCache.RAWDecodeResult? {
         guard !Task.isCancelled else { return nil }
         let fileOrientation = orientationReader(url)
-        guard !Task.isCancelled, let result = rawDecoder(url, false, maxPixelSize),
+        guard !Task.isCancelled, let result = rawDecoder(url, false, maxPixelSize, decodeProfile),
               !Task.isCancelled else { return nil }
         let oriented = Self.orientedToTarget(
             ciImage: result.image,
@@ -209,6 +237,7 @@ actor DevelopSourceDecodeService {
         for url: URL,
         targetOrientation: Int,
         maxPixelSize: CGFloat,
+        decodeProfile: RAWDecodeProfile? = nil,
         into pipeline: MetalLivePreviewPipeline
     ) async -> Bool {
         // The permit is taken before decoding: a RAW decode-settings change (which invalidates
@@ -219,7 +248,8 @@ actor DevelopSourceDecodeService {
               let result = await loadRAW(
                   from: url,
                   maxPixelSize: maxPixelSize,
-                  targetOrientation: targetOrientation
+                  targetOrientation: targetOrientation,
+                  decodeProfile: decodeProfile
               ),
               !Task.isCancelled else { return false }
         pipeline.precacheTexture(
@@ -229,6 +259,7 @@ actor DevelopSourceDecodeService {
             neutralTint: result.neutralTint,
             exifOrientation: targetOrientation,
             decodeMaxPixelSize: maxPixelSize,
+            rawDecodeProfile: decodeProfile,
             permit: permit
         )
         return true

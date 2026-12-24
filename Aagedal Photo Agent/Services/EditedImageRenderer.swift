@@ -129,11 +129,12 @@ nonisolated enum EditedImageRenderer {
             // `RAWSourceDecoder.decode` path, with the same (default) CIRAWFilter detail and
             // NR settings, decode profile and decoder version, so the reduced export
             // matches what the user saw while editing.
+            let effectiveDecodeProfile = rawDecodeProfile ?? cameraRaw?.rawDecodeProfile
             var rawResult = FullScreenImageCache.loadRAWImage(
                 from: sourceURL,
                 draftMode: false,
                 maxPixelSize: decodeMaxPixelSize,
-                decodeProfile: rawDecodeProfile
+                decodeProfile: effectiveDecodeProfile
             )
             // The scale factor is derived from header dimensions. Should the decoder hand
             // back fewer pixels than requested, never let that shrink the export.
@@ -142,7 +143,7 @@ nonisolated enum EditedImageRenderer {
                 rawResult = FullScreenImageCache.loadRAWImage(
                     from: sourceURL,
                     draftMode: false,
-                    decodeProfile: rawDecodeProfile
+                    decodeProfile: effectiveDecodeProfile
                 )
             }
             if let rawResult {

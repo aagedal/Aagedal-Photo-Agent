@@ -38,6 +38,14 @@ struct DevelopLayerGeometryProjection: Equatable {
     }
 }
 
+/// Persistent mask overlay visualization mode (`O` / `Shift+O` shortcut & action-row toggle).
+/// Raw values match `EditParams.maskOverlayMode` in `EditAdjustmentsShared.h`.
+enum MaskOverlayDisplayMode: UInt32, Sendable, Equatable {
+    case auto = 0
+    case matte = 1
+    case redTint = 2
+}
+
 /// Owns the image-scoped, transient interaction state shared by Develop mask tools.
 ///
 /// Brush parameters and paint-tool mode intentionally survive image changes because they describe
@@ -46,6 +54,8 @@ struct DevelopLayerGeometryProjection: Equatable {
 @MainActor
 @Observable
 final class DevelopMaskInteractionCoordinator {
+    static let brushRadiusRange: ClosedRange<Double> = 0.001...0.20
+
     private(set) var activeImageURL: URL?
 
     var isBrushPainting = false
@@ -53,6 +63,7 @@ final class DevelopMaskInteractionCoordinator {
     var brushHardness = 0.5
     var brushFlow = 1.0
     var brushErase = false
+    var overlayDisplayMode: MaskOverlayDisplayMode = .auto
     private(set) var mattePreviewMaskID: UUID?
 
     /// Binds image-specific interaction state to a new image while preserving the existing brush
@@ -60,6 +71,29 @@ final class DevelopMaskInteractionCoordinator {
     func beginImageSession(_ imageURL: URL?) {
         activeImageURL = imageURL
         mattePreviewMaskID = nil
+        overlayDisplayMode = .auto
+    }
+
+    func toggleOverlayDisplayMode() {
+        overlayDisplayMode = overlayDisplayMode == .auto ? .redTint : .auto
+    }
+
+    func cycleOverlayDisplayMode() {
+        switch overlayDisplayMode {
+        case .auto: overlayDisplayMode = .redTint
+        case .redTint: overlayDisplayMode = .matte
+        case .matte: overlayDisplayMode = .auto
+        }
+    }
+
+    func stepBrushRadius(larger: Bool) {
+        let factor = larger ? 1.2 : (1.0 / 1.2)
+        brushRadius = min(max(brushRadius * factor, Self.brushRadiusRange.lowerBound), Self.brushRadiusRange.upperBound)
+    }
+
+    func stepBrushHardness(harder: Bool) {
+        let delta = harder ? 0.1 : -0.1
+        brushHardness = min(max(brushHardness + delta, 0.0), 1.0)
     }
 
     func endImageSession() {
@@ -127,7 +161,9 @@ final class DevelopMaskInteractionCoordinator {
 final class DevelopLayerGeometryInteractionCoordinator {
     private(set) var activeImageURL: URL?
     var isDraggingMask = false
+    var isDraggingWatermark = false
     var maskGeometry: EllipseMaskGeometry?
+    var linearGradientGeometry: LinearGradientMaskGeometry?
     var watermarkGeometry: WatermarkGeometry?
 
     func beginImageSession(_ imageURL: URL?) {
@@ -155,9 +191,26 @@ final class DevelopLayerGeometryInteractionCoordinator {
         return maskGeometry
     }
 
+    func updateLinearGradientGeometry(_ geometry: LinearGradientMaskGeometry?) {
+        linearGradientGeometry = geometry
+    }
+
+    func consumeLinearGradientGeometry() -> LinearGradientMaskGeometry? {
+        defer {
+            linearGradientGeometry = nil
+            isDraggingMask = false
+        }
+        return linearGradientGeometry
+    }
+
     func endMaskOverride() {
         maskGeometry = nil
+        linearGradientGeometry = nil
         isDraggingMask = false
+    }
+
+    func beginWatermarkDrag() {
+        isDraggingWatermark = true
     }
 
     func updateWatermarkGeometry(_ geometry: WatermarkGeometry?) {
@@ -165,13 +218,18 @@ final class DevelopLayerGeometryInteractionCoordinator {
     }
 
     func consumeWatermarkGeometry() -> WatermarkGeometry? {
-        defer { watermarkGeometry = nil }
+        defer {
+            watermarkGeometry = nil
+            isDraggingWatermark = false
+        }
         return watermarkGeometry
     }
 
     func cancelInteractions() {
         isDraggingMask = false
+        isDraggingWatermark = false
         maskGeometry = nil
+        linearGradientGeometry = nil
         watermarkGeometry = nil
     }
 
@@ -230,6 +288,37 @@ final class DevelopLayerGeometryInteractionCoordinator {
                 orientation: projection.orientation,
                 displayAspect: projection.displayAspect
             )
+        }
+        return result
+    }
+
+    /// Durable sensor-frame linear gradient to the preview's EXIF-oriented, straightened frame.
+    func linearGradientForDisplay(
+        _ geometry: LinearGradientMaskGeometry,
+        projection: DevelopLayerGeometryProjection
+    ) -> LinearGradientMaskGeometry {
+        let result = projection.orientation > 1
+            ? geometry.transformedForDisplay(orientation: projection.orientation)
+            : geometry
+        return result.rotatedInDisplay(
+            byDegrees: -projection.straightenAngle,
+            aspect: projection.displayAspect,
+            around: projection.straightenPivot
+        )
+    }
+
+    /// Exact inverse of `linearGradientForDisplay`, suitable for persisted XMP geometry.
+    func linearGradientForSensor(
+        _ geometry: LinearGradientMaskGeometry,
+        projection: DevelopLayerGeometryProjection
+    ) -> LinearGradientMaskGeometry {
+        var result = geometry.rotatedInDisplay(
+            byDegrees: projection.straightenAngle,
+            aspect: projection.displayAspect,
+            around: projection.straightenPivot
+        )
+        if projection.orientation > 1 {
+            result = result.transformedForSensor(orientation: projection.orientation)
         }
         return result
     }

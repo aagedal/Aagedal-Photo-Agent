@@ -1958,20 +1958,22 @@ nonisolated struct AutoDevelopDraftService: Sendable {
                 settings: settings,
                 includeOutputToneMap: false
             )
+            let positiveEV = max(Float(settings.exposure2012 ?? 0), 0)
             let sceneLumas = Self.evalSDRLumas(
                 scenePixels,
                 lut: lut,
                 isIdentityLUT: isIdentityLUT,
                 hasHDRHeadroom: hasHDRHeadroom,
-                isHDREditMode: isHDREditMode
+                isHDREditMode: isHDREditMode,
+                positiveEV: positiveEV
             )
             let faceLit: Float? = useFace
-                ? Self.percentile(Self.evalSDRLumas(facePixels, lut: lut, isIdentityLUT: isIdentityLUT, hasHDRHeadroom: hasHDRHeadroom, isHDREditMode: isHDREditMode), 0.65)
+                ? Self.percentile(Self.evalSDRLumas(facePixels, lut: lut, isIdentityLUT: isIdentityLUT, hasHDRHeadroom: hasHDRHeadroom, isHDREditMode: isHDREditMode, positiveEV: positiveEV), 0.65)
                 : nil
             let facePeak95: Float?
             let facePeak99: Float?
             if useFaceHighlights {
-                let hlSorted = Self.evalSDRLumas(highlightSamples, lut: lut, isIdentityLUT: isIdentityLUT, hasHDRHeadroom: hasHDRHeadroom, isHDREditMode: isHDREditMode).sorted()
+                let hlSorted = Self.evalSDRLumas(highlightSamples, lut: lut, isIdentityLUT: isIdentityLUT, hasHDRHeadroom: hasHDRHeadroom, isHDREditMode: isHDREditMode, positiveEV: positiveEV).sorted()
                 facePeak95 = Self.percentileSorted(hlSorted, 0.95)
                 facePeak99 = Self.percentileSorted(hlSorted, 0.99)
             } else {
@@ -2788,14 +2790,22 @@ nonisolated struct AutoDevelopDraftService: Sendable {
     private static func applyToneLUTPixel(
         _ rgb: SIMD3<Float>,
         lut: [Float],
-        isHDREditMode: Bool
+        isHDREditMode: Bool,
+        positiveEV: Float = 0
     ) -> SIMD3<Float> {
         var out = SIMD3<Float>(
             sampleLUT(lut, at: rgb.x),
             sampleLUT(lut, at: rgb.y),
             sampleLUT(lut, at: rgb.z)
         )
-        // Exact SDR highlight desaturation from EditAdjustments.metal:266-272 (skipped in HDR Edit Mode).
+        if positiveEV > 0.001 {
+            out = SIMD3<Float>(
+                ToneCurveGenerator.applyExposureHighlightShoulder(out.x, positiveEV: positiveEV, isHDR: isHDREditMode),
+                ToneCurveGenerator.applyExposureHighlightShoulder(out.y, positiveEV: positiveEV, isHDR: isHDREditMode),
+                ToneCurveGenerator.applyExposureHighlightShoulder(out.z, positiveEV: positiveEV, isHDR: isHDREditMode)
+            )
+        }
+        // Exact SDR highlight desaturation from EditAdjustmentsShared.h (skipped in HDR Edit Mode).
         if !isHDREditMode {
             let lum = 0.2126 * out.x + 0.7152 * out.y + 0.0722 * out.z
             let t = min(max((lum - 0.85) / (1.6 - 0.85), 0), 1)
@@ -2814,7 +2824,10 @@ nonisolated struct AutoDevelopDraftService: Sendable {
         let settings = params.toCameraRawSettings(hasHDRHeadroom: hasHDRHeadroom, isHDREditMode: isHDREditMode)
         if ToneCurveGenerator.isIdentity(settings: settings) { return pixels }
         let lut = ToneCurveGenerator.generateLUT(settings: settings, includeOutputToneMap: false)
-        return pixels.map { applyToneLUTPixel($0, lut: lut, isHDREditMode: isHDREditMode) }
+        let positiveEV = max(Float(settings.exposure2012 ?? 0), 0)
+        return pixels.map {
+            applyToneLUTPixel($0, lut: lut, isHDREditMode: isHDREditMode, positiveEV: positiveEV)
+        }
     }
 
     private static func evalSDRLumas(
@@ -2822,11 +2835,14 @@ nonisolated struct AutoDevelopDraftService: Sendable {
         lut: [Float],
         isIdentityLUT: Bool,
         hasHDRHeadroom: Bool,
-        isHDREditMode: Bool
+        isHDREditMode: Bool,
+        positiveEV: Float = 0
     ) -> [Float] {
         let applyOutputTonemap = hasHDRHeadroom && !isHDREditMode
         return pixels.map { p in
-            var c = isIdentityLUT ? p : applyToneLUTPixel(p, lut: lut, isHDREditMode: isHDREditMode)
+            var c = isIdentityLUT
+                ? p
+                : applyToneLUTPixel(p, lut: lut, isHDREditMode: isHDREditMode, positiveEV: positiveEV)
             if applyOutputTonemap {
                 c = SIMD3<Float>(
                     ToneCurveGenerator.sdrOutputToneMap(c.x),

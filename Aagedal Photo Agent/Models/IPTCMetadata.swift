@@ -320,6 +320,78 @@ nonisolated struct EllipseMaskGeometry: Codable, Sendable, Equatable {
     }
 }
 
+/// ACR-compatible linear gradient mask (`Mask/Gradient`). `start` is the 100%-coverage side
+/// (`FullX`/`FullY`) and `end` is the 0%-coverage side (`ZeroX`/`ZeroY`), both in normalized
+/// sensor UV [0, 1].
+nonisolated struct LinearGradientMaskGeometry: Codable, Sendable, Equatable {
+    var startX: Double = 0.5
+    var startY: Double = 0.25
+    var endX: Double = 0.5
+    var endY: Double = 0.75
+
+    func rotatedInDisplay(
+        byDegrees degrees: Double,
+        aspect: Double,
+        around pivot: CGPoint = CGPoint(x: 0.5, y: 0.5)
+    ) -> LinearGradientMaskGeometry {
+        guard abs(degrees) > 1e-12 else { return self }
+        let a = aspect > 0 ? aspect : 1
+        let rad = degrees * .pi / 180
+        let c = cos(rad)
+        let s = sin(rad)
+        func rotate(_ x: Double, _ y: Double) -> (Double, Double) {
+            let dx = (x - pivot.x) * a
+            let dy = y - pivot.y
+            return (pivot.x + (dx * c - dy * s) / a, pivot.y + (dx * s + dy * c))
+        }
+        let p0 = rotate(startX, startY)
+        let p1 = rotate(endX, endY)
+        return LinearGradientMaskGeometry(startX: p0.0, startY: p0.1, endX: p1.0, endY: p1.1)
+    }
+
+    func transformedForDisplay(orientation: Int) -> LinearGradientMaskGeometry {
+        guard orientation > 1 else { return self }
+        let p0 = BrushMaskGeometry.mapPoint(x: startX, y: startY, orientation: orientation)
+        let p1 = BrushMaskGeometry.mapPoint(x: endX, y: endY, orientation: orientation)
+        return LinearGradientMaskGeometry(startX: p0.x, startY: p0.y, endX: p1.x, endY: p1.y)
+    }
+
+    func transformedForSensor(orientation: Int) -> LinearGradientMaskGeometry {
+        let inverse: Int
+        switch orientation {
+        case 6: inverse = 8
+        case 8: inverse = 6
+        default: inverse = orientation
+        }
+        return transformedForDisplay(orientation: inverse)
+    }
+}
+
+/// Perceptual (gamma-encoded 0...1) luminance-range gate that can constrain any mask layer.
+/// Super-white linear values (> 1.0) map to perceptual 1.0, so `maxLuminance == 1.0` includes
+/// HDR/highlight headroom without clipping it out.
+nonisolated struct LuminanceRangeMask: Codable, Sendable, Equatable {
+    var minLuminance: Double = 0.0
+    var maxLuminance: Double = 1.0
+    var featherLow: Double = 0.1
+    var featherHigh: Double = 0.1
+
+    var isFullRange: Bool {
+        minLuminance <= 0.0001 && maxLuminance >= 0.9999
+    }
+
+    func clamped() -> LuminanceRangeMask {
+        let lo = min(max(minLuminance, 0), 1)
+        let hi = min(max(maxLuminance, lo), 1)
+        return LuminanceRangeMask(
+            minLuminance: lo,
+            maxLuminance: hi,
+            featherLow: min(max(featherLow, 0), 0.5),
+            featherHigh: min(max(featherHigh, 0), 0.5)
+        )
+    }
+}
+
 /// One paint dab — a single stamped disc along a brush stroke. Coordinates are normalized UV
 /// in the sensor (XMP) frame, matching ACR's `d x y` `Dabs` convention (values can slightly
 /// exceed [0,1] at frame edges). `flow` and `hardness` are the brush settings in effect for
@@ -883,14 +955,20 @@ nonisolated struct MaskAdjustment: Codable, Sendable, Equatable, Identifiable {
     /// existing UUID ordering, enable/opacity behavior, templates, and ACR fallback persistence
     /// all continue to work without a parallel layer-chain implementation.
     var colorTransform: ColorTransformSettings?
-    /// When non-nil, this is a freeform paint mask and `geometry` (ellipse) is unused;
-    /// nil means an analytic ellipse mask. Kept as a sibling field (like `anonymizer`) rather
-    /// than making the geometry a polymorphic sum type, so every `mask.geometry` call site is
-    /// untouched.
+    /// When non-nil, this is a freeform paint mask (or brush refinement layered on top of
+    /// `aiMask`).
     var brush: BrushMaskGeometry?
-    /// When non-nil, the correction uses a Photo Agent AI-selected raster matte and `geometry`
-    /// is unused. AI and brush are mutually exclusive for masks authored by Photo Agent.
+    /// When non-nil, the correction uses a Photo Agent AI-selected raster matte. Optional
+    /// `brush` strokes may refine the AI matte on the same alpha slice.
     var aiMask: AIMaskGeometry?
+    /// When non-nil, this is an ACR-compatible linear gradient (`Mask/Gradient`).
+    var linearGradient: LinearGradientMaskGeometry?
+    /// Optional perceptual luminance-range gate multiplying the mask's spatial coverage.
+    var luminanceRange: LuminanceRangeMask?
+    /// Resolve-style linked mask reference: inherits spatial mask shape (ellipse, gradient,
+    /// brush, or AI matte) from another mask in `localAdjustments` while keeping independent
+    /// invert, luminance range, opacity, and color/tonal adjustments.
+    var linkedMaskID: UUID?
 
     var exposure: Double?
     var contrast: Int?
@@ -902,15 +980,50 @@ nonisolated struct MaskAdjustment: Codable, Sendable, Equatable, Identifiable {
     var vibrance: Int?
     var temperature: Double?
     var tint: Double?
+    var dehaze: Int?
     var anonymizer: AnonymizerSettings?
 
     var hasAdjustments: Bool {
         exposure != nil || contrast != nil || highlights != nil
             || shadows != nil || whites != nil || blacks != nil
             || saturation != nil || vibrance != nil
-            || temperature != nil || tint != nil
+            || temperature != nil || tint != nil || dehaze != nil
             || colorTransform != nil
             || (anonymizer?.isEmpty == false)
+    }
+
+    /// Resets all tonal, color, and anonymizer adjustments while keeping mask geometry,
+    /// strokes, inversion, luminance range, and link target intact.
+    mutating func resetAdjustments() {
+        exposure = nil
+        contrast = nil
+        highlights = nil
+        shadows = nil
+        whites = nil
+        blacks = nil
+        saturation = nil
+        vibrance = nil
+        temperature = nil
+        tint = nil
+        dehaze = nil
+        anonymizer = nil
+    }
+
+    /// Resolves `linkedMaskID` to the upstream source mask supplying spatial shape, guarding
+    /// against self-links and cycles. Returns `self` when unlinked or when the target is absent.
+    func resolvedMaskShape(in masks: [MaskAdjustment]) -> MaskAdjustment {
+        guard let targetID = linkedMaskID, targetID != id else { return self }
+        var visited: Set<UUID> = [id]
+        var currentID = targetID
+        while visited.insert(currentID).inserted,
+              let candidate = masks.first(where: { $0.id == currentID }) {
+            if let nextID = candidate.linkedMaskID, nextID != candidate.id {
+                currentID = nextID
+            } else {
+                return candidate
+            }
+        }
+        return self
     }
 
     var isFullFrame: Bool { fullFrame == true || colorTransform != nil }
@@ -918,6 +1031,9 @@ nonisolated struct MaskAdjustment: Codable, Sendable, Equatable, Identifiable {
     func transformedForDisplay(orientation: Int, sensorAspect: Double) -> MaskAdjustment {
         var result = self
         result.geometry = geometry.transformedForDisplay(orientation: orientation, sensorAspect: sensorAspect)
+        if let linearGradient {
+            result.linearGradient = linearGradient.transformedForDisplay(orientation: orientation)
+        }
         if let brush {
             result.brush = brush.transformedForDisplay(orientation: orientation)
         }
@@ -930,6 +1046,9 @@ nonisolated struct MaskAdjustment: Codable, Sendable, Equatable, Identifiable {
     func transformedForSensor(orientation: Int, displayAspect: Double) -> MaskAdjustment {
         var result = self
         result.geometry = geometry.transformedForSensor(orientation: orientation, displayAspect: displayAspect)
+        if let linearGradient {
+            result.linearGradient = linearGradient.transformedForSensor(orientation: orientation)
+        }
         if let brush {
             result.brush = brush.transformedForSensor(orientation: orientation)
         }
@@ -941,8 +1060,9 @@ nonisolated struct MaskAdjustment: Codable, Sendable, Equatable, Identifiable {
     var layerKind: LayerKind {
         if colorTransform != nil { return .colorTransform }
         if isFullFrame { return .secondaryGlobal }
-        if brush != nil { return .brushMask }
         if aiMask != nil { return .aiMask }
+        if brush != nil { return .brushMask }
+        if linearGradient != nil { return .linearGradient }
         return geometry.isStandardEllipse ? .ellipseMask : .rectangleMask
     }
 }
@@ -983,6 +1103,7 @@ nonisolated enum LayerKind: Sendable, Equatable, Hashable {
     case colorTransform
     case ellipseMask
     case rectangleMask
+    case linearGradient
     case brushMask
     case aiMask
     case watermark
@@ -995,6 +1116,7 @@ nonisolated enum LayerKind: Sendable, Equatable, Hashable {
         case .colorTransform: return "cube.transparent"
         case .ellipseMask:   return "circle.dashed"
         case .rectangleMask: return "rectangle.dashed"
+        case .linearGradient: return "rectangle.tophalf.filled"
         case .brushMask:     return "paintbrush.pointed"
         case .aiMask:        return "viewfinder"
         case .watermark:     return "seal"
@@ -1167,6 +1289,13 @@ nonisolated struct CameraRawSettings: Codable, Sendable, Equatable {
     var sharpness: Int?
     var clarity2012: Int?
     var dehaze: Int?
+    /// Scene-referred linear highlight reconstruction strength (0...100, nil when 0).
+    /// Suppresses partial-channel clipping color casts and recovers luminance detail
+    /// from surviving unclipped channels before the Tone LUT. App-private (`aaphoto:`).
+    var highlightReconstruction: Int?
+    /// Per-image RAW decode profile override (`nil` inherits Settings → RAW).
+    /// App-private (`aaphoto:RAWDecodeProfile`).
+    var rawDecodeProfile: RAWDecodeProfile?
     var hasSettings: Bool?
     var crop: CameraRawCrop?
     var hdrEditMode: Int?
@@ -1242,6 +1371,8 @@ nonisolated struct CameraRawSettings: Codable, Sendable, Equatable {
             && sharpness == nil
             && clarity2012 == nil
             && dehaze == nil
+            && highlightReconstruction == nil
+            && rawDecodeProfile == nil
             && hasSettings == nil
             && (crop?.isEmpty ?? true)
             && hdrEditMode == nil
@@ -1297,6 +1428,8 @@ nonisolated struct CameraRawSettings: Codable, Sendable, Equatable {
             || sharpness != nil
             || clarity2012 != nil
             || dehaze != nil
+            || highlightReconstruction != nil
+            || rawDecodeProfile != nil
             || !(toneCurve?.isEmpty ?? true)
             || !(localAdjustments?.isEmpty ?? true)
             || !(hslAdjustments?.isEmpty ?? true)
@@ -1334,6 +1467,8 @@ nonisolated struct CameraRawSettings: Codable, Sendable, Equatable {
         if let value = override.sharpness { result.sharpness = value }
         if let value = override.clarity2012 { result.clarity2012 = value }
         if let value = override.dehaze { result.dehaze = value }
+        if let value = override.highlightReconstruction { result.highlightReconstruction = value }
+        if let value = override.rawDecodeProfile { result.rawDecodeProfile = value }
         if let value = override.hasSettings { result.hasSettings = value }
         if let crop = override.crop {
             if let existing = result.crop {
@@ -1520,6 +1655,8 @@ nonisolated struct CameraRawSettings: Codable, Sendable, Equatable {
         fields[.crsSaturation] = saturation.map(signedInt) ?? ""
         fields[.crsVibrance] = vibrance.map(signedInt) ?? ""
         fields[.aaphotoGlobalDensity] = globalDensity.map(signedInt) ?? ""
+        fields[.aaphotoHighlightReconstruction] = highlightReconstruction.map(String.init) ?? ""
+        fields[.aaphotoRAWDecodeProfile] = rawDecodeProfile?.rawValue ?? ""
         fields[.aaphotoFilmGrain] = filmEmulation?.grain.map { signedDouble($0, precision: 1) } ?? ""
         fields[.aaphotoFilmGrainCoarseness] = filmEmulation?.grainCoarseness.map { signedDouble($0, precision: 1) } ?? ""
         fields[.aaphotoFilmHalation] = filmEmulation?.halation.map { signedDouble($0, precision: 1) } ?? ""

@@ -272,38 +272,49 @@ final class MaskOverlayNSView: NSView {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
         guard viewportSize.x > 0, viewportSize.y > 0 else { return }
 
+        // Helper: dark halo underneath white stroke so outlines remain crisp over bright highlights
+        // (e.g. moon, snow, sky).
+        func strokeHighContrast(
+            _ path: CGPath,
+            whiteAlpha: CGFloat,
+            lineWidth: CGFloat,
+            dash: [CGFloat] = []
+        ) {
+            ctx.saveGState()
+            ctx.setLineDash(phase: 0, lengths: dash)
+            ctx.addPath(path)
+            ctx.setStrokeColor(CGColor(gray: 0, alpha: 0.45 * whiteAlpha))
+            ctx.setLineWidth(lineWidth + 1.5)
+            ctx.strokePath()
+
+            ctx.addPath(path)
+            ctx.setStrokeColor(CGColor(srgbRed: 1, green: 1, blue: 1, alpha: whiteAlpha))
+            ctx.setLineWidth(lineWidth)
+            ctx.strokePath()
+            ctx.restoreGState()
+        }
+
         // Editable nominal shape. With feathering this is the Gaussian's 10%-coverage contour,
         // not a finite cutoff; the tail continues outside it.
-        ctx.addPath(maskPath())
-        ctx.setStrokeColor(CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.8))
-        ctx.setLineWidth(1.5)
-        ctx.strokePath()
+        strokeHighContrast(maskPath(), whiteAlpha: 0.85, lineWidth: 1.5)
 
         // Full-strength inner feather boundary (dashed).
         let featherNorm = maskGeometry.feather / 100.0
         if featherNorm > 0.01 {
             let innerScale = max(1.0 - featherNorm, 0.0)
             if innerScale > 0.05 {
-                ctx.addPath(maskPath(radiusScale: innerScale))
-                ctx.setStrokeColor(CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.35))
-                ctx.setLineWidth(0.5)
-                ctx.setLineDash(phase: 0, lengths: [4, 4])
-                ctx.strokePath()
-                ctx.setLineDash(phase: 0, lengths: [])
+                strokeHighContrast(maskPath(radiusScale: innerScale), whiteAlpha: 0.55, lineWidth: 0.75, dash: [4, 4])
             }
 
             // A faint 1%-coverage guide communicates that the feather extends beyond the handles.
             let tailScale = innerScale + sqrt(2.0) * featherNorm
-            ctx.addPath(maskPath(radiusScale: tailScale))
-            ctx.setStrokeColor(CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.2))
-            ctx.setLineWidth(0.5)
-            ctx.setLineDash(phase: 0, lengths: [2, 4])
-            ctx.strokePath()
-            ctx.setLineDash(phase: 0, lengths: [])
+            strokeHighContrast(maskPath(radiusScale: tailScale), whiteAlpha: 0.35, lineWidth: 0.75, dash: [2, 4])
         }
 
-        // Center dot
+        // Center dot (dark halo + white core)
         let c = center
+        ctx.setFillColor(CGColor(gray: 0, alpha: 0.45))
+        ctx.fillEllipse(in: CGRect(x: c.x - 4, y: c.y - 4, width: 8, height: 8))
         ctx.setFillColor(CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 1))
         ctx.fillEllipse(in: CGRect(x: c.x - 3, y: c.y - 3, width: 6, height: 6))
 
@@ -317,8 +328,8 @@ final class MaskOverlayNSView: NSView {
             )
             ctx.setFillColor(CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 1))
             ctx.fillEllipse(in: handleRect)
-            ctx.setStrokeColor(CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 0.3))
-            ctx.setLineWidth(0.5)
+            ctx.setStrokeColor(CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 0.55))
+            ctx.setLineWidth(1.0)
             ctx.strokeEllipse(in: handleRect)
         }
 
@@ -402,10 +413,10 @@ final class MaskOverlayNSView: NSView {
         let inZone = isInRotationZone(location)
         if inZone, !coordinator.isShowingRotateCursor {
             coordinator.isShowingRotateCursor = true
-            rotateCursor.push()
+            rotateCursor.set()
         } else if !inZone, coordinator.isShowingRotateCursor {
             coordinator.isShowingRotateCursor = false
-            NSCursor.pop()
+            NSCursor.arrow.set()
         }
     }
 
@@ -413,15 +424,23 @@ final class MaskOverlayNSView: NSView {
         guard let coordinator else { return }
         if coordinator.isShowingRotateCursor {
             coordinator.isShowingRotateCursor = false
-            NSCursor.pop()
+            NSCursor.arrow.set()
         }
     }
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        if window == nil, let coordinator, coordinator.isShowingRotateCursor {
-            coordinator.isShowingRotateCursor = false
-            NSCursor.pop()
+        if window == nil, let coordinator {
+            if coordinator.isShowingRotateCursor {
+                coordinator.isShowingRotateCursor = false
+                NSCursor.arrow.set()
+            }
+            if coordinator.isDragging {
+                coordinator.isDragging = false
+                coordinator.dragStartGeometry = nil
+                coordinator.dragType = .none
+                coordinator.onCommit?()
+            }
         }
     }
 
@@ -612,6 +631,9 @@ struct BrushMaskOverlayRepresentable: NSViewRepresentable {
     let viewportSize: SIMD2<Float>
     let viewSize: CGSize
     let imageSize: CGSize          // display-frame image pixel dimensions
+    let straightenAngle: Double
+    let straightenPivot: CGPoint
+    let activeMaskID: UUID?
     let radius: Double             // brush radius as a fraction of the long edge (BrushStroke.radius)
     let hardness: Double           // 0-1 (dab CenterWeight)
     let flow: Double               // 0-1 (dab flow)
@@ -637,9 +659,15 @@ struct BrushMaskOverlayRepresentable: NSViewRepresentable {
 
     func updateNSView(_ nsView: BrushMaskOverlayNSView, context: Context) {
         context.coordinator.parent = self
+        if nsView.activeMaskID != activeMaskID {
+            nsView.activeMaskID = activeMaskID
+            nsView.resetStrokeAnchor()
+        }
         nsView.viewportOrigin = viewportOrigin
         nsView.viewportSize = viewportSize
         nsView.imageSize = imageSize
+        nsView.straightenAngle = straightenAngle
+        nsView.straightenPivot = straightenPivot
         nsView.radius = radius
         nsView.hardness = hardness
         nsView.flow = flow
@@ -684,6 +712,9 @@ final class BrushMaskOverlayNSView: NSView {
     var viewportOrigin: SIMD2<Float> = .zero
     var viewportSize: SIMD2<Float> = SIMD2<Float>(1, 1)
     var imageSize: CGSize = .zero
+    var straightenAngle: Double = 0
+    var straightenPivot: CGPoint = CGPoint(x: 0.5, y: 0.5)
+    var activeMaskID: UUID?
     var radius: Double = 0.04
     var hardness: Double = 0.5
     var flow: Double = 1.0
@@ -702,6 +733,7 @@ final class BrushMaskOverlayNSView: NSView {
     private var targetLayer = 0
     private var allDabs: [BrushDab] = []
     private var lastDabImagePx: CGPoint?
+    private var lastCommittedEndUV: CGPoint?
     private var cursorPoint: CGPoint?
     private var strokeStartPoint: CGPoint?
     private var strokeAxis: BrushStrokeAxis?
@@ -711,6 +743,10 @@ final class BrushMaskOverlayNSView: NSView {
     private var adjustStartHardness: Double = 0.5
     private var adjustDelta: CGPoint = .zero
     private var isMouseCursorDetached = false
+
+    func resetStrokeAnchor() {
+        lastCommittedEndUV = nil
+    }
 
     init(coordinator: BrushMaskOverlayRepresentable.Coordinator) {
         self.coordinator = coordinator
@@ -739,14 +775,23 @@ final class BrushMaskOverlayNSView: NSView {
         ))
     }
 
-    // MARK: Coordinate mapping (identical projection to the ellipse overlay)
+    // MARK: Coordinate mapping (matches Metal viewport + confirmed straighten rotation)
 
     private func uv(for point: CGPoint) -> CGPoint {
         guard bounds.width > 0, bounds.height > 0 else { return .zero }
-        return CGPoint(
-            x: CGFloat(viewportOrigin.x) + (point.x / bounds.width) * CGFloat(viewportSize.x),
-            y: CGFloat(viewportOrigin.y) + (point.y / bounds.height) * CGFloat(viewportSize.y)
-        )
+        var u = Double(viewportOrigin.x) + Double(point.x / bounds.width) * Double(viewportSize.x)
+        var v = Double(viewportOrigin.y) + Double(point.y / bounds.height) * Double(viewportSize.y)
+        if abs(straightenAngle) > 1e-9, imageSize.width > 0, imageSize.height > 0 {
+            let aspect = Double(imageSize.width / imageSize.height)
+            let rad = straightenAngle * .pi / 180.0
+            let c = cos(rad)
+            let s = sin(rad)
+            let dx = (u - Double(straightenPivot.x)) * aspect
+            let dy = v - Double(straightenPivot.y)
+            u = Double(straightenPivot.x) + (dx * c - dy * s) / aspect
+            v = Double(straightenPivot.y) + (dx * s + dy * c)
+        }
+        return CGPoint(x: u, y: v)
     }
     private func imagePx(_ uvPoint: CGPoint) -> CGPoint {
         CGPoint(x: uvPoint.x * imageSize.width, y: uvPoint.y * imageSize.height)
@@ -759,12 +804,21 @@ final class BrushMaskOverlayNSView: NSView {
         let ptsPerImagePx = bounds.width / (CGFloat(viewportSize.x) * imageSize.width)
         return max(2, CGFloat(radius) * longEdgePx * ptsPerImagePx)
     }
-    /// Minimum cursor travel (image px) between dabs — ~10% of the brush diameter. Tight enough
-    /// that overlapping soft dabs read as a continuous stroke (not a string of scalloped blobs),
-    /// but coarse enough to avoid thousands of redundant stamps on a slow drag.
+    /// Zoom-aware dab spacing in image pixels. At fit zoom it matches ~20% of the brush radius
+    /// (10% diameter); when zoomed in, it caps cursor travel to ~2.5 screen points (floored at
+    /// 0.5 image px) so slow, curved brushwork stays smooth and never jumps across chords.
     private var dabSpacingPx: CGFloat {
         let longEdgePx = CGFloat(max(imageSize.width, imageSize.height))
-        return max(1, 0.2 * CGFloat(radius) * longEdgePx)
+        let radiusBased = 0.2 * CGFloat(radius) * longEdgePx
+        let maxScreenStepPt: CGFloat = 2.5
+        if imageSize.width > 0, viewportSize.x > 0, bounds.width > 0 {
+            let ptsPerImagePx = bounds.width / (CGFloat(viewportSize.x) * imageSize.width)
+            if ptsPerImagePx > 0 {
+                let screenCapped = maxScreenStepPt / ptsPerImagePx
+                return max(0.5, min(radiusBased, screenCapped))
+            }
+        }
+        return max(0.5, radiusBased)
     }
 
     private func makeDab(at uvPoint: CGPoint) -> BrushDab {
@@ -813,16 +867,41 @@ final class BrushMaskOverlayNSView: NSView {
         guard let coordinator, imageSize.width > 0,
               let layer = coordinator.parent.onStrokeBegan() else { return }
         isPainting = true
-        isStrokeAxisConstrained = event.modifierFlags.contains(.shift)
+        let shiftHeld = event.modifierFlags.contains(.shift)
+        isStrokeAxisConstrained = shiftHeld
         strokeStartPoint = loc
         strokeAxis = nil
         targetLayer = layer
         allDabs.removeAll(keepingCapacity: true)
         let uvPoint = uv(for: loc)
-        let dab = makeDab(at: uvPoint)
-        allDabs.append(dab)
+        let initialDabs: [BrushDab]
+        // Shift-click connects a straight line from the previous stroke's endpoint to the clicked point.
+        if shiftHeld, let anchorUV = lastCommittedEndUV {
+            let anchorPx = imagePx(anchorUV)
+            let targetPx = imagePx(uvPoint)
+            let travel = hypot(targetPx.x - anchorPx.x, targetPx.y - anchorPx.y)
+            if travel >= 0.5 {
+                let steps = max(1, Int((travel / dabSpacingPx).rounded(.up)))
+                var lineDabs: [BrushDab] = []
+                lineDabs.reserveCapacity(steps)
+                for s in 1...steps {
+                    let t = CGFloat(s) / CGFloat(steps)
+                    let interp = CGPoint(
+                        x: anchorUV.x + (uvPoint.x - anchorUV.x) * t,
+                        y: anchorUV.y + (uvPoint.y - anchorUV.y) * t
+                    )
+                    lineDabs.append(makeDab(at: interp))
+                }
+                initialDabs = lineDabs
+            } else {
+                initialDabs = [makeDab(at: uvPoint)]
+            }
+        } else {
+            initialDabs = [makeDab(at: uvPoint)]
+        }
+        allDabs.append(contentsOf: initialDabs)
         lastDabImagePx = imagePx(uvPoint)
-        coordinator.parent.onStrokeChanged(makeStroke([dab]), targetLayer)
+        coordinator.parent.onStrokeChanged(makeStroke(initialDabs), targetLayer)
         needsDisplay = true
     }
 
@@ -831,7 +910,7 @@ final class BrushMaskOverlayNSView: NSView {
             cursorPoint = adjustStartPoint
             adjustDelta.x += event.deltaX
             adjustDelta.y += event.deltaY
-            let newRadius = clamped(adjustStartRadius * pow(2.0, Double(adjustDelta.x) / 180.0), to: 0.005...0.20)
+            let newRadius = clamped(adjustStartRadius * pow(2.0, Double(adjustDelta.x) / 180.0), to: 0.001...0.20)
             let newHardness = clamped(adjustStartHardness - Double(adjustDelta.y) / 300.0, to: 0...1)
             radius = newRadius
             hardness = newHardness
@@ -883,6 +962,22 @@ final class BrushMaskOverlayNSView: NSView {
 
         guard isPainting, let coordinator else { return }
         isPainting = false
+        // Stamp any trailing pointer movement shorter than `dabSpacingPx` so precision drags
+        // always finish right under the cursor on release.
+        var releaseLoc = convert(event.locationInWindow, from: nil)
+        if isStrokeAxisConstrained, let start = strokeStartPoint, let axis = strokeAxis {
+            releaseLoc = axis.constrain(releaseLoc, from: start)
+        }
+        let releaseUV = uv(for: releaseLoc)
+        let releasePx = imagePx(releaseUV)
+        if let last = lastDabImagePx, hypot(releasePx.x - last.x, releasePx.y - last.y) >= 0.25 {
+            let finalDab = makeDab(at: releaseUV)
+            allDabs.append(finalDab)
+            coordinator.parent.onStrokeChanged(makeStroke([finalDab]), targetLayer)
+        }
+        if let endDab = allDabs.last {
+            lastCommittedEndUV = CGPoint(x: endDab.x, y: endDab.y)
+        }
         let stroke = makeStroke(allDabs)
         allDabs.removeAll(keepingCapacity: true)
         lastDabImagePx = nil
@@ -973,6 +1068,279 @@ final class BrushMaskOverlayNSView: NSView {
         }
         if outerRadius > r + 1 {
             strokeRing(radius: outerRadius, lightWidth: 0.75, darkWidth: 2.0, alpha: 0.65, dashed: true)
+        }
+    }
+}
+
+// MARK: - Linear gradient overlay
+
+struct LinearGradientOverlayRepresentable: NSViewRepresentable {
+    let viewportOrigin: SIMD2<Float>
+    let viewportSize: SIMD2<Float>
+    let viewSize: CGSize
+    let geometry: LinearGradientMaskGeometry
+    let onStart: () -> Void
+    let onChange: (LinearGradientMaskGeometry) -> Void
+    let onCommit: () -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeNSView(context: Context) -> LinearGradientOverlayNSView {
+        let view = LinearGradientOverlayNSView(coordinator: context.coordinator)
+        context.coordinator.overlayView = view
+        context.coordinator.onStart = onStart
+        context.coordinator.onChange = onChange
+        context.coordinator.onCommit = onCommit
+        view.viewportOrigin = viewportOrigin
+        view.viewportSize = viewportSize
+        view.gradientGeometry = geometry
+        return view
+    }
+
+    func updateNSView(_ nsView: LinearGradientOverlayNSView, context: Context) {
+        context.coordinator.onStart = onStart
+        context.coordinator.onChange = onChange
+        context.coordinator.onCommit = onCommit
+        if !context.coordinator.isDragging {
+            nsView.viewportOrigin = viewportOrigin
+            nsView.viewportSize = viewportSize
+            nsView.gradientGeometry = geometry
+            nsView.needsDisplay = true
+        }
+    }
+
+    final class Coordinator {
+        enum DragPart { case none, start, end, move }
+        weak var overlayView: LinearGradientOverlayNSView?
+        var onStart: (() -> Void)?
+        var onChange: ((LinearGradientMaskGeometry) -> Void)?
+        var onCommit: (() -> Void)?
+        var isDragging = false
+        var dragPart: DragPart = .none
+        var dragStartGeometry: LinearGradientMaskGeometry?
+        var mouseDownLocation: CGPoint = .zero
+    }
+}
+
+/// Interactive AppKit overlay for ACR-compatible linear gradients. Draws three parallel lines
+/// perpendicular to the transition vector (full coverage, dashed midpoint, zero coverage) plus
+/// draggable start, midpoint, and end handles. Holding Shift snaps the gradient angle to 15° steps.
+final class LinearGradientOverlayNSView: NSView {
+    private weak var coordinator: LinearGradientOverlayRepresentable.Coordinator?
+
+    var viewportOrigin: SIMD2<Float> = .zero
+    var viewportSize: SIMD2<Float> = SIMD2<Float>(1, 1)
+    var gradientGeometry: LinearGradientMaskGeometry = LinearGradientMaskGeometry()
+
+    private let handleSize: CGFloat = 10
+    private let handleHitRadius: CGFloat = 12
+
+    init(coordinator: LinearGradientOverlayRepresentable.Coordinator) {
+        self.coordinator = coordinator
+        super.init(frame: .zero)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override var isFlipped: Bool { true }
+    override var acceptsFirstResponder: Bool { true }
+
+    private var uvToScreenScaleX: CGFloat {
+        guard viewportSize.x > 0 else { return 0 }
+        return bounds.width / CGFloat(viewportSize.x)
+    }
+    private var uvToScreenScaleY: CGFloat {
+        guard viewportSize.y > 0 else { return 0 }
+        return bounds.height / CGFloat(viewportSize.y)
+    }
+
+    private func screenPoint(uvX: Double, uvY: Double) -> CGPoint {
+        CGPoint(
+            x: (CGFloat(uvX) - CGFloat(viewportOrigin.x)) * uvToScreenScaleX,
+            y: (CGFloat(uvY) - CGFloat(viewportOrigin.y)) * uvToScreenScaleY
+        )
+    }
+
+    private func uvPoint(from screen: CGPoint) -> (Double, Double) {
+        guard uvToScreenScaleX > 0, uvToScreenScaleY > 0 else { return (0.5, 0.5) }
+        return (
+            Double(viewportOrigin.x) + Double(screen.x / uvToScreenScaleX),
+            Double(viewportOrigin.y) + Double(screen.y / uvToScreenScaleY)
+        )
+    }
+
+    private var startPoint: CGPoint {
+        screenPoint(uvX: gradientGeometry.startX, uvY: gradientGeometry.startY)
+    }
+    private var endPoint: CGPoint {
+        screenPoint(uvX: gradientGeometry.endX, uvY: gradientGeometry.endY)
+    }
+    private var midPoint: CGPoint {
+        CGPoint(x: (startPoint.x + endPoint.x) * 0.5, y: (startPoint.y + endPoint.y) * 0.5)
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let ctx = NSGraphicsContext.current?.cgContext,
+              viewportSize.x > 0, viewportSize.y > 0 else { return }
+
+        let p0 = startPoint
+        let p1 = endPoint
+        let mid = midPoint
+        let dx = p1.x - p0.x
+        let dy = p1.y - p0.y
+        let len = hypot(dx, dy)
+        let perp: CGPoint = len > 1e-3
+            ? CGPoint(x: -dy / len, y: dx / len)
+            : CGPoint(x: 1, y: 0)
+        let span = max(bounds.width, bounds.height) * 2
+
+        func drawHighContrastLine(from a: CGPoint, to b: CGPoint, whiteAlpha: CGFloat, lineWidth: CGFloat, dash: [CGFloat] = []) {
+            ctx.saveGState()
+            ctx.setLineDash(phase: 0, lengths: dash)
+            ctx.setStrokeColor(CGColor(gray: 0, alpha: 0.45 * whiteAlpha))
+            ctx.setLineWidth(lineWidth + 1.5)
+            ctx.move(to: a); ctx.addLine(to: b); ctx.strokePath()
+
+            ctx.setStrokeColor(CGColor(srgbRed: 1, green: 1, blue: 1, alpha: whiteAlpha))
+            ctx.setLineWidth(lineWidth)
+            ctx.move(to: a); ctx.addLine(to: b); ctx.strokePath()
+            ctx.restoreGState()
+        }
+
+        // Full (100%), midpoint (50% dashed), and zero (0%) transition lines
+        for (anchor, alpha, width, dash) in [
+            (p0, CGFloat(0.85), CGFloat(1.25), [CGFloat]()),
+            (mid, CGFloat(0.65), CGFloat(0.9), [CGFloat(5), CGFloat(4)]),
+            (p1, CGFloat(0.85), CGFloat(1.25), [CGFloat]()),
+        ] {
+            let a = CGPoint(x: anchor.x - perp.x * span, y: anchor.y - perp.y * span)
+            let b = CGPoint(x: anchor.x + perp.x * span, y: anchor.y + perp.y * span)
+            drawHighContrastLine(from: a, to: b, whiteAlpha: alpha, lineWidth: width, dash: dash)
+        }
+
+        // Connecting spine
+        drawHighContrastLine(from: p0, to: p1, whiteAlpha: 0.75, lineWidth: 1.0)
+
+        // Handles: start (filled white), mid (larger center pin), end (white ring)
+        for (pos, size, isCenter) in [
+            (p0, handleSize, false),
+            (mid, handleSize + 2, true),
+            (p1, handleSize, false),
+        ] {
+            let rect = CGRect(x: pos.x - size / 2, y: pos.y - size / 2, width: size, height: size)
+            ctx.setFillColor(isCenter
+                ? CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 1)
+                : CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.92))
+            ctx.fillEllipse(in: rect)
+            ctx.setStrokeColor(CGColor(gray: 0, alpha: 0.6))
+            ctx.setLineWidth(1.0)
+            ctx.strokeEllipse(in: rect)
+            if isCenter {
+                let dot = CGRect(x: pos.x - 2, y: pos.y - 2, width: 4, height: 4)
+                ctx.setFillColor(CGColor(gray: 0, alpha: 0.7))
+                ctx.fillEllipse(in: dot)
+            }
+        }
+    }
+
+    private func distanceFromPoint(_ p: CGPoint, toSegment a: CGPoint, _ b: CGPoint) -> CGFloat {
+        let vx = b.x - a.x, vy = b.y - a.y
+        let lenSq = vx * vx + vy * vy
+        guard lenSq > 1e-6 else { return hypot(p.x - a.x, p.y - a.y) }
+        let t = max(0, min(1, ((p.x - a.x) * vx + (p.y - a.y) * vy) / lenSq))
+        return hypot(p.x - (a.x + t * vx), p.y - (a.y + t * vy))
+    }
+
+    private func hitPart(at local: CGPoint) -> LinearGradientOverlayRepresentable.Coordinator.DragPart {
+        if hypot(local.x - startPoint.x, local.y - startPoint.y) <= handleHitRadius { return .start }
+        if hypot(local.x - endPoint.x, local.y - endPoint.y) <= handleHitRadius { return .end }
+        if hypot(local.x - midPoint.x, local.y - midPoint.y) <= handleHitRadius + 2 { return .move }
+        if distanceFromPoint(local, toSegment: startPoint, endPoint) <= 8 { return .move }
+        return .none
+    }
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        guard viewportSize.x > 0, viewportSize.y > 0 else { return nil }
+        let local = convert(point, from: superview)
+        return hitPart(at: local) == .none ? nil : self
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        guard let coordinator else { return }
+        let loc = convert(event.locationInWindow, from: nil)
+        let part = hitPart(at: loc)
+        guard part != .none else {
+            super.mouseDown(with: event)
+            return
+        }
+        coordinator.isDragging = true
+        coordinator.dragPart = part
+        coordinator.dragStartGeometry = gradientGeometry
+        coordinator.mouseDownLocation = loc
+        coordinator.onStart?()
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        guard let coordinator, coordinator.isDragging,
+              let startGeo = coordinator.dragStartGeometry else { return }
+        let loc = convert(event.locationInWindow, from: nil)
+        let snapAngle = NSEvent.modifierFlags.contains(.shift)
+
+        func snappedEndpoint(_ moving: CGPoint, anchor: CGPoint) -> CGPoint {
+            guard snapAngle else { return moving }
+            let dx = moving.x - anchor.x
+            let dy = moving.y - anchor.y
+            let dist = hypot(dx, dy)
+            let step = CGFloat.pi / 12.0 // 15° increments
+            let snapped = (atan2(dy, dx) / step).rounded() * step
+            return CGPoint(x: anchor.x + cos(snapped) * dist, y: anchor.y + sin(snapped) * dist)
+        }
+
+        var next = startGeo
+        switch coordinator.dragPart {
+        case .start:
+            let anchor = screenPoint(uvX: startGeo.endX, uvY: startGeo.endY)
+            let target = snappedEndpoint(loc, anchor: anchor)
+            let uv = uvPoint(from: target)
+            next.startX = uv.0
+            next.startY = uv.1
+        case .end:
+            let anchor = screenPoint(uvX: startGeo.startX, uvY: startGeo.startY)
+            let target = snappedEndpoint(loc, anchor: anchor)
+            let uv = uvPoint(from: target)
+            next.endX = uv.0
+            next.endY = uv.1
+        case .move:
+            let dUVX = Double((loc.x - coordinator.mouseDownLocation.x) / max(uvToScreenScaleX, 1e-6))
+            let dUVY = Double((loc.y - coordinator.mouseDownLocation.y) / max(uvToScreenScaleY, 1e-6))
+            next.startX = startGeo.startX + dUVX
+            next.startY = startGeo.startY + dUVY
+            next.endX = startGeo.endX + dUVX
+            next.endY = startGeo.endY + dUVY
+        case .none:
+            return
+        }
+        gradientGeometry = next
+        needsDisplay = true
+        coordinator.onChange?(next)
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        guard let coordinator, coordinator.isDragging else { return }
+        coordinator.isDragging = false
+        coordinator.dragPart = .none
+        coordinator.dragStartGeometry = nil
+        coordinator.onCommit?()
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window == nil, let coordinator, coordinator.isDragging {
+            coordinator.isDragging = false
+            coordinator.dragPart = .none
+            coordinator.dragStartGeometry = nil
+            coordinator.onCommit?()
         }
     }
 }

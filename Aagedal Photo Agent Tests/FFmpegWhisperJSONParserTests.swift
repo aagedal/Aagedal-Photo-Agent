@@ -17,6 +17,20 @@ struct FFmpegWhisperJSONParserTests {
         #expect(result.detectedLanguage == nil)
     }
 
+    @Test("FFmpeg 9.1 5-field NDJSON with token probability and language decodes cleanly")
+    func canonicalOutputWithWordDetails() throws {
+        let input = #"{"start":0,"end":1240,"text":"  Hei, æøå!  ","p":0.9125,"language":"no"}"# + "\n" +
+            #"{"start":1240,"end":2500,"text":"Second line.","p":null,"language":null}"# + "\n"
+        let result = try FFmpegWhisperJSONParser.parse(Data(input.utf8))
+        #expect(result.editableText == "Hei, æøå! Second line.")
+        #expect(result.segments.count == 2)
+        #expect(result.segments[0].probability == 0.9125)
+        #expect(result.segments[0].language == "no")
+        #expect(result.segments[1].probability == nil)
+        #expect(result.segments[1].language == nil)
+        #expect(result.detectedLanguage == "no")
+    }
+
     @Test("Valid escaped strings and a final line without LF decode deterministically")
     func escapedText() throws {
         let result = try FFmpegWhisperJSONParser.parse(Data(

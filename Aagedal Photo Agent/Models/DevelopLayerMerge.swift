@@ -3,9 +3,9 @@ import Foundation
 /// Per-image layer limits imposed by the Metal edit pipeline's fixed-size GPU buffers. Enabled
 /// local layers past the limit are skipped by preview *and* export, so creation is gated here.
 nonisolated enum DevelopLayerLimits {
-    /// Max enabled local adjustment layers (ellipse/brush/AI masks, extra Global and LUT/CST
-    /// layers). The Metal shaders (EditAdjustments.metal, ScopeShaders.metal) mirror this as 8.
-    static let maxEnabledMasks = 8
+    /// Max enabled local adjustment layers (ellipse/gradient/brush/AI masks, extra Global and
+    /// LUT/CST layers). The Metal shaders (EditAdjustments.metal, ScopeShaders.metal) mirror this as 16.
+    static let maxEnabledMasks = 16
 
     /// Max enabled watermark layers (the pipeline composites only the first N).
     static let maxEnabledWatermarks = 4
@@ -92,6 +92,29 @@ extension CameraRawSettings {
 }
 
 extension CameraRawSettings {
+    /// Remaps `linkedMaskID` on copied/pasted masks to the newly minted IDs. If a linked
+    /// target was skipped (e.g. due to layer limits), snapshots the resolved shape directly onto
+    /// the copy and clears `linkedMaskID` so the mask still renders identically.
+    private nonisolated static func remapOrMaterializeLinkedMasks(
+        _ copies: inout [MaskAdjustment],
+        sourceMasks: [MaskAdjustment],
+        idMap: [UUID: UUID]
+    ) {
+        for index in copies.indices {
+            guard let oldTarget = copies[index].linkedMaskID else { continue }
+            if let mapped = idMap[oldTarget], mapped != copies[index].id {
+                copies[index].linkedMaskID = mapped
+            } else {
+                let resolved = copies[index].resolvedMaskShape(in: sourceMasks)
+                copies[index].geometry = resolved.geometry
+                copies[index].linearGradient = resolved.linearGradient
+                copies[index].brush = resolved.brush
+                copies[index].aiMask = resolved.aiMask
+                copies[index].linkedMaskID = nil
+            }
+        }
+    }
+
     /// The Develop record a paste (Lightroom-like) leaves on one target: scalar sliders from the
     /// source; tone curve / HSL kept from the target when the source has none; the crop only
     /// when pasted. Layers follow `pastingLayers(from:maskIdentity:watermarkIdentity:)`: the
@@ -116,6 +139,9 @@ extension CameraRawSettings {
         // HDR mode is display state: a source that never chose one must not switch the
         // target back to SDR. An explicit source value still applies.
         if source.hdrEditMode == nil { result.hdrEditMode = existing?.hdrEditMode }
+        // Per-image RAW decode profile override follows the same rule: an unset source
+        // never clears a target's explicit Linear/Camera override.
+        if source.rawDecodeProfile == nil { result.rawDecodeProfile = existing?.rawDecodeProfile }
         result.copyLayersAndDecodeFacts(from: existing)
         return result.pastingLayers(from: source, maskIdentity: maskIdentity,
                                     watermarkIdentity: watermarkIdentity)
@@ -139,6 +165,7 @@ extension CameraRawSettings {
         }
         result.anonymizer = AnonymizerSettings.atLeastAsStrong(target: existing?.anonymizer, incoming: template.anonymizer)
         if template.hdrEditMode == nil { result.hdrEditMode = existing?.hdrEditMode }
+        if template.rawDecodeProfile == nil { result.rawDecodeProfile = existing?.rawDecodeProfile }
         result.copyLayersAndDecodeFacts(from: existing)
         return result.appendingLayers(from: template, maskIdentity: .fresh, watermarkIdentity: .fresh)
     }
@@ -228,6 +255,7 @@ extension CameraRawSettings {
             maskIDMap[mask.id] = copy.id
             appendedMasks.append(copy)
         }
+        Self.remapOrMaterializeLinkedMasks(&appendedMasks, sourceMasks: sourceMasks, idMap: maskIDMap)
 
         var freeWatermarkSlots = max(0, DevelopLayerLimits.maxEnabledWatermarks
             - keptWatermarks.filter(\.enabled).count)
@@ -356,6 +384,7 @@ extension CameraRawSettings {
             maskIDMap[mask.id] = copy.id
             appendedMasks.append(copy)
         }
+        Self.remapOrMaterializeLinkedMasks(&appendedMasks, sourceMasks: source.localAdjustments ?? [], idMap: maskIDMap)
 
         // Watermark layers: same rules, their own limit.
         var watermarkPrints = Set(targetWatermarks.compactMap { Self.layerFingerprint($0, clearing: \.id, \.name) })

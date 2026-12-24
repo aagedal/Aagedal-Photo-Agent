@@ -130,6 +130,8 @@ nonisolated struct DevelopMultiSelectGlobalPatch: Equatable, Sendable {
     var shadows2012: GlobalFieldPatch<Int?> = .unchanged
     var whites2012: GlobalFieldPatch<Int?> = .unchanged
     var blacks2012: GlobalFieldPatch<Int?> = .unchanged
+    var highlightReconstruction: GlobalFieldPatch<Int?> = .unchanged
+    var rawDecodeProfile: GlobalFieldPatch<RAWDecodeProfile?> = .unchanged
 
     // Color
     var saturation: GlobalFieldPatch<Int?> = .unchanged
@@ -194,6 +196,7 @@ nonisolated struct DevelopMultiSelectGlobalPatch: Equatable, Sendable {
         patch.shadows2012 = .set(nil)
         patch.whites2012 = .set(nil)
         patch.blacks2012 = .set(nil)
+        patch.highlightReconstruction = .set(nil)
         return patch
     }
 
@@ -238,6 +241,7 @@ nonisolated struct DevelopMultiSelectGlobalPatch: Equatable, Sendable {
             && !exposure2012.isChanged && !contrast2012.isChanged
             && !highlights2012.isChanged && !shadows2012.isChanged
             && !whites2012.isChanged && !blacks2012.isChanged
+            && !highlightReconstruction.isChanged && !rawDecodeProfile.isChanged
             && !saturation.isChanged && !vibrance.isChanged && !globalDensity.isChanged
             && !sharpness.isChanged && !clarity2012.isChanged && !dehaze.isChanged
             && !hdrEditMode.isChanged && !hdrMaxValue.isChanged
@@ -279,6 +283,8 @@ nonisolated struct DevelopMultiSelectGlobalPatch: Equatable, Sendable {
         shadows2012.merge(other.shadows2012)
         whites2012.merge(other.whites2012)
         blacks2012.merge(other.blacks2012)
+        highlightReconstruction.merge(other.highlightReconstruction)
+        rawDecodeProfile.merge(other.rawDecodeProfile)
         saturation.merge(other.saturation)
         vibrance.merge(other.vibrance)
         globalDensity.merge(other.globalDensity)
@@ -337,6 +343,12 @@ nonisolated struct DevelopMultiSelectGlobalPatch: Equatable, Sendable {
         if lhs.shadows2012 != rhs.shadows2012 { patch.shadows2012 = .set(rhs.shadows2012) }
         if lhs.whites2012 != rhs.whites2012 { patch.whites2012 = .set(rhs.whites2012) }
         if lhs.blacks2012 != rhs.blacks2012 { patch.blacks2012 = .set(rhs.blacks2012) }
+        if lhs.highlightReconstruction != rhs.highlightReconstruction {
+            patch.highlightReconstruction = .set(rhs.highlightReconstruction)
+        }
+        if lhs.rawDecodeProfile != rhs.rawDecodeProfile {
+            patch.rawDecodeProfile = .set(rhs.rawDecodeProfile)
+        }
         if lhs.saturation != rhs.saturation { patch.saturation = .set(rhs.saturation) }
         if lhs.vibrance != rhs.vibrance { patch.vibrance = .set(rhs.vibrance) }
         if lhs.globalDensity != rhs.globalDensity { patch.globalDensity = .set(rhs.globalDensity) }
@@ -423,6 +435,10 @@ nonisolated struct DevelopMultiSelectGlobalPatch: Equatable, Sendable {
             shadows2012.apply(to: &settings.shadows2012)
             whites2012.apply(to: &settings.whites2012)
             blacks2012.apply(to: &settings.blacks2012)
+            highlightReconstruction.apply(to: &settings.highlightReconstruction)
+            if isRaw {
+                rawDecodeProfile.apply(to: &settings.rawDecodeProfile)
+            }
             saturation.apply(to: &settings.saturation)
             vibrance.apply(to: &settings.vibrance)
             globalDensity.apply(to: &settings.globalDensity)

@@ -1,28 +1,42 @@
 #!/usr/bin/env python3
-"""Apply/check the bounded af_whisper.c correction against the attributed source."""
+"""Apply/check the bounded af_whisper.c corrections against the attributed source."""
 import argparse
 import hashlib
 from pathlib import Path
 import subprocess
 import tempfile
 
-ORIGINAL_SHA256 = "322a8d54baa69b74f91552ad809a43ad0e3934632b256adf2123e4325a3b85d6"
-PATCH = Path(__file__).with_name("af_whisper-canonical-json.patch")
+ORIGINAL_SHA256 = "ebf55032923ab03d9d2e40c2604198883c3957fe18e089b9157d85105e747dea"
+# Applied in order; each entry is the patch and the source hash it produces.
+# A tree already carrying a prefix of the chain (an earlier Photo Agent build)
+# receives only the remaining patches.
+PATCHES = [
+    (Path(__file__).with_name("af_whisper-canonical-json.patch"),
+     "ffa3c2bc212623c44e3b97dbcba7bdd50bd266ae6ffef5c40845f6be4cdd7711"),
+    (Path(__file__).with_name("af_whisper-word-details.patch"),
+     "426d77efd5678d610d095b9f7552a097a39c7798367b4bbfdb0dcb2fe6d15ee4"),
+]
+PATCHED_SHA256 = PATCHES[-1][1]
 
 
 def patched_source(source: Path) -> bytes:
     original = source.read_bytes()
     actual = hashlib.sha256(original).hexdigest()
-    if actual != ORIGINAL_SHA256:
-        raise ValueError(f"source SHA-256 mismatch: expected {ORIGINAL_SHA256}, got {actual}")
+    chain = [ORIGINAL_SHA256] + [expected for _, expected in PATCHES]
+    if actual not in chain:
+        raise ValueError(f"source SHA-256 mismatch: expected one of {chain}, got {actual}")
     # Patch only an isolated copy, never the supplied source/archive/build tree.
     with tempfile.TemporaryDirectory(prefix="whisper-patch-") as directory:
         root = Path(directory)
         target = root / "libavfilter/af_whisper.c"
         target.parent.mkdir()
         target.write_bytes(original)
-        subprocess.run(["patch", "--batch", "--fuzz=0", "-p1", "-i", str(PATCH.resolve())],
-                       cwd=root, check=True, capture_output=True)
+        for patch, expected in PATCHES[chain.index(actual):]:
+            subprocess.run(["patch", "--batch", "--fuzz=0", "-p1", "-i", str(patch.resolve())],
+                           cwd=root, check=True, capture_output=True)
+            result = hashlib.sha256(target.read_bytes()).hexdigest()
+            if result != expected:
+                raise ValueError(f"{patch.name} produced SHA-256 {result}, expected {expected}")
         return target.read_bytes()
 
 

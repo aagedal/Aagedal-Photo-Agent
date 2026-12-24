@@ -799,7 +799,8 @@ nonisolated final class SwiftExifWriteEngine: MetadataWriteEngine, MetadataField
     nonisolated static func removeDevelopRecord(from metadata: inout ImageMetadata) {
         metadata.xmp?.removeAll(namespace: crsNamespace)
         for property in ["GlobalLayerIndex", "LayerOrder", "WatermarkLayers",
-                         "EmbeddedRedactionsReviewed", "GlobalDensity", "FilmGrain", "FilmGrainCoarseness",
+                         "EmbeddedRedactionsReviewed", "GlobalDensity", "HighlightReconstruction",
+                         "RAWDecodeProfile", "FilmGrain", "FilmGrainCoarseness",
                          "FilmHalation", "FilmBloom", "FilmVignette", "FilmEdgeBlur"]
             + AnonymizerXMP.propertyNames {
             metadata.xmp?.removeValue(namespace: aaphotoNamespace, property: property)
@@ -970,6 +971,8 @@ nonisolated final class SwiftExifWriteEngine: MetadataWriteEngine, MetadataField
                 metadata.xmp?.removeValue(namespace: aaphotoNamespace, property: property)
             }
             metadata.xmp?.removeValue(namespace: aaphotoNamespace, property: "GlobalDensity")
+            metadata.xmp?.removeValue(namespace: aaphotoNamespace, property: "HighlightReconstruction")
+            metadata.xmp?.removeValue(namespace: aaphotoNamespace, property: "RAWDecodeProfile")
             metadata.xmp?.removeValue(namespace: aaphotoNamespace, property: "FilmGrain")
             metadata.xmp?.removeValue(namespace: aaphotoNamespace, property: "FilmGrainCoarseness")
             metadata.xmp?.removeValue(namespace: aaphotoNamespace, property: "FilmHalation")
@@ -1492,6 +1495,20 @@ nonisolated final class SwiftExifWriteEngine: MetadataWriteEngine, MetadataField
                 &metadata,
                 namespace: aaphotoNamespace,
                 property: "GlobalDensity",
+                value: isEmpty ? nil : .simple(value)
+            )
+        case .aaphotoHighlightReconstruction:
+            setXMPField(
+                &metadata,
+                namespace: aaphotoNamespace,
+                property: "HighlightReconstruction",
+                value: isEmpty ? nil : .simple(value)
+            )
+        case .aaphotoRAWDecodeProfile:
+            setXMPField(
+                &metadata,
+                namespace: aaphotoNamespace,
+                property: "RAWDecodeProfile",
                 value: isEmpty ? nil : .simple(value)
             )
         case .aaphotoFilmGrain:

@@ -118,16 +118,24 @@ final class DevelopLayerSessionCoordinator {
         case .global:
             return .unchanged
         case .mask(let id):
-            guard let layers = settings.localAdjustments,
+            guard var layers = settings.localAdjustments,
                   let index = layers.firstIndex(where: { $0.id == id }) else {
                 selectedLayer = .global
                 return .unchanged
             }
-            settings.localAdjustments?.remove(at: index)
-            settings.layerOrder?.removeAll { $0 == .mask(id) }
-            if settings.localAdjustments?.isEmpty == true {
-                settings.localAdjustments = nil
+            // Before removing a mask that other layers link to, snapshot its resolved shape onto
+            // any dependents so deleting a source layer never destroys linked layers.
+            let removedShape = layers[index].resolvedMaskShape(in: layers)
+            for i in layers.indices where i != index && layers[i].linkedMaskID == id {
+                layers[i].geometry = removedShape.geometry
+                layers[i].linearGradient = removedShape.linearGradient
+                layers[i].brush = removedShape.brush
+                layers[i].aiMask = removedShape.aiMask
+                layers[i].linkedMaskID = nil
             }
+            layers.remove(at: index)
+            settings.localAdjustments = layers.isEmpty ? nil : layers
+            settings.layerOrder?.removeAll { $0 == .mask(id) }
             let remaining = settings.localAdjustments ?? []
             selectedLayer = remaining.isEmpty
                 ? .global
