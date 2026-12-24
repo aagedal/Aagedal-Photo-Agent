@@ -83,7 +83,7 @@ struct ExpandedKnownPeopleView: View {
     }
 
     private var stats: (peopleCount: Int, embeddingCount: Int) {
-        KnownPeopleService.shared.getStatistics()
+        (people.count, people.reduce(0) { $0 + $1.embeddings.count })
     }
 
     private var isLibraryOperationBusy: Bool {
@@ -587,7 +587,9 @@ struct PersonListRow: View {
         .padding(.vertical, 6)
         .background(isSelected ? Color.accentColor.opacity(0.15) : Color.clear)
         .contentShape(Rectangle())
-        .task(id: person.id) { await loadThumbnail() }
+        .task(id: "\(person.id.uuidString)-\(person.updatedAt.timeIntervalSinceReferenceDate)") {
+            await loadThumbnail()
+        }
     }
 
     private func loadThumbnail() async {
@@ -697,7 +699,9 @@ struct PersonContactCard: View {
             .frame(maxWidth: .infinity)
             .padding(.vertical, 24)
         }
-        .task(id: person.id) { await loadThumbnail() }
+        .task(id: "\(person.id.uuidString)-\(person.updatedAt.timeIntervalSinceReferenceDate)") {
+            await loadThumbnail()
+        }
     }
 
     private var sourceFilesCount: String {

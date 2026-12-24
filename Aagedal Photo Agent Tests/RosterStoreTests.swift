@@ -229,6 +229,161 @@ struct RosterStoreTests {
         #expect(FileManager.default.fileExists(atPath: record.path))
         #expect(!FileManager.default.fileExists(atPath: marker.path))
     }
+
+    @Test("re-importing a previously deleted team survives reload without losing data")
+    func reimportingDeletedTeamSurvivesReload() async throws {
+        let dir = makeTempDir()
+        defer { teardown(dir) }
+        let store = RosterStore(storageRoot: dir)
+        await store.loadIfNeeded()
+
+        let original = Team(
+            name: "Rosenborg",
+            primaryColor: TeamKitColor(r: 0.95, g: 0.95, b: 0.95),
+            sport: .football,
+            roster: [RosterPlayer(number: 9, playerName: "Player Nine")]
+        )
+        try await store.upsert(original)
+        try await store.delete(id: original.id)
+
+        let tombstone = dir.appendingPathComponent("teams/\(original.id.uuidString).deleted")
+        #expect(FileManager.default.fileExists(atPath: tombstone.path))
+        #expect(store.allTeams().isEmpty)
+
+        // Re-importing the exported team with the same UUID must survive reload.
+        let saved = try await store.upsertBatch([original])
+        #expect(saved.count == 1)
+        #expect(saved[0].id != original.id)
+        #expect(saved[0].name == "Rosenborg")
+        #expect(store.allTeams().map(\.id) == [saved[0].id])
+
+        await store.reloadAfterStorageChange()
+        #expect(store.allTeams().count == 1)
+        #expect(store.allTeams().first?.id == saved[0].id)
+        #expect(store.allTeams().first?.name == "Rosenborg")
+        #expect(store.allTeams().first?.player(forNumber: 9)?.playerName == "Player Nine")
+        #expect(FileManager.default.fileExists(atPath: tombstone.path))
+    }
+
+    @Test("upsertBatch publishes already-committed teams when a later write fails")
+    func upsertBatchPublishesPartialCommitOnError() async throws {
+        let dir = makeTempDir()
+        defer { teardown(dir) }
+
+        let counter = RosterBatchWriteCounter()
+        let access = RosterLibraryFileAccess(
+            ensureDirectory: { try FileManager.default.createDirectory(at: $0, withIntermediateDirectories: true) },
+            contentsOfDirectory: { try FileManager.default.contentsOfDirectory(at: $0, includingPropertiesForKeys: nil) },
+            readData: { try Data(contentsOf: $0) },
+            writeData: { data, url in
+                if counter.next() == 2 {
+                    throw CocoaError(.fileWriteNoPermission)
+                }
+                try data.write(to: url, options: .atomic)
+            },
+            removeItem: { try FileManager.default.removeItem(at: $0) }
+        )
+        let store = RosterStore(persistence: RosterLibraryPersistenceService(access: access), storageRoot: dir)
+        await store.loadIfNeeded()
+
+        let first = makeTeam(name: "Alpha")
+        let second = makeTeam(name: "Beta")
+        do {
+            _ = try await store.upsertBatch([first, second])
+            Issue.record("Expected second write to fail")
+        } catch {
+            #expect((error as NSError).code == CocoaError.fileWriteNoPermission.rawValue)
+        }
+
+        #expect(store.allTeams().map(\.id) == [first.id])
+    }
+
+    @Test("refreshFromDisk picks up external writes without clearing existing teams")
+    func refreshFromDiskIsNonDestructive() async throws {
+        let dir = makeTempDir()
+        defer { teardown(dir) }
+        let store = RosterStore(storageRoot: dir)
+        await store.loadIfNeeded()
+
+        let alpha = makeTeam(name: "Alpha")
+        try await store.upsert(alpha)
+
+        let beta = makeTeam(name: "Beta")
+        let betaURL = dir.appendingPathComponent("teams/\(beta.id.uuidString).json")
+        try JSONEncoder().encode(beta).write(to: betaURL, options: .atomic)
+
+        let emptyProbe = LibraryRootPublicationProbe()
+        withObservationTracking {
+            _ = store.teams
+        } onChange: {
+            Task { @MainActor in
+                if store.teams.isEmpty { emptyProbe.record() }
+            }
+        }
+        await store.refreshFromDisk(resolvedStorageURL: dir)
+        await Task.yield()
+        #expect(!emptyProbe.didPublish)
+        #expect(store.allTeams().map(\.name) == ["Alpha", "Beta"])
+    }
+
+    @Test("TeamLibraryBundle.prepareImport deduplicates same-target updates and deduplicated keeps newest")
+    func teamLibraryBundleDeduplicatesSameTargetUpdates() throws {
+        let faceID = UUID()
+        let existing = Team(
+            name: "Molde",
+            primaryColor: TeamKitColor(r: 0.1, g: 0.2, b: 0.8),
+            sport: .football,
+            roster: [RosterPlayer(number: 9, playerName: "Player Nine", knownPersonID: faceID)]
+        )
+        let firstIncoming = Team(
+            id: UUID(),
+            name: "Molde",
+            primaryColor: TeamKitColor(r: 0.1, g: 0.2, b: 0.8),
+            sport: .football,
+            roster: [RosterPlayer(number: 9, playerName: "Intermediate Nine")]
+        )
+        let secondIncoming = Team(
+            id: UUID(),
+            name: "molde",
+            primaryColor: TeamKitColor(r: 0.1, g: 0.3, b: 0.9),
+            sport: .football,
+            roster: [
+                RosterPlayer(number: 9, playerName: "Final Nine"),
+                RosterPlayer(number: 10, playerName: "New Ten"),
+            ]
+        )
+
+        let prepared = TeamLibraryBundle.prepareImport(
+            [firstIncoming, secondIncoming],
+            existing: [existing],
+            strategy: .updateExistingPreservingFaces
+        )
+        #expect(prepared.count == 1)
+        let updated = try #require(prepared.first)
+        #expect(updated.id == existing.id)
+        #expect(updated.player(forNumber: 9)?.playerName == "Final Nine")
+        #expect(updated.player(forNumber: 9)?.knownPersonID == faceID)
+        #expect(updated.player(forNumber: 10)?.playerName == "New Ten")
+
+        let sharedID = UUID()
+        let older = Team(
+            id: sharedID,
+            name: "Older",
+            primaryColor: TeamKitColor(r: 0.2, g: 0.2, b: 0.2),
+            sport: .football,
+            updatedAt: Date(timeIntervalSince1970: 100)
+        )
+        let newer = Team(
+            id: sharedID,
+            name: "Newer",
+            primaryColor: TeamKitColor(r: 0.2, g: 0.2, b: 0.2),
+            sport: .football,
+            updatedAt: Date(timeIntervalSince1970: 200)
+        )
+        let deduped = TeamLibraryBundle.deduplicated([older, newer])
+        #expect(deduped.count == 1)
+        #expect(deduped.first?.name == "Newer")
+    }
 }
 
 @Suite("Roster library persistence service")
@@ -753,6 +908,17 @@ nonisolated final class LibraryRootPublicationProbe: @unchecked Sendable {
     private var published = false
     func record() { lock.withLock { published = true } }
     var didPublish: Bool { lock.withLock { published } }
+}
+
+private nonisolated final class RosterBatchWriteCounter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var count = 0
+    func next() -> Int {
+        lock.withLock {
+            count += 1
+            return count
+        }
+    }
 }
 
 private nonisolated struct LibraryRootWriteGateTimeout: Error {}

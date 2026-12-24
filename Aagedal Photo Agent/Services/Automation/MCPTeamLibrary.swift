@@ -208,7 +208,7 @@ nonisolated struct MCPTeamLibrary: Sendable {
         if let hex = value?.stringValue {
             let trimmed = hex.trimmingCharacters(in: .whitespacesAndNewlines)
             let digits = trimmed.hasPrefix("#") ? String(trimmed.dropFirst()) : trimmed
-            guard digits.count == 6, let packed = UInt32(digits, radix: 16) else {
+            guard digits.count == 6, digits.allSatisfy(\.isHexDigit), let packed = UInt32(digits, radix: 16) else {
                 throw Failure.invalidArguments
             }
             let r = Double((packed >> 16) & 0xFF) / 255.0
@@ -343,7 +343,7 @@ nonisolated struct MCPTeamLibrary: Sendable {
         }
         let reservation = try MCPProcessReservation.acquireFolder(directory)
         defer { reservation.release() }
-        let descriptors = try openNoFollowDirectoryChain(directory, createIfMissing: true)
+        let descriptors = try Self.openNoFollowDirectoryChain(directory, createIfMissing: true)
         defer { descriptors.reversed().forEach { _ = Darwin.close($0) } }
         let fd = descriptors.last!
         let filename = team.id.uuidString + ".json"
@@ -524,7 +524,6 @@ nonisolated struct MCPTeamLibrary: Sendable {
             for incoming in patch.upsertPlayers ?? [] {
                 if var current = byNumber[incoming.number] {
                     current.playerName = incoming.playerName
-                    if !preserveFaceLinks { current.knownPersonID = nil }
                     byNumber[incoming.number] = current
                 } else {
                     byNumber[incoming.number] = RosterPlayer(
@@ -535,10 +534,12 @@ nonisolated struct MCPTeamLibrary: Sendable {
                 }
             }
             guard byNumber.count <= 1_000 else { throw Failure.invalidArguments }
-            let merged = byNumber.values.sorted { $0.number < $1.number }
+            let stripped = byNumber.values
+                .sorted { $0.number < $1.number }
+                .map { RosterPlayer(id: $0.id, number: $0.number, playerName: $0.playerName, knownPersonID: nil) }
             finalRoster = preserveFaceLinks
-                ? merged
-                : merged.map { RosterPlayer(id: $0.id, number: $0.number, playerName: $0.playerName, knownPersonID: nil) }
+                ? Team.preservingFaceLinks(in: stripped, from: existing.roster)
+                : stripped
         } else {
             finalRoster = preserveFaceLinks
                 ? existing.roster.sorted { $0.number < $1.number }
@@ -589,13 +590,29 @@ nonisolated struct MCPTeamLibrary: Sendable {
         catch Failure.cloudLibraryUnavailable {
             let scope = try resolvedReadScope()
             let (existing, revision) = try readSingleTeam(id: patch.teamID, in: scope.url)
+            let reviewQueue = MCPTeamReviewQueue(directory: try resolveReviewDirectory())
             if let expected = patch.expectedRevision, expected != revision {
+                if let outcome = try? Self.apply(patch, to: existing, preserveFaceLinks: false) {
+                    let changes: [String: MCPJSONValue] = [
+                        "playersAdded": .integer(Int64(outcome.playersAdded)),
+                        "playersUpdated": .integer(Int64(outcome.playersUpdated)),
+                        "playersRemoved": .integer(Int64(outcome.playersRemoved)),
+                    ]
+                    if let accepted = try reviewQueue.acceptedUpdateResult(
+                        for: outcome.team,
+                        baseRevision: expected,
+                        matchingExisting: existing,
+                        changes: changes
+                    ) {
+                        return accepted
+                    }
+                }
                 throw Failure.staleRevision
             }
             let outcome = try Self.apply(patch, to: existing, preserveFaceLinks: false)
             let alreadyMatchesExisting = MCPTeamReviewQueue.canonicalUpdateContentFingerprint(for: outcome.team)
                 == MCPTeamReviewQueue.canonicalUpdateContentFingerprint(for: existing)
-            return try MCPTeamReviewQueue(directory: resolveReviewDirectory()).submitUpdate(
+            return try reviewQueue.submitUpdate(
                 team: outcome.team,
                 baseRevision: revision,
                 alreadyMatchesExisting: alreadyMatchesExisting,
@@ -610,7 +627,7 @@ nonisolated struct MCPTeamLibrary: Sendable {
 
         let reservation = try MCPProcessReservation.acquireFolder(directory)
         defer { reservation.release() }
-        let descriptors = try openNoFollowDirectoryChain(directory, createIfMissing: false)
+        let descriptors = try Self.openNoFollowDirectoryChain(directory, createIfMissing: false)
         defer { descriptors.reversed().forEach { _ = Darwin.close($0) } }
         let fd = descriptors.last!
         let filename = patch.teamID.uuidString + ".json"
@@ -682,7 +699,7 @@ nonisolated struct MCPTeamLibrary: Sendable {
 
     // MARK: - Filesystem & Encoding Helpers
 
-    private func openNoFollowDirectoryChain(_ directory: URL, createIfMissing: Bool) throws -> [Int32] {
+    static func openNoFollowDirectoryChain(_ directory: URL, createIfMissing: Bool) throws -> [Int32] {
         var descriptors = [Darwin.open("/", O_RDONLY | O_DIRECTORY | O_CLOEXEC)]
         guard descriptors[0] >= 0 else { throw Failure.storageUnavailable }
         let components = directory.pathComponents.dropFirst()
@@ -708,10 +725,22 @@ nonisolated struct MCPTeamLibrary: Sendable {
         return descriptors
     }
 
+    static func validateDirectoryChain(_ directory: URL, descriptors: [Int32]) throws {
+        for (index, component) in directory.pathComponents.dropFirst().enumerated() {
+            var pathInfo = stat(), openedInfo = stat()
+            guard Darwin.fstatat(descriptors[index], component, &pathInfo, AT_SYMLINK_NOFOLLOW) == 0,
+                  Darwin.fstat(descriptors[index + 1], &openedInfo) == 0,
+                  (pathInfo.st_mode & S_IFMT) == S_IFDIR,
+                  pathInfo.st_dev == openedInfo.st_dev, pathInfo.st_ino == openedInfo.st_ino else {
+                throw Failure.storageUnavailable
+            }
+        }
+    }
+
     private func readAllTeams(in directory: URL) throws -> (records: [(team: Team, revision: String)], undownloadedCount: Int) {
         let descriptors: [Int32]
         do {
-            descriptors = try openNoFollowDirectoryChain(directory, createIfMissing: false)
+            descriptors = try Self.openNoFollowDirectoryChain(directory, createIfMissing: false)
         } catch Failure.teamNotFound {
             return ([], 0)
         }
@@ -752,7 +781,7 @@ nonisolated struct MCPTeamLibrary: Sendable {
     }
 
     private func readSingleTeam(id: UUID, in directory: URL) throws -> (team: Team, revision: String) {
-        let descriptors = try openNoFollowDirectoryChain(directory, createIfMissing: false)
+        let descriptors = try Self.openNoFollowDirectoryChain(directory, createIfMissing: false)
         defer { descriptors.reversed().forEach { _ = Darwin.close($0) } }
         let fd = descriptors.last!
 
@@ -800,13 +829,7 @@ nonisolated struct MCPTeamLibrary: Sendable {
 
     private func validate(configuration: MCPAuthorizationConfiguration, directory: URL, descriptors: [Int32]) throws {
         guard try authorizationStore.load() == configuration, try resolveDirectory() == directory else { throw Failure.teamCreationDisabled }
-        for (index, component) in directory.pathComponents.dropFirst().enumerated() {
-            var pathInfo = stat(), openedInfo = stat()
-            guard Darwin.fstatat(descriptors[index], component, &pathInfo, AT_SYMLINK_NOFOLLOW) == 0,
-                  Darwin.fstat(descriptors[index + 1], &openedInfo) == 0,
-                  (pathInfo.st_mode & S_IFMT) == S_IFDIR,
-                  pathInfo.st_dev == openedInfo.st_dev, pathInfo.st_ino == openedInfo.st_ino else { throw Failure.storageUnavailable }
-        }
+        try Self.validateDirectoryChain(directory, descriptors: descriptors)
     }
 
     private func colorJSON(_ color: TeamKitColor) -> MCPJSONValue {
@@ -930,6 +953,50 @@ nonisolated struct MCPTeamReviewQueue: Sendable {
         ].joined(separator: "\n")
     }
 
+    func acceptedUpdateResult(
+        for team: Team,
+        baseRevision: String,
+        matchingExisting existing: Team,
+        changes: [String: MCPJSONValue]
+    ) throws -> [String: MCPJSONValue]? {
+        let existingFingerprint = Self.canonicalUpdateContentFingerprint(for: existing)
+        let targetFingerprint = Self.canonicalUpdateContentFingerprint(for: team)
+        guard targetFingerprint == existingFingerprint else { return nil }
+        guard let descriptors = try? MCPTeamLibrary.openNoFollowDirectoryChain(updatesDirectory, createIfMissing: false) else {
+            return nil
+        }
+        defer { descriptors.reversed().forEach { _ = Darwin.close($0) } }
+        guard let existingEntries = try? FileManager.default.contentsOfDirectory(
+            at: updatesDirectory,
+            includingPropertiesForKeys: nil
+        ) else { return nil }
+        for entry in existingEntries where entry.pathExtension == "json" {
+            guard let existingID = UUID(uuidString: entry.deletingPathExtension().lastPathComponent),
+                  try updateDecision(for: existingID) == "accepted",
+                  let data = try? read(entry, limit: 2_097_152),
+                  let prior = try? JSONDecoder().decode(MCPTeamReviewProposal.self, from: data),
+                  prior.kind == .update,
+                  prior.team.id == team.id,
+                  prior.baseRevision == baseRevision,
+                  Self.canonicalUpdateContentFingerprint(for: prior.team) == targetFingerprint else {
+                continue
+            }
+            return [
+                "teamID": .string(team.id.uuidString.lowercased()),
+                "proposalID": .string(existingID.uuidString.lowercased()),
+                "name": .string(team.name),
+                "sport": .string(team.effectiveSport.rawValue),
+                "playerCount": .integer(Int64(team.roster.count)),
+                "status": .string("accepted"),
+                "updated": .bool(true),
+                "storage": .string("app-managed"),
+                "changes": .object(changes),
+                "nextAction": .string("This update request has already been reviewed in Photo Agent."),
+            ]
+        }
+        return nil
+    }
+
     func submitUpdate(
         team: Team,
         baseRevision: String,
@@ -942,7 +1009,11 @@ nonisolated struct MCPTeamReviewQueue: Sendable {
             throw MCPTeamLibrary.Failure.teamCreationDisabled
         }
 
-        try FileManager.default.createDirectory(at: updatesDirectory, withIntermediateDirectories: true)
+        let reservation = try MCPProcessReservation.acquireFolder(updatesDirectory)
+        defer { reservation.release() }
+        let descriptors = try MCPTeamLibrary.openNoFollowDirectoryChain(updatesDirectory, createIfMissing: true)
+        defer { descriptors.reversed().forEach { _ = Darwin.close($0) } }
+        let fd = descriptors.last!
 
         let targetContentFingerprint = Self.canonicalUpdateContentFingerprint(for: team)
 
@@ -960,6 +1031,7 @@ nonisolated struct MCPTeamReviewQueue: Sendable {
                       let data = try? read(entry, limit: 2_097_152),
                       let prior = try? JSONDecoder().decode(MCPTeamReviewProposal.self, from: data),
                       prior.kind == .update,
+                      prior.team.id == team.id,
                       Self.canonicalUpdateContentFingerprint(for: prior.team) == targetContentFingerprint else {
                     continue
                 }
@@ -989,8 +1061,26 @@ nonisolated struct MCPTeamReviewQueue: Sendable {
         )
         let proposalID = UUID(uuid: uuidBytes)
 
-        let proposalFile = updatesDirectory.appendingPathComponent(proposalID.uuidString + ".json")
-        if !FileManager.default.fileExists(atPath: proposalFile.path) {
+        let filename = proposalID.uuidString + ".json"
+        let existingFD = Darwin.openat(fd, filename, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+        if existingFD >= 0 {
+            let handle = FileHandle(fileDescriptor: existingFD, closeOnDealloc: true)
+            defer { try? handle.close() }
+            var info = stat()
+            guard Darwin.fstat(existingFD, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG,
+                  info.st_nlink == 1, info.st_size <= 2_097_152,
+                  let bytes = try handle.read(upToCount: 2_097_153), bytes.count <= 2_097_152,
+                  let saved = try? JSONDecoder().decode(MCPTeamReviewProposal.self, from: bytes),
+                  saved.id == proposalID, saved.kind == .update,
+                  Self.canonicalUpdateContentFingerprint(for: saved.team) == targetContentFingerprint else {
+                throw MCPTeamLibrary.Failure.storageUnavailable
+            }
+            guard try authorizationStore.load() == configuration else {
+                throw MCPTeamLibrary.Failure.teamCreationDisabled
+            }
+            try MCPTeamLibrary.validateDirectoryChain(updatesDirectory, descriptors: descriptors)
+        } else {
+            guard errno == ENOENT else { throw MCPTeamLibrary.Failure.storageUnavailable }
             let existingEntries = (try? FileManager.default.contentsOfDirectory(at: updatesDirectory, includingPropertiesForKeys: nil)) ?? []
             var pendingCount = 0
             for entry in existingEntries where entry.pathExtension == "json" {
@@ -1019,10 +1109,22 @@ nonisolated struct MCPTeamReviewQueue: Sendable {
                 submittedAt: Date()
             )
             let data = try JSONEncoder().encode(proposal)
+            let temporary = ".mcp-update-proposal-\(UUID().uuidString).tmp"
+            let output = Darwin.openat(fd, temporary, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
+            guard output >= 0 else { throw MCPTeamLibrary.Failure.storageUnavailable }
+            defer { _ = Darwin.unlinkat(fd, temporary, 0) }
+            let handle = FileHandle(fileDescriptor: output, closeOnDealloc: true)
+            defer { try? handle.close() }
+            try handle.write(contentsOf: data)
+            try handle.synchronize()
             guard try authorizationStore.load() == configuration else {
                 throw MCPTeamLibrary.Failure.teamCreationDisabled
             }
-            try data.write(to: proposalFile, options: .atomic)
+            try MCPTeamLibrary.validateDirectoryChain(updatesDirectory, descriptors: descriptors)
+            guard Darwin.linkat(fd, temporary, fd, filename, 0) == 0 else {
+                throw errno == EEXIST ? MCPTeamLibrary.Failure.teamAlreadyExists : MCPTeamLibrary.Failure.storageUnavailable
+            }
+            _ = Darwin.unlinkat(fd, temporary, 0)
         }
 
         let status = try updateDecision(for: proposalID) ?? "awaiting_confirmation"

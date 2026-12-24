@@ -43,10 +43,10 @@ enum CoordinateParser {
 
     // MARK: - DD Parsing
 
-    /// Parses "59.9139, 10.7522" or "59.9139 10.7522" or "-33.8688, 151.2093", and
-    /// decimal-comma pairs such as "59,9139 10,7522" or "59,9139; 10,7522".
+    /// Parses "59.9139, 10.7522", "+59.9139; +10.7522", "59.9139 10.7522", "-33.8688, 151.2093",
+    /// and decimal-comma pairs such as "59,9139 10,7522" or "59,9139; 10,7522".
     private static func parseDD(_ input: String) -> (latitude: Double, longitude: Double)? {
-        let decimalComma = /^\s*(-?\d+,\d+)\s*(?:;|,\s|\s)\s*(-?\d+,\d+)\s*$/
+        let decimalComma = /^\s*([+-]?\d+,\d+)\s*(?:;|,\s|\s)\s*([+-]?\d+,\d+)\s*$/
         if let match = input.firstMatch(of: decimalComma) {
             guard let lat = Double(match.1.replacingOccurrences(of: ",", with: ".")),
                   let lon = Double(match.2.replacingOccurrences(of: ",", with: ".")) else {
@@ -54,7 +54,7 @@ enum CoordinateParser {
             }
             return validate(latitude: lat, longitude: lon)
         }
-        let pattern = /^\s*(-?\d+\.?\d*)\s*([,\s])\s*(-?\d+\.?\d*)\s*$/
+        let pattern = /^\s*([+-]?\d+\.?\d*)\s*([,;\s])\s*([+-]?\d+\.?\d*)\s*$/
         guard let match = input.firstMatch(of: pattern) else { return nil }
         // "59,91" is far more likely one number written with a decimal comma than the
         // whole-degree pair (59, 91); refuse it instead of guessing a location.
@@ -67,67 +67,130 @@ enum CoordinateParser {
 
     // MARK: - DMS Parsing
 
-    /// Parses "59°54'50.0"N 10°45'7.9"E" and similar variants
+    /// Parses "59°54'50.0"N 10°45'7.9"E" and similar variants.
     private static func parseDMS(_ input: String) -> (latitude: Double, longitude: Double)? {
-        // The hemisphere letter may lead ("N 59°… E 10°…") or trail ("59°…N 10°…E").
-        let dmsComponent = hemisphereLeads(input)
-            ? /([NSEWnsew])?\s*(-?\d+)\s*°\s*(\d+)\s*[''′]\s*([\d.]+)\s*[""″]?()?/
-            : /()?(-?\d+)\s*°\s*(\d+)\s*[''′]\s*([\d.]+)\s*[""″]?\s*([NSEWnsew])?/
-        let matches = input.matches(of: dmsComponent)
-        guard matches.count == 2 else { return nil }
+        let latDegSub: Substring
+        let latMinSub: Substring
+        let latSecSub: Substring
+        let latDir: String?
+        let lonDegSub: Substring
+        let lonMinSub: Substring
+        let lonSecSub: Substring
+        let lonDir: String?
 
-        guard let latDeg = Int(matches[0].2),
-              let latMin = Int(matches[0].3),
-              let latSec = Double(matches[0].4) else { return nil }
-        guard let lat = dmsToDecimal(
-            degrees: latDeg, minutes: latMin, seconds: latSec,
-            direction: hemisphere(matches[0].1, matches[0].5)
-        ) else { return nil }
+        if hemisphereLeads(input) {
+            let leadingPattern = /^\s*([NSEWnsew])?\s*([+-]?\d+)\s*°\s*(\d+)\s*['’′]\s*(\d+(?:\.\d+)?)\s*["”″]?\s*(?:[,;]\s*|\s+)([NSEWnsew])?\s*([+-]?\d+)\s*°\s*(\d+)\s*['’′]\s*(\d+(?:\.\d+)?)\s*["”″]?\s*$/
+            guard let match = input.firstMatch(of: leadingPattern) else { return nil }
+            latDir = match.1.map(String.init)
+            latDegSub = match.2
+            latMinSub = match.3
+            latSecSub = match.4
+            lonDir = match.5.map(String.init)
+            lonDegSub = match.6
+            lonMinSub = match.7
+            lonSecSub = match.8
+        } else {
+            let trailingPattern = /^\s*([+-]?\d+)\s*°\s*(\d+)\s*['’′]\s*(\d+(?:\.\d+)?)\s*["”″]?\s*([NSEWnsew])?\s*(?:[,;]\s*|\s+)([+-]?\d+)\s*°\s*(\d+)\s*['’′]\s*(\d+(?:\.\d+)?)\s*["”″]?\s*([NSEWnsew])?\s*$/
+            guard let match = input.firstMatch(of: trailingPattern) else { return nil }
+            latDegSub = match.1
+            latMinSub = match.2
+            latSecSub = match.3
+            latDir = match.4.map(String.init)
+            lonDegSub = match.5
+            lonMinSub = match.6
+            lonSecSub = match.7
+            lonDir = match.8.map(String.init)
+        }
 
-        guard let lonDeg = Int(matches[1].2),
-              let lonMin = Int(matches[1].3),
-              let lonSec = Double(matches[1].4) else { return nil }
-        guard let lon = dmsToDecimal(
-            degrees: lonDeg, minutes: lonMin, seconds: lonSec,
-            direction: hemisphere(matches[1].1, matches[1].5)
-        ) else { return nil }
+        guard let latDeg = Int(latDegSub),
+              let latMin = Int(latMinSub),
+              let latSec = Double(latSecSub),
+              let lat = dmsToDecimal(
+                  degrees: latDeg,
+                  isNegative: latDegSub.hasPrefix("-"),
+                  minutes: latMin,
+                  seconds: latSec,
+                  direction: latDir,
+                  axis: .latitude
+              ) else { return nil }
+
+        guard let lonDeg = Int(lonDegSub),
+              let lonMin = Int(lonMinSub),
+              let lonSec = Double(lonSecSub),
+              let lon = dmsToDecimal(
+                  degrees: lonDeg,
+                  isNegative: lonDegSub.hasPrefix("-"),
+                  minutes: lonMin,
+                  seconds: lonSec,
+                  direction: lonDir,
+                  axis: .longitude
+              ) else { return nil }
 
         return validate(latitude: lat, longitude: lon)
     }
 
     // MARK: - DDM Parsing
 
-    /// Parses "59°54.833'N 10°45.132'E" and similar variants
+    /// Parses "59°54.833'N 10°45.132'E" and similar variants.
     private static func parseDDM(_ input: String) -> (latitude: Double, longitude: Double)? {
-        let ddmComponent = hemisphereLeads(input)
-            ? /([NSEWnsew])?\s*(-?\d+)\s*°\s*([\d.]+)\s*[''′]()?/
-            : /()?(-?\d+)\s*°\s*([\d.]+)\s*[''′]\s*([NSEWnsew])?/
-        let matches = input.matches(of: ddmComponent)
-        guard matches.count == 2 else { return nil }
+        let latDegSub: Substring
+        let latMinSub: Substring
+        let latDir: String?
+        let lonDegSub: Substring
+        let lonMinSub: Substring
+        let lonDir: String?
 
-        guard let latDeg = Int(matches[0].2),
-              let latMin = Double(matches[0].3) else { return nil }
-        guard let lat = ddmToDecimal(
-            degrees: latDeg, minutes: latMin,
-            direction: hemisphere(matches[0].1, matches[0].4)
-        ) else { return nil }
+        if hemisphereLeads(input) {
+            let leadingPattern = /^\s*([NSEWnsew])?\s*([+-]?\d+)\s*°\s*(\d+(?:\.\d+)?)\s*['’′]\s*(?:[,;]\s*|\s+)([NSEWnsew])?\s*([+-]?\d+)\s*°\s*(\d+(?:\.\d+)?)\s*['’′]\s*$/
+            guard let match = input.firstMatch(of: leadingPattern) else { return nil }
+            latDir = match.1.map(String.init)
+            latDegSub = match.2
+            latMinSub = match.3
+            lonDir = match.4.map(String.init)
+            lonDegSub = match.5
+            lonMinSub = match.6
+        } else {
+            let trailingPattern = /^\s*([+-]?\d+)\s*°\s*(\d+(?:\.\d+)?)\s*['’′]\s*([NSEWnsew])?\s*(?:[,;]\s*|\s+)([+-]?\d+)\s*°\s*(\d+(?:\.\d+)?)\s*['’′]\s*([NSEWnsew])?\s*$/
+            guard let match = input.firstMatch(of: trailingPattern) else { return nil }
+            latDegSub = match.1
+            latMinSub = match.2
+            latDir = match.3.map(String.init)
+            lonDegSub = match.4
+            lonMinSub = match.5
+            lonDir = match.6.map(String.init)
+        }
 
-        guard let lonDeg = Int(matches[1].2),
-              let lonMin = Double(matches[1].3) else { return nil }
-        guard let lon = ddmToDecimal(
-            degrees: lonDeg, minutes: lonMin,
-            direction: hemisphere(matches[1].1, matches[1].4)
-        ) else { return nil }
+        guard let latDeg = Int(latDegSub),
+              let latMin = Double(latMinSub),
+              let lat = ddmToDecimal(
+                  degrees: latDeg,
+                  isNegative: latDegSub.hasPrefix("-"),
+                  minutes: latMin,
+                  direction: latDir,
+                  axis: .latitude
+              ) else { return nil }
+
+        guard let lonDeg = Int(lonDegSub),
+              let lonMin = Double(lonMinSub),
+              let lon = ddmToDecimal(
+                  degrees: lonDeg,
+                  isNegative: lonDegSub.hasPrefix("-"),
+                  minutes: lonMin,
+                  direction: lonDir,
+                  axis: .longitude
+              ) else { return nil }
 
         return validate(latitude: lat, longitude: lon)
     }
 
     // MARK: - Helpers
 
-    /// "N 40°41'21\" W 74°2'40\"" writes each hemisphere before its number. Reading such
-    /// input with the trailing-letter pattern hands each letter to the wrong component.
-    private static func hemisphere(_ leading: Substring?, _ trailing: Substring?) -> String? {
-        [leading, trailing].compactMap { $0 }.first { !$0.isEmpty }.map(String.init)
+    private enum CoordinateAxis {
+        case latitude
+        case longitude
+
+        var positiveHemisphere: String { self == .latitude ? "N" : "E" }
+        var negativeHemisphere: String { self == .latitude ? "S" : "W" }
     }
 
     private static func hemisphereLeads(_ input: String) -> Bool {
@@ -135,24 +198,48 @@ enum CoordinateParser {
         return "NSEWnsew".contains(first)
     }
 
-    private static func dmsToDecimal(degrees: Int, minutes: Int, seconds: Double, direction: String?) -> Double? {
-        guard minutes >= 0, minutes < 60, seconds >= 0, seconds < 60 else { return nil }
-        var decimal = Double(degrees.magnitude) + Double(minutes) / 60.0 + seconds / 3600.0
-        if degrees < 0 { decimal = -decimal }
-        if let dir = direction?.uppercased(), dir == "S" || dir == "W" {
-            decimal = -abs(decimal)
+    private static func applySignAndHemisphere(
+        magnitude: Double,
+        isNegative: Bool,
+        direction: String?,
+        axis: CoordinateAxis
+    ) -> Double? {
+        if let dir = direction?.uppercased() {
+            if dir == axis.positiveHemisphere {
+                guard !isNegative else { return nil }
+                return magnitude
+            } else if dir == axis.negativeHemisphere {
+                return -magnitude
+            } else {
+                return nil
+            }
         }
-        return decimal
+        return isNegative ? -magnitude : magnitude
     }
 
-    private static func ddmToDecimal(degrees: Int, minutes: Double, direction: String?) -> Double? {
+    private static func dmsToDecimal(
+        degrees: Int,
+        isNegative: Bool,
+        minutes: Int,
+        seconds: Double,
+        direction: String?,
+        axis: CoordinateAxis
+    ) -> Double? {
+        guard minutes >= 0, minutes < 60, seconds >= 0, seconds < 60 else { return nil }
+        let magnitude = Double(degrees.magnitude) + Double(minutes) / 60.0 + seconds / 3600.0
+        return applySignAndHemisphere(magnitude: magnitude, isNegative: isNegative, direction: direction, axis: axis)
+    }
+
+    private static func ddmToDecimal(
+        degrees: Int,
+        isNegative: Bool,
+        minutes: Double,
+        direction: String?,
+        axis: CoordinateAxis
+    ) -> Double? {
         guard minutes >= 0, minutes < 60 else { return nil }
-        var decimal = Double(degrees.magnitude) + minutes / 60.0
-        if degrees < 0 { decimal = -decimal }
-        if let dir = direction?.uppercased(), dir == "S" || dir == "W" {
-            decimal = -abs(decimal)
-        }
-        return decimal
+        let magnitude = Double(degrees.magnitude) + minutes / 60.0
+        return applySignAndHemisphere(magnitude: magnitude, isNegative: isNegative, direction: direction, axis: axis)
     }
 
     private static func validate(latitude: Double, longitude: Double) -> (latitude: Double, longitude: Double)? {

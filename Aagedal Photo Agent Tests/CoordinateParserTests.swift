@@ -118,4 +118,44 @@ struct CoordinateParserTests {
     func extremeDegreesDoNotTrap(_ input: String) {
         #expect(CoordinateParser.parse(input) == nil)
     }
+
+    @Test("Negative zero DMS and DDM preserve south/west sign")
+    func negativeZeroDMSAndDDM() throws {
+        let dms = try #require(CoordinateParser.parse("-0°13'0.0\" -0°7'40.0\""))
+        #expect(dms.latitude < 0)
+        #expect(abs(dms.latitude + (13.0 / 60.0)) < 0.0001)
+        #expect(dms.longitude < 0)
+        #expect(abs(dms.longitude + (7.0 / 60.0 + 40.0 / 3600.0)) < 0.0001)
+
+        let ddm = try #require(CoordinateParser.parse("-0°13.5' -0°7.667'"))
+        #expect(ddm.latitude < 0)
+        #expect(abs(ddm.latitude + (13.5 / 60.0)) < 0.0001)
+        #expect(ddm.longitude < 0)
+        #expect(abs(ddm.longitude + (7.667 / 60.0)) < 0.0001)
+    }
+
+    @Test("Swapped, mismatched, or conflicting hemispheres and junk text are rejected",
+          arguments: [
+              "10°45'7.9\"E 59°54'50.0\"N",
+              "-59°54'50.0\"N 10°45'7.9\"E",
+              "59°54'50.0\"N -10°45'7.9\"E",
+              "59°54'50.0\"N 10°45'7.9\"N",
+              "foo 59°54'50.0\"N 10°45'7.9\"E",
+              "59°54'50.0\"N junk 10°45'7.9\"E",
+              "59°54'50.0\"N 10°45'7.9\"E bar"
+          ])
+    func invalidDMSAndJunkRejected(_ input: String) {
+        #expect(CoordinateParser.parse(input) == nil)
+    }
+
+    @Test("Decimal degrees accept leading plus sign and semicolon separator")
+    func decimalDegreesPlusAndSemicolon() throws {
+        let plus = try #require(CoordinateParser.parse("+59.9139, +10.7522"))
+        #expect(abs(plus.latitude - 59.9139) < 0.00001)
+        #expect(abs(plus.longitude - 10.7522) < 0.00001)
+
+        let semi = try #require(CoordinateParser.parse("59.9139; 10.7522"))
+        #expect(abs(semi.latitude - 59.9139) < 0.00001)
+        #expect(abs(semi.longitude - 10.7522) < 0.00001)
+    }
 }

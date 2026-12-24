@@ -66,13 +66,31 @@ nonisolated struct RosterLibraryFileAccess: @unchecked Sendable {
     let readData: @Sendable (URL) throws -> Data
     let writeData: @Sendable (Data, URL) throws -> Void
     let removeItem: @Sendable (URL) throws -> Void
+    let itemExists: @Sendable (URL) -> Bool
+
+    init(
+        ensureDirectory: @escaping @Sendable (URL) throws -> Void,
+        contentsOfDirectory: @escaping @Sendable (URL) throws -> [URL],
+        readData: @escaping @Sendable (URL) throws -> Data,
+        writeData: @escaping @Sendable (Data, URL) throws -> Void,
+        removeItem: @escaping @Sendable (URL) throws -> Void,
+        itemExists: @escaping @Sendable (URL) -> Bool = { CloudCoordinatedIO.itemExists(at: $0) }
+    ) {
+        self.ensureDirectory = ensureDirectory
+        self.contentsOfDirectory = contentsOfDirectory
+        self.readData = readData
+        self.writeData = writeData
+        self.removeItem = removeItem
+        self.itemExists = itemExists
+    }
 
     static let system = RosterLibraryFileAccess(
         ensureDirectory: { try CloudCoordinatedIO.ensureDirectory($0) },
         contentsOfDirectory: { try CloudCoordinatedIO.contentsOfDirectory(at: $0) },
         readData: { try CloudCoordinatedIO.readData(at: $0) },
         writeData: { try CloudCoordinatedIO.writeData($0, to: $1) },
-        removeItem: { try CloudCoordinatedIO.removeItem(at: $0) }
+        removeItem: { try CloudCoordinatedIO.removeItem(at: $0) },
+        itemExists: { CloudCoordinatedIO.itemExists(at: $0) }
     )
 }
 
@@ -257,11 +275,30 @@ actor RosterLibraryPersistenceService {
             return .cancelledBeforeCommit(requestID: requestID)
         }
 
-        let recordURL = teamFileURL(for: team.id, in: directory)
-        try writeTeam(team, to: recordURL)
+        // A team ID that already has a `.deleted` tombstone on disk (or an undownloaded
+        // iCloud tombstone placeholder) would be purged on the next reload or by an iCloud
+        // peer still holding the tombstone. Mint a fresh UUID so re-imported teams survive
+        // safely across both local and iCloud libraries without racing tombstones.
+        var persistedTeam = team
+        if access.itemExists(tombstoneURL(for: team.id, in: directory)) {
+            persistedTeam = Team(
+                id: UUID(),
+                name: team.name,
+                primaryColor: team.primaryColor,
+                secondaryColor: team.secondaryColor,
+                goalkeeperColor: team.goalkeeperColor,
+                sport: team.sport,
+                roster: team.roster,
+                createdAt: team.createdAt,
+                updatedAt: team.updatedAt
+            )
+        }
+
+        let recordURL = teamFileURL(for: persistedTeam.id, in: directory)
+        try writeTeam(persistedTeam, to: recordURL)
         return .committed(RosterLibraryUpsertCommit(
             requestID: requestID,
-            team: team,
+            team: persistedTeam,
             recordURL: recordURL,
             cancellationRequestedAfterCommit: Task.isCancelled
         ))
@@ -527,7 +564,7 @@ final class RosterStore {
             automationObserver = TeamCreationObserver { [weak self] in
                 Task { @MainActor [weak self] in
                     guard let self, !AppDefaults.store.bool(forKey: UserDefaultsKeys.teamsICloudEnabled) else { return }
-                    await self.reloadAfterStorageChange()
+                    await self.refreshFromDisk()
                 }
             }
         }
@@ -576,6 +613,20 @@ final class RosterStore {
     /// Re-resolves the selected local/iCloud root and asynchronously replaces the full library.
     func reloadAfterStorageChange(resolvedStorageURL: URL? = nil) async {
         invalidateStorageCache(resolvedStorageURL: resolvedStorageURL)
+        await loadIfNeeded()
+    }
+
+    /// Reloads the library from disk without clearing in-memory teams while reading.
+    /// Falls back to a full storage-change reload if `resolvedStorageURL` differs from the active root.
+    func refreshFromDisk(resolvedStorageURL: URL? = nil) async {
+        if let resolvedStorageURL,
+           resolvedStorageURL.standardizedFileURL != teamsRootDirectory.standardizedFileURL {
+            await reloadAfterStorageChange(resolvedStorageURL: resolvedStorageURL)
+            return
+        }
+        didLoad = false
+        loadTask?.cancel()
+        loadTask = nil
         await loadIfNeeded()
     }
 
@@ -664,7 +715,7 @@ final class RosterStore {
         guard case .committed(let commit) = result else { return }
         stampLocalWrite(commit.recordURL)
         guard storageGeneration == generation else { return }
-        if let index = teams.firstIndex(where: { $0.id == updated.id }) {
+        if let index = teams.firstIndex(where: { $0.id == commit.team.id || $0.id == updated.id }) {
             teams[index] = commit.team
         } else {
             teams.append(commit.team)
@@ -706,13 +757,27 @@ final class RosterStore {
     }
 
     /// Insert or update multiple teams in sequence, publishing a single library update at the end.
-    func upsertBatch(_ teamsToSave: [Team]) async throws {
-        guard !teamsToSave.isEmpty else { return }
+    /// Returns the persisted teams (whose IDs may be newly minted if an incoming ID had a tombstone).
+    @discardableResult
+    func upsertBatch(_ teamsToSave: [Team]) async throws -> [Team] {
+        guard !teamsToSave.isEmpty else { return [] }
         let generation = storageGeneration
         await loadIfNeeded()
-        guard storageGeneration == generation else { return }
+        guard storageGeneration == generation else { return [] }
         let root = teamsRootDirectory
         var committed: [Team] = []
+        defer {
+            if storageGeneration == generation, !committed.isEmpty {
+                for team in committed {
+                    if let index = teams.firstIndex(where: { $0.id == team.id }) {
+                        teams[index] = team
+                    } else {
+                        teams.append(team)
+                    }
+                }
+                sortAndNotify()
+            }
+        }
         for team in teamsToSave {
             guard storageGeneration == generation else { break }
             var updated = team
@@ -727,15 +792,7 @@ final class RosterStore {
                 committed.append(commit.team)
             }
         }
-        guard storageGeneration == generation, !committed.isEmpty else { return }
-        for team in committed {
-            if let index = teams.firstIndex(where: { $0.id == team.id }) {
-                teams[index] = team
-            } else {
-                teams.append(team)
-            }
-        }
-        sortAndNotify()
+        return committed
     }
 
     /// Applies a reviewed MCP update to an existing team, preserving its face links.

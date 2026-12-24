@@ -115,8 +115,8 @@ struct TeamsLibraryContent: View {
                 ) { teamsToImport in
                     Task { @MainActor in
                         do {
-                            try await store.upsertBatch(teamsToImport)
-                            if let first = teamsToImport.first {
+                            let savedTeams = try await store.upsertBatch(teamsToImport)
+                            if let first = savedTeams.first {
                                 searchText = ""
                                 sportFilter = nil
                                 selection = first.id
@@ -389,10 +389,11 @@ struct TeamsLibraryContent: View {
                         let data = try Data(contentsOf: url)
                         combined.append(contentsOf: try TeamLibraryBundle.decodeTeams(from: data))
                     }
-                    guard !combined.isEmpty else {
+                    let deduplicated = TeamLibraryBundle.deduplicated(combined)
+                    guard !deduplicated.isEmpty else {
                         throw TeamLibraryBundle.BundleError.emptyBundle
                     }
-                    return combined
+                    return deduplicated
                 }.value
                 await MainActor.run {
                     pendingLibraryImport = decoded
@@ -717,15 +718,21 @@ private struct TeamEditorView: View {
     }
 
     private func applyExternalRefresh(_ updatedTeam: Team) {
-        let nextRoster = updatedTeam.roster.sorted { $0.number < $1.number }
-        if name != updatedTeam.name
-            || sport != updatedTeam.effectiveSport
-            || roster != nextRoster
-            || hasSecondary != (updatedTeam.secondaryColor != nil)
-            || hasGoalkeeper != (updatedTeam.goalkeeperColor != nil)
-            || primary.teamKitColor != Color(updatedTeam.primaryColor).teamKitColor {
-            loadFields(from: updatedTeam)
-        }
+        let current = currentTeam()
+        let incomingRoster = updatedTeam.roster.sorted { $0.number < $1.number }
+        let incomingPrimary = Color(updatedTeam.primaryColor).teamKitColor
+        let incomingSecondary = updatedTeam.secondaryColor.map { Color($0).teamKitColor }
+        let incomingGoalkeeper = updatedTeam.goalkeeperColor.map { Color($0).teamKitColor }
+
+        let persistedMatches = current.id == updatedTeam.id
+            && current.name == updatedTeam.name
+            && current.effectiveSport == updatedTeam.effectiveSport
+            && current.primaryColor == incomingPrimary
+            && current.secondaryColor == incomingSecondary
+            && current.goalkeeperColor == incomingGoalkeeper
+            && current.roster == incomingRoster
+        guard !persistedMatches else { return }
+        loadFields(from: updatedTeam)
     }
 
     private func loadFields(from nextTeam: Team) {
@@ -794,13 +801,15 @@ private struct TeamEditorView: View {
         guard isDirty, store.team(byID: loadedTeamID) != nil else { return }
         let editedSnapshot = currentSnapshot()
         let teamToSave = currentTeam()
-        baselineSnapshot = editedSnapshot
-        isDirty = false
         do {
             try await store.upsert(teamToSave)
+            if loadedTeamID == teamToSave.id {
+                baselineSnapshot = editedSnapshot
+                isDirty = currentSnapshot() != baselineSnapshot
+            }
         } catch {
             if loadedTeamID == teamToSave.id {
-                isDirty = true
+                isDirty = currentSnapshot() != baselineSnapshot
             }
             onSaveFailure(error)
         }

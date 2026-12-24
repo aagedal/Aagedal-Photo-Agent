@@ -122,6 +122,11 @@ struct PersonEditSidebar: View {
         .onChange(of: person.id) {
             resetFields()
         }
+        .onChange(of: person.updatedAt) { _, _ in
+            if !hasChanges {
+                resetFields()
+            }
+        }
         .onDisappear {
             // The admitted write may finish, but its old editor must not publish into a new one.
             saveRequestID = nil

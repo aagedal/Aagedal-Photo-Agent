@@ -841,6 +841,171 @@ struct MCPServerCoreTests {
         #expect(try library.update(arguments: updateArgs)["status"] == .string("accepted"))
     }
 
+    @Test("MCP update_team iCloud retry after approval with expectedRevision returns accepted and still rejects stale changes")
+    @MainActor
+    func cloudTeamUpdateRetryWithExpectedRevision() async throws {
+        let root = try temporaryTeamFolder()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let authorization = store()
+        var config = MCPAuthorizationConfiguration()
+        config.isEnabled = true
+        config.allowsTeamCreation = true
+        try authorization.save(config)
+
+        let destination = root.appendingPathComponent("cloud-library", isDirectory: true)
+        let teamsDir = destination.appendingPathComponent("teams", isDirectory: true)
+        try FileManager.default.createDirectory(at: teamsDir, withIntermediateDirectories: true)
+
+        let teamID = UUID()
+        let original = Team(
+            id: teamID,
+            name: "Lillestrøm",
+            primaryColor: TeamKitColor(r: 0.9, g: 0.8, b: 0.1),
+            sport: .other,
+            roster: [RosterPlayer(number: 9, playerName: "Player Nine")]
+        )
+        let teamFile = teamsDir.appendingPathComponent("\(teamID.uuidString).json")
+        try JSONEncoder().encode(original).write(to: teamFile)
+
+        let reviewRoot = root.appendingPathComponent("reviews", isDirectory: true)
+        let library = MCPTeamLibrary(
+            authorizationStore: authorization,
+            resolveDirectory: { throw MCPTeamLibrary.Failure.cloudLibraryUnavailable },
+            resolveReadDirectory: { (teamsDir, "icloud") },
+            resolveReviewDirectory: { reviewRoot }
+        )
+
+        let initialRevision = try #require(library.get(arguments: ["teamID": .string(teamID.uuidString)])["revision"]?.stringValue)
+        let updateArgs: [String: MCPJSONValue] = [
+            "teamID": .string(teamID.uuidString),
+            "expectedRevision": .string(initialRevision),
+            "sport": .string("football"),
+            "upsertPlayers": .array([
+                .object(["number": .integer(10), "playerName": .string("Player Ten")]),
+            ]),
+        ]
+
+        let queued = try library.update(arguments: updateArgs)
+        #expect(queued["status"] == .string("awaiting_confirmation"))
+
+        let queue = MCPTeamReviewQueue(directory: reviewRoot)
+        let proposal = try #require(queue.pendingProposals().first)
+        let appStore = RosterStore(storageRoot: destination)
+        let coordinator = TeamImportReviewCoordinator()
+        try await coordinator.decide(
+            proposal,
+            accepted: true,
+            destination: destination,
+            cloudEnabled: true,
+            queue: queue,
+            store: appStore,
+            authorizationStore: authorization
+        )
+
+        // Retrying the exact same call with the original expectedRevision returns accepted.
+        let retry = try library.update(arguments: updateArgs)
+        #expect(retry["status"] == .string("accepted"))
+        #expect(retry["updated"] == .bool(true))
+
+        // A different patch using the stale expectedRevision must still fail with staleRevision.
+        var differentArgs = updateArgs
+        differentArgs["name"] = .string("Concurrent Edit")
+        #expect(throws: MCPTeamLibrary.Failure.staleRevision) {
+            _ = try library.update(arguments: differentArgs)
+        }
+
+        // If the on-disk team changes again after approval, the old expectedRevision must be stale.
+        var externallyChanged = try #require(appStore.team(byID: teamID))
+        externallyChanged.name = "Modified Later"
+        try await appStore.upsert(externallyChanged)
+        #expect(throws: MCPTeamLibrary.Failure.staleRevision) {
+            _ = try library.update(arguments: updateArgs)
+        }
+    }
+
+    @Test("MCP local incremental update preserves face links on jersey change without misassigning reassigned numbers")
+    func localIncrementalUpdateFaceLinkPreservation() throws {
+        let root = try temporaryTeamFolder()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let authorization = store()
+        var config = MCPAuthorizationConfiguration()
+        config.isEnabled = true
+        config.allowsTeamCreation = true
+        try authorization.save(config)
+
+        let keeperFaceID = UUID()
+        let defenderFaceID = UUID()
+        let teamID = UUID()
+        let seeded = Team(
+            id: teamID,
+            name: "Viking",
+            primaryColor: TeamKitColor(r: 0.1, g: 0.2, b: 0.6),
+            sport: .football,
+            roster: [
+                RosterPlayer(number: 1, playerName: "Yassine Bounou", knownPersonID: keeperFaceID),
+                RosterPlayer(number: 2, playerName: "Achraf Hakimi", knownPersonID: defenderFaceID),
+            ]
+        )
+        let teamFile = root.appendingPathComponent("\(teamID.uuidString).json")
+        try JSONEncoder().encode(seeded).write(to: teamFile)
+
+        let library = MCPTeamLibrary(authorizationStore: authorization, resolveDirectory: { root })
+        _ = try library.update(arguments: [
+            "teamID": .string(teamID.uuidString),
+            "removeNumbers": .array([.integer(1)]),
+            "upsertPlayers": .array([
+                .object(["number": .integer(12), "playerName": .string("Yassine Bounou")]),
+                .object(["number": .integer(1), "playerName": .string("New Keeper")]),
+            ]),
+        ])
+
+        let saved = try JSONDecoder().decode(Team.self, from: Data(contentsOf: teamFile))
+        #expect(saved.player(forNumber: 12)?.playerName == "Yassine Bounou")
+        #expect(saved.player(forNumber: 12)?.knownPersonID == keeperFaceID)
+        #expect(saved.player(forNumber: 1)?.playerName == "New Keeper")
+        #expect(saved.player(forNumber: 1)?.knownPersonID == nil)
+        #expect(saved.player(forNumber: 2)?.knownPersonID == defenderFaceID)
+    }
+
+    @Test("MCP parseColor rejects signed hex strings and submitUpdate refuses symlinked updates directory")
+    func rejectsSignedHexColorAndSymlinkedUpdatesDirectory() throws {
+        let root = try temporaryTeamFolder()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let authorization = store()
+        var config = MCPAuthorizationConfiguration()
+        config.isEnabled = true
+        config.allowsTeamCreation = true
+        try authorization.save(config)
+
+        let library = MCPTeamLibrary(authorizationStore: authorization, resolveDirectory: { root })
+        for badColor in ["+12345", "#+12345", "-12345", "#-12345"] {
+            var args = teamArguments()
+            args["primaryColor"] = .string(badColor)
+            #expect(throws: MCPTeamLibrary.Failure.invalidArguments) {
+                _ = try library.create(arguments: args)
+            }
+        }
+
+        let reviewRoot = root.appendingPathComponent("reviews", isDirectory: true)
+        try FileManager.default.createDirectory(at: reviewRoot, withIntermediateDirectories: true)
+        let targetDir = root.appendingPathComponent("target", isDirectory: true)
+        try FileManager.default.createDirectory(at: targetDir, withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(
+            at: reviewRoot.appendingPathComponent("updates"),
+            withDestinationURL: targetDir
+        )
+        let queue = MCPTeamReviewQueue(directory: reviewRoot)
+        let team = try MCPTeamLibrary.parse(teamArguments())
+        #expect(throws: MCPTeamLibrary.Failure.storageUnavailable) {
+            _ = try queue.submitUpdate(
+                team: team,
+                baseRevision: "sha256:0000",
+                changes: [:],
+                authorizationStore: authorization
+            )
+        }
+    }
+
     @Test("Automation is disabled until the user explicitly opts in")
     func disabledByDefault() throws {
         let store = store()

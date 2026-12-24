@@ -45,6 +45,8 @@ final class CurrentLocationProvider: NSObject, CLLocationManagerDelegate {
         locationTask?.cancel()
         locationTask = nil
         isLocating = false
+        coordinate = nil
+        errorMessage = nil
         manager.stopUpdatingLocation()
     }
 
@@ -91,6 +93,7 @@ final class CurrentLocationProvider: NSObject, CLLocationManagerDelegate {
         guard let location = locations.last,
               location.horizontalAccuracy >= 0 else {
             Task { @MainActor in
+                guard self.isLocating else { return }
                 self.finish(with: "The current location could not be determined.")
             }
             return
@@ -101,6 +104,7 @@ final class CurrentLocationProvider: NSObject, CLLocationManagerDelegate {
             longitude: location.coordinate.longitude
         )
         Task { @MainActor in
+            guard self.isLocating else { return }
             self.coordinate = coordinate
             self.isLocating = false
             self.errorMessage = nil
@@ -115,6 +119,7 @@ final class CurrentLocationProvider: NSObject, CLLocationManagerDelegate {
             message = "Could not get the current location: \(error.localizedDescription)"
         }
         Task { @MainActor in
+            guard self.isLocating else { return }
             self.finish(with: message)
         }
     }
@@ -141,6 +146,7 @@ struct GPSSectionView: View {
     var geocodingError: String? = nil
     var geocodingProgress: String = ""
     var onReverseGeocode: (() -> Void)? = nil
+    var selectionIdentity: AnyHashable = AnyHashable(0)
 
     @State private var parseError: String?
     @AppStorage("gpsCoordinateDisplayFormat") private var displayFormatRawValue: String = CoordinateFormat.decimalDegrees.rawValue
@@ -160,7 +166,8 @@ struct GPSSectionView: View {
         geocodingError: String? = nil,
         geocodingProgress: String = "",
         onReverseGeocode: (() -> Void)? = nil,
-        collapseStorageKey: String = "gpsLocationCollapsed"
+        collapseStorageKey: String = "gpsLocationCollapsed",
+        selectionIdentity: AnyHashable = AnyHashable(0)
     ) {
         self._latitude = latitude
         self._longitude = longitude
@@ -174,6 +181,7 @@ struct GPSSectionView: View {
         self.geocodingProgress = geocodingProgress
         self.onReverseGeocode = onReverseGeocode
         self._isCollapsed = AppStorage(wrappedValue: false, collapseStorageKey)
+        self.selectionIdentity = selectionIdentity
     }
 
     // Unified search & coordinate input state
@@ -272,10 +280,14 @@ struct GPSSectionView: View {
             parseError = nil
             searchErrorMessage = nil
             if CoordinateParser.parse(newValue) != nil {
-                searchCompleter.search(query: "")
+                searchCompleter.cancel()
             } else {
                 searchCompleter.search(query: newValue)
             }
+        }
+        .onChange(of: selectionIdentity) { _, _ in
+            clearSearch()
+            currentLocationProvider.cancel()
         }
         .onChange(of: latitude) { updateMapPosition() }
         .onChange(of: longitude) { updateMapPosition() }
@@ -289,6 +301,7 @@ struct GPSSectionView: View {
         .onDisappear {
             activeLocalSearch?.cancel()
             activeLocalSearch = nil
+            searchCompleter.cancel()
             currentLocationProvider.cancel()
         }
     }
@@ -431,7 +444,7 @@ struct GPSSectionView: View {
         activeLocalSearch?.cancel()
         activeLocalSearch = nil
         searchText = ""
-        searchCompleter.results = []
+        searchCompleter.cancel()
         parseError = nil
         searchErrorMessage = nil
     }
@@ -640,13 +653,13 @@ struct GPSSectionView: View {
             return
         }
 
-        if let first = searchCompleter.results.first {
-            selectSearchResult(first)
+        if Self.looksLikeCoordinateAttempt(trimmed) {
+            parseError = "Invalid coordinates. Use DD (59.9139, 10.7522), DMS (59°54'50.0\"N 10°45'7.9\"E), or DDM (59°54.833'N 10°45.132'E)."
             return
         }
 
-        if Self.looksLikeCoordinateAttempt(trimmed) {
-            parseError = "Invalid coordinates. Use DD (59.9139, 10.7522), DMS (59°54'50.0\"N 10°45'7.9\"E), or DDM (59°54.833'N 10°45.132'E)."
+        if searchCompleter.resultsQuery == trimmed, let first = searchCompleter.results.first {
+            selectSearchResult(first)
             return
         }
 
@@ -724,8 +737,13 @@ struct GPSSectionView: View {
 @Observable
 class LocationSearchCompleter: NSObject, MKLocalSearchCompleterDelegate {
     var results: [MKLocalSearchCompletion] = []
+    private(set) var resultsQuery: String = ""
     private(set) var errorMessage: String?
     private let completer = MKLocalSearchCompleter()
+    @ObservationIgnored private var debounceTask: Task<Void, Never>?
+    @ObservationIgnored private var activeQuery: String = ""
+    @ObservationIgnored private var generation: UInt64 = 0
+    @ObservationIgnored private var dispatchedGeneration: UInt64 = 0
 
     override init() {
         super.init()
@@ -734,26 +752,63 @@ class LocationSearchCompleter: NSObject, MKLocalSearchCompleterDelegate {
     }
 
     func search(query: String) {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        debounceTask?.cancel()
+        debounceTask = nil
         errorMessage = nil
-        if query.isEmpty {
-            results = []
-        } else {
-            completer.queryFragment = query
+        guard !trimmed.isEmpty else {
+            cancel()
+            return
         }
+        generation &+= 1
+        let requestGeneration = generation
+        activeQuery = trimmed
+        debounceTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(200))
+            guard let self, !Task.isCancelled, self.generation == requestGeneration else { return }
+            self.dispatchedGeneration = requestGeneration
+            self.completer.queryFragment = trimmed
+        }
+    }
+
+    func cancel() {
+        debounceTask?.cancel()
+        debounceTask = nil
+        generation &+= 1
+        activeQuery = ""
+        resultsQuery = ""
+        results = []
+        errorMessage = nil
+        completer.cancel()
     }
 
     nonisolated func completerDidUpdateResults(_ completer: MKLocalSearchCompleter) {
         let completionResults = completer.results
+        let fragment = completer.queryFragment
         Task { @MainActor in
+            guard self.dispatchedGeneration == self.generation,
+                  !self.activeQuery.isEmpty,
+                  fragment == self.activeQuery else { return }
             self.errorMessage = nil
             self.results = completionResults
+            self.resultsQuery = self.activeQuery
         }
     }
 
     nonisolated func completer(_ completer: MKLocalSearchCompleter, didFailWithError error: Error) {
+        let nsError = error as NSError
+        let isCancelled = error is CancellationError
+            || nsError.code == NSUserCancelledError
+            || (nsError.domain == NSURLErrorDomain && nsError.code == NSURLErrorCancelled)
+        let fragment = completer.queryFragment
         let detail = error.localizedDescription
         Task { @MainActor in
+            guard self.dispatchedGeneration == self.generation,
+                  !self.activeQuery.isEmpty,
+                  fragment == self.activeQuery else { return }
+            if isCancelled { return }
             self.results = []
+            self.resultsQuery = ""
             self.errorMessage = detail.isEmpty
                 ? "Place search is temporarily unavailable."
                 : "Place search failed: \(detail)"

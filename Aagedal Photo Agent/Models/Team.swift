@@ -272,7 +272,11 @@ nonisolated struct TeamLibraryBundle: Codable, Sendable {
                         createdAt: match.createdAt,
                         updatedAt: now
                     )
-                    toUpsert.append(updated)
+                    if let upsertIndex = toUpsert.firstIndex(where: { $0.id == match.id }) {
+                        toUpsert[upsertIndex] = updated
+                    } else {
+                        toUpsert.append(updated)
+                    }
                     if let idx = workingExisting.firstIndex(where: { $0.id == match.id }) {
                         workingExisting[idx] = updated
                     }
@@ -315,7 +319,7 @@ nonisolated struct TeamLibraryBundle: Codable, Sendable {
         return toUpsert
     }
 
-    private static func deduplicated(_ teams: [Team]) -> [Team] {
+    static func deduplicated(_ teams: [Team]) -> [Team] {
         var byID: [UUID: Team] = [:]
         var order: [UUID] = []
         for team in teams {

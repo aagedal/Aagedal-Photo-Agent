@@ -3010,7 +3010,8 @@ struct MetadataPanel: View {
                 } else {
                     viewModel.reverseGeocodeCurrentLocation()
                 }
-            }
+            },
+            selectionIdentity: AnyHashable(viewModel.selectedURLs)
         )
     }
 

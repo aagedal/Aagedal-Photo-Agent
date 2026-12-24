@@ -230,7 +230,7 @@ struct TeamImportReviewView: View {
             }
             destination = result.1
             if let destination {
-                await RosterStore.shared.reloadAfterStorageChange(resolvedStorageURL: destination)
+                await RosterStore.shared.refreshFromDisk(resolvedStorageURL: destination)
             }
             if destination == nil { errorMessage = "iCloud is unavailable. Your request is still pending; try again when iCloud Drive is ready." }
         } catch { errorMessage = error.localizedDescription }
