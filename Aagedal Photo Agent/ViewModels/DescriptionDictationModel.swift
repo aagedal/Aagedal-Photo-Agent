@@ -115,7 +115,7 @@ final class DescriptionDictationModel {
         let setup = FFmpegWhisperSetupModel.shared
         let choice = setup.choice
         let provider = choice == .whisper
-            ? ManagedWhisperSetupModel.shared.provider(language: setup.language, useGPU: setup.useGPU, translate: setup.translate)
+            ? ManagedWhisperSetupModel.shared.provider(language: setup.language, useGPU: setup.useGPU, translate: setup.translate, useVAD: setup.useVAD)
             : setup.provider()
         let locale = Locale(identifier: localeIdentifier)
         task = Task {

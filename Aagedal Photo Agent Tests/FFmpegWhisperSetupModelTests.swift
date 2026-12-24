@@ -122,9 +122,12 @@ struct FFmpegWhisperSetupModelTests {
         #expect(!setup.translate)
         #expect(setup.useGPU)
         #expect(defaults.object(forKey: FFmpegWhisperSetupModel.useGPUKey) == nil)
+        #expect(setup.useVAD)
+        #expect(defaults.object(forKey: FFmpegWhisperSetupModel.useVADKey) == nil)
         setup.language = " NO "
         setup.translate = true
         setup.useGPU = false
+        setup.useVAD = false
         #expect(setup.language == "no")
         setup.language = String(repeating: "x", count: 1000)
         #expect(setup.language.count == 16)
@@ -133,6 +136,7 @@ struct FFmpegWhisperSetupModelTests {
         #expect(reopened.language == "no")
         #expect(reopened.translate)
         #expect(!reopened.useGPU)
+        #expect(!reopened.useVAD)
         #expect(!reopened.executionConsent)
         #expect(reopened.provider() == nil)
     }
@@ -166,7 +170,7 @@ struct FFmpegWhisperSetupModelTests {
             #expect(request.translate)
             #expect(request.useGPU)
             #expect(FFmpegWhisperJobRunner.arguments(request).contains(
-                "whisper=model=model.bin:language=no:use_gpu=true:translate=true:max_len=0:destination=output.json:format=json"))
+                "whisper=model=model.bin:language=no:use_gpu=true:translate=true:queue=25s:max_len=0:destination=output.json:format=json"))
             return .init(request: request, transcript: .init(
                 segments: [.init(start: 0, end: 50, text: "English translation")],
                 editableText: "English translation"))

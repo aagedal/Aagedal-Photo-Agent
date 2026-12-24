@@ -45,17 +45,20 @@ nonisolated struct FFmpegWhisperJobRequest: Equatable, Sendable {
     let executable: FFmpegWhisperJobInput
     let audio: FFmpegWhisperJobInput
     let model: FFmpegWhisperJobInput
+    let vadModel: FFmpegWhisperJobInput?
     let language: String
     let useGPU: Bool
     let timeoutSeconds: Double
     let translate: Bool
 
     init(executable: FFmpegWhisperJobInput, audio: FFmpegWhisperJobInput,
-         model: FFmpegWhisperJobInput, language: String, useGPU: Bool,
+         model: FFmpegWhisperJobInput, vadModel: FFmpegWhisperJobInput? = nil,
+         language: String, useGPU: Bool,
          timeoutSeconds: Double, translate: Bool = false) {
         self.executable = executable
         self.audio = audio
         self.model = model
+        self.vadModel = vadModel
         self.language = language
         self.useGPU = useGPU
         self.timeoutSeconds = timeoutSeconds
@@ -103,6 +106,9 @@ actor FFmpegWhisperJobRunner {
         try snapshots.materialize(request.executable, to: executable, allowCloneFromSource: false)
         try Self.snapshot(request.audio, to: audio, allowClone: true)
         try snapshots.materialize(request.model, to: model, allowCloneFromSource: true)
+        if let vadModel = request.vadModel {
+            try snapshots.materialize(vadModel, to: job.appendingPathComponent("vad.bin"), allowCloneFromSource: true)
+        }
         guard chmod(executable.path, 0o500) == 0 else { throw FFmpegWhisperJobError.unsafeInput }
         let process = Process()
         process.executableURL = executable
@@ -158,11 +164,16 @@ actor FFmpegWhisperJobRunner {
     }
 
     nonisolated static func arguments(_ request: FFmpegWhisperJobRequest) -> [String] {
-        ["-hide_banner", "-nostdin", "-xerror", "-loglevel", "error", "-protocol_whitelist", "file",
-         "-format_whitelist", "wav", "-f", "wav", "-i", "input.wav", "-map", "0:a:0",
-         "-vn", "-sn", "-dn", "-af",
-         "whisper=model=model.bin:language=\(request.language):use_gpu=\(request.useGPU ? "true" : "false"):translate=\(request.translate ? "true" : "false"):max_len=0:destination=output.json:format=json",
-         "-f", "null", "-"]
+        // FFmpeg's af_whisper defaults to queue=3s, slicing memos mid-word. Use a 25s window
+        // (within Whisper's 30s context) and, when Silero VAD is supplied, flush on natural pauses.
+        var filter = "whisper=model=model.bin:language=\(request.language):use_gpu=\(request.useGPU ? "true" : "false"):translate=\(request.translate ? "true" : "false"):queue=25s"
+        if request.vadModel != nil {
+            filter += ":vad_model=vad.bin:vad_threshold=0.35:vad_min_speech_duration=0.25:vad_min_silence_duration=0.5"
+        }
+        filter += ":max_len=0:destination=output.json:format=json"
+        return ["-hide_banner", "-nostdin", "-xerror", "-loglevel", "error", "-protocol_whitelist", "file",
+                "-format_whitelist", "wav", "-f", "wav", "-i", "input.wav", "-map", "0:a:0",
+                "-vn", "-sn", "-dn", "-af", filter, "-f", "null", "-"]
     }
 
     private nonisolated static func validate(_ request: FFmpegWhisperJobRequest) throws {
@@ -171,9 +182,15 @@ actor FFmpegWhisperJobRunner {
               WhisperTranscriptionLanguage.isValid(request.language) else {
             throw FFmpegWhisperJobError.invalidRequest
         }
-        for (input, maximum) in [(request.executable, Int64(512 * 1024 * 1024)),
-                                  (request.audio, Int64(512 * 1024 * 1024)),
-                                  (request.model, Int64(4) * 1024 * 1024 * 1024)] {
+        var inputs: [(FFmpegWhisperJobInput, Int64)] = [
+            (request.executable, Int64(512 * 1024 * 1024)),
+            (request.audio, Int64(512 * 1024 * 1024)),
+            (request.model, Int64(4) * 1024 * 1024 * 1024),
+        ]
+        if let vadModel = request.vadModel {
+            inputs.append((vadModel, Int64(64 * 1024 * 1024)))
+        }
+        for (input, maximum) in inputs {
             guard input.url.isFileURL, input.url.host == nil || input.url.host == "" || input.url.host == "localhost",
                   input.url.path.hasPrefix("/"), !input.url.path.utf8.contains(0),
                   input.byteCount > 0, input.byteCount <= maximum,
@@ -432,9 +449,10 @@ nonisolated final class FFmpegWhisperVerifiedSnapshotCache: @unchecked Sendable 
     /// Per-job clone primitive (a test seam for the copy fallback).
     private let cloneFile: @Sendable (Int32, String) -> Int32
 
-    /// Two entries cover the steady state (one executable, one model); switching models evicts
-    /// the older snapshot, bounding temporary disk use when the model cannot be cloned.
-    init(capacity: Int = 2, idleLifetime: Duration = .seconds(30 * 60),
+    /// Three entries cover the steady state (one executable, one Whisper model, one Silero VAD
+    /// model); switching models evicts the older snapshot, bounding temporary disk use when the
+    /// model cannot be cloned.
+    init(capacity: Int = 3, idleLifetime: Duration = .seconds(30 * 60),
          cloneFile: @escaping @Sendable (Int32, String) -> Int32 = { fclonefileat($0, AT_FDCWD, $1, 0) }) {
         self.cloneFile = cloneFile
         self.capacity = max(1, capacity)

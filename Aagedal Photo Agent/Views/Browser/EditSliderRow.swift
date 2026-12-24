@@ -28,9 +28,15 @@ struct EditSliderRow: View {
     @State private var dragDisplayValue: Double?
     @State private var typedText: String?
     @FocusState private var isTyping: Bool
-    @State private var clickAwayMonitor: Any?
+    @State private var ownerWindow = WorkspaceEventWindowReference()
+    @State private var clickAwayBox = EditSliderClickAwayBox()
 
     var body: some View {
+        let _ = {
+            clickAwayBox.handleClickAway = { [self] event in
+                handleClickAway(event)
+            }
+        }()
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 4) {
                 Text(label)
@@ -71,6 +77,7 @@ struct EditSliderRow: View {
                             installClickAwayMonitor()
                         }
                         .onDisappear(perform: removeClickAwayMonitor)
+                        .background(WorkspaceEventWindowReader(reference: ownerWindow))
                         .accessibilityLabel("\(label) value")
                 } else {
                     Text(formattedDisplayValue)
@@ -129,23 +136,34 @@ struct EditSliderRow: View {
     /// control, which would leave Develop's shortcuts blocked. Any click outside the field
     /// applies the typed value (like Camera Raw) and hands the keyboard back.
     private func installClickAwayMonitor() {
-        removeClickAwayMonitor()
-        clickAwayMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { event in
-            guard typedText != nil, let window = event.window else { return event }
+        clickAwayBox.install()
+    }
+
+    private func handleClickAway(_ event: NSEvent) -> NSEvent? {
+        guard typedText != nil, let window = event.window else { return event }
+        let isOwnWindow = ownerWindow.window == nil || window === ownerWindow.window
+        if isOwnWindow {
             let hit = window.contentView?.hitTest(event.locationInWindow)
             if let editor = window.firstResponder as? NSView, let hit,
-               hit === editor || hit.isDescendant(of: editor) || editor.isDescendant(of: hit) && hit is NSTextField {
+               hit === editor || hit.isDescendant(of: editor) || (editor.isDescendant(of: hit) && hit is NSTextField) {
                 return event
             }
-            commitTypedValue()
-            window.makeFirstResponder(nil)
-            return event
+            // Before async `isTyping = true` lands, clicking the newly opened TextField
+            // itself should focus it instead of dismissing it.
+            if !isTyping, let hit, hit is NSTextField || hit.superview is NSTextField {
+                return event
+            }
         }
+        commitTypedValue()
+        // Never steal or clear firstResponder in a foreign window (e.g. Settings or Detached Scope).
+        if isOwnWindow {
+            window.makeFirstResponder(nil)
+        }
+        return event
     }
 
     private func removeClickAwayMonitor() {
-        if let clickAwayMonitor { NSEvent.removeMonitor(clickAwayMonitor) }
-        clickAwayMonitor = nil
+        clickAwayBox.remove()
     }
 
     /// A typed value commits like one slider release: one Develop commit and one Undo step.
@@ -194,5 +212,34 @@ nonisolated enum EditSliderTypedValue {
     static func editableText(for value: Double, step: Double) -> String {
         let decimals = step > 0 && step < 1 ? min(4, Int(ceil(-log10(step)))) : 0
         return value.formatted(.number.precision(.fractionLength(decimals)).grouping(.never))
+    }
+}
+
+/// Non-observable box holding EditSliderRow's click-away monitor so live bindings/window
+/// references are always read and the monitor is removed if the row deallocates unexpectedly.
+@MainActor
+private final class EditSliderClickAwayBox {
+    var handleClickAway: ((NSEvent) -> NSEvent?)?
+    private nonisolated(unsafe) var monitor: Any?
+
+    func install() {
+        remove(keepHandler: true)
+        monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] event in
+            self?.handleClickAway?(event) ?? event
+        }
+    }
+
+    func remove(keepHandler: Bool = false) {
+        if !keepHandler { handleClickAway = nil }
+        if let monitor {
+            NSEvent.removeMonitor(monitor)
+            self.monitor = nil
+        }
+    }
+
+    nonisolated deinit {
+        if let monitor {
+            DispatchQueue.main.async { NSEvent.removeMonitor(monitor) }
+        }
     }
 }

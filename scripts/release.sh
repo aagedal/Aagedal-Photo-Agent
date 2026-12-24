@@ -451,10 +451,36 @@ EOF
   APP="$(/usr/bin/find "$OUTPUT_DIR/export" -maxdepth 1 -name '*.app' -type d | head -1)"
   [ -n "$APP" ] || die "Exported .app not found."
   app_matches_release "$APP" || die "Exported app version/build does not match $VERSION ($BUILD)."
+  # xcodebuild -exportArchive re-signs nested helpers (including ffmpeg) with Developer ID
+  # + secure timestamp, changing ffmpeg's bytes after the archive build phase wrote
+  # whisper-runtime.json. Re-seal the descriptor against the final exported ffmpeg and
+  # re-sign only the outer app bundle (preserving entitlements and nested signatures).
+  if ! python3 -B scripts/write_whisper_runtime_descriptor.py --verify \
+    "$APP/Contents/Resources/ffmpeg" \
+    "$APP/Contents/Resources/whisper-runtime.json" \
+    --vad-model "$APP/Contents/Resources/ggml-silero-v6.2.0.bin" >/dev/null 2>&1; then
+    say "Updating whisper-runtime.json seal for Developer ID-signed FFmpeg…"
+    python3 -B scripts/write_whisper_runtime_descriptor.py \
+      "$APP/Contents/Resources/ffmpeg" \
+      "$APP/Contents/Resources/whisper-runtime.json" \
+      --vad-model "$APP/Contents/Resources/ggml-silero-v6.2.0.bin" \
+      || die "Failed to update whisper-runtime.json after Developer ID export."
+    codesign --force --preserve-metadata=entitlements,flags,runtime --timestamp --sign "$SIGN_ID" "$APP" \
+      || die "Failed to re-sign outer app bundle after updating whisper-runtime.json."
+  fi
   codesign --verify --deep --strict "$APP" || die "Exported app failed signature verification."
   record_artifact_source_revision "$APP"
   ok "Exported & verified: $APP"
 fi
+
+# Verify whisper-runtime.json matches the final signed FFmpeg and bundled Silero VAD model
+# for both newly exported and reused apps before notarizing.
+python3 -B scripts/write_whisper_runtime_descriptor.py --verify \
+  "$APP/Contents/Resources/ffmpeg" \
+  "$APP/Contents/Resources/whisper-runtime.json" \
+  --vad-model "$APP/Contents/Resources/ggml-silero-v6.2.0.bin" \
+  || die "Exported app's whisper-runtime.json does not match its signed FFmpeg or Silero VAD model."
+ok "Whisper runtime descriptor matches the signed FFmpeg and Silero VAD model"
 
 # AuraFace is delivered with the app. Assert the exported or reused app contains
 # the compiled model and its reviewed weights before notarizing or advertising it.

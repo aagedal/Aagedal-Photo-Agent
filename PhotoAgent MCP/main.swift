@@ -1,6 +1,9 @@
 import Darwin
 import Foundation
 
+// Closed stdout pipes should return EPIPE instead of terminating the helper abruptly.
+_ = Darwin.signal(SIGPIPE, SIG_IGN)
+
 // Invalid or Release-build qualification launches never fall back to host stores.
 if UITestNativeInvocationConfiguration.isRequested {
     guard let fixture = UITestNativeInvocationConfiguration.current else { exit(64) }

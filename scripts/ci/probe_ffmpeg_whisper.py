@@ -21,7 +21,9 @@ import wave
 
 
 ROOT = Path(__file__).resolve().parents[2]
-OPTIONS = {"model", "language", "use_gpu", "translate", "max_len", "destination", "format"}
+OPTIONS = {"model", "language", "use_gpu", "translate", "queue",
+           "vad_model", "vad_threshold", "vad_min_speech_duration", "vad_min_silence_duration",
+           "max_len", "destination", "format"}
 
 
 def sha256(path: Path) -> str:
@@ -82,7 +84,7 @@ def arguments(*, model: str = "model.bin", destination: str = "output.json") -> 
     return ["-hide_banner", "-nostdin", "-xerror", "-loglevel", "error",
             "-protocol_whitelist", "file", "-format_whitelist", "wav", "-f", "wav",
             "-i", "input.wav", "-map", "0:a:0", "-vn", "-sn", "-dn", "-af",
-            f"whisper=model={model}:language=en:use_gpu=false:translate=false:"
+            f"whisper=model={model}:language=en:use_gpu=false:translate=false:queue=25s:"
             f"max_len=0:destination={destination}:format=json", "-f", "null", "-"]
 
 

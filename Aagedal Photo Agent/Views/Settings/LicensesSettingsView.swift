@@ -40,6 +40,13 @@ struct LicensesSettingsView: View {
             url: nil
         ),
         Component(
+            name: "Silero VAD",
+            detail: "Bundled neural voice activity detection model (v6.2.0 GGML) for Whisper transcription",
+            licenseName: "MIT",
+            licenseResource: "License-Silero-VAD",
+            url: URL(string: "https://github.com/snakers4/silero-vad")
+        ),
+        Component(
             name: "llama.cpp",
             detail: "Bundled local description assistant with Metal acceleration",
             licenseName: "MIT",

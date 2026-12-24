@@ -238,11 +238,11 @@ final class ManagedWhisperSetupModel {
         }
     }
 
-    func provider(language: String, useGPU: Bool, translate: Bool,
+    func provider(language: String, useGPU: Bool, translate: Bool, useVAD: Bool = true,
                   run: @escaping FFmpegWhisperTranscriptionProvider.Run = { try await FFmpegWhisperJobRunner().run($0) }) -> FFmpegWhisperTranscriptionProvider? {
         guard isReady, let receipt else { return nil }
         return FFmpegWhisperTranscriptionProvider(
-            configuration: receipt.configuration(language: language, useGPU: useGPU, translate: translate),
+            configuration: receipt.configuration(language: language, useGPU: useGPU, translate: translate, useVAD: useVAD),
             authorizeArtifacts: admission.authorizer(for: receipt), run: run)
     }
 

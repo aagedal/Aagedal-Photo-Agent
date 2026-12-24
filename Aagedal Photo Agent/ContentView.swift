@@ -1800,6 +1800,7 @@ struct ContentView: View {
                     settingsViewModel: settingsViewModel,
                     deadlineProfile: MainViewMode.isDeadlineAvailable ? deadlineProfileLibrary.selectedProfile : nil,
                     initialFocusedField: pendingDeadlineCaptionField,
+                    isOverlayPresented: isShowingTemplatePalette,
                     onApplyTemplate: { mode in
                         captionTemplateModeOverride = mode
                         isShowingTemplatePalette = true
@@ -1916,8 +1917,7 @@ struct ContentView: View {
                     },
                     onClose: { setMainViewMode(.browser) },
                     onPhotosDeleted: { trashedURLs in
-                        browserViewModel.images.removeAll { trashedURLs.contains($0.url) }
-                        browserViewModel.selectedImageIDs.subtract(trashedURLs)
+                        browserViewModel.removeDeletedImages(trashedURLs)
                     },
                     onOpenFullScreen: { imageURL, highlightedFaceID in
                         browserViewModel.selectedImageIDs = [imageURL]
@@ -2398,7 +2398,7 @@ struct ContentView: View {
                 languages = WhisperTranscriptionLanguage.options
                 await ManagedWhisperSetupModel.shared.refresh()
                 provider = WhisperTranscriptionLanguage.isValid(selectedLanguage) ? ManagedWhisperSetupModel.shared.provider(language: selectedLanguage,
-                    useGPU: setup.useGPU, translate: setup.translate).map { .whisper($0) } : nil
+                    useGPU: setup.useGPU, translate: setup.translate, useVAD: setup.useVAD).map { .whisper($0) } : nil
                 languageTitle = WhisperTranscriptionLanguage.title(for: selectedLanguage) + (setup.translate ? " · Translate into English" : " · Original language")
             case .customWhisper:
                 selectedLanguage = languageIdentifier ?? setup.language
@@ -4211,8 +4211,16 @@ struct ContentView: View {
 
                     // Step 3: Sign — preserve history if source already had C2PA, unless the
                     // render redacts: the parent ingredient would embed the unredacted original.
+                    let sourceHasC2PA: Bool
+                    if image.hasC2PA {
+                        sourceHasC2PA = true
+                    } else {
+                        sourceHasC2PA = await Task.detached(priority: .userInitiated) {
+                            SwiftExifReadService.fileHasContentCredentials(at: image.url)
+                        }.value
+                    }
                     let signingMode = C2PARenderSigningMode.forRender(
-                        sourceHasC2PA: image.hasC2PA, renderedSettings: cameraRaw)
+                        sourceHasC2PA: sourceHasC2PA, renderedSettings: cameraRaw)
                     if signingMode == .signWithParentIngredient {
                         try await C2PASigningService.signWithParentIngredient(
                             imageURL: renderedURL,
@@ -4245,7 +4253,22 @@ struct ContentView: View {
                     // render so it can't be mistaken for (or delivered as) a signed copy.
                     // A metadata-incomplete render throws after finalizing, before returning.
                     if let unsigned = unsignedRenderURL ?? (error as? ExportMetadataIncompleteError)?.renderedURL {
-                        try? FileManager.default.removeItem(at: unsigned)
+                        do {
+                            try FileManager.default.removeItem(at: unsigned)
+                        } catch let cleanupError as NSError
+                            where cleanupError.domain == NSCocoaErrorDomain
+                                && cleanupError.code == NSFileNoSuchFileError {
+                            // Already removed.
+                        } catch {
+                            signFailures.append(.init(
+                                filename: unsigned.lastPathComponent,
+                                error: NSError(
+                                    domain: "RenderAndSignCleanup",
+                                    code: 1,
+                                    userInfo: [NSLocalizedDescriptionKey: "Signing failed and the unsigned file could not be removed from \(outputFolder.lastPathComponent): \(error.localizedDescription)"]
+                                )
+                            ))
+                        }
                     }
                     if cancelled { break }
                 }
@@ -5648,13 +5671,24 @@ struct ContentViewModifiers: ViewModifier {
                         // folder or pane switch has already replaced the browser's arrays.
                         let previousURLs = metadataViewModel.selectedURLs
                         let browser = browserViewModel
+                        let departingFolder = metadataViewModel.currentFolderURL?.standardizedFileURL
+                        let knownC2PA = panes.panes.reduce(into: Set<URL>()) {
+                            $0.formUnion($1.c2paURLs(among: previousURLs))
+                        }
+                        let matchingPanes = panes.panes.filter { pane in
+                            guard let departingFolder else { return false }
+                            return pane.currentFolderURL?.standardizedFileURL == departingFolder
+                        }
+                        let refreshTargets = matchingPanes.isEmpty ? [browser] : matchingPanes
                         // Admit the save before scheduling the next selection load; its I/O
                         // is already asynchronous. A failure keeps a pending draft and is shown
                         // in the browser, because the editor has moved on to the next photo.
                         metadataViewModel.commitDepartingEditor(
-                            knownC2PAURLs: browser.c2paURLs(among: previousURLs)
+                            knownC2PAURLs: knownC2PA
                         ) { outcome in
-                            browser.refreshPendingStatusBatch(for: previousURLs)
+                            for pane in refreshTargets {
+                                pane.refreshPendingStatusBatch(for: previousURLs)
+                            }
                             if case .proceed(let attention?) = EditorBoundaryDecision.resolve(outcome, canStay: false) {
                                 browser.errorMessage = attention
                             }
@@ -5789,6 +5823,7 @@ struct ContentViewModifiers: ViewModifier {
                 } else {
                     // The active pane has no folder (e.g. an empty second pane).
                     faceRecognitionViewModel.clearDisplayedFolder()
+                    metadataViewModel.currentFolderURL = nil
                 }
             }
             .onChange(of: metadataViewModel.variableBatchOutcome?.requestID) { _, requestID in

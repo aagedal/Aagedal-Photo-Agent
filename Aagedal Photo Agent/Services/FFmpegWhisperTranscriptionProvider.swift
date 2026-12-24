@@ -9,6 +9,7 @@ nonisolated struct FFmpegWhisperTranscriptionProvider: Sendable {
         let buildIdentifier: String
         let model: FFmpegWhisperJobInput
         let modelIdentifier: String
+        let vadModel: FFmpegWhisperJobInput?
         let language: String
         let useGPU: Bool
         let timeoutSeconds: Double
@@ -16,11 +17,13 @@ nonisolated struct FFmpegWhisperTranscriptionProvider: Sendable {
 
         init(executable: FFmpegWhisperJobInput, buildIdentifier: String,
              model: FFmpegWhisperJobInput, modelIdentifier: String,
+             vadModel: FFmpegWhisperJobInput? = nil,
              language: String, useGPU: Bool, timeoutSeconds: Double, translate: Bool = false) {
             self.executable = executable
             self.buildIdentifier = buildIdentifier
             self.model = model
             self.modelIdentifier = modelIdentifier
+            self.vadModel = vadModel
             self.language = language
             self.useGPU = useGPU
             self.timeoutSeconds = timeoutSeconds
@@ -67,6 +70,7 @@ nonisolated struct FFmpegWhisperTranscriptionProvider: Sendable {
         try await validateReadiness()
         let request = FFmpegWhisperJobRequest(
             executable: configuration.executable, audio: audio, model: configuration.model,
+            vadModel: configuration.vadModel,
             language: configuration.language, useGPU: configuration.useGPU,
             timeoutSeconds: configuration.timeoutSeconds, translate: configuration.translate
         )

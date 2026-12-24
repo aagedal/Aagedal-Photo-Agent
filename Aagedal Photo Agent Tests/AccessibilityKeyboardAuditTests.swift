@@ -1014,6 +1014,58 @@ struct KeyboardShortcutEditorModelTests {
         #expect(target.count == 1)
     }
 
+    @Test("Alternate dispatcher re-resolves item index when menu.update() reorders or removes items")
+    func alternateDispatcherHandlesMenuMutationDuringUpdate() throws {
+        final class Target: NSObject {
+            var targetHits = 0
+            var decoyHits = 0
+            @objc func runTarget(_ sender: Any?) { targetHits += 1 }
+            @objc func runDecoy(_ sender: Any?) { decoyHits += 1 }
+        }
+        nonisolated final class MutatingMenu: NSMenu {
+            nonisolated(unsafe) var removeLeadingItem = true
+            nonisolated(unsafe) var removeTarget = false
+            nonisolated(unsafe) weak var targetItem: NSMenuItem?
+            override func update() {
+                if removeTarget, let targetItem, index(of: targetItem) >= 0 {
+                    removeItem(targetItem)
+                } else if removeLeadingItem, items.count > 1 {
+                    removeItem(at: 0)
+                }
+                super.update()
+            }
+        }
+
+        let target = Target()
+        let menu = MutatingMenu()
+        let decoy = NSMenuItem(title: "Dynamic Item", action: #selector(Target.runDecoy(_:)), keyEquivalent: "")
+        decoy.target = target
+        let commandItem = NSMenuItem(title: "New Tab", action: #selector(Target.runTarget(_:)), keyEquivalent: "t")
+        commandItem.keyEquivalentModifierMask = [.command, .option]
+        commandItem.target = target
+        menu.addItem(decoy)
+        menu.addItem(commandItem)
+        menu.targetItem = commandItem
+
+        var profile = KeyboardShortcutProfiles.profile(for: .photoAgent)
+        profile.set(KeyboardShortcutChord(key: "f6"), for: .newBrowserTab, slot: 1)
+        let event = try #require(NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil,
+            characters: "\u{F709}", charactersIgnoringModifiers: "\u{F709}", isARepeat: false, keyCode: 97
+        ))
+
+        // Index shifts from 1 -> 0 during owner.update(); must still invoke commandItem without crashing.
+        #expect(KeyboardShortcutAlternateDispatcher.perform(event, profile: profile, menu: menu))
+        #expect(target.targetHits == 1)
+        #expect(target.decoyHits == 0)
+
+        // If owner.update() removes the target item altogether, perform returns false instead of crashing.
+        menu.removeLeadingItem = false
+        menu.removeTarget = true
+        #expect(!KeyboardShortcutAlternateDispatcher.perform(event, profile: profile, menu: menu))
+        #expect(target.targetHits == 1)
+    }
+
     @Test("macOS-owned function-key chords are reserved")
     func reservedFunctionKeys() {
         for chord in [

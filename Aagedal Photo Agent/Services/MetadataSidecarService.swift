@@ -467,45 +467,7 @@ struct MetadataSidecarService: Sendable {
               let original = sidecar.imageMetadataSnapshot else {
             return []
         }
-        let edited = sidecar.metadata
-        var names: [String] = []
-        if edited.title != original.title { names.append("Headline") }
-        if edited.description != original.description { names.append("Description") }
-        if edited.extendedDescription != original.extendedDescription { names.append("Extended Description") }
-        if edited.keywords != original.keywords { names.append("Keywords") }
-        if edited.personShown != original.personShown { names.append("Person Shown") }
-        if edited.organisationsShownNames != original.organisationsShownNames { names.append("Organisation Shown Name") }
-        if edited.organisationsShownCodes != original.organisationsShownCodes { names.append("Organisation Shown Code") }
-        if edited.rating != original.rating { names.append("Rating") }
-        if edited.label != original.label { names.append("Label") }
-        if edited.copyright != original.copyright { names.append("Copyright") }
-        if edited.rightsUsageTerms != original.rightsUsageTerms { names.append("Rights Usage Terms") }
-        if edited.webStatementOfRights != original.webStatementOfRights { names.append("Web Statement of Rights") }
-        if edited.digitalImageGUID != original.digitalImageGUID { names.append("Digital Image GUID") }
-        if edited.imageSupplierImageID != original.imageSupplierImageID { names.append("Image Supplier Image ID") }
-        if edited.imageSuppliers != original.imageSuppliers { names.append("Image Supplier") }
-        if edited.jobId != original.jobId { names.append("Job ID") }
-        if edited.creators != original.creators { names.append("Creator") }
-        if edited.creatorJobTitle != original.creatorJobTitle { names.append("Creator Job Title") }
-        if edited.descriptionWriter != original.descriptionWriter { names.append("Description Writer") }
-        if edited.credit != original.credit { names.append("Credit") }
-        if edited.city != original.city { names.append("City") }
-        if edited.sublocation != original.sublocation { names.append("Sublocation") }
-        if edited.provinceState != original.provinceState { names.append("State / Province") }
-        if edited.country != original.country { names.append("Country") }
-        if edited.countryCode != original.countryCode { names.append("Country Code") }
-        if edited.urgency != original.urgency { names.append("Urgency") }
-        if edited.sceneCodes != original.sceneCodes { names.append("Scene Code") }
-        if edited.subjectCodes != original.subjectCodes { names.append("Subject Code") }
-        if edited.mediaTopics != original.mediaTopics { names.append("Media Topic") }
-        if edited.genres != original.genres { names.append("Genre") }
-        if edited.event != original.event { names.append("Event") }
-        if edited.instructions != original.instructions { names.append("Instructions") }
-        if edited.source != original.source { names.append("Source") }
-        if edited.digitalSourceType != original.digitalSourceType { names.append("Digital Source Type") }
-        if edited.latitude != original.latitude || edited.longitude != original.longitude { names.append("GPS Coordinates") }
-        if edited.captureDate != original.captureDate { names.append("Capture Date") }
-        return names
+        return sidecar.metadata.changedFieldNames(from: original)
     }
 
     // MARK: - Save

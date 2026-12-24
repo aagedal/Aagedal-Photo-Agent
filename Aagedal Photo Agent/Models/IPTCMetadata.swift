@@ -3046,4 +3046,54 @@ extension IPTCMetadata {
         copy.exifOrientation = nil
         return copy
     }
+
+    /// Canonical list of human-readable field names that differ between `original` and `self`.
+    /// Shared by the metadata inspector and browser pending-status badges so tooltips and
+    /// pending summaries never drift or drop newer IPTC fields.
+    nonisolated func changedFieldNames(from original: IPTCMetadata, includeOrientation: Bool = false) -> [String] {
+        var names: [String] = []
+        if title != original.title { names.append("Headline") }
+        if localizedTitles != original.localizedTitles { names.append("Localized Titles") }
+        if description != original.description { names.append("Description") }
+        if extendedDescription != original.extendedDescription { names.append("Extended Description") }
+        if keywords != original.keywords { names.append("Keywords") }
+        if personShown != original.personShown { names.append("Person Shown") }
+        if organisationsShownNames != original.organisationsShownNames { names.append("Organisation Shown Name") }
+        if organisationsShownCodes != original.organisationsShownCodes { names.append("Organisation Shown Code") }
+        if sceneCodes != original.sceneCodes { names.append("Scene Code") }
+        if subjectCodes != original.subjectCodes { names.append("Subject Code") }
+        if mediaTopics != original.mediaTopics { names.append("Media Topic") }
+        if genres != original.genres { names.append("Genre") }
+        if copyright != original.copyright { names.append("Copyright") }
+        if rightsUsageTerms != original.rightsUsageTerms { names.append("Rights Usage Terms") }
+        if webStatementOfRights != original.webStatementOfRights { names.append("Web Statement of Rights") }
+        if digitalImageGUID != original.digitalImageGUID { names.append("Digital Image GUID") }
+        if imageSupplierImageID != original.imageSupplierImageID { names.append("Image Supplier Image ID") }
+        if imageSuppliers != original.imageSuppliers { names.append("Image Supplier") }
+        if jobId != original.jobId { names.append("Job ID") }
+        if creators != original.creators { names.append("Creator") }
+        if creatorJobTitle != original.creatorJobTitle { names.append("Creator Job Title") }
+        if creatorContactInfo != original.creatorContactInfo { names.append("Creator Contact Info") }
+        if descriptionWriter != original.descriptionWriter { names.append("Description Writer") }
+        if credit != original.credit { names.append("Credit") }
+        if city != original.city { names.append("City") }
+        if sublocation != original.sublocation { names.append("Sublocation") }
+        if provinceState != original.provinceState { names.append("State / Province") }
+        if country != original.country { names.append("Country") }
+        if countryCode != original.countryCode { names.append("Country Code") }
+        if locationsCreated != original.locationsCreated { names.append("Location Created") }
+        if locationsShown != original.locationsShown { names.append("Location Shown") }
+        if event != original.event { names.append("Event") }
+        if instructions != original.instructions { names.append("Instructions") }
+        if source != original.source { names.append("Source") }
+        if digitalSourceType != original.digitalSourceType { names.append("Digital Source Type") }
+        if urgency != original.urgency { names.append("Urgency") }
+        if rating != original.rating { names.append("Rating") }
+        if label != original.label { names.append("Label") }
+        if includeOrientation, exifOrientation != original.exifOrientation { names.append("Orientation") }
+        if latitude != original.latitude || longitude != original.longitude { names.append("GPS Coordinates") }
+        if dateCreated != original.dateCreated { names.append("Date Created") }
+        if captureDate != original.captureDate { names.append("Capture Date") }
+        return names
+    }
 }

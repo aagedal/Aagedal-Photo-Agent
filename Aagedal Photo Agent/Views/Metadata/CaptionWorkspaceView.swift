@@ -75,8 +75,9 @@ struct CaptionWorkspaceView: View {
     @State private var focusRequestToken = 0
     @State private var pendingWriteAndNextURL: URL?
     @State private var captionAdvanceShortcuts = CaptionAdvanceShortcutRegistry.shared
-    @State private var captionShortcutMonitor: Any?
+    @State private var captionShortcutMonitorBox = CaptionShortcutMonitorBox()
     @State private var captionKeyboardWindow = WorkspaceEventWindowReference()
+    private let isOverlayPresented: Bool
     @State private var activeEditorField: MetadataFieldID?
     @State private var lastEditorField: MetadataFieldID?
     @State private var isEditorTransientPresented = false
@@ -126,6 +127,7 @@ struct CaptionWorkspaceView: View {
         settingsViewModel: SettingsViewModel,
         deadlineProfile: DeadlineProfile? = nil,
         initialFocusedField: MetadataFieldID? = nil,
+        isOverlayPresented: Bool = false,
         onApplyTemplate: @escaping (TemplateApplyMode?) -> Void,
         onClose: @escaping () -> Void
     ) {
@@ -134,6 +136,7 @@ struct CaptionWorkspaceView: View {
         self.settingsViewModel = settingsViewModel
         self.deadlineProfile = deadlineProfile
         self.initialFocusedField = initialFocusedField
+        self.isOverlayPresented = isOverlayPresented
         self.onApplyTemplate = onApplyTemplate
         self.onClose = onClose
 
@@ -155,6 +158,11 @@ struct CaptionWorkspaceView: View {
     }
 
     var body: some View {
+        let _ = {
+            captionShortcutMonitorBox.handleKeyDown = { [self] event in
+                handleCaptionShortcutKeyDown(event)
+            }
+        }()
         VStack(spacing: 0) {
             statusBar
             if let failure = flushCoordinator.failure { queuedFailureBanner(failure) }
@@ -1424,57 +1432,59 @@ struct CaptionWorkspaceView: View {
     }
 
     private func installCaptionShortcutMonitor() {
-        guard captionShortcutMonitor == nil else { return }
-        captionShortcutMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
-            // Local event monitors see every app window. Settings/shortcut recording,
-            // other workspaces and sheets must retain their own Tab and advance keys.
-            guard isWorkspaceActive, captionKeyboardWindow.ownsEvent(in: event.window),
-                  !isEditorTransitioning, conflictReview == nil, pendingReviewPhoto == nil else { return event }
-            let inputState = keyboardTextInputState(in: event.window)
-            let modifiers = KeyboardShortcutModifiers(event.modifierFlags)
-            if event.keyCode == 48,
-               modifiers.subtracting(.shift).isEmpty,
-               !inputState.imeHasMarkedText,
-               !isEditorTransientPresented,
-               !showingCodeReplacementSettings,
-               !showingCodeReplacementPreview,
-               !isAwaitingTemplatePalette {
-                moveCaptionFocus(reverse: modifiers.contains(.shift))
-                return nil
-            }
-            if event.keyCode == 53, modifiers.isEmpty {
-                guard !inputState.textEditorOwnsInput,
-                      !inputState.imeHasMarkedText,
-                      !isEditorTransientPresented,
-                      !showingCodeReplacementSettings,
-                      !showingCodeReplacementPreview,
-                      errorMessage == nil else { return event }
-                closeAfterFlush()
-                return nil
-            }
-            guard let key = event.charactersIgnoringModifiers,
-                  let command = CaptionAdvanceShortcutRouter.resolve(
-                    KeyboardShortcutRouteInput(
-                        key: key,
-                        modifiers: KeyboardShortcutModifiers(event.modifierFlags),
-                        textEditorOwnsInput: inputState.textEditorOwnsInput,
-                        imeHasMarkedText: inputState.imeHasMarkedText,
-                        isRepeat: event.isARepeat
-                    ),
-                    bindings: captionAdvanceShortcuts.bindings
-                  ) else { return event }
-            switch command {
-            case .saveAndNext:
-                guard session.currentURL != nil, !isEditorTransitioning else { return nil }
-                navigate(previous: false, announcesAdvance: true)
-            case .writeAndNext:
-                guard session.currentURL != nil,
-                      !isEditorTransitioning,
-                      !metadataViewModel.isSaving else { return nil }
-                if session.canGoNext { writeAndNext() } else { writeCurrent() }
-            }
+        captionShortcutMonitorBox.installIfNeeded()
+    }
+
+    private func handleCaptionShortcutKeyDown(_ event: NSEvent) -> NSEvent? {
+        // Local event monitors see every app window. Settings/shortcut recording,
+        // overlays (such as the Template Palette), other workspaces and sheets must
+        // retain their own Escape, Tab and advance keys.
+        guard isWorkspaceActive, captionKeyboardWindow.ownsEvent(in: event.window),
+              !isOverlayPresented, !isAwaitingTemplatePalette,
+              !isEditorTransitioning, conflictReview == nil, pendingReviewPhoto == nil else { return event }
+        let inputState = keyboardTextInputState(in: event.window)
+        let modifiers = KeyboardShortcutModifiers(event.modifierFlags)
+        if event.keyCode == 48,
+           modifiers.subtracting(.shift).isEmpty,
+           !inputState.imeHasMarkedText,
+           !isEditorTransientPresented,
+           !showingCodeReplacementSettings,
+           !showingCodeReplacementPreview {
+            moveCaptionFocus(reverse: modifiers.contains(.shift))
             return nil
         }
+        if event.keyCode == 53, modifiers.isEmpty {
+            guard !inputState.textEditorOwnsInput,
+                  !inputState.imeHasMarkedText,
+                  !isEditorTransientPresented,
+                  !showingCodeReplacementSettings,
+                  !showingCodeReplacementPreview,
+                  errorMessage == nil else { return event }
+            closeAfterFlush()
+            return nil
+        }
+        guard let key = event.charactersIgnoringModifiers,
+              let command = CaptionAdvanceShortcutRouter.resolve(
+                KeyboardShortcutRouteInput(
+                    key: key,
+                    modifiers: KeyboardShortcutModifiers(event.modifierFlags),
+                    textEditorOwnsInput: inputState.textEditorOwnsInput,
+                    imeHasMarkedText: inputState.imeHasMarkedText,
+                    isRepeat: event.isARepeat
+                ),
+                bindings: captionAdvanceShortcuts.bindings
+              ) else { return event }
+        switch command {
+        case .saveAndNext:
+            guard session.currentURL != nil, !isEditorTransitioning else { return nil }
+            navigate(previous: false, announcesAdvance: true)
+        case .writeAndNext:
+            guard session.currentURL != nil,
+                  !isEditorTransitioning,
+                  !metadataViewModel.isSaving else { return nil }
+            if session.canGoNext { writeAndNext() } else { writeCurrent() }
+        }
+        return nil
     }
 
     private func moveCaptionFocus(from field: MetadataFieldID? = nil, reverse: Bool) {
@@ -1515,9 +1525,7 @@ struct CaptionWorkspaceView: View {
     }
 
     private func removeCaptionShortcutMonitor() {
-        guard let captionShortcutMonitor else { return }
-        NSEvent.removeMonitor(captionShortcutMonitor)
-        self.captionShortcutMonitor = nil
+        captionShortcutMonitorBox.remove()
     }
 
     private func closeAfterFlush() {
@@ -2026,6 +2034,35 @@ private struct CaptionFilmstripItem: View {
             } else {
                 thumbnail = await thumbnailService.loadThumbnail(for: image.url)
             }
+        }
+    }
+}
+
+/// Non-observable box that lets Caption's long-lived AppKit key monitor read live view
+/// state (`deadlineProfile`, `isOverlayPresented`) and removes the monitor on deinit.
+@MainActor
+private final class CaptionShortcutMonitorBox {
+    var handleKeyDown: ((NSEvent) -> NSEvent?)?
+    private nonisolated(unsafe) var monitor: Any?
+
+    func installIfNeeded() {
+        guard monitor == nil else { return }
+        monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            self?.handleKeyDown?(event) ?? event
+        }
+    }
+
+    func remove() {
+        handleKeyDown = nil
+        if let monitor {
+            NSEvent.removeMonitor(monitor)
+            self.monitor = nil
+        }
+    }
+
+    nonisolated deinit {
+        if let monitor {
+            DispatchQueue.main.async { NSEvent.removeMonitor(monitor) }
         }
     }
 }

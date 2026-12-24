@@ -271,6 +271,34 @@
       "runtimeCapabilities": [
         "Isolated private Python runtime with gallery-dl 1.32.16 and yt-dlp 2026.8.19; no listener; runtime.json verifies the complete prepared tree; package generations update independently via verified pure Python wheels"
       ]
+    },
+    {
+      "id": "silero-vad-ggml",
+      "artifactPath": "Aagedal Photo Agent/Resources/Models/SileroVAD",
+      "artifactFiles": {
+        "ggml-silero-v6.2.0.bin": "2aa269b785eeb53a82983a20501ddf7c1d9c48e33ab63a41391ac6c9f7fb6987"
+      },
+      "required": true,
+      "version": "v6.2.0",
+      "upstream": {
+        "url": "https://huggingface.co/ggml-org/whisper-vad",
+        "revision": "c5c26827b67dfd053856f92e824e14fdcc123daf",
+        "sourceFile": "ggml-silero-v6.2.0.bin",
+        "sourceSHA256": "2aa269b785eeb53a82983a20501ddf7c1d9c48e33ab63a41391ac6c9f7fb6987"
+      },
+      "license": "MIT",
+      "licensePath": "Aagedal Photo Agent/Resources/Licenses/License-Silero-VAD.txt",
+      "buildRecipe": {
+        "url": "https://github.com/ggml-org/whisper.cpp",
+        "revision": "c5c26827b67dfd053856f92e824e14fdcc123daf",
+        "path": "models/convert-silero-vad-to-ggml.py"
+      },
+      "targetArchitectures": [
+        "arm64"
+      ],
+      "runtimeCapabilities": [
+        "neural voice activity detection (Silero VAD v6.2.0 GGML) for FFmpeg Whisper transcription"
+      ]
     }
   ]
 }

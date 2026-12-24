@@ -289,7 +289,9 @@ inline float3 applySharedGlobal(
                 totalHueDelta += weight * hslParams.channels[i].hueShift;
             }
 
+            bool modifiedByHSL = false;
             if (abs(totalHueDelta) > 0.001) {
+                modifiedByHSL = true;
                 float mx = max3(rgb.r, rgb.g, rgb.b);
                 float mn = min3(rgb.r, rgb.g, rgb.b);
                 float ch = mx - mn;
@@ -320,11 +322,13 @@ inline float3 applySharedGlobal(
             }
 
             if (abs(totalSatDelta) > 0.001) {
+                modifiedByHSL = true;
                 float lumR = dot(rgb, float3(0.2126, 0.7152, 0.0722));
                 rgb = mix(float3(lumR), rgb, 1.0 + totalSatDelta);
             }
 
             if (abs(totalDensDelta) > 0.001) {
+                modifiedByHSL = true;
                 float Y = dot(rgb, float3(0.2126, 0.7152, 0.0722));
                 float3 colorChroma = rgb - float3(Y);
                 float gain = pow(2.0, -totalDensDelta);
@@ -332,8 +336,13 @@ inline float3 applySharedGlobal(
                 rgb = float3(Y_new) + colorChroma;
             }
 
-            rgb = max(rgb, 0.0) * hdrScale;
+            if (modifiedByHSL) {
+                rgb = max(rgb, 0.0);
+            }
         }
+        // Always restore HDR peak scaling — including for neutral highlights
+        // where chroma <= 0.001 skipped the hue/sat/density branch above.
+        rgb *= hdrScale;
     }
 
     // 3. Global Density
@@ -381,15 +390,19 @@ inline float3 applySharedSpatialDetail(
     float3 rgb,
     constant EditParams &params,
     texture2d<half, access::sample> source,
-    float2 uv
+    float2 uv,
+    bool inputInDrawableFrame = false
 ) {
     constexpr sampler detailSampler(filter::linear, mip_filter::linear, address::clamp_to_edge);
     float3 sourceCenter = max(float3(source.sample(detailSampler, uv, level(0.0)).rgb), 0.0);
     float sourceY = dot(sourceCenter, float3(0.2126, 0.7152, 0.0722));
     rgb = max(rgb, 0.0);
+    float2 inputTextureSize = max(float2(source.get_width(), source.get_height()), float2(1.0));
 
     if (params.activeFlags & (1u << 9)) {
-        float shortSide = max(min(params.sourceSize.x, params.sourceSize.y), 1.0);
+        float shortSide = inputInDrawableFrame
+            ? min(inputTextureSize.x, inputTextureSize.y)
+            : max(min(params.sourceSize.x, params.sourceSize.y), 1.0);
         float radiusPx = clamp(shortSide * 0.008, 8.0, 64.0);
         float maxLevel = float(source.get_num_mip_levels() - 1);
         float mipLevel = clamp(log2(radiusPx), 0.0, maxLevel);
@@ -404,10 +417,15 @@ inline float3 applySharedSpatialDetail(
     }
 
     if (params.activeFlags & (1u << 8)) {
-        float2 sourcePixelsPerDrawable = params.viewportSize * params.sourceSize
-            / max(params.drawableSize, float2(1.0));
-        float2 texel = max(sourcePixelsPerDrawable, float2(1.0))
-            / max(params.sourceSize, float2(1.0));
+        float2 texel;
+        if (inputInDrawableFrame) {
+            texel = float2(1.0) / inputTextureSize;
+        } else {
+            float2 sourcePixelsPerDrawable = params.viewportSize * params.sourceSize
+                / max(params.drawableSize, float2(1.0));
+            texel = max(sourcePixelsPerDrawable, float2(1.0))
+                / max(params.sourceSize, float2(1.0));
+        }
         float north = dot(float3(source.sample(detailSampler, uv + float2(0.0, -texel.y), level(0.0)).rgb), float3(0.2126, 0.7152, 0.0722));
         float south = dot(float3(source.sample(detailSampler, uv + float2(0.0,  texel.y), level(0.0)).rgb), float3(0.2126, 0.7152, 0.0722));
         float west  = dot(float3(source.sample(detailSampler, uv + float2(-texel.x, 0.0), level(0.0)).rgb), float3(0.2126, 0.7152, 0.0722));
@@ -679,7 +697,9 @@ inline float3 applySharedFilmEmulation(
         if (params.filmVignette > 0.0) {
             rgb *= 1.0 + vignette * amount;
         } else {
-            rgb *= 1.0 - vignette * amount;
+            // Smooth optical stop attenuation so strong negative vignette darkens
+            // corners deeply without inverting negative or clipping a flat-black ring.
+            rgb *= exp2(-vignette * amount * 2.5);
         }
     }
 

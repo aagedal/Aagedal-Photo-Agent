@@ -2396,6 +2396,24 @@ struct FTPEditHandoffTests {
         #expect(fixture.model.errorMessages.isEmpty)
     }
 
+    @Test("Unreadable non-RAW embedded metadata fails closed instead of uploading as-is")
+    func unreadableNonRawFailsClosedOnAsIsUpload() async throws {
+        let fixture = try HandoffFixture()
+        defer { fixture.remove() }
+        // Corrupt the JPEG bytes so SwiftExifReadService cannot parse embedded metadata.
+        try Data("not-a-valid-jpeg".utf8).write(to: fixture.photo)
+
+        let started = fixture.model.uploadFiles([fixture.photo], renderURLs: [],
+            to: fixture.connection, readService: SwiftExifReadService(),
+            writeEngine: SwiftExifWriteEngine(), inMemoryCameraRaw: { _ in nil })
+        #expect(started)
+        await fixture.model.currentUploadCompletion()()
+
+        #expect(await fixture.probe.uploads.isEmpty)
+        #expect(await fixture.probe.renders.isEmpty)
+        #expect(fixture.model.errorMessages.contains { $0.contains("Could not verify redaction status") })
+    }
+
     @Test("Upload Selected and Upload All commit Caption and the metadata panel first")
     func uploadCommandsFlushMetadata() throws {
         let workspace = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()

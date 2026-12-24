@@ -260,7 +260,9 @@ final class BrowserPanesModel {
 
         // Closing the last remaining pane opens a fresh empty tab while keeping sidebar state intact.
         if panes.count == 1 {
-            closingPane.cancelAutoDevelopBatch()
+            if !closingPane.hasMultiFolderAutoDevelopBatch {
+                closingPane.cancelAutoDevelopBatch()
+            }
             guard let fresh = makePane(bypassLimit: true) else { return false }
             fresh.adoptSidebarState(from: closingPane)
             wirePrimaryHooks(for: fresh)
@@ -279,7 +281,9 @@ final class BrowserPanesModel {
             return remaining[min(tab, remaining.count - 1)]
         }
         updateTree { $0.remove(id) }
-        closingPane.cancelAutoDevelopBatch()
+        if !closingPane.hasMultiFolderAutoDevelopBatch {
+            closingPane.cancelAutoDevelopBatch()
+        }
         panes.remove(at: index)
         persistedPaneIDs.removeValue(forKey: id)
         if wasPrimary, let newPrimary = panes.first {

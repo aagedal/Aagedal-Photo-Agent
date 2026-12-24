@@ -26,8 +26,17 @@ struct MetalScopeView: NSViewRepresentable {
         coordinator ?? Coordinator(scopePipeline: scopePipeline)
     }
 
+    private final class ObservingMTKView: MTKView {
+        var onWindowChanged: ((NSWindow?) -> Void)?
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            onWindowChanged?(window)
+        }
+    }
+
     func makeNSView(context: Context) -> MTKView {
-        let mtkView = MTKView(frame: .zero, device: scopePipeline.device)
+        let mtkView = ObservingMTKView(frame: .zero, device: scopePipeline.device)
         mtkView.delegate = context.coordinator
         mtkView.framebufferOnly = false
         mtkView.colorPixelFormat = .bgra8Unorm
@@ -41,6 +50,9 @@ struct MetalScopeView: NSViewRepresentable {
         context.coordinator.targetGamut = targetGamut
         context.coordinator.displayGamut = displayGamut
         context.coordinator.onUnregister = onUnregisterCoordinator
+        mtkView.onWindowChanged = { [weak coordinator = context.coordinator] window in
+            coordinator?.observeWindowVisibility(for: window)
+        }
         context.coordinator.observeWindowVisibility(for: mtkView.window)
         onRegisterCoordinator?(context.coordinator)
 
@@ -64,8 +76,8 @@ struct MetalScopeView: NSViewRepresentable {
             metalLayer.contentsScale = backingScale
             let bounds = mtkView.bounds.size
             let targetSize = CGSize(
-                width: bounds.width * backingScale,
-                height: bounds.height * backingScale
+                width: (bounds.width * backingScale).rounded(),
+                height: (bounds.height * backingScale).rounded()
             )
             if mtkView.drawableSize != targetSize {
                 mtkView.drawableSize = targetSize

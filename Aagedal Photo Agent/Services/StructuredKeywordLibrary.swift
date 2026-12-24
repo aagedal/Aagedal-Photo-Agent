@@ -18,7 +18,7 @@ final class StructuredKeywordLibrary {
     var automaticallyUpdateIPTC = AppDefaults.store.object(forKey: "iptcMediaTopicsAutomaticUpdates") as? Bool ?? true {
         didSet {
             AppDefaults.store.set(automaticallyUpdateIPTC, forKey: "iptcMediaTopicsAutomaticUpdates")
-            if automaticallyUpdateIPTC { Task { await checkForIPTCUpdates(force: false) } }
+            if automaticallyUpdateIPTC { Task { [weak self] in await self?.checkForIPTCUpdates(force: false) } }
         }
     }
     @ObservationIgnored private let iptcUpdater = IPTCMediaTopicsUpdateService.shared
@@ -31,8 +31,8 @@ final class StructuredKeywordLibrary {
     @ObservationIgnored private let store: KeywordListsStore
     @ObservationIgnored private let persistence: KeywordListEditorPersistenceService
     @ObservationIgnored private let sourceID = UUID()
-    @ObservationIgnored private var automaticUpdateTask: Task<Void, Never>?
-    @ObservationIgnored private var loadTask: Task<Void, Never>?
+    @ObservationIgnored nonisolated(unsafe) private var automaticUpdateTask: Task<Void, Never>?
+    @ObservationIgnored nonisolated(unsafe) private var loadTask: Task<Void, Never>?
     @ObservationIgnored nonisolated(unsafe) private var localeObserver: NSObjectProtocol?
     @ObservationIgnored private var loadID: UUID?
     @ObservationIgnored nonisolated(unsafe) private var observer: NSObjectProtocol?
@@ -74,7 +74,7 @@ final class StructuredKeywordLibrary {
         let language: IPTCMediaTopicsLanguage
     }
     @ObservationIgnored private var bundledTreeKey: BundledTreeKey?
-    @ObservationIgnored private var bundledTreeTask: Task<Void, Never>?
+    @ObservationIgnored nonisolated(unsafe) private var bundledTreeTask: Task<Void, Never>?
 
     /// Synchronous refresh (document installs). Rebuilds the tree only when the vocabulary or
     /// effective language actually changed; the launch load and locale/IPTC-update paths build
@@ -133,6 +133,8 @@ final class StructuredKeywordLibrary {
 
     nonisolated deinit {
         automaticUpdateTask?.cancel()
+        loadTask?.cancel()
+        bundledTreeTask?.cancel()
         if let observer { NotificationCenter.default.removeObserver(observer) }
         if let localeObserver { NotificationCenter.default.removeObserver(localeObserver) }
     }
@@ -228,7 +230,7 @@ final class StructuredKeywordLibrary {
             }
             isLoading = false
             if automaticallyUpdateIPTC, !AppPaths.isTestProcess {
-                Task { await checkForIPTCUpdates(force: false) }
+                Task { [weak self] in await self?.checkForIPTCUpdates(force: false) }
             }
         }
     }

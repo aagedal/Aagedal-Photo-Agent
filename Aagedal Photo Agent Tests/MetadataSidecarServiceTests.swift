@@ -1139,6 +1139,32 @@ struct MetadataSidecarServiceTests {
         #expect(!names.contains("Creator"))
     }
 
+    @Test("changedFieldNames includes all extended and structured IPTC fields")
+    func changedFieldNamesCoversExtendedFields() {
+        let original = IPTCMetadata()
+        var edited = IPTCMetadata()
+        edited.organisationsShownNames = ["Acme"]
+        edited.organisationsShownCodes = ["ACME-1"]
+        edited.subjectCodes = ["01000000"]
+        edited.mediaTopics = [IPTCControlledVocabularyTerm(termIdentifier: "medtop:01000000", name: "Arts")]
+        edited.genres = [IPTCControlledVocabularyTerm(termIdentifier: "genre:1", name: "News")]
+        edited.dateCreated = "2026-12-24"
+        edited.localizedTitles = [LocalizedMetadataText(languageTag: "nb", value: "Tittel")]
+        edited.locationsCreated = [EditorialLocation(name: "Oslo")]
+        edited.locationsShown = [EditorialLocation(name: "Bergen")]
+        edited.creatorContactInfo = CreatorContactInfo(emails: ["desk@example.test"])
+        edited.exifOrientation = 6
+
+        let names = edited.changedFieldNames(from: original, includeOrientation: true)
+        for expected in [
+            "Organisation Shown Name", "Organisation Shown Code", "Subject Code",
+            "Media Topic", "Genre", "Date Created", "Localized Titles",
+            "Location Created", "Location Shown", "Creator Contact Info", "Orientation",
+        ] {
+            #expect(names.contains(expected), "Missing field: \(expected)")
+        }
+    }
+
     @Test("pendingFieldNames returns empty when no pending changes")
     func pendingFieldNamesEmptyWhenNoPending() throws {
         let folder = try makeTempFolder()

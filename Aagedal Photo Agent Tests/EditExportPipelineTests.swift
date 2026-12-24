@@ -6018,6 +6018,33 @@ struct ExportSavingReleaseFixTests {
         #expect(parsed.credit == "IIM Agency")
     }
 
+    @Test("copyMetadataToRenderedFile strips app-private aaphoto develop tags even when bakedCameraRaw is nil")
+    func copyMetadataToRenderedFileStripsAppPrivateDevelopTags() async throws {
+        let dir = try makeFolder("strip-aaphoto-develop")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let source = dir.appendingPathComponent("source.jpg")
+        try writeJPEG(to: source)
+        var sourceMeta = try SwiftMediaMetadata.readMetadata(from: source)
+        var xmp = sourceMeta.xmp ?? XMPData()
+        let aaphotoNS = XMPDataBuilder.aaphotoNamespace
+        xmp.setValue(.simple("75"), namespace: aaphotoNS, property: "FilmGrain")
+        xmp.setValue(.simple("25"), namespace: aaphotoNS, property: "GlobalDensity")
+        xmp.setValue(.simple("global"), namespace: aaphotoNS, property: "LayerOrder")
+        xmp.setValue(.simple("[]"), namespace: aaphotoNS, property: "WatermarkLayers")
+        sourceMeta.xmp = xmp
+        _ = try sourceMeta.write(to: source)
+
+        let output = dir.appendingPathComponent("rendered.jpg")
+        try writeJPEG(to: output)
+        try await SwiftExifWriteEngine().copyMetadataToRenderedFile(from: source, to: output, bakedCameraRaw: nil)
+
+        let exportedXMP = try SwiftMediaMetadata.readMetadata(from: output).xmp
+        #expect(exportedXMP?.value(namespace: aaphotoNS, property: "FilmGrain") == nil)
+        #expect(exportedXMP?.value(namespace: aaphotoNS, property: "GlobalDensity") == nil)
+        #expect(exportedXMP?.value(namespace: aaphotoNS, property: "LayerOrder") == nil)
+        #expect(exportedXMP?.value(namespace: aaphotoNS, property: "WatermarkLayers") == nil)
+    }
+
     // MARK: Partial outputs (finding 6)
 
     @Test("A failed encode leaves no partial file under the reserved name")

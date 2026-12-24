@@ -1157,7 +1157,7 @@ struct ImportView: View {
                                             .foregroundStyle(.secondary)
                                         TextField("Shoot folder", text: Binding(
                                             get: { group.shootFolderName ?? "" },
-                                            set: { group.shootFolderName = $0.trimmingCharacters(in: .whitespaces).isEmpty ? nil : $0 }
+                                            set: { group.shootFolderName = $0 }
                                         ))
                                         .textFieldStyle(.roundedBorder)
                                         .font(.callout)

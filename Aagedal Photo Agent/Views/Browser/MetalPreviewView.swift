@@ -73,8 +73,8 @@ struct MetalPreviewView: NSViewRepresentable {
             metalLayer.contentsScale = backingScale
             let bounds = mtkView.bounds.size
             let targetSize = CGSize(
-                width: bounds.width * backingScale,
-                height: bounds.height * backingScale
+                width: (bounds.width * backingScale).rounded(),
+                height: (bounds.height * backingScale).rounded()
             )
             if mtkView.drawableSize != targetSize {
                 mtkView.drawableSize = targetSize
@@ -251,10 +251,10 @@ struct MetalPreviewView: NSViewRepresentable {
             let extent = ciImage.extent
             guard extent.width > 0, extent.height > 0 else { return }
 
-            // Compute viewport region in CIImage coordinates.
-            // The viewport maps normalized [0,1] source coords to the visible area.
+            // Compute viewport region in CIImage coordinates (bottom-left origin),
+            // converting from normalized top-left-origin viewport UV.
             let vpOriginX = CGFloat(viewportOrigin.x) * extent.width + extent.origin.x
-            let vpOriginY = CGFloat(viewportOrigin.y) * extent.height + extent.origin.y
+            let vpOriginY = CGFloat(1.0 - viewportOrigin.y - viewportSize.y) * extent.height + extent.origin.y
             let vpWidth = CGFloat(viewportSize.x) * extent.width
             let vpHeight = CGFloat(viewportSize.y) * extent.height
 

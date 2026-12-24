@@ -176,6 +176,7 @@ struct AnalysisSourceThumbnail: View {
             pointer.hitTestAnnotation = { [self] point in annotationID(atViewportPoint: point) }
             pointer.handleScrollEvent = { [self] event in handleScrollEvent(event) }
             pointer.handleKeyEvent = { [self] event in handleKeyEvent(event) }
+            pointer.handleContextClick = { [self] event in handleContextClick(event) }
             pointer.handleMiddleMouseEvent = { [self] event in handleMiddleMouseEvent(event) }
         }()
         GeometryReader { geometry in
@@ -1401,28 +1402,33 @@ struct AnalysisSourceThumbnail: View {
     /// before the context menu opens, so Rename and Delete act on what was clicked.
     private func installContextClickMonitor() {
         guard contextClickMonitor == nil else { return }
+        let livePointer = pointer
         contextClickMonitor = NSEvent.addLocalMonitorForEvents(
             matching: [.rightMouseDown, .leftMouseDown]
         ) { event in
-            guard event.type == .rightMouseDown || event.modifierFlags.contains(.control),
-                  eventWindow.ownsEvent(in: event.window) else { return event }
-            guard let location = pointer.location else {
-                pointer.contextMenuAnnotationID = nil
-                return event
-            }
-            let target = pointer.hitTestAnnotation?(location)
-            pointer.contextMenuAnnotationID = target
-            // Right-clicking an annotation that is already part of a multi-selection keeps the
-            // group selected so the context menu can delete all of them together.
-            if let target {
-                if !selectedAnnotationIDs.contains(target) {
-                    selectedAnnotationIDs = [target]
-                }
-            } else if !selectedAnnotationIDs.isEmpty {
-                selectedAnnotationIDs = []
-            }
+            livePointer.handleContextClick?(event) ?? event
+        }
+    }
+
+    private func handleContextClick(_ event: NSEvent) -> NSEvent? {
+        guard event.type == .rightMouseDown || event.modifierFlags.contains(.control),
+              eventWindow.ownsEvent(in: event.window) else { return event }
+        guard let location = pointer.location else {
+            pointer.contextMenuAnnotationID = nil
             return event
         }
+        let target = pointer.hitTestAnnotation?(location)
+        pointer.contextMenuAnnotationID = target
+        // Right-clicking an annotation that is already part of a multi-selection keeps the
+        // group selected so the context menu can delete all of them together.
+        if let target {
+            if !selectedAnnotationIDs.contains(target) {
+                selectedAnnotationIDs = [target]
+            }
+        } else if !selectedAnnotationIDs.isEmpty {
+            selectedAnnotationIDs = []
+        }
+        return event
     }
 
     private func removeContextClickMonitor() {
@@ -1530,11 +1536,15 @@ struct AnalysisSourceThumbnail: View {
     }
 
     private func resetTransientInput() {
+        let hadHandCursor = isSpaceHandToolActive || pointer.middleMousePanStartInWindow != nil
         isSpaceHandToolActive = false
         panDragStartOffset = nil
         zoomGestureStartScale = nil
         pointer.location = nil
         pointer.middleMousePanStartInWindow = nil
+        if hadHandCursor {
+            NSCursor.arrow.set()
+        }
     }
 
     private static func isEditableTextResponder(_ responder: NSResponder?) -> Bool {
@@ -2504,6 +2514,7 @@ private final class AnalysisPointerLocation {
     var hitTestAnnotation: ((CGPoint) -> UUID?)?
     var handleScrollEvent: ((NSEvent) -> NSEvent?)?
     var handleKeyEvent: ((NSEvent) -> NSEvent?)?
+    var handleContextClick: ((NSEvent) -> NSEvent?)?
     var handleMiddleMouseEvent: ((NSEvent) -> NSEvent?)?
     var middleMousePanStartInWindow: CGPoint?
     /// The annotation under the pointer when the context menu was opened; the menu's
@@ -2514,6 +2525,7 @@ private final class AnalysisPointerLocation {
         hitTestAnnotation = nil
         handleScrollEvent = nil
         handleKeyEvent = nil
+        handleContextClick = nil
         handleMiddleMouseEvent = nil
         location = nil
         middleMousePanStartInWindow = nil

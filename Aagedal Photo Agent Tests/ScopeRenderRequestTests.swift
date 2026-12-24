@@ -293,4 +293,92 @@ struct MetalScopeAndBradfordTests {
         #expect(vm.scopeImage == nil)
         #expect(vm.multiScopeImages.isEmpty)
     }
+
+    @Test("updateParams(nil) clears HSL buffer so prior HSL edits do not leak onto unedited photos")
+    @MainActor
+    func updateParamsNilClearsHSLBuffer() throws {
+        guard let device = MTLCreateSystemDefaultDevice(),
+              let queue = device.makeCommandQueue(),
+              let editPipeline = MetalLivePreviewPipeline(device: device, commandQueue: queue)
+        else { return }
+
+        let red = CIImage(color: CIColor(red: 0.8, green: 0.1, blue: 0.1, alpha: 1))
+            .cropped(to: CGRect(x: 0, y: 0, width: 32, height: 32))
+        editPipeline.uploadSourceImage(red)
+
+        editPipeline.updateParams(nil)
+        editPipeline.waitForCommittedGPUWork()
+        let cleanBaseline = try #require(editPipeline.renderLiveSnapshotCGImage(
+            crop: nil, exifOrientation: 1, maxLongEdge: 32, isHDR: false
+        ))
+
+        var hslSettings = CameraRawSettings()
+        hslSettings.hslAdjustments = HSLAdjustments(red: HSLColorAdjustment(saturation: -100))
+        editPipeline.updateParams(hslSettings)
+        editPipeline.waitForCommittedGPUWork()
+        let desaturated = try #require(editPipeline.renderLiveSnapshotCGImage(
+            crop: nil, exifOrientation: 1, maxLongEdge: 32, isHDR: false
+        ))
+
+        editPipeline.updateParams(nil)
+        editPipeline.waitForCommittedGPUWork()
+        let afterReset = try #require(editPipeline.renderLiveSnapshotCGImage(
+            crop: nil, exifOrientation: 1, maxLongEdge: 32, isHDR: false
+        ))
+
+        let baselineBytes = try #require(cleanBaseline.dataProvider?.data as Data?)
+        let desatBytes = try #require(desaturated.dataProvider?.data as Data?)
+        let resetBytes = try #require(afterReset.dataProvider?.data as Data?)
+        #expect(desatBytes != baselineBytes)
+        #expect(resetBytes == baselineBytes)
+    }
+
+    @Test("HSL preserves neutral HDR highlights above 1.0 instead of clamping them to 1.0")
+    @MainActor
+    func hslPreservesNeutralHDRHighlights() throws {
+        guard let device = MTLCreateSystemDefaultDevice(),
+              let queue = device.makeCommandQueue(),
+              let editPipeline = MetalLivePreviewPipeline(device: device, commandQueue: queue)
+        else { return }
+
+        let hdrSpace = try #require(CGColorSpace(name: CGColorSpace.extendedLinearSRGB))
+        let brightWhite = try #require(CIColor(red: 2.5, green: 2.5, blue: 2.5, alpha: 1.0, colorSpace: hdrSpace))
+        let image = CIImage(color: brightWhite).cropped(to: CGRect(x: 0, y: 0, width: 16, height: 16))
+        editPipeline.uploadSourceImage(image)
+
+        var settings = CameraRawSettings()
+        settings.hdrEditMode = 1
+        settings.sourceHasHDRHeadroom = true
+        settings.hslAdjustments = HSLAdjustments(red: HSLColorAdjustment(saturation: 30))
+        editPipeline.updateParams(settings)
+        editPipeline.waitForCommittedGPUWork()
+
+        let rendered = try #require(editPipeline.renderLiveSnapshotCGImage(
+            crop: nil, exifOrientation: 1, maxLongEdge: 16, isHDR: true
+        ))
+        let rawData = try #require(rendered.dataProvider?.data as Data?)
+        let firstRed: Float = rawData.withUnsafeBytes { ptr in
+            Float(ptr.bindMemory(to: Float16.self)[0])
+        }
+        #expect(firstRed > 2.0, "Neutral HDR highlight should remain above 2.0 (got \(firstRed))")
+    }
+
+    @Test("FullScreenImageCache invalidates non-standardized URL aliases consistently")
+    func fullScreenImageCacheInvalidatesStandardizedAliases() throws {
+        let cache = FullScreenImageCache()
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("fs-cache-norm-\(UUID().uuidString)", isDirectory: true)
+        let standardURL = dir.appendingPathComponent("photo.jpg")
+        let nonStandardURL = dir.appendingPathComponent("sub/..").appendingPathComponent("photo.jpg")
+        let colorSpace = try #require(CGColorSpace(name: CGColorSpace.sRGB))
+        let ctx = try #require(CGContext(
+            data: nil, width: 8, height: 8, bitsPerComponent: 8, bytesPerRow: 32,
+            space: colorSpace, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ))
+        let image = try #require(ctx.makeImage())
+        cache.store(image, for: nonStandardURL)
+        #expect(cache.cachedImage(for: standardURL) != nil)
+        cache.invalidateImage(for: standardURL)
+        #expect(cache.cachedImage(for: nonStandardURL) == nil)
+    }
 }

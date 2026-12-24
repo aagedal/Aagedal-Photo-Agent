@@ -751,9 +751,13 @@ struct PlanningTimelineView: View {
                         nowIndicator(width: laneWidth, height: trackHeight)
                     }
 
-                    // Mission clips
-                    ForEach(laidOut.clips) { placed in
-                        let otherClips = laidOut.clips.filter { $0.mission.id != placed.mission.id }
+                    // Mission clips visible within the current hours window (e.g. hide 00:00–06:00
+                    // clips in Daytime mode instead of pinning phantom 56pt bars at 06:00).
+                    let visibleClips = laidOut.clips.filter {
+                        $0.endMinuteInDay > hoursMode.startMinute && $0.startMinuteInDay < hoursMode.endMinute
+                    }
+                    ForEach(visibleClips) { placed in
+                        let otherClips = visibleClips.filter { $0.mission.id != placed.mission.id }
                         let rollingStart = activeRollingEdit?.rightClipID == placed.mission.id
                             ? activeRollingEdit?.boundaryMinute : nil
                         let rollingEnd = activeRollingEdit?.leftClipID == placed.mission.id

@@ -3103,6 +3103,108 @@ struct ImportWorkflowRegressionTests {
             #expect(viewModel.dateGroups.first?.folderName == "My Folder")
         }
     }
+
+    @Test("Cross-source duplicates are pruned from dateGroups and subfolder collisions suffix shootFolderName")
+    func crossSourceDuplicatesAndSubfolderCollisions() {
+        let viewModel = ImportViewModel(readService: SwiftExifReadService(), writeEngine: SwiftExifWriteEngine())
+        viewModel.splitShootsIntoSubfolders = true
+        let f1 = URL(fileURLWithPath: "/cardA/IMG_0001.JPG")
+        let f2 = URL(fileURLWithPath: "/cardB/IMG_0001.JPG")
+        let f3 = URL(fileURLWithPath: "/cardA/IMG_0002.JPG")
+        let f4 = URL(fileURLWithPath: "/cardA/IMG_0003.JPG")
+        let t1 = Date(timeIntervalSince1970: 1_700_000_000)
+        let t2 = Date(timeIntervalSince1970: 1_700_000_100)
+        let t3 = Date(timeIntervalSince1970: 1_700_000_200)
+        viewModel.sourceFiles = [f1, f3, f4]
+        viewModel.voiceMemoSourceFiles = [f2]
+        viewModel.dateGroups = [
+            ImportDateGroup(
+                dateString: "2026-05-12",
+                folderName: "2026-05-12",
+                files: [f1, f2, f3, f4],
+                captureTimes: [f1: t1, f2: t1, f3: t2, f4: t3]
+            )
+        ]
+
+        // Resolving cross-source duplicates must prune f2 out of dateGroups.
+        viewModel.crossSourceDuplicateFiles = [f2]
+        #expect(viewModel.dateGroups.first?.files == [f1, f3, f4])
+        #expect(viewModel.dateGroups.first?.captureTimes[f2] == nil)
+
+        // Splitting twice picks Shoot 2, then Shoot 3 without mutating the parent date folderName.
+        let groupID = viewModel.dateGroups[0].id
+        viewModel.splitOff(groupID, fileURLs: Set([f3, f4]))
+        #expect(viewModel.dateGroups.count == 2)
+        #expect(viewModel.dateGroups[0].folderName == "2026-05-12")
+        #expect(viewModel.dateGroups[0].shootFolderName == "Shoot 1")
+        #expect(viewModel.dateGroups[1].folderName == "2026-05-12")
+        #expect(viewModel.dateGroups[1].shootFolderName == "Shoot 2")
+
+        let secondID = viewModel.dateGroups[1].id
+        viewModel.splitOff(secondID, fileURLs: Set([f4]))
+        #expect(viewModel.dateGroups.count == 3)
+        #expect(viewModel.dateGroups.allSatisfy { $0.folderName == "2026-05-12" })
+        #expect(viewModel.dateGroups.map(\.shootFolderName) == ["Shoot 1", "Shoot 2", "Shoot 3"])
+
+        // Colliding shoot names suffix shootFolderName, not the parent date folder.
+        viewModel.dateGroups[2].shootFolderName = "Shoot 2"
+        viewModel.ensureUniqueFolderNames()
+        #expect(viewModel.dateGroups.allSatisfy { $0.folderName == "2026-05-12" })
+        #expect(viewModel.dateGroups[2].shootFolderName == "Shoot 2 (2)")
+
+        // Merging clears preMissionShootFolderName so later mission clear won't resurrect a subfolder.
+        viewModel.dateGroups[0].preMissionShootFolderName = "Shoot 1"
+        viewModel.mergeGroups(viewModel.dateGroups.map(\.id))
+        #expect(viewModel.dateGroups.count == 1)
+        #expect(viewModel.dateGroups[0].shootFolderName == nil)
+        #expect(viewModel.dateGroups[0].preMissionShootFolderName == nil)
+    }
+
+    @Test("addJobIDToKeywords applies on import even when processVariables is false")
+    func addJobIDToKeywordsWithoutProcessVariables() async throws {
+        try await withRestoredDefaults {
+            AppDefaults.store.set(MetadataWritePreset.professional.rawValue, forKey: UserDefaultsKeys.metadataWritePreset)
+            AppDefaults.store.set(true, forKey: UserDefaultsKeys.addJobIdToKeywords)
+            let root = FileManager.default.temporaryDirectory
+                .appendingPathComponent("ImportJobIDKeyword-\(UUID().uuidString)", isDirectory: true)
+            let card = root.appendingPathComponent("card", isDirectory: true)
+            let photos = root.appendingPathComponent("photos", isDirectory: true)
+            for folder in [card, photos] {
+                try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            }
+            defer { try? FileManager.default.removeItem(at: root) }
+
+            let photo = card.appendingPathComponent("PLAIN.JPG")
+            try writeJPEG(to: photo)
+            let viewModel = ImportViewModel(
+                readService: SwiftExifReadService(),
+                writeEngine: SwiftExifWriteEngine(),
+                c2paDetector: { _ in false }
+            )
+            viewModel.configuration.sourceURL = card
+            viewModel.configuration.destinationBaseURL = photos
+            viewModel.configuration.importTitle = "Job ID"
+            viewModel.configuration.fileTypeFilter = .jpegOnly
+            viewModel.configuration.conflictPolicy = .renameWithSuffix
+            viewModel.configuration.createSubFolders = false
+            viewModel.configuration.verificationMode = .on
+            viewModel.configuration.skipPreviouslyImported = false
+            viewModel.configuration.applyMetadata = true
+            viewModel.configuration.processVariables = false
+            viewModel.configuration.metadata.jobId = "ASSIGN-42"
+            viewModel.configuration.metadata.keywords = ["news"]
+            viewModel.sortByDate = false
+            viewModel.sourceFiles = [photo]
+            let destPhoto = viewModel.configuration.destinationFolderURL.appendingPathComponent("PLAIN.JPG")
+
+            viewModel.startImport()
+            try await waitForCompletion(viewModel)
+            let written = try await SwiftExifReadService().readFullMetadata(url: destPhoto)
+            #expect(written.keywords.contains("ASSIGN-42"))
+            #expect(written.keywords.contains("news"))
+            try await Task.sleep(for: .milliseconds(250))
+        }
+    }
 }
 
 @Suite("Import data safety", .serialized)

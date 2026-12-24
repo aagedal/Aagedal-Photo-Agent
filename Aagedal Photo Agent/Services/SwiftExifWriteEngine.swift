@@ -620,11 +620,11 @@ nonisolated final class SwiftExifWriteEngine: MetadataWriteEngine, MetadataField
             destMetadata.iptc = sourceMetadata.iptc
             destMetadata.xmp = sourceMetadata.xmp
 
-            // Drop the entire Adobe Camera Raw namespace the source may have carried —
-            // including settings the app doesn't model (ACR's Texture, HSL, …) and any
-            // live AlreadyApplied="False" marker from the source — so the rendered file
-            // starts from a clean crs slate.
-            destMetadata.xmp?.removeAll(namespace: crsNamespace)
+            // Drop the entire Adobe Camera Raw namespace and app-private develop keys
+            // (layer chain, watermarks, film emulation, anonymizer) the source may have
+            // carried — including any live AlreadyApplied="False" marker — so the rendered
+            // file starts from a clean develop slate and never re-applies stale effects.
+            Self.removeDevelopRecord(from: &destMetadata)
 
             // Re-emit the develop settings that were baked into the rendered pixels as a
             // crs block marked AlreadyApplied="True". This documents how the image was

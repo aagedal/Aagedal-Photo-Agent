@@ -40,8 +40,8 @@ final class SidebarLocations {
 
     private(set) var roots: [SidebarLocation] = []
 
-    @ObservationIgnored private var observers: [NSObjectProtocol] = []
-    @ObservationIgnored private var refreshTask: Task<Void, Never>?
+    @ObservationIgnored nonisolated(unsafe) private var observers: [NSObjectProtocol] = []
+    @ObservationIgnored nonisolated(unsafe) private var refreshTask: Task<Void, Never>?
     @ObservationIgnored private let listRoots: @Sendable () async -> [SidebarLocation]
 
     init(
@@ -58,6 +58,14 @@ final class SidebarLocations {
             })
         }
         refresh()
+    }
+
+    nonisolated deinit {
+        refreshTask?.cancel()
+        let center = NSWorkspace.shared.notificationCenter
+        for observer in observers {
+            center.removeObserver(observer)
+        }
     }
 
     /// Re-lists the roots off MainActor (volume resource values can block on network mounts).

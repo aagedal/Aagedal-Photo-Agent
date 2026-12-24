@@ -478,7 +478,7 @@ struct CaptionVoiceMemoPlayerView: View {
                 .disabled(whisperSetup.isTranscribing || transcriptModel.isTranscribing)
             Button("Transcribe", systemImage: "text.bubble") {
                 let provider = whisperSetup.choice == .whisper
-                    ? managedWhisper.provider(language: whisperSetup.language, useGPU: whisperSetup.useGPU, translate: whisperSetup.translate)
+                    ? managedWhisper.provider(language: whisperSetup.language, useGPU: whisperSetup.useGPU, translate: whisperSetup.translate, useVAD: whisperSetup.useVAD)
                     : whisperSetup.provider()
                 guard let provider, whisperSetup.beginTranscription() else { return }
                 Task {

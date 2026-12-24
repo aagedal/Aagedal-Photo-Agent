@@ -72,6 +72,7 @@ final class FFmpegWhisperSetupModel {
     static let languageKey = "voiceMemo.whisper.language"
     static let translateKey = "voiceMemo.whisper.translate"
     static let useGPUKey = "voiceMemo.whisper.useGPU"
+    static let useVADKey = "voiceMemo.whisper.useVAD"
     var language: String {
         didSet {
             let normalized = String(language.prefix(16)).trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
@@ -84,6 +85,9 @@ final class FFmpegWhisperSetupModel {
     }
     var useGPU: Bool {
         didSet { defaults.set(useGPU, forKey: Self.useGPUKey) }
+    }
+    var useVAD: Bool {
+        didSet { defaults.set(useVAD, forKey: Self.useVADKey) }
     }
     var isLanguageValid: Bool { Self.isValidLanguage(language) }
 
@@ -131,6 +135,7 @@ final class FFmpegWhisperSetupModel {
         language = Self.isValidLanguage(savedLanguage) ? savedLanguage : "auto"
         translate = defaults.bool(forKey: Self.translateKey)
         useGPU = defaults.object(forKey: Self.useGPUKey) == nil ? true : defaults.bool(forKey: Self.useGPUKey)
+        useVAD = defaults.object(forKey: Self.useVADKey) == nil ? true : defaults.bool(forKey: Self.useVADKey)
         choice = defaults.string(forKey: Self.preferenceKey)
             .flatMap(VoiceMemoTranscriptionProviderChoice.init(rawValue:)) ?? .appleSpeech
     }

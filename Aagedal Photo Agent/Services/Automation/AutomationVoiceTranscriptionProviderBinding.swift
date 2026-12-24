@@ -117,7 +117,16 @@ nonisolated struct AutomationVoiceTranscriptionProviderBinding: Sendable {
             try FFmpegWhisperTranscriptProvenance(configuration: configuration,
                 segments: [.init(start: 0, end: 0, text: "")]).validate()
         } catch { throw Failure.invalidProvider }
-        for input in [configuration.executable, configuration.model] {
+        var inputs = [configuration.executable, configuration.model]
+        if let vadModel = configuration.vadModel {
+            guard vadModel.byteCount > 0, vadModel.byteCount <= 64 * 1024 * 1024,
+                  vadModel.sha256.utf8.count == 64,
+                  vadModel.sha256.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }) else {
+                throw Failure.invalidProvider
+            }
+            inputs.append(vadModel)
+        }
+        for input in inputs {
             let url = input.url
             guard url.isFileURL, url.host == nil || url.host == "" || url.host == "localhost",
                   url.user == nil, url.password == nil, url.port == nil,

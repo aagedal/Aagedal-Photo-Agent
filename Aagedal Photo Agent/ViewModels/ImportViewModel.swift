@@ -771,7 +771,12 @@ final class ImportViewModel {
     /// Files on the second source that are copies of a file on the first (a dual-slot camera
     /// writing to both cards). They are left out so each photo is imported once.
     var crossSourceDuplicateFiles: Set<URL> = [] {
-        didSet { refreshDerivedSourceLists() }
+        didSet {
+            refreshDerivedSourceLists()
+            if crossSourceDuplicateFiles != oldValue, !crossSourceDuplicateFiles.isEmpty, !dateGroups.isEmpty {
+                pruneCrossSourceDuplicatesFromDateGroups()
+            }
+        }
     }
     /// The second source's files, minus copies of first-source files.
     private var companionSourceFiles: [URL] {
@@ -855,6 +860,7 @@ final class ImportViewModel {
     /// Metadata-phase progress: photos processed so far out of `metadataTotalFiles`.
     var metadataProcessedFiles: Int = 0
     var metadataTotalFiles: Int = 0
+    @ObservationIgnored private var metadataTrackedSources: Set<URL> = []
     var currentFile: String = ""
     var importSummary: String = ""
     var errorMessage: String?
@@ -1975,12 +1981,18 @@ final class ImportViewModel {
         for group: ImportDateGroup,
         missions: [PlannedMission]
     ) -> [MissionSuggestion] {
-        let localCaptureTimes = group.captureTimes.values.map {
-            Self.reanchorUTCCaptureTimeToLocal($0)
+        // `MissionSuggestionMatcher` only inspects min/max capture bounds; avoid re-anchoring
+        // every file timestamp on `@MainActor` during SwiftUI renders.
+        var bounds: [Date] = []
+        if let earliest = group.captureTimes.values.min() {
+            bounds.append(Self.reanchorUTCCaptureTimeToLocal(earliest))
+            if let latest = group.captureTimes.values.max(), latest != earliest {
+                bounds.append(Self.reanchorUTCCaptureTimeToLocal(latest))
+            }
         }
         return MissionSuggestionMatcher.suggestions(
             forCaptureDateString: displayDate(for: group),
-            captureTimes: localCaptureTimes,
+            captureTimes: bounds,
             missions: missions
         )
     }
@@ -1990,8 +2002,25 @@ final class ImportViewModel {
         // file timestamps so flat imports from yesterday's card still suggest yesterday's shoots.
         let captureTimes: [Date]
         if !dateGroups.isEmpty {
-            captureTimes = dateGroups.flatMap { group in
-                group.captureTimes.values.map { Self.reanchorUTCCaptureTimeToLocal($0) }
+            var earliest: Date?
+            var latest: Date?
+            for group in dateGroups {
+                for date in group.captureTimes.values {
+                    if earliest == nil || date < earliest! { earliest = date }
+                    if latest == nil || date > latest! { latest = date }
+                }
+            }
+            if let earliest {
+                if let latest, latest != earliest {
+                    captureTimes = [
+                        Self.reanchorUTCCaptureTimeToLocal(earliest),
+                        Self.reanchorUTCCaptureTimeToLocal(latest),
+                    ]
+                } else {
+                    captureTimes = [Self.reanchorUTCCaptureTimeToLocal(earliest)]
+                }
+            } else {
+                captureTimes = []
             }
         } else {
             captureTimes = cachedFlatSampleTimestamps
@@ -2200,6 +2229,7 @@ final class ImportViewModel {
         conflictRenamedFiles = 0
         metadataProcessedFiles = 0
         metadataTotalFiles = 0
+        metadataTrackedSources = []
         currentFile = ""
         importSummary = ""
         errorMessage = nil
@@ -2674,11 +2704,13 @@ final class ImportViewModel {
                                 captureTimes: plannedCaptureTimes
                             )
                             : [:]
-                        let metadataJobCount = jobsToRun.filter {
+                        let metadataJobs = jobsToRun.filter {
                             $0.preflightSkipReason == nil
                                 && frozenJobContexts[$0.id]?.isImage == true
                                 && (applyMetadata || plannedFileMissionMetadata[$0.source] != nil)
-                        }.count
+                        }
+                        let metadataJobCount = metadataJobs.count
+                        let metadataJobSourceSet = Set(metadataJobs.map(\.source))
 
                         // Seed accepted Planned Mission sidecars (`mission_context.json` +
                         // optional `match_roster.json`) only when absent on disk so newly opened
@@ -2721,6 +2753,7 @@ final class ImportViewModel {
                             if hasAnyMetadataToApply {
                                 self.metadataTotalFiles = metadataJobCount
                                 self.metadataProcessedFiles = 0
+                                self.metadataTrackedSources = metadataJobSourceSet
                             }
                             NotificationCenter.default.post(
                                 name: .importStarted,
@@ -3117,7 +3150,7 @@ final class ImportViewModel {
         // sidecar (merge keeps any develop block), and a C2PA file is only embedded into when
         // the preset allows invalidating its credential.
         guard let writeModes else { return }
-        let fileMetadata: IPTCMetadata
+        var fileMetadata: IPTCMetadata
         if processVariables {
             var resolved = await self.resolveMetadataForFile(
                 destination,
@@ -3135,6 +3168,10 @@ final class ImportViewModel {
             fileMetadata = resolved
         } else {
             fileMetadata = metadata
+            if addJobIDToKeywords, let jobId = fileMetadata.jobId, !jobId.isEmpty,
+               !fileMetadata.keywords.contains(jobId) {
+                fileMetadata.keywords.append(jobId)
+            }
         }
         var failureDetail: String?
         do {
@@ -3242,10 +3279,10 @@ final class ImportViewModel {
             skippedFiles += 1
             if reason == .previouslyImported { duplicateSkippedFiles += 1 }
         case .failed(let detail):
-            // A photo that didn't copy is never finished: drop it from the metadata total so
-            // the "Applying metadata" progress can reach the end.
-            if metadataTotalFiles > metadataProcessedFiles,
-               result.source.pathExtension.lowercased() != "wav" {
+            // A photo that didn't copy is never finished: drop it from the metadata total only
+            // if that job was actually counted in `metadataTotalFiles`.
+            if metadataTrackedSources.remove(result.source) != nil,
+               metadataTotalFiles > metadataProcessedFiles {
                 metadataTotalFiles -= 1
             }
             // A verification mismatch also fails the copy; it is counted (and listed) once,
@@ -3507,9 +3544,44 @@ final class ImportViewModel {
         var reference = metadata
 
         let fileMetadata = try? await readService.readFullMetadata(url: url)
-        if let fileMetadata {
-            reference = fileMetadata.merged(preferring: metadata)
+
+        // Import presets usually don't carry GPS themselves; use coordinates read from the
+        // source file/map-backed reference while resolving the preset's place variables.
+        var variableMetadata = metadata
+        variableMetadata.latitude = variableMetadata.latitude ?? fileMetadata?.latitude
+        variableMetadata.longitude = variableMetadata.longitude ?? fileMetadata?.longitude
+        let metadata = await interpolator.resolvingGPSPlaceVariables(in: variableMetadata, placeLookup: placeLookup)
+
+        // Build `reference` AFTER GPS place resolution so `{field:...}` expansions (for ANY
+        // field, including title/description/keywords) never see unresolved `{gps:...}` tokens.
+        // Strip empty strings from the GPS-resolved overlay so missing GPS never clobbers
+        // non-empty embedded values already present in `fileMetadata`.
+        func nonEmptyOverlay(_ value: String?) -> String? {
+            guard let value,
+                  !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                  !value.contains("{gps:") else { return nil }
+            return value
         }
+        var sanitizedOverlay = metadata
+        sanitizedOverlay.title = nonEmptyOverlay(metadata.title)
+        sanitizedOverlay.description = nonEmptyOverlay(metadata.description)
+        sanitizedOverlay.extendedDescription = nonEmptyOverlay(metadata.extendedDescription)
+        sanitizedOverlay.copyright = nonEmptyOverlay(metadata.copyright)
+        sanitizedOverlay.rightsUsageTerms = nonEmptyOverlay(metadata.rightsUsageTerms)
+        sanitizedOverlay.webStatementOfRights = nonEmptyOverlay(metadata.webStatementOfRights)
+        sanitizedOverlay.jobId = nonEmptyOverlay(metadata.jobId)
+        sanitizedOverlay.creatorJobTitle = nonEmptyOverlay(metadata.creatorJobTitle)
+        sanitizedOverlay.descriptionWriter = nonEmptyOverlay(metadata.descriptionWriter)
+        sanitizedOverlay.credit = nonEmptyOverlay(metadata.credit)
+        sanitizedOverlay.city = nonEmptyOverlay(metadata.city)
+        sanitizedOverlay.sublocation = nonEmptyOverlay(metadata.sublocation)
+        sanitizedOverlay.provinceState = nonEmptyOverlay(metadata.provinceState)
+        sanitizedOverlay.country = nonEmptyOverlay(metadata.country)
+        sanitizedOverlay.countryCode = nonEmptyOverlay(metadata.countryCode)
+        sanitizedOverlay.event = nonEmptyOverlay(metadata.event)
+        sanitizedOverlay.instructions = nonEmptyOverlay(metadata.instructions)
+        sanitizedOverlay.source = nonEmptyOverlay(metadata.source)
+        reference = fileMetadata?.merged(preferring: sanitizedOverlay) ?? sanitizedOverlay
         // When the template's own dateCreated is a variable placeholder (e.g.
         // `{dateCreated:yyyy-MM-dd}` or `{dateCaptured:yyyy-MM-dd}`), preserve the file's
         // real dateCreated in `reference` (or clear the unresolved placeholder when absent)
@@ -3517,30 +3589,6 @@ final class ImportViewModel {
         if let templateDate = metadata.dateCreated, templateDate.contains("{") {
             reference.dateCreated = fileMetadata?.dateCreated
         }
-
-        // Import presets usually don't carry GPS themselves; use coordinates read from the
-        // source file/map-backed reference while resolving the preset's place variables.
-        var variableMetadata = metadata
-        variableMetadata.latitude = variableMetadata.latitude ?? reference.latitude
-        variableMetadata.longitude = variableMetadata.longitude ?? reference.longitude
-        let metadata = await interpolator.resolvingGPSPlaceVariables(in: variableMetadata, placeLookup: placeLookup)
-        // Propagate non-empty GPS-resolved fields into `reference` so `{field:city}`,
-        // `{field:country}`, etc. see resolved place names without clobbering existing
-        // fileMetadata values with "" when the photo has no GPS coordinates.
-        func propagateResolved(_ value: String?, into target: inout String?) {
-            guard let value,
-                  !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-                  !value.contains("{gps:") else { return }
-            target = value
-        }
-        propagateResolved(metadata.city, into: &reference.city)
-        propagateResolved(metadata.sublocation, into: &reference.sublocation)
-        propagateResolved(metadata.provinceState, into: &reference.provinceState)
-        propagateResolved(metadata.country, into: &reference.country)
-        propagateResolved(metadata.countryCode, into: &reference.countryCode)
-        propagateResolved(metadata.event, into: &reference.event)
-        propagateResolved(metadata.instructions, into: &reference.instructions)
-        propagateResolved(metadata.source, into: &reference.source)
         var resolved = metadata
         resolved.title = Self.resolveField(metadata.title, filename: filename, ref: reference, interpolator: interpolator, sequenceIndex: sequenceIndex, initials: initials)
         if let localizedTitles = metadata.localizedTitles {
@@ -4005,7 +4053,17 @@ final class ImportViewModel {
         }
 
         let suffix = (newSuffix?.trimmingCharacters(in: .whitespaces)).flatMap { $0.isEmpty ? nil : $0 }
-        let shootName = suffix ?? "Shoot 2"
+        let existingSiblingShoots = Set(
+            dateGroups
+                .filter { $0.dateString == source.dateString }
+                .compactMap { $0.shootFolderName?.trimmingCharacters(in: .whitespaces).lowercased() }
+        )
+        let defaultShootName: String = {
+            var n = 2
+            while existingSiblingShoots.contains("shoot \(n)") { n += 1 }
+            return "Shoot \(n)"
+        }()
+        let shootName = suffix ?? defaultShootName
         let baseName = splitShootsIntoSubfolders
             ? baseDateFolderName(for: source)
             : "\(source.folderName) \u{2013} \(shootName)"
@@ -4078,6 +4136,8 @@ final class ImportViewModel {
                 : "\(display) \u{2013} \(title)"
         }
         merged.shootFolderName = nil
+        merged.preMissionFolderName = nil
+        merged.preMissionShootFolderName = nil
 
         // Remove merged-away groups (highest index first) and write back the target.
         dateGroups[targetIdx] = merged
@@ -4114,18 +4174,60 @@ final class ImportViewModel {
         for i in dateGroups.indices {
             var name = dateGroups[i].folderName
             if name.isEmpty { name = dateGroups[i].dateString }
-            let shoot = dateGroups[i].shootFolderName?.trimmingCharacters(in: .whitespaces)
-            var candidate = name
-            var counter = 2
-            var uniqueKey = folderUniquenessKey(for: dateGroups[i], folderName: candidate, shootFolderName: shoot)
-            while !used.insert(uniqueKey).inserted {
-                candidate = "\(name) (\(counter))"
-                counter += 1
-                uniqueKey = folderUniquenessKey(for: dateGroups[i], folderName: candidate, shootFolderName: shoot)
+            if let rawShoot = dateGroups[i].shootFolderName {
+                var baseShoot = rawShoot.trimmingCharacters(in: .whitespaces)
+                if baseShoot.isEmpty { baseShoot = "Shoot" }
+                var candidateShoot = baseShoot
+                var counter = 2
+                var uniqueKey = folderUniquenessKey(for: dateGroups[i], folderName: name, shootFolderName: candidateShoot)
+                while !used.insert(uniqueKey).inserted {
+                    candidateShoot = "\(baseShoot) (\(counter))"
+                    counter += 1
+                    uniqueKey = folderUniquenessKey(for: dateGroups[i], folderName: name, shootFolderName: candidateShoot)
+                }
+                if name != dateGroups[i].folderName {
+                    dateGroups[i].folderName = name
+                }
+                if candidateShoot != dateGroups[i].shootFolderName {
+                    dateGroups[i].shootFolderName = candidateShoot
+                }
+            } else {
+                var candidate = name
+                var counter = 2
+                var uniqueKey = folderUniquenessKey(for: dateGroups[i], folderName: candidate, shootFolderName: nil)
+                while !used.insert(uniqueKey).inserted {
+                    candidate = "\(name) (\(counter))"
+                    counter += 1
+                    uniqueKey = folderUniquenessKey(for: dateGroups[i], folderName: candidate, shootFolderName: nil)
+                }
+                if candidate != dateGroups[i].folderName {
+                    dateGroups[i].folderName = candidate
+                }
             }
-            if candidate != dateGroups[i].folderName {
-                dateGroups[i].folderName = candidate
+        }
+    }
+
+    private func pruneCrossSourceDuplicatesFromDateGroups() {
+        var updated: [ImportDateGroup] = []
+        var changed = false
+        for var group in dateGroups {
+            let originalCount = group.files.count
+            group.files.removeAll { crossSourceDuplicateFiles.contains($0) }
+            if group.files.count != originalCount {
+                changed = true
+                for dup in crossSourceDuplicateFiles {
+                    group.captureTimes.removeValue(forKey: dup)
+                }
             }
+            if !group.files.isEmpty {
+                updated.append(group)
+            } else {
+                changed = true
+            }
+        }
+        if changed {
+            dateGroups = updated
+            refreshSelectedSourceFiles()
         }
     }
 
@@ -4360,6 +4462,7 @@ final class ImportViewModel {
         activeImportFolder = nil
         metadataProcessedFiles = 0
         metadataTotalFiles = 0
+        metadataTrackedSources = []
         duplicateSkippedFiles = 0
         currentFile = ""
         importSummary = ""

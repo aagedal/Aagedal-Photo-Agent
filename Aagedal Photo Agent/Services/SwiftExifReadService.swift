@@ -287,6 +287,13 @@ final class SwiftExifReadService {
         return payload?.range(of: Data("c2pa".utf8)) != nil
     }
 
+    /// Reads the file on disk to determine whether it carries Content Credentials,
+    /// avoiding reliance on potentially unloaded browser row flags.
+    nonisolated static func fileHasContentCredentials(at url: URL) -> Bool {
+        guard let metadata = try? ImageMetadata.read(from: url) else { return false }
+        return hasContentCredentials(metadata)
+    }
+
     /// Read many files concurrently, returning their dicts (failures omitted).
     /// Each result carries `SourceFile` so callers can re-key by URL when needed.
     /// Result order is not guaranteed to match input order. Bounded like full reads: a caller

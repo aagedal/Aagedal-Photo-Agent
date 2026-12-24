@@ -38,13 +38,16 @@ actor FFmpegWhisperArtifactAdmissionService {
         fileprivate let id: UUID
         let executable: FFmpegWhisperJobInput
         let model: FFmpegWhisperJobInput
+        let vadModel: FFmpegWhisperJobInput?
         let buildIdentifier: String
         let modelIdentifier: String
 
         func configuration(language: String = "auto", useGPU: Bool = false,
-                           timeoutSeconds: Double = 300, translate: Bool = false) -> FFmpegWhisperTranscriptionProvider.Configuration {
+                           timeoutSeconds: Double = 300, translate: Bool = false,
+                           useVAD: Bool = true) -> FFmpegWhisperTranscriptionProvider.Configuration {
             .init(executable: executable, buildIdentifier: buildIdentifier, model: model,
-                  modelIdentifier: modelIdentifier, language: language, useGPU: useGPU,
+                  modelIdentifier: modelIdentifier, vadModel: useVAD ? vadModel : nil,
+                  language: language, useGPU: useGPU,
                   timeoutSeconds: timeoutSeconds, translate: translate)
         }
     }
@@ -77,7 +80,8 @@ actor FFmpegWhisperArtifactAdmissionService {
         let receipt: Receipt
         let executableIdentity: Identity
         let modelIdentity: Identity
-        /// Both identities had settled when their digests were last verified, so an unchanged
+        let vadModelIdentity: Identity?
+        /// Admitted identities had settled when their digests were last verified, so an unchanged
         /// identity is sufficient evidence of unchanged bytes.
         var identitiesSettled: Bool
     }
@@ -93,6 +97,9 @@ actor FFmpegWhisperArtifactAdmissionService {
         let executableSHA256: String
         let executableByteCount: Int64
         let producerContract: String
+        let vadModelFilename: String?
+        let vadModelSHA256: String?
+        let vadModelByteCount: Int64?
     }
 
     /// The app's resource seal authenticates the manifest generated after helper signing.
@@ -109,6 +116,18 @@ actor FFmpegWhisperArtifactAdmissionService {
               let manifest = try? JSONDecoder().decode(BundledRuntimeManifest.self, from: manifestData),
               manifest.schemaVersion == 1, manifest.producerContract == "photo-agent-whisper-json-v1",
               manifest.executableByteCount > 0 else { throw AdmissionError.pinMismatch }
+        let vadSpec: (url: URL, sha256: String, byteCount: Int64)?
+        if manifest.vadModelFilename != nil || manifest.vadModelSHA256 != nil || manifest.vadModelByteCount != nil {
+            guard let filename = manifest.vadModelFilename, !filename.isEmpty,
+                  filename != ".", filename != "..", !filename.contains("/"), !filename.contains("\0"),
+                  let vadSHA256 = manifest.vadModelSHA256,
+                  let vadByteCount = manifest.vadModelByteCount, vadByteCount > 0 else {
+                throw AdmissionError.pinMismatch
+            }
+            vadSpec = (resources.appendingPathComponent(filename, isDirectory: false), vadSHA256, vadByteCount)
+        } else {
+            vadSpec = nil
+        }
         var staticCode: SecStaticCode?
         guard SecStaticCodeCreateWithPath(bundle.bundleURL as CFURL, [], &staticCode) == errSecSuccess,
               let staticCode,
@@ -123,7 +142,9 @@ actor FFmpegWhisperArtifactAdmissionService {
         }
         let receipt = try admitBundled(executableURL: executableURL, modelURL: modelURL,
             expectedExecutableSHA256: manifest.executableSHA256, expectedModelSHA256: model.sha256,
-            expectedModelByteCount: model.byteCount, modelIdentifier: model.id)
+            expectedModelByteCount: model.byteCount, modelIdentifier: model.id,
+            vadModelURL: vadSpec?.url, expectedVADModelSHA256: vadSpec?.sha256,
+            expectedVADModelByteCount: vadSpec?.byteCount)
         guard receipt.executable.byteCount == manifest.executableByteCount else {
             revoke(receipt)
             throw AdmissionError.pinMismatch
@@ -140,7 +161,7 @@ actor FFmpegWhisperArtifactAdmissionService {
         guard executable.1.device != model.1.device || executable.1.inode != model.1.inode else {
             throw AdmissionError.invalidArtifact
         }
-        return record(executable: executable, model: model,
+        return record(executable: executable, model: model, vadModel: nil,
                       buildIdentifier: "custom-unverified-sha256:" + executable.0.sha256,
                       modelIdentifier: "custom-unverified-sha256:" + model.0.sha256)
     }
@@ -150,7 +171,9 @@ actor FFmpegWhisperArtifactAdmissionService {
     /// binary: signing changes its bytes, so a pre-signing source digest is insufficient.
     func admitBundled(executableURL: URL, modelURL: URL, expectedExecutableSHA256: String,
                       expectedModelSHA256: String, expectedModelByteCount: Int64,
-                      modelIdentifier: String) throws -> Receipt {
+                      modelIdentifier: String,
+                      vadModelURL: URL? = nil, expectedVADModelSHA256: String? = nil,
+                      expectedVADModelByteCount: Int64? = nil) throws -> Receipt {
         try Task.checkCancellation()
         guard entries.count < Self.maximumReceipts else { throw AdmissionError.capacityExceeded }
         func isDigest(_ value: String) -> Bool {
@@ -170,21 +193,42 @@ actor FFmpegWhisperArtifactAdmissionService {
               executable.1.device != model.1.device || executable.1.inode != model.1.inode else {
             throw AdmissionError.pinMismatch
         }
-        return record(executable: executable, model: model,
+        let vadModel: (FFmpegWhisperJobInput, Identity)?
+        if vadModelURL != nil || expectedVADModelSHA256 != nil || expectedVADModelByteCount != nil {
+            guard let vadModelURL, let expectedVADModelSHA256, let expectedVADModelByteCount,
+                  isDigest(expectedVADModelSHA256), expectedVADModelByteCount > 0 else {
+                throw AdmissionError.pinMismatch
+            }
+            let capturedVAD = try Self.capture(vadModelURL, executable: false, maximumBytes: 64 * 1024 * 1024)
+            guard capturedVAD.0.sha256 == expectedVADModelSHA256,
+                  capturedVAD.0.byteCount == expectedVADModelByteCount,
+                  (capturedVAD.1.device != executable.1.device || capturedVAD.1.inode != executable.1.inode),
+                  (capturedVAD.1.device != model.1.device || capturedVAD.1.inode != model.1.inode) else {
+                throw AdmissionError.pinMismatch
+            }
+            vadModel = capturedVAD
+        } else {
+            vadModel = nil
+        }
+        return record(executable: executable, model: model, vadModel: vadModel,
                       buildIdentifier: "bundled-sha256:" + expectedExecutableSHA256,
                       modelIdentifier: modelIdentifier)
     }
 
     private func record(executable: (FFmpegWhisperJobInput, Identity),
-                        model: (FFmpegWhisperJobInput, Identity), buildIdentifier: String,
+                        model: (FFmpegWhisperJobInput, Identity),
+                        vadModel: (FFmpegWhisperJobInput, Identity)?,
+                        buildIdentifier: String,
                         modelIdentifier: String) -> Receipt {
         let receipt = Receipt(id: UUID(), executable: executable.0, model: model.0,
+                              vadModel: vadModel?.0,
                               buildIdentifier: buildIdentifier, modelIdentifier: modelIdentifier)
         let verifiedAt = now()
+        let vadSettled = vadModel.map { $0.1.isSettled(at: verifiedAt) } ?? true
         entries[receipt.id] = Entry(receipt: receipt, executableIdentity: executable.1,
-                                    modelIdentity: model.1,
+                                    modelIdentity: model.1, vadModelIdentity: vadModel?.1,
                                     identitiesSettled: executable.1.isSettled(at: verifiedAt)
-                                        && model.1.isSettled(at: verifiedAt))
+                                        && model.1.isSettled(at: verifiedAt) && vadSettled)
         return receipt
     }
 
@@ -207,6 +251,7 @@ actor FFmpegWhisperArtifactAdmissionService {
         guard let entry = entries[receipt.id] else { throw AdmissionError.revoked }
         guard configuration.executable == entry.receipt.executable,
               configuration.model == entry.receipt.model,
+              configuration.vadModel == nil || configuration.vadModel == entry.receipt.vadModel,
               configuration.buildIdentifier == entry.receipt.buildIdentifier,
               configuration.modelIdentifier == entry.receipt.modelIdentifier else {
             throw AdmissionError.configurationMismatch
@@ -222,7 +267,16 @@ actor FFmpegWhisperArtifactAdmissionService {
                          && model.0.byteCount == entry.receipt.model.byteCount) else {
             throw AdmissionError.artifactChanged
         }
-        if hashing, executable.1.isSettled(at: verifiedAt), model.1.isSettled(at: verifiedAt) {
+        var vadSettled = true
+        if let admittedVAD = entry.receipt.vadModel, let admittedVADIdentity = entry.vadModelIdentity {
+            let vad = try Self.capture(admittedVAD.url, executable: false, maximumBytes: 64 * 1024 * 1024, hashing: hashing)
+            guard vad.1 == admittedVADIdentity,
+                  hashing ? (vad.0 == admittedVAD) : (vad.0.byteCount == admittedVAD.byteCount) else {
+                throw AdmissionError.artifactChanged
+            }
+            vadSettled = vad.1.isSettled(at: verifiedAt)
+        }
+        if hashing, executable.1.isSettled(at: verifiedAt), model.1.isSettled(at: verifiedAt), vadSettled {
             entries[receipt.id]?.identitiesSettled = true
         }
     }
