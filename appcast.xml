@@ -11,6 +11,32 @@
         <!-- New release items are inserted here by scripts/release.sh. -->
 
         <item>
+            <title>Version 3.0.0-beta.12</title>
+            <sparkle:channel>beta</sparkle:channel>
+            <pubDate>Thu, 24 Dec 2026 16:31:29 +0100</pubDate>
+            <sparkle:version>751</sparkle:version>
+            <sparkle:shortVersionString>3.0.0-beta.12</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
+            <sparkle:minimumAutoupdateVersion>740</sparkle:minimumAutoupdateVersion>
+            <description><![CDATA[
+                <ul>
+                    <li>Develop multi-select Global editing, live GPU-snapshot color-matching comparison without slider drag lag, aspect-fitted Develop filmstrip thumbnails, unified Metadata and Develop template import/export with bundle support, and Develop templates defaulting crop off.</li>
+                    <li>Optional proportional-rows layout in Organize alongside responsive swatch/border color labels, compact stars, hide-filename mode, and closing any Organize tab (opening a fresh empty tab when the last closes).</li>
+                    <li>Upgraded Image Analysis with enhanced annotations and region close-ups, faster Level Sweep, dual-image Compare mode with matched loupe framing, and OpenStreetMap Web Mercator projection and location-privacy fixes in PDF and JPEG exports.</li>
+                    <li>Editable, draggable Planning Quick Mission Presets, a renamed Location inspector with inline place search and unified coordinate parsing, a dedicated Known People window, upgraded Team library editing with multi-team export/import and expanded MCP tools, and matching Import metadata fields to the Organize metadata sidebar.</li>
+                    <li>Improved FTP Upload render visibility with Render All and policy-safe variable processing on by default, bundled Silero VAD with a 25s Whisper queue and Developer ID runtime seal, and broad stability, Metal rendering, privacy, and concurrency fixes.</li>
+                </ul>
+            ]]></description>
+            <enclosure
+                url="https://github.com/aagedal/Aagedal-Photo-Agent/releases/download/3.0.0-beta.12/Aagedal-Photo-Agent-3.0.0-beta.12.dmg"
+                sparkle:version="751"
+                sparkle:shortVersionString="3.0.0-beta.12"
+                sparkle:edSignature="x59iYK1YqVEghnVEWjvu8p3d6fNd9256HHKqTFbvylCnNmVC2lqc4Ad53rLJ1Y/Uo+bOB1sC/FoZqhaAnLFEAg=="
+                length="270620269"
+                type="application/octet-stream" />
+        </item>
+
+        <item>
             <title>Version 3.0.0-beta.11</title>
             <sparkle:channel>beta</sparkle:channel>
             <pubDate>Tue, 22 Dec 2026 23:39:14 +0100</pubDate>
