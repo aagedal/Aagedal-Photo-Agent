@@ -216,7 +216,7 @@ nonisolated struct AutoDevelopBatchService: Sendable {
             draftService: AutoDevelopDraftService(),
             vlmAdvisor: AutoDevelopVLMAdvisor.live(backend: vlmBackend),
             sourceLoader: { target in
-                try await Self.defaultLoadSource(for: target)
+                try await Self.defaultLoadSource(for: target, xmpSidecarService: xmpSidecarService)
             },
             existingSettingsLoader: { target in
                 try await Self.defaultLoadExistingSettings(
@@ -403,7 +403,21 @@ nonisolated struct AutoDevelopBatchService: Sendable {
 
     // MARK: - Default Production Stages
 
-    private static func defaultLoadSource(for target: AutoDevelopBatchTarget) async throws -> LoadedSource {
+    static func resolvedRAWDecodeProfile(
+        for target: AutoDevelopBatchTarget,
+        xmpSidecarService: XMPSidecarService
+    ) -> RAWDecodeProfile? {
+        if let profile = target.existingCameraRaw?.rawDecodeProfile {
+            return profile
+        }
+        guard !target.developSettingsLoaded else { return nil }
+        return xmpSidecarService.loadDevelopSettings(for: target.url)?.rawDecodeProfile
+    }
+
+    private static func defaultLoadSource(
+        for target: AutoDevelopBatchTarget,
+        xmpSidecarService: XMPSidecarService = XMPSidecarService()
+    ) async throws -> LoadedSource {
         guard !target.isICloudDownloadPending else {
             throw AutoDevelopBatchError.iCloudDownloadPending
         }
@@ -414,11 +428,15 @@ nonisolated struct AutoDevelopBatchService: Sendable {
         let targetOrientation = target.exifOrientation ?? FullScreenImageCache.fileEXIFOrientation(at: target.url)
 
         if SupportedImageFormats.isRaw(url: target.url) {
+            let decodeProfile = resolvedRAWDecodeProfile(
+                for: target,
+                xmpSidecarService: xmpSidecarService
+            )
             guard let raw = await DevelopSourceDecodeService.shared.loadRAW(
                 from: target.url,
                 maxPixelSize: analysisMaxPixelSize,
                 targetOrientation: targetOrientation,
-                decodeProfile: target.existingCameraRaw?.rawDecodeProfile
+                decodeProfile: decodeProfile
             ) else {
                 throw AutoDevelopBatchError.decodeFailed
             }

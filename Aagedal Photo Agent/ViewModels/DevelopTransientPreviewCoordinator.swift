@@ -263,7 +263,8 @@ final class DevelopTransientPreviewCoordinator {
         if isMutingDevelop {
             // Keep local masks with an active Anonymizer redaction while muting their
             // tonal/color edits, matching FullScreenEditRenderMode.cropOnly.
-            let preservedRedactions: [MaskAdjustment] = (projected.localAdjustments ?? []).compactMap { mask in
+            let originalMasks = projected.localAdjustments ?? []
+            let preservedRedactionsRaw: [MaskAdjustment] = originalMasks.compactMap { mask in
                 guard mask.enabled, mask.anonymizer?.isEmpty == false else { return nil }
                 var redactionOnly = mask
                 redactionOnly.exposure = nil
@@ -276,12 +277,16 @@ final class DevelopTransientPreviewCoordinator {
                 redactionOnly.vibrance = nil
                 redactionOnly.temperature = nil
                 redactionOnly.tint = nil
+                redactionOnly.dehaze = nil
                 redactionOnly.colorTransform = nil
                 return redactionOnly
             }
+            let keptMaskIDs = Set(preservedRedactionsRaw.map(\.id))
+            let preservedRedactions = preservedRedactionsRaw.map {
+                $0.materializingLinkedShapeIfNeeded(in: originalMasks, retaining: keptMaskIDs)
+            }
             projected.localAdjustments = preservedRedactions.isEmpty ? nil : preservedRedactions
             if let existingOrder = projected.layerOrder {
-                let keptMaskIDs = Set(preservedRedactions.map(\.id))
                 let filteredOrder = existingOrder.filter { ref in
                     switch ref {
                     case .global, .watermark: return true

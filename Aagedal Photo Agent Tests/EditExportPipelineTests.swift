@@ -6748,6 +6748,119 @@ struct RedactionFailClosedTests {
         #expect(RedactionUnion.covers(render: stale, saved: [stale, nil]))
     }
 
+    @Test("Linked AI masks survive XMP sidecar save and reload")
+    func linkedAIMaskSurvivesXMPRoundTrip() throws {
+        let dir = try makeFolder("linked-ai-xmp")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let source = dir.appendingPathComponent("photo.jpg")
+        try imageData(.jpeg).write(to: source)
+
+        let aiRaster = AIMaskGeometry(width: 2, height: 2, pngData: Data([0x89, 0x50, 0x4E, 0x47]), target: .face)
+        let rootMask = MaskAdjustment(name: "Face AI", aiMask: aiRaster, exposure: 0.4)
+        var linkedMask = MaskAdjustment(name: "Face Redaction", anonymizer: AnonymizerSettings(amount: 75, blackOut: nil))
+        linkedMask.linkedMaskID = rootMask.id
+        linkedMask.inverted = true
+
+        var cameraRaw = CameraRawSettings()
+        cameraRaw.hasSettings = true
+        cameraRaw.localAdjustments = [rootMask, linkedMask]
+
+        let sidecars = XMPSidecarService()
+        try sidecars.saveSidecar(metadata: IPTCMetadata(cameraRaw: cameraRaw), for: source)
+        let reloaded = try #require(sidecars.loadDevelopSettings(for: source))
+        let masks = try #require(reloaded.localAdjustments)
+        #expect(masks.count == 2)
+        let reloadedLinked = try #require(masks.first(where: { $0.id == linkedMask.id }))
+        #expect(reloadedLinked.linkedMaskID == rootMask.id)
+        #expect(reloadedLinked.inverted == true)
+        #expect(reloadedLinked.anonymizer?.amount == 75)
+        #expect(reloaded.unparsedMaskCorrections?.isEmpty != false)
+    }
+
+    @MainActor
+    @Test("Linked Anonymizer masks materialize their shape across paste, RedactionUnion, and Develop/Full-Screen mute")
+    func linkedRedactionPreservesShapeAcrossTransforms() {
+        let customEllipse = EllipseMaskGeometry(centerX: 0.3, centerY: 0.27, radiusX: 0.15, radiusY: 0.15, rotation: 15, feather: 25)
+        let sourceMask = MaskAdjustment(name: "Subject", geometry: customEllipse, exposure: 0.5)
+        var linkedRedaction = MaskAdjustment(
+            name: "Linked Face Blur",
+            dehaze: 20,
+            anonymizer: AnonymizerSettings(amount: 85, blackOut: nil)
+        )
+        linkedRedaction.linkedMaskID = sourceMask.id
+
+        var target = CameraRawSettings()
+        target.hasSettings = true
+        target.highlightReconstruction = 60
+        target.localAdjustments = [sourceMask, linkedRedaction]
+
+        // 1. Pasting ordinary masks replaces sourceMask; kept linked redaction must materialize customEllipse.
+        var pastedSource = CameraRawSettings()
+        pastedSource.hasSettings = true
+        pastedSource.localAdjustments = [MaskAdjustment(name: "New Sky", exposure: -0.6)]
+        let pasted = CameraRawSettings.pastedResult(
+            pastedSource,
+            onto: target,
+            includeCrop: false,
+            maskIdentity: .fresh,
+            watermarkIdentity: .fresh
+        ).settings
+        let keptRedaction = pasted.localAdjustments?.first(where: { $0.id == linkedRedaction.id })
+        #expect(keptRedaction?.linkedMaskID == nil)
+        #expect(keptRedaction?.geometry == customEllipse)
+
+        // 2. RedactionUnion.merged materializes linked redaction from `other` into `base`.
+        let merged = RedactionUnion.merged(CameraRawSettings(), adding: [target])
+        let mergedRedaction = merged.localAdjustments?.first(where: { $0.id == linkedRedaction.id })
+        #expect(mergedRedaction?.linkedMaskID == nil)
+        #expect(mergedRedaction?.geometry == customEllipse)
+        #expect(RedactionUnion.covers(render: merged, saved: [target]))
+
+        // 3. Develop mute & Full-Screen cropOnly materialize linked shape and mute highlightReconstruction + dehaze.
+        let coordinator = DevelopTransientPreviewCoordinator()
+        coordinator.beginDevelopMute()
+        let developMuted = coordinator.settingsForPipeline(
+            target,
+            isRawSource: false,
+            sectionMutes: DevelopSectionMuteState()
+        )
+        #expect(developMuted?.highlightReconstruction == nil)
+        #expect(developMuted?.localAdjustments?.count == 1)
+        #expect(developMuted?.localAdjustments?[0].linkedMaskID == nil)
+        #expect(developMuted?.localAdjustments?[0].geometry == customEllipse)
+        #expect(developMuted?.localAdjustments?[0].dehaze == nil)
+
+        let fullScreenMuted = FullScreenEditRenderMode.cropOnly.projectedSettings(
+            from: target,
+            isNativeHDR: false
+        )
+        #expect(fullScreenMuted?.highlightReconstruction == nil)
+        #expect(fullScreenMuted?.localAdjustments?.count == 1)
+        #expect(fullScreenMuted?.localAdjustments?[0].linkedMaskID == nil)
+        #expect(fullScreenMuted?.localAdjustments?[0].geometry == customEllipse)
+        #expect(fullScreenMuted?.localAdjustments?[0].dehaze == nil)
+    }
+
+    @Test("RedactionUnion distinguishes distinct linear-gradient redaction masks")
+    func redactionUnionDistinguishesLinearGradients() {
+        let topGrad = MaskAdjustment(
+            name: "Top Blur",
+            linearGradient: LinearGradientMaskGeometry(startX: 0.5, startY: 0.0, endX: 0.5, endY: 0.4),
+            anonymizer: AnonymizerSettings(amount: 60, blackOut: nil)
+        )
+        let bottomGrad = MaskAdjustment(
+            name: "Bottom Blur",
+            linearGradient: LinearGradientMaskGeometry(startX: 0.5, startY: 1.0, endX: 0.5, endY: 0.6),
+            anonymizer: AnonymizerSettings(amount: 60, blackOut: nil)
+        )
+        #expect(RedactionUnion.regionFingerprint(topGrad) != RedactionUnion.regionFingerprint(bottomGrad))
+        var a = CameraRawSettings(); a.localAdjustments = [topGrad]
+        var b = CameraRawSettings(); b.localAdjustments = [bottomGrad]
+        let merged = RedactionUnion.merged(a, adding: [b])
+        #expect(RedactionUnion.redactionMasks(in: merged).count == 2)
+        #expect(!RedactionUnion.covers(render: a, saved: [b]))
+    }
+
     @MainActor
     @Test("renderItem refuses when the render settings lack a redaction saved in the photo's sidecar")
     func renderItemRefusesMissingSavedRedaction() async throws {

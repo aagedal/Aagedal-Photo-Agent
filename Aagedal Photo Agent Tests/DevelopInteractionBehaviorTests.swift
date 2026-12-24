@@ -1392,7 +1392,7 @@ struct DevelopStraightenPivotAndLimitTests {
             return settings
         }
         let limit = DevelopLayerLimits.maxEnabledMasks
-        #expect(limit == 8)
+        #expect(limit == 16)
         #expect(DevelopLayerLimits.canAddMask(to: nil))
         #expect(DevelopLayerLimits.canAddMask(to: settings(enabled: limit - 1, disabled: 3)))
         #expect(!DevelopLayerLimits.canAddMask(to: settings(enabled: limit, disabled: 0)))

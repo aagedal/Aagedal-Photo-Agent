@@ -1927,4 +1927,32 @@ struct AutoDevelopBatchServiceTests {
         let multiple = BackgroundOperationMonitor.windowCloseWarningText(for: ["an Auto Draft batch", "a face scan"])
         #expect(multiple.contains("An Auto Draft batch and a face scan are still running."))
     }
+
+    @Test("AutoDevelopBatchService loads per-image rawDecodeProfile from sidecar when not preloaded")
+    func batchServiceResolvesRAWDecodeProfileFromSidecar() throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("auto-dev-profile-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let rawURL = dir.appendingPathComponent("frame.dng")
+        try Data("raw".utf8).write(to: rawURL)
+        var settings = CameraRawSettings()
+        settings.hasSettings = true
+        settings.rawDecodeProfile = .linear
+        let sidecars = XMPSidecarService()
+        try sidecars.saveSidecar(metadata: IPTCMetadata(cameraRaw: settings), for: rawURL)
+
+        let unloadedTarget = AutoDevelopBatchTarget(url: rawURL, developSettingsLoaded: false)
+        #expect(
+            AutoDevelopBatchService.resolvedRAWDecodeProfile(for: unloadedTarget, xmpSidecarService: sidecars)
+                == .linear
+        )
+
+        let preloadedTarget = AutoDevelopBatchTarget(url: rawURL, existingCameraRaw: nil, developSettingsLoaded: true)
+        #expect(
+            AutoDevelopBatchService.resolvedRAWDecodeProfile(for: preloadedTarget, xmpSidecarService: sidecars)
+                == nil
+        )
+    }
 }

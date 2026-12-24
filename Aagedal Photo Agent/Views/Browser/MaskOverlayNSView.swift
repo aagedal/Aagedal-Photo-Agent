@@ -761,6 +761,28 @@ final class BrushMaskOverlayNSView: NSView {
         }
     }
 
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        guard window == nil else { return }
+        if isAdjustingBrush {
+            isAdjustingBrush = false
+            adjustDelta = .zero
+            restoreMouseCursorIfNeeded()
+        }
+        if isPainting {
+            isPainting = false
+            let stroke = makeStroke(allDabs)
+            allDabs.removeAll(keepingCapacity: true)
+            lastDabImagePx = nil
+            strokeStartPoint = nil
+            strokeAxis = nil
+            isStrokeAxisConstrained = false
+            if !stroke.dabs.isEmpty {
+                coordinator?.parent.onStrokeEnded(stroke)
+            }
+        }
+    }
+
     override var isFlipped: Bool { true }        // top-left origin, y-down — matches UV space
     override var acceptsFirstResponder: Bool { true }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
