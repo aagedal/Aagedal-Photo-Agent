@@ -1,8 +1,8 @@
-FFmpeg 9.0.2 Photo Agent variant — dependency source notices
+FFmpeg 9.1 Photo Agent variant — dependency source notices
 
 The application bundles a GPL version 3 or later FFmpeg build with no nonfree
 configuration flag. Build identity and limitations are recorded in
-docs/provenance/ffmpeg-photo-agent-9.0.2.md.
+docs/provenance/ffmpeg-photo-agent-9.1.md.
 
 These notices were collected from the available dependency sources in the
 recorded reused build prefix's source checkout. The inventory includes nested

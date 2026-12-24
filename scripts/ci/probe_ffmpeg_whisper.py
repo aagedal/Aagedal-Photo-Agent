@@ -59,13 +59,27 @@ def validate_transcript(path: Path, duration_ms: int, *, require_text: bool = Fa
     for line in path.read_text(encoding="utf-8").splitlines():
         require(bool(line.strip()), "transcript contains an empty record")
         record = json.loads(line, object_pairs_hook=unique_object)
-        require(isinstance(record, dict) and set(record) == {"start", "end", "text"},
-                "transcript record does not have canonical start/end/text fields")
+        require(
+            isinstance(record, dict)
+            and set(record) in ({"start", "end", "text"}, {"start", "end", "text", "p", "language"}),
+            "transcript record does not have canonical start/end/text[/p/language] fields",
+        )
         start, end, text = record["start"], record["end"], record["text"]
         require(type(start) is int and type(end) is int,
                 "transcript timestamps must be integer milliseconds")
         require(0 <= start <= end <= duration_ms, "transcript timestamps exceed supplied audio")
         require(isinstance(text, str), "transcript text must be a string")
+        if "p" in record:
+            p = record["p"]
+            require(
+                p is None or (type(p) in (int, float) and 0.0 <= float(p) <= 1.0),
+                "transcript probability must be null or in [0, 1]",
+            )
+            lang = record["language"]
+            require(
+                lang is None or (isinstance(lang, str) and bool(re.fullmatch(r"[a-z]+", lang))),
+                "transcript language must be null or lowercase ASCII",
+            )
         has_text |= bool(text.strip()) and text.strip().upper() != "[BLANK_AUDIO]"
         count += 1
     require(not require_text or has_text, "speech probe produced no non-marker text")

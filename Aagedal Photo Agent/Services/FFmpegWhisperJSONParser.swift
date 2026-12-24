@@ -1,12 +1,30 @@
 import Foundation
 
-/// Evidence emitted by the attributed FFmpeg 9.0.1 whisper filter, not whisper-cli JSON.
+/// Evidence emitted by the attributed FFmpeg whisper filter, not whisper-cli JSON.
 /// This is an inference result only: it grants no source identity or persistence.
 nonisolated struct FFmpegWhisperTranscript: Equatable, Sendable {
     struct Segment: Equatable, Sendable, Decodable {
         let start: Int64
         let end: Int64
         let text: String
+        let probability: Double?
+        let language: String?
+
+        init(start: Int64, end: Int64, text: String, probability: Double? = nil, language: String? = nil) {
+            self.start = start
+            self.end = end
+            self.text = text
+            self.probability = probability
+            self.language = language
+        }
+
+        private enum CodingKeys: String, CodingKey {
+            case start
+            case end
+            case text
+            case probability = "p"
+            case language
+        }
 
         var startMilliseconds: Int64 { start }
         var endMilliseconds: Int64 { end }
@@ -15,8 +33,11 @@ nonisolated struct FFmpegWhisperTranscript: Equatable, Sendable {
     let segments: [Segment]
     let editableText: String
 
-    /// This upstream format emits no language evidence, including for automatic detection.
-    var detectedLanguage: String? { nil }
+    /// Returns the first detected language emitted by FFmpeg 9.1+ Whisper JSON, or nil for
+    /// 3-field records that omit language evidence.
+    var detectedLanguage: String? {
+        segments.compactMap(\.language).first
+    }
 }
 
 nonisolated enum FFmpegWhisperJSONError: LocalizedError, Equatable, Sendable {
@@ -55,10 +76,12 @@ nonisolated enum FFmpegWhisperJSONParser {
     static func parse(_ data: Data) throws -> FFmpegWhisperTranscript {
         guard data.count <= maximumOutputBytes else { throw FFmpegWhisperJSONError.outputTooLarge }
         // Match the emitter's exact key order, integer representation and JSON string grammar.
-        // This also rejects duplicate/unknown keys, nesting, booleans and fractional timestamps
-        // before Foundation decoding can silently normalize them.
+        // Supports both the legacy 3-field contract (`start`, `end`, `text`) and FFmpeg 9.1's
+        // 5-field contract (`start`, `end`, `text`, `p`, `language`), while rejecting duplicate
+        // or unknown keys, 4-field hybrids, nesting, booleans, and fractional timestamps before
+        // Foundation decoding can silently normalize them.
         let shape = try NSRegularExpression(pattern:
-            #"^\s*\{\s*"start"\s*:\s*(-?(?:0|[1-9][0-9]*))\s*,\s*"end"\s*:\s*(-?(?:0|[1-9][0-9]*))\s*,\s*"text"\s*:\s*"(?:[^"\\\x00-\x1F]|\\(?:["\\/bfnrt]|u[0-9a-fA-F]{4}))*"\s*\}\s*$"#)
+            #"^\s*\{\s*"start"\s*:\s*(-?(?:0|[1-9][0-9]*))\s*,\s*"end"\s*:\s*(-?(?:0|[1-9][0-9]*))\s*,\s*"text"\s*:\s*"(?:[^"\\\x00-\x1F]|\\(?:["\\/bfnrt]|u[0-9a-fA-F]{4}))*"(?:\s*,\s*"p"\s*:\s*(?:null|(?:0(?:\.[0-9]+)?|1(?:\.0+)?))\s*,\s*"language"\s*:\s*(?:null|"[a-z]+"))?\s*\}\s*$"#)
         let decoder = JSONDecoder()
         var segments: [FFmpegWhisperTranscript.Segment] = []
         var textParts: [String] = []
