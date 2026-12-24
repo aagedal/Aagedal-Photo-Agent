@@ -260,7 +260,32 @@ struct DeliveryFTPTransportFactoryTests {
             transport: transport,
             transfer: makeTransfer(file: file)
         )
+        do {
+            _ = try await transport.remoteStat!(makeTransfer(file: file))
+            Issue.record("Unacknowledged insecure remoteStat unexpectedly succeeded")
+        } catch let error as DeliveryFTPTransportError {
+            #expect(error == .insecureTransportNotAcknowledged)
+        }
         #expect(capture.keys.isEmpty)
+    }
+
+    @Test("deadline transport allows quoted usernames containing spaces or #")
+    func quotedUsernamesWithSpacesOrHashSucceed() async throws {
+        let file = try makeFile(name: "news.jpg", bytes: Data("news".utf8))
+        defer { try? FileManager.default.removeItem(at: file) }
+        var connection = makeConnection()
+        connection.username = "news desk #1"
+        let capture = DeliveryFTPCapture()
+        let transport = DeliveryFTPTransportFactory.make(
+            connections: [connection],
+            secretLoader: .init { _ in Self.secret },
+            processRunner: .init { _, _ in
+                capture.markCompleted()
+                return .init(terminationStatus: 0)
+            }
+        )
+        try await transport.upload(makeTransfer(file: file))
+        #expect(capture.completed)
     }
 
     @Test("an active file completes in the coordinator-style uncancelled task boundary")

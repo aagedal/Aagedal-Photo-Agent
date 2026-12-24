@@ -5648,13 +5648,24 @@ struct ContentViewModifiers: ViewModifier {
                         // folder or pane switch has already replaced the browser's arrays.
                         let previousURLs = metadataViewModel.selectedURLs
                         let browser = browserViewModel
+                        let departingFolder = metadataViewModel.currentFolderURL?.standardizedFileURL
+                        let knownC2PA = panes.panes.reduce(into: Set<URL>()) {
+                            $0.formUnion($1.c2paURLs(among: previousURLs))
+                        }
+                        let matchingPanes = panes.panes.filter { pane in
+                            guard let departingFolder else { return false }
+                            return pane.currentFolderURL?.standardizedFileURL == departingFolder
+                        }
+                        let refreshTargets = matchingPanes.isEmpty ? [browser] : matchingPanes
                         // Admit the save before scheduling the next selection load; its I/O
                         // is already asynchronous. A failure keeps a pending draft and is shown
                         // in the browser, because the editor has moved on to the next photo.
                         metadataViewModel.commitDepartingEditor(
-                            knownC2PAURLs: browser.c2paURLs(among: previousURLs)
+                            knownC2PAURLs: knownC2PA
                         ) { outcome in
-                            browser.refreshPendingStatusBatch(for: previousURLs)
+                            for pane in refreshTargets {
+                                pane.refreshPendingStatusBatch(for: previousURLs)
+                            }
                             if case .proceed(let attention?) = EditorBoundaryDecision.resolve(outcome, canStay: false) {
                                 browser.errorMessage = attention
                             }
@@ -5789,6 +5800,7 @@ struct ContentViewModifiers: ViewModifier {
                 } else {
                     // The active pane has no folder (e.g. an empty second pane).
                     faceRecognitionViewModel.clearDisplayedFolder()
+                    metadataViewModel.currentFolderURL = nil
                 }
             }
             .onChange(of: metadataViewModel.variableBatchOutcome?.requestID) { _, requestID in

@@ -1069,6 +1069,24 @@ struct MCPServerCoreTests {
         released.release()
     }
 
+    @Test("Photo and folder reservations share one lock across NFC and NFD Unicode spellings")
+    func reservationsNormalizeUnicodePaths() throws {
+        let folder = try temporaryFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let nfcName = "B\u{00E5}t-\u{00E9}.jpg"
+        let nfdName = "Ba\u{030A}t-e\u{0301}.jpg"
+        let nfcURL = folder.appendingPathComponent(nfcName)
+        let nfdURL = folder.appendingPathComponent(nfdName)
+        try Data("pixels".utf8).write(to: nfcURL)
+
+        let lease = try MCPProcessReservation.acquirePhoto(nfcURL)
+        defer { lease.release() }
+        #expect(lease.coversPhoto(nfdURL))
+        #expect(throws: MCPProcessReservationError.busy) {
+            _ = try MCPProcessReservation.acquirePhoto(nfdURL)
+        }
+    }
+
     @Test("Initialize negotiation and tool discovery identify read and create-only contracts")
     func initializeAndListTools() throws {
         let store = store()

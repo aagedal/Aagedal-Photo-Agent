@@ -263,8 +263,7 @@ nonisolated final class MCPProcessReservationLease: @unchecked Sendable {
     }
 
     func coversPhoto(_ photoURL: URL) -> Bool {
-        let key = photoURL.standardizedFileURL.resolvingSymlinksInPath()
-            .deletingPathExtension().path.lowercased()
+        let key = MCPProcessReservation.normalizedPhotoKey(for: photoURL)
         return guardLock.withLock { !descriptors.isEmpty && photoKey == key }
     }
 
@@ -306,10 +305,22 @@ nonisolated enum MCPProcessReservation {
         return (base as NSString).appendingPathComponent("aagedal-photo-agent-reservations-\(Darwin.getuid())")
     }
 
+    private static let posixLocale = Locale(identifier: "en_US_POSIX")
+
+    private static func normalizeKeyComponent(_ path: String) -> String {
+        path.precomposedStringWithCanonicalMapping.lowercased(with: posixLocale)
+    }
+
+    static func normalizedPhotoKey(for photoURL: URL) -> String {
+        let canonicalPath = (try? canonicalManagedListPath(photoURL))
+            ?? photoURL.standardizedFileURL.resolvingSymlinksInPath().path
+        return normalizeKeyComponent((canonicalPath as NSString).deletingPathExtension)
+    }
+
     static func acquirePhoto(_ photoURL: URL) throws -> MCPProcessReservationLease {
-        let canonical = photoURL.standardizedFileURL.resolvingSymlinksInPath()
-        let folder = canonical.deletingLastPathComponent().path.lowercased()
-        let photo = canonical.deletingPathExtension().path.lowercased()
+        let canonicalPath = try canonicalManagedListPath(photoURL)
+        let folder = normalizeKeyComponent((canonicalPath as NSString).deletingLastPathComponent)
+        let photo = normalizeKeyComponent((canonicalPath as NSString).deletingPathExtension)
         let folderDescriptor = try acquire("folder:\(folder)", operation: LOCK_SH)
         do {
             let photoDescriptor = try acquire("photo:\(photo)", operation: LOCK_EX)
@@ -321,14 +332,14 @@ nonisolated enum MCPProcessReservation {
     }
 
     static func acquireFolder(_ folderURL: URL) throws -> MCPProcessReservationLease {
-        let canonical = folderURL.standardizedFileURL.resolvingSymlinksInPath().path.lowercased()
+        let canonical = normalizeKeyComponent(try canonicalManagedListPath(folderURL))
         return MCPProcessReservationLease([try acquire("folder:\(canonical)", operation: LOCK_EX)])
     }
 
     /// Managed vocabulary uses its own namespace: a list next to a photo must not
     /// recursively conflict with the photo reservation held by its native executor.
     static func acquireManagedList(_ listURL: URL) throws -> MCPProcessReservationLease {
-        let canonical = try canonicalManagedListPath(listURL).lowercased()
+        let canonical = normalizeKeyComponent(try canonicalManagedListPath(listURL))
         return MCPProcessReservationLease([try acquire("managed-keyword-list:\(canonical)", operation: LOCK_EX)])
     }
 
@@ -3826,33 +3837,43 @@ nonisolated struct MCPStdioServer {
                 return
             }
             if count == 0 {
-                if !buffer.isEmpty { process(buffer, output: output) }
+                if !buffer.isEmpty { _ = process(buffer, output: output) }
                 return
             }
             buffer.append(contentsOf: readBuffer.prefix(count))
-            if buffer.count > maximumMessageBytes, !buffer.contains(0x0a) {
-                writeResponse(session.invalidRequestResponse(), to: output)
+            let maxUnframedBytes = buffer.last == 0x0d ? maximumMessageBytes + 1 : maximumMessageBytes
+            if buffer.count > maxUnframedBytes, !buffer.contains(0x0a) {
+                _ = writeResponse(session.invalidRequestResponse(), to: output)
                 return
             }
             while let newline = buffer.firstIndex(of: 0x0a) {
                 var line = buffer[..<newline]
                 buffer.removeSubrange(...newline)
                 if line.last == 0x0d { line = line.dropLast() }
-                if !line.isEmpty { process(Data(line), output: output) }
+                if !line.isEmpty, !process(Data(line), output: output) {
+                    return
+                }
             }
         }
     }
 
-    private func process(_ line: Data, output: FileHandle) {
+    @discardableResult
+    private func process(_ line: Data, output: FileHandle) -> Bool {
         writeResponse(line.count > maximumMessageBytes
             ? session.invalidRequestResponse()
             : session.response(forLine: line), to: output)
     }
 
-    private func writeResponse(_ response: Data?, to output: FileHandle) {
-        guard var response, !response.isEmpty else { return }
+    @discardableResult
+    private func writeResponse(_ response: Data?, to output: FileHandle) -> Bool {
+        guard var response, !response.isEmpty else { return true }
         response.append(0x0a)
-        try? output.write(contentsOf: response)
+        do {
+            try output.write(contentsOf: response)
+            return true
+        } catch {
+            return false
+        }
     }
 
     private func writeDiagnostic(_ message: String, to diagnostics: FileHandle) {

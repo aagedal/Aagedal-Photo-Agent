@@ -930,6 +930,8 @@ final class FTPViewModel {
             var embeddedReadFailed = false
             do {
                 metadataMap = try await readService.readBatchFullMetadata(urls: urls)
+            } catch is CancellationError {
+                return
             } catch {
                 guard self.ownsUpload(generation) else { return }
                 embeddedReadFailed = true
@@ -969,7 +971,8 @@ final class FTPViewModel {
                 guard self.ownsUpload(generation) else { return }
                 let blockedAsIs = asIsCandidates.filter { url in
                     unverifiableSidecars.contains(url)
-                        || (embeddedReadFailed && !SupportedImageFormats.isRaw(url: url))
+                        || ((embeddedReadFailed || embeddedMap[url] == nil)
+                            && !SupportedImageFormats.isRaw(url: url))
                 }
                 if !blockedAsIs.isEmpty {
                     let names = blockedAsIs.map(\.lastPathComponent).joined(separator: ", ")

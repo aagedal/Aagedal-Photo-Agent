@@ -415,7 +415,8 @@ actor C2PASigningConfigurationService {
     }
 
     private static func certificateInfo(from pem: String) -> (subject: String, expiry: String) {
-        let base64 = pem.components(separatedBy: .newlines)
+        let leafPEM = Self.pemBlock(in: pem, header: "CERTIFICATE") ?? pem
+        let base64 = leafPEM.components(separatedBy: .newlines)
             .filter { !$0.hasPrefix("-----") && !$0.isEmpty }
             .joined()
         guard let derData = Data(base64Encoded: base64),

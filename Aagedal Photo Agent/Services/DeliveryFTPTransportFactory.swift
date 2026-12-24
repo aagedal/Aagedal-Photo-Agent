@@ -55,6 +55,9 @@ nonisolated enum DeliveryFTPTransportFactory {
             remoteStat: { transfer in
                 do {
                     let resolved = try resolve(transfer, in: inventory)
+                    guard !resolved.requiresFirstInsecureUploadAcknowledgement else {
+                        throw DeliveryFTPTransportError.insecureTransportNotAcknowledged
+                    }
                     switch try await service.observeDeliveryRemoteFile(
                         outputFilename: transfer.outputFilename,
                         connection: resolved,
@@ -474,9 +477,12 @@ extension FTPService {
     private nonisolated func validDeliveryConnection(_ connection: FTPConnection) -> Bool {
         !connection.host.isEmpty && !connection.username.isEmpty
             && (1 ... 65_535).contains(connection.port)
-            && !connection.host.unicodeScalars.contains(where: CharacterSet.whitespacesAndNewlines.contains)
-            && !connection.username.unicodeScalars.contains(where: CharacterSet.whitespacesAndNewlines.contains)
-            && !connection.host.contains("#") && !connection.username.contains("#")
+            && !connection.host.unicodeScalars.contains(where: {
+                CharacterSet.whitespacesAndNewlines.contains($0) || CharacterSet.controlCharacters.contains($0)
+            })
+            && !connection.host.contains("#") && !connection.host.contains("\"")
+            && !connection.host.contains("/") && !connection.host.contains("@")
+            && !connection.host.contains("?")
     }
 
     private nonisolated func deliveryCredential(
