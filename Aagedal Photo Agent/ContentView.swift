@@ -5614,6 +5614,8 @@ struct ContentViewModifiers: ViewModifier {
                 browserViewModel.setLabel(label)
             }
         case .selectPreviousImage:
+            if EditSliderInteractionController.shared.isDraggingAnySlider { break }
+            EditSliderInteractionController.shared.flushPendingKeySteps()
             if mainViewMode == .imageAnalysis {
                 selectAdjacentAnalysisImage(-1)
             } else if browserViewModel.isFullScreen {
@@ -5622,6 +5624,8 @@ struct ContentViewModifiers: ViewModifier {
                 browserViewModel.selectPrevious()
             }
         case .selectNextImage:
+            if EditSliderInteractionController.shared.isDraggingAnySlider { break }
+            EditSliderInteractionController.shared.flushPendingKeySteps()
             if mainViewMode == .imageAnalysis {
                 selectAdjacentAnalysisImage(1)
             } else if browserViewModel.isFullScreen {

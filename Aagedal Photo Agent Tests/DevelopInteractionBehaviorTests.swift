@@ -2,6 +2,7 @@ import AppKit
 import CoreImage
 import CoreGraphics
 import Foundation
+import SwiftUI
 import Testing
 @testable import Aagedal_Photo_Agent
 
@@ -1102,6 +1103,57 @@ struct DevelopInteractionBehaviorTests {
         #expect(EditSliderStepping.direction(forKeyCode: 126) == 1)
         #expect(EditSliderStepping.direction(forKeyCode: 125) == -1)
         #expect(EditSliderStepping.direction(forKeyCode: 0) == nil)
+    }
+
+    @Test("Slider interaction controller flushes pending steps to previous photo and blocks navigation during drag")
+    @MainActor func sliderInteractionControllerFlushAndDragGuard() {
+        var photoAValue: Double = 0
+        var photoBValue: Double = 10
+        var previewed: [Double] = []
+        let sliderA = EditSlider(
+            value: Binding(get: { photoAValue }, set: { photoAValue = $0 }),
+            range: -100...100,
+            step: 1,
+            onDragValueChanged: { previewed.append($0) },
+            label: "Exposure",
+            targetID: DevelopSliderTargetID(imageURL: URL(fileURLWithPath: "/tmp/a.jpg"), layer: .global)
+        )
+        let coordinator = sliderA.makeCoordinator()
+        defer { EditSliderInteractionController.shared.unregister(owner: coordinator) }
+
+        // Pending keyboard step on photo A only previews until flushed to photo A (not B).
+        coordinator.step(direction: 1, large: true)
+        #expect(photoAValue == 0)
+        #expect(previewed == [10])
+        #expect(coordinator.keyStepper.isStepping)
+        #expect(!EditSliderInteractionController.shared.isDraggingAnySlider)
+
+        EditSliderInteractionController.shared.flushPendingKeySteps()
+        #expect(photoAValue == 10)
+        #expect(photoBValue == 10)
+        #expect(!coordinator.keyStepper.isStepping)
+
+        // Switching target identity directly on a mounted slider flushes pending step to photo A before adopting photo B.
+        coordinator.step(direction: 1, large: false)
+        #expect(photoAValue == 10)
+        let sliderB = EditSlider(
+            value: Binding(get: { photoBValue }, set: { photoBValue = $0 }),
+            range: -100...100,
+            step: 1,
+            onDragValueChanged: { previewed.append($0) },
+            label: "Exposure",
+            targetID: DevelopSliderTargetID(imageURL: URL(fileURLWithPath: "/tmp/b.jpg"), layer: .global)
+        )
+        let didSwitch = coordinator.adoptParent(sliderB, targetID: sliderB.targetID)
+        #expect(didSwitch)
+        #expect(photoAValue == 11)
+        #expect(photoBValue == 10)
+
+        // Active pointer drag sets isDraggingAnySlider so Develop navigation waits for release.
+        coordinator.handleMouseDown(at: 50, width: 100, clickCount: 1)
+        #expect(EditSliderInteractionController.shared.isDraggingAnySlider)
+        coordinator.handleMouseUp(at: 75, width: 100, isOptionDown: false)
+        #expect(!EditSliderInteractionController.shared.isDraggingAnySlider)
     }
 
     @Test("Reset develop adjustments clears every adjustment except crop and HDR mode")

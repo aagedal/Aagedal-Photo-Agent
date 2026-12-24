@@ -1241,6 +1241,10 @@ struct EditWorkspaceView: View {
 
     var body: some View {
         workspaceWithPreviewObservers
+        .environment(
+            \.developSliderTargetID,
+            DevelopSliderTargetID(imageURL: selectedImageURL, layer: selectedLayer)
+        )
         .background(DevelopKeyboardWindowReader(reference: keyboardWindow))
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification)) { notification in
             guard let owner = keyboardWindow.window,
@@ -3503,6 +3507,7 @@ struct EditWorkspaceView: View {
     /// Pointer geometry is a live editor buffer. Copy both pieces before a lifecycle capture or
     /// recovery checkpoint; ending the crop session first would discard an unfinished drag.
     private func finishPrimaryDevelopControls() {
+        EditSliderInteractionController.shared.flushPendingKeySteps()
         guard selectedImageURL == metadataViewModel.selectedURLs.first,
               metadataViewModel.selectedCount == 1, !metadataViewModel.isLoading else { return }
         let drag = cropSession.finishInteraction()
@@ -3530,6 +3535,12 @@ struct EditWorkspaceView: View {
         _ imageURL: URL,
         modifiers: NSEvent.ModifierFlags = []
     ) {
+        guard !EditSliderInteractionController.shared.isDraggingAnySlider,
+              !layerGeometryInteraction.isDraggingMask,
+              !layerGeometryInteraction.isDraggingWatermark else {
+            return
+        }
+        EditSliderInteractionController.shared.flushPendingKeySteps()
         guard !developVersionSession.hasTransition else {
             pendingDevelopNavigation = .select(imageURL, modifiers: modifiers)
             return
@@ -3573,6 +3584,12 @@ struct EditWorkspaceView: View {
     }
 
     private func requestAdjacentDevelopImage(forward: Bool) {
+        guard !EditSliderInteractionController.shared.isDraggingAnySlider,
+              !layerGeometryInteraction.isDraggingMask,
+              !layerGeometryInteraction.isDraggingWatermark else {
+            return
+        }
+        EditSliderInteractionController.shared.flushPendingKeySteps()
         guard !developVersionSession.hasTransition else {
             // Resolved against the selection the running transition leaves behind.
             pendingDevelopNavigation = .adjacent(forward: forward)

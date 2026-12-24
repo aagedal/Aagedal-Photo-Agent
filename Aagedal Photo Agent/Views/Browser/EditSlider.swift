@@ -33,6 +33,67 @@ enum DevelopUndoActionName {
     }
 }
 
+/// Identifies the photo and layer a Develop slider is currently editing. When this identity
+/// changes, `EditSlider` and `EditVerticalSlider` flush any pending keyboard/VoiceOver step to
+/// the previous target before adopting the new binding.
+nonisolated struct DevelopSliderTargetID: Hashable, Sendable {
+    let imageURL: URL?
+    let layer: LayerRef?
+}
+
+extension EnvironmentValues {
+    @Entry var developSliderTargetID: DevelopSliderTargetID? = nil
+}
+
+/// Coordinates active Develop sliders across the inspector so photo/layer navigation can:
+/// 1. Block arrow-key image switches while the user is actively pointer-dragging a slider.
+/// 2. Flush any pending keyboard/VoiceOver settle timer to the previous photo before switching.
+@MainActor
+final class EditSliderInteractionController {
+    static let shared = EditSliderInteractionController()
+
+    private struct Registration {
+        weak var owner: AnyObject?
+        let isDragging: () -> Bool
+        let flushPendingKeyStep: () -> Void
+    }
+
+    private var registrations: [ObjectIdentifier: Registration] = [:]
+
+    var isDraggingAnySlider: Bool {
+        pruneDeadRegistrations()
+        return registrations.values.contains { $0.isDragging() }
+    }
+
+    func register(
+        owner: AnyObject,
+        isDragging: @escaping () -> Bool,
+        flushPendingKeyStep: @escaping () -> Void
+    ) {
+        registrations[ObjectIdentifier(owner)] = Registration(
+            owner: owner,
+            isDragging: isDragging,
+            flushPendingKeyStep: flushPendingKeyStep
+        )
+    }
+
+    func unregister(owner: AnyObject) {
+        registrations.removeValue(forKey: ObjectIdentifier(owner))
+    }
+
+    func flushPendingKeySteps() {
+        pruneDeadRegistrations()
+        let active = Array(registrations.values)
+        for entry in active where entry.owner != nil {
+            entry.flushPendingKeyStep()
+        }
+    }
+
+    private func pruneDeadRegistrations() {
+        registrations = registrations.filter { $0.value.owner != nil }
+    }
+}
+
 /// A keyboard / VoiceOver stepping session. Steps (incl. key repeats) only preview; the value is
 /// committed once — one Develop commit, one Undo entry — when the key is released or after a
 /// short pause without another step.
@@ -145,20 +206,31 @@ struct EditSlider: NSViewRepresentable {
     var label: String?
     /// Formats the value for VoiceOver; nil reads the raw number.
     var valueText: ((Double) -> String)?
+    /// Explicit photo/layer target identity override; defaults to `@Environment(\.developSliderTargetID)`.
+    var targetID: AnyHashable?
+    @Environment(\.developSliderTargetID) private var environmentTargetID
+
+    private var resolvedTargetID: AnyHashable? {
+        targetID ?? environmentTargetID.map(AnyHashable.init)
+    }
 
     func makeCoordinator() -> Coordinator {
-        Coordinator(parent: self)
+        Coordinator(parent: self, targetID: resolvedTargetID)
     }
 
     func makeNSView(context: Context) -> EditSliderNSView {
         let view = EditSliderNSView(coordinator: context.coordinator)
         context.coordinator.sliderView = view
+        context.coordinator.activeTargetID = resolvedTargetID
         updateViewState(view, context: context)
         return view
     }
 
     func updateNSView(_ nsView: EditSliderNSView, context: Context) {
-        context.coordinator.parent = self
+        if context.coordinator.adoptParent(self, targetID: resolvedTargetID) {
+            updateViewState(nsView, context: context)
+            return
+        }
         // Don't override visual state during drag or key stepping — coordinator controls it
         if !context.coordinator.isDragging, !context.coordinator.keyStepper.isStepping {
             updateViewState(nsView, context: context)
@@ -167,10 +239,8 @@ struct EditSlider: NSViewRepresentable {
 
     static func dismantleNSView(_ nsView: EditSliderNSView, coordinator: Coordinator) {
         coordinator.keyStepper.commitNow()
-        if coordinator.isDragging {
-            coordinator.isDragging = false
-            coordinator.parent.onEditingChanged?(false)
-        }
+        coordinator.finishDragIfNeeded()
+        EditSliderInteractionController.shared.unregister(owner: coordinator)
     }
 
     private func updateViewState(_ view: EditSliderNSView, context: Context) {
@@ -190,6 +260,7 @@ struct EditSlider: NSViewRepresentable {
 
     class Coordinator {
         var parent: EditSlider
+        var activeTargetID: AnyHashable?
         weak var sliderView: EditSliderNSView?
 
         // Drag state
@@ -212,8 +283,39 @@ struct EditSlider: NSViewRepresentable {
 
         private let precisionFactor: Double = 10.0
 
-        init(parent: EditSlider) {
+        init(parent: EditSlider, targetID: AnyHashable?) {
             self.parent = parent
+            self.activeTargetID = targetID
+            EditSliderInteractionController.shared.register(
+                owner: self,
+                isDragging: { [weak self] in self?.isDragging == true },
+                flushPendingKeyStep: { [weak self] in self?.keyStepper.commitNow() }
+            )
+        }
+
+        /// Adopts a refreshed SwiftUI representable value. Returns `true` when the target photo or
+        /// layer identity changed (after flushing any pending step or drag to the previous target).
+        @discardableResult
+        func adoptParent(_ nextParent: EditSlider, targetID nextTargetID: AnyHashable?) -> Bool {
+            if activeTargetID != nextTargetID {
+                keyStepper.commitNow()
+                finishDragIfNeeded()
+                activeTargetID = nextTargetID
+                parent = nextParent
+                return true
+            }
+            parent = nextParent
+            return false
+        }
+
+        func finishDragIfNeeded() {
+            guard isDragging else { return }
+            isDragging = false
+            wasPrecision = false
+            DevelopUndoActionName.perform(parent.label) {
+                parent.value = currentDragValue
+            }
+            parent.onEditingChanged?(false)
         }
 
         private var fraction: Double {

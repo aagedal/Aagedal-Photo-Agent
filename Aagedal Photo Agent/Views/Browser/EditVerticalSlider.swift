@@ -14,20 +14,31 @@ struct EditVerticalSlider: NSViewRepresentable {
     var onReset: (() -> Void)?
     /// Spoken name (VoiceOver) and Undo/Redo action title for commits from this slider.
     var label: String?
+    /// Explicit photo/layer target identity override; defaults to `@Environment(\.developSliderTargetID)`.
+    var targetID: AnyHashable?
+    @Environment(\.developSliderTargetID) private var environmentTargetID
+
+    private var resolvedTargetID: AnyHashable? {
+        targetID ?? environmentTargetID.map(AnyHashable.init)
+    }
 
     func makeCoordinator() -> Coordinator {
-        Coordinator(parent: self)
+        Coordinator(parent: self, targetID: resolvedTargetID)
     }
 
     func makeNSView(context: Context) -> EditVerticalSliderNSView {
         let view = EditVerticalSliderNSView(coordinator: context.coordinator)
         context.coordinator.sliderView = view
+        context.coordinator.activeTargetID = resolvedTargetID
         updateViewState(view)
         return view
     }
 
     func updateNSView(_ nsView: EditVerticalSliderNSView, context: Context) {
-        context.coordinator.parent = self
+        if context.coordinator.adoptParent(self, targetID: resolvedTargetID) {
+            updateViewState(nsView)
+            return
+        }
         if !context.coordinator.isDragging, !context.coordinator.keyStepper.isStepping {
             updateViewState(nsView)
         }
@@ -35,10 +46,8 @@ struct EditVerticalSlider: NSViewRepresentable {
 
     static func dismantleNSView(_ nsView: EditVerticalSliderNSView, coordinator: Coordinator) {
         coordinator.keyStepper.commitNow()
-        if coordinator.isDragging {
-            coordinator.isDragging = false
-            coordinator.parent.onEditingChanged?(false)
-        }
+        coordinator.finishDragIfNeeded()
+        EditSliderInteractionController.shared.unregister(owner: coordinator)
     }
 
     private func updateViewState(_ view: EditVerticalSliderNSView) {
@@ -53,6 +62,7 @@ struct EditVerticalSlider: NSViewRepresentable {
 
     class Coordinator {
         var parent: EditVerticalSlider
+        var activeTargetID: AnyHashable?
         weak var sliderView: EditVerticalSliderNSView?
 
         var isDragging = false
@@ -65,8 +75,39 @@ struct EditVerticalSlider: NSViewRepresentable {
         private let precisionFactor: Double = 10.0
         private let doubleClickInterval: TimeInterval = 0.3
 
-        init(parent: EditVerticalSlider) {
+        init(parent: EditVerticalSlider, targetID: AnyHashable?) {
             self.parent = parent
+            self.activeTargetID = targetID
+            EditSliderInteractionController.shared.register(
+                owner: self,
+                isDragging: { [weak self] in self?.isDragging == true },
+                flushPendingKeyStep: { [weak self] in self?.keyStepper.commitNow() }
+            )
+        }
+
+        /// Adopts a refreshed SwiftUI representable value. Returns `true` when the target photo or
+        /// layer identity changed (after flushing any pending step or drag to the previous target).
+        @discardableResult
+        func adoptParent(_ nextParent: EditVerticalSlider, targetID nextTargetID: AnyHashable?) -> Bool {
+            if activeTargetID != nextTargetID {
+                keyStepper.commitNow()
+                finishDragIfNeeded()
+                activeTargetID = nextTargetID
+                parent = nextParent
+                return true
+            }
+            parent = nextParent
+            return false
+        }
+
+        func finishDragIfNeeded() {
+            guard isDragging else { return }
+            isDragging = false
+            wasPrecision = false
+            DevelopUndoActionName.perform(parent.label) {
+                parent.value = currentDragValue
+            }
+            parent.onEditingChanged?(false)
         }
 
         private var fraction: Double {
