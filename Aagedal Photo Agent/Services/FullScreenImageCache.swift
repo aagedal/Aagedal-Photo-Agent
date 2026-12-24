@@ -455,13 +455,14 @@ final class FullScreenImageCache: @unchecked Sendable {
         // A grey placeholder from a failed GPU render is shown but never cached (retry next time).
         guard !RedactionPlaceholderTracking.isPlaceholder(image) else { return }
         let c = isEdited ? editedCache : cache
+        let standardized = url.standardizedFileURL
         let key = Self.cacheKey(for: url, orientation: orientation, renderToken: renderToken)
         lock.withLock {
             c.setObject(image, forKey: key, cost: Self.byteSize(of: image))
             if isEdited {
-                editedImageKeysByURL[url, default: []].insert(key)
+                editedImageKeysByURL[standardized, default: []].insert(key)
             } else {
-                imageKeysByURL[url, default: []].insert(key)
+                imageKeysByURL[standardized, default: []].insert(key)
             }
         }
     }
@@ -487,13 +488,14 @@ final class FullScreenImageCache: @unchecked Sendable {
     ) {
         guard !RedactionPlaceholderTracking.isPlaceholder(image) else { return }
         let c = isEdited ? editedDisplayPreviewCache : displayPreviewCache
+        let standardized = url.standardizedFileURL
         let key = Self.cacheKey(for: url, orientation: orientation, renderToken: renderToken)
         lock.withLock {
             c.setObject(image, forKey: key, cost: Self.byteSize(of: image))
             if isEdited {
-                editedDisplayPreviewKeysByURL[url, default: []].insert(key)
+                editedDisplayPreviewKeysByURL[standardized, default: []].insert(key)
             } else {
-                displayPreviewKeysByURL[url, default: []].insert(key)
+                displayPreviewKeysByURL[standardized, default: []].insert(key)
             }
         }
     }
@@ -896,16 +898,16 @@ final class FullScreenImageCache: @unchecked Sendable {
     nonisolated func invalidateImage(for url: URL) {
         let standardized = url.standardizedFileURL
         let tasksToCancel = lock.withLock { () -> [Task<Void, Never>] in
-            for key in imageKeysByURL.removeValue(forKey: url) ?? [] {
+            for key in imageKeysByURL.removeValue(forKey: standardized) ?? [] {
                 cache.removeObject(forKey: key)
             }
-            for key in displayPreviewKeysByURL.removeValue(forKey: url) ?? [] {
+            for key in displayPreviewKeysByURL.removeValue(forKey: standardized) ?? [] {
                 displayPreviewCache.removeObject(forKey: key)
             }
-            for key in editedImageKeysByURL.removeValue(forKey: url) ?? [] {
+            for key in editedImageKeysByURL.removeValue(forKey: standardized) ?? [] {
                 editedCache.removeObject(forKey: key)
             }
-            for key in editedDisplayPreviewKeysByURL.removeValue(forKey: url) ?? [] {
+            for key in editedDisplayPreviewKeysByURL.removeValue(forKey: standardized) ?? [] {
                 editedDisplayPreviewCache.removeObject(forKey: key)
             }
             var toCancel = removePrefetchTasksLocked(for: url)
@@ -938,10 +940,10 @@ final class FullScreenImageCache: @unchecked Sendable {
     nonisolated func invalidateEditedImage(for url: URL) {
         let standardized = url.standardizedFileURL
         let tasksToCancel = lock.withLock { () -> [Task<Void, Never>] in
-            for key in editedImageKeysByURL.removeValue(forKey: url) ?? [] {
+            for key in editedImageKeysByURL.removeValue(forKey: standardized) ?? [] {
                 editedCache.removeObject(forKey: key)
             }
-            for key in editedDisplayPreviewKeysByURL.removeValue(forKey: url) ?? [] {
+            for key in editedDisplayPreviewKeysByURL.removeValue(forKey: standardized) ?? [] {
                 editedDisplayPreviewCache.removeObject(forKey: key)
             }
             var toCancel = removePrefetchTasksLocked(for: url)

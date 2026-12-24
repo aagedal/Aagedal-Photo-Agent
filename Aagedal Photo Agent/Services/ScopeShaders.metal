@@ -824,7 +824,7 @@ constant float xyRange = 0.90;
 // Spectral Locus Data (CIE 1931 2° observer, 5nm, 380–780nm)
 // ============================================================
 
-constant float2 spectralLocus[81] = {
+constant float2 spectralLocus[57] = {
     float2(0.1741, 0.0050), float2(0.1740, 0.0050), float2(0.1738, 0.0049),
     float2(0.1736, 0.0049), float2(0.1733, 0.0048), float2(0.1726, 0.0048),
     float2(0.1714, 0.0051), float2(0.1689, 0.0069), float2(0.1644, 0.0109),
@@ -844,16 +844,8 @@ constant float2 spectralLocus[81] = {
     float2(0.7300, 0.2700), float2(0.7311, 0.2689), float2(0.7320, 0.2680),
     float2(0.7327, 0.2673), float2(0.7334, 0.2666), float2(0.7340, 0.2660),
     float2(0.7344, 0.2656), float2(0.7346, 0.2654), float2(0.7347, 0.2653),
-    float2(0.7347, 0.2653), float2(0.7347, 0.2653), float2(0.7347, 0.2653),
-    float2(0.7347, 0.2653), float2(0.7347, 0.2653), float2(0.7347, 0.2653),
-    float2(0.7347, 0.2653), float2(0.7347, 0.2653), float2(0.7347, 0.2653),
-    float2(0.7347, 0.2653), float2(0.7347, 0.2653), float2(0.7347, 0.2653),
-    float2(0.7347, 0.2653), float2(0.7347, 0.2653), float2(0.7347, 0.2653),
-    float2(0.7347, 0.2653), float2(0.7347, 0.2653), float2(0.7347, 0.2653),
-    float2(0.7347, 0.2653), float2(0.7347, 0.2653), float2(0.7347, 0.2653),
-    float2(0.7347, 0.2653), float2(0.7347, 0.2653), float2(0.7347, 0.2653),
 };
-constant uint spectralLocusCount = 81;
+constant uint spectralLocusCount = 57;
 
 // ============================================================
 // Chromaticity Helpers
@@ -861,7 +853,9 @@ constant uint spectralLocusCount = 81;
 
 inline float distToSegment(float2 p, float2 a, float2 b) {
     float2 ab = b - a;
-    float t = clamp(dot(p - a, ab) / dot(ab, ab), 0.0, 1.0);
+    float lenSq = dot(ab, ab);
+    if (lenSq <= 1e-12) return length(p - a);
+    float t = clamp(dot(p - a, ab) / lenSq, 0.0, 1.0);
     return length(p - (a + t * ab));
 }
 

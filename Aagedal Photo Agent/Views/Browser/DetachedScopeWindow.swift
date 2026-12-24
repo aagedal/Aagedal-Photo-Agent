@@ -477,7 +477,7 @@ private struct DetachedDevelopScopeContentView: View {
                     showClippedGamut: scopeViewModel.showClippedGamut,
                     targetGamut: scopeViewModel.targetGamut.shaderIndex,
                     displayGamut: scopeViewModel.displayGamut.shaderIndex,
-                    isContinuouslyRendering: scopeViewModel.isDragMode,
+                    isContinuouslyRendering: scopeViewModel.isDragMode && visibility.isVisible,
                     coordinator: nil,
                     onRegisterCoordinator: { scopeViewModel.registerMetalCoordinator($0) },
                     onUnregisterCoordinator: { scopeViewModel.unregisterMetalCoordinator($0) }

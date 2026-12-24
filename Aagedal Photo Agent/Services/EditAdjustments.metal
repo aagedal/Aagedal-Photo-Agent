@@ -32,9 +32,10 @@ static half3 applyGlobal(half3 rgb,
 static half3 applySpatialDetail(half3 rgb,
                                 constant EditParams &params,
                                 texture2d<half, access::sample> source,
-                                float2 uv)
+                                float2 uv,
+                                bool inputInDrawableFrame)
 {
-    return half3(applySharedSpatialDetail(float3(rgb), params, source, uv));
+    return half3(applySharedSpatialDetail(float3(rgb), params, source, uv, inputInDrawableFrame));
 }
 
 /// Alpha-composites one watermark layer over the running color, "over"-blending in
@@ -184,7 +185,7 @@ kernel void editAdjustments(
             }
             rgb = applyGlobal(rgb, params, toneLUT, hslParams);
             if (params.activeFlags & ((1u << 8) | (1u << 9))) {
-                half3 detailed = applySpatialDetail(rgb, params, source, inputUV);
+                half3 detailed = applySpatialDetail(rgb, params, source, inputUV, inputInDrawableFrame);
                 rgb = mix(rgb, detailed, half(1.0 - clamp(spatialDetailProtection, 0.0, 1.0)));
             }
             rgb = applyFilmEmulation(rgb, source, inputUV, inputTextureSize, params);

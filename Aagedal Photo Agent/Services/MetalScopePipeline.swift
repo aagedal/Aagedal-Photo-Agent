@@ -69,10 +69,10 @@ final class MetalScopePipeline: @unchecked Sendable {
     nonisolated(unsafe) private let spectralBoundaryBuffer: MTLBuffer
 
     // Output texture (720×720, reused)
-    nonisolated(unsafe) private(set) var outputTexture: MTLTexture
+    nonisolated(unsafe) let outputTexture: MTLTexture
     /// Cached static CIE chromaticity diagram background (regenerated only when target/display gamut changes).
     nonisolated(unsafe) private let chromaticityBackgroundTexture: MTLTexture
-    private let bgCacheLock = NSLock()
+    private let encodeLock = NSLock()
     nonisolated(unsafe) private var cachedChromaticityKey: (targetGamut: UInt32, displayGamut: UInt32)?
     /// 1×1×1 zeroed R16Float texture array bound when no Brush/AI mask alpha array exists.
     nonisolated(unsafe) private let emptyBrushAlphaTexture: MTLTexture
@@ -219,27 +219,39 @@ final class MetalScopePipeline: @unchecked Sendable {
         drawable: CAMetalDrawable,
         drawableSize: CGSize
     ) -> Bool {
-        guard let commandBuffer = commandQueue.makeCommandBuffer() else { return false }
-        let ok = encodeScopeCompute(
-            commandBuffer: commandBuffer,
-            sourceTexture: sourceTexture,
-            editParamsBuffer: editParamsBuffer,
-            lutTexture: lutTexture,
-            colorLUTTexture: colorLUTTexture,
-            brushAlphaTexture: brushAlphaTexture,
-            maskBuffer: maskBuffer,
-            hslBuffer: hslBuffer,
-            orderBuffer: orderBuffer,
-            mode: mode,
-            scale: scale,
-            clipMode: clipMode,
-            targetGamut: targetGamut,
-            displayGamut: displayGamut,
-            cropLeft: cropLeft, cropTop: cropTop,
-            cropRight: cropRight, cropBottom: cropBottom
-        )
-        guard ok else { return false }
-        return encodeBlitToDrawable(commandBuffer: commandBuffer, drawable: drawable, drawableSize: drawableSize)
+        encodeLock.withLock {
+            guard let commandBuffer = commandQueue.makeCommandBuffer() else { return false }
+            var pendingChromaticityKey: (targetGamut: UInt32, displayGamut: UInt32)?
+            let ok = encodeScopeCompute(
+                commandBuffer: commandBuffer,
+                sourceTexture: sourceTexture,
+                editParamsBuffer: editParamsBuffer,
+                lutTexture: lutTexture,
+                colorLUTTexture: colorLUTTexture,
+                brushAlphaTexture: brushAlphaTexture,
+                maskBuffer: maskBuffer,
+                hslBuffer: hslBuffer,
+                orderBuffer: orderBuffer,
+                mode: mode,
+                scale: scale,
+                clipMode: clipMode,
+                targetGamut: targetGamut,
+                displayGamut: displayGamut,
+                cropLeft: cropLeft, cropTop: cropTop,
+                cropRight: cropRight, cropBottom: cropBottom,
+                pendingChromaticityKey: &pendingChromaticityKey
+            )
+            guard ok else { return false }
+            let committed = encodeBlitToDrawable(
+                commandBuffer: commandBuffer,
+                drawable: drawable,
+                drawableSize: drawableSize
+            )
+            if committed, let pendingChromaticityKey {
+                cachedChromaticityKey = pendingChromaticityKey
+            }
+            return committed
+        }
     }
 
     /// Offscreen compute-only entry point for deterministic tests and diagnostics.
@@ -259,42 +271,52 @@ final class MetalScopePipeline: @unchecked Sendable {
         targetGamut: UInt32 = 0,
         displayGamut: UInt32 = 0
     ) -> [UInt8]? {
-        guard let commandBuffer = commandQueue.makeCommandBuffer() else { return nil }
-        let ok = encodeScopeCompute(
-            commandBuffer: commandBuffer,
-            sourceTexture: sourceTexture,
-            editParamsBuffer: editParamsBuffer,
-            lutTexture: lutTexture,
-            colorLUTTexture: colorLUTTexture,
-            brushAlphaTexture: brushAlphaTexture,
-            maskBuffer: maskBuffer,
-            hslBuffer: hslBuffer,
-            orderBuffer: orderBuffer,
-            mode: mode,
-            scale: scale,
-            clipMode: clipMode,
-            targetGamut: targetGamut,
-            displayGamut: displayGamut,
-            cropLeft: 0, cropTop: 0, cropRight: 1, cropBottom: 1
-        )
-        guard ok else { return nil }
         let bytesPerRow = outputSize * 4
         let byteCount = bytesPerRow * outputSize
-        guard let readbackBuffer = device.makeBuffer(length: byteCount, options: .storageModeShared),
-              let blit = commandBuffer.makeBlitCommandEncoder() else { return nil }
-        blit.copy(
-            from: outputTexture,
-            sourceSlice: 0,
-            sourceLevel: 0,
-            sourceOrigin: MTLOrigin(x: 0, y: 0, z: 0),
-            sourceSize: MTLSize(width: outputSize, height: outputSize, depth: 1),
-            to: readbackBuffer,
-            destinationOffset: 0,
-            destinationBytesPerRow: bytesPerRow,
-            destinationBytesPerImage: byteCount
-        )
-        blit.endEncoding()
-        commandBuffer.commit()
+        guard let readbackBuffer = device.makeBuffer(length: byteCount, options: .storageModeShared) else {
+            return nil
+        }
+        let commandBuffer: MTLCommandBuffer? = encodeLock.withLock {
+            guard let commandBuffer = commandQueue.makeCommandBuffer() else { return nil }
+            var pendingChromaticityKey: (targetGamut: UInt32, displayGamut: UInt32)?
+            let ok = encodeScopeCompute(
+                commandBuffer: commandBuffer,
+                sourceTexture: sourceTexture,
+                editParamsBuffer: editParamsBuffer,
+                lutTexture: lutTexture,
+                colorLUTTexture: colorLUTTexture,
+                brushAlphaTexture: brushAlphaTexture,
+                maskBuffer: maskBuffer,
+                hslBuffer: hslBuffer,
+                orderBuffer: orderBuffer,
+                mode: mode,
+                scale: scale,
+                clipMode: clipMode,
+                targetGamut: targetGamut,
+                displayGamut: displayGamut,
+                cropLeft: 0, cropTop: 0, cropRight: 1, cropBottom: 1,
+                pendingChromaticityKey: &pendingChromaticityKey
+            )
+            guard ok, let blit = commandBuffer.makeBlitCommandEncoder() else { return nil }
+            blit.copy(
+                from: outputTexture,
+                sourceSlice: 0,
+                sourceLevel: 0,
+                sourceOrigin: MTLOrigin(x: 0, y: 0, z: 0),
+                sourceSize: MTLSize(width: outputSize, height: outputSize, depth: 1),
+                to: readbackBuffer,
+                destinationOffset: 0,
+                destinationBytesPerRow: bytesPerRow,
+                destinationBytesPerImage: byteCount
+            )
+            blit.endEncoding()
+            commandBuffer.commit()
+            if let pendingChromaticityKey {
+                cachedChromaticityKey = pendingChromaticityKey
+            }
+            return commandBuffer
+        }
+        guard let commandBuffer else { return nil }
         commandBuffer.waitUntilCompleted()
         guard commandBuffer.status == .completed else { return nil }
         let ptr = readbackBuffer.contents().assumingMemoryBound(to: UInt8.self)
@@ -317,7 +339,8 @@ final class MetalScopePipeline: @unchecked Sendable {
         targetGamut: UInt32,
         displayGamut: UInt32,
         cropLeft: Float, cropTop: Float,
-        cropRight: Float, cropBottom: Float
+        cropRight: Float, cropBottom: Float,
+        pendingChromaticityKey: inout (targetGamut: UInt32, displayGamut: UInt32)?
     ) -> Bool {
         let outW = UInt32(outputSize)
         let outH = UInt32(outputSize)
@@ -396,7 +419,8 @@ final class MetalScopePipeline: @unchecked Sendable {
                                      lutTexture: lutTexture, colorLUTTexture: colorLUTTexture,
                                      brushAlphaTexture: resolvedBrushAlpha,
                                      maskBuffer: maskBuffer,
-                                     hslBuffer: hslBuffer, orderBuffer: orderBuffer)
+                                     hslBuffer: hslBuffer, orderBuffer: orderBuffer,
+                                     pendingChromaticityKey: &pendingChromaticityKey)
         }
     }
 
@@ -606,7 +630,8 @@ final class MetalScopePipeline: @unchecked Sendable {
         brushAlphaTexture: MTLTexture,
         maskBuffer: MTLBuffer?,
         hslBuffer: MTLBuffer?,
-        orderBuffer: MTLBuffer?
+        orderBuffer: MTLBuffer?,
+        pendingChromaticityKey: inout (targetGamut: UInt32, displayGamut: UInt32)?
     ) -> Bool {
         let pixelCount = Int(params.outputWidth * params.outputHeight)
         let binBufferSize = pixelCount * 4 * MemoryLayout<UInt32>.size
@@ -616,14 +641,14 @@ final class MetalScopePipeline: @unchecked Sendable {
         let renderTG = MTLSize(width: 16, height: 16, depth: 1)
 
         // Step 0: Regenerate static CIE locus + gamut triangle background only when gamut toggles.
-        let needsBackgroundRebuild = bgCacheLock.withLock { () -> Bool in
-            if let cached = cachedChromaticityKey,
-               cached.targetGamut == params.targetGamut,
-               cached.displayGamut == params.displayGamut {
-                return false
-            }
-            cachedChromaticityKey = (params.targetGamut, params.displayGamut)
-            return true
+        // `encodeLock` is already held by the caller; commit the cache key only after `commandBuffer.commit()`.
+        let needsBackgroundRebuild: Bool
+        if let cached = cachedChromaticityKey,
+           cached.targetGamut == params.targetGamut,
+           cached.displayGamut == params.displayGamut {
+            needsBackgroundRebuild = false
+        } else {
+            needsBackgroundRebuild = true
         }
         if needsBackgroundRebuild {
             guard let bgEncoder = commandBuffer.makeComputeCommandEncoder() else { return false }
@@ -632,6 +657,7 @@ final class MetalScopePipeline: @unchecked Sendable {
             bgEncoder.setBytes(&scopeParams, length: MemoryLayout<ScopeParams>.stride, index: 0)
             bgEncoder.dispatchThreads(renderGrid, threadsPerThreadgroup: renderTG)
             bgEncoder.endEncoding()
+            pendingChromaticityKey = (params.targetGamut, params.displayGamut)
         }
 
         // Step 1: Clear

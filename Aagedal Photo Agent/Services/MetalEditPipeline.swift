@@ -48,6 +48,7 @@ nonisolated final class MetalPipelineStateCache: @unchecked Sendable {
             "waveformRender",
             "paradeRender",
             "vectorscopeRender",
+            "chromaticityBackground",
             "chromaticityRender",
             "scopeFindMaxCount",
         ]
@@ -2481,8 +2482,11 @@ final class MetalEditPipeline: @unchecked Sendable {
         var flags: UInt32 = 0
 
         guard let settings else {
-            // No settings → the chain is just the (no-op) global node; drop any brush alpha
-            // and watermark textures.
+            // No settings → the chain is just the (no-op) global node; drop any brush alpha,
+            // watermark textures, and stale HSL adjustments so prior photo edits never bleed.
+            if let hslBuffer = hslBufferHandle.resource {
+                hslBuffer.contents().bindMemory(to: HSLParams.self, capacity: 1).pointee = HSLParams()
+            }
             refreshBrushAlpha([], size: MTLSize(width: 0, height: 0, depth: 0))
             refreshWatermarkParams([], imageSize: MTLSize(width: 0, height: 0, depth: 0))
             activeDisplayWatermarkLayers = []
@@ -2839,6 +2843,8 @@ final class MetalEditPipeline: @unchecked Sendable {
         params.orderCount = UInt32(orderEntries.count)
         let globalAnonymizerActive = flags & (1 << 5) != 0
         let globalFilmSpatialActive = settings.filmEmulation?.hasSpatialEffects ?? false
+        let globalDetailNeedsUpstreamPass = (flags & ((1 << 8) | (1 << 9))) != 0
+            && orderEntries.first != EditRenderPassPlanner.globalOrderSentinel
         if globalAnonymizerActive,
            params.anonymizerBlackOut > 0.5,
            let globalIndex = orderEntries.firstIndex(of: EditRenderPassPlanner.globalOrderSentinel) {
@@ -2852,7 +2858,7 @@ final class MetalEditPipeline: @unchecked Sendable {
         } else {
             replaceRenderPassPlan(with: EditRenderPassPlanner.makePlan(
                 orderEntries: orderEntries,
-                globalSpatialEffectsActive: globalAnonymizerActive || globalFilmSpatialActive,
+                globalSpatialEffectsActive: globalAnonymizerActive || globalFilmSpatialActive || globalDetailNeedsUpstreamPass,
                 anonymizerMaskIndices: anonymizerMaskIndices,
                 globalRedact: globalRedact,
                 maskRedact: maskRedact
@@ -4174,23 +4180,16 @@ final class MetalEditPipeline: @unchecked Sendable {
             let right = max(displayCrop.left ?? 0, displayCrop.right ?? 1)
             let top = min(displayCrop.top ?? 0, displayCrop.bottom ?? 1)
             let bottom = max(displayCrop.top ?? 0, displayCrop.bottom ?? 1)
-            let imgW = Double(source.width)
-            let imgH = Double(source.height)
-            let actualW = max(right - left, 0.0001) * imgW
-            let actualH = max(bottom - top, 0.0001) * imgH
+            let vpW = max(right - left, 0.0001)
+            let vpH = max(bottom - top, 0.0001)
             let centerX = (left + right) / 2
             let centerY = (top + bottom) / 2
             let radians = (displayCrop.angle ?? 0) * .pi / 180.0
-            let fitScale = min(Double(outputWidth) / max(actualW, 1), Double(outputHeight) / max(actualH, 1))
-            let vpW = Double(outputWidth) / max(fitScale, 0.0001) / imgW
-            let vpH = Double(outputHeight) / max(fitScale, 0.0001) / imgH
-            let cropHalfX = (actualW * fitScale) / (2 * Double(outputWidth))
-            let cropHalfY = (actualH * fitScale) / (2 * Double(outputHeight))
-            snapshotParams.viewportOrigin = SIMD2<Float>(Float(centerX - vpW / 2), Float(centerY - vpH / 2))
+            snapshotParams.viewportOrigin = SIMD2<Float>(Float(left), Float(top))
             snapshotParams.viewportSize = SIMD2<Float>(Float(vpW), Float(vpH))
             snapshotParams.viewportCenter = SIMD2<Float>(Float(centerX), Float(centerY))
             snapshotParams.viewportRotation = Float(radians)
-            snapshotParams.cropHalfExtent = SIMD2<Float>(Float(cropHalfX), Float(cropHalfY))
+            snapshotParams.cropHalfExtent = SIMD2<Float>(0.5, 0.5)
             snapshotParams.watermarkFrame = 1
         } else {
             snapshotParams.viewportOrigin = .zero
@@ -4266,7 +4265,7 @@ final class MetalEditPipeline: @unchecked Sendable {
             intent: .defaultIntent
         ) else { return nil }
 
-        if #available(macOS 15.0, *), peakHeadroom > 1.0 {
+        if #available(macOS 15.0, *), isHDR, peakHeadroom > 1.0 {
             return CGImageCreateCopyWithContentHeadroom(peakHeadroom, cgImage) ?? cgImage
         }
         return cgImage
@@ -5214,6 +5213,18 @@ final class MetalEditPipeline: @unchecked Sendable {
                 cropBottom: bottom,
                 angleDegrees: crop.angle ?? 0
             )
+            // Exact-size offscreen crop outputs must fill every edge pixel without
+            // aspect-fit letterbox rounding clipping the outermost row or column.
+            ptr.pointee.viewportOrigin = SIMD2<Float>(Float(left), Float(top))
+            ptr.pointee.viewportSize = SIMD2<Float>(
+                Float(max(right - left, 0.0001)),
+                Float(max(bottom - top, 0.0001))
+            )
+            ptr.pointee.viewportCenter = SIMD2<Float>(
+                Float((left + right) / 2),
+                Float((top + bottom) / 2)
+            )
+            ptr.pointee.cropHalfExtent = SIMD2<Float>(0.5, 0.5)
             ptr.pointee.sourceSize = SIMD2<Float>(Float(width), Float(height))
             ptr.pointee.drawableSize = SIMD2<Float>(Float(outputWidth), Float(outputHeight))
         } else {

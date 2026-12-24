@@ -171,7 +171,8 @@ nonisolated enum EditedImageRenderer {
                 .applyOrientationProperty: true,
                 .toneMapHDRtoSDR: false
             ]
-            if outputIsHDR || !sdrOutputUsesBaseRendition(of: cameraRaw) {
+            if (outputIsHDR || !sdrOutputUsesBaseRendition(of: cameraRaw))
+                && FullScreenImageCache.usesAdaptiveHDRExpansion(for: sourceURL) {
                 options[.expandToHDR] = true
             }
             guard let ciImage = CIImage(contentsOf: sourceURL, options: options) else {
