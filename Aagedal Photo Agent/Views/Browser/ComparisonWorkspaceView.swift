@@ -1031,6 +1031,10 @@ private struct ComparisonImagePane: View {
     @State private var inputWindow = WorkspaceEventWindowReference()
 
     var body: some View {
+        let _ = {
+            inputBox.onFocus = onFocus
+            inputBox.onViewportChange = onViewportChange
+        }()
         GeometryReader { proxy in
             let paneGeometry = ComparisonPaneGeometry(
                 displayedPixelSize: CGSize(width: image.width, height: image.height),
@@ -1194,8 +1198,8 @@ private struct ComparisonImagePane: View {
             guard event.phase != [] || event.momentumPhase == [] else { return event }
             let delta = event.scrollingDeltaY
             guard abs(delta) > 0.01 else { return event }
-            onFocus()
-            onViewportChange(
+            box.onFocus?()
+            box.onViewportChange?(
                 zoomedViewport(
                     viewport,
                     by: exp(delta * 0.01),
@@ -1208,6 +1212,8 @@ private struct ComparisonImagePane: View {
     }
 
     private func removeScrollEventMonitor() {
+        inputBox.onFocus = nil
+        inputBox.onViewportChange = nil
         guard let scrollEventMonitor else { return }
         NSEvent.removeMonitor(scrollEventMonitor)
         self.scrollEventMonitor = nil
@@ -1239,6 +1245,9 @@ private struct WipeComparisonPane: View {
     @State private var inputWindow = WorkspaceEventWindowReference()
 
     var body: some View {
+        let _ = {
+            inputBox.onViewportChange = onViewportChange
+        }()
         GeometryReader { proxy in
             let rect = CGRect(origin: .zero, size: proxy.size)
             let leftGeometry = ComparisonPaneGeometry(
@@ -1482,7 +1491,7 @@ private struct WipeComparisonPane: View {
             guard event.phase != [] || event.momentumPhase == [] else { return event }
             let delta = event.scrollingDeltaY
             guard abs(delta) > 0.01 else { return event }
-            onViewportChange(
+            box.onViewportChange?(
                 zoomedViewport(
                     viewport,
                     by: exp(delta * 0.01),
@@ -1496,6 +1505,7 @@ private struct WipeComparisonPane: View {
     }
 
     private func removeScrollEventMonitor() {
+        inputBox.onViewportChange = nil
         guard let scrollEventMonitor else { return }
         NSEvent.removeMonitor(scrollEventMonitor)
         self.scrollEventMonitor = nil
@@ -1509,6 +1519,8 @@ private final class ComparisonPaneInputBox {
     var pointerLocation: CGPoint?
     var latestGeometry: ComparisonPaneGeometry?
     var latestViewport: ViewportState?
+    var onFocus: (() -> Void)?
+    var onViewportChange: ((ViewportState) -> Void)?
 }
 
 @MainActor
@@ -1517,6 +1529,7 @@ private final class ComparisonOverlayInputBox {
     var latestGeometries: [ComparisonPane: ComparisonPaneGeometry] = [:]
     var latestViewports: [ComparisonPane: ViewportState] = [:]
     var latestFocusedPane: ComparisonPane = .left
+    var onViewportChange: ((ViewportState, ComparisonPane) -> Void)?
 }
 
 private struct ComparisonImageLayer: View {

@@ -1950,32 +1950,6 @@ struct EditWorkspaceView: View {
                         }
                     }
             )
-            .onAppear {
-                let monitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { event in
-                    guard keyboardWindow.admitsInput(in: event.window),
-                          isCursorOverPreview else { return event }
-                    // Only handle direct scroll input, ignore momentum to avoid drift
-                    guard event.phase != [] || event.momentumPhase == [] else { return event }
-                    let delta = event.scrollingDeltaY
-                    guard abs(delta) > 0.01 else { return event }
-
-                    if showCropControls {
-                        let zoomFactor = EditZoomBehavior.cropScrollZoomFactor(forDelta: delta)
-                        let newScale = (cropZoomScale * zoomFactor).clamped(to: 0.25...3.0)
-                        cropZoomScale = newScale
-                        lastCropZoomScale = newScale
-                    } else {
-                        handleEditScrollZoom(delta: delta, event: event)
-                    }
-                    return nil
-                }
-                if let monitor {
-                    workspaceInput.installScrollMonitor(monitor) { NSEvent.removeMonitor($0) }
-                }
-            }
-            .onDisappear {
-                workspaceInput.removeScrollMonitor()
-            }
         }
     }
 
@@ -3678,6 +3652,29 @@ struct EditWorkspaceView: View {
         }
         if let keyMonitor {
             workspaceInput.installKeyMonitor(keyMonitor) { NSEvent.removeMonitor($0) }
+        }
+        // Install scroll-wheel zoom here right after `workspaceInput.beginWorkspace()` so it
+        // can never race with child `previewPane.onAppear` ordering and be discarded.
+        let scrollMonitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [self] event in
+            guard keyboardWindow.admitsInput(in: event.window),
+                  isCursorOverPreview else { return event }
+            // Only handle direct scroll input, ignore momentum to avoid drift
+            guard event.phase != [] || event.momentumPhase == [] else { return event }
+            let delta = event.scrollingDeltaY
+            guard abs(delta) > 0.01 else { return event }
+
+            if showCropControls {
+                let zoomFactor = EditZoomBehavior.cropScrollZoomFactor(forDelta: delta)
+                let newScale = (cropZoomScale * zoomFactor).clamped(to: 0.25...3.0)
+                cropZoomScale = newScale
+                lastCropZoomScale = newScale
+            } else {
+                handleEditScrollZoom(delta: delta, event: event)
+            }
+            return nil
+        }
+        if let scrollMonitor {
+            workspaceInput.installScrollMonitor(scrollMonitor) { NSEvent.removeMonitor($0) }
         }
         // ⌘D and ⌥V stay Develop's hold and paste gestures only where handleKeyEvent takes them.
         // The process-wide registry keeps this closure until disappear, so it holds only what

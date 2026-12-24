@@ -86,6 +86,10 @@ fileprivate class ZoomController {
     /// `.onAppear` closures).
     var isHoldingDisableEdits = false
     var isHoldingBefore = false
+    /// Marked true by `FullScreenPresenter.closeFullScreen()` once shared cache teardown
+    /// has already run synchronously, so the deferred `NSHostingView` teardown cannot wipe
+    /// caches started by a rapidly reopened Full Screen or Compare session.
+    @ObservationIgnored var isClosing = false
 
     @ObservationIgnored var toggleZoomAction: ((CGPoint) -> Void)?
     @ObservationIgnored var scrollZoomAction: ((CGFloat, CGPoint) -> Void)?
@@ -1625,9 +1629,11 @@ struct FullScreenImageView: View {
             currentImage = nil
             originalCGImage = nil
             videoController.stop()
-            imageCache.cancelForegroundEditedPreview()
-            imageCache.clearFullRes()
-            imageCache.cancelAllPrefetch()
+            if zoomController?.isClosing != true {
+                imageCache.cancelForegroundEditedPreview()
+                imageCache.clearFullRes()
+                imageCache.cancelAllPrefetch()
+            }
         }
         // Opened on a multi-selection, the arrows step through the selected photos only and
         // keep the set; at either end they stop.
@@ -4942,9 +4948,19 @@ struct FullScreenPresenter: ViewModifier {
         presenterState.returnWindow = nil
         presenterState.previousFirstResponder = nil
         presenterState.previousPresentationOptions = nil
+        presenterState.zoomController?.isClosing = true
         presenterState.zoomController?.clearActions()
         presenterState.zoomController = nil
         presenterState.dismissalShouldRestoreFocus = true
+
+        // Cancel shared full-screen image cache work synchronously BEFORE `onDismissed` so a
+        // rapid reopen or Full Screen → Compare transition starts cleanly and is never wiped
+        // by the deferred `NSHostingView` teardown below.
+        let imageCache = viewModel.fullScreenImageCache
+        imageCache.cancelForegroundEditedPreview()
+        imageCache.clearFullRes()
+        imageCache.cancelAllPrefetch()
+        imageCache.cancelSpeculativeFitWarm()
 
         if let savedPresentationOptions, !NSApp.presentationOptions.contains(.fullScreen) {
             NSApp.presentationOptions = savedPresentationOptions
@@ -4955,6 +4971,10 @@ struct FullScreenPresenter: ViewModifier {
         // Hide the overlay immediately and restore the host window + first responder BEFORE
         // tearing down the NSHostingView/SwiftUI graph, so exit feels instantaneous (<1 frame).
         windowToClose.onDismiss = nil
+        windowToClose.onToggleVideoPlayPause = nil
+        windowToClose.onToggleVideoMute = nil
+        windowToClose.onStepVideoFrame = nil
+        windowToClose.onSeekVideo = nil
         windowToClose.orderOut(nil)
         viewModel.fullScreenFaceContext = nil
 

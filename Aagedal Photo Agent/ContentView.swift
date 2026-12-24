@@ -1800,6 +1800,7 @@ struct ContentView: View {
                     settingsViewModel: settingsViewModel,
                     deadlineProfile: MainViewMode.isDeadlineAvailable ? deadlineProfileLibrary.selectedProfile : nil,
                     initialFocusedField: pendingDeadlineCaptionField,
+                    isOverlayPresented: isShowingTemplatePalette,
                     onApplyTemplate: { mode in
                         captionTemplateModeOverride = mode
                         isShowingTemplatePalette = true

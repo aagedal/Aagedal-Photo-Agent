@@ -43,15 +43,19 @@ enum KeyboardShortcutAlternateDispatcher {
               !(command.hasDevelopContextOverride(for: chord) && developGestureOwners.values.contains { $0(event, chord) }),
               !keyboardTextInputState(in: event.window).imeHasMarkedText,
               let menu, let (owner, index) = item(for: command, matching: primary, in: menu) else { return false }
+        let targetItem = owner.items[index]
         // A disabled item leaves the event to AppKit, which offers it to the key window
         // itself; asking the window here as well would run its key equivalents twice.
         owner.update()
-        guard owner.items[index].isEnabled else { return false }
+        let liveIndex = owner.index(of: targetItem)
+        guard liveIndex >= 0, targetItem.isEnabled else { return false }
         // AppKit offers a menu key to the key window (a sheet, a button's key equivalent)
         // before the menu; an alternate takes the same order.
         if let window = event.window, window.performKeyEquivalent(with: event) { return true }
         if event.isARepeat { return true }
-        owner.performActionForItem(at: index)
+        let invokeIndex = owner.index(of: targetItem)
+        guard invokeIndex >= 0, targetItem.isEnabled else { return true }
+        owner.performActionForItem(at: invokeIndex)
         return true
     }
 
