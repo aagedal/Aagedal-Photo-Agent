@@ -92,6 +92,8 @@ enum MetadataFieldKey: String, Sendable, CaseIterable {
     case crsSDRBlend
     case crsToneCurveName2012
     case aaphotoGlobalDensity
+    case aaphotoHighlightReconstruction
+    case aaphotoRAWDecodeProfile
     case aaphotoFilmGrain
     case aaphotoFilmGrainCoarseness
     case aaphotoFilmHalation

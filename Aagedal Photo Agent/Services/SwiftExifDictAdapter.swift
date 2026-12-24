@@ -335,6 +335,14 @@ extension ImageMetadata {
                                        property: MetadataDictKey.globalDensity) {
                 dict[MetadataDictKey.globalDensity] = v
             }
+            if let v = xmp.simpleValue(namespace: aaphotoNamespaceURI,
+                                       property: MetadataDictKey.highlightReconstruction) {
+                dict[MetadataDictKey.highlightReconstruction] = v
+            }
+            if let v = xmp.simpleValue(namespace: aaphotoNamespaceURI,
+                                       property: MetadataDictKey.rawDecodeProfile) {
+                dict[MetadataDictKey.rawDecodeProfile] = v
+            }
             for property in [
                 MetadataDictKey.filmGrain,
                 MetadataDictKey.filmGrainCoarseness,

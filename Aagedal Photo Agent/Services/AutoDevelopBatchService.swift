@@ -417,7 +417,8 @@ nonisolated struct AutoDevelopBatchService: Sendable {
             guard let raw = await DevelopSourceDecodeService.shared.loadRAW(
                 from: target.url,
                 maxPixelSize: analysisMaxPixelSize,
-                targetOrientation: targetOrientation
+                targetOrientation: targetOrientation,
+                decodeProfile: target.existingCameraRaw?.rawDecodeProfile
             ) else {
                 throw AutoDevelopBatchError.decodeFailed
             }

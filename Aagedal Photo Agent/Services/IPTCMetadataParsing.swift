@@ -124,6 +124,10 @@ nonisolated enum MetadataDictKey {
     static let embeddedRedactionsReviewed = "EmbeddedRedactionsReviewed"
     /// App-private (aaphoto namespace): global density render adjustment.
     static let globalDensity = "GlobalDensity"
+    /// App-private (aaphoto namespace): scene-referred linear highlight reconstruction (0...100).
+    static let highlightReconstruction = "HighlightReconstruction"
+    /// App-private (aaphoto namespace): per-image RAW decode profile override ("camera" / "linear").
+    static let rawDecodeProfile = "RAWDecodeProfile"
     static let filmGrain = "FilmGrain"
     static let filmGrainCoarseness = "FilmGrainCoarseness"
     static let filmHalation = "FilmHalation"
@@ -543,6 +547,17 @@ nonisolated func parseMaskGroupBasedCorrections(_ value: Any?) -> ParsedMaskCorr
             continue
         }
 
+        // Linear gradient: a single Mask/Gradient with FullX/FullY/ZeroX/ZeroY.
+        if let firstMask, maskArray?.count == 1, what == "Mask/Gradient",
+           let gradient = parseLinearGradientGeometry(firstMask) {
+            let inverted = parseBoolValue(crsMaskField(firstMask, "MaskInverted")) ?? false
+            var mask = makeMaskAdjustment(corr: corr, name: name, active: active, amount: amount,
+                                          inverted: inverted, geometry: EllipseMaskGeometry())
+            mask.linearGradient = gradient
+            result.masks.append(mask)
+            continue
+        }
+
         // Ellipse (radial): a single Mask/CircularGradient with parseable corner fields.
         if let firstMask, maskArray?.count == 1, what == "Mask/CircularGradient",
            let geometry = parseEllipseGeometry(firstMask) {
@@ -641,6 +656,17 @@ nonisolated private func parseEllipseGeometry(_ maskDict: [String: Any]) -> Elli
     return geometry
 }
 
+/// Decode ACR `Mask/Gradient` into `LinearGradientMaskGeometry`.
+nonisolated private func parseLinearGradientGeometry(_ maskDict: [String: Any]) -> LinearGradientMaskGeometry? {
+    guard let fullX = parseDoubleValue(crsMaskField(maskDict, "FullX")),
+          let fullY = parseDoubleValue(crsMaskField(maskDict, "FullY")),
+          let zeroX = parseDoubleValue(crsMaskField(maskDict, "ZeroX")),
+          let zeroY = parseDoubleValue(crsMaskField(maskDict, "ZeroY")),
+          fullX.isFinite, fullY.isFinite, zeroX.isFinite, zeroY.isFinite
+    else { return nil }
+    return LinearGradientMaskGeometry(startX: fullX, startY: fullY, endX: zeroX, endY: zeroY)
+}
+
 /// Decode an additive `Mask/Aggregate` into `BrushMaskGeometry`. Each `Mask/Paint` sub-mask
 /// becomes one `BrushStroke`. Returns nil for an opaque erase-brush aggregate (`MaskBrushTable`,
 /// no decodable `Masks`) or any sub-mask that isn't a parseable `Mask/Paint`, so the caller
@@ -714,6 +740,27 @@ nonisolated private func makeMaskAdjustment(corr: [String: Any], name: String, a
     let vibrance = parsePercentInt(crsMaskField(corr, "LocalVibrance"))
     let temperature = parseDoubleValue(crsMaskField(corr, "LocalTemperature")).map { $0 * 100 }
     let tint = parseDoubleValue(crsMaskField(corr, "LocalTint")).map { $0 * 100 }
+    let dehaze = parsePercentInt(crsMaskField(corr, "LocalDehaze"))
+
+    let luminanceRange: LuminanceRangeMask? = {
+        let minLum = parseDoubleValue(aaphotoMaskField(corr, "LumRangeMin"))
+        let maxLum = parseDoubleValue(aaphotoMaskField(corr, "LumRangeMax"))
+        let featherLow = parseDoubleValue(aaphotoMaskField(corr, "LumRangeFeatherLow"))
+        let featherHigh = parseDoubleValue(aaphotoMaskField(corr, "LumRangeFeatherHigh"))
+        guard minLum != nil || maxLum != nil || featherLow != nil || featherHigh != nil else {
+            return nil
+        }
+        let range = LuminanceRangeMask(
+            minLuminance: minLum ?? 0.0,
+            maxLuminance: maxLum ?? 1.0,
+            featherLow: featherLow ?? 0.1,
+            featherHigh: featherHigh ?? 0.1
+        ).clamped()
+        return range.isFullRange ? nil : range
+    }()
+
+    let linkedMaskID = (aaphotoMaskField(corr, "LinkedMaskID") as? String)
+        .flatMap { UUID(uuidString: $0) }
 
     // App-private (aaphoto namespace): Anonymizer isn't a real ACR concept, so it's a
     // sibling field on the correction rather than a `crs:Local*` property.
@@ -800,6 +847,8 @@ nonisolated private func makeMaskAdjustment(corr: [String: Any], name: String, a
         fullFrame: fullFrame ? true : nil,
         colorTransform: colorTransform,
         aiMask: aiMask,
+        luminanceRange: luminanceRange,
+        linkedMaskID: linkedMaskID,
         exposure: exposure.flatMap { abs($0) < 0.001 ? nil : $0 },
         contrast: contrast.flatMap { $0 == 0 ? nil : $0 },
         highlights: highlights.flatMap { $0 == 0 ? nil : $0 },
@@ -810,6 +859,7 @@ nonisolated private func makeMaskAdjustment(corr: [String: Any], name: String, a
         vibrance: vibrance.flatMap { $0 == 0 ? nil : $0 },
         temperature: temperature.flatMap { abs($0) < 0.01 ? nil : $0 },
         tint: tint.flatMap { abs($0) < 0.01 ? nil : $0 },
+        dehaze: dehaze.flatMap { $0 == 0 ? nil : $0 },
         anonymizer: anonymizer
     )
     // Stable identity across reloads: the writer stores the mask's UUID (dashes stripped) as
@@ -888,8 +938,19 @@ nonisolated func encodeMaskGroupBasedCorrections(_ masks: [MaskAdjustment]) -> [
     masks.enumerated().map { index, mask in
         let correctionFields = encodeCorrectionFields(mask)
         let appPrivateFields = encodeMaskAppPrivateFields(mask)
+        let shape = mask.resolvedMaskShape(in: masks)
 
-        if mask.aiMask?.isValid == true {
+        if shape.aiMask?.isValid == true {
+            // AI + brush refinement: persist the brush strokes as ACR Mask/Aggregate while
+            // `appPrivateFields` carries the AI matte, so both round-trip cleanly.
+            if let brush = shape.brush, !brush.isEmpty {
+                return ACRMaskCorrection(
+                    correctionFields: correctionFields,
+                    maskFields: [],
+                    appPrivateFields: appPrivateFields,
+                    correctionMasks: encodeBrushCorrectionMasks(brush, name: mask.name, inverted: mask.inverted)
+                )
+            }
             return ACRMaskCorrection(
                 correctionFields: correctionFields,
                 maskFields: [],
@@ -902,7 +963,15 @@ nonisolated func encodeMaskGroupBasedCorrections(_ masks: [MaskAdjustment]) -> [
             )
         }
 
-        if let brush = mask.brush {
+        if let gradient = shape.linearGradient {
+            return ACRMaskCorrection(
+                correctionFields: correctionFields,
+                maskFields: encodeLinearGradientMaskFields(gradient, inverted: mask.inverted, index: index),
+                appPrivateFields: appPrivateFields
+            )
+        }
+
+        if let brush = shape.brush {
             return ACRMaskCorrection(
                 correctionFields: correctionFields,
                 maskFields: [],
@@ -911,12 +980,35 @@ nonisolated func encodeMaskGroupBasedCorrections(_ masks: [MaskAdjustment]) -> [
             )
         }
 
+        var ellipseMask = mask
+        ellipseMask.geometry = shape.geometry
         return ACRMaskCorrection(
             correctionFields: correctionFields,
-            maskFields: encodeEllipseMaskFields(mask, index: index),
+            maskFields: encodeEllipseMaskFields(ellipseMask, index: index),
             appPrivateFields: appPrivateFields
         )
     }
+}
+
+/// The single `Mask/Gradient` struct fields for a linear gradient mask.
+nonisolated private func encodeLinearGradientMaskFields(
+    _ gradient: LinearGradientMaskGeometry,
+    inverted: Bool,
+    index: Int
+) -> [(name: String, value: String)] {
+    [
+        ("What", "Mask/Gradient"),
+        ("FullX", acrNum(gradient.startX)),
+        ("FullY", acrNum(gradient.startY)),
+        ("ZeroX", acrNum(gradient.endX)),
+        ("ZeroY", acrNum(gradient.endY)),
+        ("MaskActive", "true"),
+        ("MaskBlendMode", "0"),
+        ("MaskInverted", inverted ? "true" : "false"),
+        ("MaskName", "Linear Gradient \(index + 1)"),
+        ("MaskSyncID", newMaskSyncID()),
+        ("MaskValue", "1"),
+    ]
 }
 
 /// A fresh ACR-style sync ID (a UUID with the hyphens stripped).
@@ -1053,7 +1145,7 @@ nonisolated private func encodeCorrectionFields(_ mask: MaskAdjustment) -> [(nam
         ("LocalLuminanceNoise", "0"),
         ("LocalMoire", "0"),
         ("LocalDefringe", "0"),
-        ("LocalDehaze", "0"),
+        ("LocalDehaze", acrNum(Double(mask.dehaze ?? 0) / 100.0)),
         ("LocalTexture", "0"),
         ("LocalHue", "0"),
         ("LocalToningHue", "0"),
@@ -1105,6 +1197,15 @@ nonisolated private func encodeMaskAppPrivateFields(_ mask: MaskAdjustment) -> [
             appPrivateFields.append(("AIMaskSize", size.rawValue))
         }
         appPrivateFields.append(("AIMaskPNG", aiMask.pngData.base64EncodedString()))
+    }
+    if let linkedID = mask.linkedMaskID, linkedID != mask.id {
+        appPrivateFields.append(("LinkedMaskID", linkedID.uuidString))
+    }
+    if let range = mask.luminanceRange?.clamped(), !range.isFullRange {
+        appPrivateFields.append(("LumRangeMin", acrNum(range.minLuminance)))
+        appPrivateFields.append(("LumRangeMax", acrNum(range.maxLuminance)))
+        appPrivateFields.append(("LumRangeFeatherLow", acrNum(range.featherLow)))
+        appPrivateFields.append(("LumRangeFeatherHigh", acrNum(range.featherHigh)))
     }
     appPrivateFields.append(contentsOf: AnonymizerXMP.fields(for: mask.anonymizer))
     return appPrivateFields
@@ -1220,6 +1321,12 @@ nonisolated func iptcMetadataFromDict(_ dict: [String: Any]) -> IPTCMetadata {
         sharpness: parseIntValue(dict[MetadataDictKey.crsSharpness]),
         clarity2012: parseIntValue(dict[MetadataDictKey.crsClarity2012]),
         dehaze: parseIntValue(dict[MetadataDictKey.crsDehaze]),
+        highlightReconstruction: parseIntValue(dict[MetadataDictKey.highlightReconstruction]).flatMap {
+            let clamped = min(max($0, 0), 100)
+            return clamped > 0 ? clamped : nil
+        },
+        rawDecodeProfile: (dict[MetadataDictKey.rawDecodeProfile] as? String)
+            .flatMap { RAWDecodeProfile(storedRawValue: $0.trimmingCharacters(in: .whitespacesAndNewlines)) },
         hasSettings: parseBoolValue(dict[MetadataDictKey.crsHasSettings]),
         crop: cropValue,
         hdrEditMode: parseIntValue(dict[MetadataDictKey.crsHDREditMode]),

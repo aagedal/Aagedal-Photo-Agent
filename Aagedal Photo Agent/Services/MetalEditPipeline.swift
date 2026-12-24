@@ -35,11 +35,11 @@ nonisolated final class MetalPipelineStateCache: @unchecked Sendable {
         ["editAdjustments"]
         + RedactKernel.allCases.map(\.functionName)
         + [
-            "maskOverlay",
             "stampBrush",
             "clearBrushAlpha",
             "clearBrushRegion",
             "compositeBrushStroke",
+            "compositeBrushStrokeFromBase",
             "blitRasterMask",
             "waveformAccumulate",
             "paradeAccumulate",
@@ -204,14 +204,20 @@ struct MaskParams {
     var blacks: Float = 0
     var saturation: Float = 1
     var vibrance: Float = 0
-    var activeFlags: UInt32 = 0  // bit8=anonymizer, bit9=temperature, bit10=tint; see EditAdjustments.metal MaskParams
+    var activeFlags: UInt32 = 0  // bit8=anonymizer, bit9=temperature, bit10=tint, bit11=dehaze, bit12=luminanceRange
     var anonymizerAmount: Float = 0
     var anonymizerBlackOut: Float = 0
     var temperature: Float = 0
     var tint: Float = 0
     var cornerRadius: Float = 1 // 1 = ACR ellipse, 0 = Photo Agent rectangle
-    var maskType: UInt32 = 0   // 0 = ellipse, 1 = raster alpha, 2 = full-frame
-    var brushLayer: UInt32 = 0 // slice into the brush alpha array (maskType == 1 only)
+    var maskType: UInt32 = 0   // 0 = ellipse, 1 = raster alpha, 2 = full-frame, 3 = color transform, 4 = linear gradient
+    var brushLayer: UInt32 = 0 // slice into the brush alpha array (maskType == 1) or color LUTs (maskType == 3)
+    var dehaze: Float = 0
+    var lumMin: Float = 0
+    var lumMax: Float = 1
+    var lumFeatherLow: Float = 0.1
+    var lumFeatherHigh: Float = 0.1
+    var _padMask0: Float = 0
 }
 
 /// GPU brush-dab parameters matching the Metal `BrushDabParams` struct. One dispatch per dab,
@@ -247,6 +253,14 @@ nonisolated enum OffscreenRenderLane: Sendable {
 nonisolated enum MaskAlphaSource: Sendable, Equatable {
     case brush(BrushMaskGeometry)
     case ai(AIMaskGeometry)
+    case aiWithBrush(AIMaskGeometry, BrushMaskGeometry)
+
+    var aiMask: AIMaskGeometry? {
+        switch self {
+        case .brush: return nil
+        case .ai(let mask), .aiWithBrush(let mask, _): return mask
+        }
+    }
 }
 
 nonisolated struct ParsedCubeLUT: Sendable, Equatable {
@@ -585,11 +599,11 @@ struct EditParams {
     var sharpness: Float = 0
     var clarity: Float = 0
     var dehaze: Float = 0
-    var _padDetail: Float = 0
+    var globalPositiveEV: Float = 0
 
     var whiteBalanceMatrix: simd_float3x3 = matrix_identity_float3x3
 
-    var activeFlags: UInt32 = 0  // bit0=toneLUT, bit1=vibrance, bit2=saturation, bit3=whiteBalance, bit4=hdrMode, bit5=anonymizer, bit6=globalDensity, bit7=sourceHeadroom, bit8=sharpness, bit9=clarity, bit10=dehaze
+    var activeFlags: UInt32 = 0  // bit0=toneLUT, bit1=vibrance, bit2=saturation, bit3=whiteBalance, bit4=hdrMode, bit5=anonymizer, bit6=globalDensity, bit7=sourceHeadroom, bit8=sharpness, bit9=clarity, bit10=dehaze, bit11=highlightReconstruction
     var maskCount: UInt32 = 0
 
     var scale: SIMD2<Float> = .zero
@@ -646,7 +660,7 @@ struct EditParams {
     var filmVignette: Float = 0
     var filmEdgeBlur: Float = 0
     var filmGrainCoarseness: Float = 0
-    var _padFilm1: Float = 0
+    var highlightReconstruction: Float = 0
     var _padFilm2: Float = 0
 }
 
@@ -726,22 +740,25 @@ nonisolated final class MTLTextureWrapper: @unchecked Sendable {
     let texture: MTLTexture
     let neutralTemperature: Float
     let neutralTint: Float
-    /// Orientation baked into the pixels and the decode size requested for them. A precached
-    /// texture is promoted in place of the foreground decode only when both match the request.
+    /// Orientation, decode size, and RAW decode profile baked into the pixels. A precached
+    /// texture is promoted in place of the foreground decode only when all three match.
     let exifOrientation: Int
     let decodeMaxPixelSize: CGFloat?
+    let rawDecodeProfile: RAWDecodeProfile?
     nonisolated init(
         _ texture: MTLTexture,
         neutralTemperature: Float = 6500,
         neutralTint: Float = 0,
         exifOrientation: Int = 1,
-        decodeMaxPixelSize: CGFloat? = nil
+        decodeMaxPixelSize: CGFloat? = nil,
+        rawDecodeProfile: RAWDecodeProfile? = nil
     ) {
         self.texture = texture
         self.neutralTemperature = neutralTemperature
         self.neutralTint = neutralTint
         self.exifOrientation = exifOrientation
         self.decodeMaxPixelSize = decodeMaxPixelSize
+        self.rawDecodeProfile = rawDecodeProfile
     }
 }
 
@@ -888,6 +905,10 @@ final class MetalEditPipeline: @unchecked Sendable {
             lock.withLock { cache.removeAllObjects() }
         }
 
+        func remove(for url: URL) {
+            lock.withLock { cache.removeObject(forKey: url as NSURL) }
+        }
+
         func insert(_ wrapper: MTLTextureWrapper, for url: URL, cost: Int) {
             lock.withLock {
                 cache.setObject(wrapper, forKey: url as NSURL, cost: cost)
@@ -897,12 +918,14 @@ final class MetalEditPipeline: @unchecked Sendable {
         func contains(
             url: URL,
             exifOrientation: Int,
-            decodeMaxPixelSize: CGFloat?
+            decodeMaxPixelSize: CGFloat?,
+            rawDecodeProfile: RAWDecodeProfile? = nil
         ) -> Bool {
             lock.withLock {
                 guard let wrapper = cache.object(forKey: url as NSURL) else { return false }
                 return wrapper.exifOrientation == exifOrientation
                     && wrapper.decodeMaxPixelSize == decodeMaxPixelSize
+                    && wrapper.rawDecodeProfile == rawDecodeProfile
             }
         }
 
@@ -1103,6 +1126,8 @@ final class MetalEditPipeline: @unchecked Sendable {
         var gamutClipMode: UInt32 = 0
         var maskOverlayMaskID: UUID?
         var maskMattePreviewMaskID: UUID?
+        /// 0 = auto red tint (unadjusted only), 1 = persistent B&W matte, 2 = persistent red tint
+        var maskOverlayModeOverride: UInt32 = 0
         var onParamsChanged: (() -> Void)?
         var lastLoggedDrawableWidth = 0
         /// While set, the Clean Feed mirror keeps these settings instead of following every
@@ -1167,6 +1192,8 @@ final class MetalEditPipeline: @unchecked Sendable {
     nonisolated private final class ExecutorOwnedBrushRasterState: @unchecked Sendable {
         struct Storage {
             var envelopeScratch: MTLTexture?
+            var liveStrokeBase: MTLTexture?
+            var liveStrokeLayer: Int?
             var alphaTexture: MTLTexture?
             var lastBuiltSources: [MaskAlphaSource] = []
             var lastBuiltSize = MTLSize(width: 0, height: 0, depth: 0)
@@ -1324,7 +1351,7 @@ final class MetalEditPipeline: @unchecked Sendable {
 
     private let executorOwnedCacheState = ExecutorOwnedCacheState(
         lutEntryCount: ToneCurveGenerator.lutSize,
-        colorLUTSlotCount: maxMasks
+        colorLUTSlotCount: maxColorLUTs
     )
 
     /// The sole access boundary for `ExecutorOwnedCacheState`; keeping the closure synchronous
@@ -1542,6 +1569,13 @@ final class MetalEditPipeline: @unchecked Sendable {
         set { updateLiveState { $0.maskMattePreviewMaskID = newValue } }
     }
 
+    /// Persistent mask overlay visualization mode toggled by the user (`O` key / button):
+    /// 0 = auto (red tint only when unadjusted), 1 = persistent B&W matte, 2 = persistent red tint.
+    nonisolated var maskOverlayModeOverride: UInt32 {
+        get { liveStateSnapshot().maskOverlayModeOverride }
+        set { updateLiveState { $0.maskOverlayModeOverride = newValue } }
+    }
+
     /// As-shot white balance from the RAW decoder. Used as the reference point for WB
     /// adjustments so that "Custom at as-shot temperature" produces an identity matrix.
     /// Writes belong to the render-state owner; locked reads allow the deliberately detached
@@ -1613,6 +1647,9 @@ final class MetalEditPipeline: @unchecked Sendable {
     }
 
     nonisolated private static let maxMasks = DevelopLayerLimits.maxEnabledMasks
+    /// Max simultaneous 3D color LUT slots packed into the shared 2D-array texture. Decoupled
+    /// from `maxMasks` so raising the mask limit to 16 doesn't double unused LUT VRAM.
+    nonisolated static let maxColorLUTs = 4
     /// Every imported cube is CPU-resampled to this dimension, then packed into 33 consecutive
     /// slices of one 2D-array texture. This supports several independently ordered LUT nodes
     /// without declaring a variable number of Metal texture arguments.
@@ -1634,16 +1671,13 @@ final class MetalEditPipeline: @unchecked Sendable {
     nonisolated private static let executionInputInDrawableFrame: UInt32 = 1 << 1
     nonisolated private static let executionIdentitySourceFrame: UInt32 = 1 << 2
 
-    // Overlay pipeline (mask overlay rendering)
-    private let overlayPipelineState: MTLComputePipelineState?
-    nonisolated private let overlayParamsBufferHandle: StableMetalHandle<MTLBuffer?>
-
     // Brush-mask rasterization (Phase 2). Optional — graceful degradation if the shaders are
-    // missing, matching the overlay pipeline.
+    // missing.
     private let stampBrushPipelineState: MTLComputePipelineState?
     private let clearBrushAlphaPipelineState: MTLComputePipelineState?
     private let clearBrushRegionPipelineState: MTLComputePipelineState?
     private let compositeBrushPipelineState: MTLComputePipelineState?
+    private let compositeBrushFromBasePipelineState: MTLComputePipelineState?
     private let blitRasterMaskPipelineState: MTLComputePipelineState?
     /// Single-slice scratch texture holding one stroke's coverage envelope during a rebuild:
     /// dabs are max-stamped here, then source-over composited into `brushAlphaTexture` so
@@ -2012,16 +2046,6 @@ final class MetalEditPipeline: @unchecked Sendable {
         }
         self.redactPipelineStates = redactStates.count == RedactKernel.allCases.count ? redactStates : []
 
-        // Overlay pipeline (optional — graceful degradation if shader missing)
-        self.overlayPipelineState = MetalPipelineStateCache.shared.computePipelineState(
-            device: device,
-            functionName: "maskOverlay"
-        )
-        self.overlayParamsBufferHandle = StableMetalHandle(resource: device.makeBuffer(
-            length: MemoryLayout<MaskOverlayParams>.stride,
-            options: .storageModeShared
-        ))
-
         // Brush-mask rasterization pipelines (optional — graceful degradation if missing).
         self.stampBrushPipelineState = MetalPipelineStateCache.shared.computePipelineState(
             device: device,
@@ -2038,6 +2062,10 @@ final class MetalEditPipeline: @unchecked Sendable {
         self.compositeBrushPipelineState = MetalPipelineStateCache.shared.computePipelineState(
             device: device,
             functionName: "compositeBrushStroke"
+        )
+        self.compositeBrushFromBasePipelineState = MetalPipelineStateCache.shared.computePipelineState(
+            device: device,
+            functionName: "compositeBrushStrokeFromBase"
         )
         self.blitRasterMaskPipelineState = MetalPipelineStateCache.shared.computePipelineState(
             device: device,
@@ -2153,12 +2181,12 @@ final class MetalEditPipeline: @unchecked Sendable {
         colorDesc.pixelFormat = .rgba16Float
         colorDesc.width = Self.colorLUTSize
         colorDesc.height = Self.colorLUTSize
-        colorDesc.arrayLength = Self.maxMasks * Self.colorLUTSize
+        colorDesc.arrayLength = Self.maxColorLUTs * Self.colorLUTSize
         colorDesc.usage = .shaderRead
         colorDesc.storageMode = .shared
         guard let colorTexture = device.makeTexture(descriptor: colorDesc) else { return nil }
         self.colorLUTTextureHandle = StableMetalHandle(resource: colorTexture)
-        for slot in 0..<Self.maxMasks {
+        for slot in 0..<Self.maxColorLUTs {
             uploadIdentityColorLUT(slot: slot)
         }
         // Only live foreground engines that actually precache adjacent images should claim a
@@ -2375,17 +2403,24 @@ final class MetalEditPipeline: @unchecked Sendable {
         }
     }
 
-    /// Parses/resamples only changed `.cube` payloads and uploads them into the mask slot used
-    /// by the layer-order buffer. Invalid data becomes identity; the UI reports validation errors
-    /// before committing imports, but this defensive fallback also protects hand-edited XMP.
-    nonisolated private func refreshColorLUTs(_ masks: [MaskAdjustment]) {
+    /// Parses/resamples only changed `.cube` payloads and packs them into `0..<maxColorLUTs`.
+    /// Returns a mapping from mask-buffer index → allocated LUT slot. Invalid data becomes
+    /// identity; the UI reports validation errors before committing imports, but this defensive
+    /// fallback also protects hand-edited XMP.
+    nonisolated private func refreshColorLUTs(_ masks: [MaskAdjustment]) -> [Int: Int] {
         withExecutorOwnedCacheState { cacheState in
+            var slotByMaskIndex: [Int: Int] = [:]
+            var slotData = [Data?](repeating: nil, count: Self.maxColorLUTs)
+            var nextSlot = 0
+            for (maskIndex, mask) in masks.enumerated() where mask.colorTransform?.mode == .lut {
+                guard nextSlot < Self.maxColorLUTs else { break }
+                slotByMaskIndex[maskIndex] = nextSlot
+                slotData[nextSlot] = mask.colorTransform?.lutData
+                nextSlot += 1
+            }
             var lutsInUse = Set<Data>()
-            for slot in 0..<Self.maxMasks {
-                let data: Data? = masks.indices.contains(slot)
-                    && masks[slot].colorTransform?.mode == .lut
-                    ? masks[slot].colorTransform?.lutData
-                    : nil
+            for slot in 0..<Self.maxColorLUTs {
+                let data = slotData[slot]
                 if let data { lutsInUse.insert(data) }
                 guard data != cacheState.lastBuiltColorLUTData[slot] else { continue }
                 cacheState.lastBuiltColorLUTData[slot] = data
@@ -2423,6 +2458,7 @@ final class MetalEditPipeline: @unchecked Sendable {
                 }
             }
             cacheState.colorLUTsByData = cacheState.colorLUTsByData.filter { lutsInUse.contains($0.key) }
+            return slotByMaskIndex
         }
     }
 
@@ -2530,6 +2566,9 @@ final class MetalEditPipeline: @unchecked Sendable {
             uploadLUT(r: rLUT, g: gLUT, b: bLUT)
             params.lutDomainMin = ToneCurveGenerator.domainMin
             params.lutDomainMax = ToneCurveGenerator.domainMax
+            if let ev = settings.exposure2012, ev > 0.001 {
+                params.globalPositiveEV = Float(ev)
+            }
             flags |= (1 << 0)
         }
 
@@ -2564,6 +2603,10 @@ final class MetalEditPipeline: @unchecked Sendable {
         if let dehaze = settings.dehaze, dehaze != 0 {
             params.dehaze = Float(min(max(Double(dehaze) / 100.0, -1.0), 1.0))
             flags |= (1 << 10)
+        }
+        if let hr = settings.highlightReconstruction, hr > 0 {
+            params.highlightReconstruction = Float(min(max(Double(hr) / 100.0, 0.0), 1.0))
+            flags |= (1 << 11)
         }
 
         // 4. White balance — cached, only recomputes when temperature/tint change
@@ -2620,57 +2663,64 @@ final class MetalEditPipeline: @unchecked Sendable {
         // resolve coverage from a shared pre-rasterized alpha array (maskType 1);
         // ellipse/rounded-rectangle masks use the analytic SDF (0), and Secondary Globals use
         // exact full-frame coverage (2).
-        let enabledMasks = displaySettings.localAdjustments?.filter { $0.enabled } ?? []
+        let allDisplayMasks = displaySettings.localAdjustments ?? []
+        let enabledMasks = allDisplayMasks.filter { $0.enabled }
         var masks = enabledMasks
-        // A muted mask normally has no GPU slot. Include the hovered matte target solely for
-        // coverage visualization, while keeping it out of the processing-order map below so its
-        // adjustments remain muted. Put it first so it remains previewable at the mask limit.
-        if let previewID = liveState.maskMattePreviewMaskID,
+        // A muted mask normally has no GPU slot. Include the hovered/persistent overlay target
+        // solely for coverage visualization, while keeping it out of the processing-order map
+        // below so its adjustments remain muted. Put it first so it remains previewable at the limit.
+        let overlayVisualizationID = liveState.maskMattePreviewMaskID
+            ?? (liveState.maskOverlayModeOverride != 0 ? liveState.maskOverlayMaskID : nil)
+        if let previewID = overlayVisualizationID,
            !masks.contains(where: { $0.id == previewID }),
-           let previewMask = displaySettings.localAdjustments?.first(where: { $0.id == previewID }) {
+           let previewMask = allDisplayMasks.first(where: { $0.id == previewID }) {
             masks.insert(previewMask, at: 0)
         }
         let maskCount = min(masks.count, Self.maxMasks)
         params.maskCount = UInt32(maskCount)
-        refreshColorLUTs(Array(masks.prefix(maskCount)))
+        let activeMasksSlice = Array(masks.prefix(maskCount))
+        let lutSlotByMaskIndex = refreshColorLUTs(activeMasksSlice)
+        let (maskAlphaSources, rasterSliceByShapeID) = Self.collectMaskAlphaSources(
+            for: activeMasksSlice,
+            allMasks: allDisplayMasks
+        )
 
         if maskCount > 0 {
             metalPipelineLog.debug("updateParams: \(maskCount) mask(s) active")
-            for (i, m) in masks.prefix(maskCount).enumerated() {
+            for (i, m) in activeMasksSlice.enumerated() {
                 metalPipelineLog.debug("  mask[\(i)]: center=(\(m.geometry.centerX),\(m.geometry.centerY)) radii=(\(m.geometry.radiusX),\(m.geometry.radiusY)) feather=\(m.geometry.feather) exp=\(m.exposure ?? 0)")
             }
         }
 
         // Maps each enabled mask's UUID → its slot in the mask buffer, so the layer-order
-        // build below can translate `.mask(id)` refs into GPU mask indices. Raster masks are
-        // collected in the same iteration order so their `brushLayer` slice indices line up
-        // with the shared alpha array rasterized below.
+        // build below can translate `.mask(id)` refs into GPU mask indices.
         var maskIndexByID: [UUID: Int] = [:]
         var enabledMaskIndexByID: [UUID: Int] = [:]
         var anonymizerMaskIndices = Set<Int>()
         var maskRedact: [Int: RedactParameters] = [:]
-        var maskAlphaSources: [MaskAlphaSource] = []
         if maskCount > 0, let maskBuf = maskBufferHandle.resource {
             let maskPtr = maskBuf.contents().bindMemory(to: MaskParams.self, capacity: Self.maxMasks)
             for i in 0..<maskCount {
                 let mask = masks[i]
+                let shape = mask.resolvedMaskShape(in: allDisplayMasks)
                 maskIndexByID[mask.id] = i
                 if mask.enabled { enabledMaskIndexByID[mask.id] = i }
                 var mp = MaskParams()
-                mp.center = SIMD2<Float>(Float(mask.geometry.centerX), Float(mask.geometry.centerY))
-                mp.radii = SIMD2<Float>(Float(mask.geometry.radiusX), Float(mask.geometry.radiusY))
-                mp.rotation = Float(mask.geometry.rotation * .pi / 180.0)
-                mp.feather = Float(mask.geometry.feather / 100.0)
+                mp.center = SIMD2<Float>(Float(shape.geometry.centerX), Float(shape.geometry.centerY))
+                mp.radii = SIMD2<Float>(Float(shape.geometry.radiusX), Float(shape.geometry.radiusY))
+                mp.rotation = Float(shape.geometry.rotation * .pi / 180.0)
+                mp.feather = Float(shape.geometry.feather / 100.0)
                 mp.inverted = mask.inverted ? 1.0 : 0.0
                 mp.amount = Float(mask.amount)
-                mp.cornerRadius = Float(mask.geometry.normalizedCornerRadius)
+                mp.cornerRadius = Float(shape.geometry.normalizedCornerRadius)
                 if let transform = mask.colorTransform {
+                    let lutSlot = lutSlotByMaskIndex[i] ?? 0
                     mp.maskType = 3
-                    mp.brushLayer = UInt32(i * Self.colorLUTSize)
+                    mp.brushLayer = UInt32(lutSlot * Self.colorLUTSize)
                     mp.activeFlags = transform.mode == .lut ? 1 : 2
                     mp.temperature = Float(transform.inputSpace.gpuIndex)
                     mp.tint = Float(transform.outputSpace.gpuIndex)
-                    if let cube = withExecutorOwnedCacheState({ $0.parsedColorLUTs[i] }) {
+                    if let cube = withExecutorOwnedCacheState({ $0.parsedColorLUTs[lutSlot] }) {
                         mp.center = SIMD2<Float>(cube.domainMin.x, cube.domainMin.y)
                         mp.rotation = cube.domainMin.z
                         mp.radii = SIMD2<Float>(cube.domainMax.x, cube.domainMax.y)
@@ -2685,14 +2735,13 @@ final class MetalEditPipeline: @unchecked Sendable {
                     continue
                 } else if mask.isFullFrame {
                     mp.maskType = 2
-                } else if let brush = mask.brush {
+                } else if let slice = rasterSliceByShapeID[shape.id] {
                     mp.maskType = 1
-                    mp.brushLayer = UInt32(maskAlphaSources.count)
-                    maskAlphaSources.append(.brush(brush))
-                } else if let aiMask = mask.aiMask, aiMask.isValid {
-                    mp.maskType = 1
-                    mp.brushLayer = UInt32(maskAlphaSources.count)
-                    maskAlphaSources.append(.ai(aiMask))
+                    mp.brushLayer = UInt32(slice)
+                } else if let gradient = shape.linearGradient {
+                    mp.maskType = 4
+                    mp.center = SIMD2<Float>(Float(gradient.startX), Float(gradient.startY))
+                    mp.radii = SIMD2<Float>(Float(gradient.endX), Float(gradient.endY))
                 }
 
                 var maskFlags: UInt32 = 0
@@ -2745,6 +2794,17 @@ final class MetalEditPipeline: @unchecked Sendable {
                     mp.tint = Float(min(max(tnt / 100.0, -1.0), 1.0))
                     maskFlags |= (1 << 10)
                 }
+                if let dehaze = mask.dehaze, dehaze != 0 {
+                    mp.dehaze = Float(min(max(Double(dehaze) / 100.0, -1.0), 1.0))
+                    maskFlags |= (1 << 11)
+                }
+                if let range = mask.luminanceRange?.clamped(), !range.isFullRange {
+                    mp.lumMin = Float(range.minLuminance)
+                    mp.lumMax = Float(range.maxLuminance)
+                    mp.lumFeatherLow = Float(range.featherLow)
+                    mp.lumFeatherHigh = Float(range.featherHigh)
+                    maskFlags |= (1 << 12)
+                }
                 mp.activeFlags = maskFlags
                 maskPtr[i] = mp
             }
@@ -2762,17 +2822,26 @@ final class MetalEditPipeline: @unchecked Sendable {
             )
         }
 
-        // The hover matte takes precedence over the automatic red paint-coverage tint. Both use
-        // the same selected-mask slot, with an explicit mode so the shader can either replace the
-        // image with coverage or blend the legacy red overlay.
+        // Visualization precedence:
+        // 1. Hover matte preview (`maskMattePreviewMaskID`) → B&W matte (mode 1)
+        // 2. Persistent user overlay toggle (`maskOverlayModeOverride`: 1 = matte, 2 = forced red)
+        // 3. Automatic red paint-coverage tint (mode 0, kernel hides once adjustments are active)
         if let previewID = liveState.maskMattePreviewMaskID, let idx = maskIndexByID[previewID] {
             params.maskOverlayIndex = Int32(idx)
             params.maskOverlayOpacity = 1
             params.maskOverlayMode = 1
         } else if let oid = liveState.maskOverlayMaskID, let idx = maskIndexByID[oid] {
             params.maskOverlayIndex = Int32(idx)
-            params.maskOverlayOpacity = 0.5
-            params.maskOverlayMode = 0
+            if liveState.maskOverlayModeOverride == 1 {
+                params.maskOverlayOpacity = 1
+                params.maskOverlayMode = 1
+            } else if liveState.maskOverlayModeOverride == 2 {
+                params.maskOverlayOpacity = 0.5
+                params.maskOverlayMode = 2
+            } else {
+                params.maskOverlayOpacity = 0.5
+                params.maskOverlayMode = 0
+            }
         } else {
             params.maskOverlayIndex = -1
             params.maskOverlayOpacity = 0
@@ -2942,25 +3011,46 @@ final class MetalEditPipeline: @unchecked Sendable {
 
     // MARK: - Overlay
 
-    /// Updates mask overlay parameters for Metal overlay rendering.
+    /// Legacy compatibility no-op: ellipse/gradient overlays are drawn in AppKit (`MaskOverlayNSView`).
     nonisolated func updateOverlayParams(geometry: EllipseMaskGeometry?, visible: Bool) {
-        preconditionOnStateExecutor()
-        guard let buffer = overlayParamsBufferHandle.resource else { return }
-        var params = MaskOverlayParams()
-        if let geo = geometry, visible {
-            params.center = SIMD2<Float>(Float(geo.centerX), Float(geo.centerY))
-            params.radii = SIMD2<Float>(Float(geo.radiusX), Float(geo.radiusY))
-            params.rotation = Float(geo.rotation * .pi / 180.0)
-            params.feather = Float(geo.feather / 100.0)
-            params.cornerRadius = Float(geo.normalizedCornerRadius)
-            params.visible = 1
-        }
-        let ptr = buffer.contents().bindMemory(to: MaskOverlayParams.self, capacity: 1)
-        ptr.pointee = params
+        _ = (geometry, visible)
     }
 
-    /// Whether the Metal overlay pipeline is available.
-    nonisolated var hasOverlayPipeline: Bool { overlayPipelineState != nil }
+    /// Whether the legacy Metal overlay pipeline is available (superseded by AppKit overlays).
+    nonisolated var hasOverlayPipeline: Bool { false }
+
+    /// Shared raster-alpha slice planner used by both live `updateParams` and `renderOffscreenSerial`.
+    /// Resolves Resolve-style linked masks so linked layers share the exact same alpha slice as
+    /// their source mask without duplicating GPU memory, and supports combined AI + Brush layers.
+    nonisolated static func collectMaskAlphaSources(
+        for activeMasks: [MaskAdjustment],
+        allMasks: [MaskAdjustment]
+    ) -> (sources: [MaskAlphaSource], sliceByShapeID: [UUID: Int]) {
+        var sources: [MaskAlphaSource] = []
+        var sliceByShapeID: [UUID: Int] = [:]
+        for mask in activeMasks {
+            if mask.colorTransform != nil || mask.isFullFrame { continue }
+            let shape = mask.resolvedMaskShape(in: allMasks)
+            if sliceByShapeID[shape.id] != nil { continue }
+            let source: MaskAlphaSource?
+            if let aiMask = shape.aiMask, aiMask.isValid {
+                if let brush = shape.brush, !brush.isEmpty {
+                    source = .aiWithBrush(aiMask, brush)
+                } else {
+                    source = .ai(aiMask)
+                }
+            } else if let brush = shape.brush {
+                source = .brush(brush)
+            } else {
+                source = nil
+            }
+            if let source {
+                sliceByShapeID[shape.id] = sources.count
+                sources.append(source)
+            }
+        }
+        return (sources, sliceByShapeID)
+    }
 
     // MARK: - Brush Mask Rasterization (Phase 2)
 
@@ -3124,6 +3214,8 @@ final class MetalEditPipeline: @unchecked Sendable {
             updateBrushRasterState {
                 $0.alphaTexture = nil
                 $0.envelopeScratch = nil
+                $0.liveStrokeBase = nil
+                $0.liveStrokeLayer = nil
             }
             updateRenderScratchState { $0.aiMaskTextures = [] }
             return nil
@@ -3200,7 +3292,7 @@ final class MetalEditPipeline: @unchecked Sendable {
         // ahead of the blits that sample them.
         var aiLayerTextures: [Int: MTLTexture] = [:]
         for (layer, source) in sources.prefix(layers).enumerated() {
-            guard case .ai(let mask) = source else { continue }
+            guard let mask = source.aiMask else { continue }
             aiLayerTextures[layer] = preparedAIMaskTexture(mask, into: commandBuffer)
         }
         guard let encoder = commandBuffer.makeComputeCommandEncoder() else { return nil }
@@ -3219,15 +3311,8 @@ final class MetalEditPipeline: @unchecked Sendable {
         // mask's slice — so separate strokes ACCUMULATE (clicking the same spot builds up) rather
         // than clamping at one stroke's flow. Bounded to each stroke's bbox to keep cost local.
         let stampTG = MTLSize(width: 16, height: 16, depth: 1)
-        for (layer, source) in sources.prefix(layers).enumerated() {
-            switch source {
-            case .ai(let mask):
-                // The command buffer retains each source texture through completion.
-                guard let sourceTexture = aiLayerTextures[layer] else { continue }
-                encodeAIMaskBlit(mask, source: sourceTexture, target: tex, layer: layer, state: blitState, into: encoder)
-
-            case .brush(let mask):
-              for stroke in mask.strokes {
+        func encodeBrushStrokes(_ mask: BrushMaskGeometry, layer: Int) {
+            for stroke in mask.strokes {
                 guard let (bx, by, bw, bh) = Self.strokeBoundingBox(stroke, size: size) else { continue }
                 var origin = SIMD2<UInt32>(UInt32(bx), UInt32(by))
                 let bbox = MTLSize(width: bw, height: bh, depth: 1)
@@ -3252,7 +3337,23 @@ final class MetalEditPipeline: @unchecked Sendable {
                                               originPx: origin)
                 encoder.setBytes(&cp, length: MemoryLayout<BrushCompositeParams>.stride, index: 0)
                 encoder.dispatchThreads(bbox, threadsPerThreadgroup: stampTG)
-              }
+            }
+        }
+        for (layer, source) in sources.prefix(layers).enumerated() {
+            switch source {
+            case .ai(let mask):
+                // The command buffer retains each source texture through completion.
+                guard let sourceTexture = aiLayerTextures[layer] else { continue }
+                encodeAIMaskBlit(mask, source: sourceTexture, target: tex, layer: layer, state: blitState, into: encoder)
+
+            case .brush(let mask):
+                encodeBrushStrokes(mask, layer: layer)
+
+            case .aiWithBrush(let aiMask, let brushMask):
+                if let sourceTexture = aiLayerTextures[layer] {
+                    encodeAIMaskBlit(aiMask, source: sourceTexture, target: tex, layer: layer, state: blitState, into: encoder)
+                }
+                encodeBrushStrokes(brushMask, layer: layer)
             }
         }
 
@@ -3264,6 +3365,7 @@ final class MetalEditPipeline: @unchecked Sendable {
         updateBrushRasterState {
             $0.alphaTexture = tex
             $0.envelopeScratch = scratch
+            $0.liveStrokeLayer = nil
         }
         pruneAIMaskTextures(keepingMattesOf: sources.prefix(layers))
         return tex
@@ -3311,7 +3413,7 @@ final class MetalEditPipeline: @unchecked Sendable {
     /// don't linger.
     nonisolated private func pruneAIMaskTextures(keepingMattesOf sources: ArraySlice<MaskAlphaSource>) {
         let usedKeys = sources.compactMap { source -> AIMaskTextureKey? in
-            guard case .ai(let mask) = source, mask.isValid else { return nil }
+            guard let mask = source.aiMask, mask.isValid else { return nil }
             return AIMaskTextureKey(mask)
         }
         updateRenderScratchState { state in
@@ -3403,25 +3505,135 @@ final class MetalEditPipeline: @unchecked Sendable {
         }
     }
 
+    /// Snapshots `brushAlphaTexture[layer]` and zeros `envelopeScratch` so subsequent
+    /// `stampBrushStroke` calls during the drag composite with the exact same source-over /
+    /// multiplicative-erase math as `rebuildMaskAlpha` (eliminating any jump on mouseUp).
+    @discardableResult
+    nonisolated func beginLiveBrushStroke(layer: Int) -> Bool {
+        preconditionOnStateExecutor()
+        guard let tex = brushAlphaTexture,
+              let clearState = clearBrushAlphaPipelineState,
+              layer >= 0, layer < tex.arrayLength else { return false }
+        let rasterState = brushRasterStateSnapshot()
+        let size = MTLSize(width: tex.width, height: tex.height, depth: 1)
+
+        func makeSingleSlice() -> MTLTexture? {
+            let desc = MTLTextureDescriptor()
+            desc.textureType = .type2DArray
+            desc.pixelFormat = .r16Float
+            desc.width = size.width
+            desc.height = size.height
+            desc.arrayLength = 1
+            desc.usage = [.shaderRead, .shaderWrite]
+            desc.storageMode = .shared
+            return device.makeTexture(descriptor: desc)
+        }
+
+        let base: MTLTexture
+        if let existing = rasterState.liveStrokeBase,
+           existing.width == size.width, existing.height == size.height {
+            base = existing
+        } else {
+            guard let created = makeSingleSlice() else { return false }
+            base = created
+        }
+
+        let scratch: MTLTexture
+        if let existing = rasterState.envelopeScratch,
+           existing.width == size.width, existing.height == size.height {
+            scratch = existing
+        } else {
+            guard let created = makeSingleSlice() else { return false }
+            scratch = created
+        }
+
+        guard let commandBuffer = commandQueue.makeCommandBuffer(),
+              let blit = commandBuffer.makeBlitCommandEncoder() else { return false }
+        blit.copy(
+            from: tex,
+            sourceSlice: layer,
+            sourceLevel: 0,
+            sourceOrigin: MTLOrigin(x: 0, y: 0, z: 0),
+            sourceSize: size,
+            to: base,
+            destinationSlice: 0,
+            destinationLevel: 0,
+            destinationOrigin: MTLOrigin(x: 0, y: 0, z: 0)
+        )
+        blit.endEncoding()
+
+        guard let compute = commandBuffer.makeComputeCommandEncoder() else { return false }
+        compute.setComputePipelineState(clearState)
+        compute.setTexture(scratch, index: 0)
+        compute.dispatchThreads(
+            MTLSize(width: size.width, height: size.height, depth: 1),
+            threadsPerThreadgroup: MTLSize(width: 8, height: 8, depth: 1)
+        )
+        compute.endEncoding()
+        commandBuffer.commit()
+
+        updateBrushRasterState {
+            $0.liveStrokeBase = base
+            $0.envelopeScratch = scratch
+            $0.liveStrokeLayer = layer
+        }
+        return true
+    }
+
+    nonisolated func endLiveBrushStroke() {
+        preconditionOnStateExecutor()
+        updateBrushRasterState { $0.liveStrokeLayer = nil }
+    }
+
     /// Live-paint entry: stamps `stroke`'s dabs into an EXISTING slice of `brushAlphaTexture`
-    /// without a clear/rebuild, for immediate feedback while the user drags. The slice must
-    /// already exist (allocated by a prior `refreshBrushAlpha`, e.g. because an empty brush mask
-    /// was committed on gesture start). Transient: the authoritative alpha is rebuilt from the
-    /// model on `mouseUp` when the finished stroke is committed and `updateParams` runs. No-op if
-    /// the pipeline/texture is missing or `layer` is out of range. Returns true if it dispatched.
+    /// without a clear/rebuild, for immediate feedback while the user drags. When
+    /// `beginLiveBrushStroke(layer:)` was called on mouse-down, stamps into the stroke envelope
+    /// and composites over the pre-stroke base snapshot so live feedback matches commit
+    /// identically (even for flow < 1 and soft-edge erase). Falls back to direct stamping when
+    /// called standalone (e.g. unit tests).
     @discardableResult
     nonisolated func stampBrushStroke(_ stroke: BrushStroke, layer: Int) -> Bool {
         preconditionOnStateExecutor()
+        let rasterState = brushRasterStateSnapshot()
         guard let stampState = stampBrushPipelineState,
-              let tex = brushAlphaTexture,
+              let tex = rasterState.alphaTexture,
               layer >= 0, layer < tex.arrayLength,
               !stroke.dabs.isEmpty,
               let commandBuffer = commandQueue.makeCommandBuffer(),
               let encoder = commandBuffer.makeComputeCommandEncoder() else { return false }
         let size = MTLSize(width: tex.width, height: tex.height, depth: 1)
-        encoder.setComputePipelineState(stampState)
-        encoder.setTexture(tex, index: 0)
-        Self.encodeStroke(stroke, layer: layer, size: size, into: encoder)
+        if rasterState.liveStrokeLayer == layer,
+           let base = rasterState.liveStrokeBase,
+           let scratch = rasterState.envelopeScratch,
+           let compositeFromBaseState = compositeBrushFromBasePipelineState,
+           base.width == size.width, base.height == size.height,
+           scratch.width == size.width, scratch.height == size.height,
+           let (bx, by, bw, bh) = Self.strokeBoundingBox(stroke, size: size) {
+            // 1. Accumulate the active stroke's max-envelope into scratch slice 0.
+            encoder.setComputePipelineState(stampState)
+            encoder.setTexture(scratch, index: 0)
+            Self.encodeStroke(stroke, layer: 0, size: size, forceAdd: true, into: encoder)
+
+            // 2. Composite base + scratch -> alpha[layer] over this batch's bbox.
+            encoder.setComputePipelineState(compositeFromBaseState)
+            encoder.setTexture(tex, index: 0)
+            encoder.setTexture(base, index: 1)
+            encoder.setTexture(scratch, index: 2)
+            var cp = BrushCompositeParams(
+                layer: UInt32(layer),
+                erase: stroke.erase ? 1 : 0,
+                originPx: SIMD2<UInt32>(UInt32(bx), UInt32(by))
+            )
+            encoder.setBytes(&cp, length: MemoryLayout<BrushCompositeParams>.stride, index: 0)
+            encoder.dispatchThreads(
+                MTLSize(width: bw, height: bh, depth: 1),
+                threadsPerThreadgroup: MTLSize(width: 16, height: 16, depth: 1)
+            )
+        } else {
+            encoder.setComputePipelineState(stampState)
+            encoder.setTexture(tex, index: 0)
+            Self.encodeStroke(stroke, layer: layer, size: size, into: encoder)
+        }
         encoder.endEncoding()
         // No wait: this runs on the main thread per drag event, and every reader/writer of the
         // alpha texture (live frames, rebuilds) is GPU work on this same queue, so it's ordered.
@@ -3443,6 +3655,8 @@ final class MetalEditPipeline: @unchecked Sendable {
         updateBrushRasterState {
             $0.alphaTexture = nil
             $0.envelopeScratch = nil
+            $0.liveStrokeBase = nil
+            $0.liveStrokeLayer = nil
             $0.lastBuiltSources = []
             $0.lastBuiltSize = MTLSize(width: 0, height: 0, depth: 0)
         }
@@ -4324,12 +4538,6 @@ final class MetalEditPipeline: @unchecked Sendable {
         ptr.pointee.drawableSize = SIMD2<Float>(dstW, dstH)
         ptr.pointee.useNearestNeighbor = useNearestNeighbor ? 1 : 0
 
-        let threadgroupSize = MTLSize(width: 16, height: 16, depth: 1)
-        let gridSize = MTLSize(
-            width: Int(dstW),
-            height: Int(dstH),
-            depth: 1
-        )
         guard encodeRenderGraph(
             source: source,
             destination: destination,
@@ -4339,31 +4547,6 @@ final class MetalEditPipeline: @unchecked Sendable {
             reuseIntermediates: true
         ) else { return false }
 
-        // Overlay pass — composites mask overlay shapes onto the drawable.
-        // Snapshot the small uniform struct via `setBytes` so rapid overlay/viewport updates
-        // never race an in-flight GPU frame on the shared buffer.
-        if let overlayState = overlayPipelineState,
-           let overlayBuf = overlayParamsBufferHandle.resource {
-            let overlayPtr = overlayBuf.contents().bindMemory(to: MaskOverlayParams.self, capacity: 1)
-            if overlayPtr.pointee.visible != 0 {
-                var overlayParams = overlayPtr.pointee
-                overlayParams.scale = SIMD2<Float>(scaleX, scaleY)
-                overlayParams.sourceSize = SIMD2<Float>(srcW, srcH)
-                overlayParams.drawableSize = SIMD2<Float>(dstW, dstH)
-
-                if let overlayEncoder = commandBuffer.makeComputeCommandEncoder() {
-                    overlayEncoder.setComputePipelineState(overlayState)
-                    overlayEncoder.setTexture(destination, index: 0)
-                    overlayEncoder.setBytes(
-                        &overlayParams,
-                        length: MemoryLayout<MaskOverlayParams>.stride,
-                        index: 0
-                    )
-                    overlayEncoder.dispatchThreads(gridSize, threadsPerThreadgroup: threadgroupSize)
-                    overlayEncoder.endEncoding()
-                }
-            }
-        }
         return true
     }
 
@@ -4622,13 +4805,6 @@ final class MetalEditPipeline: @unchecked Sendable {
         if !activeDisplayWatermarkLayers.isEmpty {
             refreshWatermarkParams(activeDisplayWatermarkLayers, imageSize: cachedWatermarkImageSize)
         }
-
-        // Also update overlay params
-        if let overlayBuf = overlayParamsBufferHandle.resource {
-            let overlayPtr = overlayBuf.contents().bindMemory(to: MaskOverlayParams.self, capacity: 1)
-            overlayPtr.pointee.viewportOrigin = viewport.origin
-            overlayPtr.pointee.viewportSize = viewport.size
-        }
     }
 
     /// Clean-feed crop viewport. Renders only the confirmed crop region (with straighten
@@ -4739,11 +4915,16 @@ final class MetalEditPipeline: @unchecked Sendable {
         speculativeTextureCacheState.removeAll()
     }
 
+    nonisolated func discardSpeculativeTexture(for url: URL) {
+        speculativeTextureCacheState.remove(for: url)
+    }
+
     /// Pre-render a CIImage to a Metal texture and cache it by URL.
     /// Call from a background task for adjacent images (prev/next).
-    /// `exifOrientation` / `decodeMaxPixelSize` describe the decode that produced `ciImage`;
-    /// `applyCachedTexture` promotes the texture only for a request with the same values.
-    /// Navigating away cancels the precache task; cancellation is checked before any GPU work.
+    /// `exifOrientation` / `decodeMaxPixelSize` / `rawDecodeProfile` describe the decode that
+    /// produced `ciImage`; `applyCachedTexture` promotes the texture only for a request with
+    /// the same values. Navigating away cancels the precache task; cancellation is checked
+    /// before any GPU work.
     nonisolated func precacheTexture(
         for url: URL,
         ciImage: CIImage,
@@ -4751,6 +4932,7 @@ final class MetalEditPipeline: @unchecked Sendable {
         neutralTint: Float = 0,
         exifOrientation: Int = 1,
         decodeMaxPixelSize: CGFloat? = nil,
+        rawDecodeProfile: RAWDecodeProfile? = nil,
         permit: UInt64? = nil
     ) {
         guard !Task.isCancelled else { return }
@@ -4831,7 +5013,8 @@ final class MetalEditPipeline: @unchecked Sendable {
                     neutralTemperature: neutralTemperature,
                     neutralTint: neutralTint,
                     exifOrientation: exifOrientation,
-                    decodeMaxPixelSize: decodeMaxPixelSize
+                    decodeMaxPixelSize: decodeMaxPixelSize,
+                    rawDecodeProfile: rawDecodeProfile
                 ),
                 for: url,
                 cost: textureCost
@@ -4847,7 +5030,8 @@ final class MetalEditPipeline: @unchecked Sendable {
         neutralTemperature: Float,
         neutralTint: Float,
         exifOrientation: Int,
-        decodeMaxPixelSize: CGFloat
+        decodeMaxPixelSize: CGFloat,
+        rawDecodeProfile: RAWDecodeProfile? = nil
     ) {
         preconditionOnStateExecutor()
         guard let texture = sourceTexture,
@@ -4880,7 +5064,8 @@ final class MetalEditPipeline: @unchecked Sendable {
                     neutralTemperature: neutralTemperature,
                     neutralTint: neutralTint,
                     exifOrientation: exifOrientation,
-                    decodeMaxPixelSize: decodeMaxPixelSize
+                    decodeMaxPixelSize: decodeMaxPixelSize,
+                    rawDecodeProfile: rawDecodeProfile
                 ),
                 for: url,
                 cost: textureCost
@@ -4891,29 +5076,33 @@ final class MetalEditPipeline: @unchecked Sendable {
     nonisolated func hasCachedTexture(
         for url: URL,
         exifOrientation: Int = 1,
-        decodeMaxPixelSize: CGFloat? = nil
+        decodeMaxPixelSize: CGFloat? = nil,
+        rawDecodeProfile: RAWDecodeProfile? = nil
     ) -> Bool {
         speculativeTextureCacheState.contains(
             url: url,
             exifOrientation: exifOrientation,
-            decodeMaxPixelSize: decodeMaxPixelSize
+            decodeMaxPixelSize: decodeMaxPixelSize,
+            rawDecodeProfile: rawDecodeProfile
         )
     }
 
     /// Promote a pre-cached texture to sourceTexture. Returns as-shot WB on hit, nil on miss.
-    /// `exifOrientation` is the orientation the caller needs baked into the pixels and
-    /// `decodeMaxPixelSize` the decode size it would request; an entry precached for a different
-    /// orientation (rotated since) or size (window moved to another display) is dropped as a
-    /// miss, so a hit is interchangeable with the foreground decode it replaces.
+    /// `exifOrientation` is the orientation the caller needs baked into the pixels,
+    /// `decodeMaxPixelSize` the decode size it would request, and `rawDecodeProfile` the
+    /// effective RAW decode profile; an entry precached for different parameters is dropped
+    /// as a miss, so a hit is interchangeable with the foreground decode it replaces.
     nonisolated func applyCachedTexture(
         for url: URL,
         exifOrientation: Int = 1,
-        decodeMaxPixelSize: CGFloat? = nil
+        decodeMaxPixelSize: CGFloat? = nil,
+        rawDecodeProfile: RAWDecodeProfile? = nil
     ) -> (neutralTemperature: Float, neutralTint: Float)? {
         preconditionOnStateExecutor()
         guard let wrapper = speculativeTextureCacheState.take(for: url),
               wrapper.exifOrientation == exifOrientation,
-              wrapper.decodeMaxPixelSize == decodeMaxPixelSize else { return nil }
+              wrapper.decodeMaxPixelSize == decodeMaxPixelSize,
+              wrapper.rawDecodeProfile == rawDecodeProfile else { return nil }
         setSourceTexture(wrapper.texture, orientation: exifOrientation)
         mirror?.setSourceTexture(wrapper.texture, orientation: exifOrientation)
         return (neutralTemperature: wrapper.neutralTemperature, neutralTint: wrapper.neutralTint)
@@ -5172,17 +5361,16 @@ final class MetalEditPipeline: @unchecked Sendable {
         pipeline.updateParams(settings)
 
         // The offscreen pipeline has no persistent source texture, so `updateParams` can't size
-        // raster alpha — rebuild it explicitly at the working resolution. Sources use the same
-        // enabled-mask order `updateParams` used to assign each `brushLayer` slice.
-        let alphaSourcesForExport = (settings.localAdjustments?.filter { $0.enabled } ?? [])
-            .prefix(Self.maxMasks)
-            .compactMap { mask -> MaskAlphaSource? in
-                if let brush = mask.brush { return .brush(brush) }
-                if let aiMask = mask.aiMask, aiMask.isValid { return .ai(aiMask) }
-                return nil
-            }
+        // raster alpha — rebuild it explicitly at the working resolution using the exact same
+        // slice planner as `updateParams` (including linked masks and AI+Brush layers).
+        let allExportMasks = settings.localAdjustments ?? []
+        let enabledExportMasks = Array(allExportMasks.filter { $0.enabled }.prefix(Self.maxMasks))
+        let (alphaSourcesForExport, _) = Self.collectMaskAlphaSources(
+            for: enabledExportMasks,
+            allMasks: allExportMasks
+        )
         pipeline.rebuildMaskAlpha(
-            Array(alphaSourcesForExport),
+            alphaSourcesForExport,
             size: MTLSize(width: width, height: height, depth: 1),
             waitForCompletion: false
         )
@@ -5285,6 +5473,7 @@ final class MetalEditPipeline: @unchecked Sendable {
         let noSharpness = settings.sharpness == nil || settings.sharpness == 0
         let noClarity = settings.clarity2012 == nil || settings.clarity2012 == 0
         let noDehaze = settings.dehaze == nil || settings.dehaze == 0
+        let noHighlightReconstruction = (settings.highlightReconstruction ?? 0) <= 0
         let noWB = settings.whiteBalance == "As Shot"
             || (settings.temperature == nil && settings.incrementalTemperature == nil
                 && settings.tint == nil && settings.incrementalTint == nil)
@@ -5294,7 +5483,7 @@ final class MetalEditPipeline: @unchecked Sendable {
         let noAnonymizer = settings.anonymizer?.isEmpty ?? true
         let noFilmEmulation = settings.filmEmulation?.isEmpty ?? true
         return noTonal && noOutputToneMap && noVibrance && noSaturation && noDensity
-            && noSharpness && noClarity && noDehaze && noWB && noMasks
+            && noSharpness && noClarity && noDehaze && noHighlightReconstruction && noWB && noMasks
             && noWatermarks && noHSL && noAnonymizer && noFilmEmulation
     }
 }
@@ -5358,6 +5547,11 @@ final class MetalLivePreviewPipeline {
         set { engine.maskMattePreviewMaskID = newValue }
     }
 
+    var maskOverlayModeOverride: UInt32 {
+        get { engine.maskOverlayModeOverride }
+        set { engine.maskOverlayModeOverride = newValue }
+    }
+
     var asShotTemperature: Double {
         get { engine.asShotTemperature }
         set { engine.asShotTemperature = newValue }
@@ -5394,6 +5588,13 @@ final class MetalLivePreviewPipeline {
     }
     func rebuildBrushAlpha(_ masks: [BrushMaskGeometry], size: MTLSize) -> MTLTexture? {
         engine.rebuildBrushAlpha(masks, size: size)
+    }
+    @discardableResult
+    func beginLiveBrushStroke(layer: Int) -> Bool {
+        engine.beginLiveBrushStroke(layer: layer)
+    }
+    func endLiveBrushStroke() {
+        engine.endLiveBrushStroke()
     }
     @discardableResult
     func stampBrushStroke(_ stroke: BrushStroke, layer: Int) -> Bool {
@@ -5472,12 +5673,14 @@ final class MetalLivePreviewPipeline {
     func applyCachedTexture(
         for url: URL,
         exifOrientation: Int = 1,
-        decodeMaxPixelSize: CGFloat? = nil
+        decodeMaxPixelSize: CGFloat? = nil,
+        rawDecodeProfile: RAWDecodeProfile? = nil
     ) -> (neutralTemperature: Float, neutralTint: Float)? {
         engine.applyCachedTexture(
             for: url,
             exifOrientation: exifOrientation,
-            decodeMaxPixelSize: decodeMaxPixelSize
+            decodeMaxPixelSize: decodeMaxPixelSize,
+            rawDecodeProfile: rawDecodeProfile
         )
     }
     func parkCurrentSourceInSpeculativeCache(
@@ -5485,25 +5688,29 @@ final class MetalLivePreviewPipeline {
         neutralTemperature: Float,
         neutralTint: Float,
         exifOrientation: Int,
-        decodeMaxPixelSize: CGFloat
+        decodeMaxPixelSize: CGFloat,
+        rawDecodeProfile: RAWDecodeProfile? = nil
     ) {
         engine.parkCurrentSourceInSpeculativeCache(
             for: url,
             neutralTemperature: neutralTemperature,
             neutralTint: neutralTint,
             exifOrientation: exifOrientation,
-            decodeMaxPixelSize: decodeMaxPixelSize
+            decodeMaxPixelSize: decodeMaxPixelSize,
+            rawDecodeProfile: rawDecodeProfile
         )
     }
     nonisolated func hasCachedTexture(
         for url: URL,
         exifOrientation: Int = 1,
-        decodeMaxPixelSize: CGFloat? = nil
+        decodeMaxPixelSize: CGFloat? = nil,
+        rawDecodeProfile: RAWDecodeProfile? = nil
     ) -> Bool {
         engine.hasCachedTexture(
             for: url,
             exifOrientation: exifOrientation,
-            decodeMaxPixelSize: decodeMaxPixelSize
+            decodeMaxPixelSize: decodeMaxPixelSize,
+            rawDecodeProfile: rawDecodeProfile
         )
     }
     func sourceTextureHandle() -> MTLTextureWrapper? { engine.sourceTextureHandle() }
@@ -5554,6 +5761,7 @@ final class MetalLivePreviewPipeline {
         neutralTint: Float = 0,
         exifOrientation: Int = 1,
         decodeMaxPixelSize: CGFloat? = nil,
+        rawDecodeProfile: RAWDecodeProfile? = nil,
         permit: UInt64? = nil
     ) {
         engine.precacheTexture(
@@ -5563,11 +5771,13 @@ final class MetalLivePreviewPipeline {
             neutralTint: neutralTint,
             exifOrientation: exifOrientation,
             decodeMaxPixelSize: decodeMaxPixelSize,
+            rawDecodeProfile: rawDecodeProfile,
             permit: permit
         )
     }
     nonisolated func beginSpeculativePrecache() -> UInt64? { engine.beginSpeculativePrecache() }
     nonisolated func discardSpeculativeTextures() { engine.discardSpeculativeTextures() }
+    nonisolated func discardSpeculativeTexture(for url: URL) { engine.discardSpeculativeTexture(for: url) }
     nonisolated func warmupCIContext() { engine.warmupCIContext() }
     nonisolated func solveWhiteBalance(
         forNeutralLinearRGB rgb: SIMD3<Float>

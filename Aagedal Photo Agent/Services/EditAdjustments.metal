@@ -164,6 +164,11 @@ kernel void editAdjustments(
     // (0x80000000) set on anything else = a watermark-layer index (low 31 bits) into
     // `watermarks`; otherwise it's a plain mask index into `masks` (< maskCount). The global
     // sentinel is checked FIRST since it also has the top bit set.
+    // Snapshot of the color entering the selected overlay mask (used so luminance-range
+    // gating on the mask overlay visualizes the exact luminance that mask keys against).
+    float3 overlayMaskInputRGB = float3(rgb);
+    bool capturedOverlayInput = false;
+
     for (uint k = 0; k < params.orderCount; k++) {
         uint entry = order[params.orderOffset + k];
         if (entry == 0xFFFFFFFFu) {
@@ -214,9 +219,13 @@ kernel void editAdjustments(
                 rgb = mix(rgb, transformed, half(clamp(mask.amount, 0.0, 1.0)));
                 continue;
             }
-            // Brush masks resolve their coverage from the pre-rasterized alpha array (sampled
-            // in source UV space); ellipse masks use the analytic SDF. `applyMaskColor` below
-            // is identical for both — it only ever sees a resolved weight + rgb.
+            // Brush/AI masks resolve coverage from the pre-rasterized alpha array (sampled in
+            // source UV space); linear gradients and ellipses use analytic SDFs. Luminance
+            // range gating (if enabled) multiplies the resolved spatial weight.
+            if (params.maskOverlayIndex >= 0 && entry == uint(params.maskOverlayIndex)) {
+                overlayMaskInputRGB = float3(rgb);
+                capturedOverlayInput = true;
+            }
             float weight;
             if (mask.maskType == 2u) {
                 weight = mask.amount;
@@ -225,9 +234,12 @@ kernel void editAdjustments(
                 weight = float(brushAlpha.sample(brushSampler, uv, mask.brushLayer).r);
                 if (mask.inverted > 0.5) weight = 1.0 - weight;
                 weight *= mask.amount;
+            } else if (mask.maskType == 4u) {
+                weight = linearGradientCoverage(mask, uv, params.sourceSize) * mask.amount;
             } else {
                 weight = maskWeight(mask, uv, params.sourceSize);
             }
+            weight *= luminanceRangeWeight(float3(rgb), mask);
             if (weight < 0.001) continue;
             half3 adjusted;
             if (mask.activeFlags & (1u << 8)) {
@@ -249,17 +261,10 @@ kernel void editAdjustments(
     }
 
     if (!intermediatePass) {
-        // Final SDR output transform for scene-referred sources. It must remain after every
-        // layer, so multi-pass execution applies it only in the presentation dispatch.
-        bool sourceHasHeadroom = (params.activeFlags & (1u << 7)) != 0;
-        bool hdrEditMode = (params.activeFlags & (1u << 4)) != 0;
-        if (sourceHasHeadroom && !hdrEditMode) {
-            float3 rgbF = float3(rgb);
-            rgbF.r = sdrOutputToneMap(rgbF.r);
-            rgbF.g = sdrOutputToneMap(rgbF.g);
-            rgbF.b = sdrOutputToneMap(rgbF.b);
-            rgb = half3(rgbF);
-        }
+        // Final post-layer output transform (positive-EV highlight shoulder, highlight
+        // desaturation, and SDR display tone mapping). Keeping all three after the full layer
+        // chain preserves linear highlight headroom for downstream local masks.
+        rgb = half3(applyFinalOutputTransform(float3(rgb), params));
 
         // Gamut-clip soft proof: simulate target gamut by clamping out-of-gamut values.
         // In HDR mode, only clamp negative values (out-of-gamut chromaticity) — values > 1.0
@@ -284,10 +289,10 @@ kernel void editAdjustments(
             rgb = half3(kAdobeRGBtoSRGB * clamp(aRgb, 0.0, gamutHiF));
         }
 
-        // Selected-mask visualization. Normal paint mode uses an ACR-style red tint for an
-        // otherwise unadjusted mask; hovering a mask-type icon switches to a black/white coverage
-        // matte. The latter includes inversion and feather/brush softness while remaining
-        // independent of adjustment opacity, so the fully selected region stays white.
+        // Selected-mask visualization:
+        // mode 0 = auto red tint for an unadjusted mask (ignoring luminance-range flag bit 12),
+        // mode 1 = black/white coverage matte (independent of opacity),
+        // mode 2 = forced red tint (O-key persistent overlay toggle, shown even with adjustments).
         if (params.maskOverlayIndex >= 0 && uint(params.maskOverlayIndex) < params.maskCount) {
             constant MaskParams &om = masks[params.maskOverlayIndex];
             float ow;
@@ -297,15 +302,22 @@ kernel void editAdjustments(
                 constexpr sampler brushSampler(filter::linear, address::clamp_to_edge);
                 ow = float(brushAlpha.sample(brushSampler, uv, om.brushLayer).r);
                 if (om.inverted > 0.5) ow = 1.0 - ow;
+            } else if (om.maskType == 4u) {
+                ow = linearGradientCoverage(om, uv, params.sourceSize);
             } else {
                 ow = params.maskOverlayMode == 1u
                     ? analyticMaskCoverage(om, uv, params.sourceSize)
-                    : maskWeight(om, uv, params.sourceSize);
+                    : (params.maskOverlayMode == 2u
+                        ? analyticMaskCoverage(om, uv, params.sourceSize)
+                        : maskWeight(om, uv, params.sourceSize));
             }
+            float3 lumSample = capturedOverlayInput ? overlayMaskInputRGB : float3(rgb);
+            ow *= luminanceRangeWeight(lumSample, om);
+            uint adjustmentFlags = om.activeFlags & ~(1u << 12);
             if (params.maskOverlayMode == 1u) {
                 rgb = half3(clamp(ow, 0.0, 1.0));
-            } else if (om.activeFlags == 0u) {
-                rgb = mix(rgb, half3(0.9h, 0.1h, 0.1h), half(ow * params.maskOverlayOpacity));
+            } else if (params.maskOverlayMode == 2u || adjustmentFlags == 0u) {
+                rgb = mix(rgb, half3(0.9h, 0.1h, 0.1h), half(clamp(ow, 0.0, 1.0) * params.maskOverlayOpacity));
             }
         }
     }
@@ -420,6 +432,24 @@ kernel void compositeBrushStroke(
     if (e <= 0.0h) return;                       // stroke didn't cover this pixel
     half a = alpha.read(px, p.layer).r;
     half result = (p.erase != 0) ? (a * (1.0h - e)) : (a + e * (1.0h - a));
+    alpha.write(half4(result, 0.0h, 0.0h, 0.0h), px, p.layer);
+}
+
+/// Live-paint variant of `compositeBrushStroke`: composites the active stroke's running
+/// envelope (`env`, slice 0) over the pre-stroke snapshot (`base`, slice 0) into `alpha`'s
+/// `layer` slice, producing 100% identical coverage to the authoritative commit rebuild.
+kernel void compositeBrushStrokeFromBase(
+    texture2d_array<half, access::write> alpha [[texture(0)]],
+    texture2d_array<half, access::read> base [[texture(1)]],
+    texture2d_array<half, access::read> env [[texture(2)]],
+    constant BrushCompositeParams &p [[buffer(0)]],
+    uint2 lid [[thread_position_in_grid]])
+{
+    uint2 px = p.originPx + lid;
+    if (px.x >= alpha.get_width() || px.y >= alpha.get_height()) return;
+    half e = env.read(px, 0).r;
+    half a = base.read(px, 0).r;
+    half result = (e <= 0.0h) ? a : ((p.erase != 0) ? (a * (1.0h - e)) : (a + e * (1.0h - a)));
     alpha.write(half4(result, 0.0h, 0.0h, 0.0h), px, p.layer);
 }
 

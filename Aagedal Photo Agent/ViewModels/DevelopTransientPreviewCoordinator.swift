@@ -244,6 +244,7 @@ final class DevelopTransientPreviewCoordinator {
             projected.shadows2012 = nil
             projected.whites2012 = nil
             projected.blacks2012 = nil
+            projected.highlightReconstruction = nil
         }
         if isMutingDevelop || sectionMutes.detail {
             projected.sharpness = nil

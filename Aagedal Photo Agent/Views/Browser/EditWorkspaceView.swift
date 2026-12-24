@@ -151,6 +151,7 @@ nonisolated enum GlobalLayerResetBehavior {
         settings.sharpness = nil
         settings.clarity2012 = nil
         settings.dehaze = nil
+        settings.highlightReconstruction = nil
         settings.hdrMaxValue = nil
         settings.sdrBrightness = nil
         settings.sdrContrast = nil
@@ -234,6 +235,8 @@ nonisolated enum DevelopSettingsMutation {
             || cameraRaw.sharpness != nil
             || cameraRaw.clarity2012 != nil
             || cameraRaw.dehaze != nil
+            || cameraRaw.highlightReconstruction != nil
+            || cameraRaw.rawDecodeProfile != nil
             || cameraRaw.toneCurve != nil
             || (cameraRaw.crop?.isEffectiveCrop == true)
             || !(cameraRaw.localAdjustments?.isEmpty ?? true)
@@ -363,13 +366,19 @@ struct EditWorkspaceView: View {
         orientation: Int,
         maxPixelSize: CGFloat,
         neutralTemperature: Float,
-        neutralTint: Float
+        neutralTint: Float,
+        decodeProfile: RAWDecodeProfile
     )?
+    /// The effective RAW decode profile used to decode (or currently decoding) the active RAW
+    /// source texture. Compared against `effectiveCurrentRAWDecodeProfile` so per-image overrides,
+    /// undo/redo, lazy sidecar loads, and global Settings changes reload the source in place.
+    @State private var activeRAWDecodeProfileForSource: RAWDecodeProfile?
     /// Owns image-scoped layer selection plus rename/reorder/delete policy. The coordinator
     /// returns persistence intent; this view remains the XMP/named-version write boundary.
     @State private var layerSession = DevelopLayerSessionCoordinator()
     /// Owns transient mask/watermark handle and slider geometry for the current image.
     @State private var layerGeometryInteraction = DevelopLayerGeometryInteractionCoordinator()
+    @State private var isEditPanGestureActive = false
     /// Shown when "Add Watermark" is tapped but the Watermark library (Settings ▸ Watermarks)
     /// has no PNGs imported yet.
     @State private var showWatermarkLibraryEmptyAlert = false
@@ -700,9 +709,19 @@ struct EditWorkspaceView: View {
         nonmutating set { layerGeometryInteraction.isDraggingMask = newValue }
     }
 
+    private var isDraggingWatermark: Bool {
+        get { layerGeometryInteraction.isDraggingWatermark }
+        nonmutating set { layerGeometryInteraction.isDraggingWatermark = newValue }
+    }
+
     private var dragMaskGeometry: EllipseMaskGeometry? {
         get { layerGeometryInteraction.maskGeometry }
         nonmutating set { layerGeometryInteraction.updateMaskGeometry(newValue) }
+    }
+
+    private var dragLinearGradientGeometry: LinearGradientMaskGeometry? {
+        get { layerGeometryInteraction.linearGradientGeometry }
+        nonmutating set { layerGeometryInteraction.updateLinearGradientGeometry(newValue) }
     }
 
     private var dragWatermarkGeometry: WatermarkGeometry? {
@@ -887,6 +906,24 @@ struct EditWorkspaceView: View {
     /// `maskGeometryForDisplay`, undoing the straighten first, then EXIF.
     private func maskGeometryForSensor(_ geometry: EllipseMaskGeometry) -> EllipseMaskGeometry {
         layerGeometryInteraction.maskForSensor(
+            geometry,
+            projection: layerGeometryProjection
+        )
+    }
+
+    private func linearGradientGeometryForDisplay(
+        _ geometry: LinearGradientMaskGeometry
+    ) -> LinearGradientMaskGeometry {
+        layerGeometryInteraction.linearGradientForDisplay(
+            geometry,
+            projection: layerGeometryProjection
+        )
+    }
+
+    private func linearGradientGeometryForSensor(
+        _ geometry: LinearGradientMaskGeometry
+    ) -> LinearGradientMaskGeometry {
+        layerGeometryInteraction.linearGradientForSensor(
             geometry,
             projection: layerGeometryProjection
         )
@@ -1177,9 +1214,9 @@ struct EditWorkspaceView: View {
             // static display with interactive handles. Metal overlay is only used
             // during active mask drags for real-time feedback.
             metalPipeline?.updateOverlayParams(geometry: nil, visible: false)
-            // Leaving a brush layer (e.g. after deleting one) exits paint mode, so the brush
-            // controls don't linger on Global or radial layers. Selecting a brush layer keeps it.
-            maskInteraction.selectedLayerDidChange(isBrush: selectedMaskIsBrush)
+            // Leaving a brush/AI layer (e.g. after deleting one) exits paint mode, so the brush
+            // controls don't linger on Global or radial layers. Selecting a brush or AI layer keeps it.
+            maskInteraction.selectedLayerDidChange(isBrush: selectedMaskIsBrush || selectedMaskIsAI)
             aiMaskSelection.cancelSelectionIfIdle()
             if let id = selectedMaskID,
                let aiMask = metadataViewModel.editingMetadata.cameraRaw?.localAdjustments?
@@ -1219,6 +1256,16 @@ struct EditWorkspaceView: View {
             // the decode), then purge the cache.
             adjacentRAWPrecacheTask?.cancel()
             metalPipeline?.discardSpeculativeTextures()
+            if isSelectedImageRaw {
+                reloadCurrentRAWSourceForDecodeProfileChange(targetProfile: effectiveCurrentRAWDecodeProfile)
+            }
+        }
+        .onChange(of: effectiveCurrentRAWDecodeProfile) { _, newProfile in
+            guard isSelectedImageRaw,
+                  selectedImageURL != nil,
+                  activeRAWDecodeProfileForSource != nil,
+                  newProfile != activeRAWDecodeProfileForSource else { return }
+            reloadCurrentRAWSourceForDecodeProfileChange(targetProfile: newProfile)
         }
         .onReceive(NotificationCenter.default.publisher(for: .watermarkLibraryDidChange)) { _ in
             refreshPreviewAfterWatermarkLibraryChange()
@@ -1563,49 +1610,81 @@ struct EditWorkspaceView: View {
                                 )
                                     .frame(width: geometry.size.width, height: geometry.size.height)
 
-                                // Ellipse mask overlay (crop-applied path) — ellipse masks only,
-                                // suppressed while the brush tool owns the mouse.
+                                // Ellipse / linear-gradient mask overlay (crop-applied path) —
+                                // resolves linked masks so dragging edits the shared shape.
                                 if let maskIdx = selectedMaskIndex,
                                    let masks = metadataViewModel.editingMetadata.cameraRaw?.localAdjustments,
                                    maskIdx < masks.count,
                                    !masks[maskIdx].isFullFrame,
-                                   masks[maskIdx].brush == nil,
-                                   masks[maskIdx].aiMask == nil,
                                    showsMaskOutlines,
                                    maskMattePreviewMaskID == nil,
                                    !isBrushPainting,
                                    !isShowingBefore {
-                                    MaskOverlayRepresentable(
-                                        viewportOrigin: cropViewport.origin,
-                                        viewportSize: cropViewport.size,
-                                        viewSize: geometry.size,
-                                        geometry: maskGeometryForDisplay(dragMaskGeometry ?? masks[maskIdx].geometry),
-                                        inverted: masks[maskIdx].inverted,
-                                        onStart: {
-                                            layerGeometryInteraction.beginMaskDrag()
-                                            interactiveRender.setSliderInteraction(active: true)
-                                        },
-                                        onChange: { newGeometry in
-                                            // The overlay drags in the display frame; store sensor-frame.
-                                            let sensorGeometry = maskGeometryForSensor(newGeometry)
-                                            dragMaskGeometry = sensorGeometry
-                                            if let pipeline = metalPipeline, pipeline.hasSourceTexture {
-                                                var settings = metadataViewModel.editingMetadata.cameraRaw ?? CameraRawSettings()
-                                                settings.localAdjustments?[maskIdx].geometry = sensorGeometry
-                                                pipeline.updateParams(settingsForPipeline(settings))
-                                            }
-                                        },
-                                        onCommit: {
-                                            if let finalGeo = layerGeometryInteraction.consumeMaskGeometry() {
-                                                updateCameraRaw(actionName: "Move Mask") { cameraRaw in
-                                                    cameraRaw.localAdjustments?[maskIdx].geometry = finalGeo
+                                    let shape = masks[maskIdx].resolvedMaskShape(in: masks)
+                                    let shapeIdx = masks.firstIndex(where: { $0.id == shape.id }) ?? maskIdx
+                                    if let gradient = shape.linearGradient, shape.brush == nil, shape.aiMask == nil {
+                                        LinearGradientOverlayRepresentable(
+                                            viewportOrigin: cropViewport.origin,
+                                            viewportSize: cropViewport.size,
+                                            viewSize: geometry.size,
+                                            geometry: linearGradientGeometryForDisplay(dragLinearGradientGeometry ?? gradient),
+                                            onStart: {
+                                                layerGeometryInteraction.beginMaskDrag()
+                                                interactiveRender.setSliderInteraction(active: true)
+                                            },
+                                            onChange: { newGeometry in
+                                                let sensorGeometry = linearGradientGeometryForSensor(newGeometry)
+                                                dragLinearGradientGeometry = sensorGeometry
+                                                if let pipeline = metalPipeline, pipeline.hasSourceTexture {
+                                                    var settings = metadataViewModel.editingMetadata.cameraRaw ?? CameraRawSettings()
+                                                    settings.localAdjustments?[shapeIdx].linearGradient = sensorGeometry
+                                                    pipeline.updateParams(settingsForPipeline(settings))
                                                 }
+                                            },
+                                            onCommit: {
+                                                if let finalGeo = layerGeometryInteraction.consumeLinearGradientGeometry() {
+                                                    updateCameraRaw(actionName: "Move Gradient Mask") { cameraRaw in
+                                                        cameraRaw.localAdjustments?[shapeIdx].linearGradient = finalGeo
+                                                    }
+                                                }
+                                                interactiveRender.setSliderInteraction(active: false)
+                                                commitEditAdjustments()
                                             }
-                                            interactiveRender.setSliderInteraction(active: false)
-                                            commitEditAdjustments()
-                                        }
-                                    )
-                                    .allowsHitTesting(!isSpaceHandToolActive)
+                                        )
+                                        .allowsHitTesting(!isSpaceHandToolActive)
+                                    } else if shape.brush == nil, shape.aiMask == nil {
+                                        MaskOverlayRepresentable(
+                                            viewportOrigin: cropViewport.origin,
+                                            viewportSize: cropViewport.size,
+                                            viewSize: geometry.size,
+                                            geometry: maskGeometryForDisplay(dragMaskGeometry ?? shape.geometry),
+                                            inverted: masks[maskIdx].inverted,
+                                            onStart: {
+                                                layerGeometryInteraction.beginMaskDrag()
+                                                interactiveRender.setSliderInteraction(active: true)
+                                            },
+                                            onChange: { newGeometry in
+                                                // The overlay drags in the display frame; store sensor-frame.
+                                                let sensorGeometry = maskGeometryForSensor(newGeometry)
+                                                dragMaskGeometry = sensorGeometry
+                                                if let pipeline = metalPipeline, pipeline.hasSourceTexture {
+                                                    var settings = metadataViewModel.editingMetadata.cameraRaw ?? CameraRawSettings()
+                                                    settings.localAdjustments?[shapeIdx].geometry = sensorGeometry
+                                                    pipeline.updateParams(settingsForPipeline(settings))
+                                                }
+                                            },
+                                            onCommit: {
+                                                if let finalGeo = layerGeometryInteraction.consumeMaskGeometry() {
+                                                    updateCameraRaw(actionName: "Move Mask") { cameraRaw in
+                                                        cameraRaw.localAdjustments?[shapeIdx].geometry = finalGeo
+                                                    }
+                                                }
+                                                interactiveRender.setSliderInteraction(active: false)
+                                                commitEditAdjustments()
+                                            }
+                                        )
+                                        .allowsHitTesting(!isSpaceHandToolActive)
+                                    }
                                 }
 
                                 // Watermark position handle (crop-applied path).
@@ -1626,6 +1705,7 @@ struct EditWorkspaceView: View {
                                         imageSize: watermarkImageSize,
                                         contentRect: watermarkCropContentRect(in: geometry.size, imageSize: imgSize),
                                         onStart: {
+                                            layerGeometryInteraction.beginWatermarkDrag()
                                             interactiveRender.setSliderInteraction(active: true)
                                         },
                                         onChange: { newGeometry in
@@ -1685,10 +1765,10 @@ struct EditWorkspaceView: View {
                                 .allowsHitTesting(!isSpaceHandToolActive)
                             }
                             .frame(width: geometry.size.width, height: geometry.size.height)
-                            // The normal pan gesture yields to both brush painting and the
-                            // temporary Space hand-tool surface installed above all tools.
+                            // The normal pan gesture yields to brush painting, active overlay
+                            // handle drags, AI picking, and the Space hand-tool surface.
                             .gesture(editPanGesture(in: geometry.size, imageSize: geometry.size),
-                                     including: (isBrushPainting || isSelectingAIMask || isSpaceHandToolActive) ? .subviews : .all)
+                                     including: (isBrushPainting || isSelectingAIMask || isSpaceHandToolActive || isDraggingMask || isDraggingWatermark) ? .subviews : .all)
                         }
                     } else {
                         // Normal fit: Metal viewport handles zoom/pan and letterboxing
@@ -1707,52 +1787,84 @@ struct EditWorkspaceView: View {
                             )
                                 .frame(width: geometry.size.width, height: geometry.size.height)
 
-                            // Ellipse mask overlay — only for ellipse masks, and not while the
-                            // brush tool is active (its overlay owns the mouse then).
+                            // Ellipse / linear-gradient mask overlay — resolves linked masks so
+                            // dragging edits the shared shape directly.
                             if let maskIdx = selectedMaskIndex,
                                let masks = metadataViewModel.editingMetadata.cameraRaw?.localAdjustments,
                                maskIdx < masks.count,
                                !masks[maskIdx].isFullFrame,
-                               masks[maskIdx].brush == nil,
-                               masks[maskIdx].aiMask == nil,
                                showsMaskOutlines,
                                maskMattePreviewMaskID == nil,
                                !isBrushPainting,
                                !isShowingBefore {
-                                MaskOverlayRepresentable(
-                                    viewportOrigin: vpOrigin,
-                                    viewportSize: vpSize,
-                                    viewSize: geometry.size,
-                                    geometry: maskGeometryForDisplay(dragMaskGeometry ?? masks[maskIdx].geometry),
-                                    inverted: masks[maskIdx].inverted,
-                                    onStart: {
-                                        layerGeometryInteraction.beginMaskDrag()
-                                        interactiveRender.setSliderInteraction(active: true)
-                                    },
-                                    onChange: { newGeometry in
-                                        // The overlay drags in the display frame; store sensor-frame.
-                                        // Track drag geometry locally — bypass ViewModel
-                                        let sensorGeometry = maskGeometryForSensor(newGeometry)
-                                        dragMaskGeometry = sensorGeometry
-                                        // Direct Metal update for real-time preview + scope
-                                        if let pipeline = metalPipeline, pipeline.hasSourceTexture {
-                                            var settings = metadataViewModel.editingMetadata.cameraRaw ?? CameraRawSettings()
-                                            settings.localAdjustments?[maskIdx].geometry = sensorGeometry
-                                            pipeline.updateParams(settingsForPipeline(settings))
-                                        }
-                                    },
-                                    onCommit: {
-                                        // Commit final geometry to ViewModel
-                                        if let finalGeo = layerGeometryInteraction.consumeMaskGeometry() {
-                                            updateCameraRaw(actionName: "Move Mask") { cameraRaw in
-                                                cameraRaw.localAdjustments?[maskIdx].geometry = finalGeo
+                                let shape = masks[maskIdx].resolvedMaskShape(in: masks)
+                                let shapeIdx = masks.firstIndex(where: { $0.id == shape.id }) ?? maskIdx
+                                if let gradient = shape.linearGradient, shape.brush == nil, shape.aiMask == nil {
+                                    LinearGradientOverlayRepresentable(
+                                        viewportOrigin: vpOrigin,
+                                        viewportSize: vpSize,
+                                        viewSize: geometry.size,
+                                        geometry: linearGradientGeometryForDisplay(dragLinearGradientGeometry ?? gradient),
+                                        onStart: {
+                                            layerGeometryInteraction.beginMaskDrag()
+                                            interactiveRender.setSliderInteraction(active: true)
+                                        },
+                                        onChange: { newGeometry in
+                                            let sensorGeometry = linearGradientGeometryForSensor(newGeometry)
+                                            dragLinearGradientGeometry = sensorGeometry
+                                            if let pipeline = metalPipeline, pipeline.hasSourceTexture {
+                                                var settings = metadataViewModel.editingMetadata.cameraRaw ?? CameraRawSettings()
+                                                settings.localAdjustments?[shapeIdx].linearGradient = sensorGeometry
+                                                pipeline.updateParams(settingsForPipeline(settings))
                                             }
+                                        },
+                                        onCommit: {
+                                            if let finalGeo = layerGeometryInteraction.consumeLinearGradientGeometry() {
+                                                updateCameraRaw(actionName: "Move Gradient Mask") { cameraRaw in
+                                                    cameraRaw.localAdjustments?[shapeIdx].linearGradient = finalGeo
+                                                }
+                                            }
+                                            interactiveRender.setSliderInteraction(active: false)
+                                            commitEditAdjustments()
                                         }
-                                        interactiveRender.setSliderInteraction(active: false)
-                                        commitEditAdjustments()
-                                    }
-                                )
-                                .allowsHitTesting(!isSpaceHandToolActive)
+                                    )
+                                    .allowsHitTesting(!isSpaceHandToolActive)
+                                } else if shape.brush == nil, shape.aiMask == nil {
+                                    MaskOverlayRepresentable(
+                                        viewportOrigin: vpOrigin,
+                                        viewportSize: vpSize,
+                                        viewSize: geometry.size,
+                                        geometry: maskGeometryForDisplay(dragMaskGeometry ?? shape.geometry),
+                                        inverted: masks[maskIdx].inverted,
+                                        onStart: {
+                                            layerGeometryInteraction.beginMaskDrag()
+                                            interactiveRender.setSliderInteraction(active: true)
+                                        },
+                                        onChange: { newGeometry in
+                                            // The overlay drags in the display frame; store sensor-frame.
+                                            // Track drag geometry locally — bypass ViewModel
+                                            let sensorGeometry = maskGeometryForSensor(newGeometry)
+                                            dragMaskGeometry = sensorGeometry
+                                            // Direct Metal update for real-time preview + scope
+                                            if let pipeline = metalPipeline, pipeline.hasSourceTexture {
+                                                var settings = metadataViewModel.editingMetadata.cameraRaw ?? CameraRawSettings()
+                                                settings.localAdjustments?[shapeIdx].geometry = sensorGeometry
+                                                pipeline.updateParams(settingsForPipeline(settings))
+                                            }
+                                        },
+                                        onCommit: {
+                                            // Commit final geometry to ViewModel
+                                            if let finalGeo = layerGeometryInteraction.consumeMaskGeometry() {
+                                                updateCameraRaw(actionName: "Move Mask") { cameraRaw in
+                                                    cameraRaw.localAdjustments?[shapeIdx].geometry = finalGeo
+                                                }
+                                            }
+                                            interactiveRender.setSliderInteraction(active: false)
+                                            commitEditAdjustments()
+                                        }
+                                    )
+                                    .allowsHitTesting(!isSpaceHandToolActive)
+                                }
                             }
 
                             // Watermark position handle.
@@ -1769,6 +1881,7 @@ struct EditWorkspaceView: View {
                                     imageSize: imgSize,
                                     contentRect: nil,
                                     onStart: {
+                                        layerGeometryInteraction.beginWatermarkDrag()
                                         interactiveRender.setSliderInteraction(active: true)
                                     },
                                     onChange: { newGeometry in
@@ -1827,10 +1940,10 @@ struct EditWorkspaceView: View {
                             .allowsHitTesting(!isSpaceHandToolActive)
                         }
                         .frame(width: geometry.size.width, height: geometry.size.height)
-                        // The normal pan gesture yields to both brush painting and the
-                        // temporary Space hand-tool surface installed above all tools.
+                        // The normal pan gesture yields to brush painting, active overlay
+                        // handle drags, AI picking, and the Space hand-tool surface.
                         .gesture(editPanGesture(in: geometry.size, imageSize: imageSize),
-                                 including: (isBrushPainting || isSelectingAIMask || isSpaceHandToolActive) ? .subviews : .all)
+                                 including: (isBrushPainting || isSelectingAIMask || isSpaceHandToolActive || isDraggingMask || isDraggingWatermark) ? .subviews : .all)
                     }
                 } else if isLoadingPreview {
                     ProgressView("Loading preview...")
@@ -2221,15 +2334,31 @@ struct EditWorkspaceView: View {
                         // ── Mask Selector ──
                         maskSelectorBar
 
+                        if let id = selectedMaskID,
+                           let mask = metadataViewModel.editingMetadata.cameraRaw?.localAdjustments?.first(where: { $0.id == id }),
+                           let linkedID = mask.linkedMaskID,
+                           let sourceMask = metadataViewModel.editingMetadata.cameraRaw?.localAdjustments?.first(where: { $0.id == linkedID }) {
+                            linkedMaskBanner(maskID: id, sourceMask: sourceMask)
+                        }
+
                         if isSelectingAIMask {
                             aiMaskToolbar(id: replacingAIMaskID ?? aiMaskSelection.refiningMaskID)
-                        } else if isBrushPainting || selectedMaskIsBrush {
-                            brushToolbar
                         } else if selectedMaskIsAI, let id = selectedMaskID {
                             aiMaskToolbar(id: id)
+                            if isBrushPainting {
+                                brushToolbar
+                            }
+                        } else if isBrushPainting || selectedMaskIsBrush {
+                            brushToolbar
+                        } else if selectedMaskIsLinearGradient, let idx = selectedMaskIndex, let id = selectedMaskID {
+                            linearGradientMaskToolbar(index: idx, id: id)
                         } else if !selectedMaskIsFullFrame,
                                   let idx = selectedMaskIndex, let id = selectedMaskID {
                             analyticMaskToolbar(index: idx, id: id)
+                        }
+
+                        if selectedColorTransformIndex == nil, let idx = selectedMaskIndex {
+                            luminanceRangeSection(index: idx)
                         }
 
                         if selectedColorTransformIndex != nil {
@@ -3521,6 +3650,7 @@ struct EditWorkspaceView: View {
         metadataViewModel.isInEditView = false
         metadataViewModel.developAllowsExternalReload = nil
         lastScreenResRAWSource = nil
+        activeRAWDecodeProfileForSource = nil
         metalSession.endWorkspace()
         scopeViewModel.stopMetalScopeContinuousRendering()
         scopeViewModel.detachMetalEditPipeline()
@@ -3803,10 +3933,12 @@ struct EditWorkspaceView: View {
                 neutralTemperature: outgoing.neutralTemperature,
                 neutralTint: outgoing.neutralTint,
                 exifOrientation: outgoing.orientation,
-                decodeMaxPixelSize: outgoing.maxPixelSize
+                decodeMaxPixelSize: outgoing.maxPixelSize,
+                rawDecodeProfile: outgoing.decodeProfile
             )
         }
         lastScreenResRAWSource = nil
+        activeRAWDecodeProfileForSource = nil
         persistenceSession.beginImageSession(selectedImageURL)
         colorLUTImport.beginImageSession(selectedImageURL)
         layerSession.beginImageSession(selectedImageURL)
@@ -3861,19 +3993,27 @@ struct EditWorkspaceView: View {
             for: selectedImageURL,
             preferOriginal: preferOriginalThumbnail
         )
+        let rawDecodeProfile = resolvedRAWDecodeProfile(
+            for: activeCameraRaw ?? selectedImage?.cameraRawSettings
+        )
+        if isRaw {
+            activeRAWDecodeProfileForSource = rawDecodeProfile
+        }
         if isRaw,
            let pipeline = metalPipeline,
            let cachedWB = pipeline.applyCachedTexture(
                for: selectedImageURL,
                exifOrientation: targetOrientation,
-               decodeMaxPixelSize: previewMaxPixelSize
+               decodeMaxPixelSize: previewMaxPixelSize,
+               rawDecodeProfile: rawDecodeProfile
            ) {
             lastScreenResRAWSource = (
                 url: selectedImageURL,
                 orientation: targetOrientation,
                 maxPixelSize: previewMaxPixelSize,
                 neutralTemperature: cachedWB.neutralTemperature,
-                neutralTint: cachedWB.neutralTint
+                neutralTint: cachedWB.neutralTint,
+                decodeProfile: rawDecodeProfile
             )
             if whiteBalanceSession.publishAsShotNeutral(
                 temperature: cachedWB.neutralTemperature,
@@ -3998,7 +4138,8 @@ struct EditWorkspaceView: View {
                     return await DevelopSourceDecodeService.shared.loadRAW(
                         from: selectedImageURL,
                         maxPixelSize: previewMaxPixelSize,
-                        targetOrientation: targetOrientation
+                        targetOrientation: targetOrientation,
+                        decodeProfile: rawDecodeProfile
                     )
                 }()
 
@@ -4082,7 +4223,8 @@ struct EditWorkspaceView: View {
                                 orientation: targetOrientation,
                                 maxPixelSize: previewMaxPixelSize,
                                 neutralTemperature: rawResult.neutralTemperature,
-                                neutralTint: rawResult.neutralTint
+                                neutralTint: rawResult.neutralTint,
+                                decodeProfile: rawDecodeProfile
                             )
                         }
                         editLog.info("[\(filename)] Phase 2: texture uploaded in \(uploadElapsed)")
@@ -4272,16 +4414,18 @@ struct EditWorkspaceView: View {
         // RAW decode is HDR-state independent (always full EDR headroom), so precached
         // textures stay valid regardless of each neighbor's HDR edit mode. Skip neighbors
         // already parked or cached at the matching orientation & size.
-        var adjacentRAWs: [(url: URL, targetOrientation: Int)] = []
+        var adjacentRAWs: [(url: URL, targetOrientation: Int, decodeProfile: RAWDecodeProfile)] = []
         for idx in candidateIndices {
             let neighbor = images[idx]
+            let neighborProfile = resolvedRAWDecodeProfile(for: neighbor.cameraRawSettings)
             guard SupportedImageFormats.isRaw(url: neighbor.url),
                   !pipeline.hasCachedTexture(
                       for: neighbor.url,
                       exifOrientation: neighbor.exifOrientation,
-                      decodeMaxPixelSize: screenMaxPx
+                      decodeMaxPixelSize: screenMaxPx,
+                      rawDecodeProfile: neighborProfile
                   ) else { continue }
-            adjacentRAWs.append((neighbor.url, neighbor.exifOrientation))
+            adjacentRAWs.append((neighbor.url, neighbor.exifOrientation, neighborProfile))
         }
 
         guard !adjacentRAWs.isEmpty else { return }
@@ -4289,24 +4433,115 @@ struct EditWorkspaceView: View {
 
         adjacentRAWPrecacheTask?.cancel()
         adjacentRAWPrecacheTask = Task.detached(priority: .background) {
-            for (url, neighborOrientation) in adjacentRAWs {
+            for (url, neighborOrientation, neighborProfile) in adjacentRAWs {
                 guard !Task.isCancelled else {
                     editLog.info("[\(url.lastPathComponent)] precache: cancelled")
                     return
                 }
                 let start = ContinuousClock.now
                 // Same flat screen-res CIRAWFilter decode as Phase 2, tagged with its
-                // orientation and size so navigation promotes it only when it is
-                // interchangeable with the foreground decode.
+                // orientation, size, and RAW decode profile so navigation promotes it
+                // only when it is interchangeable with the foreground decode.
                 let stored = await DevelopSourceDecodeService.shared.precacheRAWTexture(
                     for: url,
                     targetOrientation: neighborOrientation,
                     maxPixelSize: screenMaxPx,
+                    decodeProfile: neighborProfile,
                     into: pipeline
                 )
                 let elapsed = ContinuousClock.now - start
                 editLog.info("[\(url.lastPathComponent)] precache: \(stored ? "done" : "skipped") in \(elapsed)")
             }
+        }
+    }
+
+    private func resolvedRAWDecodeProfile(for settings: CameraRawSettings?) -> RAWDecodeProfile {
+        settings?.rawDecodeProfile ?? settingsViewModel.rawDecodeProfile
+    }
+
+    private var effectiveCurrentRAWDecodeProfile: RAWDecodeProfile {
+        resolvedRAWDecodeProfile(for: activeCameraRaw ?? selectedImage?.cameraRawSettings)
+    }
+
+    /// Re-decodes the currently displayed RAW source texture in place when the image's effective
+    /// RAW decode profile changes (per-image override, undo/redo, sidecar load, or global Settings).
+    /// Keeps the current texture visible until the replacement uploads so there is no flash.
+    private func reloadCurrentRAWSourceForDecodeProfileChange(targetProfile: RAWDecodeProfile) {
+        guard let url = selectedImageURL,
+              SupportedImageFormats.isRaw(url: url),
+              let pipeline = metalPipeline else { return }
+        activeRAWDecodeProfileForSource = targetProfile
+        lastScreenResRAWSource = nil
+        pipeline.discardSpeculativeTexture(for: url)
+        isEditFullResLoaded = false
+        editFullResTask?.cancel()
+        editFullResTask = nil
+        previewTask?.cancel()
+
+        let previewMaxPixelSize = previewWorkingMaxPixelSize
+        let targetOrientation = selectedImageOrientation
+        let previewSessionGeneration = previewSession.sessionGeneration
+        let filename = url.lastPathComponent
+        isDecodingFullResolution = true
+        editLog.info("[\(filename)] RAW decode profile changed to \(targetProfile.rawValue); reloading source in place")
+
+        previewTask = Task {
+            defer {
+                previewSession.finishFullResolutionDecode(sessionGeneration: previewSessionGeneration)
+                previewSession.finishPreviewLoad(sessionGeneration: previewSessionGeneration)
+            }
+            guard !Task.isCancelled else { return }
+            let rawResult = await DevelopSourceDecodeService.shared.loadRAW(
+                from: url,
+                maxPixelSize: previewMaxPixelSize,
+                targetOrientation: targetOrientation,
+                decodeProfile: targetProfile
+            )
+            guard !Task.isCancelled, selectedImageURL == url else { return }
+            if let rawResult,
+               whiteBalanceSession.publishAsShotNeutral(
+                   temperature: rawResult.neutralTemperature,
+                   tint: rawResult.neutralTint,
+                   for: url
+               ) {
+                pipeline.asShotTemperature = Double(rawResult.neutralTemperature)
+                pipeline.asShotTint = Double(rawResult.neutralTint)
+            }
+            unsupportedRAWPreviewURL = rawResult == nil ? url : nil
+            guard let rawResult else { return }
+            let rawCIImage = rawResult.image
+            let didPublishTexture = await Task.detached(priority: .userInitiated) {
+                pipeline.uploadSourceImage(
+                    rawCIImage,
+                    exifOrientation: targetOrientation,
+                    sessionGeneration: previewSessionGeneration
+                )
+            }.value
+            guard didPublishTexture, !Task.isCancelled, selectedImageURL == url else { return }
+            lastScreenResRAWSource = (
+                url: url,
+                orientation: targetOrientation,
+                maxPixelSize: previewMaxPixelSize,
+                neutralTemperature: rawResult.neutralTemperature,
+                neutralTint: rawResult.neutralTint,
+                decodeProfile: targetProfile
+            )
+            syncViewportToMetal()
+            renderPreview()
+            isLoadingPreview = false
+            isDecodingFullResolution = false
+
+            guard await publishSourceReadback(
+                from: pipeline,
+                fallback: rawCIImage,
+                for: url,
+                sessionGeneration: previewSessionGeneration,
+                maxPixelSize: previewMaxPixelSize
+            ) else { return }
+            isPreviewSourcePlaceholder = false
+            syncViewportToMetal()
+            renderPreview()
+            loadFullResEditTextureIfNeeded()
         }
     }
 
@@ -4414,6 +4649,7 @@ struct EditWorkspaceView: View {
 
         let targetOrientation = selectedImageOrientation
         let isRaw = SupportedImageFormats.isRaw(url: url)
+        let decodeProfile = effectiveCurrentRAWDecodeProfile
         let filename = url.lastPathComponent
         let previewSessionGeneration = previewSession.sessionGeneration
         editLog.info("[\(filename)] zoom upgrade: decoding full-res (native \(Int(nativeMax))px, tex \(Int(texMax))px)")
@@ -4426,7 +4662,8 @@ struct EditWorkspaceView: View {
                 fullRes = await DevelopSourceDecodeService.shared.loadRAW(
                     from: url,
                     maxPixelSize: nil,
-                    targetOrientation: targetOrientation
+                    targetOrientation: targetOrientation,
+                    decodeProfile: decodeProfile
                 )?.image
             } else {
                 fullRes = await DevelopSourceDecodeService.shared.loadNonRAWFullResolution(
@@ -5449,6 +5686,26 @@ struct EditWorkspaceView: View {
         )
     }
 
+    private var rawDecodeProfileBinding: Binding<RAWDecodeProfile?> {
+        Binding(
+            get: { activeCameraRaw?.rawDecodeProfile },
+            set: { newValue in
+                let label = newValue?.title ?? "Default (\(settingsViewModel.rawDecodeProfile.title))"
+                updateCameraRaw(actionName: "RAW Decode: \(label)") { cameraRaw in
+                    cameraRaw.rawDecodeProfile = newValue
+                }
+                commitEditAdjustments()
+            }
+        )
+    }
+
+    private var canShowRAWDecodeOverrideControl: Bool {
+        if isMultiImageDevelopEdit {
+            return editableSelectedImages.contains { SupportedImageFormats.isRaw(url: $0.url) }
+        }
+        return isSelectedImageRaw
+    }
+
     private var exposureBinding: Binding<Double> {
         Binding(
             get: { activeCameraRaw?.exposure2012 ?? 0.0 },
@@ -5912,9 +6169,49 @@ struct EditWorkspaceView: View {
 
     @ViewBuilder
     private var globalAdjustmentSliders: some View {
+        if canShowRAWDecodeOverrideControl {
+            rawDecodeProfileControl
+        }
         ForEach(settingsViewModel.developSectionOrder) { section in
             developPanelSection(section)
         }
+    }
+
+    @ViewBuilder
+    private var rawDecodeProfileControl: some View {
+        HStack(spacing: 6) {
+            Text("RAW Decode")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            Spacer(minLength: 4)
+            Picker("", selection: rawDecodeProfileBinding) {
+                Text("Default (\(settingsViewModel.rawDecodeProfile.title))")
+                    .tag(RAWDecodeProfile?.none)
+                Divider()
+                ForEach(RAWDecodeProfile.allCases) { profile in
+                    Text(profile.title)
+                        .tag(Optional(profile))
+                }
+            }
+            .labelsHidden()
+            .pickerStyle(.menu)
+            .controlSize(.small)
+            .fixedSize()
+            .help("Override the RAW decode profile for this photo only. Default follows Settings ▸ RAW.")
+
+            if activeCameraRaw?.rawDecodeProfile != nil {
+                Button {
+                    rawDecodeProfileBinding.wrappedValue = nil
+                } label: {
+                    Image(systemName: "arrow.counterclockwise")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+                .help("Use default RAW decode profile (\(settingsViewModel.rawDecodeProfile.title))")
+            }
+        }
+        .padding(.bottom, 2)
     }
 
     @ViewBuilder
@@ -6048,6 +6345,21 @@ struct EditWorkspaceView: View {
             sliderRow("Blacks", value: toneSliderBinding(\.blacks2012), range: -100...100, step: 1, formatter: signedIntString, visibility: .blacks, settingsMutator: { $0.blacks2012 = Int($1.rounded()) }, onReset: {
                 toneSliderBinding(\.blacks2012).wrappedValue = 0
             })
+            sliderRow(
+                "Highlight Recovery",
+                value: toneSliderBinding(\.highlightReconstruction),
+                range: 0...100,
+                step: 1,
+                formatter: { "\(Int($0.rounded()))" },
+                settingsMutator: {
+                    let v = Int($1.rounded())
+                    $0.highlightReconstruction = v > 0 ? v : nil
+                },
+                onReset: {
+                    toneSliderBinding(\.highlightReconstruction).wrappedValue = 0
+                }
+            )
+            .help("Reconstructs detail and suppresses clipping color casts in partially clipped highlights before tone mapping")
         }
     }
 
@@ -6864,18 +7176,29 @@ struct EditWorkspaceView: View {
         }
     }
 
-    /// Whether the currently-selected layer is a freeform brush mask.
-    private var selectedMaskIsBrush: Bool {
-        guard let id = selectedMaskID else { return false }
-        return metadataViewModel.editingMetadata.cameraRaw?.localAdjustments?
-            .first(where: { $0.id == id })?.brush != nil
+    /// Resolves the selected mask's effective spatial shape (following `linkedMaskID`).
+    private var selectedMaskResolvedShape: MaskAdjustment? {
+        guard let id = selectedMaskID,
+              let masks = metadataViewModel.editingMetadata.cameraRaw?.localAdjustments,
+              let mask = masks.first(where: { $0.id == id }) else { return nil }
+        return mask.resolvedMaskShape(in: masks)
     }
 
-    /// Whether the selected mask is a persisted Vision subject/object matte.
+    /// Whether the currently-selected layer is a freeform brush mask (and not an AI mask).
+    private var selectedMaskIsBrush: Bool {
+        guard let shape = selectedMaskResolvedShape else { return false }
+        return shape.brush != nil && shape.aiMask == nil
+    }
+
+    /// Whether the selected mask is a persisted Vision/SAM subject/object matte.
     private var selectedMaskIsAI: Bool {
-        guard let id = selectedMaskID else { return false }
-        return metadataViewModel.editingMetadata.cameraRaw?.localAdjustments?
-            .first(where: { $0.id == id })?.aiMask != nil
+        selectedMaskResolvedShape?.aiMask != nil
+    }
+
+    /// Whether the selected mask is an ACR-compatible linear gradient.
+    private var selectedMaskIsLinearGradient: Bool {
+        guard let shape = selectedMaskResolvedShape else { return false }
+        return shape.linearGradient != nil && shape.brush == nil && shape.aiMask == nil
     }
 
     /// Secondary Global layers share the adjustment payload with masks, but cover the complete
@@ -6911,6 +7234,37 @@ struct EditWorkspaceView: View {
 
             if let id, !isSelectingAIMask || aiMaskSelection.isRefining {
                 aiMaskPointModeButtons(id: id)
+                let targetShape = metadataViewModel.editingMetadata.cameraRaw?.localAdjustments.flatMap { masks in
+                    masks.first(where: { $0.id == id })?.resolvedMaskShape(in: masks)
+                }
+                let hasBrushEdits = targetShape?.brush?.strokes.isEmpty == false
+                HStack(spacing: 6) {
+                    Button {
+                        if isSelectingAIMask { cancelAIMaskSelection() }
+                        maskInteraction.toggleBrushPainting()
+                        if isBrushPainting { whiteBalanceSession.deactivatePicker() }
+                        syncMaskOverlayTarget()
+                    } label: {
+                        Label(
+                            isBrushPainting ? "Done Brushing" : "Refine with Brush",
+                            systemImage: "paintbrush.pointed"
+                        )
+                        .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(isBrushPainting ? .accentColor : .gray)
+                    .controlSize(.small)
+                    .help("Paint Add/Erase brush strokes directly onto this AI mask (shortcut: B)")
+
+                    if hasBrushEdits, let shapeID = targetShape?.id {
+                        Button("Clear Brush") {
+                            clearMaskBrushStrokes(shapeID)
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                        .help("Remove brush refinements and keep the AI matte")
+                    }
+                }
             }
 
             Picker("Target", selection: aiMaskTargetBinding(replacing: id)) {
@@ -7177,16 +7531,207 @@ struct EditWorkspaceView: View {
             .pickerStyle(.segmented)
             .labelsHidden()
             .help("Switch between Add and Erase brush mode (shortcut: X)")
-            brushSlider("Size", value: $maskInteraction.brushRadius, range: 0.005...0.20)
+            brushSlider("Size", value: $maskInteraction.brushRadius, range: DevelopMaskInteractionCoordinator.brushRadiusRange)
             brushSlider("Hardness", value: $maskInteraction.brushHardness, range: 0...1)
             brushSlider("Flow", value: $maskInteraction.brushFlow, range: 0.05...1)
-            Text(isBrushPainting ? "Drag on the image to paint. Press B to exit."
+            if let shape = selectedMaskResolvedShape, shape.brush?.strokes.isEmpty == false {
+                HStack {
+                    Spacer()
+                    Button("Clear Strokes") {
+                        clearMaskBrushStrokes(shape.id)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.mini)
+                    .help("Erase all painted brush strokes while keeping layer adjustments")
+                }
+            }
+            Text(isBrushPainting ? "Drag to paint · [ ] size · Shift+[ ] hardness · X add/erase · Shift-click line · B exit."
                                  : "Turn on Paint (or press B), then drag on the image.")
                 .font(.system(size: 9))
                 .foregroundStyle(.secondary)
         }
         .padding(8)
         .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 8))
+    }
+
+    private func linkedMaskBanner(maskID: UUID, sourceMask: MaskAdjustment) -> some View {
+        HStack(spacing: 6) {
+            Image(systemName: "link")
+                .font(.system(size: 10, weight: .semibold))
+                .foregroundStyle(Color.accentColor)
+            Text("Linked to \(sourceMask.name)")
+                .font(.system(size: 10, weight: .medium))
+                .lineLimit(1)
+            Spacer()
+            Button("Source") {
+                selectedLayer = .mask(sourceMask.id)
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.mini)
+            .help("Select the linked source mask")
+            Button("Unlink") {
+                unlinkMask(maskID)
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.mini)
+            .help("Detach into an independent copy of this mask")
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 5)
+        .background(Color.accentColor.opacity(0.12), in: RoundedRectangle(cornerRadius: 6))
+    }
+
+    private func linearGradientMaskToolbar(index: Int, id: UUID) -> some View {
+        let masks = metadataViewModel.editingMetadata.cameraRaw?.localAdjustments ?? []
+        let shape = masks.indices.contains(index) ? masks[index].resolvedMaskShape(in: masks) : nil
+        let shapeID = shape?.id ?? id
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                maskMattePreviewIcon(systemName: LayerKind.linearGradient.systemImage, maskID: id)
+                Text("Linear Gradient").font(.system(size: 11, weight: .semibold))
+                Spacer()
+                Button {
+                    flipLinearGradient(shapeID)
+                } label: {
+                    Label("Flip", systemImage: "arrow.up.arrow.down")
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .help("Swap the 100% and 0% ends of the gradient")
+            }
+            Text("Drag the outer handles to rotate or widen the transition (hold Shift to snap 15°). Drag the center pin to move.")
+                .font(.system(size: 9))
+                .foregroundStyle(.secondary)
+        }
+        .padding(8)
+        .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 8))
+    }
+
+    @ViewBuilder
+    private func luminanceRangeSection(index: Int) -> some View {
+        let masks = metadataViewModel.editingMetadata.cameraRaw?.localAdjustments ?? []
+        if masks.indices.contains(index) {
+            let current = masks[index].luminanceRange?.clamped() ?? LuminanceRangeMask()
+            let isActive = !current.isFullRange
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 6) {
+                    Text("Luminance Range")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(isActive ? Color.primary : Color.secondary)
+                    Spacer()
+                    if isActive {
+                        Button("Reset") {
+                            updateCameraRaw(actionName: "Reset Luminance Range") { cameraRaw in
+                                cameraRaw.localAdjustments?[index].luminanceRange = nil
+                            }
+                            commitEditAdjustments()
+                        }
+                        .buttonStyle(.borderless)
+                        .font(.system(size: 10))
+                        .foregroundStyle(Color.accentColor)
+                    }
+                }
+                sliderRow(
+                    "Shadows",
+                    value: Binding(
+                        get: { current.minLuminance * 100 },
+                        set: { value in
+                            updateCameraRaw(actionName: "Luminance Range") { cameraRaw in
+                                var range = cameraRaw.localAdjustments?[index].luminanceRange ?? LuminanceRangeMask()
+                                range.minLuminance = min(max(value / 100, 0), range.maxLuminance)
+                                cameraRaw.localAdjustments?[index].luminanceRange = range.isFullRange ? nil : range.clamped()
+                            }
+                        }
+                    ),
+                    range: 0...100,
+                    step: 1,
+                    formatter: { "\(Int($0.rounded()))%" },
+                    settingsMutator: { settings, value in
+                        var range = settings.localAdjustments?[index].luminanceRange ?? LuminanceRangeMask()
+                        range.minLuminance = min(max(value / 100, 0), range.maxLuminance)
+                        settings.localAdjustments?[index].luminanceRange = range.isFullRange ? nil : range.clamped()
+                    },
+                    onReset: {
+                        updateCameraRaw(actionName: "Reset Luminance Min") { cameraRaw in
+                            var range = cameraRaw.localAdjustments?[index].luminanceRange ?? LuminanceRangeMask()
+                            range.minLuminance = 0
+                            cameraRaw.localAdjustments?[index].luminanceRange = range.isFullRange ? nil : range.clamped()
+                        }
+                        commitEditAdjustments()
+                    },
+                    showReset: current.minLuminance > 0.005
+                )
+                sliderRow(
+                    "Highlights",
+                    value: Binding(
+                        get: { current.maxLuminance * 100 },
+                        set: { value in
+                            updateCameraRaw(actionName: "Luminance Range") { cameraRaw in
+                                var range = cameraRaw.localAdjustments?[index].luminanceRange ?? LuminanceRangeMask()
+                                range.maxLuminance = max(min(value / 100, 1), range.minLuminance)
+                                cameraRaw.localAdjustments?[index].luminanceRange = range.isFullRange ? nil : range.clamped()
+                            }
+                        }
+                    ),
+                    range: 0...100,
+                    step: 1,
+                    formatter: { "\(Int($0.rounded()))%" },
+                    settingsMutator: { settings, value in
+                        var range = settings.localAdjustments?[index].luminanceRange ?? LuminanceRangeMask()
+                        range.maxLuminance = max(min(value / 100, 1), range.minLuminance)
+                        settings.localAdjustments?[index].luminanceRange = range.isFullRange ? nil : range.clamped()
+                    },
+                    onReset: {
+                        updateCameraRaw(actionName: "Reset Luminance Max") { cameraRaw in
+                            var range = cameraRaw.localAdjustments?[index].luminanceRange ?? LuminanceRangeMask()
+                            range.maxLuminance = 1
+                            cameraRaw.localAdjustments?[index].luminanceRange = range.isFullRange ? nil : range.clamped()
+                        }
+                        commitEditAdjustments()
+                    },
+                    showReset: current.maxLuminance < 0.995
+                )
+                if isActive {
+                    sliderRow(
+                        "Smoothness",
+                        value: Binding(
+                            get: { ((current.featherLow + current.featherHigh) * 0.5) * 200 },
+                            set: { value in
+                                updateCameraRaw(actionName: "Luminance Feather") { cameraRaw in
+                                    var range = cameraRaw.localAdjustments?[index].luminanceRange ?? LuminanceRangeMask()
+                                    let f = min(max(value / 200, 0), 0.5)
+                                    range.featherLow = f
+                                    range.featherHigh = f
+                                    cameraRaw.localAdjustments?[index].luminanceRange = range.isFullRange ? nil : range.clamped()
+                                }
+                            }
+                        ),
+                        range: 0...100,
+                        step: 1,
+                        formatter: { "\(Int($0.rounded()))%" },
+                        settingsMutator: { settings, value in
+                            var range = settings.localAdjustments?[index].luminanceRange ?? LuminanceRangeMask()
+                            let f = min(max(value / 200, 0), 0.5)
+                            range.featherLow = f
+                            range.featherHigh = f
+                            settings.localAdjustments?[index].luminanceRange = range.isFullRange ? nil : range.clamped()
+                        },
+                        onReset: {
+                            updateCameraRaw(actionName: "Reset Luminance Smoothness") { cameraRaw in
+                                var range = cameraRaw.localAdjustments?[index].luminanceRange ?? LuminanceRangeMask()
+                                range.featherLow = 0.1
+                                range.featherHigh = 0.1
+                                cameraRaw.localAdjustments?[index].luminanceRange = range.isFullRange ? nil : range.clamped()
+                            }
+                            commitEditAdjustments()
+                        },
+                        showReset: abs(((current.featherLow + current.featherHigh) * 0.5) - 0.1) > 0.005
+                    )
+                }
+            }
+            .padding(8)
+            .background(.quaternary.opacity(0.35), in: RoundedRectangle(cornerRadius: 8))
+        }
     }
 
     /// Shared controls for the ACR-compatible ellipse and Photo Agent's rounded-rectangle
@@ -7313,10 +7858,13 @@ struct EditWorkspaceView: View {
         let atLimit = !canAddMaskLayer
         return Grid(horizontalSpacing: 4, verticalSpacing: 4) {
             GridRow {
-                addLayerTile(kind: .ellipseMask, tint: .blue, help: "Add ellipse mask", atMaskLimit: atLimit) {
+                addLayerTile(kind: .ellipseMask, tint: .blue, help: "Add ellipse mask (J)", atMaskLimit: atLimit) {
                     addNewMask()
                 }
-                addLayerTile(kind: .brushMask, tint: .blue, help: "Add brush mask", atMaskLimit: atLimit) {
+                addLayerTile(kind: .linearGradient, tint: .blue, help: "Add linear gradient mask (G)", atMaskLimit: atLimit) {
+                    addNewLinearGradientMask()
+                }
+                addLayerTile(kind: .brushMask, tint: .blue, help: "Add brush mask (B)", atMaskLimit: atLimit) {
                     guard addNewBrushMask() != nil else { return }
                     maskInteraction.beginBrushPainting()
                     whiteBalanceSession.deactivatePicker()
@@ -7338,9 +7886,11 @@ struct EditWorkspaceView: View {
                              limitMessage: DevelopLayerLimits.watermarkLimitReachedMessage) {
                     addNewWatermarkLayer()
                 }
+                Color.clear
+                    .frame(width: 26, height: 26)
             }
         }
-        .frame(width: 86, height: 56)
+        .frame(width: 116, height: 56)
     }
 
     /// Six launchers occupy a compact 3×2 slot. Every launcher uses the same dashed-square
@@ -7411,7 +7961,15 @@ struct EditWorkspaceView: View {
         let watermark = watermarkFor(ref)
         let isSelected = ref == selectedLayer
         let muted = mask.map { !$0.enabled } ?? watermark.map { !$0.enabled } ?? false
-        let kind: LayerKind = mask?.layerKind ?? watermark?.layerKind ?? .global
+        let allMasks = metadataViewModel.editingMetadata.cameraRaw?.localAdjustments ?? []
+        let resolvedKind: LayerKind = {
+            if let mask {
+                if mask.colorTransform != nil || mask.isFullFrame { return mask.layerKind }
+                return mask.resolvedMaskShape(in: allMasks).layerKind
+            }
+            return watermark?.layerKind ?? .global
+        }()
+        let kind: LayerKind = resolvedKind
 
         VStack(spacing: 3) {
             ZStack {
@@ -7445,6 +8003,15 @@ struct EditWorkspaceView: View {
                         .padding(3)
                         .help("Missing watermark — its image was deleted from the library or hasn't synced yet")
                         .accessibilityLabel("Missing watermark")
+                }
+            }
+            .overlay(alignment: .bottomLeading) {
+                if mask?.linkedMaskID != nil {
+                    Image(systemName: "link")
+                        .font(.system(size: 9, weight: .bold))
+                        .foregroundStyle(Color.accentColor)
+                        .shadow(color: .black.opacity(0.8), radius: 1)
+                        .padding(3)
                 }
             }
             .overlay(alignment: .topLeading) {
@@ -7511,6 +8078,35 @@ struct EditWorkspaceView: View {
                     Button(mask.inverted ? "Normal (inside mask)" : "Invert (outside mask)") {
                         toggleMaskInverted(mask.id)
                     }
+                }
+                Divider()
+                Button("Duplicate") { duplicateMask(mask.id, invert: false) }
+                    .disabled(!canAddMaskLayer)
+                if !mask.isFullFrame {
+                    Button("Duplicate & Invert") { duplicateMask(mask.id, invert: true) }
+                        .disabled(!canAddMaskLayer)
+                    Button("Link to New Layer") { linkMaskToNewLayer(mask.id, invert: false) }
+                        .disabled(!canAddMaskLayer)
+                    Button("Link & Invert to New Layer") { linkMaskToNewLayer(mask.id, invert: true) }
+                        .disabled(!canAddMaskLayer)
+                    let linkCandidates = (metadataViewModel.editingMetadata.cameraRaw?.localAdjustments ?? [])
+                        .filter { $0.id != mask.id && !$0.isFullFrame && $0.linkedMaskID != mask.id }
+                    if !linkCandidates.isEmpty {
+                        Menu("Link to Existing Mask") {
+                            ForEach(linkCandidates) { candidate in
+                                Button(candidate.name) {
+                                    setLinkedMask(mask.id, targetID: candidate.id)
+                                }
+                            }
+                        }
+                    }
+                    if mask.linkedMaskID != nil {
+                        Button("Unlink Mask") { unlinkMask(mask.id) }
+                    }
+                }
+                if mask.hasAdjustments && mask.colorTransform == nil {
+                    Divider()
+                    Button("Reset Adjustments") { resetMaskAdjustments(mask.id) }
                 }
                 Divider()
                 Button("Delete", role: .destructive) {
@@ -7585,6 +8181,57 @@ struct EditWorkspaceView: View {
                     .buttonStyle(.borderless)
                     .help(showsMaskOutlines ? "Hide all mask outlines" : "Show mask outlines")
                     .accessibilityLabel(showsMaskOutlines ? "Hide Mask Outlines" : "Show Mask Outlines")
+
+                    Button {
+                        maskInteraction.cycleOverlayDisplayMode()
+                        syncMaskOverlayTarget()
+                    } label: {
+                        Image(systemName: maskInteraction.overlayDisplayMode == .matte
+                              ? "circle.lefthalf.filled"
+                              : "square.on.square.dashed")
+                            .font(.system(size: 11))
+                            .foregroundStyle(maskInteraction.overlayDisplayMode == .auto
+                                             ? Color.secondary
+                                             : (maskInteraction.overlayDisplayMode == .redTint ? Color.red : Color.accentColor))
+                            .frame(width: 20, height: 20)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.borderless)
+                    .help(maskInteraction.overlayDisplayMode == .auto
+                          ? "Show mask overlay (O: red tint, Shift+O: cycle matte)"
+                          : maskInteraction.overlayDisplayMode == .redTint
+                            ? "Overlay: Red tint — click to switch to B&W matte"
+                            : "Overlay: B&W matte — click to turn off")
+                    .accessibilityLabel("Cycle Mask Overlay")
+                }
+
+                Button {
+                    duplicateMask(id, invert: false)
+                } label: {
+                    Image(systemName: "plus.square.on.square")
+                        .font(.system(size: 11))
+                        .foregroundStyle(canAddMaskLayer ? Color.secondary : Color.secondary.opacity(0.35))
+                        .frame(width: 20, height: 20)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.borderless)
+                .disabled(!canAddMaskLayer)
+                .help("Duplicate mask layer")
+                .accessibilityLabel("Duplicate Mask")
+
+                if mask.hasAdjustments && mask.colorTransform == nil {
+                    Button {
+                        resetMaskAdjustments(id)
+                    } label: {
+                        Image(systemName: "arrow.counterclockwise")
+                            .font(.system(size: 11))
+                            .foregroundStyle(.secondary)
+                            .frame(width: 20, height: 20)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.borderless)
+                    .help("Reset mask adjustments (keeps mask shape)")
+                    .accessibilityLabel("Reset Mask Adjustments")
                 }
 
                 Spacer()
@@ -7854,7 +8501,7 @@ struct EditWorkspaceView: View {
             sliderRow(
                 "Exposure",
                 value: maskDoubleBinding(idx, \.exposure),
-                range: -4...4,
+                range: -6...6,
                 step: 0.01,
                 formatter: { signedDoubleString($0, precision: 2) },
                 settingsMutator: { settings, value in
@@ -7962,6 +8609,20 @@ struct EditWorkspaceView: View {
                 },
                 onReset: {
                     maskIntBinding(idx, \.vibrance).wrappedValue = 0
+                }
+            )
+            sliderRow(
+                "Dehaze",
+                value: maskIntBinding(idx, \.dehaze),
+                range: -100...100,
+                step: 1,
+                formatter: signedIntString,
+                visibility: .dehaze,
+                settingsMutator: { settings, value in
+                    settings.localAdjustments?[idx].dehaze = Int(value.rounded()) == 0 ? nil : Int(value.rounded())
+                },
+                onReset: {
+                    maskIntBinding(idx, \.dehaze).wrappedValue = 0
                 }
             )
             if settingsViewModel.isDevelopSliderGroupVisible(.privacy) {
@@ -8523,9 +9184,19 @@ struct EditWorkspaceView: View {
         return true
     }
 
+    /// Returns the lowest unused `"<base> N"` name among existing local layers so deleting
+    /// `"Mask 1"` never creates duplicate `"Mask 2"` cards.
+    private func nextUniqueMaskName(base: String) -> String {
+        let existingNames = Set((metadataViewModel.editingMetadata.cameraRaw?.localAdjustments ?? []).map(\.name))
+        var n = 1
+        while existingNames.contains("\(base) \(n)") {
+            n += 1
+        }
+        return "\(base) \(n)"
+    }
+
     private func addNewMask(center: CGPoint? = nil, cornerRadius: Double? = nil) {
         guard ensureCanAddMaskLayer() else { return }
-        let existingCount = metadataViewModel.editingMetadata.cameraRaw?.localAdjustments?.count ?? 0
         var geo = EllipseMaskGeometry()
         geo.cornerRadius = cornerRadius
         if let center {
@@ -8539,7 +9210,7 @@ struct EditWorkspaceView: View {
         // The default geometry is authored in the display frame; storage is sensor-frame.
         geo = maskGeometryForSensor(geo)
         let baseName = geo.isStandardEllipse ? "Mask" : "Rectangle"
-        let newMask = MaskAdjustment(name: "\(baseName) \(existingCount + 1)", geometry: geo)
+        let newMask = MaskAdjustment(name: nextUniqueMaskName(base: baseName), geometry: geo)
         updateCameraRaw(actionName: "Add Mask") { cameraRaw in
             if cameraRaw.localAdjustments == nil {
                 cameraRaw.localAdjustments = []
@@ -8552,6 +9223,140 @@ struct EditWorkspaceView: View {
             }
         }
         selectedLayer = .mask(newMask.id)
+        commitEditAdjustments()
+    }
+
+    private func addNewLinearGradientMask() {
+        guard ensureCanAddMaskLayer() else { return }
+        let displayGradient = LinearGradientMaskGeometry(startX: 0.5, startY: 0.2, endX: 0.5, endY: 0.65)
+        let sensorGradient = linearGradientGeometryForSensor(displayGradient)
+        let newMask = MaskAdjustment(
+            name: nextUniqueMaskName(base: "Gradient"),
+            linearGradient: sensorGradient
+        )
+        updateCameraRaw(actionName: "Add Linear Gradient") { cameraRaw in
+            if cameraRaw.localAdjustments == nil { cameraRaw.localAdjustments = [] }
+            cameraRaw.localAdjustments?.append(newMask)
+            if cameraRaw.layerOrder != nil {
+                cameraRaw.layerOrder?.append(.mask(newMask.id))
+            }
+        }
+        selectedLayer = .mask(newMask.id)
+        commitEditAdjustments()
+    }
+
+    private func flipLinearGradient(_ maskID: UUID) {
+        updateCameraRaw(actionName: "Flip Gradient") { cameraRaw in
+            guard let idx = cameraRaw.localAdjustments?.firstIndex(where: { $0.id == maskID }),
+                  let grad = cameraRaw.localAdjustments?[idx].linearGradient else { return }
+            cameraRaw.localAdjustments?[idx].linearGradient = LinearGradientMaskGeometry(
+                startX: grad.endX, startY: grad.endY, endX: grad.startX, endY: grad.startY
+            )
+        }
+        commitEditAdjustments()
+    }
+
+    private func duplicateMask(_ id: UUID, invert: Bool) {
+        guard ensureCanAddMaskLayer(),
+              let masks = metadataViewModel.editingMetadata.cameraRaw?.localAdjustments,
+              let source = masks.first(where: { $0.id == id }) else { return }
+        var copy = source
+        copy.id = UUID()
+        copy.enabled = true
+        if invert {
+            copy.inverted.toggle()
+            copy.resetAdjustments()
+            copy.name = nextUniqueMaskName(base: "\(source.name) Inverted")
+        } else {
+            copy.name = nextUniqueMaskName(base: "\(source.name) Copy")
+        }
+        updateCameraRaw(actionName: invert ? "Duplicate & Invert Mask" : "Duplicate Mask") { cameraRaw in
+            cameraRaw.localAdjustments?.append(copy)
+            if var order = cameraRaw.layerOrder {
+                if let sourcePos = order.firstIndex(of: .mask(id)) {
+                    order.insert(.mask(copy.id), at: sourcePos + 1)
+                } else {
+                    order.append(.mask(copy.id))
+                }
+                cameraRaw.layerOrder = order
+            }
+        }
+        selectedLayer = .mask(copy.id)
+        commitEditAdjustments()
+    }
+
+    private func linkMaskToNewLayer(_ sourceID: UUID, invert: Bool) {
+        guard ensureCanAddMaskLayer(),
+              let masks = metadataViewModel.editingMetadata.cameraRaw?.localAdjustments,
+              let source = masks.first(where: { $0.id == sourceID }),
+              !source.isFullFrame else { return }
+        let rootSource = source.resolvedMaskShape(in: masks)
+        var linked = MaskAdjustment(
+            name: nextUniqueMaskName(base: invert ? "\(rootSource.name) Inv Link" : "\(rootSource.name) Link"),
+            inverted: invert ? !source.inverted : source.inverted,
+            linkedMaskID: rootSource.id
+        )
+        linked.enabled = true
+        updateCameraRaw(actionName: invert ? "Link & Invert Mask" : "Link Mask") { cameraRaw in
+            cameraRaw.localAdjustments?.append(linked)
+            if var order = cameraRaw.layerOrder {
+                if let sourcePos = order.firstIndex(of: .mask(sourceID)) {
+                    order.insert(.mask(linked.id), at: sourcePos + 1)
+                } else {
+                    order.append(.mask(linked.id))
+                }
+                cameraRaw.layerOrder = order
+            }
+        }
+        selectedLayer = .mask(linked.id)
+        commitEditAdjustments()
+    }
+
+    private func setLinkedMask(_ maskID: UUID, targetID: UUID) {
+        guard maskID != targetID else { return }
+        updateCameraRaw(actionName: "Link Mask") { cameraRaw in
+            guard let masks = cameraRaw.localAdjustments,
+                  let idx = masks.firstIndex(where: { $0.id == maskID }),
+                  let target = masks.first(where: { $0.id == targetID }),
+                  !target.isFullFrame else { return }
+            let root = target.resolvedMaskShape(in: masks)
+            guard root.id != maskID else { return }
+            cameraRaw.localAdjustments?[idx].linkedMaskID = root.id
+        }
+        commitEditAdjustments()
+    }
+
+    private func unlinkMask(_ maskID: UUID) {
+        updateCameraRaw(actionName: "Unlink Mask") { cameraRaw in
+            guard let masks = cameraRaw.localAdjustments,
+                  let idx = masks.firstIndex(where: { $0.id == maskID }) else { return }
+            let resolved = masks[idx].resolvedMaskShape(in: masks)
+            cameraRaw.localAdjustments?[idx].geometry = resolved.geometry
+            cameraRaw.localAdjustments?[idx].linearGradient = resolved.linearGradient
+            cameraRaw.localAdjustments?[idx].brush = resolved.brush
+            cameraRaw.localAdjustments?[idx].aiMask = resolved.aiMask
+            cameraRaw.localAdjustments?[idx].linkedMaskID = nil
+        }
+        commitEditAdjustments()
+    }
+
+    private func resetMaskAdjustments(_ maskID: UUID) {
+        updateCameraRaw(actionName: "Reset Mask Adjustments") { cameraRaw in
+            guard let idx = cameraRaw.localAdjustments?.firstIndex(where: { $0.id == maskID }) else { return }
+            cameraRaw.localAdjustments?[idx].resetAdjustments()
+        }
+        commitEditAdjustments()
+    }
+
+    private func clearMaskBrushStrokes(_ maskID: UUID) {
+        updateCameraRaw(actionName: "Clear Brush Strokes") { cameraRaw in
+            guard let idx = cameraRaw.localAdjustments?.firstIndex(where: { $0.id == maskID }) else { return }
+            if cameraRaw.localAdjustments?[idx].aiMask != nil {
+                cameraRaw.localAdjustments?[idx].brush = nil
+            } else {
+                cameraRaw.localAdjustments?[idx].brush = BrushMaskGeometry(strokes: [])
+            }
+        }
         commitEditAdjustments()
     }
 
@@ -8830,13 +9635,16 @@ struct EditWorkspaceView: View {
                 replacement.blackPoint = previousRefinements?.blackPoint
                 replacement.whitePoint = previousRefinements?.whitePoint
                 replacement.blurRadius = previousRefinements?.blurRadius
-                cameraRaw.localAdjustments?[index].brush = nil
+                // Preserve brush refinements on Add/Subtract/Size tweaks; clear them only on a
+                // full Select Again replacement.
+                if actionName == "Add AI Mask" {
+                    cameraRaw.localAdjustments?[index].brush = nil
+                }
                 cameraRaw.localAdjustments?[index].aiMask = replacement
             }
             targetID = replacementID
         } else {
-            let count = metadataViewModel.editingMetadata.cameraRaw?.localAdjustments?.count ?? 0
-            let newMask = MaskAdjustment(name: "AI Mask \(count + 1)", aiMask: generated.raster)
+            let newMask = MaskAdjustment(name: nextUniqueMaskName(base: "AI Mask"), aiMask: generated.raster)
             updateCameraRaw(actionName: "Add AI Mask") { cameraRaw in
                 if cameraRaw.localAdjustments == nil { cameraRaw.localAdjustments = [] }
                 cameraRaw.localAdjustments?.append(newMask)
@@ -8971,8 +9779,7 @@ struct EditWorkspaceView: View {
     /// first paint gesture when no brush mask is selected (like `addNewMask` for ellipses).
     private func addNewBrushMask() -> UUID? {
         guard ensureCanAddMaskLayer() else { return nil }
-        let existingCount = metadataViewModel.editingMetadata.cameraRaw?.localAdjustments?.count ?? 0
-        let newMask = MaskAdjustment(name: "Brush \(existingCount + 1)", brush: BrushMaskGeometry(strokes: []))
+        let newMask = MaskAdjustment(name: nextUniqueMaskName(base: "Brush"), brush: BrushMaskGeometry(strokes: []))
         updateCameraRaw(actionName: "Add Mask") { cameraRaw in
             if cameraRaw.localAdjustments == nil { cameraRaw.localAdjustments = [] }
             cameraRaw.localAdjustments?.append(newMask)
@@ -8984,22 +9791,23 @@ struct EditWorkspaceView: View {
         return newMask.id
     }
 
-    /// The GPU alpha-array slice index for a brush mask, mirroring `MetalEditPipeline.updateParams`'
-    /// slice assignment (enabled masks in order, capped to the pipeline's mask limit, brush ones
-    /// numbered as encountered). Returns nil if the id isn't an enabled brush mask.
+    /// The GPU alpha-array slice index for a raster (brush or AI+brush) mask, delegating to
+    /// `MetalEditPipeline.collectMaskAlphaSources` so linked masks and AI+brush layers always
+    /// match `updateParams` verbatim.
     private func brushSliceIndex(forMaskID id: UUID) -> Int? {
-        guard let masks = metadataViewModel.editingMetadata.cameraRaw?.localAdjustments else { return nil }
-        var slice = 0
-        for mask in masks.filter({ $0.enabled }).prefix(DevelopLayerLimits.maxEnabledMasks) {
-            if mask.id == id { return mask.brush != nil ? slice : nil }
-            if mask.brush != nil || mask.aiMask != nil { slice += 1 }
-        }
-        return nil
+        guard let allMasks = metadataViewModel.editingMetadata.cameraRaw?.localAdjustments,
+              let mask = allMasks.first(where: { $0.id == id }) else { return nil }
+        let activeMasks = Array(allMasks.filter { $0.enabled }.prefix(DevelopLayerLimits.maxEnabledMasks))
+        let (_, sliceByShapeID) = MetalEditPipeline.collectMaskAlphaSources(
+            for: activeMasks,
+            allMasks: allMasks
+        )
+        let shape = mask.resolvedMaskShape(in: allMasks)
+        return sliceByShapeID[shape.id]
     }
 
     /// Maps a display-frame stroke to the sensor (XMP) frame for storage — the inverse of the
-    /// EXIF-orientation transform the render path applies. (Crop straighten isn't applied to brush
-    /// dabs; painting on a straightened-but-unconfirmed image is an edge case, flagged for later.)
+    /// EXIF-orientation transform the render path applies.
     private func brushStrokeForSensor(_ stroke: BrushStroke) -> BrushStroke {
         layerGeometryInteraction.brushStrokeForSensor(
             stroke,
@@ -9007,35 +9815,72 @@ struct EditWorkspaceView: View {
         )
     }
 
-    /// `onStrokeBegan`: resolve the target brush mask (selected one, or a fresh mask), make sure
-    /// the pipeline has rebuilt so the mask's alpha slice exists, and return that slice index.
+    /// Resolves which mask ID owns the brush strokes for the current paint gesture (the selected
+    /// brush or AI mask, or its linked source mask if linked).
+    private func resolveActiveBrushShapeMaskID() -> UUID? {
+        guard let id = selectedMaskID,
+              let masks = metadataViewModel.editingMetadata.cameraRaw?.localAdjustments,
+              let selected = masks.first(where: { $0.id == id }) else { return nil }
+        let shape = selected.resolvedMaskShape(in: masks)
+        if shape.brush != nil || shape.aiMask != nil {
+            return shape.id
+        }
+        return nil
+    }
+
+    /// `onStrokeBegan`: resolve the target brush or AI mask (creating a fresh brush mask if none
+    /// is selected), auto-enable if muted, ensure its GPU alpha slice is allocated, and snapshot
+    /// the pre-stroke slice so live painting matches the final commit pixel-for-pixel.
     private func ensureBrushTarget() -> Int? {
         let targetID: UUID
-        if let id = selectedMaskID,
-           let masks = metadataViewModel.editingMetadata.cameraRaw?.localAdjustments,
-           masks.first(where: { $0.id == id })?.brush != nil {
-            targetID = id
+        if let resolvedID = resolveActiveBrushShapeMaskID() {
+            targetID = resolvedID
         } else {
             guard let newID = addNewBrushMask() else { return nil }
             targetID = newID
         }
+        // Auto-unmute the selected mask (and source if needed) so painting never silently fails.
+        if let masks = metadataViewModel.editingMetadata.cameraRaw?.localAdjustments {
+            let needsEnableSelected = selectedMaskID.flatMap { sid in
+                masks.first(where: { $0.id == sid })?.enabled == false ? sid : nil
+            }
+            let needsEnableTarget = masks.first(where: { $0.id == targetID })?.enabled == false ? targetID : nil
+            if needsEnableSelected != nil || needsEnableTarget != nil {
+                updateCameraRaw(actionName: "Enable Mask") { cameraRaw in
+                    if let sid = needsEnableSelected,
+                       let idx = cameraRaw.localAdjustments?.firstIndex(where: { $0.id == sid }) {
+                        cameraRaw.localAdjustments?[idx].enabled = true
+                    }
+                    if let tid = needsEnableTarget,
+                       let idx = cameraRaw.localAdjustments?.firstIndex(where: { $0.id == tid }) {
+                        cameraRaw.localAdjustments?[idx].enabled = true
+                    }
+                }
+            }
+        }
         // Rebuild params so a freshly-created mask's alpha slice is allocated before live
-        // stamping, and turn on the red coverage overlay for this mask so the stroke is visible
-        // as it's painted (auto-hidden once the mask gets an adjustment).
-        metalPipeline?.maskOverlayMaskID = targetID
+        // stamping, and turn on the coverage overlay for this mask.
+        metalPipeline?.maskOverlayMaskID = selectedMaskID ?? targetID
+        metalPipeline?.maskOverlayModeOverride = maskInteraction.overlayDisplayMode.rawValue
         if let pipeline = metalPipeline, pipeline.hasSourceTexture {
             pipeline.updateParams(settingsForPipeline(metadataViewModel.editingMetadata.cameraRaw))
         }
-        return brushSliceIndex(forMaskID: targetID)
+        guard let slice = brushSliceIndex(forMaskID: selectedMaskID ?? targetID) else { return nil }
+        metalPipeline?.beginLiveBrushStroke(layer: slice)
+        return slice
     }
 
-    /// Drives the ACR-style red mask-coverage overlay: shows it for the selected mask while the
-    /// brush tool is active or a brush mask is selected, and clears it otherwise. The kernel
-    /// itself hides the tint once the mask has an adjustment, so this only tracks selection.
+    /// Drives the ACR-style red mask-coverage overlay and persistent `O` overlay toggle.
     private func syncMaskOverlayTarget() {
         guard let pipeline = metalPipeline else { return }
-        pipeline.maskOverlayMaskID = (isBrushPainting || selectedMaskIsBrush || selectedMaskIsAI)
-            ? selectedMaskID : nil
+        let mode = maskInteraction.overlayDisplayMode
+        pipeline.maskOverlayModeOverride = mode.rawValue
+        if mode != .auto {
+            pipeline.maskOverlayMaskID = selectedMaskID
+        } else {
+            pipeline.maskOverlayMaskID = (isBrushPainting || selectedMaskIsBrush || selectedMaskIsAI)
+                ? selectedMaskID : nil
+        }
         if pipeline.hasSourceTexture {
             pipeline.updateParams(settingsForPipeline(metadataViewModel.editingMetadata.cameraRaw))
             metalSession.requestRedraw()
@@ -9076,10 +9921,11 @@ struct EditWorkspaceView: View {
         metalSession.requestRedraw()
     }
 
-    /// `onStrokeEnded`: append the finished gesture to the selected brush mask as ONE undo entry,
-    /// then rebuild the authoritative alpha from the model.
+    /// `onStrokeEnded`: append the finished gesture to the resolved brush/AI mask as ONE undo
+    /// entry, end the live stroke snapshot, and rebuild the authoritative alpha from the model.
     private func commitBrushStroke(_ stroke: BrushStroke) {
-        guard let id = selectedMaskID else { return }
+        metalPipeline?.endLiveBrushStroke()
+        guard let id = resolveActiveBrushShapeMaskID() ?? selectedMaskID else { return }
         let sensorStroke = brushStrokeForSensor(stroke)
         updateCameraRaw(actionName: "Brush Stroke") { cameraRaw in
             guard let idx = cameraRaw.localAdjustments?.firstIndex(where: { $0.id == id }) else { return }
@@ -9105,6 +9951,9 @@ struct EditWorkspaceView: View {
                 viewportSize: viewportSize,
                 viewSize: viewSize,
                 imageSize: imgSize,
+                straightenAngle: isCropEnabled && !showCropControls ? displayCropAngle : 0,
+                straightenPivot: straightenPivot,
+                activeMaskID: selectedMaskID,
                 radius: brushRadius,
                 hardness: brushHardness,
                 flow: brushFlow,
@@ -9241,23 +10090,38 @@ struct EditWorkspaceView: View {
     }
 
     /// Green + / red − markers at the clicks of the mask being refined, or of the live preview.
+    /// Existing markers can be removed via right-click (or tap when removable) to clean up a
+    /// stray refinement click without restarting from scratch.
     @ViewBuilder
     private func aiMaskPointMarkers(
         viewportOrigin: SIMD2<Float>, viewportSize: SIMD2<Float>, viewSize: CGSize
     ) -> some View {
-        let points: [AIMaskPromptPoint]? = aiMaskSelection.preview?.points ?? aiMaskSelection.refiningMaskID
+        let refiningID = aiMaskSelection.refiningMaskID
+        let points: [AIMaskPromptPoint]? = aiMaskSelection.preview?.points ?? refiningID
             .flatMap { id in
                 metadataViewModel.editingMetadata.cameraRaw?.localAdjustments?
                     .first(where: { $0.id == id })?.aiMask
             }
             .map { $0.promptPoints(inDisplayOrientation: selectedImageOrientation) }
         if let points, viewportSize.x > 0, viewportSize.y > 0 {
+            let canRemove = refiningID != nil && aiMaskSelection.preview == nil && !isGeneratingAIMask
             ZStack {
-                ForEach(Array(points.enumerated()), id: \.offset) { _, point in
+                ForEach(Array(points.enumerated()), id: \.offset) { idx, point in
+                    let remainingAfterRemoval = points.enumerated().compactMap { $0.offset == idx ? nil : $0.element }
+                    let removable = canRemove && remainingAfterRemoval.contains(where: \.isPositive)
                     Image(systemName: point.isPositive ? "plus.circle.fill" : "minus.circle.fill")
                         .font(.system(size: 14, weight: .semibold))
                         .foregroundStyle(.white, point.isPositive ? Color.green : Color.red)
                         .shadow(radius: 1.5)
+                        .contentShape(Circle())
+                        .contextMenu {
+                            if removable, let maskID = refiningID {
+                                Button("Remove Point", role: .destructive) {
+                                    removeAIMaskPromptPoint(at: idx, from: maskID)
+                                }
+                            }
+                        }
+                        .help(removable ? "Right-click to remove this point" : "")
                         .position(aiMaskPanePoint(
                             forSourcePoint: CGPoint(x: point.x, y: point.y),
                             viewportOrigin: viewportOrigin,
@@ -9267,6 +10131,27 @@ struct EditWorkspaceView: View {
                 }
             }
             .frame(width: viewSize.width, height: viewSize.height)
+        }
+    }
+
+    private func removeAIMaskPromptPoint(at index: Int, from maskID: UUID) {
+        guard !isGeneratingAIMask,
+              let source = sourceCIImage,
+              let imageURL = selectedImageURL,
+              let existing = metadataViewModel.editingMetadata.cameraRaw?.localAdjustments?
+                .first(where: { $0.id == maskID })?.aiMask else { return }
+        var points = existing.promptPoints(inDisplayOrientation: selectedImageOrientation)
+        guard points.indices.contains(index) else { return }
+        points.remove(at: index)
+        guard points.contains(where: \.isPositive) else { return }
+        aiMaskSelection.regenerate(
+            replacing: maskID,
+            from: source,
+            points: points,
+            sourceOrientation: selectedImageOrientation,
+            imageURL: imageURL
+        ) { generated, replacementID in
+            installGeneratedAIMask(generated, replacing: replacementID, actionName: "Remove AI Mask Point")
         }
     }
 
@@ -9350,6 +10235,7 @@ struct EditWorkspaceView: View {
             || cameraRaw.shadows2012 != nil
             || cameraRaw.whites2012 != nil
             || cameraRaw.blacks2012 != nil
+            || cameraRaw.highlightReconstruction != nil
     }
 
     private var hasDetailAdjustments: Bool {
@@ -9421,6 +10307,7 @@ struct EditWorkspaceView: View {
             cameraRaw.shadows2012 = nil
             cameraRaw.whites2012 = nil
             cameraRaw.blacks2012 = nil
+            cameraRaw.highlightReconstruction = nil
         }
         commitEditAdjustments()
     }
@@ -10683,10 +11570,16 @@ struct EditWorkspaceView: View {
     private func editPanGesture(in containerSize: CGSize, imageSize: CGSize) -> some Gesture {
         DragGesture()
             .onChanged { value in
+                // Never pan while an AppKit mask or watermark overlay owns the active drag
+                // (e.g. resizing/moving/rotating an ellipse or gradient while zoomed in).
+                guard !isDraggingMask, !isDraggingWatermark else { return }
                 guard previewNavigation.updatePan(translation: value.translation) else { return }
+                isEditPanGestureActive = true
                 syncViewportToMetal()
             }
             .onEnded { _ in
+                guard isEditPanGestureActive else { return }
+                isEditPanGestureActive = false
                 guard editZoomScale > 1.0 else {
                     previewNavigation.recenter()
                     syncViewportToMetal()
@@ -10823,15 +11716,29 @@ struct EditWorkspaceView: View {
         let inputState = keyboardTextInputState(in: event.window)
 
         // X — swap the brush between Add and Erase (Photoshop swaps FG/BG on X) while in a
-        // brush context. Checked BEFORE culling shortcuts because the default profile binds
-        // bare `x` to Reject/Trash (`labelTrash`), which would otherwise swallow `X` and reject
-        // the photo instead of toggling brush erase mode.
+        // brush or AI-brush context. Checked BEFORE culling shortcuts because the default profile
+        // binds bare `x` to Reject/Trash (`labelTrash`).
         if isKeyDown, chars == "x", modifiers.isDisjoint(with: [.command, .option, .control]),
            !inputState.textEditorOwnsInput, !inputState.imeHasMarkedText,
            !isDevelopComparisonActive,
-           canEditSingleImage, isBrushPainting || selectedMaskIsBrush {
+           canEditSingleImage, isBrushPainting || selectedMaskIsBrush || selectedMaskIsAI {
             if !event.isARepeat {
                 maskInteraction.brushErase.toggle()
+            }
+            return nil
+        }
+
+        // [ / ] — adjust brush size; Shift+[ / Shift+] — adjust brush hardness.
+        if isKeyDown, (chars == "[" || chars == "]" || chars == "{" || chars == "}"),
+           modifiers.isDisjoint(with: [.command, .option, .control]),
+           !inputState.textEditorOwnsInput, !inputState.imeHasMarkedText,
+           !isDevelopComparisonActive,
+           canEditSingleImage, isBrushPainting || selectedMaskIsBrush || selectedMaskIsAI {
+            let increase = (chars == "]" || chars == "}")
+            if modifiers.contains(.shift) || chars == "{" || chars == "}" {
+                maskInteraction.stepBrushHardness(harder: increase)
+            } else {
+                maskInteraction.stepBrushRadius(larger: increase)
             }
             return nil
         }
@@ -11013,6 +11920,26 @@ struct EditWorkspaceView: View {
             // Crop mode owns the image; finish or cancel it before using another tool.
             guard isSelectedImageMetadataReady, !showCropControls else { return nil }
             addNewMask(center: maskCenterUnderCursor())
+            return nil
+        }
+
+        // G — add a new linear gradient mask.
+        if chars == "g" && modifiers.isDisjoint(with: [.command, .option, .control]) {
+            guard canEditSingleImage, !isDevelopComparisonActive else { return event }
+            guard isSelectedImageMetadataReady, !showCropControls else { return nil }
+            addNewLinearGradientMask()
+            return nil
+        }
+
+        // O / Shift+O — toggle or cycle persistent mask overlay (Auto / Red Tint / B&W Matte).
+        if chars == "o" && modifiers.isDisjoint(with: [.command, .option, .control]) {
+            guard canEditSingleImage, !isDevelopComparisonActive, selectedMaskID != nil else { return event }
+            if modifiers.contains(.shift) {
+                maskInteraction.cycleOverlayDisplayMode()
+            } else {
+                maskInteraction.toggleOverlayDisplayMode()
+            }
+            syncMaskOverlayTarget()
             return nil
         }
 

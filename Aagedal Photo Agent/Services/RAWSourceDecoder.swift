@@ -1,7 +1,7 @@
 import Foundation
 import CoreImage
 
-nonisolated enum RAWDecodeProfile: String, CaseIterable, Identifiable, Sendable {
+nonisolated enum RAWDecodeProfile: String, CaseIterable, Identifiable, Sendable, Codable {
     case linear
     case camera
 

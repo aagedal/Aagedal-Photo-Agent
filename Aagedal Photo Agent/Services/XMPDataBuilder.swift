@@ -477,6 +477,8 @@ enum XMPDataBuilder {
         setCRS(&xmp, "Saturation", settings.saturation.map(formatSignedInt))
         setCRS(&xmp, "Vibrance", settings.vibrance.map(formatSignedInt))
         setAppPrivate(&xmp, "GlobalDensity", settings.globalDensity.map(formatSignedInt))
+        setAppPrivate(&xmp, "HighlightReconstruction", settings.highlightReconstruction.map(String.init))
+        setAppPrivate(&xmp, "RAWDecodeProfile", settings.rawDecodeProfile?.rawValue)
         setAppPrivate(&xmp, "FilmGrain", settings.filmEmulation?.grain.map { String(format: "%.1f", $0) })
         setAppPrivate(&xmp, "FilmGrainCoarseness", settings.filmEmulation?.grainCoarseness.map { String(format: "%.1f", $0) })
         setAppPrivate(&xmp, "FilmHalation", settings.filmEmulation?.halation.map { String(format: "%.1f", $0) })
@@ -561,6 +563,8 @@ enum XMPDataBuilder {
         }
         xmp.removeValue(namespace: aaphotoNamespace, property: "EmbeddedRedactionsReviewed")
         xmp.removeValue(namespace: aaphotoNamespace, property: "GlobalDensity")
+        xmp.removeValue(namespace: aaphotoNamespace, property: "HighlightReconstruction")
+        xmp.removeValue(namespace: aaphotoNamespace, property: "RAWDecodeProfile")
         xmp.removeValue(namespace: aaphotoNamespace, property: "FilmGrain")
         xmp.removeValue(namespace: aaphotoNamespace, property: "FilmGrainCoarseness")
         xmp.removeValue(namespace: aaphotoNamespace, property: "FilmHalation")

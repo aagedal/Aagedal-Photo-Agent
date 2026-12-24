@@ -154,9 +154,12 @@ inline float3 applyScopeMaskNode(
         weight = float(brushAlpha.sample(brushSampler, uv, mask.brushLayer).r);
         if (mask.inverted > 0.5) weight = 1.0 - weight;
         weight *= clamp(mask.amount, 0.0, 1.0);
+    } else if (mask.maskType == 4u) {
+        weight = linearGradientCoverage(mask, uv, params.sourceSize) * clamp(mask.amount, 0.0, 1.0);
     } else {
         weight = applyScopeMaskWeight(mask, uv, params.sourceSize);
     }
+    weight *= luminanceRangeWeight(rgb, mask);
     if (weight < 0.001) return rgb;
     if ((mask.activeFlags & (1u << 8)) != 0u && mask.anonymizerBlackOut > 0.5) {
         return mix(rgb, float3(0.0), weight);
@@ -185,7 +188,7 @@ inline float3 applyEditLayers(
             rgb = applyScopeSpatialDetail(rgb, params, source, uv);
         }
         rgb = applyScopeFilm(rgb, uv, params, source);
-        for (uint m = 0; m < params.maskCount && m < 8; m++) {
+        for (uint m = 0; m < params.maskCount && m < 16; m++) {
             rgb = applyScopeMaskNode(rgb, uv, params, masks[m], colorLUTs, brushAlpha);
         }
         return rgb;
@@ -226,16 +229,8 @@ inline float3 applyEdits(
     constant uint *order)
 {
     rgb = applyEditLayers(rgb, uv, params, source, toneLUT, colorLUTs, brushAlpha, masks, hslParams, order);
-    // Final SDR output transform, as in the preview's presentation pass. Without it the scopes
-    // showed the un-rolled-off chain in SDR mode, so toggling HDR barely moved them while the
-    // preview visibly regained saturated highlights.
-    bool sourceHasHeadroom = (params.activeFlags & (1u << 7)) != 0;
-    bool hdrEditMode = (params.activeFlags & (1u << 4)) != 0;
-    if (sourceHasHeadroom && !hdrEditMode) {
-        rgb = float3(scopeSDROutputToneMap(rgb.r),
-                     scopeSDROutputToneMap(rgb.g),
-                     scopeSDROutputToneMap(rgb.b));
-    }
+    // Final post-layer output transform, matching EditAdjustments.metal's presentation pass.
+    rgb = applyFinalOutputTransform(rgb, params);
     return rgb;
 }
 

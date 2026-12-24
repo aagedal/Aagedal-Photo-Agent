@@ -1774,7 +1774,8 @@ final class FullScreenImageCache: @unchecked Sendable {
             guard let rawResult = loadRAWImage(
                 from: url,
                 draftMode: true,
-                maxPixelSize: sourceMaxPx
+                maxPixelSize: sourceMaxPx,
+                decodeProfile: settings.rawDecodeProfile
             ), !Task.isCancelled else { return nil }
             var adjustedSettings = settings
             adjustedSettings.asShotNeutralTemperature = Double(rawResult.neutralTemperature)
@@ -1863,7 +1864,12 @@ final class FullScreenImageCache: @unchecked Sendable {
             let ciImage: CIImage?
             if isRAW {
                 // Use CIRAWFilter for flat/neutral decode — get as-shot WB for correct rendering
-                if let rawResult = loadRAWImage(from: url, draftMode: false, maxPixelSize: sourceMaxPx) {
+                if let rawResult = loadRAWImage(
+                    from: url,
+                    draftMode: false,
+                    maxPixelSize: sourceMaxPx,
+                    decodeProfile: settings?.rawDecodeProfile
+                ) {
                     guard !Task.isCancelled else { return nil }
                     settings?.asShotNeutralTemperature = Double(rawResult.neutralTemperature)
                     settings?.asShotNeutralTint = Double(rawResult.neutralTint)
@@ -2024,7 +2030,11 @@ final class FullScreenImageCache: @unchecked Sendable {
                 // Use CIRAWFilter for flat/neutral full-res decode — get as-shot WB
                 let rawFileOrientation = isolation.fileOrientation(at: url)
                 guard !Task.isCancelled else { return nil }
-                if let rawResult = loadRAWImage(from: url, draftMode: false), !Task.isCancelled {
+                if let rawResult = loadRAWImage(
+                    from: url,
+                    draftMode: false,
+                    decodeProfile: settings?.rawDecodeProfile
+                ), !Task.isCancelled {
                     var adjustedSettings = settings
                     adjustedSettings?.asShotNeutralTemperature = Double(rawResult.neutralTemperature)
                     adjustedSettings?.asShotNeutralTint = Double(rawResult.neutralTint)

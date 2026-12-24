@@ -6315,6 +6315,8 @@ final class BrowserViewModel {
             clearFields[.crsSaturation] = ""
             clearFields[.crsVibrance] = ""
             clearFields[.aaphotoGlobalDensity] = ""
+            clearFields[.aaphotoHighlightReconstruction] = ""
+            clearFields[.aaphotoRAWDecodeProfile] = ""
             clearFields[.crsSharpness] = ""
             clearFields[.crsClarity2012] = ""
             clearFields[.crsDehaze] = ""
