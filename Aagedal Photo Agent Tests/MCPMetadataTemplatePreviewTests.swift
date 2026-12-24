@@ -836,4 +836,25 @@ struct MCPMetadataTemplatePreviewTests {
             try MCPMetadataTemplatePreview.prepare(arguments: args, facade: facade, discovery: changing)
         }
     }
+
+    @Test("Trailing-Z metadata date fallback parses as UTC matching PresetVariableInterpolator")
+    func trailingZMetadataDateMatchesProductionInterpolator() throws {
+        let request = try MCPMetadataTemplatePreview.Request(arguments: arguments(mode: "replace"))
+        var record = request.revisions
+        record["hasXMPConflict"] = .bool(false)
+        let rawDate = " 2026:07:15 23:30:00Z "
+        record["fields"] = .object(["title": .string(""), "dateCreated": .string(rawDate)])
+        let result = try MCPMetadataTemplatePreview.preview(
+            request: request,
+            templateFields: ["title": "{dateCreated}"],
+            metadata: .object(record)
+        )
+        var metadata = IPTCMetadata()
+        metadata.dateCreated = rawDate
+        let expected = PresetVariableInterpolator().resolve("{dateCreated}", existingMetadata: metadata)
+        guard case .array(let changes) = result.objectValue?["changes"] else {
+            Issue.record("Missing changes"); return
+        }
+        #expect(changes.first?.objectValue?["resolvedTemplateValue"] == .string(expected))
+    }
 }

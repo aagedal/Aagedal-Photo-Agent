@@ -263,7 +263,7 @@ nonisolated enum AutomationNativeInvocationChannel {
                     }
                 } catch {
                     Darwin.close(descriptor)
-                    if let published { anchor.removeSocket(matching: published) }
+                    if let published { anchor.removeSocket(matching: published, requirePrivate: false) }
                     throw error
                 }
             }
@@ -571,18 +571,18 @@ nonisolated enum AutomationNativeInvocationChannel {
             return FileWitness(info)
         }
 
-        func validate(socket expected: FileWitness) throws {
+        func validate(socket expected: FileWitness, requirePrivate: Bool = true) throws {
             let current = try Self.open(url, create: false)
             defer { Darwin.close(current) }
             var info = stat()
             guard fstat(current, &info) == 0, FileWitness(info) == witness,
-                  try socketWitness() == expected else { throw Failure.unsafeEndpoint }
+                  try socketWitness(requirePrivate: requirePrivate) == expected else { throw Failure.unsafeEndpoint }
         }
 
-        func removeSocket(matching expected: FileWitness) {
+        func removeSocket(matching expected: FileWitness, requirePrivate: Bool = true) {
             // Unlink only our original inode through our retained directory. A
             // replacement directory or endpoint belongs to someone else.
-            guard (try? validate(socket: expected)) != nil else { return }
+            guard (try? validate(socket: expected, requirePrivate: requirePrivate)) != nil else { return }
             _ = unlinkat(descriptor, socketName, 0)
         }
     }

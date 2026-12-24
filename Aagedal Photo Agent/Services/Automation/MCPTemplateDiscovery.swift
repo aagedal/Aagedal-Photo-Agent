@@ -207,6 +207,9 @@ nonisolated enum MCPDevelopTemplatePreview {
 
     private static func rawConfiguration() throws -> RAWConfiguration {
         let domain = MCPServerConstants.preferencesSuiteName as CFString
+        guard CFPreferencesAppSynchronize(domain) else {
+            throw Failure.decoderConfigurationChanged
+        }
         let profile = CFPreferencesCopyAppValue(UserDefaultsKeys.rawDecodeProfile as CFString, domain)
         let decoder = CFPreferencesCopyAppValue(UserDefaultsKeys.rawDecoderVersionPreference as CFString, domain)
         guard profile == nil || profile is String, decoder == nil || decoder is String else {
@@ -273,6 +276,9 @@ nonisolated struct MCPTemplateDiscovery: Sendable {
 
     static func configuredScope() throws -> Scope {
         let domain = MCPServerConstants.preferencesSuiteName as CFString
+        guard CFPreferencesAppSynchronize(domain) else {
+            throw MCPTemplateDiscoveryError.inventoryChanged
+        }
         let cloudValue = CFPreferencesCopyAppValue("templates.iCloudEnabled" as CFString, domain)
         let bookmarkValue = CFPreferencesCopyAppValue("templatesFolderBookmark" as CFString, domain)
         // A malformed saved setting must not silently select a different library.

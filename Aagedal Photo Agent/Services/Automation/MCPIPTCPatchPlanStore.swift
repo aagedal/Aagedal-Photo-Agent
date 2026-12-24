@@ -244,7 +244,7 @@ nonisolated final class MCPIPTCPatchPlanStore: @unchecked Sendable {
     /// must refuse them before rewriting, so future authority semantics cannot be silently lost.
     private static func hasKnownAuthorizationShape(_ value: Any?) -> Bool {
         guard let configuration = value as? [String: Any],
-              Set(configuration.keys).isSubset(of: ["schemaVersion", "authorizationRevision", "isEnabled", "roots"]),
+              Set(configuration.keys).isSubset(of: ["schemaVersion", "authorizationRevision", "isEnabled", "allowsTeamCreation", "roots"]),
               Set(["schemaVersion", "isEnabled", "roots"]).isSubset(of: Set(configuration.keys)),
               let roots = configuration["roots"] as? [[String: Any]] else { return false }
         return roots.allSatisfy { root in
