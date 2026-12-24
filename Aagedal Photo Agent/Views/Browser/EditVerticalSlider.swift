@@ -33,6 +33,14 @@ struct EditVerticalSlider: NSViewRepresentable {
         }
     }
 
+    static func dismantleNSView(_ nsView: EditVerticalSliderNSView, coordinator: Coordinator) {
+        coordinator.keyStepper.commitNow()
+        if coordinator.isDragging {
+            coordinator.isDragging = false
+            coordinator.parent.onEditingChanged?(false)
+        }
+    }
+
     private func updateViewState(_ view: EditVerticalSliderNSView) {
         let span = range.upperBound - range.lowerBound
         view.fraction = span > 0 ? (value - range.lowerBound) / span : 0

@@ -453,7 +453,6 @@ struct StructuredKeywordsPicker: View {
             Spacer()
             if let onClose {
                 Button("Done") { onClose() }
-                    .keyboardShortcut(.defaultAction)
             }
         }
         .padding(.horizontal, 12)

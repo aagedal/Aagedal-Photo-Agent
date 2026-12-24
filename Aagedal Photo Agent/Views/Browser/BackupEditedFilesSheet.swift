@@ -24,6 +24,7 @@ struct BackupEditedFilesSheet: View {
     @State private var currentFile: String = ""
     @State private var failures: [ImportFailureRecord] = []
     @State private var summaryLine: String = ""
+    @State private var scanTask: Task<Void, Never>?
     @State private var runningTask: Task<Void, Never>?
 
     enum Phase: Equatable {
@@ -46,8 +47,15 @@ struct BackupEditedFilesSheet: View {
             }
         }
         .frame(minWidth: 520, minHeight: 460)
+        .interactiveDismissDisabled(phase == .running)
         .onAppear {
             scanForBackupContent()
+        }
+        .onDisappear {
+            scanTask?.cancel()
+            scanTask = nil
+            runningTask?.cancel()
+            runningTask = nil
         }
     }
 
@@ -222,11 +230,13 @@ struct BackupEditedFilesSheet: View {
         let customSubfolderName = AppDefaults.store.string(
             forKey: UserDefaultsKeys.exportCustomSubfolderName
         ) ?? "Exports"
-        Task.detached(priority: .userInitiated) {
+        scanTask?.cancel()
+        scanTask = Task.detached(priority: .userInitiated) {
             let result = EditedFolderBackupService.discover(
                 in: source,
                 customExportSubfolderName: customSubfolderName
             )
+            guard !Task.isCancelled else { return }
             await MainActor.run {
                 self.discovery = result
             }

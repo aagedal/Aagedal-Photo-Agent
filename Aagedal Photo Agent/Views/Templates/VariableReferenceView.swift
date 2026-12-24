@@ -560,12 +560,29 @@ struct VariableReferenceView: View {
             RoundedRectangle(cornerRadius: 4)
                 .fill(isSelected ? Color.accentColor.opacity(0.18) : .primary.opacity(0.001))
         }
-        .onHover { hovering in
-            if hovering {
-                NSCursor.pointingHand.push()
-            } else {
-                NSCursor.pop()
-            }
+        .modifier(PointingHandHoverCursor())
+    }
+
+    private struct PointingHandHoverCursor: ViewModifier {
+        @State private var cursorPushed = false
+
+        func body(content: Content) -> some View {
+            content
+                .onHover { hovering in
+                    if hovering && !cursorPushed {
+                        NSCursor.pointingHand.push()
+                        cursorPushed = true
+                    } else if !hovering && cursorPushed {
+                        NSCursor.pop()
+                        cursorPushed = false
+                    }
+                }
+                .onDisappear {
+                    if cursorPushed {
+                        NSCursor.pop()
+                        cursorPushed = false
+                    }
+                }
         }
     }
 

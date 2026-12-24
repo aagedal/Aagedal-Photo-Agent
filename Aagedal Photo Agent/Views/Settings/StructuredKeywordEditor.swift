@@ -231,7 +231,7 @@ struct StructuredKeywordEditor: View {
                     .keyboardShortcut(.cancelAction)
                 Button(isSaving ? "Saving…" : "Save") { save() }
                     .disabled(isLoading || isSaving || (initialTree == nil && service.hasReadFailure))
-                    .keyboardShortcut(.defaultAction)
+                    .keyboardShortcut("s", modifiers: .command)
                     .buttonStyle(.borderedProminent)
             }
         }

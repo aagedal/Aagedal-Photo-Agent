@@ -50,6 +50,10 @@ final class EditSliderKeyStepper {
         self.settleDelay = settleDelay
     }
 
+    deinit {
+        commitTask?.cancel()
+    }
+
     var isStepping: Bool { pendingValue != nil }
 
     func step(from committedValue: Double, range: ClosedRange<Double>, step: Double, direction: Int, large: Bool) {
@@ -158,6 +162,14 @@ struct EditSlider: NSViewRepresentable {
         // Don't override visual state during drag or key stepping — coordinator controls it
         if !context.coordinator.isDragging, !context.coordinator.keyStepper.isStepping {
             updateViewState(nsView, context: context)
+        }
+    }
+
+    static func dismantleNSView(_ nsView: EditSliderNSView, coordinator: Coordinator) {
+        coordinator.keyStepper.commitNow()
+        if coordinator.isDragging {
+            coordinator.isDragging = false
+            coordinator.parent.onEditingChanged?(false)
         }
     }
 

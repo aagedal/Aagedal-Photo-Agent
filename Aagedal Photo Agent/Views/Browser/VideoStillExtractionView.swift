@@ -18,6 +18,7 @@ struct VideoStillExtractionView: View {
     @State private var duration = 0.0
     @State private var position = 0.0
     @State private var scrubbing = false
+    @State private var scrubGeneration = 0
     @State private var isPlaying = false
     @State private var pendingMarkers = 0
     private let playbackClock = Timer.publish(every: 0.1, on: .main, in: .common).autoconnect()
@@ -35,13 +36,23 @@ struct VideoStillExtractionView: View {
             VideoStillPlayerSurface(player: player).frame(minWidth: 720, minHeight: 360)
             VideoStillTimeline(position: $position, duration: duration, markers: frames) { seconds, ended in
                 scrubbing = true
+                scrubGeneration &+= 1
+                let generation = scrubGeneration
                 player.pause()
-                player.seek(to: CMTime(seconds: seconds, preferredTimescale: 60000), toleranceBefore: .zero, toleranceAfter: .zero) { finished in
-                    if ended && finished { Task { @MainActor in scrubbing = false } }
+                player.seek(to: CMTime(seconds: seconds, preferredTimescale: 60000), toleranceBefore: .zero, toleranceAfter: .zero) { _ in
+                    if ended {
+                        Task { @MainActor in
+                            if scrubGeneration == generation {
+                                scrubbing = false
+                            }
+                        }
+                    }
                 }
             }.disabled(duration <= 0 || saving)
             HStack {
                 Button(isPlaying ? "Pause" : "Play", systemImage: isPlaying ? "pause.fill" : "play.fill") {
+                    scrubbing = false
+                    scrubGeneration &+= 1
                     if player.rate > 0 { player.pause(); isPlaying = false }
                     else { player.play(); isPlaying = true }
                 }.keyboardShortcut(.space, modifiers: [])
@@ -151,11 +162,15 @@ struct VideoStillExtractionView: View {
     }
 
     private func seek(_ time: CMTime) {
+        scrubbing = false
+        scrubGeneration &+= 1
         player.pause()
         player.seek(to: time, toleranceBefore: .zero, toleranceAfter: .zero)
     }
 
     private func step(_ direction: Int) {
+        scrubbing = false
+        scrubGeneration &+= 1
         player.pause()
         player.currentItem?.step(byCount: direction)
         // AVPlayerItem performs actual frame stepping, including variable-rate clips.

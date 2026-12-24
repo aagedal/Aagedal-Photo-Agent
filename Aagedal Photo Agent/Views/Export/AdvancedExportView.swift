@@ -557,16 +557,15 @@ private struct AdvancedExportComparisonRow: View {
         let validIndexes = Set(configurations.indices)
         previews = previews.filter { validIndexes.contains($0.key) }
         errorMessages = errorMessages.filter { validIndexes.contains($0.key) }
-        loadingIndexes = loadingIndexes.intersection(validIndexes)
 
         let pending = configurations.indices.filter { index in
             previews[index]?.configuration.previewSignature(isHDR: item.isHDR)
                 != configurations[index].previewSignature(isHDR: item.isHDR)
         }
+        loadingIndexes = Set(pending)
         guard !pending.isEmpty else { return }
 
         for index in pending {
-            loadingIndexes.insert(index)
             errorMessages[index] = nil
         }
 
@@ -894,9 +893,9 @@ private struct AdvancedExportLoupeView: View {
             }
             return loadedOutputURLs[index] != preview.storage.outputURL
         }
+        loadingIndexes = Set(pending)
 
         for index in pending {
-            loadingIndexes.insert(index)
             errorMessages[index] = nil
         }
 
