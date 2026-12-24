@@ -1,5 +1,6 @@
 import AppKit
 import Combine
+import ImageIO
 import Observation
 import SwiftUI
 import UniformTypeIdentifiers
@@ -104,6 +105,7 @@ struct AnalysisSourceThumbnail: View {
     @Binding var annotationTool: AnalysisAnnotationTool
     let annotationStyle: AnalysisAnnotationStyle
     @Binding var selectedAnnotationIDs: Set<UUID>
+    @Binding var selectedComparisonAnnotationIDs: Set<UUID>
     let annotationsAreReadOnly: Bool
     let thumbnailService: ThumbnailService
     let polygonFinishRequestID: Int
@@ -127,6 +129,7 @@ struct AnalysisSourceThumbnail: View {
     @State private var failedComparisonKey: AnalysisDerivedViewCacheKey?
     @State private var externalComparisonSourceIdentity: SourcePreviewIdentity?
     @State private var externalComparisonSourceCGImage: CGImage?
+    @State private var externalComparisonHeader: ExternalComparisonHeader?
     @State private var externalComparisonPreviewFailed = false
     @State private var externalComparisonLoupeIdentity: SourcePreviewIdentity?
     @State private var externalComparisonLoupeCGImage: CGImage?
@@ -134,7 +137,6 @@ struct AnalysisSourceThumbnail: View {
     @State private var comparisonLoupeDerivedCGImage: CGImage?
     @State private var loadedComparisonLoupeKey: AnalysisDerivedViewCacheKey?
     @State private var failedComparisonLoupeKey: AnalysisDerivedViewCacheKey?
-    @State private var selectedComparisonAnnotationIDs: Set<UUID> = []
     @State private var activeEditPane: AnalysisComparisonPane = .primary
     @State private var loupeSourceIdentity: SourcePreviewIdentity?
     @State private var loupeSourceCGImage: CGImage?
@@ -173,7 +175,7 @@ struct AnalysisSourceThumbnail: View {
         // A plain (unobserved) reference: updating closures here re-renders nothing and
         // ensures long-lived AppKit event monitors always read current view props/state.
         let _ = {
-            pointer.hitTestAnnotation = { [self] point in annotationID(atViewportPoint: point) }
+            pointer.hitTestAnnotation = { [self] point in annotationTarget(atViewportPoint: point) }
             pointer.handleScrollEvent = { [self] event in handleScrollEvent(event) }
             pointer.handleKeyEvent = { [self] event in handleKeyEvent(event) }
             pointer.handleContextClick = { [self] event in handleContextClick(event) }
@@ -303,36 +305,83 @@ struct AnalysisSourceThumbnail: View {
                 selectedScopeRegion = CGRect(x: 0.25, y: 0.25, width: 0.5, height: 0.5)
             }
             .contextMenu {
-                // Built before the right-click monitor updates the selection, so the items
-                // don't depend on it; each acts on the annotation under the pointer.
-                if selectedAnnotationIDs.count > 1,
-                   let target = pointer.contextMenuAnnotationID,
-                   selectedAnnotationIDs.contains(target) {
+                // Evaluated after the right-click monitor updates `pointer.contextMenuTarget`.
+                if let target = pointer.contextMenuTarget {
+                    switch target.pane {
+                    case .primary:
+                        if selectedAnnotationIDs.count > 1,
+                           selectedAnnotationIDs.contains(target.id) {
+                            Button(
+                                "Delete \(selectedAnnotationIDs.count) Selected Annotations",
+                                role: .destructive
+                            ) {
+                                onRemoveAnnotations(selectedAnnotationIDs)
+                            }
+                            .disabled(annotationsAreReadOnly)
+                        } else {
+                            Button("Rename / Add Note…") {
+                                onEditAnnotation(target.id)
+                            }
+                            .disabled(annotationsAreReadOnly)
+
+                            Divider()
+
+                            Button("Delete Photo Annotation", role: .destructive) {
+                                onRemoveAnnotations([target.id])
+                            }
+                            .disabled(annotationsAreReadOnly)
+                        }
+                    case .comparison:
+                        if selectedComparisonAnnotationIDs.count > 1,
+                           selectedComparisonAnnotationIDs.contains(target.id) {
+                            Button(
+                                "Delete \(selectedComparisonAnnotationIDs.count) Selected Annotations",
+                                role: .destructive
+                            ) {
+                                onRemoveComparisonAnnotations(selectedComparisonAnnotationIDs)
+                                selectedComparisonAnnotationIDs = []
+                            }
+                        } else {
+                            Button("Delete Comparison Annotation", role: .destructive) {
+                                onRemoveComparisonAnnotations([target.id])
+                                selectedComparisonAnnotationIDs.remove(target.id)
+                            }
+                        }
+                    }
+                } else if !selectedAnnotationIDs.isEmpty {
+                    if selectedAnnotationIDs.count > 1 {
+                        Button(
+                            "Delete \(selectedAnnotationIDs.count) Selected Annotations",
+                            role: .destructive
+                        ) {
+                            onRemoveAnnotations(selectedAnnotationIDs)
+                        }
+                        .disabled(annotationsAreReadOnly)
+                    } else if let target = selectedAnnotationIDs.first {
+                        Button("Rename / Add Note…") {
+                            onEditAnnotation(target)
+                        }
+                        .disabled(annotationsAreReadOnly)
+
+                        Divider()
+
+                        Button("Delete Photo Annotation", role: .destructive) {
+                            onRemoveAnnotations([target])
+                        }
+                        .disabled(annotationsAreReadOnly)
+                    }
+                } else if !selectedComparisonAnnotationIDs.isEmpty, comparisonImageFile != nil {
                     Button(
-                        "Delete \(selectedAnnotationIDs.count) Selected Annotations",
+                        selectedComparisonAnnotationIDs.count > 1
+                            ? "Delete \(selectedComparisonAnnotationIDs.count) Selected Annotations"
+                            : "Delete Comparison Annotation",
                         role: .destructive
                     ) {
-                        onRemoveAnnotations(selectedAnnotationIDs)
+                        onRemoveComparisonAnnotations(selectedComparisonAnnotationIDs)
+                        selectedComparisonAnnotationIDs = []
                     }
-                    .disabled(annotationsAreReadOnly)
-                } else {
-                    Button("Rename / Add Note…") {
-                        guard let target = pointer.contextMenuAnnotationID
-                            ?? selectedAnnotationIDs.first else { return }
-                        onEditAnnotation(target)
-                    }
-                    .disabled(annotationsAreReadOnly)
-
-                    Divider()
-
-                    Button("Delete Photo Annotation", role: .destructive) {
-                        guard let target = pointer.contextMenuAnnotationID
-                            ?? selectedAnnotationIDs.first else { return }
-                        onRemoveAnnotations([target])
-                    }
-                    .disabled(annotationsAreReadOnly)
                 }
-                }
+            }
                 .scaleEffect(zoomScale)
                 .offset(panOffset)
 
@@ -432,6 +481,7 @@ struct AnalysisSourceThumbnail: View {
                             primaryViewLabel: pixelViewLabel(pixelViewMode, channel: pixelChannel),
                             primaryIsBoundedPreview: [.compressionResidual, .noiseResidual, .levelSweep, .cloneDetection].contains(pixelViewMode),
                             comparisonTitle: comparisonImageFile?.filename,
+                            comparisonDisplayTransform: comparisonDisplayTransform,
                             comparisonSourceImage: comparisonLoupeViewImage,
                             comparisonIsUnavailable: comparisonLoupeIsUnavailable,
                             comparisonViewLabel: pixelViewLabel(compMode, channel: comparisonPixelChannel),
@@ -577,6 +627,7 @@ struct AnalysisSourceThumbnail: View {
             image = nil
             comparisonImage = nil
             externalComparisonSourceCGImage = nil
+            externalComparisonHeader = nil
             externalComparisonLoupeCGImage = nil
             comparisonLoupeDerivedCGImage = nil
             loupeSourceCGImage = nil
@@ -592,6 +643,38 @@ struct AnalysisSourceThumbnail: View {
         .onChange(of: annotationTool) {
             if annotationTool != .shape {
                 cancelPolygonDraft()
+            }
+        }
+        .onChange(of: comparisonImageFile?.url) {
+            cancelPolygonDraft()
+            selectedComparisonAnnotationIDs = []
+            if activeEditPane == .comparison {
+                annotationEditSession = nil
+                annotationDraft = nil
+                pendingLabelAnchor = nil
+                activeEditPane = .primary
+            }
+        }
+        .onChange(of: comparisonPixelMode == nil) { _, isClosed in
+            if isClosed {
+                cancelPolygonDraft()
+                selectedComparisonAnnotationIDs = []
+                if activeEditPane == .comparison {
+                    annotationEditSession = nil
+                    annotationDraft = nil
+                    pendingLabelAnchor = nil
+                    activeEditPane = .primary
+                }
+            }
+        }
+        .onChange(of: comparisonLayout) { _, newLayout in
+            if newLayout == .wipe, activeEditPane == .comparison {
+                cancelPolygonDraft()
+                selectedComparisonAnnotationIDs = []
+                annotationEditSession = nil
+                annotationDraft = nil
+                pendingLabelAnchor = nil
+                activeEditPane = .primary
             }
         }
         .alert("New Label", isPresented: $isLabelPromptPresented) {
@@ -726,125 +809,16 @@ struct AnalysisSourceThumbnail: View {
             applySynchronousLevelSweepIfCached()
         }
         .task(id: externalComparisonSourceRequest) {
-            externalComparisonPreviewFailed = false
-            selectedComparisonAnnotationIDs = []
-            guard let identity = externalComparisonSourceRequest else {
-                externalComparisonSourceIdentity = nil
-                externalComparisonSourceCGImage = nil
-                externalComparisonLoupeIdentity = nil
-                externalComparisonLoupeCGImage = nil
-                externalComparisonLoupeFailedIdentity = nil
-                return
-            }
-            if externalComparisonSourceIdentity == identity, externalComparisonSourceCGImage != nil {
-                return
-            }
-            externalComparisonSourceCGImage = nil
-            externalComparisonSourceIdentity = nil
-            if let decoded = await AnalysisSourcePreviewCache.shared.image(
-                for: identity,
-                settings: nil
-            ), !Task.isCancelled {
-                externalComparisonSourceIdentity = identity
-                externalComparisonSourceCGImage = decoded
-            } else if !Task.isCancelled {
-                externalComparisonPreviewFailed = true
-            }
+            await runExternalComparisonSourceTask()
         }
         .task(id: externalComparisonLoupeRequest) {
-            guard let identity = externalComparisonLoupeRequest else {
-                if externalComparisonLoupeIdentity != nil,
-                   externalComparisonLoupeIdentity != externalComparisonSourceRequest {
-                    externalComparisonLoupeIdentity = nil
-                    externalComparisonLoupeCGImage = nil
-                    externalComparisonLoupeFailedIdentity = nil
-                }
-                return
-            }
-            if externalComparisonLoupeIdentity == identity, externalComparisonLoupeCGImage != nil {
-                return
-            }
-            if zoomScale <= 1 {
-                try? await Task.sleep(for: .milliseconds(250))
-                guard !Task.isCancelled else { return }
-            }
-            externalComparisonLoupeCGImage = nil
-            externalComparisonLoupeIdentity = nil
-            externalComparisonLoupeFailedIdentity = nil
-            let fullRes = await FullScreenImageCache.decodedEditedPreview(
-                for: identity.url,
-                settings: nil,
-                orientation: identity.sourceOrientation,
-                screenMaxPx: 16_384
-            )
-            guard !Task.isCancelled else { return }
-            guard let fullRes else {
-                externalComparisonLoupeFailedIdentity = identity
-                return
-            }
-            externalComparisonLoupeIdentity = identity
-            externalComparisonLoupeCGImage = fullRes
+            await runExternalComparisonLoupeTask()
         }
         .task(id: comparisonLoupeKey) {
-            guard let key = comparisonLoupeKey,
-                  let source = comparisonLoupeFullSource else {
-                comparisonLoupeDerivedCGImage = nil
-                loadedComparisonLoupeKey = nil
-                failedComparisonLoupeKey = nil
-                return
-            }
-            let isOnlyLevelSweep = loadedComparisonLoupeKey.map {
-                $0.sourceIdentifier == key.sourceIdentifier
-                    && $0.mode == key.mode
-                    && $0.channel == key.channel
-                    && $0.pixelWidth == key.pixelWidth
-                    && $0.pixelHeight == key.pixelHeight
-                    && key.mode == .levelSweep
-            } ?? false
-            if !isOnlyLevelSweep {
-                comparisonLoupeDerivedCGImage = nil
-                loadedComparisonLoupeKey = nil
-            }
-            failedComparisonLoupeKey = nil
-            if loadedComparisonLoupeKey == key, comparisonLoupeDerivedCGImage != nil {
-                return
-            }
-            let rendered: CGImage?
-            if key.mode == .normal && key.channel == .rgb {
-                rendered = source
-            } else if key.mode == .levelSweep,
-                      let fast = AnalysisDerivedViewService.shared.fastLevelSweepImage(for: key) {
-                rendered = fast
-            } else {
-                rendered = await AnalysisDerivedViewService.shared.image(for: key, source: source)
-            }
-            guard !Task.isCancelled else { return }
-            guard let rendered else { failedComparisonLoupeKey = key; return }
-            comparisonLoupeDerivedCGImage = rendered
-            loadedComparisonLoupeKey = key
+            await runComparisonLoupeDerivedTask()
         }
         .task(id: comparisonRenderKey) {
-            failedComparisonKey = nil
-            guard let key = comparisonRenderKey,
-                  let source = comparisonRenderSource else {
-                comparisonImage = nil
-                loadedComparisonKey = nil
-                return
-            }
-            if loadedComparisonKey == key, comparisonImage != nil {
-                return
-            }
-            let rendered: CGImage?
-            if key.mode == .levelSweep,
-               let fast = AnalysisDerivedViewService.shared.fastLevelSweepImage(for: key) {
-                rendered = fast
-            } else {
-                rendered = await AnalysisDerivedViewService.shared.image(for: key, source: source)
-            }
-            guard !Task.isCancelled else { return }
-            guard let rendered else { failedComparisonKey = key; return }
-            comparisonImage = NSImage(cgImage: rendered, size: NSSize(width: rendered.width, height: rendered.height))
-            loadedComparisonKey = key
+            await runComparisonRenderTask()
         }
         .onChange(of: url) {
             // The native-resolution decode can be hundreds of megabytes; never carry it to
@@ -852,89 +826,261 @@ struct AnalysisSourceThumbnail: View {
             releaseLoupeSource()
         }
         .task(id: loupeLoadIdentity) {
-            guard let identity = loupeLoadIdentity,
-                  let displayTransform else {
-                if loupeSourceIdentity != nil, loupeSourceIdentity != currentSourceIdentity {
-                    releaseLoupeSource()
-                }
-                return
-            }
-            if loupeSourceIdentity == identity, loupeSourceCGImage != nil {
-                return
-            }
-            // A pointer passing over the image must not start a full-resolution decode; wait
-            // for it to dwell. Zoom needs the pixels immediately.
-            if zoomScale <= 1 {
-                try? await Task.sleep(for: .milliseconds(250))
-                guard !Task.isCancelled else { return }
-            }
-
-            loupeSourceCGImage = nil
-            loupeSourceIdentity = nil
-            loupeLoadFailedIdentity = nil
-            let settings = identity.representation == .developed ? developSettings : nil
-            let maximumPixelSize = ceil(max(
-                displayTransform.displayedPixelSize.width,
-                displayTransform.displayedPixelSize.height
-            ))
-            let fullResolutionImage = await FullScreenImageCache.decodedEditedPreview(
-                for: identity.url,
-                settings: settings,
-                orientation: identity.sourceOrientation,
-                screenMaxPx: maximumPixelSize
-            )
-            guard !Task.isCancelled else { return }
-            guard let fullResolutionImage else {
-                loupeLoadFailedIdentity = identity
-                return
-            }
-            loupeSourceIdentity = identity
-            loupeSourceCGImage = fullResolutionImage
+            await runLoupeLoadTask()
         }
         .task(id: zoomedPreviewIdentity) {
-            guard let identity = zoomedPreviewIdentity,
-                  let sourceIdentity = loupeSourceIdentity,
-                  let source = loupeSourceCGImage else {
-                zoomedImage = nil
-                inspectionViewCGImage = nil
-                inspectionRenderFailedIdentity = nil
-                loadedZoomedPreviewIdentity = nil
-                return
-            }
-            let isOnlyLevelSweepChange = loadedZoomedPreviewIdentity?.matchesExceptLevelSweep(identity) == true
-            if !isOnlyLevelSweepChange {
-                zoomedImage = nil
-                inspectionViewCGImage = nil
-                loadedZoomedPreviewIdentity = nil
-            }
-            inspectionRenderFailedIdentity = nil
-            if loadedZoomedPreviewIdentity == identity, zoomedImage != nil {
-                return
-            }
-            let key = AnalysisDerivedViewCacheKey(
-                sourceIdentifier: sourceIdentity.derivedViewCacheIdentifier,
-                mode: identity.pixelViewMode,
-                source: source,
-                levelSweepCenter: identity.levelSweepCenter,
-                channel: identity.pixelChannel,
-                isInteracting: identity.isLevelSweepEditing
-            )
-            let rendered: CGImage?
-            if identity.pixelViewMode == .levelSweep,
-               let fast = AnalysisDerivedViewService.shared.fastLevelSweepImage(for: key) {
-                rendered = fast
-            } else {
-                rendered = await AnalysisDerivedViewService.shared.image(for: key, source: source)
-            }
-            guard !Task.isCancelled else { return }
-            guard let rendered else { inspectionRenderFailedIdentity = identity; return }
-            inspectionViewCGImage = rendered
-            zoomedImage = NSImage(
-                cgImage: rendered,
-                size: NSSize(width: rendered.width, height: rendered.height)
-            )
-            loadedZoomedPreviewIdentity = identity
+            await runZoomedPreviewTask()
         }
+    }
+
+    private func runExternalComparisonSourceTask() async {
+        externalComparisonPreviewFailed = false
+        selectedComparisonAnnotationIDs = []
+        guard let identity = externalComparisonSourceRequest else {
+            externalComparisonSourceIdentity = nil
+            externalComparisonSourceCGImage = nil
+            externalComparisonHeader = nil
+            externalComparisonLoupeIdentity = nil
+            externalComparisonLoupeCGImage = nil
+            externalComparisonLoupeFailedIdentity = nil
+            return
+        }
+        if externalComparisonSourceIdentity == identity,
+           externalComparisonSourceCGImage != nil,
+           externalComparisonHeader?.url == identity.url {
+            return
+        }
+        if externalComparisonLoupeIdentity != identity {
+            externalComparisonLoupeIdentity = nil
+            externalComparisonLoupeCGImage = nil
+            externalComparisonLoupeFailedIdentity = nil
+        }
+        externalComparisonSourceCGImage = nil
+        externalComparisonSourceIdentity = nil
+        if externalComparisonHeader?.url != identity.url {
+            externalComparisonHeader = nil
+        }
+        let header = await Task.detached(priority: .userInitiated) {
+            Self.readImageHeader(
+                at: identity.url,
+                fallbackOrientation: identity.sourceOrientation
+            )
+        }.value
+        guard !Task.isCancelled else { return }
+        if let header {
+            externalComparisonHeader = ExternalComparisonHeader(
+                url: identity.url,
+                pixelWidth: header.width,
+                pixelHeight: header.height,
+                exifOrientation: header.orientation
+            )
+        }
+        let effectiveIdentity = SourcePreviewIdentity(
+            url: identity.url,
+            representation: identity.representation,
+            sourceOrientation: header?.orientation ?? identity.sourceOrientation,
+            renderToken: identity.renderToken
+        )
+        if let decoded = await AnalysisSourcePreviewCache.shared.image(
+            for: effectiveIdentity,
+            settings: nil
+        ), !Task.isCancelled {
+            externalComparisonSourceIdentity = identity
+            externalComparisonSourceCGImage = decoded
+        } else if !Task.isCancelled {
+            externalComparisonPreviewFailed = true
+        }
+    }
+
+    private func runExternalComparisonLoupeTask() async {
+        guard let identity = externalComparisonLoupeRequest else {
+            if externalComparisonLoupeIdentity != nil,
+               externalComparisonLoupeIdentity != externalComparisonSourceRequest {
+                externalComparisonLoupeIdentity = nil
+                externalComparisonLoupeCGImage = nil
+                externalComparisonLoupeFailedIdentity = nil
+            }
+            return
+        }
+        if externalComparisonLoupeIdentity == identity, externalComparisonLoupeCGImage != nil {
+            return
+        }
+        externalComparisonLoupeCGImage = nil
+        externalComparisonLoupeIdentity = nil
+        externalComparisonLoupeFailedIdentity = nil
+        if zoomScale <= 1 {
+            try? await Task.sleep(for: .milliseconds(250))
+            guard !Task.isCancelled else { return }
+        }
+        let orientation = (externalComparisonHeader?.url == identity.url)
+            ? (externalComparisonHeader?.exifOrientation ?? identity.sourceOrientation)
+            : identity.sourceOrientation
+        let fullRes = await FullScreenImageCache.decodedEditedPreview(
+            for: identity.url,
+            settings: nil,
+            orientation: orientation,
+            screenMaxPx: 16_384
+        )
+        guard !Task.isCancelled else { return }
+        guard let fullRes else {
+            externalComparisonLoupeFailedIdentity = identity
+            return
+        }
+        externalComparisonLoupeIdentity = identity
+        externalComparisonLoupeCGImage = fullRes
+    }
+
+    private func runComparisonLoupeDerivedTask() async {
+        guard let key = comparisonLoupeKey,
+              let source = comparisonLoupeFullSource else {
+            comparisonLoupeDerivedCGImage = nil
+            loadedComparisonLoupeKey = nil
+            failedComparisonLoupeKey = nil
+            return
+        }
+        let isOnlyLevelSweep: Bool
+        if let loaded = loadedComparisonLoupeKey,
+           key.mode == .levelSweep,
+           loaded.sourceIdentifier == key.sourceIdentifier,
+           loaded.mode == key.mode,
+           loaded.channel == key.channel,
+           loaded.pixelWidth == key.pixelWidth,
+           loaded.pixelHeight == key.pixelHeight {
+            isOnlyLevelSweep = true
+        } else {
+            isOnlyLevelSweep = false
+        }
+        if !isOnlyLevelSweep {
+            comparisonLoupeDerivedCGImage = nil
+            loadedComparisonLoupeKey = nil
+        }
+        failedComparisonLoupeKey = nil
+        if loadedComparisonLoupeKey == key, comparisonLoupeDerivedCGImage != nil {
+            return
+        }
+        let rendered: CGImage?
+        if key.mode == .normal && key.channel == .rgb {
+            rendered = source
+        } else if key.mode == .levelSweep,
+                  let fast = AnalysisDerivedViewService.shared.fastLevelSweepImage(for: key) {
+            rendered = fast
+        } else {
+            rendered = await AnalysisDerivedViewService.shared.image(for: key, source: source)
+        }
+        guard !Task.isCancelled else { return }
+        guard let rendered else { failedComparisonLoupeKey = key; return }
+        comparisonLoupeDerivedCGImage = rendered
+        loadedComparisonLoupeKey = key
+    }
+
+    private func runComparisonRenderTask() async {
+        failedComparisonKey = nil
+        guard let key = comparisonRenderKey,
+              let source = comparisonRenderSource else {
+            comparisonImage = nil
+            loadedComparisonKey = nil
+            return
+        }
+        if loadedComparisonKey == key, comparisonImage != nil {
+            return
+        }
+        let rendered: CGImage?
+        if key.mode == .levelSweep,
+           let fast = AnalysisDerivedViewService.shared.fastLevelSweepImage(for: key) {
+            rendered = fast
+        } else {
+            rendered = await AnalysisDerivedViewService.shared.image(for: key, source: source)
+        }
+        guard !Task.isCancelled else { return }
+        guard let rendered else { failedComparisonKey = key; return }
+        comparisonImage = NSImage(cgImage: rendered, size: NSSize(width: rendered.width, height: rendered.height))
+        loadedComparisonKey = key
+    }
+
+    private func runLoupeLoadTask() async {
+        guard let identity = loupeLoadIdentity,
+              let displayTransform else {
+            if loupeSourceIdentity != nil, loupeSourceIdentity != currentSourceIdentity {
+                releaseLoupeSource()
+            }
+            return
+        }
+        if loupeSourceIdentity == identity, loupeSourceCGImage != nil {
+            return
+        }
+        // A pointer passing over the image must not start a full-resolution decode; wait
+        // for it to dwell. Zoom needs the pixels immediately.
+        if zoomScale <= 1 {
+            try? await Task.sleep(for: .milliseconds(250))
+            guard !Task.isCancelled else { return }
+        }
+
+        loupeSourceCGImage = nil
+        loupeSourceIdentity = nil
+        loupeLoadFailedIdentity = nil
+        let settings = identity.representation == .developed ? developSettings : nil
+        let maximumPixelSize = ceil(max(
+            displayTransform.displayedPixelSize.width,
+            displayTransform.displayedPixelSize.height
+        ))
+        let fullResolutionImage = await FullScreenImageCache.decodedEditedPreview(
+            for: identity.url,
+            settings: settings,
+            orientation: identity.sourceOrientation,
+            screenMaxPx: maximumPixelSize
+        )
+        guard !Task.isCancelled else { return }
+        guard let fullResolutionImage else {
+            loupeLoadFailedIdentity = identity
+            return
+        }
+        loupeSourceIdentity = identity
+        loupeSourceCGImage = fullResolutionImage
+    }
+
+    private func runZoomedPreviewTask() async {
+        guard let identity = zoomedPreviewIdentity,
+              let sourceIdentity = loupeSourceIdentity,
+              let source = loupeSourceCGImage else {
+            zoomedImage = nil
+            inspectionViewCGImage = nil
+            inspectionRenderFailedIdentity = nil
+            loadedZoomedPreviewIdentity = nil
+            return
+        }
+        let isOnlyLevelSweepChange = loadedZoomedPreviewIdentity?.matchesExceptLevelSweep(identity) == true
+        if !isOnlyLevelSweepChange {
+            zoomedImage = nil
+            inspectionViewCGImage = nil
+            loadedZoomedPreviewIdentity = nil
+        }
+        inspectionRenderFailedIdentity = nil
+        if loadedZoomedPreviewIdentity == identity, zoomedImage != nil {
+            return
+        }
+        let key = AnalysisDerivedViewCacheKey(
+            sourceIdentifier: sourceIdentity.derivedViewCacheIdentifier,
+            mode: identity.pixelViewMode,
+            source: source,
+            levelSweepCenter: identity.levelSweepCenter,
+            channel: identity.pixelChannel,
+            isInteracting: identity.isLevelSweepEditing
+        )
+        let rendered: CGImage?
+        if identity.pixelViewMode == .levelSweep,
+           let fast = AnalysisDerivedViewService.shared.fastLevelSweepImage(for: key) {
+            rendered = fast
+        } else {
+            rendered = await AnalysisDerivedViewService.shared.image(for: key, source: source)
+        }
+        guard !Task.isCancelled else { return }
+        guard let rendered else { inspectionRenderFailedIdentity = identity; return }
+        inspectionViewCGImage = rendered
+        zoomedImage = NSImage(
+            cgImage: rendered,
+            size: NSSize(width: rendered.width, height: rendered.height)
+        )
+        loadedZoomedPreviewIdentity = identity
     }
 
     /// Updates Level Sweep previews synchronously on the exact frame the slider moves whenever
@@ -1187,7 +1333,7 @@ struct AnalysisSourceThumbnail: View {
         guard let mode = comparisonPixelMode, let source = comparisonRenderSource else { return nil }
         let identity: SourcePreviewIdentity?
         if comparisonImageFile != nil {
-            identity = externalComparisonSourceIdentity
+            identity = externalComparisonLoupeIdentity ?? externalComparisonSourceIdentity
         } else {
             identity = loadedSourceIdentity
         }
@@ -1283,7 +1429,6 @@ struct AnalysisSourceThumbnail: View {
         } else if let loaded = loadedComparisonKey, let requested = comparisonRenderKey,
            loaded.sourceIdentifier == requested.sourceIdentifier,
            loaded.mode == requested.mode, loaded.channel == requested.channel,
-           loaded.pixelWidth == requested.pixelWidth, loaded.pixelHeight == requested.pixelHeight,
            let comparisonImage {
             analysisImagePane(comparisonImage, label: comparisonPaneLabel(mode), showsLabel: showsLabel)
         } else {
@@ -1414,19 +1559,20 @@ struct AnalysisSourceThumbnail: View {
         guard event.type == .rightMouseDown || event.modifierFlags.contains(.control),
               eventWindow.ownsEvent(in: event.window) else { return event }
         guard let location = pointer.location else {
-            pointer.contextMenuAnnotationID = nil
+            pointer.contextMenuTarget = nil
             return event
         }
         let target = pointer.hitTestAnnotation?(location)
-        pointer.contextMenuAnnotationID = target
+        pointer.contextMenuTarget = target
         // Right-clicking an annotation that is already part of a multi-selection keeps the
         // group selected so the context menu can delete all of them together.
         if let target {
-            if !selectedAnnotationIDs.contains(target) {
-                selectedAnnotationIDs = [target]
+            if !selectedIDs(for: target.pane).contains(target.id) {
+                setSelectedIDs([target.id], for: target.pane)
             }
-        } else if !selectedAnnotationIDs.isEmpty {
-            selectedAnnotationIDs = []
+        } else {
+            if !selectedAnnotationIDs.isEmpty { selectedAnnotationIDs = [] }
+            if !selectedComparisonAnnotationIDs.isEmpty { selectedComparisonAnnotationIDs = [] }
         }
         return event
     }
@@ -1506,8 +1652,10 @@ struct AnalysisSourceThumbnail: View {
 
     /// Hit-tests a point in the fixed viewport (where hover is tracked) against the zoomed
     /// and panned canvas the annotations are drawn in.
-    private func annotationID(atViewportPoint point: CGPoint) -> UUID? {
-        guard let image, let coordinateMapper, zoomScale > 0,
+    private func annotationTarget(
+        atViewportPoint point: CGPoint
+    ) -> (pane: AnalysisComparisonPane, id: UUID)? {
+        guard let image, zoomScale > 0,
               viewportSize.width > 0, viewportSize.height > 0 else { return nil }
         let center = CGPoint(x: viewportSize.width / 2, y: viewportSize.height / 2)
         let canvasPoint = CGPoint(
@@ -1518,14 +1666,15 @@ struct AnalysisSourceThumbnail: View {
             containing: canvasPoint,
             image: image,
             containerSize: viewportSize
-        ), hit.pane == .primary else { return nil }
-        return AnalysisAnnotationHitTester.annotationID(
+        ), let mapper = coordinateMapper(for: hit.pane) else { return nil }
+        guard let id = AnalysisAnnotationHitTester.annotationID(
             at: canvasPoint,
-            annotations: visibleAnnotations,
+            annotations: visibleAnnotations(for: hit.pane),
             geometry: hit.geometry,
-            coordinateMapper: coordinateMapper,
+            coordinateMapper: mapper,
             zoomScale: zoomScale
-        )
+        ) else { return nil }
+        return (hit.pane, id)
     }
 
     private func removeKeyEventMonitor() {
@@ -1548,8 +1697,8 @@ struct AnalysisSourceThumbnail: View {
     }
 
     private static func isEditableTextResponder(_ responder: NSResponder?) -> Bool {
-        guard let text = responder as? NSText else { return false }
-        return text.isEditable
+        (responder as? NSText)?.isEditable == true
+            || (responder as? NSTextField)?.isEditable == true
     }
 
     private func handleKeyEvent(_ event: NSEvent) -> NSEvent? {
@@ -1778,11 +1927,22 @@ struct AnalysisSourceThumbnail: View {
         )
     }
 
-    private var comparisonCoordinateMapper: AnalysisAnnotationCoordinateMapper? {
-        guard comparisonImageFile != nil else { return coordinateMapper }
+    private var comparisonDisplayTransform: DisplayImageTransform? {
+        guard comparisonImageFile != nil else { return displayTransform }
+        if let header = externalComparisonHeader,
+           header.url == comparisonImageFile?.url {
+            return try? DisplayImageTransform(
+                sourcePixelWidth: header.pixelWidth,
+                sourcePixelHeight: header.pixelHeight,
+                exifOrientation: header.exifOrientation
+            )
+        }
         let width: Int
         let height: Int
-        if let cg = externalComparisonSourceCGImage {
+        if let cg = externalComparisonLoupeCGImage {
+            width = cg.width
+            height = cg.height
+        } else if let cg = externalComparisonSourceCGImage {
             width = cg.width
             height = cg.height
         } else if let size = comparisonImage?.size, size.width > 0, size.height > 0 {
@@ -1791,17 +1951,40 @@ struct AnalysisSourceThumbnail: View {
         } else {
             return nil
         }
-        guard let transform = try? DisplayImageTransform(
+        return try? DisplayImageTransform(
             sourcePixelWidth: width,
             sourcePixelHeight: height,
             exifOrientation: 1
-        ) else {
-            return nil
-        }
+        )
+    }
+
+    private var comparisonCoordinateMapper: AnalysisAnnotationCoordinateMapper? {
+        guard comparisonImageFile != nil else { return coordinateMapper }
+        guard let transform = comparisonDisplayTransform else { return nil }
         return AnalysisAnnotationCoordinateMapper(
             annotationTransform: transform,
             displayTransform: transform
         )
+    }
+
+    nonisolated private static func readImageHeader(
+        at url: URL,
+        fallbackOrientation: Int
+    ) -> (width: Int, height: Int, orientation: Int)? {
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+              let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let width = props[kCGImagePropertyPixelWidth] as? Int,
+              let height = props[kCGImagePropertyPixelHeight] as? Int,
+              width > 0, height > 0 else {
+            return nil
+        }
+        let orientation: Int
+        if let raw = props[kCGImagePropertyOrientation] as? Int, (1...8).contains(raw) {
+            orientation = raw
+        } else {
+            orientation = fallbackOrientation
+        }
+        return (width, height, orientation)
     }
 
     private func coordinateMapper(for pane: AnalysisComparisonPane) -> AnalysisAnnotationCoordinateMapper? {
@@ -2332,6 +2515,13 @@ struct AnalysisSourceThumbnail: View {
     }
 }
 
+private struct ExternalComparisonHeader: Equatable {
+    let url: URL
+    let pixelWidth: Int
+    let pixelHeight: Int
+    let exifOrientation: Int
+}
+
 private struct PreviewIdentity: Hashable {
     let url: URL?
     let representation: AnalysisSourceRepresentation
@@ -2511,7 +2701,7 @@ private final class AnalysisPointerLocation {
     var location: CGPoint?
     /// Refreshed on every render so long-lived monitors read the current annotations,
     /// read-only state, and comparison layout rather than the initial `onAppear` copy.
-    var hitTestAnnotation: ((CGPoint) -> UUID?)?
+    var hitTestAnnotation: ((CGPoint) -> (pane: AnalysisComparisonPane, id: UUID)?)?
     var handleScrollEvent: ((NSEvent) -> NSEvent?)?
     var handleKeyEvent: ((NSEvent) -> NSEvent?)?
     var handleContextClick: ((NSEvent) -> NSEvent?)?
@@ -2519,7 +2709,7 @@ private final class AnalysisPointerLocation {
     var middleMousePanStartInWindow: CGPoint?
     /// The annotation under the pointer when the context menu was opened; the menu's
     /// actions act on it rather than on whatever happened to be selected.
-    var contextMenuAnnotationID: UUID?
+    var contextMenuTarget: (pane: AnalysisComparisonPane, id: UUID)?
 
     func clearHandlers() {
         hitTestAnnotation = nil
@@ -2529,7 +2719,7 @@ private final class AnalysisPointerLocation {
         handleMiddleMouseEvent = nil
         location = nil
         middleMousePanStartInWindow = nil
-        contextMenuAnnotationID = nil
+        contextMenuTarget = nil
     }
 }
 
@@ -2562,6 +2752,7 @@ private struct AnalysisComparisonLoupeLayer: View {
     let primaryViewLabel: String
     let primaryIsBoundedPreview: Bool
     let comparisonTitle: String?
+    let comparisonDisplayTransform: DisplayImageTransform?
     let comparisonSourceImage: CGImage?
     let comparisonIsUnavailable: Bool
     let comparisonViewLabel: String
@@ -2580,6 +2771,7 @@ private struct AnalysisComparisonLoupeLayer: View {
                 primaryViewLabel: primaryViewLabel,
                 primaryIsBoundedPreview: primaryIsBoundedPreview,
                 comparisonTitle: comparisonTitle,
+                comparisonDisplayTransform: comparisonDisplayTransform,
                 comparisonSourceImage: comparisonSourceImage,
                 comparisonIsUnavailable: comparisonIsUnavailable,
                 comparisonViewLabel: comparisonViewLabel,
@@ -2613,6 +2805,7 @@ private struct AnalysisComparisonLoupe: View {
     let primaryViewLabel: String
     let primaryIsBoundedPreview: Bool
     let comparisonTitle: String?
+    let comparisonDisplayTransform: DisplayImageTransform?
     let comparisonSourceImage: CGImage?
     let comparisonIsUnavailable: Bool
     let comparisonViewLabel: String
@@ -2661,8 +2854,15 @@ private struct AnalysisComparisonLoupe: View {
     }
 
     private var comparisonPixelCoordinate: String {
+        if let comparisonDisplayTransform {
+            let sample = ImageInspectionSample(
+                normalizedDisplayPoint: normalizedDisplayPoint,
+                transform: comparisonDisplayTransform
+            )
+            return "x \(sample.sourcePixel.x), y \(sample.sourcePixel.y)"
+        }
         guard let comparisonSourceImage else {
-            return "x \(primarySourcePixel.x), y \(primarySourcePixel.y)"
+            return "–"
         }
         let maxX = max(0, comparisonSourceImage.width - 1)
         let maxY = max(0, comparisonSourceImage.height - 1)
@@ -3252,14 +3452,18 @@ struct AnalysisEscapeKeyMonitor: NSViewRepresentable {
                       event.window === window, window.isKeyWindow,
                       window.attachedSheet == nil, NSApp.modalWindow == nil,
                       !self.isHiddenOrHasHiddenAncestor,
-                      !(window.firstResponder is NSText),
-                      !(window.firstResponder is NSTextField),
+                      !Self.isEditableTextResponder(window.firstResponder),
                       event.modifierFlags.isDisjoint(with: [.command, .control, .option, .shift]),
                       self.onEscape?() == true else {
                     return event
                 }
                 return nil
             }
+        }
+
+        private static func isEditableTextResponder(_ responder: NSResponder?) -> Bool {
+            (responder as? NSText)?.isEditable == true
+                || (responder as? NSTextField)?.isEditable == true
         }
 
         func removeMonitor() {

@@ -3835,6 +3835,86 @@ struct AnalysisCaseTests {
         try copy.validate()
     }
 
+    @Test("transferring a curved arrow preserves curveMidpoint")
+    func transferPreservesCurveMidpoint() throws {
+        let midpoint = AnalysisNormalizedPoint(x: 0.42, y: 0.28)
+        let arrow = AnalysisAnnotation(
+            kind: .arrow,
+            geometry: .segment(
+                start: AnalysisNormalizedPoint(x: 0.1, y: 0.5),
+                end: AnalysisNormalizedPoint(x: 0.8, y: 0.5)
+            ),
+            curveMidpoint: midpoint,
+            text: "Curved pointer"
+        )
+
+        let copy = try #require(AnalysisAnnotationTransfer.copies(of: [arrow]).first)
+
+        #expect(copy.id != arrow.id)
+        #expect(copy.kind == .arrow)
+        #expect(copy.curveMidpoint == midpoint)
+        try copy.validate()
+    }
+
+    @Test("comparison annotations stay synced with primary edits and refuse writes on sourceChanged")
+    @MainActor
+    func comparisonAnnotationsSyncAndGuardSourceChanged() async throws {
+        let fixture = try AnalysisFixture(contents: "comparison primary")
+        defer { fixture.remove() }
+        let secondURL = fixture.directoryURL.appendingPathComponent("comparison-second.jpg")
+        try Data("comparison second v1".utf8).write(to: secondURL)
+        let primaryImage = ImageFile(url: fixture.fileURL)
+        let secondImage = ImageFile(url: secondURL)
+
+        let model = AnalysisWorkspaceModel(analyzers: [])
+        model.open(primaryImage)
+        try await waitForAnalysisState { model.loadState == .ready }
+
+        // Seed comparison annotations on second image with two rapid edits.
+        await model.loadComparisonAnnotations(for: secondImage)
+        let firstComp = AnalysisAnnotation(
+            kind: .label,
+            geometry: .anchor(AnalysisNormalizedPoint(x: 0.2, y: 0.2)),
+            text: "First"
+        )
+        let secondComp = AnalysisAnnotation(
+            kind: .label,
+            geometry: .anchor(AnalysisNormalizedPoint(x: 0.6, y: 0.6)),
+            text: "Second"
+        )
+        model.setComparisonAnnotation(firstComp, for: secondImage)
+        model.setComparisonAnnotation(secondComp, for: secondImage)
+        #expect(model.photoAnnotations(for: secondImage).map(\.id) == [firstComp.id, secondComp.id])
+        await model.flushPendingSaves()
+        #expect(model.photoAnnotations(for: secondImage).map(\.id) == [firstComp.id, secondComp.id])
+
+        // Primary live edits & undo remain authoritative even if primary was loaded into comparison cache.
+        await model.loadComparisonAnnotations(for: primaryImage)
+        let primaryLabel = AnalysisAnnotation(
+            kind: .label,
+            geometry: .anchor(AnalysisNormalizedPoint(x: 0.5, y: 0.5)),
+            text: "Primary label"
+        )
+        model.setAnnotation(primaryLabel)
+        #expect(model.photoAnnotations(for: primaryImage).map(\.id) == [primaryLabel.id])
+        model.undoPhotoAnnotation()
+        #expect(model.photoAnnotations(for: primaryImage).isEmpty)
+        model.redoPhotoAnnotation()
+        #expect(model.photoAnnotations(for: primaryImage).map(\.id) == [primaryLabel.id])
+        await model.flushPendingSaves()
+
+        // Mutate the second image's bytes on disk so its existing case becomes .sourceChanged.
+        try Data("comparison second v2 changed bytes".utf8).write(to: secondURL)
+        let blocked = AnalysisAnnotation(
+            kind: .label,
+            geometry: .anchor(AnalysisNormalizedPoint(x: 0.8, y: 0.8)),
+            text: "Should be refused"
+        )
+        model.setComparisonAnnotation(blocked, for: secondImage)
+        await model.flushPendingSaves()
+        #expect(model.photoAnnotations(for: secondImage).map(\.id) == [firstComp.id, secondComp.id])
+    }
+
     @Test("pasting photo annotations appends independent copies without changing map context")
     func pastesAnnotationsIntoTargetCase() async throws {
         let fixture = try AnalysisFixture(contents: "annotation paste target")

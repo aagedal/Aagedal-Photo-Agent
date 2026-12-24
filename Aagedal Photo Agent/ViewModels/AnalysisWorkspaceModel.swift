@@ -89,6 +89,7 @@ final class AnalysisWorkspaceModel {
     /// Live in-memory annotation lists for photos opened in the Compare pane so drawing,
     /// moving, and deleting on a second image update immediately while persisting safely.
     private(set) var comparisonAnnotationsByURL: [URL: [AnalysisAnnotation]] = [:]
+    @ObservationIgnored private var comparisonEditSequenceByURL: [URL: Int] = [:]
     @ObservationIgnored private var workingFolderMapAnnotationsCache: [AnalysisImageMapAnnotation]?
     @ObservationIgnored private var timestampEvidenceCache: (
         key: TimestampEvidenceCacheKey,
@@ -217,6 +218,9 @@ final class AnalysisWorkspaceModel {
 
     func photoAnnotations(for image: ImageFile) -> [AnalysisAnnotation] {
         let key = image.url.standardizedFileURL
+        if sourceURL?.standardizedFileURL == key, let analysisCase {
+            return analysisCase.annotations
+        }
         if let live = comparisonAnnotationsByURL[key] {
             return live
         }
@@ -229,6 +233,10 @@ final class AnalysisWorkspaceModel {
 
     func loadComparisonAnnotations(for image: ImageFile) async {
         let key = image.url.standardizedFileURL
+        if sourceURL?.standardizedFileURL == key, let analysisCase {
+            comparisonAnnotationsByURL[key] = analysisCase.annotations
+            return
+        }
         if let existing = photoAnnotationCasesByPresentedURL[key] {
             comparisonAnnotationsByURL[key] = existing.annotations
             return
@@ -236,6 +244,7 @@ final class AnalysisWorkspaceModel {
         if comparisonAnnotationsByURL[key] != nil {
             return
         }
+        let initialSequence = comparisonEditSequenceByURL[key] ?? 0
         do {
             let revision = try await SourceImageRevision.capture(
                 at: image.url,
@@ -249,12 +258,15 @@ final class AnalysisWorkspaceModel {
             } else {
                 targetRepository = try await repositoryFactory(image.url.deletingLastPathComponent())
             }
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled,
+                  (comparisonEditSequenceByURL[key] ?? 0) == initialSequence else { return }
             if case .exact(let storedCase) = await targetRepository.loadMostRelevantCase(for: revision) {
-                if comparisonAnnotationsByURL[key] == nil {
+                if comparisonAnnotationsByURL[key] == nil,
+                   (comparisonEditSequenceByURL[key] ?? 0) == initialSequence {
                     comparisonAnnotationsByURL[key] = storedCase.annotations
                 }
-            } else if comparisonAnnotationsByURL[key] == nil {
+            } else if comparisonAnnotationsByURL[key] == nil,
+                      (comparisonEditSequenceByURL[key] ?? 0) == initialSequence {
                 comparisonAnnotationsByURL[key] = []
             }
         } catch {
@@ -317,8 +329,10 @@ final class AnalysisWorkspaceModel {
         optimisticUpdate: ([AnalysisAnnotation]) -> [AnalysisAnnotation]
     ) {
         let key = image.url.standardizedFileURL
-        // If the comparison image is actually the open primary photo, edit the live case directly.
-        if sourceURL?.standardizedFileURL == key, var liveCase = analysisCase, !sourceChanged {
+        // If the comparison image is actually the open primary photo, edit the live case directly
+        // and refuse edits when the open case is read-only (.sourceChanged).
+        if sourceURL?.standardizedFileURL == key {
+            guard var liveCase = analysisCase, !sourceChanged else { return }
             let before = liveCase.annotations
             let now = Date()
             mutation(&liveCase, now)
@@ -332,50 +346,96 @@ final class AnalysisWorkspaceModel {
             return
         }
 
+        let targetFolder = image.url.deletingLastPathComponent().standardizedFileURL
+        guard !isFolderRenameQuiesced(targetFolder) else { return }
+
+        let nextSequence = (comparisonEditSequenceByURL[key] ?? 0) + 1
+        comparisonEditSequenceByURL[key] = nextSequence
+
         let current = comparisonAnnotations(for: image)
         comparisonAnnotationsByURL[key] = optimisticUpdate(current)
 
         let previousSave = saveTask
-        let sameFolder = image.url.deletingLastPathComponent().standardizedFileURL
+        let initialSameFolder = targetFolder
             == sourceURL?.deletingLastPathComponent().standardizedFileURL
-        let currentRepository = sameFolder ? repository : nil
+        let capturedRepository = initialSameFolder ? repository : nil
         let repoFactory = repositoryFactory
 
         let saveOperation = Task { @MainActor [weak self] in
             await previousSave?.value
             guard let self else { return }
+            guard !self.isFolderRenameQuiesced(targetFolder) else { return }
+            var resolvedRepository: AnalysisCaseRepository?
+            var targetCaseForFailure: AnalysisCase?
             do {
                 let revision = try await SourceImageRevision.capture(
                     at: image.url,
                     exifOrientation: image.exifOrientation
                 )
+                guard !self.isFolderRenameQuiesced(targetFolder) else { return }
                 let targetRepository: AnalysisCaseRepository
-                if let currentRepository {
-                    targetRepository = currentRepository
+                if let capturedRepository {
+                    targetRepository = capturedRepository
                 } else {
                     targetRepository = try await repoFactory(image.url.deletingLastPathComponent())
                 }
+                resolvedRepository = targetRepository
+
                 var targetCase: AnalysisCase
-                switch await targetRepository.loadMostRelevantCase(for: revision) {
-                case .exact(let existing):
-                    targetCase = existing
-                case .sourceChanged, .none:
-                    targetCase = AnalysisCase.create(for: revision)
+                if let failedRecord = self.failedBackgroundCaseSaves.values.first(where: {
+                    $0.analysisCase.source.relationship(to: revision) == .exactRevision
+                }) {
+                    targetCase = failedRecord.analysisCase
+                } else {
+                    switch await targetRepository.loadMostRelevantCase(for: revision) {
+                    case .exact(let existing):
+                        targetCase = existing
+                    case .sourceChanged(let existing):
+                        if self.comparisonEditSequenceByURL[key] == nextSequence {
+                            self.comparisonAnnotationsByURL[key] = existing.annotations
+                        }
+                        return
+                    case .none:
+                        targetCase = AnalysisCase.create(for: revision)
+                    }
                 }
                 let now = Date()
                 mutation(&targetCase, now)
                 try targetCase.validateForPersistence()
+                targetCaseForFailure = targetCase
+                guard !self.isFolderRenameQuiesced(targetFolder) else { return }
                 try await targetRepository.save(targetCase)
-                self.comparisonAnnotationsByURL[key] = targetCase.annotations
-                if sameFolder {
+                self.failedBackgroundCaseSaves[targetCase.id] = nil
+                self.refreshSaveError()
+                if self.comparisonEditSequenceByURL[key] == nextSequence {
+                    self.comparisonAnnotationsByURL[key] = targetCase.annotations
+                }
+                let isCurrentlySameFolder = self.sourceURL?
+                    .deletingLastPathComponent()
+                    .standardizedFileURL == targetFolder
+                if isCurrentlySameFolder {
                     if let index = self.folderAnalysisCases.firstIndex(where: { $0.id == targetCase.id }) {
                         self.folderAnalysisCases[index] = targetCase
                     } else {
                         self.folderAnalysisCases.append(targetCase)
                     }
                 }
+            } catch is CancellationError {
+                return
             } catch {
-                // Keep optimistic list; disk persistence failed cleanly without crashing.
+                if let failedCase = targetCaseForFailure, let targetRepository = resolvedRepository {
+                    self.recordBackgroundSaveFailure(error, for: failedCase, repository: targetRepository)
+                } else {
+                    let detail = error.localizedDescription.isEmpty
+                        ? "The analysis case could not be saved."
+                        : error.localizedDescription
+                    self.recordSaveFailure(
+                        AnalysisTerminationSaveError(
+                            message: "Changes to \(image.filename) could not be saved: \(detail)"
+                        ),
+                        isFolderMap: false
+                    )
+                }
             }
         }
         saveTask = saveOperation
@@ -473,6 +533,28 @@ final class AnalysisWorkspaceModel {
             folderAnalysisCases[index] = targetCase
         } else {
             folderAnalysisCases.append(targetCase)
+        }
+        syncComparisonAnnotationsIfCached(
+            forPresentedURL: image.url,
+            canonicalURL: targetCase.source.canonicalURL,
+            annotations: targetCase.annotations
+        )
+    }
+
+    private func syncComparisonAnnotationsIfCached(
+        forPresentedURL presentedURL: URL?,
+        canonicalURL: URL?,
+        annotations: [AnalysisAnnotation]
+    ) {
+        if let presentedKey = presentedURL?.standardizedFileURL,
+           comparisonAnnotationsByURL[presentedKey] != nil {
+            comparisonEditSequenceByURL[presentedKey] = (comparisonEditSequenceByURL[presentedKey] ?? 0) + 1
+            comparisonAnnotationsByURL[presentedKey] = annotations
+        }
+        if let canonicalKey = canonicalURL?.standardizedFileURL,
+           comparisonAnnotationsByURL[canonicalKey] != nil {
+            comparisonEditSequenceByURL[canonicalKey] = (comparisonEditSequenceByURL[canonicalKey] ?? 0) + 1
+            comparisonAnnotationsByURL[canonicalKey] = annotations
         }
     }
 
@@ -697,6 +779,8 @@ final class AnalysisWorkspaceModel {
         analysisCase = nil
         unpersistedCaseID = nil
         folderAnalysisCases = []
+        comparisonAnnotationsByURL = [:]
+        comparisonEditSequenceByURL = [:]
         folderMapDocument = .create()
         caseStorage = nil
         folderMapStorage = nil
@@ -847,6 +931,8 @@ final class AnalysisWorkspaceModel {
         mapAnnotationHistory.removeAll()
         globalMapAnnotationHistory.removeAll()
         folderAnalysisCases = []
+        comparisonAnnotationsByURL = [:]
+        comparisonEditSequenceByURL = [:]
         folderMapDocument = .create()
         caseStorage = nil
         folderMapStorage = nil
@@ -895,6 +981,9 @@ final class AnalysisWorkspaceModel {
         unpersistedCaseID = nil
         currentRevision = nil
         sourceChanged = false
+        let openedKey = image.url.standardizedFileURL
+        comparisonAnnotationsByURL.removeValue(forKey: openedKey)
+        comparisonEditSequenceByURL.removeValue(forKey: openedKey)
         photoAnnotationHistory.removeAll()
         mapAnnotationHistory.removeAll()
         globalMapAnnotationHistory.removeAll()
@@ -1012,10 +1101,25 @@ final class AnalysisWorkspaceModel {
                     self.analysisCase = preferredCase
                 }
                 var folderCases = snapshot.folderCases
-                if let openCase = self.analysisCase,
-                   let index = folderCases.firstIndex(where: { $0.id == openCase.id }) {
-                    // The snapshot predates this load's own normalization/mode saves.
-                    folderCases[index] = openCase
+                if let openCase = self.analysisCase {
+                    let canonicalOpenKey = openCase.source.canonicalURL.standardizedFileURL
+                    self.comparisonAnnotationsByURL.removeValue(forKey: canonicalOpenKey)
+                    self.comparisonEditSequenceByURL.removeValue(forKey: canonicalOpenKey)
+                    if let index = folderCases.firstIndex(where: { $0.id == openCase.id }) {
+                        // The snapshot predates this load's own normalization/mode saves.
+                        folderCases[index] = openCase
+                    }
+                }
+                for storedCase in folderCases {
+                    let presentedKey = folderURL.appendingPathComponent(
+                        storedCase.source.canonicalURL.lastPathComponent,
+                        isDirectory: false
+                    )
+                    self.syncComparisonAnnotationsIfCached(
+                        forPresentedURL: presentedKey,
+                        canonicalURL: storedCase.source.canonicalURL,
+                        annotations: storedCase.annotations
+                    )
                 }
                 self.folderAnalysisCases = folderCases
                 self.folderMapDocument = snapshot.folderMap.document
@@ -1177,6 +1281,8 @@ final class AnalysisWorkspaceModel {
     /// disk; otherwise the next annotation would save the discarded changes anyway.
     func discardFailedSaves() {
         let openDocumentFailed = caseSaveFailure != nil || folderMapSaveFailure != nil
+        comparisonAnnotationsByURL = [:]
+        comparisonEditSequenceByURL = [:]
         clearSaveFailures()
         if openDocumentFailed { retry() }
     }
@@ -1275,11 +1381,14 @@ final class AnalysisWorkspaceModel {
     }
 
     private func isInRenameQuiescedFolder(_ analysisCase: AnalysisCase) -> Bool {
+        isFolderRenameQuiesced(analysisCase.source.canonicalURL.deletingLastPathComponent())
+    }
+
+    private func isFolderRenameQuiesced(_ folderURL: URL) -> Bool {
         guard let quiescedFolder = renameQuiescenceFolderURL else { return false }
-        let caseFolder = analysisCase.source.canonicalURL.deletingLastPathComponent()
-            .standardizedFileURL
-        return caseFolder == quiescedFolder
-            || caseFolder.resolvingSymlinksInPath() == quiescedFolder.resolvingSymlinksInPath()
+        let normalized = folderURL.standardizedFileURL
+        return normalized == quiescedFolder
+            || normalized.resolvingSymlinksInPath() == quiescedFolder.resolvingSymlinksInPath()
     }
 
     /// Keeps an open analysis workspace attached to the same source bytes after a successful
@@ -1292,6 +1401,7 @@ final class AnalysisWorkspaceModel {
         let urls = [sourceURL, openedImage?.url, currentRevision?.canonicalURL,
                     analysisCase?.source.canonicalURL].compactMap { $0 }
             + folderAnalysisCases.map { $0.source.canonicalURL }
+            + Array(comparisonAnnotationsByURL.keys)
             + mappings.map(\.sourceURL)
         // This is post-commit bookkeeping. Caller cancellation must not reopen the save gate
         // with old hints after the filesystem has already moved the source bytes.
@@ -1332,6 +1442,19 @@ final class AnalysisWorkspaceModel {
             var relocated = storedCase
             relocated.relocateSource(toPreparedCanonicalURL: identities.canonical(newURL))
             return relocated
+        }
+        if !comparisonAnnotationsByURL.isEmpty {
+            var relocatedAnnotations: [URL: [AnalysisAnnotation]] = [:]
+            var relocatedSequences: [URL: Int] = [:]
+            for (oldKey, value) in comparisonAnnotationsByURL {
+                let newKey = destination(for: oldKey)?.standardizedFileURL ?? oldKey
+                relocatedAnnotations[newKey] = value
+                if let sequence = comparisonEditSequenceByURL[oldKey] {
+                    relocatedSequences[newKey] = sequence
+                }
+            }
+            comparisonAnnotationsByURL = relocatedAnnotations
+            comparisonEditSequenceByURL = relocatedSequences
         }
     }
 
@@ -2060,6 +2183,11 @@ final class AnalysisWorkspaceModel {
 
     private func persist(_ updatedCase: AnalysisCase) {
         analysisCase = updatedCase
+        syncComparisonAnnotationsIfCached(
+            forPresentedURL: sourceURL,
+            canonicalURL: updatedCase.source.canonicalURL,
+            annotations: updatedCase.annotations
+        )
         if unpersistedCaseID == updatedCase.id {
             unpersistedCaseID = nil
         }

@@ -1049,6 +1049,148 @@ struct AnalysisReportSnapshotTests {
         try writeQAReportIfRequested(data, filename: "analysis-report-long-unicode.pdf")
     }
 
+    @Test("paginates a whitespace-free token taller than one page without hanging")
+    func paginatesOverlongWhitespaceFreeToken() async throws {
+        let fixture = try AnalysisReportFixture(contents: "overlong token source")
+        defer { fixture.remove() }
+        let revision = try await SourceImageRevision.capture(at: fixture.fileURL)
+        var analysisCase = AnalysisCase.create(for: revision, appBuild: "test")
+        let token = "TOKENSTART" + String(repeating: "W", count: 8_000) + "TOKENEND"
+        analysisCase.setObservation(AnalysisObservation(
+            title: "Long raw token",
+            note: token
+        ))
+
+        let snapshot = try await AnalysisReportSnapshot.capture(
+            from: analysisCase,
+            sourceURL: fixture.fileURL,
+            appVersion: "3.0",
+            appBuild: "test"
+        )
+        let data = try await AnalysisPDFReportRenderer.makePDF(
+            snapshot: snapshot,
+            options: AnalysisReportExportOptions(includeAnalyticalScopes: false)
+        )
+        let document = try #require(PDFDocument(data: data))
+        let text = (0..<document.pageCount)
+            .compactMap { document.page(at: $0)?.string }
+            .joined(separator: "\n")
+
+        #expect(document.pageCount >= 10)
+        #expect(text.contains("TOKENSTART"))
+        #expect(text.contains("TOKENEND"))
+    }
+
+    @Test("redacts location details and omits selected evidence crop when disabled in export options")
+    func respectsLocationPrivacyAndSelectedEvidenceCropOptions() async throws {
+        let fixture = try AnalysisReportFixture(pixelWidth: 80, pixelHeight: 60)
+        defer { fixture.remove() }
+        let revision = try await SourceImageRevision.capture(
+            at: fixture.fileURL,
+            pixelWidth: 80,
+            pixelHeight: 60,
+            exifOrientation: 1
+        )
+        var analysisCase = AnalysisCase.create(for: revision, appBuild: "test")
+        let coordinate = AnalysisGeoCoordinate(latitude: 59.9139, longitude: 10.7522)
+        analysisCase.setMapViewport(AnalysisMapViewport(
+            center: coordinate,
+            latitudeDelta: 0.05,
+            longitudeDelta: 0.06
+        ))
+        analysisCase.setInvestigationLocation(AnalysisLocationEvidence(
+            coordinate: coordinate,
+            source: .placeSearch,
+            sourceDetail: "Secret Street 42B, Sensitiveville",
+            placeName: "Secret Street 42B",
+            placeNameSource: .placeSearch
+        ))
+        analysisCase.setSolarOverlay(AnalysisSolarOverlayState(
+            timestamp: AnalysisTimestampValue(
+                year: 2026,
+                month: 6,
+                day: 21,
+                hour: 12,
+                minute: 30,
+                precision: .minute,
+                utcOffsetMinutes: 120
+            )
+        ))
+
+        let snapshot = try await AnalysisReportSnapshot.capture(
+            from: analysisCase,
+            sourceURL: fixture.fileURL,
+            appVersion: "3.0",
+            appBuild: "test",
+            originalDisplayEvidenceCrop: CGRect(x: 0.25, y: 0.25, width: 0.5, height: 0.5)
+        )
+        #expect(snapshot.evidenceCrop != nil)
+
+        let data = try await AnalysisPDFReportRenderer.makePDF(
+            snapshot: snapshot,
+            options: AnalysisReportExportOptions(
+                includeSelectedEvidenceCrop: false,
+                includeAnalyticalScopes: false,
+                includeLocationCoordinates: false,
+                mapBasemap: .openStreetMap
+            )
+        )
+        let document = try #require(PDFDocument(data: data))
+        let text = (0..<document.pageCount)
+            .compactMap { document.page(at: $0)?.string }
+            .joined(separator: "\n")
+
+        #expect(!text.contains("Secret Street 42B"))
+        #expect(!text.contains("Sensitiveville"))
+        #expect(!text.contains("59.9139"))
+        #expect(!text.contains("10.7522"))
+        #expect(!text.contains("OpenStreetMap tiles captured"))
+        #expect(!text.contains("Selected true-pixel crop"))
+        #expect(!text.contains("40 × 30 px"))
+        #expect(text.contains("Coordinates omitted by export settings"))
+    }
+
+    @Test("small zoomed-in region annotations below 0.5 percent still produce evidence crops")
+    func smallRegionAnnotationProducesEvidenceCrop() async throws {
+        let fixture = try AnalysisReportFixture(contents: "small region source")
+        defer { fixture.remove() }
+        let revision = try await SourceImageRevision.capture(
+            at: fixture.fileURL,
+            pixelWidth: 2_000,
+            pixelHeight: 2_000,
+            exifOrientation: 1
+        )
+        // 0.002 normalized width/height is < AnalysisScopeSelection.minimumNormalizedDimension (0.005)
+        // yet spans 4×4 pixels on a 2000×2000 source image.
+        let smallRect = CGRect(x: 0.5, y: 0.5, width: 0.002, height: 0.002)
+        let directCrop = try #require(AnalysisReportEvidenceCrop(
+            originalDisplayNormalizedRect: smallRect,
+            source: revision
+        ))
+        #expect(directCrop.displayPixelRect == AnalysisReportPixelRect(x: 1_000, y: 1_000, width: 4, height: 4))
+        #expect(directCrop.sourcePixelRect == AnalysisReportPixelRect(x: 1_000, y: 1_000, width: 4, height: 4))
+
+        var analysisCase = AnalysisCase.create(for: revision, appBuild: "test")
+        analysisCase.replaceAnnotations([
+            AnalysisAnnotation(
+                kind: .rectangle,
+                geometry: .bounds(AnalysisNormalizedBounds(
+                    minimum: AnalysisNormalizedPoint(x: 0.5, y: 0.5),
+                    maximum: AnalysisNormalizedPoint(x: 0.502, y: 0.502)
+                )),
+                text: "Tiny detail"
+            ),
+        ])
+        let snapshot = try await AnalysisReportSnapshot.capture(
+            from: analysisCase,
+            sourceURL: fixture.fileURL,
+            appVersion: "3.0",
+            appBuild: "test"
+        )
+        #expect(snapshot.annotationCrops.count == 1)
+        #expect(snapshot.annotationCrops[0].crop.displayPixelRect == AnalysisReportPixelRect(x: 1_000, y: 1_000, width: 4, height: 4))
+    }
+
     private func finding(
         id: String,
         category: AnalysisFindingCategory,

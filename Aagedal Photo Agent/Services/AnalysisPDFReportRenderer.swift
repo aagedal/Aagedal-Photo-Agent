@@ -134,6 +134,7 @@ private final class Renderer {
     private let margin: CGFloat = 48
     private let footerHeight: CGFloat = 30
     private var cursorY: CGFloat = 0
+    private var pageTopY: CGFloat = 0
     private var pageNumber = 0
     private var pageOpen = false
     private var openStreetMapImage: NSImage?
@@ -171,7 +172,7 @@ private final class Renderer {
             sourceURL: snapshot.source.canonicalURL,
             annotations: snapshot.photoAnnotations
         )
-        if let crop = snapshot.evidenceCrop {
+        if options.includeSelectedEvidenceCrop, let crop = snapshot.evidenceCrop {
             evidenceCropImage = try? await AnalysisEvidenceJPEGRenderer.annotatedEvidenceCropImage(
                 sourceURL: snapshot.source.canonicalURL,
                 crop: crop,
@@ -223,7 +224,9 @@ private final class Renderer {
                 )
             }
         }
-        if options.mapBasemap == .openStreetMap, let map = snapshot.mapEvidence {
+        if options.includeLocationCoordinates,
+           options.mapBasemap == .openStreetMap,
+           let map = snapshot.mapEvidence {
             openStreetMapImage = try? await AnalysisOpenStreetMapSnapshotter.image(
                 viewport: map.fitted(toAspect: mapFigureAspect).viewport,
                 pixelSize: CGSize(width: 1_000, height: 1_000 / mapFigureAspect)
@@ -321,6 +324,7 @@ private final class Renderer {
             drawRule()
             cursorY -= 18
         }
+        pageTopY = cursorY
     }
 
     private func finishPage() {
@@ -544,54 +548,56 @@ private final class Renderer {
             cursorY -= 12
         }
 
-        cursorY -= 10
-        let evidenceCropFigureSize = evidenceCropImage.map { image in
-            aspectFitSize(
-                image.size,
-                maximum: CGSize(width: contentWidth, height: 400)
-            )
-        }
-        if snapshot.evidenceCrop != nil, let evidenceCropFigureSize {
-            // Keep the crop heading with its raster. Without this reservation, a large source
-            // overview can leave room for only the heading at the foot of the preceding page.
-            ensureSpace(30 + evidenceCropFigureSize.height + 80)
-        }
-        drawSubheading("Selected true-pixel crop")
-        if let crop = snapshot.evidenceCrop {
-            if let evidenceCropImage {
-                let figureSize = evidenceCropFigureSize ?? aspectFitSize(
-                    evidenceCropImage.size,
+        if options.includeSelectedEvidenceCrop {
+            cursorY -= 10
+            let evidenceCropFigureSize = evidenceCropImage.map { image in
+                aspectFitSize(
+                    image.size,
                     maximum: CGSize(width: contentWidth, height: 400)
                 )
-                ensureSpace(figureSize.height + 80)
-                let figureRect = CGRect(
-                    x: margin + (contentWidth - figureSize.width) / 2,
-                    y: cursorY - figureSize.height,
-                    width: figureSize.width,
-                    height: figureSize.height
-                )
-                NSGraphicsContext.current?.cgContext.interpolationQuality = .none
-                evidenceCropImage.draw(
-                    in: figureRect,
-                    from: .zero,
-                    operation: .sourceOver,
-                    fraction: 1
-                )
-                hairline.setStroke()
-                let border = NSBezierPath(rect: figureRect)
-                border.lineWidth = 0.75
-                border.stroke()
-                cursorY = figureRect.minY - 13
-                drawEvidenceCropCaption(crop)
-            } else {
-                drawCallout(
-                    title: "Evidence crop unavailable",
-                    body: "The exact crop bounds remain frozen below, but the source could not be decoded at full resolution for this figure."
-                )
-                drawEvidenceCropCaption(crop)
             }
-        } else {
-            drawEmptyState("No source-pixel evidence crop was selected for this report.")
+            if snapshot.evidenceCrop != nil, let evidenceCropFigureSize {
+                // Keep the crop heading with its raster. Without this reservation, a large source
+                // overview can leave room for only the heading at the foot of the preceding page.
+                ensureSpace(30 + evidenceCropFigureSize.height + 80)
+            }
+            drawSubheading("Selected true-pixel crop")
+            if let crop = snapshot.evidenceCrop {
+                if let evidenceCropImage {
+                    let figureSize = evidenceCropFigureSize ?? aspectFitSize(
+                        evidenceCropImage.size,
+                        maximum: CGSize(width: contentWidth, height: 400)
+                    )
+                    ensureSpace(figureSize.height + 80)
+                    let figureRect = CGRect(
+                        x: margin + (contentWidth - figureSize.width) / 2,
+                        y: cursorY - figureSize.height,
+                        width: figureSize.width,
+                        height: figureSize.height
+                    )
+                    NSGraphicsContext.current?.cgContext.interpolationQuality = .none
+                    evidenceCropImage.draw(
+                        in: figureRect,
+                        from: .zero,
+                        operation: .sourceOver,
+                        fraction: 1
+                    )
+                    hairline.setStroke()
+                    let border = NSBezierPath(rect: figureRect)
+                    border.lineWidth = 0.75
+                    border.stroke()
+                    cursorY = figureRect.minY - 13
+                    drawEvidenceCropCaption(crop)
+                } else {
+                    drawCallout(
+                        title: "Evidence crop unavailable",
+                        body: "The exact crop bounds remain frozen below, but the source could not be decoded at full resolution for this figure."
+                    )
+                    drawEvidenceCropCaption(crop)
+                }
+            } else {
+                drawEmptyState("No source-pixel evidence crop was selected for this report.")
+            }
         }
 
         drawAnnotationRegionCrops()
@@ -999,11 +1005,15 @@ private final class Renderer {
         if let location = map.investigationLocation {
             if options.includeLocationCoordinates {
                 drawKeyValue("Investigation location", coordinate(latitude: location.coordinate.latitude, longitude: location.coordinate.longitude))
+                drawOptionalKeyValue("Place name", location.placeName)
+                drawKeyValue("Location source", "\(location.source.displayName): \(location.sourceDetail)")
             } else {
                 drawKeyValue("Investigation location", "Coordinates omitted by export settings")
+                if location.placeName != nil {
+                    drawKeyValue("Place name", "Omitted by export settings")
+                }
+                drawKeyValue("Location source", location.source.displayName)
             }
-            drawOptionalKeyValue("Place name", location.placeName)
-            drawKeyValue("Location source", "\(location.source.displayName): \(location.sourceDetail)")
         }
         drawKeyValue("Visible map annotations", "\(map.visibleAnnotations.count)")
         if let solar = map.solarEvidence {
@@ -1169,52 +1179,54 @@ private final class Renderer {
         }
         }
 
-        if let location = map.investigationLocation, options.includeLocationCoordinates {
-            let point = projected(location.coordinate, viewport: map.viewport, rect: rect)
-            NSColor.orange.setFill()
-            NSBezierPath(ovalIn: CGRect(x: point.x - 4, y: point.y - 4, width: 8, height: 8)).fill()
-        }
-
-        for annotation in map.visibleAnnotations {
-            let color = reportColor(annotation.style.color)
-            color.setStroke()
-            color.setFill()
-            switch annotation.geometry {
-            case .point(let coordinate):
-                let point = projected(coordinate, viewport: map.viewport, rect: rect)
-                NSBezierPath(ovalIn: CGRect(x: point.x - 3.5, y: point.y - 3.5, width: 7, height: 7)).fill()
-            case .segment(let start, let end):
-                let path = NSBezierPath()
-                path.move(to: projected(start, viewport: map.viewport, rect: rect))
-                path.line(to: projected(end, viewport: map.viewport, rect: rect))
-                path.lineWidth = CGFloat(annotation.style.lineWidthPoints)
-                path.stroke()
-            case .polygon(let coordinates):
-                guard let first = coordinates.first else { continue }
-                let path = NSBezierPath()
-                path.move(to: projected(first, viewport: map.viewport, rect: rect))
-                for coordinate in coordinates.dropFirst() {
-                    path.line(to: projected(coordinate, viewport: map.viewport, rect: rect))
-                }
-                path.close()
-                color.withAlphaComponent(CGFloat(annotation.style.fillOpacity)).setFill()
-                path.fill()
-                color.setStroke()
-                path.lineWidth = CGFloat(annotation.style.lineWidthPoints)
-                path.stroke()
+        if options.includeLocationCoordinates {
+            if let location = map.investigationLocation {
+                let point = projected(location.coordinate, viewport: map.viewport, rect: rect)
+                NSColor.orange.setFill()
+                NSBezierPath(ovalIn: CGRect(x: point.x - 4, y: point.y - 4, width: 8, height: 8)).fill()
             }
-        }
 
-        if let solar = map.solarEvidence,
-           let renderModel = AnalysisSolarMapRenderModel(
-               overlay: solar.overlay,
-               origin: solar.coordinate,
-               latitudeDelta: map.viewport.latitudeDelta,
-               longitudeDelta: map.viewport.longitudeDelta,
-               day: solar.day
-           ) {
-            drawSolarRays(renderModel, viewport: map.viewport, rect: rect)
-            drawSolarLegend(renderModel, in: rect)
+            for annotation in map.visibleAnnotations {
+                let color = reportColor(annotation.style.color)
+                color.setStroke()
+                color.setFill()
+                switch annotation.geometry {
+                case .point(let coordinate):
+                    let point = projected(coordinate, viewport: map.viewport, rect: rect)
+                    NSBezierPath(ovalIn: CGRect(x: point.x - 3.5, y: point.y - 3.5, width: 7, height: 7)).fill()
+                case .segment(let start, let end):
+                    let path = NSBezierPath()
+                    path.move(to: projected(start, viewport: map.viewport, rect: rect))
+                    path.line(to: projected(end, viewport: map.viewport, rect: rect))
+                    path.lineWidth = CGFloat(annotation.style.lineWidthPoints)
+                    path.stroke()
+                case .polygon(let coordinates):
+                    guard let first = coordinates.first else { continue }
+                    let path = NSBezierPath()
+                    path.move(to: projected(first, viewport: map.viewport, rect: rect))
+                    for coordinate in coordinates.dropFirst() {
+                        path.line(to: projected(coordinate, viewport: map.viewport, rect: rect))
+                    }
+                    path.close()
+                    color.withAlphaComponent(CGFloat(annotation.style.fillOpacity)).setFill()
+                    path.fill()
+                    color.setStroke()
+                    path.lineWidth = CGFloat(annotation.style.lineWidthPoints)
+                    path.stroke()
+                }
+            }
+
+            if let solar = map.solarEvidence,
+               let renderModel = AnalysisSolarMapRenderModel(
+                   overlay: solar.overlay,
+                   origin: solar.coordinate,
+                   latitudeDelta: map.viewport.latitudeDelta,
+                   longitudeDelta: map.viewport.longitudeDelta,
+                   day: solar.day
+               ) {
+                drawSolarRays(renderModel, viewport: map.viewport, rect: rect)
+                drawSolarLegend(renderModel, in: rect)
+            }
         }
         NSGraphicsContext.restoreGraphicsState()
 
@@ -1241,12 +1253,31 @@ private final class Renderer {
         var longitudeOffset = coordinate.longitude - viewport.center.longitude
         if longitudeOffset > 180 { longitudeOffset -= 360 }
         if longitudeOffset < -180 { longitudeOffset += 360 }
-        let normalizedX = 0.5 + longitudeOffset / viewport.longitudeDelta
-        let normalizedY = 0.5 + (coordinate.latitude - viewport.center.latitude) / viewport.latitudeDelta
+        let normalizedX: Double
+        let normalizedY: Double
+        if openStreetMapImage != nil {
+            let longitudeSpan = min(360, max(0.000_001, viewport.longitudeDelta))
+            normalizedX = 0.5 + longitudeOffset / longitudeSpan
+            let north = min(85.051_128_78, viewport.center.latitude + viewport.latitudeDelta / 2)
+            let south = max(-85.051_128_78, viewport.center.latitude - viewport.latitudeDelta / 2)
+            let topY = Self.mercatorY(latitude: north)
+            let bottomY = Self.mercatorY(latitude: south)
+            let spanY = max(0.000_001, bottomY - topY)
+            normalizedY = (bottomY - Self.mercatorY(latitude: coordinate.latitude)) / spanY
+        } else {
+            normalizedX = 0.5 + longitudeOffset / viewport.longitudeDelta
+            normalizedY = 0.5 + (coordinate.latitude - viewport.center.latitude) / viewport.latitudeDelta
+        }
         return CGPoint(
             x: rect.minX + rect.width * CGFloat(normalizedX),
             y: rect.minY + rect.height * CGFloat(normalizedY)
         )
+    }
+
+    private static func mercatorY(latitude: Double) -> Double {
+        let clamped = min(85.051_128_78, max(-85.051_128_78, latitude))
+        let radians = clamped * .pi / 180
+        return (1 - log(tan(radians) + 1 / cos(radians)) / .pi) / 2
     }
 
     private func drawSolarEvidence(_ solar: AnalysisReportSolarEvidence) {
@@ -1260,14 +1291,15 @@ private final class Renderer {
                     longitude: solar.coordinate.longitude
                 )
             )
+            let place = solar.locationPlaceName.map { " · \($0)" } ?? ""
+            drawKeyValue(
+                "Coordinate provenance",
+                "\(solar.locationSource.displayName)\(place): \(solar.locationSourceDetail)"
+            )
         } else {
             drawKeyValue("Input coordinate", "Omitted by export settings")
+            drawKeyValue("Coordinate provenance", solar.locationSource.displayName)
         }
-        let place = solar.locationPlaceName.map { " · \($0)" } ?? ""
-        drawKeyValue(
-            "Coordinate provenance",
-            "\(solar.locationSource.displayName)\(place): \(solar.locationSourceDetail)"
-        )
         if let linked = solar.linkedTimestampEvidence {
             drawKeyValue(
                 "Time provenance",
@@ -1513,17 +1545,31 @@ private final class Renderer {
                 return
             }
 
-            let split = fittingPrefix(in: remaining, font: font, width: width, height: safePageAvailable, lineSpacing: lineSpacing)
-            guard split > remaining.startIndex else {
-                beginPage()
-                continue
+            var split = fittingPrefix(in: remaining, font: font, width: width, height: safePageAvailable, lineSpacing: lineSpacing)
+            if split == remaining.startIndex {
+                if cursorY < pageTopY - 0.5 {
+                    beginPage()
+                    continue
+                }
+                split = fittingCharacterPrefix(
+                    in: remaining,
+                    font: font,
+                    width: width,
+                    height: safePageAvailable,
+                    lineSpacing: lineSpacing
+                )
             }
             let chunk = String(remaining[..<split]).trimmingCharacters(in: .whitespacesAndNewlines)
-            let height = textHeight(chunk, font: font, width: width, lineSpacing: lineSpacing)
-            let reservedHeight = min(pageAvailable, height + lineSafety)
-            drawText(chunk, font: font, color: color, in: CGRect(x: margin + leftInset, y: cursorY - reservedHeight, width: width, height: reservedHeight), lineSpacing: lineSpacing)
+            if !chunk.isEmpty {
+                let height = textHeight(chunk, font: font, width: width, lineSpacing: lineSpacing)
+                let reservedHeight = min(pageAvailable, height + lineSafety)
+                drawText(chunk, font: font, color: color, in: CGRect(x: margin + leftInset, y: cursorY - reservedHeight, width: width, height: reservedHeight), lineSpacing: lineSpacing)
+                cursorY -= reservedHeight
+            }
             remaining = String(remaining[split...]).trimmingCharacters(in: .whitespacesAndNewlines)
-            beginPage()
+            if !remaining.isEmpty {
+                beginPage()
+            }
         }
     }
 
@@ -1543,6 +1589,32 @@ private final class Renderer {
         while low <= high {
             let middle = (low + high) / 2
             let index = words[middle]
+            let candidate = String(string[..<index])
+            if textHeight(candidate, font: font, width: width, lineSpacing: lineSpacing) <= height {
+                best = index
+                low = middle + 1
+            } else {
+                high = middle - 1
+            }
+        }
+        return best
+    }
+
+    private func fittingCharacterPrefix(
+        in string: String,
+        font: NSFont,
+        width: CGFloat,
+        height: CGFloat,
+        lineSpacing: CGFloat
+    ) -> String.Index {
+        let indices = Array(string.indices) + [string.endIndex]
+        guard indices.count > 1 else { return string.endIndex }
+        var low = 1
+        var high = indices.count - 1
+        var best = indices[1]
+        while low <= high {
+            let middle = (low + high) / 2
+            let index = indices[middle]
             let candidate = String(string[..<index])
             if textHeight(candidate, font: font, width: width, lineSpacing: lineSpacing) <= height {
                 best = index

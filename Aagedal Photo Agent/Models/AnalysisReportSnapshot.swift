@@ -246,7 +246,7 @@ nonisolated struct AnalysisReportEvidenceCrop: Codable, Equatable, Sendable {
         }
 
         let displayedSize = transform.fullDisplayedPixelSize
-        guard let displayedBounds = AnalysisScopeSelection.pixelRect(
+        guard let displayedBounds = Self.pixelRect(
             for: originalDisplayNormalizedRect,
             imageWidth: Int(displayedSize.width),
             imageHeight: Int(displayedSize.height)
@@ -290,6 +290,48 @@ nonisolated struct AnalysisReportEvidenceCrop: Codable, Equatable, Sendable {
             width: CGFloat(displayPixelRect.width) / CGFloat(displayedSourceWidth),
             height: CGFloat(displayPixelRect.height) / CGFloat(displayedSourceHeight)
         )
+    }
+
+    /// Converts a normalized display rect (`0...1`) into integer pixel bounds, allowing any
+    /// region with at least 1×1 clipped pixel extent (unlike interactive scope drags, which
+    /// enforce a minimum normalized dimension to ignore accidental clicks).
+    static func pixelRect(
+        for normalizedRect: CGRect,
+        imageWidth: Int,
+        imageHeight: Int
+    ) -> CGRect? {
+        guard imageWidth > 0, imageHeight > 0 else { return nil }
+
+        let rect = normalizedRect.standardized.intersection(
+            CGRect(x: 0, y: 0, width: 1, height: 1)
+        )
+        guard !rect.isNull, rect.width > 0, rect.height > 0 else {
+            return nil
+        }
+
+        let width = CGFloat(imageWidth)
+        let height = CGFloat(imageHeight)
+        let minX = max(0, min(width - 1, lowerPixelBoundary(rect.minX * width)))
+        let minY = max(0, min(height - 1, lowerPixelBoundary(rect.minY * height)))
+        let maxX = max(minX + 1, min(width, upperPixelBoundary(rect.maxX * width)))
+        let maxY = max(minY + 1, min(height, upperPixelBoundary(rect.maxY * height)))
+        guard maxX - minX >= 1, maxY - minY >= 1 else { return nil }
+        return CGRect(
+            x: minX,
+            y: minY,
+            width: maxX - minX,
+            height: maxY - minY
+        )
+    }
+
+    private static func lowerPixelBoundary(_ value: CGFloat) -> CGFloat {
+        let nearest = value.rounded()
+        return abs(value - nearest) < 0.000_001 ? nearest : floor(value)
+    }
+
+    private static func upperPixelBoundary(_ value: CGFloat) -> CGFloat {
+        let nearest = value.rounded()
+        return abs(value - nearest) < 0.000_001 ? nearest : ceil(value)
     }
 
     private static func outwardPixelRect(

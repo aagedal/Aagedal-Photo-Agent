@@ -424,6 +424,7 @@ nonisolated enum AnalysisAnnotationTransfer {
             AnalysisAnnotation(
                 kind: annotation.kind,
                 geometry: annotation.geometry,
+                curveMidpoint: annotation.curveMidpoint,
                 text: annotation.text,
                 note: annotation.note,
                 style: annotation.style,

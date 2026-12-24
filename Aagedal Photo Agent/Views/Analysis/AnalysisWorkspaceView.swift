@@ -69,6 +69,7 @@ struct AnalysisWorkspaceView: View {
     @State private var comparisonPixelMode: AnalysisPixelViewMode?
     @State private var comparisonPixelChannel: AnalysisPixelChannel = .rgb
     @State private var comparisonImageFile: ImageFile?
+    @State private var pendingSwapComparisonImage: (targetPrimaryURL: URL, replacementComparison: ImageFile)?
     @State private var pixelComparisonLayout: ComparisonLayout = .sideBySide
     @State private var pixelInspectorSection: AnalysisPixelInspectorSection = .evidence
     @State private var layersInspectorMode: AnalysisLayersInspectorMode = .list
@@ -76,6 +77,7 @@ struct AnalysisWorkspaceView: View {
     @State private var mapAnnotationTool: AnalysisAnnotationTool = .select
     @State private var annotationStyle = AnalysisAnnotationStyle.default
     @State private var selectedAnnotationIDs: Set<UUID> = []
+    @State private var selectedComparisonAnnotationIDs: Set<UUID> = []
     @State private var selectedMapAnnotationID: UUID?
     @State private var activeMarkupSurface: AnalysisMarkupSurface = .photo
     @State private var calibrationEditorRequest: AnalysisCalibrationEditorRequest?
@@ -221,7 +223,10 @@ struct AnalysisWorkspaceView: View {
             Button("Discard Changes", role: .destructive) {
                 completeUnsavedChangesExit(exit, retryingSave: false)
             }
-            Button("Cancel", role: .cancel) { model.cancelUnsavedChangesExit() }
+            Button("Cancel", role: .cancel) {
+                pendingSwapComparisonImage = nil
+                model.cancelUnsavedChangesExit()
+            }
         } message: { _ in
             Text("The latest case or map edits could not be saved. Retry the save before leaving this photo, or discard the unsaved edits.")
         }
@@ -422,6 +427,12 @@ struct AnalysisWorkspaceView: View {
         selectedScopeRegion = nil
         pixelViewMode = .normal
         pixelChannel = .rgb
+        if let pending = pendingSwapComparisonImage {
+            pendingSwapComparisonImage = nil
+            if model.sourceURL?.standardizedFileURL == pending.targetPrimaryURL {
+                comparisonImageFile = pending.replacementComparison
+            }
+        }
         if let comparisonImageFile,
            comparisonImageFile.url.standardizedFileURL == model.sourceURL?.standardizedFileURL {
             self.comparisonImageFile = nil
@@ -429,6 +440,7 @@ struct AnalysisWorkspaceView: View {
         if comparisonImageFile == nil {
             comparisonPixelMode = nil
             comparisonPixelChannel = .rgb
+            selectedComparisonAnnotationIDs = []
         }
         selectedAnnotationIDs = []
         selectedMapAnnotationID = nil
@@ -482,8 +494,11 @@ struct AnalysisWorkspaceView: View {
             mapAnnotationTool = .select
             return true
         }
-        if !selectedAnnotationIDs.isEmpty || selectedMapAnnotationID != nil {
+        if !selectedAnnotationIDs.isEmpty
+            || !selectedComparisonAnnotationIDs.isEmpty
+            || selectedMapAnnotationID != nil {
             selectedAnnotationIDs = []
+            selectedComparisonAnnotationIDs = []
             selectedMapAnnotationID = nil
             return true
         }
@@ -532,7 +547,12 @@ struct AnalysisWorkspaceView: View {
         retryingSave: Bool
     ) {
         Task { @MainActor in
-            if await model.completeUnsavedChangesExit(exit, retryingSave: retryingSave) {
+            let shouldClose = await model.completeUnsavedChangesExit(exit, retryingSave: retryingSave)
+            if let pending = pendingSwapComparisonImage,
+               model.sourceURL?.standardizedFileURL != pending.targetPrimaryURL {
+                pendingSwapComparisonImage = nil
+            }
+            if shouldClose {
                 onClose()
             }
         }
@@ -613,7 +633,16 @@ struct AnalysisWorkspaceView: View {
             if model.workspaceMode == .pixelAnalysis {
                 Toggle(isOn: Binding(
                     get: { comparisonPixelMode != nil },
-                    set: { comparisonPixelMode = $0 ? .normal : nil }
+                    set: { isEnabled in
+                        if isEnabled {
+                            comparisonPixelMode = .normal
+                        } else {
+                            comparisonPixelMode = nil
+                            comparisonImageFile = nil
+                            pendingSwapComparisonImage = nil
+                            selectedComparisonAnnotationIDs = []
+                        }
+                    }
                 )) {
                     Label("Compare", systemImage: "rectangle.split.2x1")
                 }
@@ -1857,7 +1886,10 @@ struct AnalysisWorkspaceView: View {
                        let matchingFolderImage = folderImages.first(where: { $0.url == comparisonImageFile.url }),
                        let currentImage = folderImages.first(where: { $0.url == model.sourceURL }) {
                         Button {
-                            self.comparisonImageFile = currentImage
+                            pendingSwapComparisonImage = (
+                                targetPrimaryURL: matchingFolderImage.url.standardizedFileURL,
+                                replacementComparison: currentImage
+                            )
                             onSelectImage(matchingFolderImage)
                         } label: {
                             Image(systemName: "arrow.left.arrow.right")
@@ -1952,6 +1984,7 @@ struct AnalysisWorkspaceView: View {
                 annotationTool: $photoAnnotationTool,
                 annotationStyle: annotationStyle,
                 selectedAnnotationIDs: $selectedAnnotationIDs,
+                selectedComparisonAnnotationIDs: $selectedComparisonAnnotationIDs,
                 annotationsAreReadOnly: model.sourceChanged,
                 thumbnailService: thumbnailService,
                 polygonFinishRequestID: photoPolygonFinishRequestID,

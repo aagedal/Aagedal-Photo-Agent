@@ -115,10 +115,12 @@ enum AnalysisEvidenceJPEGRenderer {
                   expectedWidth: crop.displayedSourceWidth,
                   expectedHeight: crop.displayedSourceHeight
               ),
-              let croppedSource = AnalysisScopeSelection.croppedImage(
-                  from: source,
-                  normalizedRect: crop.normalizedDisplayRect
-              ) else {
+              let pixelRect = AnalysisReportEvidenceCrop.pixelRect(
+                  for: crop.normalizedDisplayRect,
+                  imageWidth: source.width,
+                  imageHeight: source.height
+              ),
+              let croppedSource = source.cropping(to: pixelRect) else {
             throw AnalysisEvidenceJPEGError.sourceImageUnavailable
         }
         try Task.checkCancellation()
@@ -161,10 +163,12 @@ enum AnalysisEvidenceJPEGRenderer {
                       expectedWidth: item.crop.displayedSourceWidth,
                       expectedHeight: item.crop.displayedSourceHeight
                   ),
-                  let croppedSource = AnalysisScopeSelection.croppedImage(
-                      from: source,
-                      normalizedRect: item.crop.normalizedDisplayRect
-                  ) else {
+                  let pixelRect = AnalysisReportEvidenceCrop.pixelRect(
+                      for: item.crop.normalizedDisplayRect,
+                      imageWidth: source.width,
+                      imageHeight: source.height
+                  ),
+                  let croppedSource = source.cropping(to: pixelRect) else {
                 continue
             }
 
@@ -289,9 +293,10 @@ enum AnalysisEvidenceJPEGRenderer {
                 rect.fill()
                 drawMapGrid(in: rect)
             }
-            drawMapEvidence(evidence, in: rect)
-            drawSolarEvidence(evidence, in: rect)
-            drawMapAttribution(hasBasemap: basemap != nil, in: rect)
+            let usesWebMercator = basemap != nil
+            drawMapEvidence(evidence, in: rect, usesWebMercator: usesWebMercator)
+            drawSolarEvidence(evidence, in: rect, usesWebMercator: usesWebMercator)
+            drawMapAttribution(hasBasemap: usesWebMercator, in: rect)
         }
     }
 
@@ -595,11 +600,17 @@ enum AnalysisEvidenceJPEGRenderer {
 
     nonisolated private static func drawMapEvidence(
         _ evidence: AnalysisReportMapEvidence,
-        in rect: CGRect
+        in rect: CGRect,
+        usesWebMercator: Bool
     ) {
         let scale = max(1, min(rect.width, rect.height) / 1_200)
         if let location = evidence.investigationLocation {
-            let point = mapPoint(location.coordinate, viewport: evidence.viewport, in: rect)
+            let point = mapPoint(
+                location.coordinate,
+                viewport: evidence.viewport,
+                in: rect,
+                usesWebMercator: usesWebMercator
+            )
             NSColor.systemOrange.setFill()
             NSBezierPath(ovalIn: CGRect(
                 x: point.x - 7 * scale,
@@ -614,7 +625,12 @@ enum AnalysisEvidenceJPEGRenderer {
             let width = max(2, CGFloat(annotation.style.lineWidthPoints) * scale)
             switch annotation.geometry {
             case .point(let coordinate):
-                let point = mapPoint(coordinate, viewport: evidence.viewport, in: rect)
+                let point = mapPoint(
+                    coordinate,
+                    viewport: evidence.viewport,
+                    in: rect,
+                    usesWebMercator: usesWebMercator
+                )
                 color.setFill()
                 NSBezierPath(ovalIn: CGRect(
                     x: point.x - 6 * scale,
@@ -625,8 +641,18 @@ enum AnalysisEvidenceJPEGRenderer {
                 drawMapLabel(annotation, near: point, scale: scale)
 
             case .segment(let start, let end):
-                let first = mapPoint(start, viewport: evidence.viewport, in: rect)
-                let last = mapPoint(end, viewport: evidence.viewport, in: rect)
+                let first = mapPoint(
+                    start,
+                    viewport: evidence.viewport,
+                    in: rect,
+                    usesWebMercator: usesWebMercator
+                )
+                let last = mapPoint(
+                    end,
+                    viewport: evidence.viewport,
+                    in: rect,
+                    usesWebMercator: usesWebMercator
+                )
                 let path = NSBezierPath()
                 path.move(to: first)
                 path.line(to: last)
@@ -639,9 +665,19 @@ enum AnalysisEvidenceJPEGRenderer {
             case .polygon(let coordinates):
                 guard let firstCoordinate = coordinates.first else { continue }
                 let path = NSBezierPath()
-                path.move(to: mapPoint(firstCoordinate, viewport: evidence.viewport, in: rect))
+                path.move(to: mapPoint(
+                    firstCoordinate,
+                    viewport: evidence.viewport,
+                    in: rect,
+                    usesWebMercator: usesWebMercator
+                ))
                 for coordinate in coordinates.dropFirst() {
-                    path.line(to: mapPoint(coordinate, viewport: evidence.viewport, in: rect))
+                    path.line(to: mapPoint(
+                        coordinate,
+                        viewport: evidence.viewport,
+                        in: rect,
+                        usesWebMercator: usesWebMercator
+                    ))
                 }
                 path.close()
                 color.withAlphaComponent(annotation.style.fillOpacity).setFill()
@@ -656,7 +692,8 @@ enum AnalysisEvidenceJPEGRenderer {
                         near: mapPoint(
                             annotation.representativeCoordinate,
                             viewport: evidence.viewport,
-                            in: rect
+                            in: rect,
+                            usesWebMercator: usesWebMercator
                         ),
                         scale: scale
                     )
@@ -733,20 +770,40 @@ enum AnalysisEvidenceJPEGRenderer {
     nonisolated private static func mapPoint(
         _ coordinate: AnalysisGeoCoordinate,
         viewport: AnalysisMapViewport,
-        in rect: CGRect
+        in rect: CGRect,
+        usesWebMercator: Bool
     ) -> CGPoint {
         var longitudeOffset = coordinate.longitude - viewport.center.longitude
         if longitudeOffset > 180 { longitudeOffset -= 360 }
         if longitudeOffset < -180 { longitudeOffset += 360 }
-        let normalizedX = 0.5 + longitudeOffset / viewport.longitudeDelta
-        let normalizedY = 0.5 + (coordinate.latitude - viewport.center.latitude)
-            / viewport.latitudeDelta
+        let normalizedX: Double
+        let normalizedY: Double
+        if usesWebMercator {
+            let longitudeSpan = min(360, max(0.000_001, viewport.longitudeDelta))
+            normalizedX = 0.5 + longitudeOffset / longitudeSpan
+            let north = min(85.051_128_78, viewport.center.latitude + viewport.latitudeDelta / 2)
+            let south = max(-85.051_128_78, viewport.center.latitude - viewport.latitudeDelta / 2)
+            let topY = mercatorY(latitude: north)
+            let bottomY = mercatorY(latitude: south)
+            let spanY = max(0.000_001, bottomY - topY)
+            normalizedY = (bottomY - mercatorY(latitude: coordinate.latitude)) / spanY
+        } else {
+            normalizedX = 0.5 + longitudeOffset / viewport.longitudeDelta
+            normalizedY = 0.5 + (coordinate.latitude - viewport.center.latitude)
+                / viewport.latitudeDelta
+        }
         // Not clamped: off-figure points stay off the figure (the bitmap clips them) instead of
         // being pinned to the edge, which bent rays and shapes.
         return CGPoint(
             x: rect.minX + rect.width * CGFloat(normalizedX),
             y: rect.minY + rect.height * CGFloat(normalizedY)
         )
+    }
+
+    nonisolated private static func mercatorY(latitude: Double) -> Double {
+        let clamped = min(85.051_128_78, max(-85.051_128_78, latitude))
+        let radians = clamped * .pi / 180
+        return (1 - log(tan(radians) + 1 / cos(radians)) / .pi) / 2
     }
 
     nonisolated private static func drawMapGrid(in rect: CGRect) {
@@ -766,7 +823,8 @@ enum AnalysisEvidenceJPEGRenderer {
     /// The Sun, shadow, sunrise and sunset rays the OSINT map shows, with a legend.
     nonisolated private static func drawSolarEvidence(
         _ evidence: AnalysisReportMapEvidence,
-        in rect: CGRect
+        in rect: CGRect,
+        usesWebMercator: Bool
     ) {
         guard let solar = evidence.solarEvidence,
               let model = AnalysisSolarMapRenderModel(
@@ -781,8 +839,18 @@ enum AnalysisEvidenceJPEGRenderer {
         for ray in model.rays {
             let style = solarRayStyle(ray.kind)
             let path = NSBezierPath()
-            path.move(to: mapPoint(ray.origin, viewport: evidence.viewport, in: rect))
-            path.line(to: mapPoint(ray.destination, viewport: evidence.viewport, in: rect))
+            path.move(to: mapPoint(
+                ray.origin,
+                viewport: evidence.viewport,
+                in: rect,
+                usesWebMercator: usesWebMercator
+            ))
+            path.line(to: mapPoint(
+                ray.destination,
+                viewport: evidence.viewport,
+                in: rect,
+                usesWebMercator: usesWebMercator
+            ))
             path.lineWidth = style.lineWidth * scale
             path.lineCapStyle = .round
             if !style.dash.isEmpty {

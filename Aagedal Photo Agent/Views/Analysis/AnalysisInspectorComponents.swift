@@ -633,14 +633,31 @@ struct AnalysisRegionCloseUpsView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
-        .task(id: sourceURL) {
+        .task(id: FullResLoadKey(
+            sourceURL: sourceURL,
+            prefersFullResolution: prefersFullResolutionSource
+        )) {
+            guard prefersFullResolutionSource, let sourceURL else {
+                fullResSourceImage = nil
+                fullResSourceURL = nil
+                return
+            }
+            if fullResSourceURL == sourceURL, fullResSourceImage != nil {
+                return
+            }
             fullResSourceImage = nil
             fullResSourceURL = sourceURL
-            guard let sourceURL else { return }
             let loaded = await FullScreenImageCache.loadFullResolutionOffPool(from: sourceURL)
-            guard !Task.isCancelled, fullResSourceURL == sourceURL else { return }
+            guard !Task.isCancelled,
+                  fullResSourceURL == sourceURL,
+                  prefersFullResolutionSource else { return }
             fullResSourceImage = loaded
         }
+    }
+
+    private struct FullResLoadKey: Equatable {
+        let sourceURL: URL?
+        let prefersFullResolution: Bool
     }
 }
 
@@ -662,13 +679,18 @@ struct AnalysisRegionCloseUpCard: View {
             let points: [CGPoint]
             switch annotation.geometry {
             case .bounds(let bounds):
-                let corners = [
-                    bounds.minimum,
-                    AnalysisNormalizedPoint(x: bounds.maximum.x, y: bounds.minimum.y),
-                    bounds.maximum,
-                    AnalysisNormalizedPoint(x: bounds.minimum.x, y: bounds.maximum.y),
-                ]
-                points = corners.map { coordinateMapper.displayPoint(from: $0) }
+                if annotation.kind == .ellipse {
+                    points = Self.ellipsePerimeterPoints(in: bounds)
+                        .map { coordinateMapper.displayPoint(from: $0) }
+                } else {
+                    let corners = [
+                        bounds.minimum,
+                        AnalysisNormalizedPoint(x: bounds.maximum.x, y: bounds.minimum.y),
+                        bounds.maximum,
+                        AnalysisNormalizedPoint(x: bounds.minimum.x, y: bounds.maximum.y),
+                    ]
+                    points = corners.map { coordinateMapper.displayPoint(from: $0) }
+                }
             case .polygon(let vertices):
                 points = vertices.map { coordinateMapper.displayPoint(from: $0) }
             case .segment, .anchor:
@@ -688,10 +710,26 @@ struct AnalysisRegionCloseUpCard: View {
         return annotation.regionNormalizedRect
     }
 
+    private static func ellipsePerimeterPoints(
+        in bounds: AnalysisNormalizedBounds
+    ) -> [AnalysisNormalizedPoint] {
+        let centerX = (bounds.minimum.x + bounds.maximum.x) / 2
+        let centerY = (bounds.minimum.y + bounds.maximum.y) / 2
+        let radiusX = (bounds.maximum.x - bounds.minimum.x) / 2
+        let radiusY = (bounds.maximum.y - bounds.minimum.y) / 2
+        return (0..<48).map { index in
+            let angle = Double(index) * 2 * .pi / 48
+            return AnalysisNormalizedPoint(
+                x: centerX + cos(angle) * radiusX,
+                y: centerY + sin(angle) * radiusY
+            )
+        }
+    }
+
     private var croppedResult: (image: NSImage, pixelRect: CGRect, normalizedRect: CGRect)? {
         guard let cropSource,
               let normalizedRect = mappedNormalizedRect,
-              let pixelRect = AnalysisScopeSelection.pixelRect(
+              let pixelRect = AnalysisReportEvidenceCrop.pixelRect(
                   for: normalizedRect,
                   imageWidth: cropSource.width,
                   imageHeight: cropSource.height
@@ -710,6 +748,21 @@ struct AnalysisRegionCloseUpCard: View {
             pixelRect,
             actualNormalized
         )
+    }
+
+    private var relativeEllipsePoints: [CGPoint] {
+        guard annotation.kind == .ellipse,
+              case .bounds(let bounds) = annotation.geometry,
+              let coordinateMapper,
+              let cropRect = croppedResult?.normalizedRect,
+              cropRect.width > 0, cropRect.height > 0 else { return [] }
+        return Self.ellipsePerimeterPoints(in: bounds).map { sample in
+            let p = coordinateMapper.displayPoint(from: sample)
+            return CGPoint(
+                x: (p.x - cropRect.minX) / cropRect.width,
+                y: (p.y - cropRect.minY) / cropRect.height
+            )
+        }
     }
 
     private var relativePolygonPoints: [CGPoint] {
@@ -815,9 +868,26 @@ struct AnalysisRegionCloseUpCard: View {
         let strokeColor = annotation.style.color.swiftUIColor
         switch annotation.kind {
         case .ellipse:
-            Ellipse()
-                .strokeBorder(strokeColor, lineWidth: 1.5)
-                .allowsHitTesting(false)
+            if coordinateMapper != nil {
+                let points = relativeEllipsePoints
+                if points.count >= 3 {
+                    Canvas { context, size in
+                        var path = Path()
+                        let first = CGPoint(x: points[0].x * size.width, y: points[0].y * size.height)
+                        path.move(to: first)
+                        for point in points.dropFirst() {
+                            path.addLine(to: CGPoint(x: point.x * size.width, y: point.y * size.height))
+                        }
+                        path.closeSubpath()
+                        context.stroke(path, with: .color(strokeColor), lineWidth: 1.5)
+                    }
+                    .allowsHitTesting(false)
+                }
+            } else {
+                Ellipse()
+                    .strokeBorder(strokeColor, lineWidth: 1.5)
+                    .allowsHitTesting(false)
+            }
         case .polygon:
             let points = relativePolygonPoints
             if points.count >= 3 {
