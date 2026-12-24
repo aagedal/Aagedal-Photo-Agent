@@ -704,11 +704,10 @@ final class ThumbnailService {
     /// so the edited entry is dropped and re-rendered through `decodedEditedPreview`
     /// (`applyEditsInDisplayFrame`) at the new orientation instead.
     func rotateThumbnailInCache(for url: URL, clockwise: Bool, editedHasDisplayFrameArtwork: Bool = false) {
-        // Cancel any in-flight edited render: it captured the pre-rotation orientation and,
-        // for a slow gated RAW decode, would finish *after* this rotation and overwrite the
-        // freshly-rotated cache entry with a stale-orientation image — leaving the grid
-        // thumbnail disagreeing with the edit view. (RAW edited renders are the only ones
-        // slow enough to lose this race, which is why uncropped/non-RAW files are unaffected.)
+        // Cancel any in-flight original or edited decode: both captured the pre-rotation
+        // orientation and could finish after this rotation and overwrite the freshly-rotated
+        // cache entry with a stale-orientation image.
+        inFlightTasks.removeValue(forKey: url)?.task.cancel()
         editedInFlightTasks.removeValue(forKey: url)?.task.cancel()
         if let existing = cache.object(forKey: url as NSURL) ?? retainedThumbnail(for: url, edited: false),
            let rotated = rotateImage90(existing, clockwise: clockwise) {

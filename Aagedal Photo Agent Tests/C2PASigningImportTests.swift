@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import Testing
 @testable import Aagedal_Photo_Agent
@@ -629,5 +630,49 @@ struct C2PASignedOutputReplacementTests {
         }
         let backup = try #require(fileManager.backupURL)
         #expect(try Data(contentsOf: backup) == Data("original".utf8))
+    }
+
+    @Test("PKCS#12 EC P-256 import exports valid PKCS#8 private key PEM and certificate expiry")
+    func pkcs12ImportExportsValidECPrivateKeyAndExpiry() throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("c2pa-p12-test-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let keyURL = dir.appendingPathComponent("key.pem")
+        let certURL = dir.appendingPathComponent("cert.pem")
+        let p12URL = dir.appendingPathComponent("identity.p12")
+        let password = "test-password"
+
+        func runOpenSSL(_ args: [String]) throws {
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: "/usr/bin/openssl")
+            process.arguments = args
+            process.standardOutput = Pipe()
+            process.standardError = Pipe()
+            try process.run()
+            process.waitUntilExit()
+            try #require(process.terminationStatus == 0)
+        }
+
+        try runOpenSSL(["ecparam", "-name", "prime256v1", "-genkey", "-noout", "-out", keyURL.path])
+        try runOpenSSL([
+            "req", "-new", "-x509", "-key", keyURL.path, "-out", certURL.path,
+            "-days", "365", "-subj", "/CN=PhotoAgent Test Signer"
+        ])
+        try runOpenSSL([
+            "pkcs12", "-export", "-inkey", keyURL.path, "-in", certURL.path,
+            "-out", p12URL.path, "-passout", "pass:\(password)"
+        ])
+
+        let imported = try SecurityPKCS12IdentityImporter().importIdentity(from: p12URL, password: password)
+        #expect(imported.subject == "PhotoAgent Test Signer")
+        #expect(!imported.expiry.isEmpty)
+        #expect(imported.certificatePEM.contains("-----BEGIN CERTIFICATE-----"))
+        let parsedKey = try P256.Signing.PrivateKey(pemRepresentation: imported.privateKeyPEM)
+        let originalKey = try P256.Signing.PrivateKey(
+            pemRepresentation: String(contentsOf: keyURL, encoding: .utf8)
+        )
+        #expect(parsedKey.rawRepresentation == originalKey.rawRepresentation)
     }
 }

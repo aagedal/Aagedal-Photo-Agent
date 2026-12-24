@@ -5633,7 +5633,7 @@ struct BrushRasterizationTests {
             #expect(!source.contains(removedDeclaration), Comment(rawValue: removedDeclaration))
         }
         #expect(source.contains("withExecutorOwnedCacheState { cacheState in"))
-        #expect(source.contains("withExecutorOwnedCacheState({ $0.parsedColorLUTs[i] })"))
+        #expect(source.contains("withExecutorOwnedCacheState({ $0.parsedColorLUTs[lutSlot] })"))
 
         // Gamut/overlay/matte/redraw choices form one executor-owned live-state generation.
         // Public computed properties retain their call-site API, gamut changes still propagate
@@ -5727,7 +5727,6 @@ struct BrushRasterizationTests {
             "nonisolated private let maskBufferHandle: StableMetalHandle<MTLBuffer?>",
             "nonisolated private let hslBufferHandle: StableMetalHandle<MTLBuffer?>",
             "nonisolated private let orderBufferHandle: StableMetalHandle<MTLBuffer?>",
-            "nonisolated private let overlayParamsBufferHandle: StableMetalHandle<MTLBuffer?>",
             "nonisolated private let emptyBrushAlphaHandle: StableMetalHandle<MTLTexture>",
             "nonisolated private let watermarkParamsBufferHandle: StableMetalHandle<MTLBuffer?>",
             "nonisolated private let emptyWatermarkTextureHandle: StableMetalHandle<MTLTexture>",
@@ -5753,7 +5752,6 @@ struct BrushRasterizationTests {
 
         for signature in [
             "nonisolated func updateParams",
-            "nonisolated func updateOverlayParams",
             "nonisolated func rebuildMaskAlpha",
             "nonisolated func stampBrushStroke",
             "nonisolated func render(",
@@ -6883,5 +6881,42 @@ struct OffscreenViewportResetTests {
         #expect(actual.count == expected.count)
         let maxDifference = zip(actual, expected).map { abs($0 - $1) }.max() ?? 1
         #expect(maxDifference < 0.002, "the previous crop's viewport leaked into this render")
+    }
+
+    @Test("XMPMetadataReader parses Adobe XMP GPSCoordinate forms and handles negative zero and non-finite inputs")
+    func xmpMetadataReaderParsesCanonicalGPSCoordinates() throws {
+        let xml = """
+        <?xpacket begin="" id="W5M0MpCehiHzreSzNTczkc9d"?>
+        <x:xmpmeta xmlns:x="adobe:ns:meta/">
+          <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+            <rdf:Description rdf:about=""
+              xmlns:exif="http://ns.adobe.com/exif/1.0/"
+              exif:GPSLatitude="59,54.828000N"
+              exif:GPSLongitude="10,45,7.92E"/>
+          </rdf:RDF>
+        </x:xmpmeta>
+        <?xpacket end="w"?>
+        """
+        let metadata = try #require(XMPMetadataReader.read(Data(xml.utf8)))
+        #expect(abs((metadata.latitude ?? 0) - 59.9138) < 0.0001)
+        #expect(abs((metadata.longitude ?? 0) - 10.7522) < 0.0001)
+
+        #expect(parseXMPGPSCoordinate("NaN") == nil)
+        #expect(parseXMPGPSCoordinate("inf") == nil)
+        #expect(parseXMPGPSCoordinate("250.0") == nil)
+        let negZeroDMS = try #require(parseXMPGPSCoordinate("-0°30'0\""))
+        #expect(abs(negZeroDMS - (-0.5)) < 0.0001)
+        let negZeroDDM = try #require(parseXMPGPSCoordinate("-0°30.0'"))
+        #expect(abs(negZeroDDM - (-0.5)) < 0.0001)
+    }
+
+    @Test("ImageMetadata.asMetadataDict safely ignores non-finite and overflowing XMP ratings")
+    func asMetadataDictHandlesNonFiniteRating() {
+        for rawRating in ["NaN", "inf", "-inf", "1e30"] {
+            var xmp = XMPData()
+            xmp.setValue(.simple(rawRating), namespace: XMPNamespace.xmp, property: "Rating")
+            let dict = ImageMetadata(xmp: xmp).asMetadataDict()
+            #expect(dict[MetadataDictKey.rating] == nil)
+        }
     }
 }

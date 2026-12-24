@@ -239,17 +239,23 @@ nonisolated func parseCreatorContactInfo(_ value: Any?) -> CreatorContactInfo? {
     return contact.isEmpty ? nil : contact
 }
 
-/// Parse decimal, Adobe/XMP degree-minute, and common human-readable coordinate spellings.
-/// XMP's canonical GPSCoordinate lexical form is `degrees,minutesN|S|E|W`.
+/// Parse decimal, Adobe/XMP degree-minute / degree-minute-second, and common human-readable
+/// coordinate spellings. XMP's canonical GPSCoordinate lexical forms are `DDD,MM.mmk` and `DDD,MM,SSk`.
 nonisolated func parseXMPGPSCoordinate(_ value: Any?) -> Double? {
-    guard let raw = value as? String else { return parseDoubleValue(value) }
+    func validated(_ result: Double) -> Double? {
+        result.isFinite && abs(result) <= 180 ? result : nil
+    }
+
+    guard let raw = value as? String else {
+        return parseDoubleValue(value).flatMap(validated)
+    }
     let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-    if let direct = Double(trimmed) { return direct }
+    if let direct = Double(trimmed) { return validated(direct) }
 
     let decimalWithDirection = /^\s*(-?\d+\.?\d*)\s*([NSEWnsew])\s*$/
     if let match = trimmed.firstMatch(of: decimalWithDirection), let base = Double(match.1) {
         let direction = String(match.2).uppercased()
-        return direction == "S" || direction == "W" ? -abs(base) : abs(base)
+        return validated(direction == "S" || direction == "W" ? -abs(base) : abs(base))
     }
 
     let xmpDegreesMinutes = /^\s*(\d+)\s*,\s*(\d+(?:\.\d+)?)\s*([NSEWnsew])\s*$/
@@ -257,32 +263,41 @@ nonisolated func parseXMPGPSCoordinate(_ value: Any?) -> Double? {
        let degrees = Double(match.1), let minutes = Double(match.2), minutes < 60 {
         let decimal = degrees + minutes / 60
         let direction = String(match.3).uppercased()
-        return direction == "S" || direction == "W" ? -decimal : decimal
+        return validated(direction == "S" || direction == "W" ? -decimal : decimal)
+    }
+
+    let xmpDegreesMinutesSeconds = /^\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+(?:\.\d+)?)\s*([NSEWnsew])\s*$/
+    if let match = trimmed.firstMatch(of: xmpDegreesMinutesSeconds),
+       let degrees = Double(match.1), let minutes = Double(match.2),
+       let seconds = Double(match.3), minutes < 60, seconds < 60 {
+        let decimal = degrees + minutes / 60 + seconds / 3600
+        let direction = String(match.4).uppercased()
+        return validated(direction == "S" || direction == "W" ? -decimal : decimal)
     }
 
     let dms = /(-?\d+)\s*°\s*(\d+)\s*[''′]\s*([\d.]+)\s*[""″]?\s*([NSEWnsew])?/
     if let match = trimmed.firstMatch(of: dms),
-       let degrees = Int(match.1), let minutes = Int(match.2),
+       let degrees = Double(match.1), let minutes = Double(match.2),
        let seconds = Double(match.3), minutes < 60, seconds < 60 {
-        var decimal = Double(abs(degrees)) + Double(minutes) / 60 + seconds / 3600
-        if degrees < 0 { decimal = -decimal }
+        var decimal = abs(degrees) + minutes / 60 + seconds / 3600
+        if match.1.hasPrefix("-") { decimal = -decimal }
         if let direction = match.4.map({ String($0).uppercased() }),
            direction == "S" || direction == "W" {
             decimal = -abs(decimal)
         }
-        return decimal
+        return validated(decimal)
     }
 
     let ddm = /(-?\d+)\s*°\s*([\d.]+)\s*[''′]\s*([NSEWnsew])?/
     if let match = trimmed.firstMatch(of: ddm),
-       let degrees = Int(match.1), let minutes = Double(match.2), minutes < 60 {
-        var decimal = Double(abs(degrees)) + minutes / 60
-        if degrees < 0 { decimal = -decimal }
+       let degrees = Double(match.1), let minutes = Double(match.2), minutes < 60 {
+        var decimal = abs(degrees) + minutes / 60
+        if match.1.hasPrefix("-") { decimal = -decimal }
         if let direction = match.3.map({ String($0).uppercased() }),
            direction == "S" || direction == "W" {
             decimal = -abs(decimal)
         }
-        return decimal
+        return validated(decimal)
     }
     return nil
 }
@@ -530,7 +545,7 @@ nonisolated func parseMaskGroupBasedCorrections(_ value: Any?) -> ParsedMaskCorr
                 inverted: inverted,
                 geometry: EllipseMaskGeometry()
             )
-            if mask.aiMask != nil {
+            if mask.aiMask != nil || mask.linkedMaskID != nil {
                 result.masks.append(mask)
                 continue
             }

@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import Security
 
@@ -20,7 +21,10 @@ nonisolated struct SecurityPKCS12IdentityImporter: C2PAIdentityImporting {
     func importIdentity(from url: URL, password: String) throws -> C2PAImportedIdentity {
         let data = try Data(contentsOf: url)
         var items: CFArray?
-        let options: [String: Any] = [kSecImportExportPassphrase as String: password]
+        let options: [String: Any] = [
+            kSecImportExportPassphrase as String: password,
+            kSecImportToMemoryOnly as String: true,
+        ]
         let status = SecPKCS12Import(data as CFData, options as CFDictionary, &items)
         guard status == errSecSuccess, let first = (items as? [[String: Any]])?.first else {
             let passwordRejected = status == errSecAuthFailed || status == errSecPkcs12VerifyFailure
@@ -48,27 +52,69 @@ nonisolated struct SecurityPKCS12IdentityImporter: C2PAIdentityImporting {
         guard keyStatus == errSecSuccess, let key = keyRef else {
             throw C2PASigningError.processFailed(Self.unusableCertificateMessage)
         }
-        guard let keyData = SecKeyCopyExternalRepresentation(key, nil) as Data? else {
+        guard let privateKeyPEM = Self.privateKeyPEM(for: key) else {
             throw C2PASigningError.processFailed(Self.unusableCertificateMessage)
         }
 
-        let certificatePEM = pem(data: SecCertificateCopyData(cert) as Data, type: "CERTIFICATE")
-        let privateKeyPEM = pem(data: keyData, type: "PRIVATE KEY")
-        let subject = SecCertificateCopySubjectSummary(cert) as String? ?? "Unknown"
-        let expiry: String
-        if let values = SecCertificateCopyValues(cert, nil, nil) as? [String: Any],
-           let validity = values["2.5.4.24"] as? [String: Any],
-           let date = validity[kSecPropertyKeyValue as String] as? Date {
-            let formatter = DateFormatter()
-            formatter.dateStyle = .medium
-            expiry = formatter.string(from: date)
-        } else {
-            expiry = ""
+        var certChain: [SecCertificate] = [cert]
+        var seenCertDER: Set<Data> = [SecCertificateCopyData(cert) as Data]
+        if let rawChain = first[kSecImportItemCertChain as String] as? [Any] {
+            for candidate in rawChain {
+                guard CFGetTypeID(candidate as CFTypeRef) == SecCertificateGetTypeID() else { continue }
+                let chainCert = candidate as! SecCertificate
+                let der = SecCertificateCopyData(chainCert) as Data
+                if seenCertDER.insert(der).inserted {
+                    certChain.append(chainCert)
+                }
+            }
         }
+        let certificatePEM = certChain
+            .map { pem(data: SecCertificateCopyData($0) as Data, type: "CERTIFICATE") }
+            .joined()
+        let subject = SecCertificateCopySubjectSummary(cert) as String? ?? "Unknown"
+        let expiry = C2PASigningConfigurationService.certificateExpiry(from: cert)
         return C2PAImportedIdentity(certificatePEM: certificatePEM, privateKeyPEM: privateKeyPEM, subject: subject, expiry: expiry)
     }
 
+    private static func privateKeyPEM(for key: SecKey) -> String? {
+        if let keyData = SecKeyCopyExternalRepresentation(key, nil) as Data?,
+           let attributes = SecKeyCopyAttributes(key) as? [String: Any],
+           let keyType = attributes[kSecAttrKeyType as String] as? String {
+            if keyType == (kSecAttrKeyTypeECSECPrimeRandom as String) {
+                if let p256 = try? P256.Signing.PrivateKey(x963Representation: keyData) {
+                    return ensureTrailingNewline(p256.pemRepresentation)
+                }
+                if let p384 = try? P384.Signing.PrivateKey(x963Representation: keyData) {
+                    return ensureTrailingNewline(p384.pemRepresentation)
+                }
+                if let p521 = try? P521.Signing.PrivateKey(x963Representation: keyData) {
+                    return ensureTrailingNewline(p521.pemRepresentation)
+                }
+            } else if keyType == (kSecAttrKeyTypeRSA as String) {
+                return pem(data: keyData, type: "RSA PRIVATE KEY")
+            }
+        }
+
+        var exportedData: CFData?
+        let status = SecItemExport(key, .formatPEMSequence, [], nil, &exportedData)
+        guard status == errSecSuccess,
+              let data = exportedData as Data?,
+              let pemString = String(data: data, encoding: .utf8),
+              pemString.contains("PRIVATE KEY") else {
+            return nil
+        }
+        return ensureTrailingNewline(pemString)
+    }
+
+    private static func ensureTrailingNewline(_ string: String) -> String {
+        string.hasSuffix("\n") ? string : string + "\n"
+    }
+
     private func pem(data: Data, type: String) -> String {
+        Self.pem(data: data, type: type)
+    }
+
+    private static func pem(data: Data, type: String) -> String {
         "-----BEGIN \(type)-----\n" + data.base64EncodedString(options: [.lineLength76Characters, .endLineWithLineFeed]) + "\n-----END \(type)-----\n"
     }
 }
@@ -414,6 +460,27 @@ actor C2PASigningConfigurationService {
         return blocks.joined(separator: "\n") + "\n"
     }
 
+    nonisolated static func certificateExpiry(from certificate: SecCertificate) -> String {
+        let keys = [kSecOIDX509V1ValidityNotAfter] as CFArray
+        guard let values = SecCertificateCopyValues(certificate, keys, nil) as? [String: Any],
+              let validity = values[kSecOIDX509V1ValidityNotAfter as String] as? [String: Any],
+              let rawValue = validity[kSecPropertyKeyValue as String] else {
+            return ""
+        }
+        let date: Date?
+        if let directDate = rawValue as? Date {
+            date = directDate
+        } else if let number = rawValue as? NSNumber {
+            date = Date(timeIntervalSinceReferenceDate: number.doubleValue)
+        } else {
+            date = nil
+        }
+        guard let date else { return "" }
+        let formatter = DateFormatter()
+        formatter.dateStyle = .medium
+        return formatter.string(from: date)
+    }
+
     private static func certificateInfo(from pem: String) -> (subject: String, expiry: String) {
         let leafPEM = Self.pemBlock(in: pem, header: "CERTIFICATE") ?? pem
         let base64 = leafPEM.components(separatedBy: .newlines)
@@ -425,13 +492,6 @@ actor C2PASigningConfigurationService {
         }
 
         let subject = SecCertificateCopySubjectSummary(certificate) as String? ?? "Unknown"
-        guard let values = SecCertificateCopyValues(certificate, nil, nil) as? [String: Any],
-              let validity = values["2.5.4.24"] as? [String: Any],
-              let date = validity[kSecPropertyKeyValue as String] as? Date else {
-            return (subject, "")
-        }
-        let formatter = DateFormatter()
-        formatter.dateStyle = .medium
-        return (subject, formatter.string(from: date))
+        return (subject, certificateExpiry(from: certificate))
     }
 }

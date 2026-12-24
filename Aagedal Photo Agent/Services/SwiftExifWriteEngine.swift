@@ -274,7 +274,7 @@ nonisolated final class SwiftExifWriteEngine: MetadataWriteEngine, MetadataField
                 var metadata = try readMetadata(from: url)
                 func value(_ record: ImageMetadata) -> MetadataPhysicalFieldValue {
                     switch mutation {
-                    case .rating: return .rating(MetadataPhysicalFieldMutation.normalizedRating(record.xmp?.rating.map(Int.init)))
+                    case .rating: return .rating(MetadataPhysicalFieldMutation.normalizedRating(record.xmp?.rating.flatMap(safeInt)))
                     case .label: return .label(MetadataPhysicalFieldMutation.normalizedLabel(record.xmp?.label))
                     case .addPersons, .replacePersons: return .persons(record.xmp?.personInImage ?? [])
                     case .orientation: return .orientation(Int(record.exif?.orientation ?? 1))

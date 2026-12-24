@@ -384,4 +384,12 @@ struct PresetVariableInterpolatorTests {
         let resolved = interpolator.resolve("{dateCreated:yyyy-MM-dd HH:mm:ss}", existingMetadata: meta)
         #expect(resolved == expectedLocalString)
     }
+
+    @Test("Self-reproducing date format literals terminate without infinite loop")
+    func selfReproducingDateFormatTerminates() {
+        var meta = IPTCMetadata()
+        meta.dateCreated = "2026:07:15 12:34:56"
+        let resolved = interpolator.resolve("{dateCreated:'{dateCreated:yyyy}'}-ok", existingMetadata: meta)
+        #expect(resolved == "{dateCreated:yyyy'}-ok")
+    }
 }
