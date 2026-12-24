@@ -153,7 +153,7 @@ final class DevelopTransientPreviewCoordinator {
 
     /// Produces the exact settings payload for the live pipeline without mutating the editable
     /// metadata. RAW sources still receive the historical tonemap-only payload when settings are
-    /// absent, and Global mute preserves only local masks plus HDR display mode.
+    /// absent, and Global mute preserves local masks, watermarks, layer order, crop, and HDR display mode.
     func settingsForPipeline(
         _ settings: CameraRawSettings?,
         isRawSource: Bool,
@@ -212,6 +212,9 @@ final class DevelopTransientPreviewCoordinator {
         if isMutingGlobal {
             var masksOnly = CameraRawSettings()
             masksOnly.localAdjustments = projected.localAdjustments
+            masksOnly.watermarkLayers = projected.watermarkLayers
+            masksOnly.layerOrder = projected.layerOrder
+            masksOnly.crop = projected.crop
             masksOnly.hdrEditMode = projected.hdrEditMode
             masksOnly.sourceHasHDRHeadroom = isRawSource ? true : nil
             return masksOnly

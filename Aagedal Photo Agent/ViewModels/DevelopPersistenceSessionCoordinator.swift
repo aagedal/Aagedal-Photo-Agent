@@ -459,7 +459,10 @@ final class DevelopPersistenceSessionCoordinator {
         }
         lastMutation = nil
         // A fold can land back on the original state; there is then nothing left to undo.
-        guard before != after else { return .previewOnly }
+        guard before != after else {
+            historyRevision &+= 1
+            return .previewOnly
+        }
         registerRestoration(
             target: before,
             inverse: after,

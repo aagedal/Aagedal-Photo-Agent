@@ -398,11 +398,14 @@ inline float3 applySharedSpatialDetail(
     float sourceY = dot(sourceCenter, float3(0.2126, 0.7152, 0.0722));
     rgb = max(rgb, 0.0);
     float2 inputTextureSize = max(float2(source.get_width(), source.get_height()), float2(1.0));
+    float2 effectiveSourceSize = (params.sourceSize.x > 0.0 && params.sourceSize.y > 0.0)
+        ? params.sourceSize
+        : inputTextureSize;
 
     if (params.activeFlags & (1u << 9)) {
         float shortSide = inputInDrawableFrame
             ? min(inputTextureSize.x, inputTextureSize.y)
-            : max(min(params.sourceSize.x, params.sourceSize.y), 1.0);
+            : max(min(effectiveSourceSize.x, effectiveSourceSize.y), 1.0);
         float radiusPx = clamp(shortSide * 0.008, 8.0, 64.0);
         float maxLevel = float(source.get_num_mip_levels() - 1);
         float mipLevel = clamp(log2(radiusPx), 0.0, maxLevel);
@@ -421,10 +424,13 @@ inline float3 applySharedSpatialDetail(
         if (inputInDrawableFrame) {
             texel = float2(1.0) / inputTextureSize;
         } else {
-            float2 sourcePixelsPerDrawable = params.viewportSize * params.sourceSize
-                / max(params.drawableSize, float2(1.0));
+            float2 effectiveDrawableSize = (params.drawableSize.x > 0.0 && params.drawableSize.y > 0.0)
+                ? params.drawableSize
+                : effectiveSourceSize;
+            float2 sourcePixelsPerDrawable = params.viewportSize * effectiveSourceSize
+                / max(effectiveDrawableSize, float2(1.0));
             texel = max(sourcePixelsPerDrawable, float2(1.0))
-                / max(params.sourceSize, float2(1.0));
+                / max(effectiveSourceSize, float2(1.0));
         }
         float north = dot(float3(source.sample(detailSampler, uv + float2(0.0, -texel.y), level(0.0)).rgb), float3(0.2126, 0.7152, 0.0722));
         float south = dot(float3(source.sample(detailSampler, uv + float2(0.0,  texel.y), level(0.0)).rgb), float3(0.2126, 0.7152, 0.0722));

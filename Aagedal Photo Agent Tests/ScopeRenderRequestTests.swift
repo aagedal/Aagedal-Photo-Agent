@@ -363,6 +363,89 @@ struct MetalScopeAndBradfordTests {
         #expect(firstRed > 2.0, "Neutral HDR highlight should remain above 2.0 (got \(firstRed))")
     }
 
+    @Test("updateParams populates sourceSize from sourceTextureSize and preserves drawableSize and scale")
+    @MainActor
+    func updateParamsPreservesSizingMetadata() throws {
+        guard let device = MTLCreateSystemDefaultDevice(),
+              let queue = device.makeCommandQueue(),
+              let editPipeline = MetalLivePreviewPipeline(device: device, commandQueue: queue)
+        else { return }
+
+        let source = CIImage(color: CIColor(red: 0.4, green: 0.5, blue: 0.6, alpha: 1))
+            .cropped(to: CGRect(x: 0, y: 0, width: 64, height: 48))
+        editPipeline.uploadSourceImage(source)
+
+        let buffer = try #require(editPipeline.paramsBuffer)
+        let ptr = buffer.contents().bindMemory(to: EditParams.self, capacity: 1)
+        ptr.pointee.drawableSize = SIMD2<Float>(320, 240)
+        ptr.pointee.scale = SIMD2<Float>(5, 5)
+
+        editPipeline.updateParams(CameraRawSettings(clarity2012: 25))
+        let afterNonNil = ptr.pointee
+        #expect(afterNonNil.sourceSize == SIMD2<Float>(64, 48))
+        #expect(afterNonNil.drawableSize == SIMD2<Float>(320, 240))
+        #expect(afterNonNil.scale == SIMD2<Float>(5, 5))
+
+        editPipeline.updateParams(nil)
+        let afterNil = ptr.pointee
+        #expect(afterNil.sourceSize == SIMD2<Float>(64, 48))
+        #expect(afterNil.drawableSize == SIMD2<Float>(320, 240))
+        #expect(afterNil.scale == SIMD2<Float>(5, 5))
+    }
+
+    @Test("renderLiveSnapshotCGImage strips active mask overlay so hover/selection tints never leak into Compare")
+    @MainActor
+    func liveSnapshotStripsMaskOverlay() throws {
+        guard let device = MTLCreateSystemDefaultDevice(),
+              let queue = device.makeCommandQueue(),
+              let editPipeline = MetalLivePreviewPipeline(device: device, commandQueue: queue)
+        else { return }
+
+        let gray = CIImage(color: CIColor(red: 0.4, green: 0.4, blue: 0.4, alpha: 1))
+            .cropped(to: CGRect(x: 0, y: 0, width: 32, height: 32))
+        editPipeline.uploadSourceImage(gray)
+
+        let mask = MaskAdjustment(
+            name: "Subject",
+            enabled: true,
+            geometry: EllipseMaskGeometry(
+                centerX: 0.5,
+                centerY: 0.5,
+                radiusX: 0.5,
+                radiusY: 0.5,
+                rotation: 0,
+                feather: 0
+            ),
+            exposure: 0.0
+        )
+        var settings = CameraRawSettings()
+        settings.localAdjustments = [mask]
+
+        editPipeline.maskOverlayMaskID = nil
+        editPipeline.maskMattePreviewMaskID = nil
+        editPipeline.updateParams(settings)
+        editPipeline.waitForCommittedGPUWork()
+        let clean = try #require(editPipeline.renderLiveSnapshotCGImage(
+            crop: nil, exifOrientation: 1, maxLongEdge: 32, isHDR: false
+        ))
+
+        editPipeline.maskMattePreviewMaskID = mask.id
+        editPipeline.maskOverlayMaskID = mask.id
+        editPipeline.updateParams(settings)
+        editPipeline.waitForCommittedGPUWork()
+        let buffer = try #require(editPipeline.paramsBuffer)
+        let activeParams = buffer.contents().bindMemory(to: EditParams.self, capacity: 1).pointee
+        #expect(activeParams.maskOverlayIndex == 0)
+        #expect(activeParams.maskOverlayMode == 1)
+        let withOverlayActive = try #require(editPipeline.renderLiveSnapshotCGImage(
+            crop: nil, exifOrientation: 1, maxLongEdge: 32, isHDR: false
+        ))
+
+        let cleanBytes = try #require(clean.dataProvider?.data as Data?)
+        let withOverlayBytes = try #require(withOverlayActive.dataProvider?.data as Data?)
+        #expect(withOverlayBytes == cleanBytes)
+    }
+
     @Test("FullScreenImageCache invalidates non-standardized URL aliases consistently")
     func fullScreenImageCacheInvalidatesStandardizedAliases() throws {
         let cache = FullScreenImageCache()

@@ -355,17 +355,13 @@ nonisolated struct DevelopMultiSelectGlobalPatch: Equatable, Sendable {
         if lhs.toneCurve != rhs.toneCurve { patch.toneCurve = .set(rhs.toneCurve) }
 
         if lhs.hslAdjustments != rhs.hslAdjustments {
-            if rhs.hslAdjustments == nil, lhs.hslAdjustments != nil {
-                patch.resetsAllHSL = true
-            } else {
-                patch.hslRed = HSLChannelPatch.diff(from: lhs.hslAdjustments?.red, to: rhs.hslAdjustments?.red)
-                patch.hslYellow = HSLChannelPatch.diff(from: lhs.hslAdjustments?.yellow, to: rhs.hslAdjustments?.yellow)
-                patch.hslGreen = HSLChannelPatch.diff(from: lhs.hslAdjustments?.green, to: rhs.hslAdjustments?.green)
-                patch.hslCyan = HSLChannelPatch.diff(from: lhs.hslAdjustments?.cyan, to: rhs.hslAdjustments?.cyan)
-                patch.hslBlue = HSLChannelPatch.diff(from: lhs.hslAdjustments?.blue, to: rhs.hslAdjustments?.blue)
-                patch.hslMagenta = HSLChannelPatch.diff(from: lhs.hslAdjustments?.magenta, to: rhs.hslAdjustments?.magenta)
-                patch.hslSkinTone = HSLChannelPatch.diff(from: lhs.hslAdjustments?.skinTone, to: rhs.hslAdjustments?.skinTone)
-            }
+            patch.hslRed = HSLChannelPatch.diff(from: lhs.hslAdjustments?.red, to: rhs.hslAdjustments?.red)
+            patch.hslYellow = HSLChannelPatch.diff(from: lhs.hslAdjustments?.yellow, to: rhs.hslAdjustments?.yellow)
+            patch.hslGreen = HSLChannelPatch.diff(from: lhs.hslAdjustments?.green, to: rhs.hslAdjustments?.green)
+            patch.hslCyan = HSLChannelPatch.diff(from: lhs.hslAdjustments?.cyan, to: rhs.hslAdjustments?.cyan)
+            patch.hslBlue = HSLChannelPatch.diff(from: lhs.hslAdjustments?.blue, to: rhs.hslAdjustments?.blue)
+            patch.hslMagenta = HSLChannelPatch.diff(from: lhs.hslAdjustments?.magenta, to: rhs.hslAdjustments?.magenta)
+            patch.hslSkinTone = HSLChannelPatch.diff(from: lhs.hslAdjustments?.skinTone, to: rhs.hslAdjustments?.skinTone)
         }
 
         patch.filmEmulation = FilmEmulationPatch.diff(from: lhs.filmEmulation, to: rhs.filmEmulation)
@@ -381,7 +377,6 @@ nonisolated struct DevelopMultiSelectGlobalPatch: Equatable, Sendable {
         return DevelopSettingsMutation.applying({ settings in
             if resetsGlobalLayer {
                 GlobalLayerResetBehavior.reset(&settings, isRaw: isRaw)
-                return
             }
 
             // White balance: respect RAW (absolute Kelvin/tint) vs non-RAW (incremental) models
@@ -447,9 +442,10 @@ nonisolated struct DevelopMultiSelectGlobalPatch: Equatable, Sendable {
 
             if resetsAllHSL {
                 settings.hslAdjustments = nil
-            } else if !hslRed.isEmpty || !hslYellow.isEmpty || !hslGreen.isEmpty
-                        || !hslCyan.isEmpty || !hslBlue.isEmpty || !hslMagenta.isEmpty
-                        || !hslSkinTone.isEmpty {
+            }
+            if !hslRed.isEmpty || !hslYellow.isEmpty || !hslGreen.isEmpty
+                || !hslCyan.isEmpty || !hslBlue.isEmpty || !hslMagenta.isEmpty
+                || !hslSkinTone.isEmpty {
                 var hsl = settings.hslAdjustments ?? HSLAdjustments()
                 hslRed.apply(to: &hsl.red)
                 hslYellow.apply(to: &hsl.yellow)

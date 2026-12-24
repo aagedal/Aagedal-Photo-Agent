@@ -39,6 +39,7 @@ final class DevelopComparisonRenderCoordinator {
     /// display cadence instead of starving behind repeated debounce cancellations.
     @ObservationIgnored private var interactiveTask: Task<Void, Never>?
     @ObservationIgnored private var pendingInteractiveOperation: (@MainActor () async throws -> ComparisonRenderedSource)?
+    @ObservationIgnored private var interactiveToken = UUID()
     @ObservationIgnored private var sessionToken = UUID()
 
     init(renderDelay: Duration = .milliseconds(120)) {
@@ -140,9 +141,11 @@ final class DevelopComparisonRenderCoordinator {
         guard interactiveTask == nil else { return }
 
         let activeSession = sessionToken
+        let activeInteractiveToken = interactiveToken
         interactiveTask = Task { [weak self] in
             while let self,
                   self.sessionToken == activeSession,
+                  self.interactiveToken == activeInteractiveToken,
                   self.imageTarget?.url == targetURL,
                   self.versionTarget == nil,
                   let nextOperation = self.pendingInteractiveOperation {
@@ -151,20 +154,26 @@ final class DevelopComparisonRenderCoordinator {
                     let result = try await nextOperation()
                     try Task.checkCancellation()
                     guard self.sessionToken == activeSession,
+                          self.interactiveToken == activeInteractiveToken,
                           self.imageTarget?.url == targetURL,
                           self.versionTarget == nil else { break }
                     self.liveSource = result
                     self.cachedRevisionsByURL[result.source.revision.canonicalURL] = result.source.revision
                 } catch is CancellationError {
-                    break
+                    if Task.isCancelled || self.interactiveToken != activeInteractiveToken {
+                        break
+                    }
                 } catch {
-                    guard self.sessionToken == activeSession else { break }
+                    guard self.sessionToken == activeSession,
+                          self.interactiveToken == activeInteractiveToken else { break }
                     self.errorMessage = error.localizedDescription
                 }
                 // Yield once so incoming UI drag events can coalesce into `pendingInteractiveOperation`.
                 await Task.yield()
             }
-            if let self, self.sessionToken == activeSession {
+            if let self,
+               self.sessionToken == activeSession,
+               self.interactiveToken == activeInteractiveToken {
                 self.interactiveTask = nil
             }
         }
@@ -214,6 +223,7 @@ final class DevelopComparisonRenderCoordinator {
         interactiveTask?.cancel()
         interactiveTask = nil
         pendingInteractiveOperation = nil
+        interactiveToken = UUID()
         requestID = UUID()
         isRendering = false
     }

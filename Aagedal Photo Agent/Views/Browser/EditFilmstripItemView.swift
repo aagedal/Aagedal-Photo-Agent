@@ -25,6 +25,7 @@ struct EditFilmstripItemView: View {
     @State private var thumbnail: NSImage?
     @State private var thumbnailURL: URL?
     @State private var thumbnailWasEdited: Bool
+    @State private var thumbnailOrientation: Int?
 
     init(image: ImageFile, thumbnailService: ThumbnailService, isSelected: Bool) {
         self.image = image
@@ -37,12 +38,14 @@ struct EditFilmstripItemView: View {
         _thumbnailWasEdited = State(
             initialValue: seeded != nil && !preferOriginal && thumbnailService.hasEditedThumbnail(for: image.url)
         )
+        _thumbnailOrientation = State(initialValue: seeded != nil ? image.exifOrientation : nil)
     }
 
-    /// Re-render when the image or its Develop settings change, like the browser grid.
+    /// Re-render when the image, its orientation, or its Develop settings change, like the browser grid.
     private struct ThumbnailRequest: Equatable {
         let url: URL
         let settings: CameraRawSettings?
+        let exifOrientation: Int
     }
 
     private var tileWidth: CGFloat {
@@ -136,17 +139,25 @@ struct EditFilmstripItemView: View {
                 .frame(width: width)
                 .help(image.filename)
         }
-        .task(id: ThumbnailRequest(url: image.url, settings: image.cameraRawSettings)) {
+        .task(id: ThumbnailRequest(
+            url: image.url,
+            settings: image.cameraRawSettings,
+            exifOrientation: image.exifOrientation
+        )) {
             let url = image.url
             let orientation = image.exifOrientation
             guard let settings = image.cameraRawSettings, !settings.isEmpty else {
-                if thumbnailURL == url, thumbnail != nil, !thumbnailWasEdited {
+                if thumbnailURL == url,
+                   thumbnail != nil,
+                   !thumbnailWasEdited,
+                   thumbnailOrientation == orientation {
                     return
                 }
                 if let cached = thumbnailService.thumbnail(for: url, preferOriginal: true) {
                     thumbnail = cached
                     thumbnailURL = url
                     thumbnailWasEdited = false
+                    thumbnailOrientation = orientation
                     return
                 }
                 let original = await thumbnailService.loadThumbnail(for: url)
@@ -154,6 +165,7 @@ struct EditFilmstripItemView: View {
                 thumbnail = original
                 thumbnailURL = url
                 thumbnailWasEdited = false
+                thumbnailOrientation = original != nil ? orientation : nil
                 return
             }
             // Show the cached or original thumbnail first only when nothing for this image is on
@@ -163,12 +175,14 @@ struct EditFilmstripItemView: View {
                     thumbnail = cached
                     thumbnailURL = url
                     thumbnailWasEdited = thumbnailService.hasEditedThumbnail(for: url)
+                    thumbnailOrientation = orientation
                 } else {
                     let original = await thumbnailService.loadThumbnail(for: url)
                     guard !Task.isCancelled else { return }
                     thumbnail = original
                     thumbnailURL = url
                     thumbnailWasEdited = false
+                    thumbnailOrientation = original != nil ? orientation : nil
                 }
             }
             let edited = await thumbnailService.renderEditedThumbnail(
@@ -178,6 +192,7 @@ struct EditFilmstripItemView: View {
             thumbnail = edited
             thumbnailURL = url
             thumbnailWasEdited = true
+            thumbnailOrientation = orientation
         }
     }
 }

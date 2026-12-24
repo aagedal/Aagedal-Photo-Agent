@@ -132,6 +132,30 @@ struct DevelopComparisonRenderCoordinatorTests {
         #expect(renderedTokens == ["frame-1", "frame-3-latest"])
     }
 
+    @Test("cancelRender rejects late pixels and errors from an in-flight interactive render")
+    func cancelRenderRejectsLateInteractiveResults() async throws {
+        let coordinator = DevelopComparisonRenderCoordinator(renderDelay: .zero)
+        coordinator.openImageComparison(target: ImageFile(url: URL(fileURLWithPath: "/tmp/right.jpg")))
+
+        coordinator.renderImageInteractive {
+            try? await Task.sleep(for: .milliseconds(60))
+            return renderedSource(token: "stale-interactive")
+        }
+        await Task.yield()
+        coordinator.cancelRender()
+
+        coordinator.renderImageInteractive {
+            renderedSource(token: "fresh-interactive")
+        }
+
+        try await eventually {
+            coordinator.liveSource?.source.representation.renderToken == "fresh-interactive"
+        }
+        try await Task.sleep(for: .milliseconds(80))
+        #expect(coordinator.liveSource?.source.representation.renderToken == "fresh-interactive")
+        #expect(coordinator.errorMessage == nil)
+    }
+
     @Test("Develop comparison baseline normalizes RAW HDR headroom and native HDR mode identically to Develop")
     func developComparisonBaselineMatchesDevelopPipeline() throws {
         // Unedited SDR RAW still needs a non-nil CameraRawSettings with sourceHasHDRHeadroom

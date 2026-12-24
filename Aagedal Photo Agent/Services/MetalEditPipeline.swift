@@ -2500,6 +2500,14 @@ final class MetalEditPipeline: @unchecked Sendable {
                 anonymizerMaskIndices: []
             ))
             let ptr = buffer.contents().bindMemory(to: EditParams.self, capacity: 1)
+            let existing = ptr.pointee
+            params.scale = existing.scale
+            params.drawableSize = existing.drawableSize
+            if let texSize = sourceTextureSize, texSize.width > 0, texSize.height > 0 {
+                params.sourceSize = SIMD2<Float>(Float(texSize.width), Float(texSize.height))
+            } else {
+                params.sourceSize = existing.sourceSize
+            }
             ptr.pointee = params
             ptr.pointee.gamutClipMode = liveState.gamutClipMode
             ptr.pointee.viewportOrigin = viewport.origin
@@ -2866,6 +2874,14 @@ final class MetalEditPipeline: @unchecked Sendable {
         }
 
         let ptr = buffer.contents().bindMemory(to: EditParams.self, capacity: 1)
+        let existing = ptr.pointee
+        params.scale = existing.scale
+        params.drawableSize = existing.drawableSize
+        if let texSize = sourceTextureSize, texSize.width > 0, texSize.height > 0 {
+            params.sourceSize = SIMD2<Float>(Float(texSize.width), Float(texSize.height))
+        } else {
+            params.sourceSize = existing.sourceSize
+        }
         ptr.pointee = params
         ptr.pointee.gamutClipMode = liveState.gamutClipMode
         ptr.pointee.viewportOrigin = viewport.origin
@@ -4174,6 +4190,9 @@ final class MetalEditPipeline: @unchecked Sendable {
         snapshotParams.sourceSize = SIMD2<Float>(Float(source.width), Float(source.height))
         snapshotParams.drawableSize = SIMD2<Float>(Float(outputWidth), Float(outputHeight))
         snapshotParams.useNearestNeighbor = 0
+        snapshotParams.maskOverlayIndex = -1
+        snapshotParams.maskOverlayOpacity = 0
+        snapshotParams.maskOverlayMode = 0
 
         if let displayCrop {
             let left = min(displayCrop.left ?? 0, displayCrop.right ?? 1)

@@ -2274,16 +2274,22 @@ struct DevelopTransientPreviewCoordinatorTests {
         #expect(released?.localAdjustments?[1].enabled == true)
     }
 
-    @Test("global mute preserves masks and HDR mode but strips global adjustments")
+    @Test("global mute preserves masks, watermarks, layer order, crop, and HDR mode but strips global adjustments")
     func globalMuteProjectsMasksOnly() {
         let coordinator = DevelopTransientPreviewCoordinator()
         let mask = MaskAdjustment(name: "Local", exposure: 0.75)
+        let watermark = WatermarkLayer(libraryAssetID: UUID())
+        let crop = CameraRawCrop(top: 0.1, left: 0.15, bottom: 0.9, right: 0.85, angle: 1.5, hasCrop: true)
+        let order: [LayerRef] = [.mask(mask.id), .global, .watermark(watermark.id)]
         var editable = CameraRawSettings()
         editable.whiteBalance = "Custom"
         editable.exposure2012 = 2
         editable.sharpness = 40
         editable.hdrEditMode = 1
+        editable.crop = crop
         editable.localAdjustments = [mask]
+        editable.watermarkLayers = [watermark]
+        editable.layerOrder = order
 
         #expect(coordinator.beginLayerMute(maskIndex: nil))
         let projected = coordinator.settingsForPipeline(
@@ -2296,6 +2302,9 @@ struct DevelopTransientPreviewCoordinatorTests {
         #expect(projected?.exposure2012 == nil)
         #expect(projected?.sharpness == nil)
         #expect(projected?.localAdjustments == [mask])
+        #expect(projected?.watermarkLayers == [watermark])
+        #expect(projected?.layerOrder == order)
+        #expect(projected?.crop == crop)
         #expect(projected?.hdrEditMode == 1)
         #expect(projected?.sourceHasHDRHeadroom == true)
     }
@@ -3022,18 +3031,25 @@ struct DevelopCleanFeedPublicationCoordinatorTests {
         settings.exposure2012 = 1
         settings.anonymizer = AnonymizerSettings(amount: 80, blackOut: nil)
         var blur = MaskAdjustment()
+        blur.exposure = 1.5
         blur.anonymizer = AnonymizerSettings(amount: 100, blackOut: nil)
-        settings.localAdjustments = [blur]
+        var nonRedacting = MaskAdjustment()
+        nonRedacting.exposure = 0.8
+        settings.localAdjustments = [blur, nonRedacting]
 
         preview.beginDevelopMute()
         #expect(preview.isTransientComparisonActive)
         let muted = preview.settingsForPipeline(settings, isRawSource: false, sectionMutes: .init())
-        #expect(muted?.localAdjustments == nil, "the editor's mute drops the masks")
+        #expect(muted?.exposure2012 == nil, "the editor's mute drops global exposure")
+        #expect(muted?.localAdjustments?.count == 1, "the editor's mute drops non-redacting masks while keeping active Anonymizer redactions")
+        #expect(muted?.localAdjustments?.first?.anonymizer == blur.anonymizer)
+        #expect(muted?.localAdjustments?.first?.exposure == nil, "the editor's mute strips tonal edits from preserved redaction masks")
         let held = preview.settingsForPipelineIgnoringTransientComparisons(
             settings, isRawSource: false, sectionMutes: .init()
         )
         #expect(held?.hasActiveRedaction == true)
         #expect(held?.exposure2012 == 1)
+        #expect(held?.localAdjustments?.count == 2)
         preview.endDevelopMute()
 
         #expect(preview.beginLayerMute(maskIndex: nil))
@@ -3980,6 +3996,73 @@ extension DevelopInteractionBehaviorTests {
         #expect(applied.filmEmulation?.vignette == -35)
     }
 
+    @Test("Multi-select single-channel HSL reset to zero preserves other HSL channels on peer photos")
+    func multiSelectSingleChannelHSLResetPreservesOtherChannels() throws {
+        var before = CameraRawSettings()
+        before.hslAdjustments = HSLAdjustments(red: HSLColorAdjustment(saturation: 25))
+        var after = before
+        after.hslAdjustments = nil
+
+        let patch = DevelopMultiSelectGlobalPatch.diff(from: before, to: after)
+        #expect(!patch.resetsAllHSL)
+        #expect(patch.hslRed.saturation == .set(nil))
+        #expect(patch.hslRed.luminance == .unchanged)
+        #expect(patch.hslBlue.isEmpty)
+
+        var peer = CameraRawSettings()
+        peer.hslAdjustments = HSLAdjustments(
+            red: HSLColorAdjustment(saturation: 40, luminance: -15),
+            blue: HSLColorAdjustment(saturation: 30, hueShift: 10)
+        )
+
+        let applied = try #require(patch.applying(to: peer, isRaw: true))
+        #expect(applied.hslAdjustments?.red?.saturation == nil)
+        #expect(applied.hslAdjustments?.red?.luminance == -15)
+        #expect(applied.hslAdjustments?.blue?.saturation == 30)
+        #expect(applied.hslAdjustments?.blue?.hueShift == 10)
+    }
+
+    @Test("Multi-select reset patches merged with subsequent field patches apply both")
+    func multiSelectResetMergedWithFieldPatchesAppliesBoth() throws {
+        var peer = CameraRawSettings(
+            whiteBalance: "Custom",
+            temperature: 6500,
+            exposure2012: 1.2,
+            contrast2012: 30,
+            saturation: 20,
+            hslAdjustments: HSLAdjustments(
+                red: HSLColorAdjustment(saturation: -20, luminance: 10),
+                blue: HSLColorAdjustment(saturation: 35)
+            )
+        )
+        let mask = MaskAdjustment(name: "Local", exposure: 0.5)
+        peer.localAdjustments = [mask]
+
+        var globalResetThenExposure = DevelopMultiSelectGlobalPatch.globalReset
+        var exposureOnly = DevelopMultiSelectGlobalPatch()
+        exposureOnly.exposure2012 = .set(0.45)
+        globalResetThenExposure.merge(exposureOnly)
+
+        let afterGlobalReset = try #require(globalResetThenExposure.applying(to: peer, isRaw: true))
+        #expect(afterGlobalReset.exposure2012 == 0.45)
+        #expect(afterGlobalReset.contrast2012 == nil)
+        #expect(afterGlobalReset.saturation == nil)
+        #expect(afterGlobalReset.temperature == nil)
+        #expect(afterGlobalReset.hslAdjustments == nil)
+        #expect(afterGlobalReset.localAdjustments == [mask])
+
+        var hslResetThenRed = DevelopMultiSelectGlobalPatch.resetHSL
+        var redPatch = DevelopMultiSelectGlobalPatch()
+        redPatch.hslRed.saturation = .set(18)
+        hslResetThenRed.merge(redPatch)
+
+        let afterHSLReset = try #require(hslResetThenRed.applying(to: peer, isRaw: true))
+        #expect(afterHSLReset.hslAdjustments?.red?.saturation == 18)
+        #expect(afterHSLReset.hslAdjustments?.red?.luminance == nil)
+        #expect(afterHSLReset.hslAdjustments?.blue == nil)
+        #expect(afterHSLReset.contrast2012 == 30)
+    }
+
     @Test("Multi-select White Balance respects RAW vs JPEG and preserves untouched tint on temperature reset")
     func multiSelectWhiteBalanceMixedRawAndJPEG() throws {
         // RAW Kelvin change should update RAW targets without injecting Kelvin into JPEGs.
@@ -4078,6 +4161,40 @@ extension DevelopInteractionBehaviorTests {
         #expect(session.canRedoFromMenu)
         session.redo()
         #expect(value == 42)
+    }
+
+    @Test("Coalesced recordMutation folding back to original state bumps historyRevision")
+    @MainActor
+    func coalescedMutationNoOpBumpsHistoryRevision() {
+        let session = DevelopPersistenceSessionCoordinator()
+        session.beginWorkspace()
+        session.beginImageSession(URL(fileURLWithPath: "/tmp/coalesce.arw"))
+
+        let initial: CameraRawSettings? = nil
+        let adjusted = CameraRawSettings(exposure2012: 0.75)
+
+        session.recordMutation(
+            before: initial,
+            after: adjusted,
+            editsNamedVersion: false,
+            actionName: "Exposure",
+            coalescesWithPrevious: false
+        ) { _, _ in }
+
+        let revisionAfterFirst = session.historyRevision
+        #expect(session.canUndoFromMenu)
+
+        session.recordMutation(
+            before: adjusted,
+            after: initial,
+            editsNamedVersion: false,
+            actionName: "Exposure",
+            coalescesWithPrevious: true
+        ) { _, _ in }
+
+        #expect(session.historyRevision > revisionAfterFirst)
+        #expect(!session.canUndoFromMenu)
+        #expect(!session.canRedoFromMenu)
     }
 
     @Test("Develop filmstrip tile width matches aspect ratio for vertical, square, horizontal, and extreme panoramas")

@@ -5722,7 +5722,7 @@ struct BrushRasterizationTests {
         #expect(source.contains("private struct StableMetalHandle<Resource>: @unchecked Sendable"))
         for declaration in [
             "nonisolated private let paramsBufferHandle: StableMetalHandle<MTLBuffer?>",
-            "nonisolated private let lutTextureHandle: StableMetalHandle<MTLTexture>",
+            "nonisolated private let lutTextureRing: LUTTextureRingBuffer",
             "nonisolated private let identityLutTextureHandle: StableMetalHandle<MTLTexture>",
             "nonisolated private let maskBufferHandle: StableMetalHandle<MTLBuffer?>",
             "nonisolated private let hslBufferHandle: StableMetalHandle<MTLBuffer?>",

@@ -252,6 +252,7 @@ nonisolated enum DevelopSettingsMutation {
 private enum PendingDevelopNavigation {
     case select(URL, modifiers: NSEvent.ModifierFlags)
     case adjacent(forward: Bool)
+    case comparisonFocus(ImageFile)
     case exit
 }
 
@@ -403,6 +404,7 @@ struct EditWorkspaceView: View {
     @State private var pendingMultiSelectActionName: String?
     @State private var multiSelectAnchorLoadTask: Task<Void, Never>?
     @State private var multiSelectPersistenceTask: Task<Void, Never>?
+    @State private var multiSelectPersistenceGeneration: UInt64 = 0
     @State private var wasMultiImageDevelopEdit = false
     /// Suppresses `closeDevelopComparison()` during an in-comparison pane focus switch so
     /// clicking another photo inside Compare keeps Compare open while retargeting the inspector.
@@ -1032,6 +1034,7 @@ struct EditWorkspaceView: View {
                 restorableDevelopBackup = nil
                 if isSwitchingComparisonFocus {
                     isSwitchingComparisonFocus = false
+                    developComparison.cancelRender()
                 } else {
                     closeDevelopComparison()
                 }
@@ -3289,6 +3292,12 @@ struct EditWorkspaceView: View {
         reason: DevelopVersionFlushReason
     ) async -> DevelopVersionFlushOutcome {
         finishPrimaryDevelopControls()
+        while let pendingMultiSelectTask = multiSelectPersistenceTask {
+            await pendingMultiSelectTask.value
+            if multiSelectPersistenceTask == pendingMultiSelectTask {
+                break
+            }
+        }
         // Leaving the photo or Develop accepts a failed edit that has a backup copy.
         do { try await DevelopPrimaryLifecycleCoordinator.shared.flush(allowingBackedUp: reason != .applicationTermination) }
         catch {
@@ -3461,6 +3470,8 @@ struct EditWorkspaceView: View {
             requestDevelopImageSelection(url, modifiers: modifiers)
         case .adjacent(let forward):
             requestAdjacentDevelopImage(forward: forward)
+        case .comparisonFocus(let image):
+            focusComparisonImage(image)
         case .exit:
             requestEditWorkspaceExit()
         }
@@ -4799,11 +4810,25 @@ struct EditWorkspaceView: View {
         guard isDevelopComparisonActive,
               developVersionComparisonTarget == nil,
               image.url != selectedImageURL else { return }
+        developComparison.cancelRender()
+        guard !developVersionSession.hasTransition else {
+            pendingDevelopNavigation = .comparisonFocus(image)
+            return
+        }
         if canEditSingleImage, isSelectedImageMetadataReady, metadataViewModel.hasChanges {
             commitEditAdjustments()
         }
-        isSwitchingComparisonFocus = true
-        browserViewModel.applySelection(ids: [image.url], active: image.url)
+        let targetURL = image.url
+        startDevelopTransition {
+            let outcome = await flushActiveDevelopVersion(reason: .imageNavigation)
+            guard !Task.isCancelled, outcome == .succeeded else { return }
+            guard isDevelopComparisonActive,
+                  developVersionComparisonTarget == nil,
+                  selectedImageURL != targetURL,
+                  browserViewModel.urlToImageIndex[targetURL] != nil else { return }
+            isSwitchingComparisonFocus = true
+            browserViewModel.applySelection(ids: [targetURL], active: targetURL)
+        }
     }
 
     private func beginDevelopVersionComparison(with target: DevelopVersionComparisonTarget) {
@@ -4886,7 +4911,13 @@ struct EditWorkspaceView: View {
                 || (liveSettings?.hdrEditMode == nil && current.isNativeHDR)
             let dynamicRange: ComparisonDynamicRange = effectiveIsHDR ? .hdr : .sdr
             let rendersRedaction = liveSettings?.hasActiveRedaction == true
+            let expectedSourceRevision = pipeline.sourceTextureRevision
             let renderSnapshot: @MainActor () async throws -> ComparisonRenderedSource = {
+                guard selectedImageURL == current.url,
+                      previewSession.activeImageURL == current.url,
+                      pipeline.sourceTextureRevision == expectedSourceRevision else {
+                    throw CancellationError()
+                }
                 pipeline.updateParams(liveSettings)
                 guard let cgImage = pipeline.renderLiveSnapshotCGImage(
                     crop: liveSettings?.crop,
@@ -9509,6 +9540,7 @@ struct EditWorkspaceView: View {
         guard !anchor.developSettingsLoaded else { return }
         let anchorURL = anchor.url
         let expectedKey = multiSelectSelectionKey
+        let expectedGeneration = multiSelectPersistenceGeneration
         let readService = SwiftExifReadService()
         multiSelectAnchorLoadTask = Task {
             let loaded = await DevelopMultiSelectGlobalPersistence.loadEffectiveSettings(
@@ -9518,6 +9550,7 @@ struct EditWorkspaceView: View {
             guard !Task.isCancelled else { return }
             guard isMultiImageDevelopEdit,
                   multiSelectSelectionKey == expectedKey,
+                  multiSelectPersistenceGeneration == expectedGeneration,
                   selectedImageURL == anchorURL else { return }
             browserViewModel.updateImagesInPlace([anchorURL]) { image in
                 image.cameraRawSettings = loaded
@@ -9537,6 +9570,10 @@ struct EditWorkspaceView: View {
     ) {
         let targets = editableSelectedImages
         guard targets.count > 1, !patch.isEmpty else { return }
+        multiSelectAnchorLoadTask?.cancel()
+        multiSelectAnchorLoadTask = nil
+        multiSelectPersistenceGeneration &+= 1
+        let generation = multiSelectPersistenceGeneration
         let targetURLs = targets.map(\.url)
         let targetURLSet = Set(targetURLs)
         let anchorURL = selectedImageURL
@@ -9575,10 +9612,18 @@ struct EditWorkspaceView: View {
         persistenceSession.recordMultiSelectMutation(
             actionName: actionName,
             undo: { [self] in
-                restoreMultiSelectSnapshots(snapshots.beforeByURL, actionName: "Undid \(actionName)")
+                restoreMultiSelectSnapshots(
+                    snapshots,
+                    restoreBefore: true,
+                    actionName: "Undid \(actionName)"
+                )
             },
             redo: { [self] in
-                restoreMultiSelectSnapshots(snapshots.afterByURL, actionName: "Redid \(actionName)")
+                restoreMultiSelectSnapshots(
+                    snapshots,
+                    restoreBefore: false,
+                    actionName: "Redid \(actionName)"
+                )
             }
         )
 
@@ -9602,24 +9647,34 @@ struct EditWorkspaceView: View {
                 snapshots: snapshots,
                 rollbackTo: beforeByURL,
                 anchorURL: anchorURL,
-                actionName: actionName
+                actionName: actionName,
+                generation: generation
             )
+            if generation == multiSelectPersistenceGeneration {
+                multiSelectPersistenceTask = nil
+            }
         }
     }
 
     private func restoreMultiSelectSnapshots(
-        _ targetSettingsByURL: [URL: CameraRawSettings?],
+        _ snapshots: DevelopMultiSelectUndoSnapshots,
+        restoreBefore: Bool,
         actionName: String
     ) {
-        guard !targetSettingsByURL.isEmpty else { return }
-        let targetURLs = Array(targetSettingsByURL.keys)
+        let optimisticTargetByURL = restoreBefore ? snapshots.beforeByURL : snapshots.afterByURL
+        guard !optimisticTargetByURL.isEmpty else { return }
+        multiSelectAnchorLoadTask?.cancel()
+        multiSelectAnchorLoadTask = nil
+        multiSelectPersistenceGeneration &+= 1
+        let generation = multiSelectPersistenceGeneration
+        let targetURLs = Array(optimisticTargetByURL.keys)
         let anchorURL = selectedImageURL
 
         var previousByURL: [URL: CameraRawSettings?] = [:]
         browserViewModel.updateImagesInPlace(Set(targetURLs)) { image in
             let url = image.url
             previousByURL[url] = image.cameraRawSettings
-            var restored = targetSettingsByURL[url] ?? nil
+            var restored = optimisticTargetByURL[url] ?? nil
             if url == anchorURL, let asShot = whiteBalanceSession.asShotNeutral {
                 restored?.asShotNeutralTemperature = Double(asShot.temperature)
                 restored?.asShotNeutralTint = Double(asShot.tint)
@@ -9633,19 +9688,52 @@ struct EditWorkspaceView: View {
             browserViewModel.fullScreenImageCache.invalidateEditedImage(for: url)
         }
         persistenceSession.recordPublishedSettingsChanges(for: targetURLs)
-        if let anchorURL, targetSettingsByURL.keys.contains(anchorURL) {
-            multiSelectAnchorSettings = targetSettingsByURL[anchorURL] ?? nil
+        if let anchorURL, optimisticTargetByURL.keys.contains(anchorURL) {
+            multiSelectAnchorSettings = optimisticTargetByURL[anchorURL] ?? nil
         }
 
         showCopyPasteFeedback("\(actionName) (\(targetURLs.count) photos)")
 
-        let orderedSnapshots = targetURLs.map { (url: $0, settings: targetSettingsByURL[$0] ?? nil) }
         let readService = SwiftExifReadService()
         let writeEngine = browserViewModel.writeEngine
         let allowsCredentialedEmbed = MetadataWritePreset.current == .simple
         let previousTask = multiSelectPersistenceTask
         multiSelectPersistenceTask = Task {
             await previousTask?.value
+            let refinedTargetByURL = restoreBefore ? snapshots.beforeByURL : snapshots.afterByURL
+            let refinedURLs = Array(refinedTargetByURL.keys)
+            let orderedSnapshots = refinedURLs.map { (url: $0, settings: refinedTargetByURL[$0] ?? nil) }
+
+            if generation == multiSelectPersistenceGeneration {
+                var changedURLs: [URL] = []
+                browserViewModel.updateImagesInPlace(Set(refinedURLs)) { image in
+                    guard let refined = refinedTargetByURL[image.url] else { return }
+                    var resolved = refined
+                    if image.url == anchorURL, let asShot = whiteBalanceSession.asShotNeutral {
+                        resolved?.asShotNeutralTemperature = Double(asShot.temperature)
+                        resolved?.asShotNeutralTint = Double(asShot.tint)
+                    }
+                    if image.cameraRawSettings != resolved {
+                        image.cameraRawSettings = resolved
+                        image.hasDevelopEdits = resolved?.hasEffectiveEdits == true
+                        image.hasCropEdits = resolved?.crop?.isEffectiveCrop == true
+                        changedURLs.append(image.url)
+                    }
+                }
+                for url in changedURLs {
+                    browserViewModel.thumbnailService.invalidateEditedThumbnail(for: url)
+                    browserViewModel.fullScreenImageCache.invalidateEditedImage(for: url)
+                }
+                if let anchorURL,
+                   changedURLs.contains(anchorURL),
+                   isMultiImageDevelopEdit,
+                   selectedImageURL == anchorURL,
+                   pendingMultiSelectPatch.isEmpty,
+                   let resolvedAnchor = refinedTargetByURL[anchorURL] {
+                    multiSelectAnchorSettings = resolvedAnchor
+                }
+            }
+
             let outcome = await DevelopMultiSelectGlobalPersistence.persistSnapshots(
                 orderedSnapshots,
                 readService: readService,
@@ -9657,8 +9745,12 @@ struct EditWorkspaceView: View {
                 snapshots: nil,
                 rollbackTo: previousByURL,
                 anchorURL: anchorURL,
-                actionName: actionName
+                actionName: actionName,
+                generation: generation
             )
+            if generation == multiSelectPersistenceGeneration {
+                multiSelectPersistenceTask = nil
+            }
         }
     }
 
@@ -9667,7 +9759,8 @@ struct EditWorkspaceView: View {
         snapshots: DevelopMultiSelectUndoSnapshots?,
         rollbackTo previousByURL: [URL: CameraRawSettings?],
         anchorURL: URL?,
-        actionName: String
+        actionName: String,
+        generation: UInt64
     ) {
         if let snapshots {
             for (url, diskBefore) in outcome.beforeByURL {
@@ -9678,57 +9771,63 @@ struct EditWorkspaceView: View {
             }
         }
 
-        let mergedURLs = Set(outcome.mergedByURL.keys)
-        if !mergedURLs.isEmpty {
-            var changedURLs: [URL] = []
-            browserViewModel.updateImagesInPlace(mergedURLs) { image in
-                guard let diskMerged = outcome.mergedByURL[image.url] else { return }
-                var resolved = diskMerged
-                if image.url == anchorURL, let asShot = whiteBalanceSession.asShotNeutral {
-                    resolved?.asShotNeutralTemperature = Double(asShot.temperature)
-                    resolved?.asShotNeutralTint = Double(asShot.tint)
+        let isLatestGeneration = (generation == multiSelectPersistenceGeneration)
+
+        if isLatestGeneration {
+            let mergedURLs = Set(outcome.mergedByURL.keys)
+            if !mergedURLs.isEmpty {
+                var changedURLs: [URL] = []
+                browserViewModel.updateImagesInPlace(mergedURLs) { image in
+                    guard let diskMerged = outcome.mergedByURL[image.url] else { return }
+                    var resolved = diskMerged
+                    if image.url == anchorURL, let asShot = whiteBalanceSession.asShotNeutral {
+                        resolved?.asShotNeutralTemperature = Double(asShot.temperature)
+                        resolved?.asShotNeutralTint = Double(asShot.tint)
+                    }
+                    if image.cameraRawSettings != resolved {
+                        image.cameraRawSettings = resolved
+                        image.hasDevelopEdits = resolved?.hasEffectiveEdits == true
+                        image.hasCropEdits = resolved?.crop?.isEffectiveCrop == true
+                        changedURLs.append(image.url)
+                    }
+                    image.developSettingsLoaded = true
                 }
-                if image.cameraRawSettings != resolved {
-                    image.cameraRawSettings = resolved
-                    image.hasDevelopEdits = resolved?.hasEffectiveEdits == true
-                    image.hasCropEdits = resolved?.crop?.isEffectiveCrop == true
-                    changedURLs.append(image.url)
+                for url in changedURLs {
+                    browserViewModel.thumbnailService.invalidateEditedThumbnail(for: url)
+                    browserViewModel.fullScreenImageCache.invalidateEditedImage(for: url)
                 }
-                image.developSettingsLoaded = true
-            }
-            for url in changedURLs {
-                browserViewModel.thumbnailService.invalidateEditedThumbnail(for: url)
-                browserViewModel.fullScreenImageCache.invalidateEditedImage(for: url)
-            }
-            if let anchorURL,
-               changedURLs.contains(anchorURL),
-               isMultiImageDevelopEdit,
-               selectedImageURL == anchorURL,
-               pendingMultiSelectPatch.isEmpty,
-               let resolvedAnchor = outcome.mergedByURL[anchorURL] {
-                multiSelectAnchorSettings = resolvedAnchor
+                if let anchorURL,
+                   changedURLs.contains(anchorURL),
+                   isMultiImageDevelopEdit,
+                   selectedImageURL == anchorURL,
+                   pendingMultiSelectPatch.isEmpty,
+                   let resolvedAnchor = outcome.mergedByURL[anchorURL] {
+                    multiSelectAnchorSettings = resolvedAnchor
+                }
             }
         }
 
         let failedURLs = Set(outcome.failures.keys)
         if !failedURLs.isEmpty {
-            browserViewModel.updateImagesInPlace(failedURLs) { image in
-                guard let previous = previousByURL[image.url] else { return }
-                image.cameraRawSettings = previous
-                image.hasDevelopEdits = previous?.hasEffectiveEdits == true
-                image.hasCropEdits = previous?.crop?.isEffectiveCrop == true
-            }
-            for url in failedURLs {
-                browserViewModel.thumbnailService.invalidateEditedThumbnail(for: url)
-                browserViewModel.fullScreenImageCache.invalidateEditedImage(for: url)
-            }
-            if let anchorURL,
-               failedURLs.contains(anchorURL),
-               isMultiImageDevelopEdit,
-               selectedImageURL == anchorURL,
-               pendingMultiSelectPatch.isEmpty,
-               let previousAnchor = previousByURL[anchorURL] {
-                multiSelectAnchorSettings = previousAnchor
+            if isLatestGeneration {
+                browserViewModel.updateImagesInPlace(failedURLs) { image in
+                    guard let previous = previousByURL[image.url] else { return }
+                    image.cameraRawSettings = previous
+                    image.hasDevelopEdits = previous?.hasEffectiveEdits == true
+                    image.hasCropEdits = previous?.crop?.isEffectiveCrop == true
+                }
+                for url in failedURLs {
+                    browserViewModel.thumbnailService.invalidateEditedThumbnail(for: url)
+                    browserViewModel.fullScreenImageCache.invalidateEditedImage(for: url)
+                }
+                if let anchorURL,
+                   failedURLs.contains(anchorURL),
+                   isMultiImageDevelopEdit,
+                   selectedImageURL == anchorURL,
+                   pendingMultiSelectPatch.isEmpty,
+                   let previousAnchor = previousByURL[anchorURL] {
+                    multiSelectAnchorSettings = previousAnchor
+                }
             }
             let failedNames = failedURLs.map(\.lastPathComponent).sorted().joined(separator: ", ")
             showCopyPasteFeedback("\(actionName): failed on \(failedURLs.count) photo(s) (\(failedNames))")
@@ -10098,6 +10197,9 @@ struct EditWorkspaceView: View {
         var previousState: [URL: (settings: CameraRawSettings?, hasDevelopEdits: Bool, hasCropEdits: Bool)] = [:]
         var skippedLayers = 0
         var pastedURLs: [URL] = []
+        let anchorURL = selectedImageURL
+        var pastedAnchorSettings: CameraRawSettings?
+        var updatedAnchor = false
         browserViewModel.updateImagesInPlace(urls) { image in
             let url = image.url
             previousState[url] = (image.cameraRawSettings, image.hasDevelopEdits, image.hasCropEdits)
@@ -10111,24 +10213,44 @@ struct EditWorkspaceView: View {
             if includeCrop, cameraRaw.crop?.isEffectiveCrop == true {
                 image.hasCropEdits = true
             }
+            if url == anchorURL {
+                pastedAnchorSettings = image.cameraRawSettings
+                updatedAnchor = true
+            }
             pastedURLs.append(url)
         }
         for url in pastedURLs {
             browserViewModel.thumbnailService.invalidateEditedThumbnail(for: url)
             browserViewModel.fullScreenImageCache.invalidateEditedImage(for: url)
         }
+        if isMultiImageDevelopEdit, updatedAnchor {
+            multiSelectAnchorLoadTask?.cancel()
+            multiSelectAnchorLoadTask = nil
+            multiSelectPersistenceGeneration &+= 1
+            multiSelectAnchorSettings = pastedAnchorSettings
+        }
         persistenceSession.recordPublishedSettingsChanges(for: pastedURLs)
         @MainActor func restorePreviousState(of failedURLs: some Sequence<URL>) {
             let restoredURLs = failedURLs.filter { previousState[$0] != nil }
+            let currentAnchorURL = selectedImageURL
+            var restoredAnchorSettings: CameraRawSettings?
+            var restoredAnchor = false
             browserViewModel.updateImagesInPlace(restoredURLs) { image in
                 guard let previous = previousState[image.url] else { return }
                 image.cameraRawSettings = previous.settings
                 image.hasDevelopEdits = previous.hasDevelopEdits
                 image.hasCropEdits = previous.hasCropEdits
+                if image.url == currentAnchorURL {
+                    restoredAnchorSettings = image.cameraRawSettings
+                    restoredAnchor = true
+                }
             }
             for url in restoredURLs {
                 browserViewModel.thumbnailService.invalidateEditedThumbnail(for: url)
                 browserViewModel.fullScreenImageCache.invalidateEditedImage(for: url)
+            }
+            if isMultiImageDevelopEdit, restoredAnchor {
+                multiSelectAnchorSettings = restoredAnchorSettings
             }
         }
 
@@ -10706,6 +10828,7 @@ struct EditWorkspaceView: View {
         // the photo instead of toggling brush erase mode.
         if isKeyDown, chars == "x", modifiers.isDisjoint(with: [.command, .option, .control]),
            !inputState.textEditorOwnsInput, !inputState.imeHasMarkedText,
+           !isDevelopComparisonActive,
            canEditSingleImage, isBrushPainting || selectedMaskIsBrush {
             if !event.isARepeat {
                 maskInteraction.brushErase.toggle()
@@ -10784,7 +10907,7 @@ struct EditWorkspaceView: View {
                 NSCursor.arrow.set()
                 return nil
             }
-            guard isKeyDown, !isTextFieldActive(), !showCropControls else { return event }
+            guard isKeyDown, !isTextFieldActive(), !showCropControls, !isDevelopComparisonActive else { return event }
             isSpaceHandToolActive = true
             if isCursorOverPreview { NSCursor.openHand.set() }
             return nil
@@ -10876,7 +10999,7 @@ struct EditWorkspaceView: View {
 
         // C — toggle crop controls
         if chars == "c" && modifiers.isDisjoint(with: [.command, .option, .control]) {
-            guard canEditSingleImage else { return event }
+            guard canEditSingleImage, !isDevelopComparisonActive else { return event }
             guard isSelectedImageMetadataReady else { return nil }
             toggleCropControls()
             return nil
@@ -10886,7 +11009,7 @@ struct EditWorkspaceView: View {
         // Photoshop-style convention (the brush mask tool is bare "B", below);
         // Cmd+J still works too (menu item).
         if chars == "j" && modifiers.isDisjoint(with: [.command, .option, .control]) {
-            guard canEditSingleImage else { return event }
+            guard canEditSingleImage, !isDevelopComparisonActive else { return event }
             // Crop mode owns the image; finish or cancel it before using another tool.
             guard isSelectedImageMetadataReady, !showCropControls else { return nil }
             addNewMask(center: maskCenterUnderCursor())
@@ -10896,7 +11019,7 @@ struct EditWorkspaceView: View {
         // B — toggle the freeform brush paint tool (Photoshop convention). Turning it on
         // deselects the WB eyedropper so the two drag-driven tools don't fight over the mouse.
         if chars == "b" && modifiers.isDisjoint(with: [.command, .option, .control]) {
-            guard canEditSingleImage else { return event }
+            guard canEditSingleImage, !isDevelopComparisonActive else { return event }
             guard !showCropControls else { return nil }
             maskInteraction.toggleBrushPainting()
             if isBrushPainting { whiteBalanceSession.deactivatePicker() }
@@ -10957,7 +11080,7 @@ struct EditWorkspaceView: View {
 
         // Z key — toggle zoom fit / 100%
         if chars == "z" && modifiers.isDisjoint(with: [.command, .option, .control]) {
-            guard !showCropControls else { return event }
+            guard !showCropControls, !isDevelopComparisonActive else { return event }
             toggleEditZoom()
             return nil
         }
