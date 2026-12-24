@@ -1067,7 +1067,7 @@ nonisolated enum EditedImageRenderer {
             ) else {
                 throw RenderError.encodeFailed
             }
-            try writeTIFF(cgImage: cgImage, to: tempTIFF, compression: .none)
+            try writeTIFF(cgImage: cgImage, to: tempTIFF, compression: TIFFCompression.none)
             try await writeAtomicallyAsync(to: destURL) { stagedURL in
                 try await FFmpegService.encodeAVIF(
                     input: tempTIFF.path,
@@ -1120,7 +1120,7 @@ nonisolated enum EditedImageRenderer {
             guard let cgImage = ctx.createCGImage(ciImage, from: ciImage.extent, format: .RGBA8, colorSpace: colorSpace) else {
                 throw RenderError.encodeFailed
             }
-            try writeTIFF(cgImage: cgImage, to: tempTIFF, compression: .none)
+            try writeTIFF(cgImage: cgImage, to: tempTIFF, compression: TIFFCompression.none)
             try await writeAtomicallyAsync(to: destURL) { stagedURL in
                 try await FFmpegService.encodeJXL(
                     input: tempTIFF.path,

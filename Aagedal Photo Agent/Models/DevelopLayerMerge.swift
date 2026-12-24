@@ -79,6 +79,23 @@ nonisolated enum DevelopLayerAppendIdentity: Sendable, Equatable {
 extension MaskAdjustment {
     /// An Anonymizer redaction mask (face blur / black-out). Paste and templates never remove one.
     nonisolated var isRedaction: Bool { anonymizer?.isEmpty == false }
+
+    /// Snapshots the resolved spatial shape directly onto this mask and clears `linkedMaskID`
+    /// whenever `linkedMaskID` references a mask not present in `retainedIDs`.
+    nonisolated func materializingLinkedShapeIfNeeded(
+        in allMasks: [MaskAdjustment],
+        retaining retainedIDs: Set<UUID>
+    ) -> MaskAdjustment {
+        guard let targetID = linkedMaskID, !retainedIDs.contains(targetID) else { return self }
+        let resolved = resolvedMaskShape(in: allMasks)
+        var copy = self
+        copy.geometry = resolved.geometry
+        copy.linearGradient = resolved.linearGradient
+        copy.brush = resolved.brush
+        copy.aiMask = resolved.aiMask
+        copy.linkedMaskID = nil
+        return copy
+    }
 }
 
 extension CameraRawSettings {
@@ -216,7 +233,16 @@ extension CameraRawSettings {
         }
 
         var result = self
-        let keptMasks = replacesOrdinary ? targetMasks.filter(\.isRedaction) : targetMasks
+        let keptMasks: [MaskAdjustment]
+        if replacesOrdinary {
+            let keptRaw = targetMasks.filter(\.isRedaction)
+            let keptIDs = Set(keptRaw.map(\.id))
+            keptMasks = keptRaw.map {
+                $0.materializingLinkedShapeIfNeeded(in: targetMasks, retaining: keptIDs)
+            }
+        } else {
+            keptMasks = targetMasks
+        }
         let keptWatermarks = replacesWatermarks ? [] : (watermarkLayers ?? [])
         result.unparsedMaskCorrections = replacesOrdinary ? source.unparsedMaskCorrections : unparsedMaskCorrections
 
@@ -511,22 +537,26 @@ nonisolated enum RedactionUnion {
         settings?.localAdjustments?.filter { $0.enabled && $0.isRedaction } ?? []
     }
 
-    /// The region a mask covers (geometry, inversion, full-frame), ignoring identity, name,
-    /// strength and adjustments. Two copies of the same face blur share it even when their
-    /// identities differ (e.g. one copy re-created by another tool).
-    static func regionFingerprint(_ mask: MaskAdjustment) -> String? {
+    /// The region a mask covers (geometry, gradient, brush, AI matte, inversion, full-frame),
+    /// ignoring identity, name, strength and adjustments. Two copies of the same face blur share
+    /// it even when their identities differ (e.g. one copy re-created by another tool).
+    static func regionFingerprint(_ mask: MaskAdjustment, in masks: [MaskAdjustment] = []) -> String? {
         struct Region: Encodable {
             let geometry: EllipseMaskGeometry?
+            let linearGradient: LinearGradientMaskGeometry?
             let brush: BrushMaskGeometry?
             let aiMask: AIMaskGeometry?
             let inverted: Bool
             let fullFrame: Bool
         }
-        let usesEllipse = mask.brush == nil && mask.aiMask == nil && !mask.isFullFrame
+        let shape = masks.isEmpty ? mask : mask.resolvedMaskShape(in: masks)
+        let usesEllipse = shape.linearGradient == nil && shape.brush == nil
+            && shape.aiMask == nil && !mask.isFullFrame
         return CameraRawSettings.canonicalJSONFingerprint(Region(
-            geometry: usesEllipse ? mask.geometry : nil,
-            brush: mask.brush,
-            aiMask: mask.aiMask,
+            geometry: usesEllipse ? shape.geometry : nil,
+            linearGradient: shape.linearGradient,
+            brush: shape.brush,
+            aiMask: shape.aiMask,
             inverted: mask.inverted,
             fullFrame: mask.isFullFrame
         ), scale: 1_000)
@@ -552,20 +582,25 @@ nonisolated enum RedactionUnion {
         var masks = base.localAdjustments ?? []
         var appendedIDs: [UUID] = []
         for other in others {
+            let otherMasks = other.localAdjustments ?? []
             for mask in redactionMasks(in: other) {
                 if let index = masks.firstIndex(where: { $0.id == mask.id }) {
                     masks[index] = strengthened(masks[index], covering: mask)
                     continue
                 }
-                let region = regionFingerprint(mask)
+                let region = regionFingerprint(mask, in: otherMasks)
                 if let region, let index = masks.firstIndex(where: {
-                    $0.enabled && $0.isRedaction && regionFingerprint($0) == region
+                    $0.enabled && $0.isRedaction && regionFingerprint($0, in: masks) == region
                 }) {
                     masks[index] = strengthened(masks[index], covering: mask)
                     continue
                 }
-                masks.append(mask)   // its identity isn't taken (checked above)
-                appendedIDs.append(mask.id)
+                let materialized = mask.materializingLinkedShapeIfNeeded(
+                    in: otherMasks,
+                    retaining: Set(masks.map(\.id))
+                )
+                masks.append(materialized)   // its identity isn't taken (checked above)
+                appendedIDs.append(materialized.id)
             }
         }
         if masks != (base.localAdjustments ?? []) {
@@ -589,16 +624,18 @@ nonisolated enum RedactionUnion {
     /// global Anonymizer, a global Anonymizer of its own; and the renderer's mask limit doesn't
     /// skip any of its redaction masks.
     static func covers(render: CameraRawSettings?, saved: [CameraRawSettings?]) -> Bool {
+        let renderAllMasks = render?.localAdjustments ?? []
         let renderMasks = redactionMasks(in: render)
         let renderIDs = Set(renderMasks.map(\.id))
-        let renderRegions = Set(renderMasks.compactMap(regionFingerprint))
+        let renderRegions = Set(renderMasks.compactMap { regionFingerprint($0, in: renderAllMasks) })
         for copy in saved.compactMap({ $0 }) {
             if copy.anonymizer?.isEmpty == false, render?.anonymizer?.isEmpty != false {
                 return false
             }
+            let copyAllMasks = copy.localAdjustments ?? []
             for mask in redactionMasks(in: copy) {
                 if renderIDs.contains(mask.id) { continue }
-                if let region = regionFingerprint(mask), renderRegions.contains(region) { continue }
+                if let region = regionFingerprint(mask, in: copyAllMasks), renderRegions.contains(region) { continue }
                 return false
             }
         }

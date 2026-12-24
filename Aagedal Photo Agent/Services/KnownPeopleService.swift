@@ -238,33 +238,13 @@ nonisolated private enum KnownPeopleArchiveProcess {
                 throw failure(status)
             }
         }
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/ditto")
-        process.arguments = arguments
-
-        try await withTaskCancellationHandler {
-            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
-                process.terminationHandler = { process in
-                    ActiveSubprocessRegistry.shared.unregister(process)
-                    if Task.isCancelled {
-                        continuation.resume(throwing: CancellationError())
-                    } else if process.terminationStatus == 0 {
-                        continuation.resume()
-                    } else {
-                        continuation.resume(throwing: failure(process.terminationStatus))
-                    }
-                }
-                do {
-                    try process.run()
-                    ActiveSubprocessRegistry.shared.register(process)
-                } catch {
-                    continuation.resume(throwing: error)
-                }
-            }
-        } onCancel: {
-            if process.isRunning {
-                process.terminate()
-            }
+        do {
+            _ = try await Process.run(
+                executableURL: URL(fileURLWithPath: "/usr/bin/ditto"),
+                arguments: arguments
+            )
+        } catch let error as NSError where error.domain == "Process+Async" {
+            throw failure(Int32(error.code))
         }
         try Task.checkCancellation()
     }

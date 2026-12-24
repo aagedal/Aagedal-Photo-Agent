@@ -294,6 +294,7 @@ nonisolated enum FullScreenEditRenderMode: Equatable, Hashable, Sendable {
             projected.shadows2012 = nil
             projected.whites2012 = nil
             projected.blacks2012 = nil
+            projected.highlightReconstruction = nil
             projected.sharpness = nil
             projected.clarity2012 = nil
             projected.dehaze = nil
@@ -302,7 +303,8 @@ nonisolated enum FullScreenEditRenderMode: Equatable, Hashable, Sendable {
             projected.filmEmulation = nil
             // Keep local masks that carry an active Anonymizer redaction, stripping their
             // tonal/color adjustments so holding D never exposes redacted faces or regions.
-            let preservedRedactions: [MaskAdjustment] = (projected.localAdjustments ?? []).compactMap { mask in
+            let originalMasks = projected.localAdjustments ?? []
+            let preservedRedactionsRaw: [MaskAdjustment] = originalMasks.compactMap { mask in
                 guard mask.enabled, mask.anonymizer?.isEmpty == false else { return nil }
                 var redactionOnly = mask
                 redactionOnly.exposure = nil
@@ -315,12 +317,16 @@ nonisolated enum FullScreenEditRenderMode: Equatable, Hashable, Sendable {
                 redactionOnly.vibrance = nil
                 redactionOnly.temperature = nil
                 redactionOnly.tint = nil
+                redactionOnly.dehaze = nil
                 redactionOnly.colorTransform = nil
                 return redactionOnly
             }
+            let keptMaskIDs = Set(preservedRedactionsRaw.map(\.id))
+            let preservedRedactions = preservedRedactionsRaw.map {
+                $0.materializingLinkedShapeIfNeeded(in: originalMasks, retaining: keptMaskIDs)
+            }
             projected.localAdjustments = preservedRedactions.isEmpty ? nil : preservedRedactions
             if let existingOrder = projected.layerOrder {
-                let keptMaskIDs = Set(preservedRedactions.map(\.id))
                 let filteredOrder = existingOrder.filter { ref in
                     switch ref {
                     case .global, .watermark: return true

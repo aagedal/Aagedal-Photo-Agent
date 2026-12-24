@@ -2167,11 +2167,12 @@ nonisolated struct AutoDevelopDraftService: Sendable {
         let maxBlackAdj: Double = 15
 
         // ── Step 2A: Global Exposure (primary brightness / face anchor) ──
-        // Allow bright white gallery walls to reach ~94.5% when lifting underexposed light skin,
-        // while keeping a tighter ~89% wall ceiling for melanin-rich darker skin.
+        // Allow bright white gallery walls to reach ~95.0% when lifting underexposed light skin
+        // (matching the deferred post-layer positive-EV highlight shoulder), while keeping a
+        // tighter ~89% wall ceiling for melanin-rich darker skin.
         // When a prominent face dominates the frame (or isolated ceiling lights sit in a dark room),
         // prioritize exposing the face cleanly while always protecting the face's own highlights.
-        let baseMaxHighlightP95: Float = hasHDRHeadroom ? 0.992 : (0.945 - 0.055 * melaninWeight)
+        let baseMaxHighlightP95: Float = hasHDRHeadroom ? 0.992 : (0.950 - 0.060 * melaninWeight)
         let maxHighlightP95: Float = (melaninWeight < 0.25 && faceProminence > 0)
             ? baseMaxHighlightP95 + (0.985 - baseMaxHighlightP95) * faceProminence
             : baseMaxHighlightP95
@@ -2566,6 +2567,26 @@ nonisolated struct AutoDevelopDraftService: Sendable {
                     return max(err99, err95)
                 }
                 params.highlights = Int(trimHL.rounded())
+                afterSh = measure(params)
+            }
+            if faceHighlightsTooHot(afterSh) {
+                // If Whites and Highlights have reached their budgets while forehead speculars
+                // still exceed the safe skin ceiling (e.g. under the deferred post-layer shoulder),
+                // pull Exposure back gently until skin highlights sit below the cap.
+                let trimEV = binarySearch(
+                    low: max(-1.5, params.exposure - 0.50),
+                    high: params.exposure,
+                    iterations: 8,
+                    fallback: params.exposure
+                ) { ev in
+                    var trial = params
+                    trial.exposure = ev
+                    let s = measure(trial)
+                    let err99 = (s.facePeakP99 ?? 0) - (maxFacePeakP99 - 0.008)
+                    let err95 = (s.facePeakP95 ?? 0) - (maxFacePeakP95 - 0.008)
+                    return max(err99, err95)
+                }
+                params.exposure = (trimEV * 20.0).rounded() / 20.0
             }
         }
 

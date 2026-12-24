@@ -39,6 +39,7 @@ struct ComparisonWorkspaceView: View {
     @State private var reconciliationRequestID = UUID()
     @State private var pendingRenameBatches: [[BatchRenameExecutionPresentation.Mapping]] = []
     @State private var replacementTask: Task<Void, Never>?
+    @State private var replacementRequestID = UUID()
     @State private var replacingPane: ComparisonPane?
     @State private var previousAvailableOrder: [URL] = []
     @State private var missingReplacement: [ComparisonPane: ImageFile] = [:]
@@ -468,6 +469,10 @@ struct ComparisonWorkspaceView: View {
 
     private func startLoading() {
         loadTask?.cancel()
+        replacementTask?.cancel()
+        replacementTask = nil
+        replacementRequestID = UUID()
+        replacingPane = nil
         guard images.count == 2 else {
             isLoading = false
             loadError = "Select exactly two supported images in the Browser."
@@ -669,6 +674,8 @@ struct ComparisonWorkspaceView: View {
     private func replaceSource(in pane: ComparisonPane, with image: ImageFile) {
         guard replacingPane == nil else { return }
         replacementTask?.cancel()
+        let requestID = UUID()
+        replacementRequestID = requestID
         replacingPane = pane
         interactionError = nil
 
@@ -676,6 +683,12 @@ struct ComparisonWorkspaceView: View {
         let expectedSessionID = session?.id
         let presentationFactsRequestID = UUID()
         replacementTask = Task {
+            defer {
+                if replacementRequestID == requestID {
+                    replacingPane = nil
+                    replacementTask = nil
+                }
+            }
             do {
                 let result = try await ComparisonRenderService().render(
                     imageFile: image,
@@ -687,21 +700,21 @@ struct ComparisonWorkspaceView: View {
                     maxPixelSize: comparisonMaxPixelSize
                 )
                 try Task.checkCancellation()
-                guard coordinator?.session.id == expectedSessionID else { return }
+                guard replacementRequestID == requestID,
+                      coordinator?.session.id == expectedSessionID else { return }
 
                 mutateCoordinator { $0.replaceSource(result.source, in: pane) }
                 renderedImages[pane] = result.image
                 paneRendersRedaction[pane] = result.rendersRedaction
                 geometries[pane] = nil
                 missingReplacement[pane] = nil
-                replacingPane = nil
                 focus(pane)
                 publishComparisonToCleanFeed()
             } catch is CancellationError {
                 return
             } catch {
+                guard replacementRequestID == requestID else { return }
                 interactionError = error.localizedDescription
-                replacingPane = nil
             }
         }
     }

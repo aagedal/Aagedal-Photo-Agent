@@ -79,6 +79,29 @@ nonisolated final class AutomationOperationPersistence: Sendable {
         }
     }
 
+    /// Ensures `operations.lock` is durably present inside the operations directory without
+    /// creating `operations.json`, so read-only inspections remain fail-closed on uninitialized
+    /// directories while a live coordinator's directory is immediately readable as empty.
+    func ensureLockInitialized() throws {
+        transactionLock.lock()
+        defer { transactionLock.unlock() }
+        let root = try openDirectory(create: true)
+        defer { Darwin.close(root) }
+        let lock = Darwin.openat(root, "operations.lock", O_RDWR | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC | O_CREAT, 0o600)
+        guard lock >= 0 else { throw AutomationOperationRegistry.Failure.storageUnavailable }
+        defer { Darwin.close(lock) }
+        try validateFile(lock)
+        guard operationRegistryFlock(lock, LOCK_EX | LOCK_NB) == 0 else {
+            throw AutomationOperationRegistry.Failure.storageUnavailable
+        }
+        defer { _ = operationRegistryFlock(lock, LOCK_UN) }
+        try validateNamedIdentity(lock, name: "operations.lock", root: root)
+        if fsync(lock) != 0 || syncDirectoryParent(root) != 0 {
+            throw AutomationOperationRegistry.Failure.storageUnavailable
+        }
+        try validateDirectoryIdentity(root)
+    }
+
     func transaction<T>(readOnly: Bool = false, _ body: (Data?) throws -> (T, Data)) throws -> T {
         transactionLock.lock()
         defer { transactionLock.unlock() }

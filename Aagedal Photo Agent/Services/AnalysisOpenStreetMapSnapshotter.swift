@@ -89,22 +89,27 @@ enum AnalysisOpenStreetMapSnapshotter {
 
         let canvasWidth = CGFloat(tileXMax - tileXMin + 1) * tileSize
         let canvasHeight = CGFloat(tileYMax - tileYMin + 1) * tileSize
-        let canvas = NSImage(size: CGSize(width: canvasWidth, height: canvasHeight))
-        canvas.lockFocus()
-        for tile in tileData {
+        let decodedTiles: [(x: Int, y: Int, image: NSImage)] = try tileData.map { tile in
             guard let image = NSImage(data: tile.data) else {
                 throw AnalysisOpenStreetMapSnapshotError.invalidTile
             }
-            let x = CGFloat(tile.x - tileXMin) * tileSize
-            let top = CGFloat(tile.y - tileYMin) * tileSize
-            image.draw(
-                in: CGRect(x: x, y: canvasHeight - top - tileSize, width: tileSize, height: tileSize),
-                from: .zero,
-                operation: .copy,
-                fraction: 1
-            )
+            return (tile.x, tile.y, image)
         }
-        canvas.unlockFocus()
+        let canvas = NSImage(size: CGSize(width: canvasWidth, height: canvasHeight))
+        canvas.lockFocus()
+        do {
+            defer { canvas.unlockFocus() }
+            for tile in decodedTiles {
+                let x = CGFloat(tile.x - tileXMin) * tileSize
+                let top = CGFloat(tile.y - tileYMin) * tileSize
+                tile.image.draw(
+                    in: CGRect(x: x, y: canvasHeight - top - tileSize, width: tileSize, height: tileSize),
+                    from: .zero,
+                    operation: .copy,
+                    fraction: 1
+                )
+            }
+        }
 
         let cropFromLeft = CGFloat(xMin - Double(tileXMin) * tileSize)
         let cropFromTop = CGFloat(yMin - Double(tileYMin) * tileSize)

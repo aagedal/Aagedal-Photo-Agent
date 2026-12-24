@@ -12,7 +12,7 @@ private extension MakerNoteValue {
     nonisolated var intValue: Int? {
         switch self {
         case .int(let i):  return i
-        case .uint(let u): return Int(u)
+        case .uint(let u): return Int(exactly: u)
         default:           return nil
         }
     }
@@ -192,7 +192,7 @@ extension ImageMetadata {
                 dict[MetadataDictKey.credit] = v
             }
             if let v = xmp.jobId { dict[MetadataDictKey.transmissionReference] = v }
-            if let v = xmp.rating { dict[MetadataDictKey.rating] = Int(v) }
+            if let v = xmp.rating, let rating = safeInt(v) { dict[MetadataDictKey.rating] = rating }
             if let v = xmp.label { dict[MetadataDictKey.label] = v }
             if let v = xmp.createDate { dict[MetadataDictKey.createDate] = v }
             // Photoshop DateCreated is the editorial field and wins over its lossy IIM projection.

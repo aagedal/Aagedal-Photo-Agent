@@ -308,18 +308,24 @@ struct PresetVariableInterpolator: Sendable {
 
         // {tag:FORMAT} — custom format (resolve before plain {tag})
         let prefix = "{\(tag):"
-        while let startRange = result.range(of: prefix) {
+        var searchStart = result.startIndex
+        while searchStart < result.endIndex,
+              let startRange = result.range(of: prefix, range: searchStart..<result.endIndex) {
             guard let endRange = result.range(of: "}", range: startRange.upperBound..<result.endIndex) else { break }
             let format = String(result[startRange.upperBound..<endRange.lowerBound])
             let fullRange = startRange.lowerBound..<endRange.upperBound
+            let replacement: String
             if let date = parsedDate {
                 let formatter = DateFormatter()
                 formatter.locale = Locale(identifier: "en_US_POSIX")
                 formatter.dateFormat = canonicalDateFormat(format)
-                result.replaceSubrange(fullRange, with: formatter.string(from: date))
+                replacement = formatter.string(from: date)
             } else {
-                result.replaceSubrange(fullRange, with: "")
+                replacement = ""
             }
+            let offset = result.distance(from: result.startIndex, to: fullRange.lowerBound)
+            result.replaceSubrange(fullRange, with: replacement)
+            searchStart = result.index(result.startIndex, offsetBy: offset + replacement.count)
         }
 
         // {tag} — date only, medium style

@@ -12,6 +12,7 @@ private struct UserResizableHeight: ViewModifier {
 
     @State private var height: CGFloat?
     @State private var dragStartHeight: CGFloat?
+    @State private var cursorPushed = false
 
     private var defaultsKey: String { "userResizableHeight.\(key)" }
 
@@ -43,10 +44,18 @@ private struct UserResizableHeight: ViewModifier {
         .padding(2)
         .contentShape(Rectangle())
         .onHover { hovering in
-            if hovering {
+            if hovering && !cursorPushed {
                 NSCursor.resizeUpDown.push()
-            } else {
+                cursorPushed = true
+            } else if !hovering && cursorPushed {
                 NSCursor.pop()
+                cursorPushed = false
+            }
+        }
+        .onDisappear {
+            if cursorPushed {
+                NSCursor.pop()
+                cursorPushed = false
             }
         }
         // Global space: the grip moves with the growing field, so a local translation would feed

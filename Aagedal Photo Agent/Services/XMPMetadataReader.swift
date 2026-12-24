@@ -43,14 +43,16 @@ nonisolated enum XMPMetadataReader {
             dict[MetadataDictKey.orientation] = orientation
         }
 
-        // GPS — the sidecar stores decimal degrees in exif:GPSLatitude/Longitude; the reader expects
-        // a Double. parseCoordinateComponent also tolerates the DMS / N-S-E-W forms other tools write.
+        // GPS — accepts decimal degrees, canonical XMP GPSCoordinate (`DDD,MM.mmk` / `DDD,MM,SSk`),
+        // and DMS / DDM forms written by third-party editors.
         if let latString = xmp.simpleValue(namespace: XMPNamespace.exif, property: "GPSLatitude"),
-           let lat = parseCoordinateComponent(latString) {
+           let lat = parseXMPGPSCoordinate(latString),
+           abs(lat) <= 90 {
             dict[MetadataDictKey.gpsLatitude] = lat
         }
         if let lonString = xmp.simpleValue(namespace: XMPNamespace.exif, property: "GPSLongitude"),
-           let lon = parseCoordinateComponent(lonString) {
+           let lon = parseXMPGPSCoordinate(lonString),
+           abs(lon) <= 180 {
             dict[MetadataDictKey.gpsLongitude] = lon
         }
 
@@ -69,51 +71,6 @@ nonisolated enum XMPMetadataReader {
             dict[MetadataDictKey.imageWidth] = aspect * 10000.0
             dict[MetadataDictKey.imageHeight] = 10000.0
         }
-    }
-
-    /// Parses a GPS coordinate string — decimal, decimal + N/S/E/W, DMS, or DDM — into signed
-    /// decimal degrees. (Ported from the old NSXML reader; sidecars we write use plain `%.6f`
-    /// decimal, but third-party sidecars may use the other forms.)
-    private static func parseCoordinateComponent(_ value: String) -> Double? {
-        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
-        if let direct = Double(trimmed) {
-            return direct
-        }
-
-        let decimalWithDir = /^\s*(-?\d+\.?\d*)\s*([NSEWnsew])\s*$/
-        if let match = trimmed.firstMatch(of: decimalWithDir),
-           let base = Double(match.1) {
-            let dir = String(match.2).uppercased()
-            if dir == "S" || dir == "W" { return -abs(base) }
-            return abs(base)
-        }
-
-        let dms = /(-?\d+)\s*°\s*(\d+)\s*[''′]\s*([\d.]+)\s*[""″]?\s*([NSEWnsew])?/
-        if let match = trimmed.firstMatch(of: dms),
-           let degrees = Int(match.1),
-           let minutes = Int(match.2),
-           let seconds = Double(match.3) {
-            var decimal = Double(abs(degrees)) + Double(minutes) / 60.0 + seconds / 3600.0
-            if degrees < 0 { decimal = -decimal }
-            if let dir = match.4.map({ String($0).uppercased() }), dir == "S" || dir == "W" {
-                decimal = -abs(decimal)
-            }
-            return decimal
-        }
-
-        let ddm = /(-?\d+)\s*°\s*([\d.]+)\s*[''′]\s*([NSEWnsew])?/
-        if let match = trimmed.firstMatch(of: ddm),
-           let degrees = Int(match.1),
-           let minutes = Double(match.2) {
-            var decimal = Double(abs(degrees)) + minutes / 60.0
-            if degrees < 0 { decimal = -decimal }
-            if let dir = match.3.map({ String($0).uppercased() }), dir == "S" || dir == "W" {
-                decimal = -abs(decimal)
-            }
-            return decimal
-        }
-
-        return nil
     }
 
 }

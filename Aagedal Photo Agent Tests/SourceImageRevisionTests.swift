@@ -1639,6 +1639,19 @@ struct VideoTimecodeTests {
         #expect(VideoTimecode.format(frame: 107892, nominalRate: 30, dropFrame: true) == "01:00:00;00")
         #expect(VideoTimecode.format(frame: 3600, nominalRate: 60, dropFrame: true) == "00:01:00;04")
     }
+
+    @Test("Int64.min frames and non-finite CMTime values do not trap")
+    func extremeFramesAndNonFiniteTimesDoNotTrap() {
+        let minLabel = VideoTimecode.format(frame: Int64.min, nominalRate: 25, dropFrame: false)
+        #expect(minLabel.hasPrefix("-"))
+        let tc = VideoTimecode(
+            segments: [],
+            relativeFrameDuration: CMTime(value: 1, timescale: 25),
+            relativeNominalRate: 25
+        )
+        #expect(tc.label(at: .indefinite) == "00:00:00:00")
+        #expect(tc.label(at: .positiveInfinity) == "00:00:00:00")
+    }
 }
 
 private nonisolated enum SourceRevisionExecutorContext {

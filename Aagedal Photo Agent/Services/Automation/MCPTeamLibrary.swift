@@ -40,7 +40,9 @@ nonisolated struct MCPTeamLibrary: Sendable {
     var resolveReviewDirectory: @Sendable () throws -> URL = MCPTeamReviewQueue.defaultDirectory
 
     static func localDirectory() throws -> URL {
-        let cloud = CFPreferencesCopyAppValue("teams.iCloudEnabled" as CFString, MCPServerConstants.preferencesSuiteName as CFString)
+        let domain = MCPServerConstants.preferencesSuiteName as CFString
+        guard CFPreferencesAppSynchronize(domain) else { throw Failure.storageUnavailable }
+        let cloud = CFPreferencesCopyAppValue("teams.iCloudEnabled" as CFString, domain)
         guard cloud == nil || (cloud as? Bool) == false else { throw Failure.cloudLibraryUnavailable }
         guard let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else {
             throw Failure.storageUnavailable

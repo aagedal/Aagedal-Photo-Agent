@@ -149,12 +149,12 @@ struct MetalScopeView: NSViewRepresentable {
                 forName: NSWindow.didChangeOcclusionStateNotification,
                 object: window,
                 queue: .main
-            ) { [weak self] notification in
-                guard let win = notification.object as? NSWindow,
-                      win.isVisible,
-                      !win.isMiniaturized,
-                      win.occlusionState.contains(.visible) else { return }
+            ) { [weak self, weak window] _ in
                 MainActor.assumeIsolated {
+                    guard let win = window,
+                          win.isVisible,
+                          !win.isMiniaturized,
+                          win.occlusionState.contains(.visible) else { return }
                     self?.requestRedraw()
                 }
             }

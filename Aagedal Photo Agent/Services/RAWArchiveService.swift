@@ -298,13 +298,13 @@ nonisolated enum RAWArchiveService {
     }
 
     static var ingestRootURL: URL {
-        resolveBookmark(key: UserDefaultsKeys.rawArchiveSourceRootBookmark)
-            ?? resolveBookmark(key: UserDefaultsKeys.importDestinationBookmark)
+        resolveBookmark(key: UserDefaultsKeys.rawArchiveSourceRootBookmark, removeOnFailure: false)
+            ?? resolveBookmark(key: UserDefaultsKeys.importDestinationBookmark, removeOnFailure: false)
             ?? defaultIngestRootURL
     }
 
     static var archiveRootURL: URL? {
-        resolveBookmark(key: UserDefaultsKeys.rawArchiveRootBookmark)
+        resolveBookmark(key: UserDefaultsKeys.rawArchiveRootBookmark, removeOnFailure: false)
     }
 
     static var usesSourceRootOverride: Bool {
@@ -423,7 +423,7 @@ nonisolated enum RAWArchiveService {
         try data.write(to: sidecarURL, options: .atomic)
     }
 
-    static func saveBookmark(for url: URL, key: String) {
+    static func saveBookmark(for url: URL, key: String, removeOnFailure: Bool = true) {
         let didStartAccessing = url.startAccessingSecurityScopedResource()
         defer {
             if didStartAccessing {
@@ -438,7 +438,7 @@ nonisolated enum RAWArchiveService {
             )
             AppDefaults.store.set(data, forKey: key)
         } catch {
-            AppDefaults.store.removeObject(forKey: key)
+            if removeOnFailure { AppDefaults.store.removeObject(forKey: key) }
         }
     }
 
@@ -457,7 +457,7 @@ nonisolated enum RAWArchiveService {
                 bookmarkDataIsStale: &isStale
             )
             if isStale {
-                saveBookmark(for: url, key: key)
+                saveBookmark(for: url, key: key, removeOnFailure: removeOnFailure)
             }
             return url
         } catch {

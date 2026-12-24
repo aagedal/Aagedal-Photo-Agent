@@ -564,4 +564,30 @@ struct AutomationOperationExecutionCoordinatorTests {
         #expect(result.cancellationRequestedAt != nil)
     }
 
+    @Test("Failed admission and failed managedAdmission on a fresh store keep read-only records() working")
+    func failedAdmissionNeverWedgesReadOnlyInspection() async throws {
+        let root = try directory()
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        // 1. Lease-independent admission failure must not even create the operations directory.
+        let dir1 = root.appendingPathComponent("ops-admission-fail", isDirectory: true)
+        let registry1 = AutomationOperationRegistry(storageDirectory: dir1)
+        let runner1 = AutomationOperationExecutionCoordinator(registry: registry1)
+        await #expect(throws: InjectedFailure.write) {
+            try await runner1.submit(kind: .iptcDraft, admission: { throw InjectedFailure.write }) { _ in .verified }
+        }
+        #expect(!FileManager.default.fileExists(atPath: dir1.path))
+        #expect(try registry1.records().isEmpty)
+
+        // 2. Managed admission failure after lease acquisition initializes operations.lock so
+        //    subsequent read-only inspection returns empty instead of .storageUnavailable.
+        let dir2 = root.appendingPathComponent("ops-managed-admission-fail", isDirectory: true)
+        let registry2 = AutomationOperationRegistry(storageDirectory: dir2)
+        let runner2 = AutomationOperationExecutionCoordinator(registry: registry2)
+        await #expect(throws: InjectedFailure.write) {
+            try await runner2.submit(kind: .iptcDraft, managedAdmission: { _ in throw InjectedFailure.write }) { _ in .verified }
+        }
+        #expect(try registry2.records().isEmpty)
+    }
+
 }

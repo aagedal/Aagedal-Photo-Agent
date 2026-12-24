@@ -5614,6 +5614,8 @@ struct ContentViewModifiers: ViewModifier {
                 browserViewModel.setLabel(label)
             }
         case .selectPreviousImage:
+            if EditSliderInteractionController.shared.isDraggingAnySlider { break }
+            EditSliderInteractionController.shared.flushPendingKeySteps()
             if mainViewMode == .imageAnalysis {
                 selectAdjacentAnalysisImage(-1)
             } else if browserViewModel.isFullScreen {
@@ -5622,6 +5624,8 @@ struct ContentViewModifiers: ViewModifier {
                 browserViewModel.selectPrevious()
             }
         case .selectNextImage:
+            if EditSliderInteractionController.shared.isDraggingAnySlider { break }
+            EditSliderInteractionController.shared.flushPendingKeySteps()
             if mainViewMode == .imageAnalysis {
                 selectAdjacentAnalysisImage(1)
             } else if browserViewModel.isFullScreen {
@@ -6022,6 +6026,7 @@ struct MetadataPanelDivider: View {
     @Binding var panelWidth: Double
     @State private var isDragging = false
     @State private var dragStartWidth: Double = 0
+    @State private var cursorPushed = false
 
     var body: some View {
         ZStack {
@@ -6032,10 +6037,18 @@ struct MetadataPanelDivider: View {
             .frame(width: hitWidth)
             .contentShape(Rectangle())
             .onHover { hovering in
-                if hovering {
+                if hovering && !cursorPushed {
                     NSCursor.resizeLeftRight.push()
-                } else {
+                    cursorPushed = true
+                } else if !hovering && cursorPushed {
                     NSCursor.pop()
+                    cursorPushed = false
+                }
+            }
+            .onDisappear {
+                if cursorPushed {
+                    NSCursor.pop()
+                    cursorPushed = false
                 }
             }
             .gesture(

@@ -250,6 +250,7 @@ nonisolated enum MCPMetadataTemplatePreview {
             if let date = parser.date(from: raw) { parsed = date; break }
         }
         if parsed == nil, raw.trimmingCharacters(in: .whitespaces).hasSuffix("Z") {
+            parser.timeZone = TimeZone(secondsFromGMT: 0)
             for format in ["yyyy:MM:dd HH:mm:ss'Z'", "yyyy-MM-dd'T'HH:mm:ss'Z'"] {
                 parser.dateFormat = format
                 if let date = parser.date(from: raw.trimmingCharacters(in: .whitespaces)) {

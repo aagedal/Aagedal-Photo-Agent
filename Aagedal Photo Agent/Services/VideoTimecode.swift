@@ -14,7 +14,15 @@ nonisolated struct VideoTimecode: Sendable {
         let wrapsAt24Hours: Bool
 
         func frame(at time: CMTime) -> Int64 {
-            startFrame + Int64((CMTimeSubtract(time, origin).seconds / frameDuration.seconds).rounded())
+            let elapsed = CMTimeSubtract(time, origin).seconds
+            let duration = frameDuration.seconds
+            guard elapsed.isFinite, duration.isFinite, duration > 0 else { return startFrame }
+            let delta = (elapsed / duration).rounded()
+            guard delta.isFinite, delta >= Double(Int64.min), delta < Double(Int64.max) else {
+                return delta.sign == .minus ? Int64.min : Int64.max
+            }
+            let (sum, overflow) = startFrame.addingReportingOverflow(Int64(delta))
+            return overflow ? (delta.sign == .minus ? Int64.min : Int64.max) : sum
         }
     }
 
@@ -28,24 +36,36 @@ nonisolated struct VideoTimecode: Sendable {
             return Self.format(frame: segment.frame(at: time), nominalRate: segment.nominalRate,
                                dropFrame: segment.dropFrame, wrapsAt24Hours: segment.wrapsAt24Hours)
         }
-        let frame = Int64(max(0, time.seconds / relativeFrameDuration.seconds).rounded())
+        let seconds = time.seconds
+        let duration = relativeFrameDuration.seconds
+        let frame: Int64
+        if seconds.isFinite, duration.isFinite, duration > 0 {
+            let computed = max(0, seconds / duration).rounded()
+            frame = computed.isFinite && computed < Double(Int64.max) ? Int64(computed) : Int64.max
+        } else {
+            frame = 0
+        }
         return Self.format(frame: frame, nominalRate: relativeNominalRate, dropFrame: false)
     }
 
     static func format(frame: Int64, nominalRate: Int, dropFrame: Bool, wrapsAt24Hours: Bool = true) -> String {
-        let rate = Int64(max(1, nominalRate))
+        let rate = UInt64(max(1, nominalRate))
         let dropped = dropFrame && (rate == 30 || rate == 60) ? rate / 15 : 0
         let framesPerTenMinutes = rate * 600 - dropped * 9
-        var value = abs(frame)
+        var value = frame.magnitude
         if wrapsAt24Hours { value %= framesPerTenMinutes * 144 }
         if dropped > 0 {
             let tens = value / framesPerTenMinutes
             let remainder = value % framesPerTenMinutes
-            value += dropped * 9 * tens
-            if remainder >= dropped { value += dropped * ((remainder - dropped) / (rate * 60 - dropped)) }
+            value = value.addingReportingOverflow(dropped * 9 * tens).partialValue
+            if remainder >= dropped {
+                value = value.addingReportingOverflow(
+                    dropped * ((remainder - dropped) / (rate * 60 - dropped))
+                ).partialValue
+            }
         }
         let separator = dropped > 0 ? ";" : ":"
-        return String(format: "%@%02lld:%02lld:%02lld%@%02lld", frame < 0 ? "-" : "",
+        return String(format: "%@%02llu:%02llu:%02llu%@%02llu", frame < 0 ? "-" : "",
                       value / (rate * 3600), (value / (rate * 60)) % 60,
                       (value / rate) % 60, separator, value % rate)
     }
