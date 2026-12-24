@@ -723,11 +723,24 @@ final class ThumbnailItemView: NSView {
         currentData = nil
         updateVoiceMemoStatus(.none)
         onAccessibilityPress = nil
-        downloadStatusField.isHidden = true
-        compactStarView.isHidden = true
-        compactStarView.image = nil
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        c2paBadge.isHidden = true
+        editedBadge.isHidden = true
+        pendingBadge.isHidden = true
+        cropBadge.isHidden = true
+        hdrBadge.isHidden = true
         imageLayer.borderWidth = 0
         imageLayer.borderColor = nil
+        CATransaction.commit()
+        downloadStatusField.isHidden = true
+        filenameField.stringValue = ""
+        starsField.stringValue = ""
+        starsField.isHidden = true
+        compactStarView.isHidden = true
+        compactStarView.image = nil
+        labelDot.isHidden = true
+        ratingLabelRow.isHidden = true
         setThumbnail(nil)
         hasAppliedSelection = false
         updateSelection(isSelected: false, isActive: false, isActivePane: true)

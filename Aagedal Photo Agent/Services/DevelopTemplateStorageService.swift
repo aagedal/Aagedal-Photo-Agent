@@ -125,19 +125,50 @@ nonisolated struct DevelopTemplateStorageService: Sendable {
 
     @discardableResult
     func importBundle(_ bundle: DevelopTemplateBundle, overwriteByID: Bool = true) throws -> TemplateImportResult {
-        var existingIDs = Set(try loadAll().map(\.id))
+        let existingTemplates = try loadAll()
+        var existingIDs = Set(existingTemplates.map(\.id))
+        var slotOwners: [Int: Set<UUID>] = [:]
+        for existing in existingTemplates {
+            if let slot = existing.shortcutSlot {
+                slotOwners[slot, default: []].insert(existing.id)
+            }
+        }
         var added = 0
         var overwritten = 0
         for template in bundle.templates {
-            if existingIDs.contains(template.id) {
-                if overwriteByID {
-                    try save(template)
-                    overwritten += 1
+            let isOverwrite = existingIDs.contains(template.id)
+            guard !isOverwrite || overwriteByID else { continue }
+            var incoming = template
+            if let slot = incoming.shortcutSlot,
+               slotOwners[slot]?.contains(where: { $0 != incoming.id }) == true {
+                incoming.shortcutSlot = nil
+            }
+            do {
+                try save(incoming)
+            } catch {
+                if added + overwritten > 0 {
+                    throw DevelopTemplateImportError(
+                        reason: error.localizedDescription,
+                        addedCount: added,
+                        overwrittenCount: overwritten
+                    )
                 }
+                throw error
+            }
+            for slot in Array(slotOwners.keys) {
+                slotOwners[slot]?.remove(incoming.id)
+                if slotOwners[slot]?.isEmpty == true {
+                    slotOwners.removeValue(forKey: slot)
+                }
+            }
+            if let slot = incoming.shortcutSlot {
+                slotOwners[slot, default: []].insert(incoming.id)
+            }
+            if isOverwrite {
+                overwritten += 1
             } else {
-                try save(template)
                 added += 1
-                existingIDs.insert(template.id)
+                existingIDs.insert(incoming.id)
             }
         }
         return TemplateImportResult(added: added, overwritten: overwritten)
@@ -178,5 +209,19 @@ nonisolated struct DevelopTemplateStorageService: Sendable {
             return (directoryOverride, {})
         }
         return AppPaths.developTemplatesDirectory()
+    }
+}
+
+nonisolated struct DevelopTemplateImportError: LocalizedError, Sendable {
+    let reason: String
+    let addedCount: Int
+    let overwrittenCount: Int
+
+    var importedCount: Int { addedCount + overwrittenCount }
+
+    var errorDescription: String? {
+        guard importedCount > 0 else { return reason }
+        let noun = importedCount == 1 ? "template was" : "templates were"
+        return "\(reason) \(importedCount) \(noun) already imported."
     }
 }

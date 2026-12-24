@@ -255,18 +255,17 @@ final class DevelopTemplateViewModel {
         exportTask?.cancel()
         let requestID = UUID()
         exportRequestID = requestID
-        let storage = self.storage
-        exportTask = Task { [weak self] in
+        exportTask = Task { [weak self, crudService] in
             do {
-                _ = try await Task.detached(priority: .userInitiated) {
-                    try storage.exportAll(to: destination)
-                }.value
+                let result = try await crudService.exportAll(to: destination, requestID: requestID)
                 guard let self,
                       self.exportRequestID == requestID,
                       !Task.isCancelled else { return }
                 self.exportTask = nil
                 self.exportRequestID = nil
-                self.errorMessage = nil
+                if case .exported = result {
+                    self.errorMessage = nil
+                }
             } catch {
                 guard let self,
                       self.exportRequestID == requestID,
@@ -317,15 +316,40 @@ final class DevelopTemplateViewModel {
         errorMessage = nil
         let storage = self.storage
 
-        importCommitTask = Task { [weak self] in
+        importCommitTask = Task { [weak self, crudService] in
             do {
                 _ = try await Task.detached(priority: .userInitiated) {
-                    try storage.importBundle(preview.bundle)
+                    let scope = storage.resolvedForTransaction()
+                    defer { scope.release() }
+                    return try await StorageTransactionAdmission.shared.withAccess(to: [scope.directoryURL]) {
+                        let reservation = Task.isCancelled ? nil : try MCPProcessReservation.acquireFolder(scope.directoryURL)
+                        defer { reservation?.release() }
+                        guard !Task.isCancelled else {
+                            return TemplateImportResult(added: 0, overwritten: 0)
+                        }
+                        return try scope.access.importBundle(preview.bundle)
+                    }
                 }.value
                 guard let self, self.importCommitRequestID == requestID else { return }
                 self.importCommitTask = nil
                 self.importCommitRequestID = nil
                 self.loadTemplates()
+            } catch let importError as DevelopTemplateImportError {
+                guard let self, self.importCommitRequestID == requestID else { return }
+                if importError.importedCount > 0 {
+                    self.invalidatePendingLoad()
+                    if case .loaded(let snapshot) = try? await crudService.load(requestID: UUID()),
+                       self.importCommitRequestID == requestID {
+                        self.templates = snapshot.templates
+                        self.inventoryDirectoryURL = snapshot.directoryURL
+                        self.inventoryAuthorities = snapshot.authorities
+                        self.hasInventoryProvenance = true
+                    }
+                }
+                guard self.importCommitRequestID == requestID else { return }
+                self.importCommitTask = nil
+                self.importCommitRequestID = nil
+                self.errorMessage = importError.localizedDescription
             } catch {
                 guard let self, self.importCommitRequestID == requestID else { return }
                 self.importCommitTask = nil

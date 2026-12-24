@@ -110,7 +110,11 @@ final class ThumbnailCollectionView: NSCollectionView {
     /// Scrolls to the item only if it is more than half outside the visible area.
     /// When scrolling is needed, scrolls the minimum amount to make the item fully visible.
     func scrollToItemIfNeeded(at indexPath: IndexPath) {
-        guard let layoutAttributes = collectionViewLayout?.layoutAttributesForItem(at: indexPath),
+        guard indexPath.section >= 0,
+              indexPath.section < numberOfSections,
+              indexPath.item >= 0,
+              indexPath.item < numberOfItems(inSection: indexPath.section),
+              let layoutAttributes = collectionViewLayout?.layoutAttributesForItem(at: indexPath),
               let scrollView = enclosingScrollView else { return }
 
         let itemFrame = layoutAttributes.frame
@@ -171,16 +175,19 @@ final class ThumbnailCollectionView: NSCollectionView {
     /// center is closest to the anchor's, for variable-width justified rows.
     private func verticalNeighborIndex(movingDown: Bool) -> Int? {
         guard let viewModel, !viewModel.visibleImages.isEmpty,
-              let layout = collectionViewLayout else { return nil }
+              let layout = collectionViewLayout,
+              numberOfSections > 0 else { return nil }
+        let total = min(viewModel.visibleImages.count, numberOfItems(inSection: 0))
+        guard total > 0 else { return nil }
         guard let anchorURL = viewModel.lastClickedImageURL ?? viewModel.selectedImageIDs.first,
               let currentIndex = viewModel.urlToVisibleIndex[anchorURL] else {
             return 0
         }
+        guard currentIndex >= 0 && currentIndex < total else { return nil }
         guard let currentFrame = layout.layoutAttributesForItem(
             at: IndexPath(item: currentIndex, section: 0)
         )?.frame else { return nil }
 
-        let total = viewModel.visibleImages.count
         let targetX = currentFrame.midX
         let step = movingDown ? 1 : -1
         var probe = currentIndex + step

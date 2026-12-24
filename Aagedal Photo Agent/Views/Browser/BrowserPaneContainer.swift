@@ -278,8 +278,43 @@ private struct BrowserPaneSplitView: View {
 
     /// Divider between child `index` and `index + 1`.
     private func divider(after index: Int, usable: CGFloat) -> some View {
+        BrowserPaneSplitDivider(
+            isHorizontal: isHorizontal,
+            thickness: dividerThickness
+        )
+        .gesture(
+            // Translation in the split's own (fixed) space against the fractions captured
+            // at drag start: the divider moves as we drag, so anything relative to the
+            // divider itself would feed back and jitter.
+            DragGesture(minimumDistance: 0, coordinateSpace: .named(split.id))
+                .onChanged { value in
+                    let start = dragStartFractions ?? split.fractions
+                    if dragStartFractions == nil { dragStartFractions = start }
+                    guard start.count == split.children.count else { return }
+                    let pair = start[index] + start[index + 1]
+                    let minimum = Double(min(minimumExtent, usable / CGFloat(split.children.count)) / usable)
+                    guard pair > 2 * minimum else { return }
+                    let delta = Double((isHorizontal ? value.translation.width : value.translation.height) / usable)
+                    let first = min(max(start[index] + delta, minimum), pair - minimum)
+                    var fractions = start
+                    fractions[index] = first
+                    fractions[index + 1] = pair - first
+                    context.panes.setFractions(fractions, forSplit: split.id)
+                }
+                .onEnded { _ in dragStartFractions = nil }
+        )
+    }
+}
+
+private struct BrowserPaneSplitDivider: View {
+    let isHorizontal: Bool
+    let thickness: CGFloat
+
+    @State private var isHovered = false
+
+    var body: some View {
         Color.clear
-            .frame(width: isHorizontal ? dividerThickness : nil, height: isHorizontal ? nil : dividerThickness)
+            .frame(width: isHorizontal ? thickness : nil, height: isHorizontal ? nil : thickness)
             .overlay {
                 Rectangle()
                     .fill(Color(nsColor: .separatorColor))
@@ -288,32 +323,20 @@ private struct BrowserPaneSplitView: View {
             .contentShape(Rectangle())
             .onHover { hovering in
                 if hovering {
+                    guard !isHovered else { return }
+                    isHovered = true
                     (isHorizontal ? NSCursor.resizeLeftRight : NSCursor.resizeUpDown).push()
                 } else {
+                    guard isHovered else { return }
+                    isHovered = false
                     NSCursor.pop()
                 }
             }
-            .gesture(
-                // Translation in the split's own (fixed) space against the fractions captured
-                // at drag start: the divider moves as we drag, so anything relative to the
-                // divider itself would feed back and jitter.
-                DragGesture(minimumDistance: 0, coordinateSpace: .named(split.id))
-                    .onChanged { value in
-                        let start = dragStartFractions ?? split.fractions
-                        if dragStartFractions == nil { dragStartFractions = start }
-                        guard start.count == split.children.count else { return }
-                        let pair = start[index] + start[index + 1]
-                        let minimum = Double(min(minimumExtent, usable / CGFloat(split.children.count)) / usable)
-                        guard pair > 2 * minimum else { return }
-                        let delta = Double((isHorizontal ? value.translation.width : value.translation.height) / usable)
-                        let first = min(max(start[index] + delta, minimum), pair - minimum)
-                        var fractions = start
-                        fractions[index] = first
-                        fractions[index + 1] = pair - first
-                        context.panes.setFractions(fractions, forSplit: split.id)
-                    }
-                    .onEnded { _ in dragStartFractions = nil }
-            )
+            .onDisappear {
+                guard isHovered else { return }
+                isHovered = false
+                NSCursor.pop()
+            }
     }
 }
 

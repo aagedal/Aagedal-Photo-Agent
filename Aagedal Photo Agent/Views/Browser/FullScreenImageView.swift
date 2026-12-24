@@ -611,6 +611,7 @@ enum FullScreenDismissalPolicy {
 
 class FullScreenWindow: NSPanel {
     var onDismiss: (() -> Void)?
+    var onStepPhoto: ((Int) -> Void)?
     var onOpenComparison: (() -> Void)?
     var onSetRating: ((Int) -> Void)?
     var onSetLabel: ((Int) -> Void)?
@@ -691,6 +692,22 @@ class FullScreenWindow: NSPanel {
             case let .colorLabel(index): onSetLabel?(index)
             }
             return
+        }
+
+        // Route arrow keys when no text editor or IME owns input, so photo stepping keeps
+        // working even if SwiftUI view focus moved away (e.g. after FaceNamePopover dismisses).
+        if !inputState.textEditorOwnsInput && !inputState.imeHasMarkedText
+            && !hasCmd && !hasOption && !hasControl {
+            switch keyCode {
+            case 123, 126: // Left / Up arrow
+                onStepPhoto?(-1)
+                return
+            case 124, 125: // Right / Down arrow
+                onStepPhoto?(1)
+                return
+            default:
+                break
+            }
         }
 
         // Match contextual letter hotkeys by character (layout-independent across QWERTY/AZERTY/QWERTZ/Dvorak).
@@ -1633,6 +1650,13 @@ struct FullScreenImageView: View {
                 imageCache.cancelForegroundEditedPreview()
                 imageCache.clearFullRes()
                 imageCache.cancelAllPrefetch()
+            }
+        }
+        .onChange(of: renamingFace?.id) { oldID, newID in
+            if oldID != nil && newID == nil {
+                DispatchQueue.main.async {
+                    isFocused = true
+                }
             }
         }
         // Opened on a multi-selection, the arrows step through the selected photos only and
@@ -4775,6 +4799,9 @@ struct FullScreenPresenter: ViewModifier {
             closeFullScreen()
             viewModel?.isFullScreen = false
         }
+        window.onStepPhoto = { [weak viewModel] delta in
+            viewModel?.stepFullScreen(by: delta)
+        }
         window.onOpenComparison = canCompare ? { [weak controller] in
             controller?.openComparison()
         } : nil
@@ -4953,6 +4980,12 @@ struct FullScreenPresenter: ViewModifier {
         presenterState.zoomController = nil
         presenterState.dismissalShouldRestoreFocus = true
 
+        if let savedPresentationOptions, !NSApp.presentationOptions.contains(.fullScreen) {
+            NSApp.presentationOptions = savedPresentationOptions
+        }
+
+        guard let windowToClose else { return }
+
         // Cancel shared full-screen image cache work synchronously BEFORE `onDismissed` so a
         // rapid reopen or Full Screen → Compare transition starts cleanly and is never wiped
         // by the deferred `NSHostingView` teardown below.
@@ -4962,15 +4995,10 @@ struct FullScreenPresenter: ViewModifier {
         imageCache.cancelAllPrefetch()
         imageCache.cancelSpeculativeFitWarm()
 
-        if let savedPresentationOptions, !NSApp.presentationOptions.contains(.fullScreen) {
-            NSApp.presentationOptions = savedPresentationOptions
-        }
-
-        guard let windowToClose else { return }
-
         // Hide the overlay immediately and restore the host window + first responder BEFORE
         // tearing down the NSHostingView/SwiftUI graph, so exit feels instantaneous (<1 frame).
         windowToClose.onDismiss = nil
+        windowToClose.onStepPhoto = nil
         windowToClose.onToggleVideoPlayPause = nil
         windowToClose.onToggleVideoMute = nil
         windowToClose.onStepVideoFrame = nil

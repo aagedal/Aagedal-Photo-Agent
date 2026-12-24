@@ -384,4 +384,87 @@ struct BrowserPanesModelTests {
         let encoded = DevelopMultiScopeView.encodeOrder(moved)
         #expect(DevelopMultiScopeView.decodeOrder(encoded) == moved)
     }
+
+    @Test("BrowserJustifiedRowLayout normalizes non-finite/extreme aspects and avoids narrow single-item letterbox overshoot")
+    func justifiedRowLayoutHandlesNonFiniteExtremeAndNarrowRows() throws {
+        // Non-finite and non-positive aspect ratios fall back to defaultAspectRatio without NaN.
+        let invalidSizes = BrowserJustifiedRowLayout.computeItemSizes(
+            aspectRatios: [.nan, .infinity, -.infinity, 0, -2, 0.01, 100],
+            containerWidth: 900,
+            targetImageHeight: 160,
+            interitemSpacing: 8,
+            gridPadding: 12,
+            cellInnerPadding: 6,
+            textAreaHeight: 44
+        )
+        #expect(invalidSizes.count == 7)
+        for size in invalidSizes {
+            #expect(size.width.isFinite && size.width > 0)
+            #expect(size.height.isFinite && size.height > 0)
+        }
+
+        // Single-item wide landscape in a narrow pane must scale height down to match the
+        // capped width instead of clamping up to minRowHeight and creating tall letterboxing.
+        let narrowSizes = BrowserJustifiedRowLayout.computeItemSizes(
+            aspectRatios: [2.4],
+            containerWidth: 180,
+            targetImageHeight: 160,
+            interitemSpacing: 8,
+            gridPadding: 12,
+            cellInnerPadding: 6,
+            textAreaHeight: 44
+        )
+        let narrow = try #require(narrowSizes.first)
+        // usableWidth = 156, horizontalPadding = 12, rawHeight = (156 - 12) / 2.4 = 60
+        // cellHeight = 60 + 6 + 44 = 110 (well below minRowHeight 108.8 + 50 = 159).
+        #expect(narrow.width <= 156)
+        #expect(narrow.height == 110)
+
+        // Extremely narrow container with large padding still stays finite and respects the 24pt floor.
+        let floorSizes = BrowserJustifiedRowLayout.computeItemSizes(
+            aspectRatios: [2.4],
+            containerWidth: 90,
+            targetImageHeight: 160,
+            interitemSpacing: 8,
+            gridPadding: 12,
+            cellInnerPadding: 16,
+            textAreaHeight: 44
+        )
+        let floored = try #require(floorSizes.first)
+        #expect(floored.width.isFinite && floored.width <= 80)
+        // 24pt image height floor + 16pt inner padding + 44pt text area = 84pt.
+        #expect(floored.height == 84)
+    }
+
+    @Test("Promoting a primary pane before favorites finish loading triggers favorites reload")
+    func adoptSidebarStateReloadsUnloadedFavorites() async throws {
+        let suiteName = "BrowserPanesModelTests.favorites.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let favURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("panes-fav-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: favURL, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: favURL) }
+
+        let encoded = try JSONEncoder().encode([FavoriteFolder(url: favURL, bookmarkData: nil)])
+        defaults.set(encoded, forKey: UserDefaultsKeys.favoriteFolders)
+
+        let oldPrimary = BrowserViewModel(favoritesDefaults: defaults)
+        let promoted = BrowserViewModel(favoritesDefaults: defaults)
+        #expect(!oldPrimary.hasLoadedFavorites)
+
+        promoted.adoptSidebarState(from: oldPrimary)
+
+        let deadline = ContinuousClock.now + .seconds(5)
+        while !promoted.hasLoadedFavorites {
+            guard ContinuousClock.now < deadline else {
+                Issue.record("Timed out waiting for promoted primary to reload favorites")
+                return
+            }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+
+        #expect(promoted.favoriteFolders.map(\.url.standardizedFileURL) == [favURL.standardizedFileURL])
+    }
 }

@@ -722,24 +722,21 @@ final class FullScreenImageCache: @unchecked Sendable {
         decode: @escaping @Sendable () async -> CGImage?
     ) async -> CGImage? {
         guard !Task.isCancelled else { return nil }
-        if let existing = cachedImage(
-            for: url,
-            orientation: orientation,
-            renderToken: renderToken,
-            isEdited: true,
-            minimumPixelSize: minimumPixelSize
-        ) {
-            return existing
-        }
+        let cacheKey = Self.cacheKey(for: url, orientation: orientation, renderToken: renderToken)
         let key = FullResCacheKey(
             url: url,
             orientation: orientation,
             renderToken: renderToken,
             isEdited: true
         )
-        let (task, resultBox, staleTask) = lock.withLock { () -> (Task<Void, Never>, OSAllocatedUnfairLock<CGImage?>, Task<Void, Never>?) in
+        let (cached, task, resultBox, staleTask) = lock.withLock {
+            () -> (CGImage?, Task<Void, Never>?, OSAllocatedUnfairLock<CGImage?>?, Task<Void, Never>?) in
+            if let existing = editedCache.object(forKey: cacheKey),
+               Self.hasEnoughPixels(existing, for: minimumPixelSize) {
+                return (existing, nil, nil, nil)
+            }
             if let existing = foregroundEditedTask, existing.key == key {
-                return (existing.task, existing.result, nil)
+                return (nil, existing.task, existing.result, nil)
             }
             let previous = foregroundEditedTask?.task
             let requestID = UUID()
@@ -765,12 +762,14 @@ final class FullScreenImageCache: @unchecked Sendable {
                 )
             }
             foregroundEditedTask = (key, requestID, newTask, box)
-            return (newTask, box, previous)
+            return (nil, newTask, box, previous)
         }
         staleTask?.cancel()
+        if let cached { return cached }
+        guard let task else { return nil }
         await Self.awaitTaskOrCallerCancellation(task)
         guard !Task.isCancelled else { return nil }
-        if !task.isCancelled, let direct = resultBox.withLock({ $0 }) {
+        if !task.isCancelled, let direct = resultBox?.withLock({ $0 }) {
             return direct
         }
         return cachedImage(

@@ -107,13 +107,7 @@ nonisolated extension TemplateCRUDAccess where Value == DevelopTemplate {
             loadAll: { try storage.loadAll() },
             save: { try storage.save($0) },
             delete: { try storage.delete($0) },
-            exportAll: { destination in
-                let templates = try storage.loadAll()
-                let encoder = JSONEncoder()
-                encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-                try encoder.encode(templates).write(to: destination, options: .atomic)
-                return templates.count
-            },
+            exportAll: { try storage.exportAll(to: $0) },
             shortcutSlot: { $0.shortcutSlot },
             clearingShortcutSlot: {
                 var template = $0

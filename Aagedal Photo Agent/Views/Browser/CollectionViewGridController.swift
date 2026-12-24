@@ -35,6 +35,11 @@ nonisolated enum BrowserJustifiedRowLayout {
         textAreaHeight: CGFloat
     ) -> [NSSize] {
         guard !aspectRatios.isEmpty else { return [] }
+        let normalizedAspects: [CGFloat] = aspectRatios.map { aspect in
+            aspect.isFinite && aspect > 0
+                ? min(max(aspect, minAspectRatio), maxAspectRatio)
+                : defaultAspectRatio
+        }
         let usableWidth = max(floor(containerWidth - gridPadding * 2), 80)
         let horizontalPadding = cellInnerPadding * 2
         let minRowHeight = max(targetImageHeight * 0.68, 48)
@@ -49,15 +54,15 @@ nonisolated enum BrowserJustifiedRowLayout {
         }
 
         var result: [NSSize] = []
-        result.reserveCapacity(aspectRatios.count)
+        result.reserveCapacity(normalizedAspects.count)
 
         var rowStart = 0
-        while rowStart < aspectRatios.count {
+        while rowStart < normalizedAspects.count {
             var rowEnd = rowStart
             var naturalWidth: CGFloat = 0
 
-            while rowEnd < aspectRatios.count {
-                let aspect = min(max(aspectRatios[rowEnd], minAspectRatio), maxAspectRatio)
+            while rowEnd < normalizedAspects.count {
+                let aspect = normalizedAspects[rowEnd]
                 let itemNatural = targetImageHeight * aspect + horizontalPadding
                 let spacing = rowEnd > rowStart ? interitemSpacing : 0
                 let candidateWidth = naturalWidth + spacing + itemNatural
@@ -65,8 +70,8 @@ nonisolated enum BrowserJustifiedRowLayout {
                 if rowEnd > rowStart && candidateWidth >= usableWidth {
                     // Choose between packing this item (shrinking row height) or ending the row
                     // before it (growing row height) based on whichever stays closer to target.
-                    let heightWithout = solvedRowHeight(aspects: aspectRatios[rowStart..<rowEnd])
-                    let heightWith = solvedRowHeight(aspects: aspectRatios[rowStart...rowEnd])
+                    let heightWithout = solvedRowHeight(aspects: normalizedAspects[rowStart..<rowEnd])
+                    let heightWith = solvedRowHeight(aspects: normalizedAspects[rowStart...rowEnd])
                     let errWithout = abs(heightWithout - targetImageHeight)
                     let errWith = abs(heightWith - targetImageHeight)
                     if errWith <= errWithout && heightWith >= minRowHeight {
@@ -82,15 +87,19 @@ nonisolated enum BrowserJustifiedRowLayout {
                 }
             }
 
-            let isFinalRow = rowEnd == aspectRatios.count
-            let slice = aspectRatios[rowStart..<rowEnd]
+            let isFinalRow = rowEnd == normalizedAspects.count
+            let slice = normalizedAspects[rowStart..<rowEnd]
             let count = slice.count
-            let fixedOverhead = CGFloat(count) * horizontalPadding + CGFloat(max(count - 1, 0)) * interitemSpacing
             let rawHeight = solvedRowHeight(aspects: slice)
 
             let rowImageHeight: CGFloat
             let shouldFillRow: Bool
-            if isFinalRow && rawHeight > targetImageHeight {
+            if count == 1 && rawHeight < minRowHeight {
+                // In narrow panes, avoid clamping a single-item row up to minRowHeight,
+                // which would create tall vertical letterboxing when width is capped to usableWidth.
+                rowImageHeight = max(rawHeight, 24)
+                shouldFillRow = true
+            } else if isFinalRow && rawHeight > targetImageHeight {
                 // Keep an incomplete trailing row at natural target scale rather than stretching
                 // one or two leftover photos across the full window width.
                 rowImageHeight = targetImageHeight
@@ -101,8 +110,7 @@ nonisolated enum BrowserJustifiedRowLayout {
             }
 
             let cellHeight = (rowImageHeight + cellInnerPadding + textAreaHeight).rounded()
-            var rowWidths: [CGFloat] = slice.map { rawAspect in
-                let aspect = min(max(rawAspect, minAspectRatio), maxAspectRatio)
+            var rowWidths: [CGFloat] = slice.map { aspect in
                 let cellWidth = (rowImageHeight * aspect + horizontalPadding).rounded(.down)
                 return max(cellWidth, horizontalPadding + 24)
             }
@@ -757,7 +765,9 @@ final class CollectionViewGridController: NSViewController, NSCollectionViewDele
         }
 
         let indexPath = IndexPath(item: index, section: 0)
-        guard collectionView.collectionViewLayout?.layoutAttributesForItem(at: indexPath) != nil else {
+        guard collectionView.numberOfSections > 0,
+              index < collectionView.numberOfItems(inSection: 0),
+              collectionView.collectionViewLayout?.layoutAttributesForItem(at: indexPath) != nil else {
             return
         }
 
@@ -778,12 +788,13 @@ final class CollectionViewGridController: NSViewController, NSCollectionViewDele
         guard let layout = collectionView.collectionViewLayout as? NSCollectionViewFlowLayout else { return }
         updateLayoutItemSize(layout, scale: scale)
 
-        // Update scale and display options on visible cells
+        // Update scale and display options on visible and prepared off-screen cells so
+        // pre-prepared cells never scroll into view with stale display options or scale.
         let displayOptions = viewModel.thumbnailDisplayOptions
-        for item in collectionView.visibleItems() {
-            guard let thumbView = (item as? ThumbnailCollectionViewItem)?.thumbnailView else { continue }
-            thumbView.updateScale(scale)
-            thumbView.updateDisplayOptions(displayOptions)
+        for indexPath in liveIndexPaths() {
+            guard let item = collectionView.item(at: indexPath) as? ThumbnailCollectionViewItem else { continue }
+            item.thumbnailView.updateScale(scale)
+            item.thumbnailView.updateDisplayOptions(displayOptions)
         }
 
         layout.invalidateLayout()

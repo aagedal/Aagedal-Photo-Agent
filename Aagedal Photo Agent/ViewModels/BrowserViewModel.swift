@@ -1483,6 +1483,51 @@ final class BrowserViewModel {
         suppressImagesCascade = false
     }
 
+    /// Cancels non-durable background read and UI tasks when closing a browser tab so the
+    /// closed pane stops consuming CPU/I/O, while preserving user-initiated write tasks
+    /// (`fieldMutationTask`, `metadataWriteTask`, `imageMutationTask`, `folderMutationTask`,
+    /// `resetEditsTask`, `removeIPTCTask`) so in-flight mutations finish durably.
+    func cancelBackgroundReadTasksForClose() {
+        loadFolderTask?.cancel()
+        loadFolderTask = nil
+        autoRefreshTask?.cancel()
+        autoRefreshTask = nil
+        autoRefreshRequestID = nil
+        isAutoRefreshing = false
+        batchReadTask?.cancel()
+        batchReadTask = nil
+        pendingMetadataDrainTask?.cancel()
+        pendingMetadataDrainTask = nil
+        pendingMetadataURLs.removeAll()
+        similaritySortTask?.cancel()
+        similaritySortTask = nil
+        retinaPreCacheTask?.cancel()
+        retinaPreCacheTask = nil
+        folderOrientationTask?.cancel()
+        folderOrientationTask = nil
+        eagerOrientationPassID = nil
+        folderOrientationLoadRequestID = nil
+        refreshOrientationLoadRequestID = nil
+        subfolderLoadTask?.cancel()
+        subfolderLoadTask = nil
+        subfolderRefreshTask?.cancel()
+        subfolderRefreshTask = nil
+        missionContextLoadTask?.cancel()
+        missionContextLoadTask = nil
+        sidebarRevealTask?.cancel()
+        sidebarRevealTask = nil
+        searchDebounceTask?.cancel()
+        searchDebounceTask = nil
+        rebuildCoalesceTask?.cancel()
+        rebuildCoalesceTask = nil
+        sortFeedbackTask?.cancel()
+        sortFeedbackTask = nil
+        pendingStatusRefreshTask?.cancel()
+        pendingStatusRefreshTask = nil
+        isLoading = false
+        isMetadataLoading = false
+    }
+
     /// Clears the per-folder display state on a folder switch.
     private func clearCurrentFolderState() {
         errorMessage = nil
@@ -3960,6 +4005,11 @@ final class BrowserViewModel {
         showNewSubfolderAlert = previousPrimary.showNewSubfolderAlert
         pendingNewSubfolderParentURL = previousPrimary.pendingNewSubfolderParentURL
         newSubfolderName = previousPrimary.newSubfolderName
+        if !favoritesDidLoad {
+            Task { [weak self] in
+                await self?.loadFavorites()
+            }
+        }
     }
 
     func loadFavorites() async {

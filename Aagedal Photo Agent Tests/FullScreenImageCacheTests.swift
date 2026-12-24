@@ -1848,6 +1848,7 @@ struct FullScreenZoomFullResCacheTests {
         let cache = FullScreenImageCache(memoryCoordinator: isolatedPrefetchCoordinator())
         let url = URL(fileURLWithPath: "/virtual/redacted-zoom.cr3")
         let placeholder = try Self.makeSolidCGImage(width: 64, height: 64, red: 0.5)
+        defer { RedactionPlaceholderTracking.unregister(placeholder) }
 
         let returned = await cache.loadOrAwaitFullResImage(
             for: url,

@@ -205,8 +205,7 @@ struct DevelopTemplateTests {
             #expect(try storage.loadAll().isEmpty)
             #expect(try Data(contentsOf: recovery) == before)
         case "export":
-            #expect(try JSONDecoder().decode([DevelopTemplate].self,
-                from: Data(contentsOf: exported)).map(\.id) == [original.id])
+            #expect(try storage.loadBundle(from: exported).templates.map(\.id) == [original.id])
         default: #expect(try Data(contentsOf: source) == before)
         }
         let released = try MCPProcessReservation.acquireFolder(folder)
@@ -679,6 +678,166 @@ struct DevelopTemplateTests {
         #expect(commit.durableTemplateIDs == [template.id])
         #expect(!probe.observedMainThreadStorage)
         #expect(probe.maximumConcurrentOperations == 1)
+    }
+
+    @Test("TemplateBundle rejects develop bundles including empty ones")
+    func metadataBundleRejectsDevelopKind() throws {
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+
+        let nonEmptyDevelop = DevelopTemplateBundle(templates: [
+            DevelopTemplate(name: "Warm", settings: CameraRawSettings(exposure2012: 0.4))
+        ])
+        let nonEmptyData = try encoder.encode(nonEmptyDevelop)
+        #expect(throws: DecodingError.self) {
+            _ = try decoder.decode(TemplateBundle.self, from: nonEmptyData)
+        }
+
+        let emptyDevelop = DevelopTemplateBundle(templates: [])
+        let emptyData = try encoder.encode(emptyDevelop)
+        #expect(throws: DecodingError.self) {
+            _ = try decoder.decode(TemplateBundle.self, from: emptyData)
+        }
+
+        // Metadata bundles without a kind field or with kind == "metadata" still decode.
+        let metadataJSON = Data("""
+        {
+          "schemaVersion": 1,
+          "kind": "metadata",
+          "exportedAt": "2026-01-01T00:00:00Z",
+          "templates": []
+        }
+        """.utf8)
+        let decoded = try decoder.decode(TemplateBundle.self, from: metadataJSON)
+        #expect(decoded.templates.isEmpty)
+    }
+
+    @Test("Importing bundles clears conflicting shortcut slots against existing and earlier templates")
+    func bundleImportClearsConflictingShortcutSlots() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("apa-slot-dedup-\(UUID().uuidString)")
+        let devDir = root.appendingPathComponent("develop")
+        let metaDir = root.appendingPathComponent("metadata")
+        try FileManager.default.createDirectory(at: devDir, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: metaDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        // Develop storage: existing owns slot 1, overwritten owns slot 4 (keeps it),
+        // incomingA collides with existing on slot 1 (cleared), incomingB claims slot 2,
+        // incomingC collides with earlier incomingB on slot 2 (cleared).
+        let devStorage = DevelopTemplateStorageService(directoryURL: devDir)
+        let existingDev = DevelopTemplate(name: "Existing", shortcutSlot: 1)
+        let overwrittenDev = DevelopTemplate(name: "Overwrite Me", shortcutSlot: 4)
+        try devStorage.save(existingDev)
+        try devStorage.save(overwrittenDev)
+
+        var updatedOverwrite = overwrittenDev
+        updatedOverwrite.name = "Overwritten"
+        let incomingA = DevelopTemplate(name: "Incoming A", shortcutSlot: 1)
+        let incomingB = DevelopTemplate(name: "Incoming B", shortcutSlot: 2)
+        let incomingC = DevelopTemplate(name: "Incoming C", shortcutSlot: 2)
+
+        let devBundle = DevelopTemplateBundle(templates: [
+            updatedOverwrite, incomingA, incomingB, incomingC
+        ])
+        let devResult = try devStorage.importBundle(devBundle)
+        #expect(devResult.added == 3)
+        #expect(devResult.overwritten == 1)
+
+        let loadedDev = Dictionary(uniqueKeysWithValues: try devStorage.loadAll().map { ($0.id, $0) })
+        #expect(loadedDev[existingDev.id]?.shortcutSlot == 1)
+        #expect(loadedDev[overwrittenDev.id]?.shortcutSlot == 4)
+        #expect(loadedDev[incomingA.id]?.shortcutSlot == nil)
+        #expect(loadedDev[incomingB.id]?.shortcutSlot == 2)
+        #expect(loadedDev[incomingC.id]?.shortcutSlot == nil)
+
+        // Metadata storage: same deduplication guarantees.
+        let metaStorage = TemplateStorageService(directoryURL: metaDir)
+        let existingMeta = MetadataTemplate(name: "Existing Meta", shortcutSlot: 3)
+        try metaStorage.save(existingMeta)
+        let metaCollision = MetadataTemplate(name: "Meta Collision", shortcutSlot: 3)
+        let metaFirst = MetadataTemplate(name: "Meta First", shortcutSlot: 5)
+        let metaSecond = MetadataTemplate(name: "Meta Second", shortcutSlot: 5)
+
+        let metaBundle = TemplateBundle(templates: [metaCollision, metaFirst, metaSecond])
+        _ = try metaStorage.importBundle(metaBundle)
+        let loadedMeta = Dictionary(uniqueKeysWithValues: try metaStorage.loadAll().map { ($0.id, $0) })
+        #expect(loadedMeta[existingMeta.id]?.shortcutSlot == 3)
+        #expect(loadedMeta[metaCollision.id]?.shortcutSlot == nil)
+        #expect(loadedMeta[metaFirst.id]?.shortcutSlot == 5)
+        #expect(loadedMeta[metaSecond.id]?.shortcutSlot == nil)
+    }
+
+    @Test("TemplateCRUDAccess<DevelopTemplate>.exportAll writes a DevelopTemplateBundle loadable by loadBundle")
+    func crudAccessExportAllWritesValidDevelopBundle() async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("apa-dev-crud-export-\(UUID().uuidString)")
+        let storeDir = root.appendingPathComponent("store")
+        try FileManager.default.createDirectory(at: storeDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let storage = DevelopTemplateStorageService(directoryURL: storeDir)
+        let saved = DevelopTemplate(
+            name: "Contrast Boost",
+            settings: CameraRawSettings(contrast2012: 25),
+            shortcutSlot: 3,
+            includesCrop: false
+        )
+        try storage.save(saved)
+
+        let destination = root.appendingPathComponent("exported-develop.json")
+        let crud = TemplateCRUDService<DevelopTemplate>(access: .storage(storage))
+        guard case .exported(let commit) = try await crud.exportAll(to: destination, requestID: UUID()) else {
+            Issue.record("Expected exported commit")
+            return
+        }
+        #expect(commit.exportedTemplateCount == 1)
+
+        let loadedBundle = try storage.loadBundle(from: destination)
+        #expect(loadedBundle.kind == DevelopTemplateBundle.expectedKind)
+        #expect(loadedBundle.templates == [saved])
+    }
+
+    @Test("Partial failure during DevelopTemplateViewModel.commitPendingImport reloads saved templates and reports count")
+    @MainActor
+    func partialImportFailureReloadsTemplatesAndReportsCount() async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("apa-dev-partial-import-\(UUID().uuidString)")
+        let storeDir = root.appendingPathComponent("store")
+        try FileManager.default.createDirectory(at: storeDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let storage = DevelopTemplateStorageService(directoryURL: storeDir)
+        let good = DevelopTemplate(name: "Good Import", settings: CameraRawSettings(exposure2012: 0.5))
+        let blocked = DevelopTemplate(name: "Blocked Overwrite", settings: CameraRawSettings(contrast2012: 15))
+        // Place unreadable JSON at `blocked`'s path so saving `blocked` fails after `good` succeeds.
+        let blockedFile = storeDir.appendingPathComponent("\(blocked.id.uuidString).json")
+        try Data("not valid json".utf8).write(to: blockedFile)
+
+        let bundle = DevelopTemplateBundle(templates: [good, blocked])
+        let viewModel = DevelopTemplateViewModel(storage: storage)
+        viewModel.pendingImportPreview = DevelopTemplateImportPreview(
+            source: root.appendingPathComponent("bundle.json"),
+            bundle: bundle,
+            newCount: 2,
+            overwriteCount: 0
+        )
+
+        viewModel.commitPendingImport()
+
+        let deadline = ContinuousClock.now + .seconds(10)
+        while viewModel.errorMessage == nil {
+            guard ContinuousClock.now < deadline else {
+                Issue.record("Timed out waiting for partial develop import error")
+                return
+            }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+
+        #expect(viewModel.errorMessage?.contains("1 template was already imported.") == true)
+        #expect(viewModel.templates.contains { $0.id == good.id })
     }
 }
 

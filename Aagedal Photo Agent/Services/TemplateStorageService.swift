@@ -218,19 +218,39 @@ nonisolated struct TemplateStorageService: Sendable {
 
     @discardableResult
     func importBundle(_ bundle: TemplateBundle, overwriteByID: Bool = true) throws -> TemplateImportResult {
-        var existingIDs = Set(try loadAll().map(\.id))
+        let existingTemplates = try loadAll()
+        var existingIDs = Set(existingTemplates.map(\.id))
+        var slotOwners: [Int: Set<UUID>] = [:]
+        for existing in existingTemplates {
+            if let slot = existing.shortcutSlot {
+                slotOwners[slot, default: []].insert(existing.id)
+            }
+        }
         var added = 0
         var overwritten = 0
         for template in bundle.templates {
-            if existingIDs.contains(template.id) {
-                if overwriteByID {
-                    try save(template)
-                    overwritten += 1
+            let isOverwrite = existingIDs.contains(template.id)
+            guard !isOverwrite || overwriteByID else { continue }
+            var incoming = template
+            if let slot = incoming.shortcutSlot,
+               slotOwners[slot]?.contains(where: { $0 != incoming.id }) == true {
+                incoming.shortcutSlot = nil
+            }
+            try save(incoming)
+            for slot in Array(slotOwners.keys) {
+                slotOwners[slot]?.remove(incoming.id)
+                if slotOwners[slot]?.isEmpty == true {
+                    slotOwners.removeValue(forKey: slot)
                 }
+            }
+            if let slot = incoming.shortcutSlot {
+                slotOwners[slot, default: []].insert(incoming.id)
+            }
+            if isOverwrite {
+                overwritten += 1
             } else {
-                try save(template)
                 added += 1
-                existingIDs.insert(template.id)
+                existingIDs.insert(incoming.id)
             }
         }
         return TemplateImportResult(added: added, overwritten: overwritten)
@@ -537,6 +557,12 @@ actor TemplateImportCommitService {
         }
         var refreshedTemplates = try access.loadAll()
         var existingIDs = Set(refreshedTemplates.map(\.id))
+        var slotOwners: [Int: Set<UUID>] = [:]
+        for existing in refreshedTemplates {
+            if let slot = existing.shortcutSlot {
+                slotOwners[slot, default: []].insert(existing.id)
+            }
+        }
         var addedCount = 0
         var overwrittenCount = 0
         var committedTemplateIDs: [UUID] = []
@@ -554,6 +580,11 @@ actor TemplateImportCommitService {
             }
 
             let isOverwrite = existingIDs.contains(template.id)
+            var incoming = template
+            if let slot = incoming.shortcutSlot,
+               slotOwners[slot]?.contains(where: { $0 != incoming.id }) == true {
+                incoming.shortcutSlot = nil
+            }
             let writtenBytes: Data?
             do {
                 if let expected = expectedAuthority {
@@ -562,9 +593,9 @@ actor TemplateImportCommitService {
                     }
                 }
                 if let save = access.saveReturningBytes {
-                    writtenBytes = try save(template)
+                    writtenBytes = try save(incoming)
                 } else {
-                    try access.save(template)
+                    try access.save(incoming)
                     writtenBytes = nil
                 }
             } catch {
@@ -579,12 +610,21 @@ actor TemplateImportCommitService {
                     directoryURL: transactionDirectoryURL
                 )
             }
-            committedTemplateIDs.append(template.id)
-            existingIDs.insert(template.id)
-            if let index = refreshedTemplates.firstIndex(where: { $0.id == template.id }) {
-                refreshedTemplates[index] = template
+            committedTemplateIDs.append(incoming.id)
+            existingIDs.insert(incoming.id)
+            for slot in Array(slotOwners.keys) {
+                slotOwners[slot]?.remove(incoming.id)
+                if slotOwners[slot]?.isEmpty == true {
+                    slotOwners.removeValue(forKey: slot)
+                }
+            }
+            if let slot = incoming.shortcutSlot {
+                slotOwners[slot, default: []].insert(incoming.id)
+            }
+            if let index = refreshedTemplates.firstIndex(where: { $0.id == incoming.id }) {
+                refreshedTemplates[index] = incoming
             } else {
-                refreshedTemplates.append(template)
+                refreshedTemplates.append(incoming)
             }
             refreshedTemplates.sort {
                 $0.name.localizedStandardCompare($1.name) == .orderedAscending
@@ -604,7 +644,7 @@ actor TemplateImportCommitService {
             if expectedAuthority != nil, let writtenBytes {
                 // Advance only to bytes emitted by our save. A later read must never
                 // bless a peer's replacement as authority for a repeated UUID.
-                expectedAuthority?.files["\(template.id.uuidString).json"] = writtenBytes
+                expectedAuthority?.files["\(incoming.id.uuidString).json"] = writtenBytes
             }
         }
 

@@ -15,7 +15,7 @@ nonisolated struct TemplateBundle: Codable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case schemaVersion, version, exportedAt, templates
+        case schemaVersion, version, kind, exportedAt, templates
     }
 
     init(from decoder: Decoder) throws {
@@ -31,6 +31,14 @@ nonisolated struct TemplateBundle: Codable, Sendable {
                 document: "template bundle",
                 found: decodedVersion,
                 supported: Self.currentSchemaVersion
+            )
+        }
+        if let decodedKind = try container.decodeIfPresent(String.self, forKey: .kind),
+           decodedKind != "metadata" {
+            throw DecodingError.dataCorruptedError(
+                forKey: .kind,
+                in: container,
+                debugDescription: "This file is not a Metadata templates bundle (found kind \"\(decodedKind)\")."
             )
         }
         schemaVersion = Self.currentSchemaVersion

@@ -50,6 +50,9 @@ struct DevelopTemplatePaletteView: View {
             isFocused = true
             selectedIndex = 0
         }
+        .onChange(of: templates.count) { _, _ in
+            selectedIndex = min(max(selectedIndex, 0), maxSelectableIndex)
+        }
         .onKeyPress(.upArrow) {
             if selectedIndex > 0 { selectedIndex -= 1 }
             return .handled
@@ -71,13 +74,6 @@ struct DevelopTemplatePaletteView: View {
         .onKeyPress(characters: CharacterSet(charactersIn: "mM")) { press in
             guard let onManageTemplates,
                   press.modifiers.isDisjoint(with: [.command, .control, .option]) else {
-                return .ignored
-            }
-            onManageTemplates()
-            return .handled
-        }
-        .onKeyPress(characters: CharacterSet(charactersIn: ",")) { press in
-            guard let onManageTemplates, press.modifiers == .command else {
                 return .ignored
             }
             onManageTemplates()
@@ -174,6 +170,7 @@ struct DevelopTemplatePaletteView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .keyboardShortcut(",", modifiers: .command)
         .help("Open Develop Templates in Settings (M or ⌘,)")
         .onHover { hovering in
             if hovering, let manageRowIndex { selectedIndex = manageRowIndex }
