@@ -179,6 +179,12 @@ struct TranscriptionSettingsView: View {
             WhisperLanguagePicker(selection: $whisperSetup.language)
             Toggle("Translate speech into English", isOn: $whisperSetup.translate)
                 .accessibilityIdentifier("caption.voiceMemo.whisper.translateToEnglish")
+            if whisperSetup.choice == .whisper {
+                Toggle("Filter silence with Silero VAD", isOn: $whisperSetup.useVAD)
+                    .accessibilityIdentifier("caption.voiceMemo.whisper.useVAD")
+                Text("Uses the bundled Silero VAD model to split at natural speech pauses and reduce repeated text during silence.")
+                    .font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+            }
             Toggle("Request GPU acceleration", isOn: $whisperSetup.useGPU)
                 .accessibilityIdentifier("caption.voiceMemo.whisper.useGPU")
             Text("Language, translation, and GPU support depend on the model and FFmpeg build. Turn off GPU acceleration if transcription cannot run with it enabled.")

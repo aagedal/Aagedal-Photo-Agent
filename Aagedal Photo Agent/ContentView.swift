@@ -2398,7 +2398,7 @@ struct ContentView: View {
                 languages = WhisperTranscriptionLanguage.options
                 await ManagedWhisperSetupModel.shared.refresh()
                 provider = WhisperTranscriptionLanguage.isValid(selectedLanguage) ? ManagedWhisperSetupModel.shared.provider(language: selectedLanguage,
-                    useGPU: setup.useGPU, translate: setup.translate).map { .whisper($0) } : nil
+                    useGPU: setup.useGPU, translate: setup.translate, useVAD: setup.useVAD).map { .whisper($0) } : nil
                 languageTitle = WhisperTranscriptionLanguage.title(for: selectedLanguage) + (setup.translate ? " · Translate into English" : " · Original language")
             case .customWhisper:
                 selectedLanguage = languageIdentifier ?? setup.language

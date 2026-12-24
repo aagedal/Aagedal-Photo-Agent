@@ -184,7 +184,7 @@ struct AutomationTranscriptionReviewView: View {
         case .whisper:
             guard whisperSetup.isLanguageValid,
                   let provider = managedWhisper.provider(language: whisperSetup.language,
-                    useGPU: whisperSetup.useGPU, translate: whisperSetup.translate) else { return nil }
+                    useGPU: whisperSetup.useGPU, translate: whisperSetup.translate, useVAD: whisperSetup.useVAD) else { return nil }
             return .whisper(provider)
         case .customWhisper: return whisperSetup.provider().map { .whisper($0) }
         }
@@ -199,7 +199,7 @@ struct AutomationTranscriptionReviewView: View {
     }
     private var providerSelectionIdentity: String {
         [whisperSetup.choice.rawValue, whisperSetup.language, String(whisperSetup.translate),
-         String(whisperSetup.useGPU), String(whisperSetup.isReady), String(whisperSetup.executionConsent),
+         String(whisperSetup.useGPU), String(whisperSetup.useVAD), String(whisperSetup.isReady), String(whisperSetup.executionConsent),
          whisperSetup.executableURL?.path ?? "", whisperSetup.modelURL?.path ?? "",
          managedWhisper.selectedModelID, String(managedWhisper.isReady), appleLocaleIdentifier].joined(separator: "|")
     }

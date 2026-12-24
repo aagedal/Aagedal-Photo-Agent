@@ -34,7 +34,17 @@ struct FFmpegWhisperArtifactAdmissionServiceTests {
         let receipt = try await service.admitBundled(modelURL: modelURL, model: model)
         #expect(receipt.buildIdentifier.hasPrefix("bundled-sha256:"))
         #expect(receipt.modelIdentifier == "fixture")
-        try await service.revalidate(receipt, configuration: receipt.configuration(language: "en"))
+        #expect(receipt.vadModel?.url.lastPathComponent == "ggml-silero-v6.2.0.bin")
+        try await service.revalidate(receipt, configuration: receipt.configuration(language: "en", useVAD: true))
+        try await service.revalidate(receipt, configuration: receipt.configuration(language: "en", useVAD: false))
+        let forgedVAD = FFmpegWhisperTranscriptionProvider.Configuration(
+            executable: receipt.executable, buildIdentifier: receipt.buildIdentifier,
+            model: receipt.model, modelIdentifier: receipt.modelIdentifier,
+            vadModel: receipt.model, language: "en", useGPU: false, timeoutSeconds: 60
+        )
+        await #expect(throws: FFmpegWhisperArtifactAdmissionService.AdmissionError.configurationMismatch) {
+            try await service.revalidate(receipt, configuration: forgedVAD)
+        }
     }
 
     @Test("an unsigned bundle cannot establish trusted executable pins")

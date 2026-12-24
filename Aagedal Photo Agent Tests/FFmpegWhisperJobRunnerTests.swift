@@ -331,9 +331,35 @@ struct FFmpegWhisperJobRunnerTests {
         let args = FFmpegWhisperJobRunner.arguments(valid)
         #expect(args.contains("file"))
         #expect(args.contains("-xerror"))
-        #expect(args.contains { $0.contains(":translate=false:") })
+        #expect(args.contains { $0.contains(":translate=false:queue=25s:") })
+        #expect(!args.contains { $0.contains("vad_model=") })
         #expect(args.contains("wav"))
         #expect(!args.joined().contains(valid.audio.url.path))
         #expect(args.contains { $0.contains("max_len=0:destination=output.json:format=json") })
+    }
+
+    @Test("Optional Silero VAD model is staged, verified, and wired into FFmpeg filter arguments")
+    func vadModelStagingAndVerification() async throws {
+        let directory = try directory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let vad = try input("silero vad fixture", name: "ggml-silero.bin", directory: directory)
+        let base = try request("[ -f vad.bin ] && printf '%s' '{\"start\":0,\"end\":100,\"text\":\"VAD ok\"}' > output.json\n", directory: directory)
+        let withVAD = FFmpegWhisperJobRequest(
+            executable: base.executable, audio: base.audio, model: base.model, vadModel: vad,
+            language: "auto", useGPU: false, timeoutSeconds: 3
+        )
+        let args = FFmpegWhisperJobRunner.arguments(withVAD)
+        #expect(args.contains {
+            $0.contains(":queue=25s:vad_model=vad.bin:vad_threshold=0.35:vad_min_speech_duration=0.25:vad_min_silence_duration=0.5:max_len=0:")
+        })
+        #expect(!args.joined().contains(vad.url.path))
+        let result = try await FFmpegWhisperJobRunner().run(withVAD)
+        #expect(result.transcript.editableText == "VAD ok")
+
+        // Tampering with the VAD model fails closed before launch.
+        try Data("SILERO vad fixture".utf8).write(to: vad.url)
+        await #expect(throws: FFmpegWhisperJobError.identityMismatch) {
+            try await FFmpegWhisperJobRunner().run(withVAD)
+        }
     }
 }
