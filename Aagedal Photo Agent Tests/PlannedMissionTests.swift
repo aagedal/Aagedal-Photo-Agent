@@ -1282,4 +1282,65 @@ struct PlannedMissionTests {
         let seams = MissionTrackLayouter.seams(in: laidOut.clips)
         #expect(seams.contains { $0.leftClipID == clipA.id && $0.rightClipID == clipC.id && $0.indicatorMinute == 12 * 60 })
     }
+
+    @Test("Default New Mission placeholder is never stamped into IPTC Headline on ingest")
+    func defaultNewMissionPlaceholderNotStampedAsHeadline() {
+        let placeholder = PlannedMission(
+            title: "New Mission",
+            startDate: utcDate(2026, 12, 22, 10, 0),
+            endDate: utcDate(2026, 12, 22, 12, 0),
+            prioritizedPeople: [MissionPerson(name: "Ola Nordmann")]
+        )
+        #expect(placeholder.effectiveMetadataForIngest().title == nil)
+        #expect(!placeholder.hasPreprogrammedMetadata)
+
+        let titled = PlannedMission(
+            title: "City Council",
+            startDate: utcDate(2026, 12, 22, 10, 0),
+            endDate: utcDate(2026, 12, 22, 12, 0)
+        )
+        #expect(titled.effectiveMetadataForIngest().title == "City Council")
+        #expect(titled.hasPreprogrammedMetadata)
+    }
+
+    @Test("reconcileOpenedFolder propagates rescheduled mission dates onto offline linked folders")
+    @MainActor
+    func reconcileOpenedFolderPropagatesRescheduledDates() async throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ReconcileDates-\(UUID().uuidString)", isDirectory: true)
+        let folder = tempDir.appendingPathComponent("Shoot", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let store = MissionPlanStore(storageURL: tempDir.appendingPathComponent("plans.json"))
+        let originalStart = utcDate(2026, 12, 22, 10, 0)
+        let originalEnd = utcDate(2026, 12, 22, 12, 0)
+        let rescheduledStart = utcDate(2026, 12, 22, 14, 0)
+        let rescheduledEnd = utcDate(2026, 12, 22, 16, 0)
+
+        let olderTime = Date().addingTimeInterval(-120)
+        let newerTime = Date().addingTimeInterval(-5)
+        let mission = store.upsert(PlannedMission(
+            title: "Briefing",
+            startDate: rescheduledStart,
+            endDate: rescheduledEnd,
+            linkedFolderPaths: [folder.standardizedFileURL.path],
+            updatedAt: newerTime
+        ), syncLinkedFolders: false, touchUpdatedAt: false)
+
+        let staleContext = FolderMissionContext(
+            missionID: mission.id,
+            missionTitle: "Briefing",
+            scheduledStart: originalStart,
+            scheduledEnd: originalEnd,
+            linkedAt: olderTime,
+            updatedAt: olderTime
+        )
+        try await FolderMissionContextService.shared.save(staleContext, to: folder)
+
+        let reconciled = await store.reconcileOpenedFolder(folder, loadedContext: staleContext)
+        #expect(reconciled.scheduledStart == rescheduledStart)
+        #expect(reconciled.scheduledEnd == rescheduledEnd)
+        await store.flushPendingSave()
+    }
 }

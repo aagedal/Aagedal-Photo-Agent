@@ -579,9 +579,11 @@ nonisolated struct PlannedMission: Codable, Identifiable, Equatable, Sendable {
             copy.latitude = nil
             copy.longitude = nil
         }
+        let trimmedTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
         if (copy.title?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true),
-           !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            copy.title = title.trimmingCharacters(in: .whitespacesAndNewlines)
+           !trimmedTitle.isEmpty,
+           trimmedTitle != "New Mission" {
+            copy.title = trimmedTitle
         }
         return copy
     }

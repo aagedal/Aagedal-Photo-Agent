@@ -615,6 +615,9 @@ final class BrowserViewModel {
     @ObservationIgnored private var autoDevelopBatchGeneration: UInt64 = 0
     @ObservationIgnored private var autoDevelopCompletionHandlers: [@MainActor (BatchOperationResult) -> Void] = []
     @ObservationIgnored private var autoDevelopPhotoUpdatedHandler: (@MainActor (URL, CameraRawSettings?, AutoDevelopBatchPersistenceResult?) -> Void)?
+    /// True while this pane's active Auto Draft queue spans more than one folder (e.g., a
+    /// multi-folder post-import batch). Closing Tab 1 must not cancel work owned by Tabs 2..N.
+    @ObservationIgnored private(set) var hasMultiFolderAutoDevelopBatch = false
     @ObservationIgnored private var recentAutoDevelopModifiedURLs: Set<URL> = []
     @ObservationIgnored private var pendingAutoDevelopQueue: [AutoDevelopBatchQueueItem] = []
     @ObservationIgnored private var queuedAutoDevelopURLs: Set<URL> = []
@@ -5862,6 +5865,7 @@ final class BrowserViewModel {
         autoDevelopBatchProgress = nil
         autoDevelopCompletionHandlers.removeAll()
         autoDevelopPhotoUpdatedHandler = nil
+        hasMultiFolderAutoDevelopBatch = false
         let taskToCancel = autoDevelopBatchTask
         autoDevelopBatchTask = nil
         taskToCancel?.cancel()
@@ -5960,6 +5964,10 @@ final class BrowserViewModel {
             return AutoDevelopBatchTarget(url: url)
         }
         guard !targets.isEmpty else { return false }
+        let distinctFolders = Set(targets.map { $0.url.deletingLastPathComponent().standardizedFileURL })
+        if distinctFolders.count > 1 {
+            hasMultiFolderAutoDevelopBatch = true
+        }
         return enqueueAutoDevelopTargets(
             targets,
             options: options,
@@ -6149,6 +6157,7 @@ final class BrowserViewModel {
             owner.autoDevelopBatchTask = nil
             owner.autoDevelopCompletionHandlers.removeAll()
             owner.autoDevelopPhotoUpdatedHandler = nil
+            owner.hasMultiFolderAutoDevelopBatch = false
 
             let batchTitle: String = {
                 if sawAdvanced && !sawFast { return "Auto Draft (Advanced)" }

@@ -477,9 +477,12 @@ final class MissionPlanStore {
         // precision matching `.iso8601` persistence) and content differs, propagate the newer
         // snapshot without clobbering genuinely newer external folder edits.
         let sidecarUpdatedAt = loadedContext.effectiveUpdatedAt
+        let scheduleDiffers = loadedContext.scheduledStart.map { floor($0.timeIntervalSince1970) } != floor(mission.startDate.timeIntervalSince1970)
+            || loadedContext.scheduledEnd.map { floor($0.timeIntervalSince1970) } != floor(mission.endDate.timeIntervalSince1970)
         let contentDiffers = mission.prioritizedPeople != loadedContext.prioritizedPeople
             || mission.shootNotes != loadedContext.shootNotes
             || mission.displayTitle != loadedContext.missionTitle
+            || scheduleDiffers
             || !MissionContact.hasSameContent(mission.nonEmptyContacts, loadedContext.effectiveContacts)
         let planningIsNewer = floor(mission.updatedAt.timeIntervalSince1970) > floor(sidecarUpdatedAt.timeIntervalSince1970)
         if contentDiffers, planningIsNewer {
@@ -616,6 +619,7 @@ final class MissionPlanStore {
             for folderURL in syncedFolders {
                 NotificationCenter.default.post(name: .folderMissionContextDidChange, object: folderURL)
             }
+            self.linkedFolderSyncTasks.removeValue(forKey: missionID)
         }
     }
 
