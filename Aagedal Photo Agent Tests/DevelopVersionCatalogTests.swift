@@ -654,6 +654,7 @@ struct DevelopVersionCatalogTests {
         // suite; promotion integration exercises every modeled Develop effect family here.
         promoted.unparsedMaskCorrections = nil
         let sourceID = try catalog.createVersion(name: "Editorial", settings: promoted)
+        try catalog.setDefaultVersion(sourceID)
         let preparation = try catalog.preparePromotion(
             of: sourceID,
             currentSettings: promoted,
@@ -668,6 +669,7 @@ struct DevelopVersionCatalogTests {
         ).promote(preparation)
 
         #expect(result.catalog.activeVersionID == nil)
+        #expect(result.catalog.defaultVersionID == nil)
         #expect(result.catalog.versions.contains(where: { $0.id == sourceID }))
         #expect(result.catalog.versions.first(where: { $0.id == result.recoveryVersionID })?
             .snapshot.settings.contrast2012 == 14)

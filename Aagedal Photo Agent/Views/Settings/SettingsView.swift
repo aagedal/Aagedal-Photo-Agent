@@ -1653,6 +1653,18 @@ struct SettingsView: View {
                     .foregroundStyle(.secondary)
             }
 
+            Section("Edit Versions") {
+                Picker("Export Versions", selection: $settingsViewModel.exportEditVersionsMode) {
+                    ForEach(ExportEditVersionsMode.allCases) { mode in
+                        Text(mode.displayName).tag(mode)
+                    }
+                }
+
+                Text(settingsViewModel.exportEditVersionsMode.description)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
             if settingsViewModel.exportFormatSDR == .tiff || settingsViewModel.exportFormatHDR == .tiff16bit {
                 Section("TIFF Options") {
                     Picker("Compression", selection: $settingsViewModel.exportTIFFCompression) {

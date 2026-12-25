@@ -226,6 +226,48 @@ actor DevelopVersionCatalogRepository {
         }
     }
 
+    /// Resolves exact-revision catalogs for a batch of source photos in this folder.
+    /// Pre-filters by file size before hashing so folders without named versions — or photos
+    /// whose size cannot match any stored catalog — never incur SHA-256 reads.
+    func loadExactCatalogs(for imageURLs: [URL]) async -> [URL: DevelopVersionCatalog] {
+        guard !imageURLs.isEmpty else { return [:] }
+        let records = await loadAllRecords()
+        var candidates: [CatalogCandidate] = []
+        candidates.reserveCapacity(records.count)
+        for record in records {
+            if case .document(let catalog, let source) = record.load, !catalog.versions.isEmpty {
+                candidates.append(CatalogCandidate(catalog: catalog, source: source, storage: record.storage))
+            }
+        }
+        guard !candidates.isEmpty else { return [:] }
+
+        var byByteCount: [Int64: [CatalogCandidate]] = [:]
+        for candidate in candidates {
+            byByteCount[candidate.catalog.source.byteCount, default: []].append(candidate)
+        }
+
+        var matched: [URL: DevelopVersionCatalog] = [:]
+        var seen = Set<URL>()
+        for imageURL in imageURLs where seen.insert(imageURL).inserted {
+            guard !Task.isCancelled else { break }
+            let fileSize = (try? imageURL.resourceValues(forKeys: [.fileSizeKey]).fileSize).map(Int64.init)
+            let possible: [CatalogCandidate]
+            if let fileSize {
+                possible = byByteCount[fileSize] ?? []
+            } else {
+                possible = candidates
+            }
+            guard !possible.isEmpty else { continue }
+
+            guard let revision = try? await SourceImageRevision.capture(at: imageURL) else { continue }
+            let exact = possible.filter { $0.catalog.source.relationship(to: revision) == .exactRevision }
+            if let best = bestCandidate(in: exact) {
+                matched[imageURL] = best.catalog
+            }
+        }
+        return matched
+    }
+
     private func loadAllRecords() async -> [CatalogRecord] {
         var records: [CatalogRecord] = []
         for (directory, storage) in [

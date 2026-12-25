@@ -4,6 +4,7 @@ import Foundation
 nonisolated enum DevelopVersionFlushReason: Equatable, Sendable {
     case imageNavigation
     case workspaceExit
+    case export
     case applicationTermination
 }
 
@@ -18,11 +19,12 @@ nonisolated enum DevelopVersionFlushOutcome: Equatable, Sendable {
 @MainActor
 final class DevelopVersionFlushCoordinator {
     typealias Handler = @MainActor (DevelopVersionFlushReason) async -> DevelopVersionFlushOutcome
+    typealias ActiveVersionProvider = @MainActor (URL) -> UUID?
 
     static let shared = DevelopVersionFlushCoordinator()
 
     private let primaryLifecycle: DevelopPrimaryLifecycleCoordinator
-    private var registration: (id: UUID, handler: Handler)?
+    private var registration: (id: UUID, handler: Handler, activeVersionProvider: ActiveVersionProvider?)?
     private var inFlightFlush: (id: UUID, allowingBackedUp: Bool, task: Task<DevelopVersionFlushOutcome, Never>)?
 
     init(primaryLifecycle: DevelopPrimaryLifecycleCoordinator = .shared) {
@@ -31,10 +33,17 @@ final class DevelopVersionFlushCoordinator {
 
     var hasRegisteredHandler: Bool { registration != nil || primaryLifecycle.hasPendingWork }
 
+    func activeVersionID(for imageURL: URL) -> UUID? {
+        registration?.activeVersionProvider?(imageURL)
+    }
+
     @discardableResult
-    func register(_ handler: @escaping Handler) -> UUID {
+    func register(
+        _ handler: @escaping Handler,
+        activeVersionProvider: ActiveVersionProvider? = nil
+    ) -> UUID {
         let id = UUID()
-        registration = (id, handler)
+        registration = (id, handler, activeVersionProvider)
         return id
     }
 

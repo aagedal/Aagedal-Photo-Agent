@@ -7362,4 +7362,197 @@ struct ExportBatchSchedulerTests {
         #expect(probe.started == [0, 1])
         #expect(probe.finished.sorted() == [0, 1])
     }
+
+    @Test("resolveCameraRaw honors a photo's default named version outside Develop while preserving saved redactions")
+    @MainActor
+    func resolveCameraRawHonorsDefaultVersionOutsideDevelop() async throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("apa-default-version-export-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let rawURL = dir.appendingPathComponent("IMG_0001.ARW")
+        try Data("synthetic-raw-bytes".utf8).write(to: rawURL)
+
+        var mainSettings = CameraRawSettings()
+        mainSettings.exposure2012 = 0.5
+        mainSettings.anonymizer = .redactDefaults()
+        try XMPSidecarService().saveCameraRawOnly(mainSettings, orientation: 1, for: rawURL)
+
+        var bwSettings = CameraRawSettings()
+        bwSettings.exposure2012 = -1.25
+        bwSettings.saturation = -100
+
+        let revision = try await SourceImageRevision.capture(at: rawURL)
+        var catalog = DevelopVersionCatalog.create(for: revision)
+        let bwID = try catalog.createVersion(name: "Black & White", settings: bwSettings)
+        try catalog.setDefaultVersion(bwID)
+        let repository = DevelopVersionCatalogRepository(sourceFolderURL: dir)
+        try await repository.save(catalog)
+
+        // Outside Develop (`liveDevelopImageURL == nil`), Command+S export uses the Default version
+        // and merges saved redactions from Primary so a face blur can never be dropped.
+        var map: [URL: IPTCMetadata] = [:]
+        try await EditExportPipeline.resolveCameraRaw(
+            into: &map,
+            urls: [rawURL],
+            inMemory: { _ in nil },
+            liveDevelopImageURL: nil
+        )
+        let exportedOutsideDevelop = try #require(map[rawURL]?.cameraRaw)
+        #expect(exportedOutsideDevelop.exposure2012 == -1.25)
+        #expect(exportedOutsideDevelop.saturation == -100)
+        #expect(exportedOutsideDevelop.hasActiveRedaction)
+
+        // Inside Develop (`liveDevelopImageURL == rawURL`), the live open edit remains authoritative.
+        var liveSettings = CameraRawSettings()
+        liveSettings.exposure2012 = 2.0
+        liveSettings.anonymizer = mainSettings.anonymizer
+        var liveMap: [URL: IPTCMetadata] = [:]
+        try await EditExportPipeline.resolveCameraRaw(
+            into: &liveMap,
+            urls: [rawURL],
+            inMemory: { _ in liveSettings },
+            liveDevelopImageURL: rawURL
+        )
+        let exportedInDevelop = try #require(liveMap[rawURL]?.cameraRaw)
+        #expect(exportedInDevelop.exposure2012 == 2.0)
+    }
+
+    @Test("resolveExportVariants expands Main Edit plus named versions when allVersions is enabled")
+    func resolveExportVariantsExpandsAllVersions() async throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("apa-all-versions-export-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let url = dir.appendingPathComponent("IMG_0002.ARW")
+        try Data("synthetic-raw-2".utf8).write(to: url)
+
+        var primary = CameraRawSettings()
+        primary.exposure2012 = 0.25
+        primary.anonymizer = .redactDefaults()
+
+        var warm = CameraRawSettings()
+        warm.exposure2012 = 0.75
+        warm.temperature = 6500
+
+        var mono = CameraRawSettings()
+        mono.saturation = -100
+
+        let revision = try await SourceImageRevision.capture(at: url)
+        var catalog = DevelopVersionCatalog.create(for: revision)
+        let warmID = try catalog.createVersion(name: "Warm Look", settings: warm)
+        let monoID = try catalog.createVersion(name: "Mono / High Contrast", settings: mono)
+        try catalog.setDefaultVersion(warmID)
+
+        // Main-only mode yields a single unsuffixed variant using resolved settings (default version).
+        let mainOnly = EditExportPipeline.resolveExportVariants(
+            for: [url],
+            resolvedSettingsByURL: [url: EditExportPipeline.namedVersionRenderSettings(warm, saved: primary)],
+            persistedPrimaryByURL: [url: primary],
+            catalogsByURL: [url: catalog],
+            mode: .mainOnly
+        )
+        let singleList = try #require(mainOnly[url])
+        #expect(singleList.count == 1)
+        #expect(singleList[0].filenameSuffix == "")
+        #expect(singleList[0].cameraRaw?.exposure2012 == 0.75)
+
+        // All-versions mode emits Main Edit (plain) + every named version (suffixed), using the
+        // live buffer for the active version in Develop while keeping Main Edit from Primary.
+        var liveMono = mono
+        liveMono.contrast2012 = 42
+        liveMono.anonymizer = primary.anonymizer
+        let allVariants = EditExportPipeline.resolveExportVariants(
+            for: [url],
+            resolvedSettingsByURL: [url: liveMono],
+            persistedPrimaryByURL: [url: primary],
+            catalogsByURL: [url: catalog],
+            mode: .allVersions,
+            liveDevelopImageURL: url,
+            liveDevelopActiveVersionID: monoID
+        )
+        let expanded = try #require(allVariants[url])
+        #expect(expanded.count == 3)
+        #expect(expanded[0].versionName == nil)
+        #expect(expanded[0].filenameSuffix == "")
+        #expect(expanded[0].cameraRaw?.exposure2012 == 0.25)
+
+        #expect(expanded[1].versionName == "Warm Look")
+        #expect(expanded[1].filenameSuffix == " Warm Look")
+        #expect(expanded[1].cameraRaw?.temperature == 6500)
+        #expect(expanded[1].cameraRaw?.hasActiveRedaction == true)
+
+        #expect(expanded[2].versionName == "Mono / High Contrast")
+        #expect(expanded[2].filenameSuffix == " Mono - High Contrast")
+        #expect(expanded[2].cameraRaw?.contrast2012 == 42)
+        #expect(expanded[2].cameraRaw?.hasActiveRedaction == true)
+    }
+
+    @Test("TechnicalMetadata.fromImageIO reads camera EXIF immediately from exported JPEG XL files")
+    func technicalMetadataFastPathReadsJPEGXLExif() async throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("apa-jxl-exif-fast-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        // Create a minimal source JPEG carrying camera/exposure EXIF.
+        let sourceURL = dir.appendingPathComponent("source.jpg")
+        let jxlURL = dir.appendingPathComponent("exported.jxl")
+        let pngURL = dir.appendingPathComponent("input.png")
+
+        let ciImage = CIImage(color: CIColor(red: 0.4, green: 0.5, blue: 0.6))
+            .cropped(to: CGRect(x: 0, y: 0, width: 32, height: 24))
+        let ctx = CIContext(options: [.cacheIntermediates: false])
+        let srgb = try #require(CGColorSpace(name: CGColorSpace.sRGB))
+        let cgImage = try #require(ctx.createCGImage(ciImage, from: ciImage.extent, format: .RGBA8, colorSpace: srgb))
+
+        let jpegDest = try #require(CGImageDestinationCreateWithURL(sourceURL as CFURL, "public.jpeg" as CFString, 1, nil))
+        let props: [CFString: Any] = [
+            kCGImagePropertyTIFFDictionary: [
+                kCGImagePropertyTIFFMake: "SONY",
+                kCGImagePropertyTIFFModel: "ILCE-1",
+                kCGImagePropertyTIFFSoftware: "ILCE-1 v4.00",
+            ],
+            kCGImagePropertyExifDictionary: [
+                kCGImagePropertyExifLensModel: "FE 70-200mm F2.8 GM OSS II",
+                kCGImagePropertyExifFocalLength: 135.0,
+                kCGImagePropertyExifFNumber: 2.8,
+                kCGImagePropertyExifExposureTime: 0.002,
+                kCGImagePropertyExifISOSpeedRatings: [400],
+                kCGImagePropertyExifDateTimeOriginal: "2026:12:25 17:04:23",
+                kCGImagePropertyExifBodySerialNumber: "03774988",
+            ],
+        ]
+        CGImageDestinationAddImage(jpegDest, cgImage, props as CFDictionary)
+        #expect(CGImageDestinationFinalize(jpegDest))
+
+        let pngData = try #require(ctx.pngRepresentation(of: ciImage, format: .RGBA8, colorSpace: srgb, options: [:]))
+        try pngData.write(to: pngURL, options: .atomic)
+        try await FFmpegService.encodeJXL(
+            input: pngURL.path,
+            output: jxlURL.path,
+            quality: 0.92,
+            isHDR: false,
+            gamut: .sRGB
+        )
+        try await SwiftExifWriteEngine().copyMetadataToRenderedFile(
+            from: sourceURL,
+            to: jxlURL,
+            bakedCameraRaw: nil
+        )
+
+        let fast = TechnicalMetadata.fromImageIO(url: jxlURL)
+        #expect(fast.hasCameraInfo)
+        #expect(fast.camera == "SONY ILCE-1")
+        #expect(fast.lens == "FE 70-200mm F2.8 GM OSS II")
+        #expect(fast.focalLength == "135 mm")
+        #expect(fast.aperture == "f/2.8")
+        #expect(fast.shutterSpeed == "1/500 s")
+        #expect(fast.iso == "400")
+        #expect(fast.serialNumber == "03774988")
+        #expect(fast.software == "ILCE-1 v4.00")
+        #expect(fast.captureDate == "2026:12:25 17:04:23")
+    }
 }

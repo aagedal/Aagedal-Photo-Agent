@@ -154,6 +154,9 @@ nonisolated struct DevelopVersionPromotionService: Sendable {
         var finalCatalog = preparation.catalog
         do {
             try finalCatalog.setActiveVersion(nil)
+            // The promoted version is now the Main Edit, so clear any previous named default
+            // that would otherwise shadow the new Main Edit on export.
+            try finalCatalog.setDefaultVersion(nil)
         } catch {
             // `nil` is always valid, but retain an explicit failure boundary if catalog invariants
             // evolve in a later schema.

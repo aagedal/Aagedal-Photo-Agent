@@ -132,6 +132,7 @@ nonisolated enum UserDefaultsKeys {
     static let lastScopeMode = "lastScopeMode"
     static let scopesExpanded = "scopesExpanded"
     static let technicalMetadataExpanded = "technicalMetadataExpanded"
+    static let luminanceRangeExpanded = "luminanceRangeExpanded"
     /// Comma-separated `ScopeViewModel.ScopeMode` raw values shown simultaneously in Develop's sidebar.
     static let developSidebarScopes = "developSidebarScopes"
     static let developSidebarScopeOrder = "developSidebarScopeOrder"
@@ -172,6 +173,7 @@ nonisolated enum UserDefaultsKeys {
     static let exportColorGamutSDR = "exportColorGamutSDR"
     static let exportColorGamutHDR = "exportColorGamutHDR"
     static let exportResolutionLimit = "exportResolutionLimit"
+    static let exportEditVersionsMode = "exportEditVersionsMode"
 
     // MARK: - Export Location
     static let exportLocationMode = "exportLocationMode"

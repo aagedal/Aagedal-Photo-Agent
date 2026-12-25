@@ -79,6 +79,7 @@ final class PreferencesSyncService {
         UserDefaultsKeys.exportQualitySDR,
         UserDefaultsKeys.exportQualityHDR,
         UserDefaultsKeys.exportResolutionLimit,
+        UserDefaultsKeys.exportEditVersionsMode,
         UserDefaultsKeys.exportTIFFCompression,
         UserDefaultsKeys.exportColorGamutSDR,
         UserDefaultsKeys.exportColorGamutHDR,

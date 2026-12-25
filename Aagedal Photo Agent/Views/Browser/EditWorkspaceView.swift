@@ -315,6 +315,8 @@ struct EditWorkspaceView: View {
     @State private var filmstripActions = EditFilmstripActions()
     /// Experimental Vision-vs-SAM comparison; the picker appears once the SAM models are installed.
     @AppStorage(UserDefaultsKeys.aiMaskEngine) private var aiMaskEngine: AIMaskEngine = .vision
+    /// Remembers whether the mask inspector's Luminance Range section is expanded.
+    @AppStorage(UserDefaultsKeys.luminanceRangeExpanded, store: AppDefaults.store) private var luminanceRangeExpanded = true
     @State private var keyboardWindow = DevelopKeyboardWindowReference()
     /// Owns workspace-wide named-version flush registration and replaceable transient notices.
     @State private var workspaceSession = DevelopWorkspaceSessionCoordinator()
@@ -3355,7 +3357,7 @@ struct EditWorkspaceView: View {
                 primaryDevelopSettings = result.promotedSettings
                 developVersionPersistenceState = .saved
                 installDevelopSettings(result.promotedSettings)
-                metadataViewModel.hasChanges = false
+                metadataViewModel.adoptPromotedPrimaryCameraRaw(result.promotedSettings, for: imageURL)
                 showCopyPasteFeedback("\(versionName) is now the main edit")
             } catch is CancellationError {
                 return
@@ -3819,9 +3821,15 @@ struct EditWorkspaceView: View {
         metadataViewModel.registerPrimaryDevelopRecoveryEditorBarrier(owner: primaryEditorOwnerID) {
             finishPrimaryDevelopControls()
         }
-        workspaceSession.beginWorkspace(flushHandler: { reason in
-            await flushActiveDevelopVersion(reason: reason)
-        })
+        workspaceSession.beginWorkspace(
+            flushHandler: { reason in
+                await flushActiveDevelopVersion(reason: reason)
+            },
+            activeVersionProvider: { url in
+                guard selectedImageURL == url else { return nil }
+                return developVersionCatalog?.activeVersionID
+            }
+        )
         // A photo already loaded on entry owns the history; only a later load of another
         // photo starts a fresh one (same-photo reloads keep Undo).
         undoHistoryImageURL = isSelectedImageMetadataReady ? selectedImageURL : nil
@@ -7659,14 +7667,36 @@ struct EditWorkspaceView: View {
             let isActive = !current.isFullRange
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 6) {
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.15)) {
+                            luminanceRangeExpanded.toggle()
+                        }
+                    } label: {
+                        HStack(spacing: 5) {
+                            Image(systemName: "chevron.right")
+                                .font(.system(size: 9, weight: .semibold))
+                                .foregroundStyle(.secondary)
+                                .rotationEffect(.degrees(luminanceRangeExpanded ? 90 : 0))
+                                .frame(width: 10)
+                            Text("Luminance Range")
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(isActive ? Color.primary : Color.secondary)
+                            if !luminanceRangeExpanded && isActive {
+                                Text("\(Int((current.minLuminance * 100).rounded()))–\(Int((current.maxLuminance * 100).rounded()))%")
+                                    .font(.system(size: 10).monospacedDigit())
+                                    .foregroundStyle(.secondary)
+                            }
+                            Spacer(minLength: 4)
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .help(luminanceRangeExpanded ? "Collapse luminance range" : "Expand luminance range")
+                    .accessibilityLabel("Luminance Range")
+                    .accessibilityValue(luminanceRangeExpanded ? "Expanded" : "Collapsed")
+
                     if isActive {
                         maskMattePreviewIcon(systemName: "circle.lefthalf.filled", maskID: masks[index].id)
-                    }
-                    Text("Luminance Range")
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(isActive ? Color.primary : Color.secondary)
-                    Spacer()
-                    if isActive {
                         Button("Reset") {
                             updateCameraRaw(actionName: "Reset Luminance Range") { cameraRaw in
                                 cameraRaw.localAdjustments?[index].luminanceRange = nil
@@ -7678,77 +7708,15 @@ struct EditWorkspaceView: View {
                         .foregroundStyle(Color.accentColor)
                     }
                 }
-                sliderRow(
-                    "Shadows",
-                    value: Binding(
-                        get: { current.minLuminance * 100 },
-                        set: { value in
-                            updateCameraRaw(actionName: "Luminance Range") { cameraRaw in
-                                var range = cameraRaw.localAdjustments?[index].luminanceRange ?? LuminanceRangeMask()
-                                range.minLuminance = min(max(value / 100, 0), range.maxLuminance)
-                                cameraRaw.localAdjustments?[index].luminanceRange = range.isFullRange ? nil : range.clamped()
-                            }
-                        }
-                    ),
-                    range: 0...100,
-                    step: 1,
-                    formatter: { "\(Int($0.rounded()))%" },
-                    settingsMutator: { settings, value in
-                        var range = settings.localAdjustments?[index].luminanceRange ?? LuminanceRangeMask()
-                        range.minLuminance = min(max(value / 100, 0), range.maxLuminance)
-                        settings.localAdjustments?[index].luminanceRange = range.isFullRange ? nil : range.clamped()
-                    },
-                    onReset: {
-                        updateCameraRaw(actionName: "Reset Luminance Min") { cameraRaw in
-                            var range = cameraRaw.localAdjustments?[index].luminanceRange ?? LuminanceRangeMask()
-                            range.minLuminance = 0
-                            cameraRaw.localAdjustments?[index].luminanceRange = range.isFullRange ? nil : range.clamped()
-                        }
-                        commitEditAdjustments()
-                    },
-                    showReset: current.minLuminance > 0.005
-                )
-                sliderRow(
-                    "Highlights",
-                    value: Binding(
-                        get: { current.maxLuminance * 100 },
-                        set: { value in
-                            updateCameraRaw(actionName: "Luminance Range") { cameraRaw in
-                                var range = cameraRaw.localAdjustments?[index].luminanceRange ?? LuminanceRangeMask()
-                                range.maxLuminance = max(min(value / 100, 1), range.minLuminance)
-                                cameraRaw.localAdjustments?[index].luminanceRange = range.isFullRange ? nil : range.clamped()
-                            }
-                        }
-                    ),
-                    range: 0...100,
-                    step: 1,
-                    formatter: { "\(Int($0.rounded()))%" },
-                    settingsMutator: { settings, value in
-                        var range = settings.localAdjustments?[index].luminanceRange ?? LuminanceRangeMask()
-                        range.maxLuminance = max(min(value / 100, 1), range.minLuminance)
-                        settings.localAdjustments?[index].luminanceRange = range.isFullRange ? nil : range.clamped()
-                    },
-                    onReset: {
-                        updateCameraRaw(actionName: "Reset Luminance Max") { cameraRaw in
-                            var range = cameraRaw.localAdjustments?[index].luminanceRange ?? LuminanceRangeMask()
-                            range.maxLuminance = 1
-                            cameraRaw.localAdjustments?[index].luminanceRange = range.isFullRange ? nil : range.clamped()
-                        }
-                        commitEditAdjustments()
-                    },
-                    showReset: current.maxLuminance < 0.995
-                )
-                if isActive {
+                if luminanceRangeExpanded {
                     sliderRow(
-                        "Smoothness",
+                        "Shadows",
                         value: Binding(
-                            get: { ((current.featherLow + current.featherHigh) * 0.5) * 200 },
+                            get: { current.minLuminance * 100 },
                             set: { value in
-                                updateCameraRaw(actionName: "Luminance Feather") { cameraRaw in
+                                updateCameraRaw(actionName: "Luminance Range") { cameraRaw in
                                     var range = cameraRaw.localAdjustments?[index].luminanceRange ?? LuminanceRangeMask()
-                                    let f = min(max(value / 200, 0), 0.5)
-                                    range.featherLow = f
-                                    range.featherHigh = f
+                                    range.minLuminance = min(max(value / 100, 0), range.maxLuminance)
                                     cameraRaw.localAdjustments?[index].luminanceRange = range.isFullRange ? nil : range.clamped()
                                 }
                             }
@@ -7758,30 +7726,27 @@ struct EditWorkspaceView: View {
                         formatter: { "\(Int($0.rounded()))%" },
                         settingsMutator: { settings, value in
                             var range = settings.localAdjustments?[index].luminanceRange ?? LuminanceRangeMask()
-                            let f = min(max(value / 200, 0), 0.5)
-                            range.featherLow = f
-                            range.featherHigh = f
+                            range.minLuminance = min(max(value / 100, 0), range.maxLuminance)
                             settings.localAdjustments?[index].luminanceRange = range.isFullRange ? nil : range.clamped()
                         },
                         onReset: {
-                            updateCameraRaw(actionName: "Reset Luminance Smoothness") { cameraRaw in
+                            updateCameraRaw(actionName: "Reset Luminance Min") { cameraRaw in
                                 var range = cameraRaw.localAdjustments?[index].luminanceRange ?? LuminanceRangeMask()
-                                range.featherLow = 0.1
-                                range.featherHigh = 0.1
+                                range.minLuminance = 0
                                 cameraRaw.localAdjustments?[index].luminanceRange = range.isFullRange ? nil : range.clamped()
                             }
                             commitEditAdjustments()
                         },
-                        showReset: abs(((current.featherLow + current.featherHigh) * 0.5) - 0.1) > 0.005
+                        showReset: current.minLuminance > 0.005
                     )
                     sliderRow(
-                        "Feather",
+                        "Highlights",
                         value: Binding(
-                            get: { current.spatialFeather * 100 },
+                            get: { current.maxLuminance * 100 },
                             set: { value in
-                                updateCameraRaw(actionName: "Luminance Spatial Feather") { cameraRaw in
+                                updateCameraRaw(actionName: "Luminance Range") { cameraRaw in
                                     var range = cameraRaw.localAdjustments?[index].luminanceRange ?? LuminanceRangeMask()
-                                    range.spatialFeather = min(max(value / 100, 0), 1)
+                                    range.maxLuminance = max(min(value / 100, 1), range.minLuminance)
                                     cameraRaw.localAdjustments?[index].luminanceRange = range.isFullRange ? nil : range.clamped()
                                 }
                             }
@@ -7791,19 +7756,88 @@ struct EditWorkspaceView: View {
                         formatter: { "\(Int($0.rounded()))%" },
                         settingsMutator: { settings, value in
                             var range = settings.localAdjustments?[index].luminanceRange ?? LuminanceRangeMask()
-                            range.spatialFeather = min(max(value / 100, 0), 1)
+                            range.maxLuminance = max(min(value / 100, 1), range.minLuminance)
                             settings.localAdjustments?[index].luminanceRange = range.isFullRange ? nil : range.clamped()
                         },
                         onReset: {
-                            updateCameraRaw(actionName: "Reset Luminance Feather") { cameraRaw in
+                            updateCameraRaw(actionName: "Reset Luminance Max") { cameraRaw in
                                 var range = cameraRaw.localAdjustments?[index].luminanceRange ?? LuminanceRangeMask()
-                                range.spatialFeather = 0
+                                range.maxLuminance = 1
                                 cameraRaw.localAdjustments?[index].luminanceRange = range.isFullRange ? nil : range.clamped()
                             }
                             commitEditAdjustments()
                         },
-                        showReset: current.spatialFeather > 0.005
+                        showReset: current.maxLuminance < 0.995
                     )
+                    Group {
+                        sliderRow(
+                            "Smoothness",
+                            value: Binding(
+                                get: { ((current.featherLow + current.featherHigh) * 0.5) * 200 },
+                                set: { value in
+                                    updateCameraRaw(actionName: "Luminance Feather") { cameraRaw in
+                                        var range = cameraRaw.localAdjustments?[index].luminanceRange ?? LuminanceRangeMask()
+                                        let f = min(max(value / 200, 0), 0.5)
+                                        range.featherLow = f
+                                        range.featherHigh = f
+                                        cameraRaw.localAdjustments?[index].luminanceRange = range.isFullRange ? nil : range.clamped()
+                                    }
+                                }
+                            ),
+                            range: 0...100,
+                            step: 1,
+                            formatter: { "\(Int($0.rounded()))%" },
+                            settingsMutator: { settings, value in
+                                var range = settings.localAdjustments?[index].luminanceRange ?? LuminanceRangeMask()
+                                let f = min(max(value / 200, 0), 0.5)
+                                range.featherLow = f
+                                range.featherHigh = f
+                                settings.localAdjustments?[index].luminanceRange = range.isFullRange ? nil : range.clamped()
+                            },
+                            onReset: {
+                                updateCameraRaw(actionName: "Reset Luminance Smoothness") { cameraRaw in
+                                    var range = cameraRaw.localAdjustments?[index].luminanceRange ?? LuminanceRangeMask()
+                                    range.featherLow = 0.1
+                                    range.featherHigh = 0.1
+                                    cameraRaw.localAdjustments?[index].luminanceRange = range.isFullRange ? nil : range.clamped()
+                                }
+                                commitEditAdjustments()
+                            },
+                            showReset: isActive && abs(((current.featherLow + current.featherHigh) * 0.5) - 0.1) > 0.005
+                        )
+                        sliderRow(
+                            "Feather",
+                            value: Binding(
+                                get: { current.spatialFeather * 100 },
+                                set: { value in
+                                    updateCameraRaw(actionName: "Luminance Spatial Feather") { cameraRaw in
+                                        var range = cameraRaw.localAdjustments?[index].luminanceRange ?? LuminanceRangeMask()
+                                        range.spatialFeather = min(max(value / 100, 0), 1)
+                                        cameraRaw.localAdjustments?[index].luminanceRange = range.isFullRange ? nil : range.clamped()
+                                    }
+                                }
+                            ),
+                            range: 0...100,
+                            step: 1,
+                            formatter: { "\(Int($0.rounded()))%" },
+                            settingsMutator: { settings, value in
+                                var range = settings.localAdjustments?[index].luminanceRange ?? LuminanceRangeMask()
+                                range.spatialFeather = min(max(value / 100, 0), 1)
+                                settings.localAdjustments?[index].luminanceRange = range.isFullRange ? nil : range.clamped()
+                            },
+                            onReset: {
+                                updateCameraRaw(actionName: "Reset Luminance Feather") { cameraRaw in
+                                    var range = cameraRaw.localAdjustments?[index].luminanceRange ?? LuminanceRangeMask()
+                                    range.spatialFeather = 0
+                                    cameraRaw.localAdjustments?[index].luminanceRange = range.isFullRange ? nil : range.clamped()
+                                }
+                                commitEditAdjustments()
+                            },
+                            showReset: isActive && current.spatialFeather > 0.005
+                        )
+                    }
+                    .disabled(!isActive)
+                    .opacity(isActive ? 1 : 0.45)
                 }
             }
             .padding(8)
@@ -10847,6 +10881,11 @@ struct EditWorkspaceView: View {
 
     private func saveCurrentRenderedImage() {
         guard let selectedImageURL else { return }
+        if EditedImageRenderer.currentEditVersionsMode == .allVersions,
+           let catalog = developVersionCatalog, !catalog.versions.isEmpty {
+            exportAllDevelopVersions()
+            return
+        }
         let settings = metadataViewModel.editingMetadata.cameraRaw
         let maskCount = settings?.localAdjustments?.count ?? 0
         editLog.info("saveCurrentRenderedImage: \(maskCount) mask(s), exp=\(settings?.exposure2012 ?? 0)")

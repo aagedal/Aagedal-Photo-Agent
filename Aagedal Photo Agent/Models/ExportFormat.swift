@@ -329,3 +329,27 @@ nonisolated enum ExportResolutionLimit: String, CaseIterable, Identifiable, Send
         return "\(maximumPixelSize.formatted()) px"
     }
 }
+
+/// Controls which Develop edit versions are exported for photos that have named versions.
+nonisolated enum ExportEditVersionsMode: String, CaseIterable, Identifiable, Sendable {
+    case mainOnly
+    case allVersions
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .mainOnly: "Main Version Only"
+        case .allVersions: "All Edit Versions"
+        }
+    }
+
+    var description: String {
+        switch self {
+        case .mainOnly:
+            "Exports only the main edit (or default version if one is set) for each photo."
+        case .allVersions:
+            "Exports the main edit plus every named version, adding each version's name to its filename."
+        }
+    }
+}
