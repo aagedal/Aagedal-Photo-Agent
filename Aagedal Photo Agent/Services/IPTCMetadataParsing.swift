@@ -762,14 +762,16 @@ nonisolated private func makeMaskAdjustment(corr: [String: Any], name: String, a
         let maxLum = parseDoubleValue(aaphotoMaskField(corr, "LumRangeMax"))
         let featherLow = parseDoubleValue(aaphotoMaskField(corr, "LumRangeFeatherLow"))
         let featherHigh = parseDoubleValue(aaphotoMaskField(corr, "LumRangeFeatherHigh"))
-        guard minLum != nil || maxLum != nil || featherLow != nil || featherHigh != nil else {
+        let spatialFeather = parseDoubleValue(aaphotoMaskField(corr, "LumRangeSpatialFeather"))
+        guard minLum != nil || maxLum != nil || featherLow != nil || featherHigh != nil || spatialFeather != nil else {
             return nil
         }
         let range = LuminanceRangeMask(
             minLuminance: minLum ?? 0.0,
             maxLuminance: maxLum ?? 1.0,
             featherLow: featherLow ?? 0.1,
-            featherHigh: featherHigh ?? 0.1
+            featherHigh: featherHigh ?? 0.1,
+            spatialFeather: spatialFeather ?? 0.0
         ).clamped()
         return range.isFullRange ? nil : range
     }()
@@ -1221,6 +1223,9 @@ nonisolated private func encodeMaskAppPrivateFields(_ mask: MaskAdjustment) -> [
         appPrivateFields.append(("LumRangeMax", acrNum(range.maxLuminance)))
         appPrivateFields.append(("LumRangeFeatherLow", acrNum(range.featherLow)))
         appPrivateFields.append(("LumRangeFeatherHigh", acrNum(range.featherHigh)))
+        if range.spatialFeather > 0.0001 {
+            appPrivateFields.append(("LumRangeSpatialFeather", acrNum(range.spatialFeather)))
+        }
     }
     appPrivateFields.append(contentsOf: AnonymizerXMP.fields(for: mask.anonymizer))
     return appPrivateFields

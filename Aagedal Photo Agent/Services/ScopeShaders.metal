@@ -139,6 +139,7 @@ inline float3 applyScopeMaskNode(
     float2 uv,
     constant ScopeEditParams &params,
     constant MaskParams &mask,
+    texture2d<half, access::sample> source,
     texture2d_array<half, access::sample> colorLUTs,
     texture2d_array<half, access::sample> brushAlpha
 ) {
@@ -160,7 +161,7 @@ inline float3 applyScopeMaskNode(
         weight = applyScopeMaskWeight(mask, uv, params.sourceSize);
     }
     weight *= luminanceRangeWeight(rgb, mask);
-    if (weight < 0.001) return rgb;
+    if (weight <= 1e-6) return rgb;
     if ((mask.activeFlags & (1u << 8)) != 0u && mask.anonymizerBlackOut > 0.5) {
         return mix(rgb, float3(0.0), weight);
     }
@@ -189,7 +190,7 @@ inline float3 applyEditLayers(
         }
         rgb = applyScopeFilm(rgb, uv, params, source);
         for (uint m = 0; m < params.maskCount && m < 16; m++) {
-            rgb = applyScopeMaskNode(rgb, uv, params, masks[m], colorLUTs, brushAlpha);
+            rgb = applyScopeMaskNode(rgb, uv, params, masks[m], source, colorLUTs, brushAlpha);
         }
         return rgb;
     }
@@ -210,7 +211,7 @@ inline float3 applyEditLayers(
             // color here instead of accidentally treating a watermark entry as Global.
             continue;
         } else if (entry < params.maskCount) {
-            rgb = applyScopeMaskNode(rgb, uv, params, masks[entry], colorLUTs, brushAlpha);
+            rgb = applyScopeMaskNode(rgb, uv, params, masks[entry], source, colorLUTs, brushAlpha);
         }
     }
     return rgb;

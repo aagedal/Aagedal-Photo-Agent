@@ -41,6 +41,8 @@ nonisolated final class MetalPipelineStateCache: @unchecked Sendable {
             "compositeBrushStroke",
             "compositeBrushStrokeFromBase",
             "blitRasterMask",
+            "buildLuminanceMatte",
+            "blurLuminanceMatte1D",
             "waveformAccumulate",
             "paradeAccumulate",
             "vectorscopeAccumulate",
@@ -217,7 +219,7 @@ struct MaskParams {
     var lumMax: Float = 1
     var lumFeatherLow: Float = 0.1
     var lumFeatherHigh: Float = 0.1
-    var _padMask0: Float = 0
+    var lumSpatialFeather: Float = 0
 }
 
 /// GPU brush-dab parameters matching the Metal `BrushDabParams` struct. One dispatch per dab,
@@ -232,6 +234,8 @@ struct BrushDabParams {
     var erase: UInt32 = 0
     var layer: UInt32 = 0
     var originPx: SIMD2<UInt32> = .zero
+    var weight: Float = 1.0
+    var accumulateMode: UInt32 = 0
 }
 
 /// One slice in the shared raster-alpha array. Brush strokes and AI-selected subject mattes use
@@ -504,7 +508,7 @@ struct RasterMaskBlitParams {
 /// radius inward and lengthens the outer tail; rasterization clips only below 1/1024 coverage.
 nonisolated enum BrushDabProfile {
     static let minimumAntialiasRadiusPixels = 0.5
-    static let gaussianCutoffDistance = 3.1622776601683795 // sqrt(log2(1024))
+    static let gaussianCutoffDistance = 3.45 // C¹-tapered tail reaching exact 0 at 3.45× softness
     static let tenPercentGaussianDistance = 1.8226157288049947 // sqrt(log2(10))
 
     static func softnessRadius(nominalRadius: Double, hardness: Double) -> Double {
@@ -537,6 +541,32 @@ struct BrushCompositeParams {
     var layer: UInt32 = 0
     var erase: UInt32 = 0
     var originPx: SIMD2<UInt32> = .zero
+    var flow: Float = 1.0
+    var density: Float = 1.0
+    var useOddsEnvelope: UInt32 = 0
+    var _pad: UInt32 = 0
+}
+
+struct LuminanceMatteBuildParams {
+    var lumMin: Float = 0
+    var lumMax: Float = 1
+    var lumFeatherLow: Float = 0.1
+    var lumFeatherHigh: Float = 0.1
+    var width: UInt32 = 0
+    var height: UInt32 = 0
+    var _pad0: UInt32 = 0
+    var _pad1: UInt32 = 0
+}
+
+struct LuminanceMatteBlurParams {
+    var width: UInt32 = 0
+    var height: UInt32 = 0
+    var axis: UInt32 = 0
+    var radius: Int32 = 1
+    var invTwoSigmaSq: Float = 0.5
+    var _pad0: Float = 0
+    var _pad1: Float = 0
+    var _pad2: Float = 0
 }
 
 /// GPU watermark-layer parameters matching the Metal `WatermarkParams` struct.
@@ -674,6 +704,9 @@ nonisolated struct EditRenderPass: Sendable, Equatable {
     /// The Redact Anonymizer chain this pass's anonymizer node samples (run on the pass's
     /// input before the edit kernel); nil when the pass has no layered anonymizer.
     var redact: RedactParameters? = nil
+    /// Luminance range mask requiring a 2D separable Gaussian spatial feather matte on this
+    /// pass's input before the edit kernel; nil when the pass has no spatial luminance feather.
+    var luminanceFeather: LuminanceRangeMask? = nil
 }
 
 /// Pure layer-order compiler kept separate from Metal resource management so ordering behavior
@@ -686,6 +719,7 @@ nonisolated enum EditRenderPassPlanner {
         orderEntries: [UInt32],
         globalSpatialEffectsActive: Bool,
         anonymizerMaskIndices: Set<Int>,
+        luminanceFeatherMasks: [Int: LuminanceRangeMask] = [:],
         globalRedact: RedactParameters? = nil,
         maskRedact: [Int: RedactParameters] = [:]
     ) -> [EditRenderPass] {
@@ -696,7 +730,8 @@ nonisolated enum EditRenderPassPlanner {
                 return globalSpatialEffectsActive
             }
             guard entry & watermarkOrderFlag == 0 else { return false }
-            return anonymizerMaskIndices.contains(Int(entry))
+            let idx = Int(entry)
+            return anonymizerMaskIndices.contains(idx) || luminanceFeatherMasks[idx] != nil
         }
 
         var result: [EditRenderPass] = []
@@ -709,11 +744,15 @@ nonisolated enum EditRenderPassPlanner {
                     requiresMipmappedInput: false
                 ))
             }
+            let maskIdx = (entry == globalOrderSentinel || entry & watermarkOrderFlag != 0) ? nil : Int(entry)
+            let needsMips = entry == globalOrderSentinel
+                || (maskIdx.map { anonymizerMaskIndices.contains($0) } ?? false)
             result.append(EditRenderPass(
                 orderOffset: index,
                 orderCount: 1,
-                requiresMipmappedInput: true,
-                redact: entry == globalOrderSentinel ? globalRedact : maskRedact[Int(entry)]
+                requiresMipmappedInput: needsMips,
+                redact: entry == globalOrderSentinel ? globalRedact : maskIdx.flatMap { maskRedact[$0] },
+                luminanceFeather: maskIdx.flatMap { luminanceFeatherMasks[$0] }
             ))
             pointwiseStart = index + 1
         }
@@ -1194,6 +1233,8 @@ final class MetalEditPipeline: @unchecked Sendable {
             var envelopeScratch: MTLTexture?
             var liveStrokeBase: MTLTexture?
             var liveStrokeLayer: Int?
+            var liveStrokeLastDab: BrushDab?
+            var liveStrokeUsesOdds: Bool?
             var alphaTexture: MTLTexture?
             var lastBuiltSources: [MaskAlphaSource] = []
             var lastBuiltSize = MTLSize(width: 0, height: 0, depth: 0)
@@ -1237,6 +1278,9 @@ final class MetalEditPipeline: @unchecked Sendable {
             /// Reduced copies for wide blurs (`RedactStage.maximumDirectBlurRadius`).
             var redactReducedA: MTLTexture?
             var redactReducedB: MTLTexture?
+            /// Separable 2D Gaussian scratch pair (R16Float, ≤1024px) for luminance-mask feather.
+            var lumMatteA: MTLTexture?
+            var lumMatteB: MTLTexture?
             var intermediateAllocationCount = 0
             var aiMaskTextures: [(key: AIMaskTextureKey, texture: MTLTexture)] = []
             var aiMaskTextureDecodeCount = 0
@@ -1432,7 +1476,10 @@ final class MetalEditPipeline: @unchecked Sendable {
     /// Frees the multi-pass ping/pong textures. Redact scratch is kept while the pass still
     /// redacts: the single-pass path reuses it every frame, and reallocating up to three
     /// full-source rgba16Float textures per slider tick churns hundreds of MB.
-    nonisolated private func releaseRenderGraphIntermediates(keepingRedactScratch: Bool) {
+    nonisolated private func releaseRenderGraphIntermediates(
+        keepingRedactScratch: Bool,
+        keepingLuminanceScratch: Bool = false
+    ) {
         updateRenderScratchState {
             $0.ping = nil
             $0.pong = nil
@@ -1442,6 +1489,10 @@ final class MetalEditPipeline: @unchecked Sendable {
                 $0.redactOut = nil
                 $0.redactReducedA = nil
                 $0.redactReducedB = nil
+            }
+            if !keepingLuminanceScratch {
+                $0.lumMatteA = nil
+                $0.lumMatteB = nil
             }
         }
     }
@@ -1458,6 +1509,8 @@ final class MetalEditPipeline: @unchecked Sendable {
             $0.redactOut = nil
             $0.redactReducedA = nil
             $0.redactReducedB = nil
+            $0.lumMatteA = nil
+            $0.lumMatteB = nil
             $0.aiMaskTextures = []
         }
     }
@@ -1511,6 +1564,7 @@ final class MetalEditPipeline: @unchecked Sendable {
         let scratch = executorOwnedRenderScratchState.snapshot()
         let singles: [MTLTexture?] = [
             raster.alphaTexture, raster.envelopeScratch, scratch.ping, scratch.pong,
+            scratch.lumMatteA, scratch.lumMatteB,
         ]
         return singles.compactMap { $0 }.count + scratch.aiMaskTextures.count
     }
@@ -1679,6 +1733,8 @@ final class MetalEditPipeline: @unchecked Sendable {
     private let compositeBrushPipelineState: MTLComputePipelineState?
     private let compositeBrushFromBasePipelineState: MTLComputePipelineState?
     private let blitRasterMaskPipelineState: MTLComputePipelineState?
+    private let buildLuminanceMattePipelineState: MTLComputePipelineState?
+    private let blurLuminanceMatte1DPipelineState: MTLComputePipelineState?
     /// Single-slice scratch texture holding one stroke's coverage envelope during a rebuild:
     /// dabs are max-stamped here, then source-over composited into `brushAlphaTexture` so
     /// separate strokes accumulate. Lazily sized to match the alpha array.
@@ -2070,6 +2126,14 @@ final class MetalEditPipeline: @unchecked Sendable {
         self.blitRasterMaskPipelineState = MetalPipelineStateCache.shared.computePipelineState(
             device: device,
             functionName: "blitRasterMask"
+        )
+        self.buildLuminanceMattePipelineState = MetalPipelineStateCache.shared.computePipelineState(
+            device: device,
+            functionName: "buildLuminanceMatte"
+        )
+        self.blurLuminanceMatte1DPipelineState = MetalPipelineStateCache.shared.computePipelineState(
+            device: device,
+            functionName: "blurLuminanceMatte1D"
         )
 
         var ciOptions: [CIContextOption: Any] = [
@@ -2697,6 +2761,7 @@ final class MetalEditPipeline: @unchecked Sendable {
         var maskIndexByID: [UUID: Int] = [:]
         var enabledMaskIndexByID: [UUID: Int] = [:]
         var anonymizerMaskIndices = Set<Int>()
+        var luminanceFeatherMasks: [Int: LuminanceRangeMask] = [:]
         var maskRedact: [Int: RedactParameters] = [:]
         if maskCount > 0, let maskBuf = maskBufferHandle.resource {
             let maskPtr = maskBuf.contents().bindMemory(to: MaskParams.self, capacity: Self.maxMasks)
@@ -2803,7 +2868,11 @@ final class MetalEditPipeline: @unchecked Sendable {
                     mp.lumMax = Float(range.maxLuminance)
                     mp.lumFeatherLow = Float(range.featherLow)
                     mp.lumFeatherHigh = Float(range.featherHigh)
+                    mp.lumSpatialFeather = Float(range.spatialFeather)
                     maskFlags |= (1 << 12)
+                    if mask.enabled, range.spatialFeather > 0.001 {
+                        luminanceFeatherMasks[i] = range
+                    }
                 }
                 mp.activeFlags = maskFlags
                 maskPtr[i] = mp
@@ -2937,6 +3006,7 @@ final class MetalEditPipeline: @unchecked Sendable {
                 orderEntries: orderEntries,
                 globalSpatialEffectsActive: globalAnonymizerActive || globalFilmSpatialActive || globalDetailNeedsUpstreamPass,
                 anonymizerMaskIndices: anonymizerMaskIndices,
+                luminanceFeatherMasks: luminanceFeatherMasks,
                 globalRedact: globalRedact,
                 maskRedact: maskRedact
             ))
@@ -3064,12 +3134,16 @@ final class MetalEditPipeline: @unchecked Sendable {
     /// The pixel bounding box (originX, originY, width, height) a stroke's dabs cover, clipped to
     /// `size`, or nil if empty. Used to bound the per-stroke clear/composite dispatches so cost is
     /// the painted area, not the whole slice.
-    nonisolated private static func strokeBoundingBox(_ stroke: BrushStroke, size: MTLSize) -> (Int, Int, Int, Int)? {
-        let nominalRadius = Double(brushRadiusPixels(normalized: stroke.radius, size: size))
-        guard nominalRadius > 0, !stroke.dabs.isEmpty else { return nil }
+    nonisolated private static func dabsBoundingBox(
+        _ dabs: [BrushDab],
+        normalizedRadius: Double,
+        size: MTLSize
+    ) -> (Int, Int, Int, Int)? {
+        let nominalRadius = Double(brushRadiusPixels(normalized: normalizedRadius, size: size))
+        guard nominalRadius > 0, !dabs.isEmpty else { return nil }
         var minX = Double.greatestFiniteMagnitude, minY = Double.greatestFiniteMagnitude
         var maxX = -Double.greatestFiniteMagnitude, maxY = -Double.greatestFiniteMagnitude
-        for dab in stroke.dabs {
+        for dab in dabs {
             let cx = dab.x * Double(size.width), cy = dab.y * Double(size.height)
             let outerRadius = BrushDabProfile.outerRadius(
                 nominalRadius: nominalRadius,
@@ -3082,6 +3156,89 @@ final class MetalEditPipeline: @unchecked Sendable {
         let x1 = min(size.width, Int(maxX.rounded(.up))), y1 = min(size.height, Int(maxY.rounded(.up)))
         guard x1 > x0, y1 > y0 else { return nil }
         return (x0, y0, x1 - x0, y1 - y0)
+    }
+
+    nonisolated private static func strokeBoundingBox(_ stroke: BrushStroke, size: MTLSize) -> (Int, Int, Int, Int)? {
+        dabsBoundingBox(stroke.dabs, normalizedRadius: stroke.radius, size: size)
+    }
+
+    /// Whether a stroke should accumulate via the smooth odds-sum envelope (C∞ concave corners)
+    /// rather than hard per-dab `max`. Applies to all soft strokes with uniform flow.
+    nonisolated private static func usesSmoothOddsEnvelope(_ stroke: BrushStroke, size: MTLSize) -> Bool {
+        guard let first = stroke.dabs.first else { return false }
+        let radiusPx = Double(brushRadiusPixels(normalized: stroke.radius, size: size))
+        guard radiusPx > 0 else { return false }
+        let firstSoftness = BrushDabProfile.softnessRadius(nominalRadius: radiusPx, hardness: first.hardness)
+        guard firstSoftness > BrushDabProfile.minimumAntialiasRadiusPixels else { return false }
+        for dab in stroke.dabs.dropFirst() {
+            if abs(dab.flow - first.flow) > 1e-4 { return false }
+            let softness = BrushDabProfile.softnessRadius(nominalRadius: radiusPx, hardness: dab.hardness)
+            if softness <= BrushDabProfile.minimumAntialiasRadiusPixels { return false }
+        }
+        return true
+    }
+
+    /// Computes symmetric arc-length + endpoint-cap dab weights for smooth odds-sum
+    /// accumulation. Passing `previousDab` produces incremental deltas (replacing the prior
+    /// batch's provisional 0.5 end cap with the connecting segment weight) so live painting
+    /// stays bit-for-bit aligned with a full stroke rebuild.
+    nonisolated private static func weightedOddsDabs(
+        for stroke: BrushStroke,
+        previousDab: BrushDab?,
+        size: MTLSize
+    ) -> [(dab: BrushDab, weight: Float)] {
+        let dabs = stroke.dabs
+        let radiusPx = Double(brushRadiusPixels(normalized: stroke.radius, size: size))
+        guard !dabs.isEmpty, radiusPx > 0 else { return [] }
+
+        func segmentWeight(from a: BrushDab, to b: BrushDab) -> Float {
+            let dx = (b.x - a.x) * Double(size.width)
+            let dy = (b.y - a.y) * Double(size.height)
+            let ds = hypot(dx, dy)
+            guard ds > 0 else { return 0 }
+            let h = min(max(0.5 * (a.hardness + b.hardness), 0), 1)
+            let softness = BrushDabProfile.softnessRadius(nominalRadius: radiusPx, hardness: h)
+            let normLen = max(sqrt(radiusPx * softness) * (1.716 - 0.189 * h), 1.0)
+            return Float(min(ds / normLen, 1.0))
+        }
+
+        if let prev = previousDab {
+            let firstSeg = segmentWeight(from: prev, to: dabs[0])
+            let prevDelta: Float = -0.5 + 0.5 * firstSeg
+            var weights = Array(repeating: Float(0), count: dabs.count)
+            weights[0] += 0.5 * firstSeg
+            weights[dabs.count - 1] += 0.5
+            for i in 1..<dabs.count {
+                let seg = segmentWeight(from: dabs[i - 1], to: dabs[i])
+                weights[i - 1] += 0.5 * seg
+                weights[i] += 0.5 * seg
+            }
+            var result: [(dab: BrushDab, weight: Float)] = []
+            result.reserveCapacity(dabs.count + 1)
+            if abs(prevDelta) > 1e-6 {
+                result.append((prev, prevDelta))
+            }
+            for i in 0..<dabs.count where abs(weights[i]) > 1e-6 {
+                result.append((dabs[i], weights[i]))
+            }
+            return result
+        }
+
+        if dabs.count == 1 {
+            return [(dabs[0], 1.0)]
+        }
+
+        var weights = Array(repeating: Float(0), count: dabs.count)
+        weights[0] += 0.5
+        weights[dabs.count - 1] += 0.5
+        for i in 1..<dabs.count {
+            let seg = segmentWeight(from: dabs[i - 1], to: dabs[i])
+            weights[i - 1] += 0.5 * seg
+            weights[i] += 0.5 * seg
+        }
+        return zip(dabs, weights).compactMap { dab, weight in
+            abs(weight) > 1e-6 ? (dab, weight) : nil
+        }
     }
 
     /// Converts a normalized brush radius (ACR `Radius`) into the nominal 50%-coverage radius
@@ -3216,6 +3373,8 @@ final class MetalEditPipeline: @unchecked Sendable {
                 $0.envelopeScratch = nil
                 $0.liveStrokeBase = nil
                 $0.liveStrokeLayer = nil
+                $0.liveStrokeLastDab = nil
+                $0.liveStrokeUsesOdds = nil
             }
             updateRenderScratchState { $0.aiMaskTextures = [] }
             return nil
@@ -3316,6 +3475,7 @@ final class MetalEditPipeline: @unchecked Sendable {
                 guard let (bx, by, bw, bh) = Self.strokeBoundingBox(stroke, size: size) else { continue }
                 var origin = SIMD2<UInt32>(UInt32(bx), UInt32(by))
                 let bbox = MTLSize(width: bw, height: bh, depth: 1)
+                let useOdds = Self.usesSmoothOddsEnvelope(stroke, size: size)
 
                 // 1. Clear the scratch over this stroke's bbox.
                 encoder.setComputePipelineState(clearRegionState)
@@ -3323,18 +3483,36 @@ final class MetalEditPipeline: @unchecked Sendable {
                 encoder.setBytes(&origin, length: MemoryLayout<SIMD2<UInt32>>.stride, index: 0)
                 encoder.dispatchThreads(bbox, threadsPerThreadgroup: stampTG)
 
-                // 2. Stamp the stroke's dabs into scratch slice 0 as a max envelope (forceAdd).
+                // 2. Stamp the stroke's dabs into scratch slice 0 (smooth odds-sum for soft
+                //    strokes so concave turns never crease; hard max envelope for hard strokes).
                 encoder.setComputePipelineState(stampState)
                 encoder.setTexture(scratch, index: 0)
-                Self.encodeStroke(stroke, layer: 0, size: size, forceAdd: true, into: encoder)
+                if useOdds {
+                    let weighted = Self.weightedOddsDabs(for: stroke, previousDab: nil, size: size)
+                    Self.encodeWeightedOddsDabs(
+                        weighted,
+                        normalizedRadius: stroke.radius,
+                        density: Float(stroke.density),
+                        layer: 0,
+                        size: size,
+                        into: encoder
+                    )
+                } else {
+                    Self.encodeStroke(stroke, layer: 0, size: size, forceAdd: true, into: encoder)
+                }
 
                 // 3. Source-over (or multiplicative-erase) composite scratch → alpha slice.
                 encoder.setComputePipelineState(compositeState)
                 encoder.setTexture(tex, index: 0)
                 encoder.setTexture(scratch, index: 1)
-                var cp = BrushCompositeParams(layer: UInt32(layer),
-                                              erase: stroke.erase ? 1 : 0,
-                                              originPx: origin)
+                var cp = BrushCompositeParams(
+                    layer: UInt32(layer),
+                    erase: stroke.erase ? 1 : 0,
+                    originPx: origin,
+                    flow: Float(stroke.dabs.first?.flow ?? 1.0),
+                    density: Float(stroke.density),
+                    useOddsEnvelope: useOdds ? 1 : 0
+                )
                 encoder.setBytes(&cp, length: MemoryLayout<BrushCompositeParams>.stride, index: 0)
                 encoder.dispatchThreads(bbox, threadsPerThreadgroup: stampTG)
             }
@@ -3366,6 +3544,8 @@ final class MetalEditPipeline: @unchecked Sendable {
             $0.alphaTexture = tex
             $0.envelopeScratch = scratch
             $0.liveStrokeLayer = nil
+            $0.liveStrokeLastDab = nil
+            $0.liveStrokeUsesOdds = nil
         }
         pruneAIMaskTextures(keepingMattesOf: sources.prefix(layers))
         return tex
@@ -3497,6 +3677,52 @@ final class MetalEditPipeline: @unchecked Sendable {
             p.erase = erase
             p.layer = UInt32(layer)
             p.originPx = SIMD2<UInt32>(UInt32(minX), UInt32(minY))
+            p.weight = 1.0
+            p.accumulateMode = 0
+            encoder.setBytes(&p, length: MemoryLayout<BrushDabParams>.stride, index: 0)
+            encoder.dispatchThreads(
+                MTLSize(width: boxW, height: boxH, depth: 1),
+                threadsPerThreadgroup: stampTG
+            )
+        }
+    }
+
+    nonisolated private static func encodeWeightedOddsDabs(
+        _ weightedDabs: [(dab: BrushDab, weight: Float)],
+        normalizedRadius: Double,
+        density: Float,
+        layer: Int,
+        size: MTLSize,
+        into encoder: MTLComputeCommandEncoder
+    ) {
+        let radiusPx = brushRadiusPixels(normalized: normalizedRadius, size: size)
+        guard radiusPx > 0 else { return }
+        let stampTG = MTLSize(width: 16, height: 16, depth: 1)
+        for (dab, weight) in weightedDabs {
+            let cx = Double(dab.x) * Double(size.width)
+            let cy = Double(dab.y) * Double(size.height)
+            let outerRadius = BrushDabProfile.outerRadius(
+                nominalRadius: Double(radiusPx),
+                hardness: dab.hardness
+            )
+            let minX = max(0, Int((cx - outerRadius).rounded(.down)))
+            let minY = max(0, Int((cy - outerRadius).rounded(.down)))
+            let maxX = min(size.width, Int((cx + outerRadius).rounded(.up)))
+            let maxY = min(size.height, Int((cy + outerRadius).rounded(.up)))
+            let boxW = maxX - minX
+            let boxH = maxY - minY
+            guard boxW > 0, boxH > 0 else { continue }
+            var p = BrushDabParams()
+            p.center = SIMD2<Float>(Float(dab.x), Float(dab.y))
+            p.radiusPx = radiusPx
+            p.hardness = Float(dab.hardness)
+            p.flow = Float(dab.flow)
+            p.density = density
+            p.erase = 0
+            p.layer = UInt32(layer)
+            p.originPx = SIMD2<UInt32>(UInt32(minX), UInt32(minY))
+            p.weight = weight
+            p.accumulateMode = 1
             encoder.setBytes(&p, length: MemoryLayout<BrushDabParams>.stride, index: 0)
             encoder.dispatchThreads(
                 MTLSize(width: boxW, height: boxH, depth: 1),
@@ -3576,13 +3802,19 @@ final class MetalEditPipeline: @unchecked Sendable {
             $0.liveStrokeBase = base
             $0.envelopeScratch = scratch
             $0.liveStrokeLayer = layer
+            $0.liveStrokeLastDab = nil
+            $0.liveStrokeUsesOdds = nil
         }
         return true
     }
 
     nonisolated func endLiveBrushStroke() {
         preconditionOnStateExecutor()
-        updateBrushRasterState { $0.liveStrokeLayer = nil }
+        updateBrushRasterState {
+            $0.liveStrokeLayer = nil
+            $0.liveStrokeLastDab = nil
+            $0.liveStrokeUsesOdds = nil
+        }
     }
 
     /// Live-paint entry: stamps `stroke`'s dabs into an EXISTING slice of `brushAlphaTexture`
@@ -3607,14 +3839,38 @@ final class MetalEditPipeline: @unchecked Sendable {
            let scratch = rasterState.envelopeScratch,
            let compositeFromBaseState = compositeBrushFromBasePipelineState,
            base.width == size.width, base.height == size.height,
-           scratch.width == size.width, scratch.height == size.height,
-           let (bx, by, bw, bh) = Self.strokeBoundingBox(stroke, size: size) {
-            // 1. Accumulate the active stroke's max-envelope into scratch slice 0.
+           scratch.width == size.width, scratch.height == size.height {
+            let useOdds = rasterState.liveStrokeUsesOdds ?? Self.usesSmoothOddsEnvelope(stroke, size: size)
+            let weighted = useOdds
+                ? Self.weightedOddsDabs(for: stroke, previousDab: rasterState.liveStrokeLastDab, size: size)
+                : []
+            let affectedDabs = useOdds ? weighted.map(\.dab) : stroke.dabs
+            guard let (bx, by, bw, bh) = Self.dabsBoundingBox(
+                affectedDabs,
+                normalizedRadius: stroke.radius,
+                size: size
+            ) else {
+                encoder.endEncoding()
+                return false
+            }
+
+            // 1. Accumulate the active stroke's envelope into scratch slice 0.
             encoder.setComputePipelineState(stampState)
             encoder.setTexture(scratch, index: 0)
-            Self.encodeStroke(stroke, layer: 0, size: size, forceAdd: true, into: encoder)
+            if useOdds {
+                Self.encodeWeightedOddsDabs(
+                    weighted,
+                    normalizedRadius: stroke.radius,
+                    density: Float(stroke.density),
+                    layer: 0,
+                    size: size,
+                    into: encoder
+                )
+            } else {
+                Self.encodeStroke(stroke, layer: 0, size: size, forceAdd: true, into: encoder)
+            }
 
-            // 2. Composite base + scratch -> alpha[layer] over this batch's bbox.
+            // 2. Composite base + scratch -> alpha[layer] over this batch's affected bbox.
             encoder.setComputePipelineState(compositeFromBaseState)
             encoder.setTexture(tex, index: 0)
             encoder.setTexture(base, index: 1)
@@ -3622,13 +3878,20 @@ final class MetalEditPipeline: @unchecked Sendable {
             var cp = BrushCompositeParams(
                 layer: UInt32(layer),
                 erase: stroke.erase ? 1 : 0,
-                originPx: SIMD2<UInt32>(UInt32(bx), UInt32(by))
+                originPx: SIMD2<UInt32>(UInt32(bx), UInt32(by)),
+                flow: Float(stroke.dabs.first?.flow ?? 1.0),
+                density: Float(stroke.density),
+                useOddsEnvelope: useOdds ? 1 : 0
             )
             encoder.setBytes(&cp, length: MemoryLayout<BrushCompositeParams>.stride, index: 0)
             encoder.dispatchThreads(
                 MTLSize(width: bw, height: bh, depth: 1),
                 threadsPerThreadgroup: MTLSize(width: 16, height: 16, depth: 1)
             )
+            updateBrushRasterState {
+                $0.liveStrokeLastDab = stroke.dabs.last
+                $0.liveStrokeUsesOdds = useOdds
+            }
         } else {
             encoder.setComputePipelineState(stampState)
             encoder.setTexture(tex, index: 0)
@@ -3957,6 +4220,7 @@ final class MetalEditPipeline: @unchecked Sendable {
         destination: MTLTexture,
         params: EditParams,
         redacted: MTLTexture? = nil,
+        lumFeatherMatte: MTLTexture? = nil,
         commandBuffer: MTLCommandBuffer
     ) -> Bool {
         guard let encoder = commandBuffer.makeComputeCommandEncoder() else { return false }
@@ -3966,6 +4230,9 @@ final class MetalEditPipeline: @unchecked Sendable {
         // The Redact chain's output for this pass's anonymizer node; passes without one bind
         // their input (never sampled) so the slot is always valid.
         encoder.setTexture(redacted ?? source, index: 6)
+        // Separable Gaussian-blurred luminance matte for this pass's feathered luminance mask;
+        // passes without one bind their input (never sampled) so the slot is always valid.
+        encoder.setTexture(lumFeatherMatte ?? source, index: 7)
         encoder.setTexture(destination, index: 1)
         encoder.setTexture(lutTextureRing.activeTexture, index: 2)
         encoder.setTexture(brushAlphaTexture ?? emptyBrushAlphaHandle.resource, index: 3)
@@ -4154,6 +4421,109 @@ final class MetalEditPipeline: @unchecked Sendable {
         return (texture != nil, texture)
     }
 
+    /// Returns a compact R16Float scratch texture for the separable 2D Gaussian luminance matte.
+    nonisolated private func luminanceMatteScratch(
+        _ slot: WritableKeyPath<ExecutorOwnedRenderScratchState.Storage, MTLTexture?>,
+        width: Int,
+        height: Int,
+        reuse: Bool
+    ) -> MTLTexture? {
+        if reuse,
+           let cached = executorOwnedRenderScratchStateSnapshot()[keyPath: slot],
+           cached.width == width, cached.height == height,
+           cached.pixelFormat == .r16Float {
+            return cached
+        }
+        let desc = MTLTextureDescriptor.texture2DDescriptor(
+            pixelFormat: .r16Float, width: width, height: height, mipmapped: false
+        )
+        desc.usage = [.shaderRead, .shaderWrite]
+        desc.storageMode = .private
+        guard let texture = device.makeTexture(descriptor: desc) else { return nil }
+        updateRenderScratchState { state in
+            state.intermediateAllocationCount += 1
+            if reuse { state[keyPath: slot] = texture }
+        }
+        return texture
+    }
+
+    /// Builds and blurs a true 2D separable Gaussian luminance matte for `renderPass` on `input`.
+    nonisolated private func encodeLuminanceMatteIfNeeded(
+        for renderPass: EditRenderPass?,
+        input: MTLTexture,
+        commandBuffer: MTLCommandBuffer,
+        reuse: Bool
+    ) -> MTLTexture? {
+        guard let range = renderPass?.luminanceFeather,
+              range.spatialFeather > 0.001,
+              let buildState = buildLuminanceMattePipelineState,
+              let blurState = blurLuminanceMatte1DPipelineState,
+              input.width > 0, input.height > 0 else {
+            return nil
+        }
+
+        // Cap matte working resolution at 1024px long edge: fast (~0.3ms) and bilinear sampling
+        // upscales the smooth Gaussian matte without any visible quantization or stair-stepping.
+        let maxDim = Double(max(input.width, input.height))
+        let scale = min(1.0, 1024.0 / maxDim)
+        let matteW = max(1, Int((Double(input.width) * scale).rounded()))
+        let matteH = max(1, Int((Double(input.height) * scale).rounded()))
+
+        guard let matteA = luminanceMatteScratch(\.lumMatteA, width: matteW, height: matteH, reuse: reuse),
+              let matteB = luminanceMatteScratch(\.lumMatteB, width: matteW, height: matteH, reuse: reuse),
+              let encoder = commandBuffer.makeComputeCommandEncoder() else {
+            return nil
+        }
+
+        let tg = MTLSize(width: 16, height: 16, depth: 1)
+        let grid = MTLSize(width: matteW, height: matteH, depth: 1)
+
+        // 1. Evaluate the tonal luminance mask into matteA.
+        var buildParams = LuminanceMatteBuildParams(
+            lumMin: Float(range.minLuminance),
+            lumMax: Float(range.maxLuminance),
+            lumFeatherLow: Float(range.featherLow),
+            lumFeatherHigh: Float(range.featherHigh),
+            width: UInt32(matteW),
+            height: UInt32(matteH)
+        )
+        encoder.setComputePipelineState(buildState)
+        encoder.setTexture(input, index: 0)
+        encoder.setTexture(matteA, index: 1)
+        encoder.setBytes(&buildParams, length: MemoryLayout<LuminanceMatteBuildParams>.stride, index: 0)
+        encoder.dispatchThreads(grid, threadsPerThreadgroup: tg)
+
+        // 2. Separable horizontal + vertical exact Gaussian blur (matteA → matteB → matteA).
+        let f = min(max(range.spatialFeather, 0), 1)
+        let matteLongEdge = Double(max(matteW, matteH))
+        let sigma = max(matteLongEdge * (0.002 * f + 0.038 * f * f), 0.35)
+        let radius = Int32(max(1, min(Int(ceil(sigma * 3.0)), 128)))
+        let invTwoSigmaSq = Float(1.0 / max(2.0 * sigma * sigma, 1e-4))
+
+        var hBlur = LuminanceMatteBlurParams(
+            width: UInt32(matteW),
+            height: UInt32(matteH),
+            axis: 0,
+            radius: radius,
+            invTwoSigmaSq: invTwoSigmaSq
+        )
+        encoder.setComputePipelineState(blurState)
+        encoder.setTexture(matteA, index: 0)
+        encoder.setTexture(matteB, index: 1)
+        encoder.setBytes(&hBlur, length: MemoryLayout<LuminanceMatteBlurParams>.stride, index: 0)
+        encoder.dispatchThreads(grid, threadsPerThreadgroup: tg)
+
+        var vBlur = hBlur
+        vBlur.axis = 1
+        encoder.setTexture(matteB, index: 0)
+        encoder.setTexture(matteA, index: 1)
+        encoder.setBytes(&vBlur, length: MemoryLayout<LuminanceMatteBlurParams>.stride, index: 0)
+        encoder.dispatchThreads(grid, threadsPerThreadgroup: tg)
+
+        encoder.endEncoding()
+        return matteA
+    }
+
     /// Encodes either the historical one-dispatch fast path or the compiled multi-pass graph.
     /// Source-frame graphs render stable full-image intermediates; crop-output graphs retain the
     /// current drawable mapping so crop-relative watermarks preserve their existing semantics.
@@ -4168,7 +4538,10 @@ final class MetalEditPipeline: @unchecked Sendable {
         let renderPassPlan = renderPassPlanSnapshot()
         guard renderPassPlan.count > 1 else {
             if reuseIntermediates {
-                releaseRenderGraphIntermediates(keepingRedactScratch: renderPassPlan.first?.redact != nil)
+                releaseRenderGraphIntermediates(
+                    keepingRedactScratch: renderPassPlan.first?.redact != nil,
+                    keepingLuminanceScratch: renderPassPlan.first?.luminanceFeather != nil
+                )
             }
             var params = baseParams
             params.orderOffset = UInt32(renderPassPlan.first?.orderOffset ?? 0)
@@ -4185,11 +4558,18 @@ final class MetalEditPipeline: @unchecked Sendable {
                 reuse: reuseIntermediates
             )
             guard redacted.ok else { return false }
+            let lumMatte = encodeLuminanceMatteIfNeeded(
+                for: renderPassPlan.first,
+                input: source,
+                commandBuffer: commandBuffer,
+                reuse: reuseIntermediates
+            )
             return encodeEditPass(
                 source: source,
                 destination: destination,
                 params: params,
                 redacted: redacted.texture,
+                lumFeatherMatte: lumMatte,
                 commandBuffer: commandBuffer
             )
         }
@@ -4218,6 +4598,7 @@ final class MetalEditPipeline: @unchecked Sendable {
 
         var current = source
         var writeToPing = true
+        var lastLumMatte: MTLTexture? = nil
         for (index, renderPass) in renderPassPlan.enumerated() {
             let isLast = index == renderPassPlan.count - 1
             let output: MTLTexture
@@ -4278,11 +4659,19 @@ final class MetalEditPipeline: @unchecked Sendable {
                 reuse: reuseIntermediates
             )
             guard redacted.ok else { return false }
+            let lumMatte = encodeLuminanceMatteIfNeeded(
+                for: renderPass,
+                input: current,
+                commandBuffer: commandBuffer,
+                reuse: reuseIntermediates
+            )
+            if let lumMatte { lastLumMatte = lumMatte }
             guard encodeEditPass(
                 source: current,
                 destination: output,
                 params: params,
                 redacted: redacted.texture,
+                lumFeatherMatte: lumMatte ?? (isLast ? lastLumMatte : nil),
                 commandBuffer: commandBuffer
             ) else { return false }
             current = output

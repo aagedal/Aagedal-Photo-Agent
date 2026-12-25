@@ -6353,6 +6353,201 @@ struct BrushRasterizationTests {
         #expect(half > 0.25 && half < 0.75)
     }
 
+    @Test("a 100%-flow soft erase stroke erases completely to zero along its centerline")
+    func softEraseStrokeClearsCenterlineToZero() throws {
+        guard let pipeline = makePipeline() else { return }
+        let size = MTLSize(width: 128, height: 128, depth: 1)
+        let fill = BrushStroke(
+            dabs: [BrushDab(x: 0.5, y: 0.5, flow: 1.0, hardness: 1.0)],
+            radius: 0.45, density: 1.0, erase: false
+        )
+        let eraseDabs = (0...16).map { i in
+            BrushDab(x: 0.25 + Double(i) * 0.03125, y: 0.5, flow: 1.0, hardness: 0.0)
+        }
+        let erase = BrushStroke(dabs: eraseDabs, radius: 0.15, density: 1.0, erase: true)
+        let tex = try #require(pipeline.rebuildBrushAlpha([BrushMaskGeometry(strokes: [fill, erase])], size: size))
+        let px = readSlice(tex, slice: 0)
+        func at(_ x: Int, _ y: Int) -> Float { px[y * 128 + x] }
+
+        // Midpoint between adjacent dabs along the stroke centerline must be completely erased.
+        #expect(at(62, 64) < 0.0005)
+        #expect(at(64, 64) < 0.0005)
+        // Nominal radius (19.2px above centerline) stays smoothly feathered (~0.5).
+        let edge = at(64, 45)
+        #expect(edge > 0.35 && edge < 0.65)
+    }
+
+    @Test("a soft brush stroke turning a 90° concave corner stays smooth without a sharp crease")
+    func softBrushConcaveCornerHasNoSharpCrease() throws {
+        guard let pipeline = makePipeline() else { return }
+        let size = MTLSize(width: 256, height: 256, depth: 1)
+        // L-shaped stroke: horizontal leg along y = 0.75 from x = 0.20..0.75, then vertical
+        // leg along x = 0.75 from y = 0.75..0.20 (concave interior is top-left of (0.75, 0.75)).
+        var dabs: [BrushDab] = []
+        for i in 0...22 {
+            dabs.append(BrushDab(x: 0.20 + Double(i) * 0.025, y: 0.75, flow: 1.0, hardness: 0.0))
+        }
+        for i in 1...22 {
+            dabs.append(BrushDab(x: 0.75, y: 0.75 - Double(i) * 0.025, flow: 1.0, hardness: 0.0))
+        }
+        let stroke = BrushStroke(dabs: dabs, radius: 0.15, density: 1.0, erase: false)
+        let tex = try #require(pipeline.rebuildBrushAlpha([BrushMaskGeometry(strokes: [stroke])], size: size))
+        let px = readSlice(tex, slice: 0)
+        func at(_ x: Int, _ y: Int) -> Float { px[y * 256 + x] }
+
+        // Sample perpendicular to the 45° concave bisector at (154, 154) (~1 radius inward).
+        let center = at(154, 154)
+        let left = at(150, 158)
+        let right = at(158, 150)
+        let secondDiff = abs((left - center) + (right - center))
+        #expect(center > 0.45 && center < 0.85)
+        // Hard per-dab max produces a V-kink with secondDiff ≈ 0.14; smooth odds stays ≈ 0.016.
+        #expect(secondDiff < 0.025)
+    }
+
+    @Test("LuminanceRangeMask spatialFeather persists through XMP encode/parse and backward-compatible JSON")
+    func luminanceRangeSpatialFeatherRoundTrips() throws {
+        var mask = MaskAdjustment(name: "Global Lum", fullFrame: true)
+        mask.luminanceRange = LuminanceRangeMask(
+            minLuminance: 0.4,
+            maxLuminance: 0.9,
+            featherLow: 0.15,
+            featherHigh: 0.15,
+            spatialFeather: 0.65
+        )
+        let encoded = encodeMaskGroupBasedCorrections([mask])
+        let appFields = try #require(encoded.first?.appPrivateFields)
+        #expect(appFields.contains(where: { $0.0 == "LumRangeSpatialFeather" }))
+
+        // Legacy JSON without `spatialFeather` decodes cleanly with default 0.
+        let legacyJSON = Data(#"{"minLuminance":0.2,"maxLuminance":0.8,"featherLow":0.1,"featherHigh":0.1}"#.utf8)
+        let decodedLegacy = try JSONDecoder().decode(LuminanceRangeMask.self, from: legacyJSON)
+        #expect(decodedLegacy.spatialFeather == 0.0)
+        #expect(decodedLegacy.minLuminance == 0.2)
+    }
+
+    @Test("Luminance spatial feather produces a smooth, isotropic circular Gaussian transition even at 0% smoothness")
+    func luminanceSpatialFeatherIsSmoothAndIsotropic() throws {
+        guard let device = MTLCreateSystemDefaultDevice(),
+              let pipeline = makePipeline() else { return }
+
+        // Build a 256×256 image: dark background (0.05) with a bright circular disk (radius 50) at center.
+        let width = 256
+        let height = 256
+        var rgba = [UInt8](repeating: 0, count: width * height * 4)
+        for y in 0..<height {
+            for x in 0..<width {
+                let d = hypot(Double(x - 128), Double(y - 128))
+                let v: UInt8 = d <= 50 ? 255 : 20
+                let i = (y * width + x) * 4
+                rgba[i] = v; rgba[i + 1] = v; rgba[i + 2] = v; rgba[i + 3] = 255
+            }
+        }
+        let colorSpace = CGColorSpace(name: CGColorSpace.sRGB)!
+        let cg = try #require(rgba.withUnsafeMutableBytes { buf -> CGImage? in
+            guard let ctx = CGContext(
+                data: buf.baseAddress,
+                width: width,
+                height: height,
+                bitsPerComponent: 8,
+                bytesPerRow: width * 4,
+                space: colorSpace,
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            ) else { return nil }
+            return ctx.makeImage()
+        })
+        pipeline.uploadSourceImage(CIImage(cgImage: cg))
+
+        var mask = MaskAdjustment(name: "Global 2", fullFrame: true)
+        mask.luminanceRange = LuminanceRangeMask(
+            minLuminance: 0.0,
+            maxLuminance: 0.5,
+            featherLow: 0.0,
+            featherHigh: 0.0,
+            spatialFeather: 0.72
+        )
+        var settings = CameraRawSettings()
+        settings.localAdjustments = [mask]
+        pipeline.maskMattePreviewMaskID = mask.id
+        pipeline.updateParams(settings)
+
+        let outDesc = MTLTextureDescriptor.texture2DDescriptor(
+            pixelFormat: .rgba16Float,
+            width: width,
+            height: height,
+            mipmapped: false
+        )
+        outDesc.usage = [.shaderWrite, .shaderRead]
+        outDesc.storageMode = .shared
+        let outTex = try #require(device.makeTexture(descriptor: outDesc))
+        #expect(pipeline.renderLiveFrameForTesting(into: outTex))
+
+        var outRaw = [UInt16](repeating: 0, count: width * height * 4)
+        outRaw.withUnsafeMutableBytes { buf in
+            outTex.getBytes(
+                buf.baseAddress!,
+                bytesPerRow: width * 4 * MemoryLayout<UInt16>.stride,
+                from: MTLRegionMake2D(0, 0, width, height),
+                mipmapLevel: 0
+            )
+        }
+        func matteAt(_ x: Int, _ y: Int) -> Float {
+            halfToFloat(outRaw[(y * width + x) * 4])
+        }
+
+        // Smooth radial ramp across the disk edge (r = 40..60): monotone and intermediate values exist.
+        let inner = matteAt(128 + 38, 128)
+        let onEdge = matteAt(128 + 50, 128)
+        let outer = matteAt(128 + 62, 128)
+        #expect(inner < onEdge && onEdge < outer)
+        #expect(onEdge > 0.35 && onEdge < 0.70)
+
+        // Isotropic circularity check: horizontal (0°), diagonal (45°), and 22.5° at radius 50 match tightly.
+        let diagOffset = Int((50.0 / 2.0.squareRoot()).rounded())
+        let onEdgeDiag = matteAt(128 + diagOffset, 128 + diagOffset)
+        let x22 = Int((50.0 * cos(.pi / 8)).rounded())
+        let y22 = Int((50.0 * sin(.pi / 8)).rounded())
+        let onEdge22 = matteAt(128 + x22, 128 + y22)
+        #expect(abs(onEdge - onEdgeDiag) < 0.06)
+        #expect(abs(onEdge - onEdge22) < 0.06)
+    }
+
+    @Test("incremental live-painted soft strokes match full commit rebuild pixel-for-pixel")
+    func softBrushLiveIncrementalParityWithRebuild() throws {
+        guard let pipeline = makePipeline() else { return }
+        let size = MTLSize(width: 128, height: 128, depth: 1)
+        var dabs: [BrushDab] = []
+        for i in 0...10 {
+            dabs.append(BrushDab(x: 0.25 + Double(i) * 0.04, y: 0.65, flow: 0.7, hardness: 0.25))
+        }
+        for i in 1...8 {
+            dabs.append(BrushDab(x: 0.65, y: 0.65 - Double(i) * 0.04, flow: 0.7, hardness: 0.25))
+        }
+        let fullStroke = BrushStroke(dabs: dabs, radius: 0.12, density: 1.0, erase: false)
+
+        // Seed an empty brush slice, then live-stamp the stroke in 4 incremental batches.
+        let seed = BrushMaskGeometry(strokes: [])
+        _ = try #require(pipeline.rebuildBrushAlpha([seed], size: size))
+        #expect(pipeline.beginLiveBrushStroke(layer: 0))
+        let batches: [Range<Int>] = [0..<1, 1..<6, 6..<13, 13..<dabs.count]
+        for range in batches {
+            let batchStroke = BrushStroke(dabs: Array(dabs[range]), radius: 0.12, density: 1.0, erase: false)
+            #expect(pipeline.stampBrushStroke(batchStroke, layer: 0))
+        }
+        pipeline.endLiveBrushStroke()
+        pipeline.waitForCommittedGPUWork()
+        let livePx = readSlice(try #require(pipeline.brushAlphaTexture), slice: 0)
+
+        let rebuiltTex = try #require(pipeline.rebuildBrushAlpha([BrushMaskGeometry(strokes: [fullStroke])], size: size))
+        let rebuiltPx = readSlice(rebuiltTex, slice: 0)
+
+        var maxDiff: Float = 0
+        for i in 0..<livePx.count {
+            maxDiff = max(maxDiff, abs(livePx[i] - rebuiltPx[i]))
+        }
+        #expect(maxDiff < 0.005)
+    }
+
     @Test("live-stamping adds dabs into an existing slice without a full rebuild")
     func liveStampAccumulates() throws {
         guard let pipeline = makePipeline() else { return }

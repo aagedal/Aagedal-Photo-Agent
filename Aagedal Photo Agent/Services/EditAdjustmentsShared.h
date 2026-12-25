@@ -43,7 +43,7 @@ struct MaskParams {
     float lumMax;            // 0..1 perceptual upper bound
     float lumFeatherLow;     // 0..0.5 lower transition width
     float lumFeatherHigh;    // 0..0.5 upper transition width
-    float _padMask0;
+    float lumSpatialFeather; // 0..1 spatial feather blur radius for the luminance matte
 };
 
 static_assert(sizeof(MaskParams) == 120,
