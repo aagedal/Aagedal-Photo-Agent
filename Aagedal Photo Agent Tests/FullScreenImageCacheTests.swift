@@ -2152,4 +2152,84 @@ struct FullScreenZoomFullResCacheTests {
         #expect(cg.width == 1280)
         #expect(cg.height == 853)
     }
+
+    @Test("JPEG XL HDR full-res and preview decodes use single-pass materialized CGImage and preserve HDR headroom")
+    func jpegXLSinglePassDecodePreservesDimensionsAndHDR() async throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("JXLDecodeTest-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let tiffURL = dir.appendingPathComponent("source.tiff")
+        let jxlURL = dir.appendingPathComponent("hdr.jxl")
+
+        // Create a 320x200 16-bit Rec.2020 HLG TIFF with bright highlight pixels (> 1.0 linear).
+        let width = 320
+        let height = 200
+        let hlgSpace = try #require(CGColorSpace(name: CGColorSpace.itur_2100_HLG))
+        var pixels = [UInt16](repeating: 0, count: width * height * 4)
+        for i in stride(from: 0, to: pixels.count, by: 4) {
+            pixels[i] = 52_000
+            pixels[i + 1] = 38_000
+            pixels[i + 2] = 20_000
+            pixels[i + 3] = 65_535
+        }
+        let data = Data(bytes: &pixels, count: pixels.count * MemoryLayout<UInt16>.size)
+        let provider = try #require(CGDataProvider(data: data as CFData))
+        let sourceCG = try #require(CGImage(
+            width: width,
+            height: height,
+            bitsPerComponent: 16,
+            bitsPerPixel: 64,
+            bytesPerRow: width * 8,
+            space: hlgSpace,
+            bitmapInfo: CGBitmapInfo(
+                rawValue: CGImageAlphaInfo.noneSkipLast.rawValue | CGBitmapInfo.byteOrder16Little.rawValue
+            ),
+            provider: provider,
+            decode: nil,
+            shouldInterpolate: false,
+            intent: .defaultIntent
+        ))
+        let dest = try #require(CGImageDestinationCreateWithURL(tiffURL as CFURL, "public.tiff" as CFString, 1, nil))
+        CGImageDestinationAddImage(dest, sourceCG, nil)
+        #expect(CGImageDestinationFinalize(dest))
+
+        try await FFmpegService.encodeJXL(
+            input: tiffURL.path,
+            output: jxlURL.path,
+            quality: 1.0,
+            isHDR: true,
+            force16Bit: true,
+            gamut: .rec2020
+        )
+
+        #expect(FullScreenImageCache.isJPEGXL(jxlURL))
+
+        let full = try #require(FullScreenImageCache.loadHDRFullResolutionWithOrientation(from: jxlURL))
+        #expect(Int(full.image.extent.width) == width)
+        #expect(Int(full.image.extent.height) == height)
+        #expect(full.orientation == 1)
+
+        let preview = try #require(
+            FullScreenImageCache.loadHDRPreviewWithOrientation(from: jxlURL, maxPixelSize: 160)
+        )
+        #expect(Int(preview.image.extent.width) == 160)
+        #expect(Int(preview.image.extent.height) == 100)
+        #expect(preview.orientation == 1)
+
+        // Confirm HDR headroom (> 1.0 in extended linear sRGB) survives the single-pass CGImage path.
+        let linearSpace = try #require(CGColorSpace(name: CGColorSpace.extendedLinearSRGB))
+        let ciContext = CIContext(options: [.workingColorSpace: linearSpace])
+        var sample = [Float](repeating: 0, count: 4)
+        ciContext.render(
+            full.image,
+            toBitmap: &sample,
+            rowBytes: 16,
+            bounds: CGRect(x: width / 2, y: height / 2, width: 1, height: 1),
+            format: .RGBAf,
+            colorSpace: linearSpace
+        )
+        #expect(sample[0] > 1.2)
+    }
 }

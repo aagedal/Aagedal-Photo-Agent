@@ -68,11 +68,17 @@ enum SidebarTree: Hashable {
     case locations
 }
 
-/// Asks the sidebar to scroll a revealed Locations row into view. A new value per request,
-/// so revealing the same folder twice scrolls twice.
+/// Asks the sidebar to scroll a revealed Favorites or Locations row into view. A new value
+/// per request, so revealing the same folder twice scrolls twice.
 struct SidebarRevealRequest: Equatable {
     let id = UUID()
+    let tree: SidebarTree
     let url: URL
+
+    init(tree: SidebarTree = .locations, url: URL) {
+        self.tree = tree
+        self.url = url
+    }
 }
 
 struct FavoriteFolderExpansion: Hashable {
@@ -350,9 +356,12 @@ final class BrowserViewModel {
     }
     var expandedFavoriteFolders: Set<FavoriteFolderExpansion> = []
     var expandedLocationFolders: Set<URL> = []
-    /// Latest folder the Locations tree expanded to; the sidebar scrolls it into view.
+    /// Latest folder the sidebar tree expanded to; the sidebar scrolls it into view.
     var sidebarRevealRequest: SidebarRevealRequest?
+    /// Transient accent flash on a sidebar row after an explicit "Show in Sidebar" action.
+    var highlightedSidebarRow: SidebarFolderRowIdentity?
     @ObservationIgnored private var sidebarRevealTask: Task<Void, Never>?
+    @ObservationIgnored private var sidebarHighlightClearTask: Task<Void, Never>?
     var manualOrder: [URL] = [] {
         didSet {
             guard !isBatchUpdating else { return }
@@ -688,6 +697,9 @@ final class BrowserViewModel {
     /// Scene-owned handoff used when this pane adds a root that the primary pane's
     /// shared sidebar must also register.
     @ObservationIgnored var onRevealFolderInSidebar: ((URL) -> Void)?
+    /// Notifies the sidebar-owning primary pane when any pane discovers subfolders for a folder
+    /// (on folder load or refresh), so secondary tabs keep the left sidebar immediately current.
+    @ObservationIgnored var onSubfoldersDiscovered: ((URL, [URL]) -> Void)?
 
     init(thumbnailService: ThumbnailService = ThumbnailService(),
          fullScreenImageCache: FullScreenImageCache = FullScreenImageCache(),
@@ -714,7 +726,11 @@ final class BrowserViewModel {
         self.metadataReviewCoordinator = metadataReviewCoordinator
         self.injectedFieldMutationWriter = fieldMutationWriter
         self.fieldMutationModeResolver = fieldMutationModeResolver
-        self.subfolderLoader = subfolderLoader ?? { try await fileSystemService.listSubfolders(at: $0) }
+        // Use a dedicated FileSystemService actor for sidebar directory listings so
+        // expanding/revealing folders in the sidebar never queues behind heavy folder
+        // image scans or thousands of EXIF orientation reads on `fileSystemService`.
+        let sidebarDirectoryService = FileSystemService()
+        self.subfolderLoader = subfolderLoader ?? { try await sidebarDirectoryService.listSubfolders(at: $0) }
         self.refreshSidecarLoader = refreshSidecarLoader
         self.thumbnailService = thumbnailService
         self.fullScreenImageCache = fullScreenImageCache
@@ -1734,11 +1750,13 @@ final class BrowserViewModel {
                 let discoveredSubfolders = try? await subfolderLoader(url)
                 guard !Task.isCancelled, self.currentFolderURL == url else { return }
                 if let discoveredSubfolders {
-                    self.subfoldersByOpenFolder[url] = discoveredSubfolders
+                    let key = self.matchingCachedSubfolderKey(for: url)
+                    self.subfoldersByOpenFolder[key] = discoveredSubfolders
                     if !discoveredSubfolders.isEmpty && !self.isAtOrBelowFavorite(url) {
-                        self.expandedLocationFolders.insert(url)
+                        self.expandedLocationFolders.insert(key)
                     }
-                    self.prefetchGrandchildren(of: url)
+                    self.prefetchGrandchildren(of: key)
+                    self.onSubfoldersDiscovered?(url, discoveredSubfolders)
                 }
                 if files.isEmpty {
                     self.isLoading = false
@@ -1960,9 +1978,13 @@ final class BrowserViewModel {
                 self.folderLoadErrorMessage = nil
             }
             if let discoveredSubfolders = try? await subfolderLoader(folderURL),
-               self.canPublishRefresh(requestID, in: folderURL),
-               self.subfoldersByOpenFolder[folderURL] != discoveredSubfolders {
-                self.subfoldersByOpenFolder[folderURL] = discoveredSubfolders
+               self.canPublishRefresh(requestID, in: folderURL) {
+                let key = self.matchingCachedSubfolderKey(for: folderURL)
+                if self.subfoldersByOpenFolder[key] != discoveredSubfolders {
+                    self.subfoldersByOpenFolder[key] = discoveredSubfolders
+                    self.prefetchGrandchildren(of: key)
+                }
+                self.onSubfoldersDiscovered?(folderURL, discoveredSubfolders)
             }
             self.iCloudDownloadNotice = scanResult.hasDeferredICloudItems
                 ? Self.iCloudDownloadMessage(for: scanResult.deferredICloudItemCount)
@@ -4057,6 +4079,7 @@ final class BrowserViewModel {
         let id: UUID
         let url: URL
         let prefetchChildren: Bool
+        let prioritizeChildren: Bool
     }
 
     @ObservationIgnored private let subfolderLoader: @Sendable (URL) async throws -> [URL]
@@ -4065,26 +4088,69 @@ final class BrowserViewModel {
     @ObservationIgnored private var subfolderLoadQueueIndex = 0
     @ObservationIgnored private var subfolderLoadTask: Task<Void, Never>?
 
+    /// Resolves `url` to an existing key in `subfoldersByOpenFolder` / sidebar roots when one
+    /// represents the same directory with or without a trailing slash (e.g. Open Panel vs
+    /// `FileManager.contentsOfDirectory`), avoiding silent cache misses in `FolderTreeRow`.
+    private func matchingCachedSubfolderKey(for url: URL) -> URL {
+        if subfoldersByOpenFolder[url] != nil { return url }
+        let standardized = url.standardizedFileURL
+        if subfoldersByOpenFolder[standardized] != nil { return standardized }
+        let targetPath = standardized.path
+        if let favorite = favoriteFolders.first(where: { $0.url.standardizedFileURL.path == targetPath }) {
+            return favorite.url
+        }
+        if let existing = subfoldersByOpenFolder.keys.first(where: { $0.standardizedFileURL.path == targetPath }) {
+            return existing
+        }
+        return url
+    }
+
+    /// Propagates subfolders discovered by another browser tab into the sidebar-owning pane.
+    func noteDiscoveredSubfolders(_ discovered: [URL], for folderURL: URL) {
+        let key = matchingCachedSubfolderKey(for: folderURL)
+        if subfoldersByOpenFolder[key] != discovered {
+            subfoldersByOpenFolder[key] = discovered
+            prefetchGrandchildren(of: key, prioritize: true)
+        }
+    }
+
     /// Only one speculative sidebar scan is admitted at a time. A wide directory must not
     /// enqueue hundreds of actor jobs ahead of the next image-folder scan. All sidebar trees
     /// share pending identities so overlapping favorites and repeated expansion reuse work.
-    private func enqueueSubfolderLoads(_ urls: [URL], prefetchChildren: Bool, prioritize: Bool = false) {
+    private func enqueueSubfolderLoads(
+        _ urls: [URL],
+        prefetchChildren: Bool,
+        prioritize: Bool = false,
+        prioritizeChildren: Bool = false
+    ) {
         // User expansion overtakes speculative siblings, including an already queued request.
+        // Insert in reverse when prioritizing multiple URLs so they stay in their visual order.
         if prioritize {
-            for url in urls {
+            for url in urls.reversed() {
                 if let index = subfolderLoadQueue.indices.dropFirst(subfolderLoadQueueIndex).first(where: {
                     subfolderLoadQueue[$0].url == url && pendingSubfolderLoads[url] == subfolderLoadQueue[$0].id
                 }) {
                     let request = subfolderLoadQueue.remove(at: index)
                     subfolderLoadQueue.insert(
-                        SubfolderLoadRequest(id: request.id, url: url, prefetchChildren: true),
+                        SubfolderLoadRequest(
+                            id: request.id,
+                            url: url,
+                            prefetchChildren: request.prefetchChildren || prefetchChildren,
+                            prioritizeChildren: request.prioritizeChildren || prioritizeChildren
+                        ),
                         at: subfolderLoadQueueIndex
                     )
                 }
             }
         }
-        for url in urls where subfoldersByOpenFolder[url] == nil && pendingSubfolderLoads[url] == nil {
-            let request = SubfolderLoadRequest(id: UUID(), url: url, prefetchChildren: prefetchChildren)
+        let orderedURLs = prioritize ? Array(urls.reversed()) : urls
+        for url in orderedURLs where subfoldersByOpenFolder[url] == nil && pendingSubfolderLoads[url] == nil {
+            let request = SubfolderLoadRequest(
+                id: UUID(),
+                url: url,
+                prefetchChildren: prefetchChildren,
+                prioritizeChildren: prioritizeChildren
+            )
             pendingSubfolderLoads[url] = request.id
             if prioritize {
                 subfolderLoadQueue.insert(request, at: subfolderLoadQueueIndex)
@@ -4109,7 +4175,7 @@ final class BrowserViewModel {
                 }
                 if request.prefetchChildren || self.expandedLocationFolders.contains(request.url)
                     || self.expandedFavoriteFolders.contains(where: { $0.url == request.url }) {
-                    self.prefetchGrandchildren(of: request.url)
+                    self.prefetchGrandchildren(of: request.url, prioritize: request.prioritizeChildren)
                 }
             }
             guard let self else { return }
@@ -4121,18 +4187,23 @@ final class BrowserViewModel {
 
     /// Lazily loads direct subfolders without blocking MainActor. Cached expansions request
     /// only the newly visible descendants; failed scans may be retried by expanding again.
-    func ensureSubfoldersLoaded(for url: URL) {
+    func ensureSubfoldersLoaded(for url: URL, prioritizeChildren: Bool = false) {
         if subfoldersByOpenFolder[url] != nil {
-            prefetchGrandchildren(of: url)
+            prefetchGrandchildren(of: url, prioritize: prioritizeChildren)
         } else {
-            enqueueSubfolderLoads([url], prefetchChildren: true, prioritize: true)
+            enqueueSubfolderLoads(
+                [url],
+                prefetchChildren: true,
+                prioritize: true,
+                prioritizeChildren: prioritizeChildren
+            )
         }
     }
 
     /// Prime disclosure state for direct children only, through the shared bounded queue.
-    private func prefetchGrandchildren(of parentURL: URL) {
+    private func prefetchGrandchildren(of parentURL: URL, prioritize: Bool = false) {
         guard let children = subfoldersByOpenFolder[parentURL] else { return }
-        enqueueSubfolderLoads(children, prefetchChildren: false)
+        enqueueSubfolderLoads(children, prefetchChildren: false, prioritize: prioritize)
     }
 
     func isExpanded(_ url: URL, in tree: SidebarTree) -> Bool {
@@ -4154,14 +4225,14 @@ final class BrowserViewModel {
                 expandedFavoriteFolders.remove(expansion)
             } else {
                 expandedFavoriteFolders.insert(expansion)
-                ensureSubfoldersLoaded(for: url)
+                ensureSubfoldersLoaded(for: url, prioritizeChildren: true)
             }
         case .locations:
             if expandedLocationFolders.contains(url) {
                 expandedLocationFolders.remove(url)
             } else {
                 expandedLocationFolders.insert(url)
-                ensureSubfoldersLoaded(for: url)
+                ensureSubfoldersLoaded(for: url, prioritizeChildren: true)
             }
         }
     }
@@ -4192,17 +4263,16 @@ final class BrowserViewModel {
     /// The cached child list is otherwise only built on first expand and never
     /// refreshed, so a folder created on disk by an export would stay hidden.
     func revealExportedSubfolder(_ outputFolderURL: URL) {
-        let parentURL = outputFolderURL.deletingLastPathComponent()
-        let service = fileSystemService
-        Task.detached(priority: .userInitiated) {
-            let discovered = (try? await service.listSubfolders(at: parentURL)) ?? []
-            await MainActor.run { [weak self] in
-                guard let self else { return }
-                self.subfoldersByOpenFolder[parentURL] = discovered
-                self.prefetchGrandchildren(of: parentURL)
-                // Expand the parent so the freshly created sub-folder is on screen.
-                self.expandFolderInAllSidebarTrees(parentURL)
-            }
+        let parentURL = matchingCachedSubfolderKey(for: outputFolderURL.deletingLastPathComponent())
+        let loader = subfolderLoader
+        Task { [weak self] in
+            let discovered = (try? await loader(parentURL)) ?? []
+            guard let self else { return }
+            let key = self.matchingCachedSubfolderKey(for: parentURL)
+            self.subfoldersByOpenFolder[key] = discovered
+            self.prefetchGrandchildren(of: key, prioritize: true)
+            // Expand the parent so the freshly created sub-folder is on screen.
+            self.expandFolderInAllSidebarTrees(key)
         }
     }
 
@@ -4243,16 +4313,30 @@ final class BrowserViewModel {
         }
     }
 
-    /// Periodic (~10s) sweep that keeps every visible folder's child list in sync
-    /// with disk, so subfolders created/renamed/removed externally show up without a
-    /// manual reopen. Only scans folders whose children are actually on screen:
-    /// favorite and Locations roots (always shown) and any expanded folder already in the cache.
-    func refreshExpandedSubfolders(locations: SidebarLocations = .shared) {
+    /// Periodic sweep (and app-activation check) that keeps every visible folder's child list
+    /// in sync with disk, so subfolders created/renamed/removed externally show up without a
+    /// manual reopen. Scans favorite and Locations roots, expanded folders, and any open tab's
+    /// active folder (plus its parent) even when it previously had no subfolders.
+    func refreshExpandedSubfolders(
+        locations: SidebarLocations = .shared,
+        activeFolders: [URL] = []
+    ) {
         var toScan: Set<URL> = Set(favoriteFolders.map(\.url))
         toScan.formUnion(locations.roots.map(\.url))
         toScan.formUnion(expandedFavoriteFolders.map(\.url))
         toScan.formUnion(expandedLocationFolders)
-        let urls = toScan.filter { subfoldersByOpenFolder[$0] != nil }
+        for folder in activeFolders {
+            let key = matchingCachedSubfolderKey(for: folder)
+            toScan.insert(key)
+            let parentKey = matchingCachedSubfolderKey(for: folder.deletingLastPathComponent())
+            if subfoldersByOpenFolder[parentKey] != nil {
+                toScan.insert(parentKey)
+            }
+        }
+        let urls = toScan.filter { url in
+            subfoldersByOpenFolder[url] != nil
+                || activeFolders.contains(where: { $0.standardizedFileURL.path == url.standardizedFileURL.path })
+        }
         rescanSubfolders(Set(urls), force: false)
     }
 
@@ -4326,38 +4410,96 @@ final class BrowserViewModel {
 
     // MARK: - Subfolder Actions
 
-    /// Expands the Locations tree down to `url`, loading each level's subfolders, then asks
+    /// Expands the sidebar tree down to `url`, loading each level's subfolders, then asks
     /// the sidebar to scroll it into view. Hidden or vanished levels stop the walk at the
     /// deepest visible ancestor. Called on the primary pane, which owns the sidebar.
-    func revealFolderInSidebar(_ url: URL, locations: SidebarLocations = .shared) {
+    ///
+    /// Automatic reveals on folder load leave `includeFavorites` false so Favorites don't
+    /// auto-expand Locations; explicit user actions ("Show in Sidebar") pass `includeFavorites: true`
+    /// to expand and scroll within the matching Favorite subtree when one contains `url`.
+    func revealFolderInSidebar(
+        _ url: URL,
+        locations: SidebarLocations = .shared,
+        includeFavorites: Bool = false,
+        highlight: Bool = false
+    ) {
         sidebarRevealTask?.cancel()
         sidebarRevealTask = nil
-        // Favorites (and their descendants) already have a sidebar home in Favorites;
-        // never expand Locations for them even when opened from a secondary tab or split pane.
-        guard !isAtOrBelowFavorite(url) else { return }
+        if let favorite = mostSpecificFavorite(containing: url) {
+            guard includeFavorites else { return }
+            let targetTree: SidebarTree = .favorites(rootID: favorite.id)
+            sidebarRevealTask = Task { [weak self] in
+                guard let self else { return }
+                let target = await self.expandSubfolders(
+                    from: favorite.url,
+                    to: url,
+                    expandParent: { parent in
+                        self.expandedFavoriteFolders.insert(
+                            FavoriteFolderExpansion(rootID: favorite.id, url: parent)
+                        )
+                    }
+                )
+                guard let target, !Task.isCancelled else { return }
+                self.finishSidebarReveal(tree: targetTree, url: target, highlight: highlight)
+            }
+            return
+        }
         sidebarRevealTask = Task { [weak self] in
             // At launch the first folder can open before the volume list has loaded.
             if locations.roots.isEmpty { await locations.waitForRefresh() }
             guard let self, !Task.isCancelled,
                   let root = locations.root(containing: url) else { return }
-            let rootComponents = root.url.standardizedFileURL.pathComponents
-            var parent = root.url
-            for component in url.standardizedFileURL.pathComponents.dropFirst(rootComponents.count) {
-                if self.subfoldersByOpenFolder[parent] == nil {
-                    guard let listed = try? await self.subfolderLoader(parent), !Task.isCancelled else { return }
-                    if self.subfoldersByOpenFolder[parent] == nil {
-                        self.subfoldersByOpenFolder[parent] = listed
-                    }
+            let target = await self.expandSubfolders(
+                from: root.url,
+                to: url,
+                expandParent: { parent in
+                    self.expandedLocationFolders.insert(parent)
                 }
-                guard let child = self.subfoldersByOpenFolder[parent]?
-                    .first(where: { $0.lastPathComponent == component }) else { break }
-                self.expandedLocationFolders.insert(parent)
-                self.prefetchGrandchildren(of: parent)
-                parent = child
+            )
+            guard let target, !Task.isCancelled else { return }
+            self.finishSidebarReveal(tree: .locations, url: target, highlight: highlight)
+        }
+    }
+
+    private func expandSubfolders(
+        from rootURL: URL,
+        to targetURL: URL,
+        expandParent: (URL) -> Void
+    ) async -> URL? {
+        let rootComponents = rootURL.resolvingSymlinksInPath().standardizedFileURL.pathComponents
+        let targetComponents = targetURL.resolvingSymlinksInPath().standardizedFileURL.pathComponents
+        guard targetComponents.count >= rootComponents.count else { return rootURL }
+        var parent = rootURL
+        for component in targetComponents.dropFirst(rootComponents.count) {
+            if subfoldersByOpenFolder[parent] == nil {
+                guard let listed = try? await subfolderLoader(parent), !Task.isCancelled else { return nil }
+                if subfoldersByOpenFolder[parent] == nil {
+                    subfoldersByOpenFolder[parent] = listed
+                }
             }
-            guard !Task.isCancelled else { return }
-            self.sidebarRevealRequest = SidebarRevealRequest(url: parent)
-            self.sidebarRevealTask = nil
+            guard let child = subfoldersByOpenFolder[parent]?
+                .first(where: { $0.lastPathComponent == component }) else { break }
+            expandParent(parent)
+            prefetchGrandchildren(of: parent)
+            parent = child
+        }
+        return parent
+    }
+
+    private func finishSidebarReveal(tree: SidebarTree, url: URL, highlight: Bool) {
+        sidebarRevealRequest = SidebarRevealRequest(tree: tree, url: url)
+        sidebarRevealTask = nil
+        guard highlight else { return }
+        let identity = SidebarFolderRowIdentity(tree: tree, url: url)
+        highlightedSidebarRow = identity
+        sidebarHighlightClearTask?.cancel()
+        sidebarHighlightClearTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(1200))
+            guard let self, !Task.isCancelled else { return }
+            if self.highlightedSidebarRow == identity {
+                self.highlightedSidebarRow = nil
+            }
+            self.sidebarHighlightClearTask = nil
         }
     }
 
@@ -4727,7 +4869,18 @@ final class BrowserViewModel {
     }
 
     func isAtOrBelowFavorite(_ url: URL) -> Bool {
-        favoriteFolders.contains { isFolder(url, atOrBelow: $0.url) }
+        mostSpecificFavorite(containing: url) != nil
+    }
+
+    /// Returns the deepest Favorite folder whose subtree contains `url`, preferring the most
+    /// specific ancestor when multiple favorites overlap.
+    func mostSpecificFavorite(containing url: URL) -> FavoriteFolder? {
+        favoriteFolders
+            .filter { isFolder(url, atOrBelow: $0.url) }
+            .max { lhs, rhs in
+                lhs.url.resolvingSymlinksInPath().standardizedFileURL.path.count
+                    < rhs.url.resolvingSymlinksInPath().standardizedFileURL.path.count
+            }
     }
 
 

@@ -1,6 +1,7 @@
 import Foundation
 import ImageIO
 import CoreGraphics
+import SwiftMediaMetadata
 
 struct TechnicalMetadata: Sendable {
     private enum ExifKey {
@@ -304,6 +305,17 @@ struct TechnicalMetadata: Sendable {
             dict[ExifKey.imageHeight] = props[kCGImagePropertyPixelHeight as String]
         }
 
+        // Apple's ImageIO does not expose EXIF from JPEG XL containers. Read only the small
+        // ISOBMFF `Exif` box via FileHandle (seeking past the multi-megabyte `jxlc`/`jxlp`
+        // codestream without loading pixels into RAM) so camera metadata populates instantly.
+        if url.pathExtension.lowercased() == "jxl",
+           dict[ExifKey.make] == nil,
+           dict[ExifKey.model] == nil,
+           dict[ExifKey.exposureTime] == nil,
+           let jxlExif = readJPEGXLExifHeaderOnly(from: url) {
+            populateCameraFields(from: jxlExif, into: &dict)
+        }
+
         // File modification date
         if let attrs = try? FileManager.default.attributesOfItem(atPath: url.path),
            let modDate = attrs[.modificationDate] as? Date {
@@ -316,6 +328,111 @@ struct TechnicalMetadata: Sendable {
         var meta = TechnicalMetadata(from: dict, fileURL: url)
         meta.hasC2PA = hasC2PA
         return meta
+    }
+
+    /// Walks top-level ISOBMFF boxes in a JPEG XL container via `FileHandle`, seeking past
+    /// codestream boxes (`jxlc`/`jxlp`) so only the small `Exif` box bytes are read.
+    nonisolated static func readJPEGXLExifHeaderOnly(from url: URL) -> ExifData? {
+        guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
+        defer { try? handle.close() }
+
+        let containerSignature: [UInt8] = [
+            0x00, 0x00, 0x00, 0x0C,
+            0x4A, 0x58, 0x4C, 0x20,
+            0x0D, 0x0A, 0x87, 0x0A,
+        ]
+        guard let sig = try? handle.read(upToCount: 12),
+              sig.count == 12,
+              sig.elementsEqual(containerSignature) else {
+            return nil
+        }
+
+        let fileSize: UInt64
+        do {
+            fileSize = try handle.seekToEnd()
+            try handle.seek(toOffset: 12)
+        } catch {
+            return nil
+        }
+
+        let maxExifBoxBytes: UInt64 = 4 * 1024 * 1024
+        var offset: UInt64 = 12
+        var boxCount = 0
+
+        while offset + 8 <= fileSize, boxCount < 128 {
+            boxCount += 1
+            guard let header = try? handle.read(upToCount: 8), header.count == 8 else { break }
+
+            let size32 = UInt64(header[0]) << 24
+                | UInt64(header[1]) << 16
+                | UInt64(header[2]) << 8
+                | UInt64(header[3])
+            let boxType = String(bytes: header[4..<8], encoding: .ascii) ?? ""
+
+            let headerLength: UInt64
+            let boxSize: UInt64
+            if size32 == 1 {
+                guard let ext = try? handle.read(upToCount: 8), ext.count == 8 else { break }
+                headerLength = 16
+                var size64: UInt64 = 0
+                for byte in ext { size64 = (size64 << 8) | UInt64(byte) }
+                boxSize = size64
+            } else if size32 == 0 {
+                headerLength = 8
+                boxSize = fileSize - offset
+            } else {
+                headerLength = 8
+                boxSize = size32
+            }
+
+            guard boxSize >= headerLength, boxSize <= fileSize - offset else { break }
+            let payloadSize = boxSize - headerLength
+
+            if boxType == "Exif" {
+                guard payloadSize > 4, payloadSize <= maxExifBoxBytes,
+                      let payload = try? handle.read(upToCount: Int(payloadSize)),
+                      payload.count == Int(payloadSize) else {
+                    return nil
+                }
+                return try? ExifReader.readFromExifBox(data: payload)
+            }
+
+            offset += boxSize
+            guard offset < fileSize else { break }
+            do {
+                try handle.seek(toOffset: offset)
+            } catch {
+                break
+            }
+        }
+        return nil
+    }
+
+    nonisolated private static func populateCameraFields(from exif: ExifData, into dict: inout [String: Any]) {
+        if let v = exif.make { dict[ExifKey.make] = v }
+        if let v = exif.model { dict[ExifKey.model] = v }
+        if let v = exif.lensModel { dict[ExifKey.lensModel] = v }
+        if let v = exif.dateTimeOriginal { dict[ExifKey.dateTimeOriginal] = v }
+        if let v = exif.software { dict[ExifKey.software] = v }
+        if let r = exif.focalLength {
+            dict[ExifKey.focalLength] = Double(r.numerator) / Double(max(r.denominator, 1))
+        }
+        if let r = exif.fNumber {
+            dict[ExifKey.fNumber] = Double(r.numerator) / Double(max(r.denominator, 1))
+        }
+        if let r = exif.exposureTime {
+            dict[ExifKey.exposureTime] = Double(r.numerator) / Double(max(r.denominator, 1))
+        }
+        if let v = exif.isoSpeed { dict[ExifKey.iso] = Int(v) }
+        if let serial = exif.exifIFD?.entry(for: 0xA431)?.stringValue() {
+            let trimmed = serial.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty { dict[ExifKey.serialNumber] = trimmed }
+        }
+        if let wb = exif.exifIFD?.entry(for: 0xA403)?.uint16Value(endian: exif.byteOrder) {
+            dict[ExifKey.whiteBalance] = Int(wb)
+        }
+        let composite = CompositeTagCalculator.calculate(from: exif)
+        if let lensID = composite["LensID"] { dict[ExifKey.lensID] = lensID }
     }
 
     // MARK: - Native Apple API color space detection

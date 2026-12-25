@@ -176,7 +176,16 @@ nonisolated enum EditedImageRenderer {
                 && FullScreenImageCache.usesAdaptiveHDRExpansion(for: sourceURL) {
                 options[.expandToHDR] = true
             }
-            guard let ciImage = CIImage(contentsOf: sourceURL, options: options) else {
+            let ciImage: CIImage
+            if FullScreenImageCache.isJPEGXL(sourceURL),
+               let jxl = FullScreenImageCache.loadJPEGXLCIImageWithOrientation(
+                   from: sourceURL,
+                   maxPixelSize: decodeMaxPixelSize
+               ) {
+                ciImage = jxl.image
+            } else if let loaded = CIImage(contentsOf: sourceURL, options: options) {
+                ciImage = loaded
+            } else {
                 throw RenderError.unreadableImage
             }
             input = downsampledForExport(ciImage, maxPixelSize: decodeMaxPixelSize)
@@ -1301,6 +1310,11 @@ nonisolated enum EditedImageRenderer {
     /// without an app restart — matching the convention used by `formatFolderName`.
     static var currentLocationMode: ExportLocationMode {
         ExportLocationMode(rawValue: AppDefaults.store.string(forKey: UserDefaultsKeys.exportLocationMode) ?? "") ?? .formatSubfolder
+    }
+
+    /// Which Develop edit versions should be exported by default, read live from `UserDefaults`.
+    static var currentEditVersionsMode: ExportEditVersionsMode {
+        ExportEditVersionsMode(rawValue: AppDefaults.store.string(forKey: UserDefaultsKeys.exportEditVersionsMode) ?? "") ?? .allVersions
     }
 
     /// The folder chosen for `.specificFolder` exports. The bookmark is kept when it can't

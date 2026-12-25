@@ -294,6 +294,158 @@ struct SidebarExpansionTests {
         #expect(sidebar.isExpanded(home, in: .locations))
         #expect(sidebar.isExpanded(pictures, in: .locations))
     }
+
+    @Test("Explicit Show in Sidebar expands the most specific Favorite subtree or Locations and highlights the row")
+    func explicitRevealIncludesFavoritesAndHighlights() async throws {
+        let home = URL(fileURLWithPath: "/virtual/home", isDirectory: true)
+        let pictures = home.appendingPathComponent("Pictures", isDirectory: true)
+        let year = pictures.appendingPathComponent("2026", isDirectory: true)
+        let shoot = year.appendingPathComponent("Moon", isDirectory: true)
+        let other = home.appendingPathComponent("Downloads", isDirectory: true)
+        let listing: [String: [URL]] = [
+            home.path: [pictures, other],
+            pictures.path: [year],
+            year.path: [shoot],
+            shoot.path: [],
+            other.path: [],
+        ]
+        let defaults = try #require(UserDefaults(suiteName: UUID().uuidString))
+        let sidebar = BrowserViewModel(
+            favoritesDefaults: defaults,
+            subfolderLoader: { listing[$0.standardizedFileURL.path] ?? [] }
+        )
+        let broadFavorite = FavoriteFolder(url: pictures)
+        let specificFavorite = FavoriteFolder(url: year)
+        sidebar.favoriteFolders = [broadFavorite, specificFavorite]
+
+        let locations = SidebarLocations(observesWorkspace: false, listRoots: {
+            [SidebarLocation(url: home, name: "home", kind: .home, isEjectable: false)]
+        })
+        locations.refresh()
+        await locations.waitForRefresh()
+
+        // Revealing a nested folder under overlapping favorites expands the most specific favorite.
+        sidebar.revealFolderInSidebar(
+            shoot,
+            locations: locations,
+            includeFavorites: true,
+            highlight: true
+        )
+        for _ in 0..<200 where sidebar.sidebarRevealRequest == nil {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(sidebar.sidebarRevealRequest?.tree == .favorites(rootID: specificFavorite.id))
+        #expect(sidebar.sidebarRevealRequest?.url == shoot)
+        #expect(sidebar.isExpanded(year, in: .favorites(rootID: specificFavorite.id)))
+        #expect(!sidebar.isExpanded(home, in: .locations))
+        #expect(sidebar.highlightedSidebarRow == SidebarFolderRowIdentity(
+            tree: .favorites(rootID: specificFavorite.id),
+            url: shoot
+        ))
+
+        // Revealing a favorite root itself targets that root without expanding it or Locations.
+        let prevID = sidebar.sidebarRevealRequest?.id
+        sidebar.revealFolderInSidebar(
+            pictures,
+            locations: locations,
+            includeFavorites: true,
+            highlight: true
+        )
+        for _ in 0..<200 where sidebar.sidebarRevealRequest?.id == prevID {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(sidebar.sidebarRevealRequest?.tree == .favorites(rootID: broadFavorite.id))
+        #expect(sidebar.sidebarRevealRequest?.url == pictures)
+        #expect(!sidebar.isExpanded(pictures, in: .favorites(rootID: broadFavorite.id)))
+        #expect(!sidebar.isExpanded(home, in: .locations))
+
+        // Revealing a folder outside Favorites expands Locations and highlights it there.
+        let prevID2 = sidebar.sidebarRevealRequest?.id
+        sidebar.revealFolderInSidebar(
+            other,
+            locations: locations,
+            includeFavorites: true,
+            highlight: true
+        )
+        for _ in 0..<200 where sidebar.sidebarRevealRequest?.id == prevID2 {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(sidebar.sidebarRevealRequest?.tree == .locations)
+        #expect(sidebar.sidebarRevealRequest?.url == other)
+        #expect(sidebar.isExpanded(home, in: .locations))
+        #expect(sidebar.highlightedSidebarRow == SidebarFolderRowIdentity(tree: .locations, url: other))
+    }
+
+    @Test("Expanding a folder prioritizes its children ahead of queued speculative scans")
+    func userExpansionPrioritizesChildrenOverSpeculativeBacklog() async throws {
+        let backlogRoot = URL(fileURLWithPath: "/virtual/backlog", isDirectory: true)
+        let backlogChildren = (0..<20).map { backlogRoot.appendingPathComponent("Other\($0)", isDirectory: true) }
+        let targetParent = URL(fileURLWithPath: "/virtual/target", isDirectory: true)
+        let targetChildren = [
+            targetParent.appendingPathComponent("Alpha", isDirectory: true),
+            targetParent.appendingPathComponent("Beta", isDirectory: true),
+        ]
+        let scanner = SidebarScanGate()
+        let viewModel = BrowserViewModel(subfolderLoader: { try await scanner.list($0) })
+        viewModel.subfoldersByOpenFolder[backlogRoot] = backlogChildren
+        viewModel.subfoldersByOpenFolder[targetParent] = targetChildren
+
+        // Start speculative background scan of an unrelated wide folder.
+        viewModel.ensureSubfoldersLoaded(for: backlogRoot)
+        for _ in 0..<200 {
+            if await scanner.calls.count == 1 { break }
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(await scanner.calls == [backlogChildren[0]])
+
+        // User expands `targetParent`: its direct children must jump to the front in visual order.
+        viewModel.toggleFolderExpansion(targetParent, in: .locations)
+        await scanner.release()
+        for _ in 0..<200 {
+            if viewModel.subfoldersByOpenFolder[targetChildren[1]] != nil { break }
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        let calls = await scanner.calls
+        #expect(Array(calls.prefix(3)) == [backlogChildren[0], targetChildren[0], targetChildren[1]])
+    }
+
+    @Test("Sidebar refresh picks up newly added subfolders inside an active unexpanded folder")
+    func refreshExpandedSubfoldersUpdatesActiveUnexpandedFolder() async throws {
+        let home = URL(fileURLWithPath: "/virtual/home", isDirectory: true)
+        let shoot = home.appendingPathComponent("Shoot", isDirectory: true)
+        let edited = shoot.appendingPathComponent("Edited", isDirectory: true)
+        let storage = MutableSubfolderListing([
+            home.path: [shoot],
+            shoot.path: [],
+        ])
+        let sidebar = BrowserViewModel(subfolderLoader: { await storage.list($0) })
+        let locations = SidebarLocations(observesWorkspace: false, listRoots: {
+            [SidebarLocation(url: home, name: "home", kind: .home, isEjectable: false)]
+        })
+        locations.refresh()
+        await locations.waitForRefresh()
+
+        sidebar.subfoldersByOpenFolder[home] = [shoot]
+        sidebar.subfoldersByOpenFolder[shoot] = []
+
+        // A new subfolder appears on disk inside `shoot`, which was not expanded because it was empty.
+        await storage.set([edited], for: shoot)
+        sidebar.refreshExpandedSubfolders(
+            locations: locations,
+            activeFolders: [URL(fileURLWithPath: "/virtual/home/Shoot")] // no trailing slash
+        )
+        for _ in 0..<200 where sidebar.subfoldersByOpenFolder[shoot]?.isEmpty != false {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(sidebar.subfoldersByOpenFolder[shoot] == [edited])
+    }
+}
+
+private actor MutableSubfolderListing {
+    private var entries: [String: [URL]]
+    init(_ entries: [String: [URL]]) { self.entries = entries }
+    func set(_ urls: [URL], for folder: URL) { entries[folder.standardizedFileURL.path] = urls }
+    func list(_ folder: URL) -> [URL] { entries[folder.standardizedFileURL.path] ?? [] }
 }
 
 private actor SidebarScanGate {

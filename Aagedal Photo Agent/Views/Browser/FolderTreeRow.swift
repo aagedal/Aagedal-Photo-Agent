@@ -70,8 +70,13 @@ struct FolderTreeRow: View {
         isCurrent && emphasizesCurrent
     }
 
+    private var isRevealHighlighted: Bool {
+        viewModel.highlightedSidebarRow == SidebarFolderRowIdentity(tree: tree, url: url)
+    }
+
     private var rowFill: Color {
         if isStrongCurrent { return Color.accentColor }
+        if isRevealHighlighted { return Color.accentColor.opacity(0.28) }
         if isCurrent { return Color.accentColor.opacity(0.15) }
         if isDropHighlighted { return Color.accentColor.opacity(0.1) }
         if isInOtherPane { return Color.primary.opacity(0.08) }
@@ -208,6 +213,7 @@ struct FolderTreeRow: View {
         .background(
             RoundedRectangle(cornerRadius: 6)
                 .fill(rowFill)
+                .animation(.easeOut(duration: 0.35), value: isRevealHighlighted)
         )
         .overlay(
             RoundedRectangle(cornerRadius: 6)

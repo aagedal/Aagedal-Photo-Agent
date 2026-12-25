@@ -928,6 +928,16 @@ final class SettingsViewModel {
         }
     }
 
+    /// Which Develop edit versions are exported when rendering photos. Default: all edit versions.
+    var exportEditVersionsMode: ExportEditVersionsMode {
+        didSet {
+            persist(
+                exportEditVersionsMode.rawValue,
+                forKey: UserDefaultsKeys.exportEditVersionsMode
+            )
+        }
+    }
+
     /// Where exported files are written. Default: sub-folder named after the export format
     var exportLocationMode: ExportLocationMode {
         didSet { persist(exportLocationMode.rawValue, forKey: UserDefaultsKeys.exportLocationMode) }
@@ -1187,6 +1197,7 @@ final class SettingsViewModel {
         self.exportColorGamutSDR = synced.exportColorGamutSDR
         self.exportColorGamutHDR = synced.exportColorGamutHDR
         self.exportResolutionLimit = synced.exportResolutionLimit
+        self.exportEditVersionsMode = synced.exportEditVersionsMode
 
         // Machine-local preferences below are not mirrored by PreferencesSyncService.
         self.defaultExternalEditor = AppDefaults.store.string(forKey: UserDefaultsKeys.defaultExternalEditor) ?? ""
@@ -1317,6 +1328,7 @@ final class SettingsViewModel {
         update(\.exportColorGamutSDR, to: synced.exportColorGamutSDR)
         update(\.exportColorGamutHDR, to: synced.exportColorGamutHDR)
         update(\.exportResolutionLimit, to: synced.exportResolutionLimit)
+        update(\.exportEditVersionsMode, to: synced.exportEditVersionsMode)
     }
 
     private func update<Value: Equatable>(
@@ -1596,6 +1608,7 @@ private struct SyncedPreferences {
     let exportColorGamutSDR: TargetColorGamut
     let exportColorGamutHDR: TargetColorGamut
     let exportResolutionLimit: ExportResolutionLimit
+    let exportEditVersionsMode: ExportEditVersionsMode
 
     init() {
         let store = AppDefaults.store
@@ -1691,5 +1704,8 @@ private struct SyncedPreferences {
         exportResolutionLimit = ExportResolutionLimit(
             rawValue: store.string(forKey: UserDefaultsKeys.exportResolutionLimit) ?? ""
         ) ?? .original
+        exportEditVersionsMode = ExportEditVersionsMode(
+            rawValue: store.string(forKey: UserDefaultsKeys.exportEditVersionsMode) ?? ""
+        ) ?? .allVersions
     }
 }

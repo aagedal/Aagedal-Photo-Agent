@@ -39,11 +39,12 @@ final class DevelopWorkspaceSessionCoordinator {
     /// presentation before publishing the replacement lifetime.
     func beginWorkspace(
         flushCoordinator: DevelopVersionFlushCoordinator = .shared,
-        flushHandler: @escaping FlushHandler
+        flushHandler: @escaping FlushHandler,
+        activeVersionProvider: DevelopVersionFlushCoordinator.ActiveVersionProvider? = nil
     ) {
         endWorkspace()
         isWorkspaceActive = true
-        let id = flushCoordinator.register(flushHandler)
+        let id = flushCoordinator.register(flushHandler, activeVersionProvider: activeVersionProvider)
         flushRegistration = FlushRegistration(coordinator: flushCoordinator, id: id)
     }
 

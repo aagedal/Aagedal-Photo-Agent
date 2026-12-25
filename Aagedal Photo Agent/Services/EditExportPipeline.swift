@@ -563,12 +563,111 @@ enum ExportBatchScheduler {
     }
 }
 
+/// One resolved render variant for a source photo. Main Edit (and `.mainOnly` exports)
+/// carries an empty `filenameSuffix`; named versions add their sanitized name suffix.
+nonisolated struct ExportVersionVariant: Equatable, Sendable {
+    let versionName: String?
+    let filenameSuffix: String
+    let cameraRaw: CameraRawSettings?
+}
+
 /// The shared "render one edited photo" pipeline used by every export/publish call site
 /// (C2PA sign, Save As, export folder, FTP publish). Centralizing the steps — CameraRaw
 /// resolution, render, source-metadata copy, and pending-IPTC sidecar overlay — keeps the
 /// four call sites from drifting apart (which previously left the FTP path missing the
 /// in-memory CameraRaw read and the IPTC overlay entirely).
 enum EditExportPipeline {
+
+    /// Loads exact-revision named-version catalogs for `urls`, grouped by source folder so
+    /// each folder's catalog directory is scanned only once.
+    @concurrent
+    nonisolated static func loadExactVersionCatalogs(
+        for urls: [URL],
+        repositoryFactory: @Sendable (URL) -> DevelopVersionCatalogRepository = {
+            DevelopVersionCatalogRepository(sourceFolderURL: $0)
+        }
+    ) async -> [URL: DevelopVersionCatalog] {
+        guard !urls.isEmpty else { return [:] }
+        var urlsByFolder: [URL: [URL]] = [:]
+        for url in urls {
+            let folder = url.deletingLastPathComponent().standardizedFileURL
+            urlsByFolder[folder, default: []].append(url)
+        }
+        var result: [URL: DevelopVersionCatalog] = [:]
+        for (folder, folderURLs) in urlsByFolder {
+            guard !Task.isCancelled else { break }
+            let repository = repositoryFactory(folder)
+            let matched = await repository.loadExactCatalogs(for: folderURLs)
+            for (url, catalog) in matched {
+                result[url] = catalog
+            }
+        }
+        return result
+    }
+
+    /// Expands `urls` into per-version render variants according to `mode`:
+    /// - `.mainOnly`: one variant per photo with no filename suffix (the live open version for
+    ///   `liveDevelopImageURL`, else the catalog's default version if set, else Main Edit).
+    /// - `.allVersions`: when a photo has named versions, Main Edit (plain filename) followed by
+    ///   every named version suffixed with its sanitized name; photos without named versions emit
+    ///   one plain variant.
+    nonisolated static func resolveExportVariants(
+        for urls: [URL],
+        resolvedSettingsByURL: [URL: CameraRawSettings?],
+        persistedPrimaryByURL: [URL: CameraRawSettings?],
+        catalogsByURL: [URL: DevelopVersionCatalog],
+        mode: ExportEditVersionsMode,
+        liveDevelopImageURL: URL? = nil,
+        liveDevelopActiveVersionID: UUID? = nil
+    ) -> [URL: [ExportVersionVariant]] {
+        var result: [URL: [ExportVersionVariant]] = [:]
+        result.reserveCapacity(urls.count)
+        for url in urls {
+            let resolved = resolvedSettingsByURL[url] ?? nil
+            let primary = persistedPrimaryByURL[url] ?? nil
+            guard mode == .allVersions,
+                  let catalog = catalogsByURL[url],
+                  !catalog.versions.isEmpty else {
+                result[url] = [ExportVersionVariant(
+                    versionName: nil,
+                    filenameSuffix: "",
+                    cameraRaw: resolved
+                )]
+                continue
+            }
+
+            let isLive = (url == liveDevelopImageURL)
+            let mainSettings: CameraRawSettings? = (isLive && liveDevelopActiveVersionID == nil)
+                ? resolved
+                : primary
+            var variants: [ExportVersionVariant] = [
+                ExportVersionVariant(
+                    versionName: nil,
+                    filenameSuffix: "",
+                    cameraRaw: mainSettings
+                )
+            ]
+            variants.reserveCapacity(catalog.versions.count + 1)
+            for version in catalog.versions {
+                let versionSettings: CameraRawSettings?
+                if isLive && liveDevelopActiveVersionID == version.id {
+                    versionSettings = resolved
+                } else {
+                    versionSettings = namedVersionRenderSettings(
+                        version.snapshot.settings,
+                        saved: primary
+                    )
+                }
+                variants.append(ExportVersionVariant(
+                    versionName: version.name,
+                    filenameSuffix: namedVersionFilenameSuffix(version.name),
+                    cameraRaw: versionSettings
+                ))
+            }
+            result[url] = variants
+        }
+        return result
+    }
 
     /// Delivery and signing must not consume pixels whose metadata stage reported failure.
     /// Local Save/Export retains its existing useful-file-plus-warning behavior.
@@ -592,6 +691,8 @@ enum EditExportPipeline {
     /// persisted settings are re-read fresh (sidecar, else embedded) and preferred over the live
     /// in-memory copy, which wins only for `liveDevelopImageURL` — the photo open in Develop —
     /// and never drops a redaction present in the other copy (`ExportCameraRawSourcePolicy`).
+    /// For non-live photos that have an exact-revision `DevelopVersionCatalog` with a default
+    /// version set, that default version is resolved (still retaining every saved redaction).
     /// The in-memory lookup is injected so this stays decoupled from `BrowserViewModel`.
     @MainActor
     static func resolveCameraRaw(
@@ -599,7 +700,8 @@ enum EditExportPipeline {
         urls: [URL],
         inMemory: @MainActor (URL) -> CameraRawSettings?,
         liveDevelopImageURL: URL? = nil,
-        service: ExportCameraRawResolutionService = .shared
+        service: ExportCameraRawResolutionService = .shared,
+        catalogLoader: (@Sendable ([URL]) async -> [URL: DevelopVersionCatalog])? = nil
     ) async throws {
         var liveSettingsByURL: [URL: CameraRawSettings] = [:]
         var embeddedSettingsByURL: [URL: CameraRawSettings] = [:]
@@ -631,6 +733,31 @@ enum EditExportPipeline {
         let requested = Set(urls)
         for (url, settings) in snapshot.settingsByImageURL where requested.contains(url) {
             map[url, default: IPTCMetadata()].cameraRaw = settings
+        }
+
+        // Outside Develop, honor an explicitly marked Default version when its catalog matches
+        // the exact source revision on disk (still preserving every saved/live redaction).
+        let nonLiveURLs = urls.filter { $0 != liveDevelopImageURL }
+        if !nonLiveURLs.isEmpty {
+            let catalogs: [URL: DevelopVersionCatalog]
+            if let catalogLoader {
+                catalogs = await catalogLoader(nonLiveURLs)
+            } else {
+                catalogs = await loadExactVersionCatalogs(for: nonLiveURLs)
+            }
+            try Task.checkCancellation()
+            for url in nonLiveURLs {
+                guard let catalog = catalogs[url],
+                      let defaultID = catalog.defaultVersionID,
+                      let defaultVersion = catalog.versions.first(where: { $0.id == defaultID }) else {
+                    continue
+                }
+                let persistedWithRedactions = snapshot.settingsByImageURL[url]
+                map[url, default: IPTCMetadata()].cameraRaw = namedVersionRenderSettings(
+                    defaultVersion.snapshot.settings,
+                    saved: persistedWithRedactions
+                )
+            }
         }
     }
 
