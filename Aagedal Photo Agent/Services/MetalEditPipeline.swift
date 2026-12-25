@@ -1278,7 +1278,7 @@ final class MetalEditPipeline: @unchecked Sendable {
             /// Reduced copies for wide blurs (`RedactStage.maximumDirectBlurRadius`).
             var redactReducedA: MTLTexture?
             var redactReducedB: MTLTexture?
-            /// Separable 2D Gaussian scratch pair (R16Float, ≤1024px) for luminance-mask feather.
+            /// Adaptive-resolution separable 2D Gaussian scratch pair (R16Float) for luminance feather.
             var lumMatteA: MTLTexture?
             var lumMatteB: MTLTexture?
             var intermediateAllocationCount = 0
@@ -4447,6 +4447,80 @@ final class MetalEditPipeline: @unchecked Sendable {
         return texture
     }
 
+    struct LuminanceMattePlan: Equatable {
+        let matteWidth: Int
+        let matteHeight: Int
+        let downsampleFactor: Int
+        let sigmaInput: Double
+        let sigmaX: Double
+        let sigmaY: Double
+        let radiusX: Int32
+        let radiusY: Int32
+        let invTwoSigmaSqX: Float
+        let invTwoSigmaSqY: Float
+    }
+
+    /// Largest Gaussian sigma (in matte pixels) blurred directly before stepping down to the next
+    /// power-of-two matte size. Keeps small feathers at full resolution (zero pixelation) and
+    /// guarantees every downsampled level keeps sigma >= 6 matte pixels (bilinear error < 0.001).
+    nonisolated static let luminanceMatteMaxDirectSigma: Double = 12.0
+
+    nonisolated static func luminanceMattePlan(
+        inputWidth: Int,
+        inputHeight: Int,
+        spatialFeather: Double
+    ) -> LuminanceMattePlan? {
+        guard inputWidth > 0, inputHeight > 0, spatialFeather > 0.001 else { return nil }
+        let f = min(max(spatialFeather, 0), 1)
+        let inputLongEdge = Double(max(inputWidth, inputHeight))
+        let sigmaInput = max(inputLongEdge * (0.002 * f + 0.038 * f * f), 0.35)
+
+        let maxDim = max(inputWidth, inputHeight)
+        var factor = 1
+        while sigmaInput / Double(factor) > luminanceMatteMaxDirectSigma,
+              factor * 2 <= maxDim {
+            factor *= 2
+        }
+
+        let matteW = factor == 1 ? inputWidth : max(1, (inputWidth + factor - 1) / factor)
+        let matteH = factor == 1 ? inputHeight : max(1, (inputHeight + factor - 1) / factor)
+        let scaleX = Double(inputWidth) / Double(matteW)
+        let scaleY = Double(inputHeight) / Double(matteH)
+
+        // Box downsample (variance s²/12) + bilinear upsample (variance s²/6) contribute s²/4
+        // when downsampled; subtract that variance so power-of-two transitions stay seamless.
+        func axisParams(scale: Double) -> (sigma: Double, radius: Int32, invTwoSigmaSq: Float) {
+            let sigma: Double
+            if scale > 1.0001 {
+                let reducedVar = max(
+                    sigmaInput * sigmaInput - (scale * scale) / 4.0,
+                    0.25 * scale * scale
+                )
+                sigma = max(sqrt(reducedVar) / scale, 0.35)
+            } else {
+                sigma = sigmaInput
+            }
+            let radius = Int32(max(1, min(Int(ceil(sigma * 3.0)), 128)))
+            let invTwoSigmaSq = Float(1.0 / max(2.0 * sigma * sigma, 1e-4))
+            return (sigma, radius, invTwoSigmaSq)
+        }
+
+        let xAxis = axisParams(scale: scaleX)
+        let yAxis = axisParams(scale: scaleY)
+        return LuminanceMattePlan(
+            matteWidth: matteW,
+            matteHeight: matteH,
+            downsampleFactor: factor,
+            sigmaInput: sigmaInput,
+            sigmaX: xAxis.sigma,
+            sigmaY: yAxis.sigma,
+            radiusX: xAxis.radius,
+            radiusY: yAxis.radius,
+            invTwoSigmaSqX: xAxis.invTwoSigmaSq,
+            invTwoSigmaSqY: yAxis.invTwoSigmaSq
+        )
+    }
+
     /// Builds and blurs a true 2D separable Gaussian luminance matte for `renderPass` on `input`.
     nonisolated private func encodeLuminanceMatteIfNeeded(
         for renderPass: EditRenderPass?,
@@ -4455,19 +4529,18 @@ final class MetalEditPipeline: @unchecked Sendable {
         reuse: Bool
     ) -> MTLTexture? {
         guard let range = renderPass?.luminanceFeather,
-              range.spatialFeather > 0.001,
+              let plan = Self.luminanceMattePlan(
+                  inputWidth: input.width,
+                  inputHeight: input.height,
+                  spatialFeather: range.spatialFeather
+              ),
               let buildState = buildLuminanceMattePipelineState,
-              let blurState = blurLuminanceMatte1DPipelineState,
-              input.width > 0, input.height > 0 else {
+              let blurState = blurLuminanceMatte1DPipelineState else {
             return nil
         }
 
-        // Cap matte working resolution at 1024px long edge: fast (~0.3ms) and bilinear sampling
-        // upscales the smooth Gaussian matte without any visible quantization or stair-stepping.
-        let maxDim = Double(max(input.width, input.height))
-        let scale = min(1.0, 1024.0 / maxDim)
-        let matteW = max(1, Int((Double(input.width) * scale).rounded()))
-        let matteH = max(1, Int((Double(input.height) * scale).rounded()))
+        let matteW = plan.matteWidth
+        let matteH = plan.matteHeight
 
         guard let matteA = luminanceMatteScratch(\.lumMatteA, width: matteW, height: matteH, reuse: reuse),
               let matteB = luminanceMatteScratch(\.lumMatteB, width: matteW, height: matteH, reuse: reuse),
@@ -4478,7 +4551,8 @@ final class MetalEditPipeline: @unchecked Sendable {
         let tg = MTLSize(width: 16, height: 16, depth: 1)
         let grid = MTLSize(width: matteW, height: matteH, depth: 1)
 
-        // 1. Evaluate the tonal luminance mask into matteA.
+        // 1. Evaluate the tonal luminance mask into matteA (full-res for small feathers,
+        // area-weighted box average of per-pixel luminance weights when downsampled).
         var buildParams = LuminanceMatteBuildParams(
             lumMin: Float(range.minLuminance),
             lumMax: Float(range.maxLuminance),
@@ -4494,18 +4568,12 @@ final class MetalEditPipeline: @unchecked Sendable {
         encoder.dispatchThreads(grid, threadsPerThreadgroup: tg)
 
         // 2. Separable horizontal + vertical exact Gaussian blur (matteA → matteB → matteA).
-        let f = min(max(range.spatialFeather, 0), 1)
-        let matteLongEdge = Double(max(matteW, matteH))
-        let sigma = max(matteLongEdge * (0.002 * f + 0.038 * f * f), 0.35)
-        let radius = Int32(max(1, min(Int(ceil(sigma * 3.0)), 128)))
-        let invTwoSigmaSq = Float(1.0 / max(2.0 * sigma * sigma, 1e-4))
-
         var hBlur = LuminanceMatteBlurParams(
             width: UInt32(matteW),
             height: UInt32(matteH),
             axis: 0,
-            radius: radius,
-            invTwoSigmaSq: invTwoSigmaSq
+            radius: plan.radiusX,
+            invTwoSigmaSq: plan.invTwoSigmaSqX
         )
         encoder.setComputePipelineState(blurState)
         encoder.setTexture(matteA, index: 0)
@@ -4513,8 +4581,13 @@ final class MetalEditPipeline: @unchecked Sendable {
         encoder.setBytes(&hBlur, length: MemoryLayout<LuminanceMatteBlurParams>.stride, index: 0)
         encoder.dispatchThreads(grid, threadsPerThreadgroup: tg)
 
-        var vBlur = hBlur
-        vBlur.axis = 1
+        var vBlur = LuminanceMatteBlurParams(
+            width: UInt32(matteW),
+            height: UInt32(matteH),
+            axis: 1,
+            radius: plan.radiusY,
+            invTwoSigmaSq: plan.invTwoSigmaSqY
+        )
         encoder.setTexture(matteB, index: 0)
         encoder.setTexture(matteA, index: 1)
         encoder.setBytes(&vBlur, length: MemoryLayout<LuminanceMatteBlurParams>.stride, index: 0)

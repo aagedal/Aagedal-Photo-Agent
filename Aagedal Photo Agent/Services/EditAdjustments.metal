@@ -583,55 +583,117 @@ struct LuminanceMatteBlurParams {
     float _pad2;
 };
 
-/// Evaluates a mask's tonal luminance range into a compact R16Float matte so it can be
-/// convolved with an exact 2D separable Gaussian blur (zero polygonal or discrete-tap banding).
+static inline float evaluateLuminanceRange(
+    float3 rgb,
+    float lumMin,
+    float lumMax,
+    float lumFeatherLow,
+    float lumFeatherHigh)
+{
+    float luma = max(dot(rgb, float3(0.2126, 0.7152, 0.0722)), 0.0);
+    float pLuma = pow(min(luma, 1.0), 1.0 / 2.2);
+    float lowPass = (lumMin <= 0.0001)
+        ? 1.0
+        : (lumFeatherLow > 1e-5
+            ? smoothstep(lumMin - lumFeatherLow, lumMin, pLuma)
+            : step(lumMin, pLuma));
+    float highPass = (lumMax >= 0.9999)
+        ? 1.0
+        : (lumFeatherHigh > 1e-5
+            ? (1.0 - smoothstep(lumMax, lumMax + lumFeatherHigh, pLuma))
+            : (1.0 - step(lumMax, pLuma)));
+    return clamp(lowPass * highPass, 0.0, 1.0);
+}
+
+/// Evaluates a mask's tonal luminance range into an R16Float matte so it can be convolved with
+/// an exact 2D separable Gaussian blur. Runs at full resolution for small feathers and uses an
+/// area-weighted box average of per-pixel luminance weights when downsampled for wide blurs.
 kernel void buildLuminanceMatte(
-    texture2d<half, access::sample> source [[texture(0)]],
+    texture2d<half, access::read> source [[texture(0)]],
     texture2d<half, access::write> matte [[texture(1)]],
     constant LuminanceMatteBuildParams &p [[buffer(0)]],
     uint2 gid [[thread_position_in_grid]])
 {
     if (gid.x >= p.width || gid.y >= p.height) return;
-    constexpr sampler linearClamp(filter::linear, address::clamp_to_edge);
-    float2 uv = (float2(gid) + 0.5) / float2(p.width, p.height);
-    float3 rgb = float3(source.sample(linearClamp, uv).rgb);
-    float luma = max(dot(rgb, float3(0.2126, 0.7152, 0.0722)), 0.0);
-    float pLuma = pow(min(luma, 1.0), 1.0 / 2.2);
-    float lowPass = (p.lumMin <= 0.0001)
-        ? 1.0
-        : (p.lumFeatherLow > 1e-5
-            ? smoothstep(p.lumMin - p.lumFeatherLow, p.lumMin, pLuma)
-            : step(p.lumMin, pLuma));
-    float highPass = (p.lumMax >= 0.9999)
-        ? 1.0
-        : (p.lumFeatherHigh > 1e-5
-            ? (1.0 - smoothstep(p.lumMax, p.lumMax + p.lumFeatherHigh, pLuma))
-            : (1.0 - step(p.lumMax, pLuma)));
-    half weight = half(clamp(lowPass * highPass, 0.0, 1.0));
-    matte.write(half4(weight, 0.0h, 0.0h, 0.0h), gid);
+    uint srcW = source.get_width();
+    uint srcH = source.get_height();
+    if (p.width == srcW && p.height == srcH) {
+        float3 rgb = float3(source.read(gid).rgb);
+        float weight = evaluateLuminanceRange(
+            rgb, p.lumMin, p.lumMax, p.lumFeatherLow, p.lumFeatherHigh
+        );
+        matte.write(half4(half(weight), 0.0h, 0.0h, 0.0h), gid);
+        return;
+    }
+
+    float sx0 = (float(gid.x) / float(p.width)) * float(srcW);
+    float sx1 = (float(gid.x + 1u) / float(p.width)) * float(srcW);
+    float sy0 = (float(gid.y) / float(p.height)) * float(srcH);
+    float sy1 = (float(gid.y + 1u) / float(p.height)) * float(srcH);
+
+    int xStart = max(0, int(floor(sx0)));
+    int xEnd = max(xStart, min(int(srcW) - 1, int(ceil(sx1)) - 1));
+    int yStart = max(0, int(floor(sy0)));
+    int yEnd = max(yStart, min(int(srcH) - 1, int(ceil(sy1)) - 1));
+
+    float acc = 0.0;
+    float areaSum = 0.0;
+    for (int y = yStart; y <= yEnd; ++y) {
+        float wy = min(float(y + 1), sy1) - max(float(y), sy0);
+        if (wy <= 0.0) continue;
+        for (int x = xStart; x <= xEnd; ++x) {
+            float wx = min(float(x + 1), sx1) - max(float(x), sx0);
+            if (wx <= 0.0) continue;
+            float area = wx * wy;
+            float3 rgb = float3(source.read(uint2(x, y)).rgb);
+            acc += evaluateLuminanceRange(
+                rgb, p.lumMin, p.lumMax, p.lumFeatherLow, p.lumFeatherHigh
+            ) * area;
+            areaSum += area;
+        }
+    }
+    float weight = areaSum > 0.0 ? clamp(acc / areaSum, 0.0, 1.0) : 0.0;
+    matte.write(half4(half(weight), 0.0h, 0.0h, 0.0h), gid);
 }
 
 /// One 1D pass (horizontal or vertical) of the exact separable Gaussian blur for luminance feather.
+/// Pairs adjacent symmetric taps with hardware linear sampling to halve texture fetches.
 kernel void blurLuminanceMatte1D(
-    texture2d<half, access::read> input [[texture(0)]],
+    texture2d<half, access::sample> input [[texture(0)]],
     texture2d<half, access::write> output [[texture(1)]],
     constant LuminanceMatteBlurParams &p [[buffer(0)]],
     uint2 gid [[thread_position_in_grid]])
 {
     if (gid.x >= p.width || gid.y >= p.height) return;
-    int maxX = int(p.width) - 1;
-    int maxY = int(p.height) - 1;
-    int cx = int(gid.x);
-    int cy = int(gid.y);
-    float sum = 0.0;
-    float weightSum = 0.0;
-    for (int i = -p.radius; i <= p.radius; i++) {
-        float w = exp(-float(i * i) * p.invTwoSigmaSq);
-        int sx = p.axis == 0u ? clamp(cx + i, 0, maxX) : cx;
-        int sy = p.axis == 1u ? clamp(cy + i, 0, maxY) : cy;
-        sum += float(input.read(uint2(sx, sy)).r) * w;
-        weightSum += w;
+    constexpr sampler linearClamp(filter::linear, address::clamp_to_edge);
+    float2 invSize = 1.0 / float2(float(p.width), float(p.height));
+    float2 centerUV = (float2(gid) + 0.5) * invSize;
+    float2 axisStep = p.axis == 0u ? float2(invSize.x, 0.0) : float2(0.0, invSize.y);
+
+    float sum = float(input.sample(linearClamp, centerUV).r);
+    float weightSum = 1.0;
+
+    for (int i = 1; i <= p.radius; i += 2) {
+        float w1 = exp(-float(i * i) * p.invTwoSigmaSq);
+        if (i + 1 <= p.radius) {
+            float w2 = exp(-float((i + 1) * (i + 1)) * p.invTwoSigmaSq);
+            float wPair = w1 + w2;
+            if (wPair <= 0.0) break;
+            float offset = float(i) + (w2 / wPair);
+            float2 delta = axisStep * offset;
+            float sPos = float(input.sample(linearClamp, centerUV + delta).r);
+            float sNeg = float(input.sample(linearClamp, centerUV - delta).r);
+            sum += (sPos + sNeg) * wPair;
+            weightSum += 2.0 * wPair;
+        } else {
+            float2 delta = axisStep * float(i);
+            float sPos = float(input.sample(linearClamp, centerUV + delta).r);
+            float sNeg = float(input.sample(linearClamp, centerUV - delta).r);
+            sum += (sPos + sNeg) * w1;
+            weightSum += 2.0 * w1;
+        }
     }
+
     half result = half(clamp(sum / max(weightSum, 1e-6), 0.0, 1.0));
     output.write(half4(result, 0.0h, 0.0h, 0.0h), gid);
 }

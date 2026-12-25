@@ -4470,4 +4470,116 @@ extension DevelopInteractionBehaviorTests {
         #expect(inverted.fullPoint == end)
         #expect(inverted.zeroPoint == start)
     }
+
+    @Test("Luminance matte plan keeps small feathers at full resolution and preserves smooth sigma when downsampled")
+    func luminanceMattePlanResolutionAndContinuity() throws {
+        #expect(MetalEditPipeline.luminanceMattePlan(inputWidth: 6000, inputHeight: 4000, spatialFeather: 0) == nil)
+        #expect(MetalEditPipeline.luminanceMattePlan(inputWidth: 6000, inputHeight: 4000, spatialFeather: 0.001) == nil)
+
+        // Low-to-moderate feathers (1%–20%) on a 24 MP photo must stay at full source resolution
+        // so edges never show coarse downsampled stair-stepping.
+        for feather in [0.01, 0.05, 0.10, 0.15, 0.20] {
+            let plan = try #require(
+                MetalEditPipeline.luminanceMattePlan(
+                    inputWidth: 6000, inputHeight: 4000, spatialFeather: feather
+                )
+            )
+            #expect(plan.downsampleFactor == 1)
+            #expect(plan.matteWidth == 6000)
+            #expect(plan.matteHeight == 4000)
+            #expect(plan.sigmaX == plan.sigmaInput)
+            #expect(plan.sigmaY == plan.sigmaInput)
+        }
+
+        // Wider feathers step down by powers of two while keeping matte sigma well above the
+        // bilinear-aliasing floor and matching the target input sigma after resampling variance.
+        for feather in [0.25, 0.50, 0.75, 1.00] {
+            let plan = try #require(
+                MetalEditPipeline.luminanceMattePlan(
+                    inputWidth: 6001, inputHeight: 4001, spatialFeather: feather
+                )
+            )
+            #expect(plan.downsampleFactor >= 2)
+            #expect((plan.downsampleFactor & (plan.downsampleFactor - 1)) == 0)
+            #expect(plan.sigmaX >= 5.5)
+            #expect(plan.sigmaY >= 5.5)
+            let scaleX = 6001.0 / Double(plan.matteWidth)
+            let scaleY = 4001.0 / Double(plan.matteHeight)
+            let effectiveX = sqrt(pow(plan.sigmaX * scaleX, 2) + (scaleX * scaleX) / 4.0)
+            let effectiveY = sqrt(pow(plan.sigmaY * scaleY, 2) + (scaleY * scaleY) / 4.0)
+            #expect(abs(effectiveX - plan.sigmaInput) < 0.05)
+            #expect(abs(effectiveY - plan.sigmaInput) < 0.05)
+        }
+    }
+
+    @Test("Feathered luminance masks render smoothly at full resolution for low feather and seamlessly across downsample steps")
+    func featheredLuminanceMaskRenderQuality() throws {
+        let width = 4096
+        let height = 64
+        let fullRect = CGRect(x: 0, y: 0, width: width, height: height)
+        let darkLeft = CIImage(color: CIColor(red: 0.25, green: 0.25, blue: 0.25, alpha: 1))
+            .cropped(to: CGRect(x: 0, y: 0, width: width / 2, height: height))
+        let brightRight = CIImage(color: CIColor(red: 0.90, green: 0.90, blue: 0.90, alpha: 1))
+            .cropped(to: CGRect(x: width / 2, y: 0, width: width / 2, height: height))
+        let source = brightRight.composited(over: darkLeft).cropped(to: fullRect)
+
+        let ciContext = CIContext(options: [.workingColorSpace: CGColorSpace(name: CGColorSpace.extendedLinearSRGB)!])
+        func renderRow(spatialFeather: Double) throws -> [Float] {
+            var mask = MaskAdjustment()
+            mask.fullFrame = true
+            mask.exposure = 2.0
+            mask.luminanceRange = LuminanceRangeMask(
+                minLuminance: 0.0,
+                maxLuminance: 0.46,
+                featherLow: 0.0,
+                featherHigh: 0.07,
+                spatialFeather: spatialFeather
+            )
+            var settings = CameraRawSettings()
+            settings.localAdjustments = [mask]
+            let rendered = try #require(MetalEditPipeline.renderOffscreen(source: source, settings: settings))
+            var pixels = [Float](repeating: 0, count: width * 4)
+            ciContext.render(
+                rendered,
+                toBitmap: &pixels,
+                rowBytes: width * 4 * MemoryLayout<Float>.size,
+                bounds: CGRect(x: 0, y: height / 2, width: width, height: 1),
+                format: .RGBAf,
+                colorSpace: CGColorSpace(name: CGColorSpace.extendedLinearSRGB)
+            )
+            return (0..<width).map { pixels[$0 * 4 + 1] }
+        }
+
+        // At 1% feather on a 4096px image, the luminance matte must stay sharp at full resolution
+        // rather than smearing across a 4px downsampled grid (old 1024px cap smeared 4+ pixels).
+        let row1 = try renderRow(spatialFeather: 0.01)
+        let darkFar = row1[width / 2 - 40]
+        let brightFar = row1[width / 2 + 40]
+        #expect(darkFar > 0.15)
+        // 3 pixels into the dark side must already be virtually settled at full darkFar level
+        // (with the old 1024px matte, pixels -1..-4 sat inside a coarse 4px bilinear ramp).
+        #expect(abs(row1[width / 2 - 3] - darkFar) < 0.005)
+        #expect(abs(row1[width / 2 + 3] - brightFar) < 0.02)
+
+        // At 5% feather (sigma ≈ 0.80 px), the dark side right beside the boundary should have a
+        // gentle, strictly monotonic per-pixel transition instead of coarse 4px stair-steps.
+        let row5 = try renderRow(spatialFeather: 0.05)
+        #expect(row5[width / 2 - 1] < darkFar - 0.02)
+        #expect(row5[width / 2 - 2] > row5[width / 2 - 1])
+        #expect(row5[width / 2 - 3] >= row5[width / 2 - 2] - 1e-4)
+
+        // Continuity across the factor=1 -> factor=2 boundary (sigmaInput ≈ 11.95 vs 12.04 px).
+        let planBefore = try #require(
+            MetalEditPipeline.luminanceMattePlan(inputWidth: width, inputHeight: height, spatialFeather: 0.252)
+        )
+        let planAfter = try #require(
+            MetalEditPipeline.luminanceMattePlan(inputWidth: width, inputHeight: height, spatialFeather: 0.253)
+        )
+        #expect(planBefore.downsampleFactor == 1)
+        #expect(planAfter.downsampleFactor == 2)
+        let rowBefore = try renderRow(spatialFeather: 0.252)
+        let rowAfter = try renderRow(spatialFeather: 0.253)
+        let maxBoundaryDelta = zip(rowBefore, rowAfter).map { abs($0 - $1) }.max() ?? 1
+        #expect(maxBoundaryDelta < 0.015)
+    }
 }
