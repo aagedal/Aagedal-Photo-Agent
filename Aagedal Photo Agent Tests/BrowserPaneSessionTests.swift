@@ -528,4 +528,50 @@ struct BrowserPaneSessionTests {
         #expect(vm.currentFolderURL == newRoot.appendingPathComponent("day1", isDirectory: true))
         #expect(vm.currentFolderName == "day1")
     }
+
+    @Test("LastSessionImageStore persists edited/reviewed image path and safely ignores deleted or missing files")
+    func lastSessionImageStoreRoundTripsAndHandlesMissingFiles() throws {
+        let (defaults, suiteName) = try makeDefaults()
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        #expect(LastSessionImageStore.load(from: defaults) == nil)
+
+        let folder = URL(fileURLWithPath: "/tmp/session-shoot", isDirectory: true)
+        let img1 = folder.appendingPathComponent("IMG_0001.CR3")
+        let img2 = folder.appendingPathComponent("IMG_0002.CR3")
+        let deleted = folder.appendingPathComponent("IMG_9999.CR3")
+
+        LastSessionImageStore.save(img2, to: defaults)
+        #expect(LastSessionImageStore.load(from: defaults) == img2.standardizedFileURL)
+
+        // Matches when present in the restored folder's visible images.
+        #expect(
+            LastSessionImageStore.matchingImageURL(
+                savedImageURL: LastSessionImageStore.load(from: defaults),
+                inFolder: folder,
+                visibleImageURLs: [img1, img2]
+            ) == img2
+        )
+
+        // Safely returns nil when the image was deleted or moved out of the folder.
+        #expect(
+            LastSessionImageStore.matchingImageURL(
+                savedImageURL: deleted,
+                inFolder: folder,
+                visibleImageURLs: [img1, img2]
+            ) == nil
+        )
+
+        // Safely returns nil when no folder was restored.
+        #expect(
+            LastSessionImageStore.matchingImageURL(
+                savedImageURL: img2,
+                inFolder: nil,
+                visibleImageURLs: [img1, img2]
+            ) == nil
+        )
+
+        LastSessionImageStore.save(nil, to: defaults)
+        #expect(LastSessionImageStore.load(from: defaults) == nil)
+    }
 }

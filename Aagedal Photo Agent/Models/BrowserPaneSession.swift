@@ -202,3 +202,43 @@ nonisolated struct BrowserPaneSessionSnapshot: Codable, Equatable, Sendable {
         return positive.map { $0 / total }
     }
 }
+
+/// Local-only persistence for the last image actively edited (Develop) or reviewed (Review).
+/// On launch the app always opens on Organize, and safely pre-selects this image if its
+/// restored folder and file are still present.
+nonisolated enum LastSessionImageStore {
+    static func load(
+        from store: UserDefaults = AppDefaults.store,
+        key: String = UserDefaultsKeys.lastSessionImagePath
+    ) -> URL? {
+        guard let path = store.string(forKey: key), !path.isEmpty else { return nil }
+        return URL(fileURLWithPath: path).standardizedFileURL
+    }
+
+    static func save(
+        _ imageURL: URL?,
+        to store: UserDefaults = AppDefaults.store,
+        key: String = UserDefaultsKeys.lastSessionImagePath
+    ) {
+        guard let imageURL else {
+            store.removeObject(forKey: key)
+            return
+        }
+        store.set(imageURL.standardizedFileURL.path, forKey: key)
+    }
+
+    /// Resolves the saved image against the loaded image URLs of the restored folder.
+    /// Returns `nil` silently if the folder changed, the file was deleted/moved, or it is
+    /// not currently visible in the folder.
+    static func matchingImageURL(
+        savedImageURL: URL?,
+        inFolder folderURL: URL?,
+        visibleImageURLs: [URL]
+    ) -> URL? {
+        guard let saved = savedImageURL?.standardizedFileURL,
+              folderURL != nil else {
+            return nil
+        }
+        return visibleImageURLs.first { $0.standardizedFileURL == saved }
+    }
+}

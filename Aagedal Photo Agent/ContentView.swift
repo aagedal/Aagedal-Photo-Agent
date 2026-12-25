@@ -538,8 +538,7 @@ struct ContentView: View {
     @State private var saveDevelopTemplateIncludesCrop = false
     @AppStorage(UserDefaultsKeys.metadataPanelWidth) private var metadataPanelWidth: Double = 320
     @State private var mainViewMode: MainViewMode = .browser
-    @State private var didRestoreInitialWorkspaceTab = false
-    @State private var pendingImageDependentWorkspaceTab: PrimaryWorkspaceTab?
+    @State private var pendingRestoredSessionImageURL: URL?
     @State private var restoredSessionActiveFolderURL: URL?
     @State private var missionPlanStore = MissionPlanStore.shared
     @State private var planningWorkspaceState = PlanningWorkspaceState()
@@ -793,9 +792,13 @@ struct ContentView: View {
                         technicalInspectorState.c2paValidation = nil
                     }
                     cancelAdvancedExportPreparation()
+                    recordLastSessionImageIfNeeded()
                 },
                 technicalInspectorState: technicalInspectorState
             ))
+            .onChange(of: browserViewModel.lastClickedImageURL) { _, _ in
+                recordLastSessionImageIfNeeded()
+            }
             // Single source of truth for the develop-editor gate (multiple enter/exit sites set
             // `mainViewMode`). While editing, suppress speculative full-screen prefetch — its
             // ImageIO XMP parsing races the editor's concurrent sidecar write — and tighten the
@@ -807,6 +810,10 @@ struct ContentView: View {
                 for pane in panes.panes {
                     pane.keepsSelectionThroughFilterChanges = (mode == .comparison || mode == .editing)
                 }
+                if mode != .browser {
+                    pendingRestoredSessionImageURL = nil
+                }
+                recordLastSessionImageIfNeeded()
                 let editing = (mode == .editing)
                 browserViewModel.fullScreenImageCache.setPrefetchSuppressed(editing)
                 browserViewModel.fullScreenImageCache.setEditingMemoryProfile(editing)
@@ -1582,11 +1589,13 @@ struct ContentView: View {
             .task {
                 guard !uiTestLaunchConfiguration.isEnabled else { return }
                 guard let activeFolder = await panes.restoreSavedSession() else {
-                    pendingImageDependentWorkspaceTab = nil
+                    pendingRestoredSessionImageURL = nil
                     return
                 }
                 guard !Task.isCancelled else { return }
                 restoredSessionActiveFolderURL = activeFolder.standardizedFileURL
+                pendingRestoredSessionImageURL = LastSessionImageStore.load()
+                applyPendingRestoredSessionImageSelectionIfReady()
                 if sidebarViewModel.hasLoadedFavorites {
                     if !sidebarViewModel.isAtOrBelowFavorite(activeFolder) {
                         sidebarViewModel.revealFolderInSidebar(activeFolder, locations: sidebarLocations)
@@ -1627,30 +1636,19 @@ struct ContentView: View {
                 registerTerminationFlushes()
                 registerBackgroundOperationSources()
                 AnalysisWorkspaceTerminationFlush.shared.register(analysisWorkspaceModel)
-                restoreLastOpenedWorkspaceTabIfNeeded()
             }
             .onChange(of: browserViewModel.visibleImageCount) { _, count in
+                applyPendingRestoredSessionImageSelectionIfReady()
                 guard count > 0 else { return }
-                if let pending = pendingImageDependentWorkspaceTab {
-                    let currentFolder = browserViewModel.currentFolderURL?.standardizedFileURL
-                    if let restoredFolder = restoredSessionActiveFolderURL,
-                       currentFolder != restoredFolder {
-                        pendingImageDependentWorkspaceTab = nil
-                        return
-                    }
-                    pendingImageDependentWorkspaceTab = nil
-                    switch pending {
-                    case .develop:
-                        openEditWorkspace()
-                    case .review:
-                        openCaptionWorkspace()
-                    default:
-                        break
-                    }
-                } else if mainViewMode == .imageAnalysis,
-                          analysisWorkspaceModel.sourceURL == nil,
-                          let image = selectedAnalysisImage {
+                if mainViewMode == .imageAnalysis,
+                   analysisWorkspaceModel.sourceURL == nil,
+                   let image = selectedAnalysisImage {
                     analysisWorkspaceModel.requestOpen(image)
+                }
+            }
+            .onChange(of: browserViewModel.isLoading) { _, isLoading in
+                if !isLoading {
+                    applyPendingRestoredSessionImageSelectionIfReady()
                 }
             }
     }
@@ -3019,44 +3017,56 @@ struct ContentView: View {
         mode == .caption || mode == .imageAnalysis || mode == .comparison || mode == .deliver
     }
 
-    /// Applies `mainViewMode` and sidebar visibility in one atomic non-animated transaction so
-    /// switching views never lays out the incoming workspace twice or triggers per-frame
-    /// `NSSplitView` resize reflows on the grid/timeline/toolbar.
-    private func restoreLastOpenedWorkspaceTabIfNeeded() {
-        guard !didRestoreInitialWorkspaceTab else { return }
-        didRestoreInitialWorkspaceTab = true
+    /// Remembers the actively edited (Develop) or reviewed (Review) image so the next
+    /// launch can start cleanly in Organize with that image pre-selected if still available.
+    private func recordLastSessionImageIfNeeded() {
         guard !uiTestLaunchConfiguration.isEnabled else { return }
-        let savedTab = PrimaryWorkspaceTab.loadLastOpened()
-        switch savedTab {
-        case .organize:
-            break
-        case .planning:
-            setMainViewMode(.planning, persistPrimaryTab: false)
-        case .deliver:
-            setMainViewMode(.deliver, persistPrimaryTab: false)
-        case .analysis:
-            if let image = selectedAnalysisImage {
-                analysisWorkspaceModel.requestOpen(image)
-            } else {
-                analysisWorkspaceModel.clearForEmptySelection()
-            }
-            setMainViewMode(.imageAnalysis, persistPrimaryTab: false)
-        case .develop, .review:
-            if browserViewModel.visibleImages.contains(where: \.isImageFile) {
-                if savedTab == .develop {
-                    openEditWorkspace()
-                } else {
-                    openCaptionWorkspace()
-                }
-            } else {
-                pendingImageDependentWorkspaceTab = savedTab
-            }
+        guard mainViewMode == .editing || mainViewMode == .caption else { return }
+        guard let activeURL = browserViewModel.lastClickedImageURL ?? browserViewModel.selectedImageIDs.first,
+              SupportedImageFormats.isSupported(url: activeURL) else {
+            return
+        }
+        LastSessionImageStore.save(activeURL)
+    }
+
+    /// Safely pre-selects the last edited/reviewed image in Organize once the restored
+    /// active folder finishes loading. If the image or folder no longer exists, or the user
+    /// has already navigated/selected elsewhere, clears the pending restore without errors.
+    private func applyPendingRestoredSessionImageSelectionIfReady() {
+        guard let targetURL = pendingRestoredSessionImageURL else { return }
+        guard mainViewMode == .browser else {
+            pendingRestoredSessionImageURL = nil
+            return
+        }
+        guard browserViewModel.selectedImageIDs.isEmpty else {
+            pendingRestoredSessionImageURL = nil
+            return
+        }
+        guard let currentFolder = browserViewModel.currentFolderURL?.standardizedFileURL,
+              let restoredFolder = restoredSessionActiveFolderURL,
+              currentFolder == restoredFolder else {
+            pendingRestoredSessionImageURL = nil
+            return
+        }
+
+        let imageURLs = browserViewModel.visibleImages.filter(\.isImageFile).map(\.url)
+        if let match = LastSessionImageStore.matchingImageURL(
+            savedImageURL: targetURL,
+            inFolder: currentFolder,
+            visibleImageURLs: imageURLs
+        ) {
+            pendingRestoredSessionImageURL = nil
+            browserViewModel.selectedImageIDs = [match]
+            browserViewModel.lastClickedImageURL = match
+        } else if !browserViewModel.isLoading {
+            // Folder finished loading and the saved image isn't present (deleted, moved,
+            // or filtered out). Clear silently with no error.
+            pendingRestoredSessionImageURL = nil
         }
     }
 
     private func setMainViewMode(_ newMode: MainViewMode, persistPrimaryTab: Bool = true) {
         if persistPrimaryTab {
-            pendingImageDependentWorkspaceTab = nil
             if !uiTestLaunchConfiguration.isEnabled, let tab = newMode.primaryWorkspaceTab {
                 PrimaryWorkspaceTab.saveLastOpened(tab)
             }
