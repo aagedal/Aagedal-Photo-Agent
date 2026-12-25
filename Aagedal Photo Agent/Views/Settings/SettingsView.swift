@@ -508,7 +508,13 @@ struct SettingsView: View {
         .background(SettingsWindowResizabilityEnabler())
         .onAppear {
             applyRequestedDestination()
-            if nativeInvocation.pendingReview != nil || nativeInvocation.pendingFaceReview != nil { showDestination(.automation) }
+            if nativeInvocation.pendingReview != nil
+                || nativeInvocation.pendingFaceReview != nil
+                || nativeInvocation.pendingAutoDraftReview != nil
+                || nativeInvocation.pendingIngestReview != nil
+                || nativeInvocation.pendingExportReview != nil {
+                showDestination(.automation)
+            }
             ftpViewModel.loadConnections()
             templateViewModel.loadTemplates()
             developTemplateViewModel.loadTemplates()
@@ -525,6 +531,15 @@ struct SettingsView: View {
             if id != nil { showDestination(.automation) }
         }
         .onChange(of: nativeInvocation.pendingFaceReview?.id) { _, id in
+            if id != nil { showDestination(.automation) }
+        }
+        .onChange(of: nativeInvocation.pendingAutoDraftReview?.id) { _, id in
+            if id != nil { showDestination(.automation) }
+        }
+        .onChange(of: nativeInvocation.pendingIngestReview?.id) { _, id in
+            if id != nil { showDestination(.automation) }
+        }
+        .onChange(of: nativeInvocation.pendingExportReview?.id) { _, id in
             if id != nil { showDestination(.automation) }
         }
         .onReceive(NotificationCenter.default.publisher(for: .templatesStorageDidChange)) { _ in

@@ -83,6 +83,9 @@ kernel void editAdjustments(
     // Redact Anonymizer output for this pass's anonymizer node (RedactAnonymizer.metal), in
     // the same frame and size as `source`. Bound to `source` itself in passes without one.
     texture2d<half, access::sample> redacted [[texture(6)]],
+    // Separable Gaussian-blurred luminance matte for this pass's feathered luminance mask,
+    // covering the same [0, 1] UV frame as `inputUV`. Bound to `source` when unused.
+    texture2d<half, access::sample> lumFeatherMatte [[texture(7)]],
     constant EditParams &params [[buffer(0)]],
     constant MaskParams *masks [[buffer(1)]],
     constant HSLParams &hslParams [[buffer(2)]],
@@ -102,11 +105,10 @@ kernel void editAdjustments(
     // identity coordinates so their textures remain stable across preview zoom/pan changes.
     float2 drawableNorm = (float2(gid) + 0.5) / params.drawableSize;
 
-    // Crop mask: black out (background) outside the confirmed crop rectangle. The viewport
-    // letterbox-fits the crop, so the margin between the crop rect and the drawable edge
-    // still samples in-bounds image — this is what actually "cuts" the crop. (0.5,0.5) ⇒
-    // no mask (full-image render).
-    if (!identitySourceFrame) {
+    // Crop mask: black out (background) outside the confirmed crop rectangle on the final
+    // presentation pass. Intermediate multi-pass textures keep real/clamped photo pixels across
+    // the border so generated mipmaps never bleed 0.0197 gray letterbox into spatial passes.
+    if (!intermediatePass && !identitySourceFrame) {
         float2 cropCentered = drawableNorm - 0.5;
         if (abs(cropCentered.x) > params.cropHalfExtent.x ||
             abs(cropCentered.y) > params.cropHalfExtent.y) {
@@ -131,11 +133,15 @@ kernel void editAdjustments(
         uv = params.viewportOrigin + drawableNorm * params.viewportSize;
     }
 
-    // Letterbox: dark gray for pixels outside source bounds
-    // 0.0197 linear ≈ sRGB 0.15, matching SwiftUI previewBackground
-    if (uv.x < 0.0 || uv.x >= 1.0 || uv.y < 0.0 || uv.y >= 1.0) {
-        destination.write(half4(0.0197, 0.0197, 0.0197, 1), gid);
-        return;
+    // Letterbox: dark gray for pixels outside source bounds on the final pass only.
+    // 0.0197 linear ≈ sRGB 0.15, matching SwiftUI previewBackground.
+    if (!intermediatePass) {
+        if (uv.x < 0.0 || uv.x >= 1.0 || uv.y < 0.0 || uv.y >= 1.0) {
+            destination.write(half4(0.0197, 0.0197, 0.0197, 1), gid);
+            return;
+        }
+    } else {
+        uv = clamp(uv, float2(0.0), float2(1.0));
     }
 
     // An intermediate rendered in the output/crop frame is sampled by drawable UV. A
@@ -164,9 +170,10 @@ kernel void editAdjustments(
     // (0x80000000) set on anything else = a watermark-layer index (low 31 bits) into
     // `watermarks`; otherwise it's a plain mask index into `masks` (< maskCount). The global
     // sentinel is checked FIRST since it also has the top bit set.
-    // Snapshot of the color entering the selected overlay mask (used so luminance-range
-    // gating on the mask overlay visualizes the exact luminance that mask keys against).
+    // Snapshot of the color and luminance weight entering the selected overlay mask (used so
+    // luminance-range gating on the mask overlay visualizes the exact luminance that mask keys against).
     float3 overlayMaskInputRGB = float3(rgb);
+    float capturedOverlayLumWeight = 1.0;
     bool capturedOverlayInput = false;
 
     for (uint k = 0; k < params.orderCount; k++) {
@@ -222,8 +229,17 @@ kernel void editAdjustments(
             // Brush/AI masks resolve coverage from the pre-rasterized alpha array (sampled in
             // source UV space); linear gradients and ellipses use analytic SDFs. Luminance
             // range gating (if enabled) multiplies the resolved spatial weight.
+            float lumWeight;
+            if ((mask.activeFlags & (1u << 12)) == 0u) {
+                lumWeight = 1.0;
+            } else if (mask.lumSpatialFeather > 0.001) {
+                lumWeight = clamp(float(lumFeatherMatte.sample(bilinear, inputUV).r), 0.0, 1.0);
+            } else {
+                lumWeight = luminanceRangeWeight(float3(rgb), mask);
+            }
             if (params.maskOverlayIndex >= 0 && entry == uint(params.maskOverlayIndex)) {
                 overlayMaskInputRGB = float3(rgb);
+                capturedOverlayLumWeight = lumWeight;
                 capturedOverlayInput = true;
             }
             float weight;
@@ -239,8 +255,8 @@ kernel void editAdjustments(
             } else {
                 weight = maskWeight(mask, uv, params.sourceSize);
             }
-            weight *= luminanceRangeWeight(float3(rgb), mask);
-            if (weight < 0.001) continue;
+            weight *= lumWeight;
+            if (weight <= 1e-6) continue;
             half3 adjusted;
             if (mask.activeFlags & (1u << 8)) {
                 spatialDetailProtection = max(spatialDetailProtection, clamp(weight, 0.0, 1.0));
@@ -311,8 +327,13 @@ kernel void editAdjustments(
                         ? analyticMaskCoverage(om, uv, params.sourceSize)
                         : maskWeight(om, uv, params.sourceSize));
             }
-            float3 lumSample = capturedOverlayInput ? overlayMaskInputRGB : float3(rgb);
-            ow *= luminanceRangeWeight(lumSample, om);
+            if (capturedOverlayInput) {
+                ow *= capturedOverlayLumWeight;
+            } else if ((om.activeFlags & (1u << 12)) != 0u && om.lumSpatialFeather > 0.001) {
+                ow *= clamp(float(lumFeatherMatte.sample(bilinear, inputUV).r), 0.0, 1.0);
+            } else {
+                ow *= luminanceRangeWeight(float3(rgb), om);
+            }
             uint adjustmentFlags = om.activeFlags & ~(1u << 12);
             if (params.maskOverlayMode == 1u) {
                 rgb = half3(clamp(ow, 0.0, 1.0));
@@ -344,14 +365,16 @@ kernel void editAdjustments(
 // ============================================================
 
 struct BrushDabParams {
-    float2 center;    // dab center, normalized UV [0,1] in the alpha texture's frame
-    float  radiusPx;  // nominal/50%-coverage radius in alpha-texture pixels
-    float  hardness;  // 0-1 (ACR CenterWeight): fraction of the nominal radius at full coverage
-    float  flow;      // 0-1: this dab's opacity contribution
-    float  density;   // 0-1: accumulated-opacity ceiling for the owning stroke
-    uint   erase;     // 0 = add (max blend), 1 = subtract
-    uint   layer;     // target array slice (which brush mask)
-    uint2  originPx;  // bounding-box top-left in alpha-texture pixels (grid origin)
+    float2 center;        // dab center, normalized UV [0,1] in the alpha texture's frame
+    float  radiusPx;      // nominal/50%-coverage radius in alpha-texture pixels
+    float  hardness;      // 0-1 (ACR CenterWeight): fraction of the nominal radius at full coverage
+    float  flow;          // 0-1: this dab's opacity contribution
+    float  density;       // 0-1: accumulated-opacity ceiling for the owning stroke
+    uint   erase;         // 0 = add (max blend), 1 = subtract
+    uint   layer;         // target array slice (which brush mask)
+    uint2  originPx;      // bounding-box top-left in alpha-texture pixels (grid origin)
+    float  weight;        // arc-length weight when accumulateMode == 1
+    uint   accumulateMode; // 0 = hard max/min envelope, 1 = smooth odds-sum envelope
 };
 
 /// Clears every slice of the brush alpha array to 0 before a full rebuild.
@@ -415,10 +438,27 @@ kernel void clearBrushRegion(
 /// opacity instead of clamping at one stroke's flow. Erase strokes multiply the mask down
 /// (`a·(1-e)`), the symmetric inverse. Pixels the stroke didn't touch (env 0) are left unchanged.
 struct BrushCompositeParams {
-    uint  layer;      // target alpha slice
-    uint  erase;      // 0 = source-over add, 1 = multiplicative erase
-    uint2 originPx;   // bounding-box top-left (grid origin)
+    uint  layer;           // target alpha slice
+    uint  erase;           // 0 = source-over add, 1 = multiplicative erase
+    uint2 originPx;        // bounding-box top-left (grid origin)
+    float flow;            // stroke flow (used when useOddsEnvelope != 0)
+    float density;         // stroke density ceiling (used when useOddsEnvelope != 0)
+    uint  useOddsEnvelope; // 0 = env stores coverage directly, 1 = env stores odds tau -> tau/(1+tau)
+    uint  _pad;
 };
+
+inline half resolveStrokeEnvelope(float raw, constant BrushCompositeParams &p) {
+    if (p.useOddsEnvelope != 0) {
+        if (raw <= 0.0) return 0.0h;
+        float base = raw / (1.0 + raw);
+        // Smooth C² saturation to exact 1.0 along stroke centerlines so a 100%-flow
+        // soft eraser leaves zero residual under high exposure boosts.
+        float s = smoothstep(0.92, 0.98, base);
+        float shape = mix(base, 1.0, s * s);
+        return half(min(shape * p.flow, p.density));
+    }
+    return half(raw);
+}
 
 kernel void compositeBrushStroke(
     texture2d_array<half, access::read_write> alpha [[texture(0)]],
@@ -428,7 +468,7 @@ kernel void compositeBrushStroke(
 {
     uint2 px = p.originPx + lid;
     if (px.x >= alpha.get_width() || px.y >= alpha.get_height()) return;
-    half e = env.read(px, 0).r;
+    half e = resolveStrokeEnvelope(float(env.read(px, 0).r), p);
     if (e <= 0.0h) return;                       // stroke didn't cover this pixel
     half a = alpha.read(px, p.layer).r;
     half result = (p.erase != 0) ? (a * (1.0h - e)) : (a + e * (1.0h - a));
@@ -447,7 +487,7 @@ kernel void compositeBrushStrokeFromBase(
 {
     uint2 px = p.originPx + lid;
     if (px.x >= alpha.get_width() || px.y >= alpha.get_height()) return;
-    half e = env.read(px, 0).r;
+    half e = resolveStrokeEnvelope(float(env.read(px, 0).r), p);
     half a = base.read(px, 0).r;
     half result = (e <= 0.0h) ? a : ((p.erase != 0) ? (a * (1.0h - e)) : (a + e * (1.0h - a)));
     alpha.write(half4(result, 0.0h, 0.0h, 0.0h), px, p.layer);
@@ -480,10 +520,25 @@ kernel void stampBrush(
         falloff = 1.0 - smoothstep(dab.radiusPx - 0.5, dab.radiusPx + 0.5, dist);
     } else {
         float innerRadius = dab.radiusPx - softnessRadius;
-        float outerRadius = innerRadius + 3.16227766017 * softnessRadius; // sqrt(log2(1024))
-        if (dist > outerRadius) return;
+        float outerRadius = innerRadius + 3.45 * softnessRadius;
+        if (dist >= outerRadius) return;
         float t = max((dist - innerRadius) / softnessRadius, 0.0);
-        falloff = exp2(-t * t); // 50% at the nominal cursor circle
+        // C¹-smooth taper to exact 0 at outerRadius so the feather tail never produces a
+        // visible cutoff edge even under extreme +5 EV exposure boosts.
+        float tailWindow = smoothstep(3.45, 2.8, t);
+        falloff = exp2(-t * t) * tailWindow; // 50% at the nominal cursor circle
+    }
+
+    if (dab.accumulateMode != 0) {
+        // Smooth odds-sum accumulation: maps radial falloff f ∈ [0, 1] to odds f / (1 - f)
+        // and accumulates arc-length-weighted odds into the per-stroke scratch. Mapping back
+        // via tau / (1 + tau) preserves the exact single-dab profile and nominal cursor radius
+        // while keeping concave turns C∞ smooth (no Voronoi sharp corners or diagonal creases).
+        float odds = min(falloff / max(1.0 - falloff, 1e-4), 1000.0);
+        float prev = float(alpha.read(px, dab.layer).r);
+        float updated = clamp(prev + dab.weight * odds, 0.0, 60000.0);
+        alpha.write(half4(half(updated), 0.0h, 0.0h, 0.0h), px, dab.layer);
+        return;
     }
 
     float coverage = min(falloff * dab.flow, dab.density);
@@ -500,4 +555,83 @@ kernel void stampBrush(
         result = max(prev, half(coverage));
     }
     alpha.write(half4(result, 0.0h, 0.0h, 0.0h), px, dab.layer);
+}
+
+// ============================================================
+// Separable 2D Gaussian luminance-mask spatial feather
+// ============================================================
+
+struct LuminanceMatteBuildParams {
+    float lumMin;
+    float lumMax;
+    float lumFeatherLow;
+    float lumFeatherHigh;
+    uint  width;
+    uint  height;
+    uint  _pad0;
+    uint  _pad1;
+};
+
+struct LuminanceMatteBlurParams {
+    uint  width;
+    uint  height;
+    uint  axis;          // 0 = horizontal, 1 = vertical
+    int   radius;        // half kernel width in matte pixels (1..128)
+    float invTwoSigmaSq; // 1 / (2 * sigma^2)
+    float _pad0;
+    float _pad1;
+    float _pad2;
+};
+
+/// Evaluates a mask's tonal luminance range into a compact R16Float matte so it can be
+/// convolved with an exact 2D separable Gaussian blur (zero polygonal or discrete-tap banding).
+kernel void buildLuminanceMatte(
+    texture2d<half, access::sample> source [[texture(0)]],
+    texture2d<half, access::write> matte [[texture(1)]],
+    constant LuminanceMatteBuildParams &p [[buffer(0)]],
+    uint2 gid [[thread_position_in_grid]])
+{
+    if (gid.x >= p.width || gid.y >= p.height) return;
+    constexpr sampler linearClamp(filter::linear, address::clamp_to_edge);
+    float2 uv = (float2(gid) + 0.5) / float2(p.width, p.height);
+    float3 rgb = float3(source.sample(linearClamp, uv).rgb);
+    float luma = max(dot(rgb, float3(0.2126, 0.7152, 0.0722)), 0.0);
+    float pLuma = pow(min(luma, 1.0), 1.0 / 2.2);
+    float lowPass = (p.lumMin <= 0.0001)
+        ? 1.0
+        : (p.lumFeatherLow > 1e-5
+            ? smoothstep(p.lumMin - p.lumFeatherLow, p.lumMin, pLuma)
+            : step(p.lumMin, pLuma));
+    float highPass = (p.lumMax >= 0.9999)
+        ? 1.0
+        : (p.lumFeatherHigh > 1e-5
+            ? (1.0 - smoothstep(p.lumMax, p.lumMax + p.lumFeatherHigh, pLuma))
+            : (1.0 - step(p.lumMax, pLuma)));
+    half weight = half(clamp(lowPass * highPass, 0.0, 1.0));
+    matte.write(half4(weight, 0.0h, 0.0h, 0.0h), gid);
+}
+
+/// One 1D pass (horizontal or vertical) of the exact separable Gaussian blur for luminance feather.
+kernel void blurLuminanceMatte1D(
+    texture2d<half, access::read> input [[texture(0)]],
+    texture2d<half, access::write> output [[texture(1)]],
+    constant LuminanceMatteBlurParams &p [[buffer(0)]],
+    uint2 gid [[thread_position_in_grid]])
+{
+    if (gid.x >= p.width || gid.y >= p.height) return;
+    int maxX = int(p.width) - 1;
+    int maxY = int(p.height) - 1;
+    int cx = int(gid.x);
+    int cy = int(gid.y);
+    float sum = 0.0;
+    float weightSum = 0.0;
+    for (int i = -p.radius; i <= p.radius; i++) {
+        float w = exp(-float(i * i) * p.invTwoSigmaSq);
+        int sx = p.axis == 0u ? clamp(cx + i, 0, maxX) : cx;
+        int sy = p.axis == 1u ? clamp(cy + i, 0, maxY) : cy;
+        sum += float(input.read(uint2(sx, sy)).r) * w;
+        weightSum += w;
+    }
+    half result = half(clamp(sum / max(weightSum, 1e-6), 0.0, 1.0));
+    output.write(half4(result, 0.0h, 0.0h, 0.0h), gid);
 }

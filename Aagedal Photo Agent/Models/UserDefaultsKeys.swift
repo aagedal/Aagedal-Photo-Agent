@@ -141,6 +141,9 @@ nonisolated enum UserDefaultsKeys {
     static let metadataPanelWidth = "metadataPanelWidth"
     /// Local-only saved browser tab/split layout and open folders (with security-scoped bookmarks).
     static let browserPaneSession = "browserPaneSession.v1"
+    /// Local-only path of the last image actively edited (Develop) or reviewed (Review),
+    /// used to pre-select that image in Organize on next launch if it still exists.
+    static let lastSessionImagePath = "lastSessionImagePath.v1"
     /// True → full-screen viewer uses nearest-neighbor (pixel) magnification;
     /// false (default) → linear/bilinear smoothing.
     static let imageScalingNearestNeighbor = "imageScalingNearestNeighbor"

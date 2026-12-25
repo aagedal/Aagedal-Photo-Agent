@@ -375,6 +375,32 @@ nonisolated struct LuminanceRangeMask: Codable, Sendable, Equatable {
     var maxLuminance: Double = 1.0
     var featherLow: Double = 0.1
     var featherHigh: Double = 0.1
+    /// Spatial blur/feather radius (0...1) applied to the luminance matte to soften high-contrast
+    /// edges and grain independently of tonal smoothness (`featherLow`/`featherHigh`).
+    var spatialFeather: Double = 0.0
+
+    init(
+        minLuminance: Double = 0.0,
+        maxLuminance: Double = 1.0,
+        featherLow: Double = 0.1,
+        featherHigh: Double = 0.1,
+        spatialFeather: Double = 0.0
+    ) {
+        self.minLuminance = minLuminance
+        self.maxLuminance = maxLuminance
+        self.featherLow = featherLow
+        self.featherHigh = featherHigh
+        self.spatialFeather = spatialFeather
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.minLuminance = try container.decodeIfPresent(Double.self, forKey: .minLuminance) ?? 0.0
+        self.maxLuminance = try container.decodeIfPresent(Double.self, forKey: .maxLuminance) ?? 1.0
+        self.featherLow = try container.decodeIfPresent(Double.self, forKey: .featherLow) ?? 0.1
+        self.featherHigh = try container.decodeIfPresent(Double.self, forKey: .featherHigh) ?? 0.1
+        self.spatialFeather = try container.decodeIfPresent(Double.self, forKey: .spatialFeather) ?? 0.0
+    }
 
     var isFullRange: Bool {
         minLuminance <= 0.0001 && maxLuminance >= 0.9999
@@ -387,7 +413,8 @@ nonisolated struct LuminanceRangeMask: Codable, Sendable, Equatable {
             minLuminance: lo,
             maxLuminance: hi,
             featherLow: min(max(featherLow, 0), 0.5),
-            featherHigh: min(max(featherHigh, 0), 0.5)
+            featherHigh: min(max(featherHigh, 0), 0.5),
+            spatialFeather: min(max(spatialFeather, 0), 1)
         )
     }
 }

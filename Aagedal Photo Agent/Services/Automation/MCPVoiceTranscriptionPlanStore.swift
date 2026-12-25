@@ -288,7 +288,7 @@ nonisolated final class MCPVoiceTranscriptionPlanStore: @unchecked Sendable {
     }
     private static func knownConfiguration(_ value: Any?) -> Bool {
         guard let config = value as? [String: Any],
-              Set(config.keys).isSubset(of: ["schemaVersion", "authorizationRevision", "isEnabled", "allowsTeamCreation", "roots"]),
+              Set(config.keys).isSubset(of: ["schemaVersion", "authorizationRevision", "isEnabled", "allowsTeamCreation", "allowsPlanningMutations", "roots"]),
               Set(["schemaVersion", "isEnabled", "roots"]).isSubset(of: Set(config.keys)),
               let roots = config["roots"] as? [[String: Any]] else { return false }
         return roots.allSatisfy { root in

@@ -59,6 +59,8 @@ struct MaskOverlayRepresentable: NSViewRepresentable {
     // MARK: - Coordinator
 
     class Coordinator {
+        enum CursorMode { case arrow, rotate, feather }
+
         weak var overlayView: MaskOverlayNSView?
         var onStart: (() -> Void)?
         var onChange: ((EllipseMaskGeometry) -> Void)?
@@ -70,14 +72,91 @@ struct MaskOverlayRepresentable: NSViewRepresentable {
         var mouseDownLocation: CGPoint = .zero
         // For rotation: store the start angle from atan2
         var rotationStartAngle: CGFloat = 0
-        var isShowingRotateCursor = false
+        var cursorMode: CursorMode = .arrow
+        var isHoveringFeatherHandle = false
     }
 }
 
 // MARK: - Drag type
 
 enum DragType {
-    case none, move, rotate, resizeTop, resizeRight, resizeBottom, resizeLeft
+    case none, move, rotate, resizeTop, resizeRight, resizeBottom, resizeLeft, adjustFeather
+}
+
+/// Pure geometry helpers for the ellipse/rounded-rectangle feather handle and
+/// linear gradient direction indicator, shared between AppKit drawing and unit tests.
+nonisolated enum MaskOverlayGeometryMath {
+    private static let halfSqrt2 = CGFloat(2.0.squareRoot() * 0.5)
+
+    /// Point on the nominal (scale = 1) rounded-rectangle/ellipse boundary along the
+    /// top-right 45° diagonal in the mask's local screen-point frame (flipped Y: -Y is up).
+    /// Lies on the exact zero contour of the rounded-box SDF for every `cornerRadius` in 0...1.
+    static func nominalFeatherAxisPoint(
+        screenRadiusX: CGFloat,
+        screenRadiusY: CGFloat,
+        normalizedCornerRadius: CGFloat
+    ) -> CGPoint {
+        let c = min(max(normalizedCornerRadius, 0), 1)
+        let factor = (1 - c) + c * halfSqrt2
+        return CGPoint(x: screenRadiusX * factor, y: -screenRadiusY * factor)
+    }
+
+    /// Visual inner-feather handle offset in the mask's local screen-point frame.
+    /// Tracks `innerScale = max(1 - feather / 100, 0)` along the 45° diagonal, nudged
+    /// slightly away from the center dot when `feather` approaches 100 so it remains
+    /// visually distinct and grabbable.
+    static func featherHandleLocalPoint(
+        screenRadiusX: CGFloat,
+        screenRadiusY: CGFloat,
+        normalizedCornerRadius: CGFloat,
+        feather: Double
+    ) -> CGPoint {
+        let nominal = nominalFeatherAxisPoint(
+            screenRadiusX: screenRadiusX,
+            screenRadiusY: screenRadiusY,
+            normalizedCornerRadius: normalizedCornerRadius
+        )
+        let nominalDist = hypot(nominal.x, nominal.y)
+        guard nominalDist > 1e-4 else { return .zero }
+        let innerScale = CGFloat(min(max(1.0 - feather / 100.0, 0.0), 1.0))
+        let minOffset = min(14.0, nominalDist * 0.35)
+        let visualScale = max(innerScale, minOffset / nominalDist)
+        return CGPoint(x: nominal.x * visualScale, y: nominal.y * visualScale)
+    }
+
+    /// Computes the updated `feather` value (0...100, rounded to integer) from a drag
+    /// delta in the mask's local screen-point frame along the 45° feather axis.
+    static func featherAfterDrag(
+        startFeather: Double,
+        localDelta: CGPoint,
+        screenRadiusX: CGFloat,
+        screenRadiusY: CGFloat,
+        normalizedCornerRadius: CGFloat
+    ) -> Double {
+        let nominal = nominalFeatherAxisPoint(
+            screenRadiusX: screenRadiusX,
+            screenRadiusY: screenRadiusY,
+            normalizedCornerRadius: normalizedCornerRadius
+        )
+        let nominalDist = hypot(nominal.x, nominal.y)
+        guard nominalDist > 1e-4 else { return min(max(startFeather, 0), 100) }
+        let ux = nominal.x / nominalDist
+        let uy = nominal.y / nominalDist
+        let deltaProj = localDelta.x * ux + localDelta.y * uy
+        let startScale = min(max(1.0 - startFeather / 100.0, 0.0), 1.0)
+        let newScale = min(max(startScale + Double(deltaProj / nominalDist), 0.0), 1.0)
+        return ((1.0 - newScale) * 100.0).rounded()
+    }
+
+    /// Resolved gradient endpoints in screen coordinates accounting for `inverted`.
+    /// `fullPoint` is the 100% affected edge; `zeroPoint` is the 0% faded edge.
+    static func linearGradientEndpoints(
+        start: CGPoint,
+        end: CGPoint,
+        inverted: Bool
+    ) -> (fullPoint: CGPoint, zeroPoint: CGPoint) {
+        inverted ? (fullPoint: end, zeroPoint: start) : (fullPoint: start, zeroPoint: end)
+    }
 }
 
 // MARK: - Rotation cursor
@@ -236,6 +315,25 @@ final class MaskOverlayNSView: NSView {
     private var bottomHandle: CGPoint { handlePosition(screenDx: 0, screenDy: screenRadiusY) }
     private var leftHandle: CGPoint { handlePosition(screenDx: -screenRadiusX, screenDy: 0) }
 
+    private var featherAxisEdgePoint: CGPoint {
+        let local = MaskOverlayGeometryMath.nominalFeatherAxisPoint(
+            screenRadiusX: screenRadiusX,
+            screenRadiusY: screenRadiusY,
+            normalizedCornerRadius: CGFloat(maskGeometry.normalizedCornerRadius)
+        )
+        return handlePosition(screenDx: local.x, screenDy: local.y)
+    }
+
+    private var featherHandle: CGPoint {
+        let local = MaskOverlayGeometryMath.featherHandleLocalPoint(
+            screenRadiusX: screenRadiusX,
+            screenRadiusY: screenRadiusY,
+            normalizedCornerRadius: CGFloat(maskGeometry.normalizedCornerRadius),
+            feather: maskGeometry.feather
+        )
+        return handlePosition(screenDx: local.x, screenDy: local.y)
+    }
+
     /// Point's offset from the mask center, unrotated into the analytic shape's local
     /// frame, in screen points.
     private func localScreenOffset(_ point: CGPoint) -> CGPoint {
@@ -299,16 +397,43 @@ final class MaskOverlayNSView: NSView {
         strokeHighContrast(maskPath(), whiteAlpha: 0.85, lineWidth: 1.5)
 
         // Full-strength inner feather boundary (dashed).
+        let isAdjustingFeather = coordinator?.isDragging == true && coordinator?.dragType == .adjustFeather
+        let isFeatherHighlighted = isAdjustingFeather || coordinator?.isHoveringFeatherHandle == true
         let featherNorm = maskGeometry.feather / 100.0
         if featherNorm > 0.01 {
             let innerScale = max(1.0 - featherNorm, 0.0)
             if innerScale > 0.05 {
-                strokeHighContrast(maskPath(radiusScale: innerScale), whiteAlpha: 0.55, lineWidth: 0.75, dash: [4, 4])
+                strokeHighContrast(
+                    maskPath(radiusScale: innerScale),
+                    whiteAlpha: isFeatherHighlighted ? 0.90 : 0.55,
+                    lineWidth: isFeatherHighlighted ? 1.25 : 0.75,
+                    dash: [4, 4]
+                )
             }
 
             // A faint 1%-coverage guide communicates that the feather extends beyond the handles.
             let tailScale = innerScale + sqrt(2.0) * featherNorm
-            strokeHighContrast(maskPath(radiusScale: tailScale), whiteAlpha: 0.35, lineWidth: 0.75, dash: [2, 4])
+            strokeHighContrast(
+                maskPath(radiusScale: tailScale),
+                whiteAlpha: isFeatherHighlighted ? 0.55 : 0.35,
+                lineWidth: 0.75,
+                dash: [2, 4]
+            )
+        }
+
+        // Subtle radial tether connecting the nominal boundary to the on-screen feather handle.
+        let featherPos = featherHandle
+        let featherEdgePos = featherAxisEdgePoint
+        if hypot(featherEdgePos.x - featherPos.x, featherEdgePos.y - featherPos.y) > 4 {
+            let tether = CGMutablePath()
+            tether.move(to: featherEdgePos)
+            tether.addLine(to: featherPos)
+            strokeHighContrast(
+                tether,
+                whiteAlpha: isFeatherHighlighted ? 0.75 : 0.32,
+                lineWidth: isFeatherHighlighted ? 1.0 : 0.75,
+                dash: [2, 3]
+            )
         }
 
         // Center dot (dark halo + white core)
@@ -318,7 +443,7 @@ final class MaskOverlayNSView: NSView {
         ctx.setFillColor(CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 1))
         ctx.fillEllipse(in: CGRect(x: c.x - 3, y: c.y - 3, width: 6, height: 6))
 
-        // Edge handles
+        // Edge resize handles (circular)
         for pos in [topHandle, rightHandle, bottomHandle, leftHandle] {
             let handleRect = CGRect(
                 x: pos.x - handleSize / 2,
@@ -333,9 +458,53 @@ final class MaskOverlayNSView: NSView {
             ctx.strokeEllipse(in: handleRect)
         }
 
-        // Rotation readout while rotating
-        if coordinator?.isDragging == true, coordinator?.dragType == .rotate {
-            let text = (maskGeometry.rotation.formatted(.number.precision(.fractionLength(1)).grouping(.never)) + "°") as NSString
+        // On-screen feather handle (high-contrast diamond along the 45° inner feather axis)
+        let diamondRadius: CGFloat = isFeatherHighlighted ? 6.0 : 5.2
+        let diamondPath = CGMutablePath()
+        diamondPath.move(to: CGPoint(x: featherPos.x, y: featherPos.y - diamondRadius))
+        diamondPath.addLine(to: CGPoint(x: featherPos.x + diamondRadius, y: featherPos.y))
+        diamondPath.addLine(to: CGPoint(x: featherPos.x, y: featherPos.y + diamondRadius))
+        diamondPath.addLine(to: CGPoint(x: featherPos.x - diamondRadius, y: featherPos.y))
+        diamondPath.closeSubpath()
+
+        ctx.saveGState()
+        ctx.addPath(diamondPath)
+        ctx.setStrokeColor(CGColor(gray: 0, alpha: 0.55))
+        ctx.setLineWidth(3.0)
+        ctx.setLineJoin(.round)
+        ctx.strokePath()
+
+        ctx.addPath(diamondPath)
+        ctx.setFillColor(
+            isFeatherHighlighted
+                ? CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.95)
+                : CGColor(gray: 0.12, alpha: 0.72)
+        )
+        ctx.fillPath()
+
+        ctx.addPath(diamondPath)
+        ctx.setStrokeColor(CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 1))
+        ctx.setLineWidth(1.5)
+        ctx.setLineJoin(.round)
+        ctx.strokePath()
+
+        let dotRadius: CGFloat = 1.5
+        ctx.setFillColor(
+            isFeatherHighlighted
+                ? CGColor(gray: 0, alpha: 0.75)
+                : CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.95)
+        )
+        ctx.fillEllipse(in: CGRect(
+            x: featherPos.x - dotRadius,
+            y: featherPos.y - dotRadius,
+            width: dotRadius * 2,
+            height: dotRadius * 2
+        ))
+        ctx.restoreGState()
+
+        // Live HUD readout while rotating or adjusting feather
+        func drawReadoutBadge(_ label: String) {
+            let text = label as NSString
             let attributes: [NSAttributedString.Key: Any] = [
                 .font: NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .medium),
                 .foregroundColor: NSColor.white,
@@ -361,6 +530,14 @@ final class MaskOverlayNSView: NSView {
                 withAttributes: attributes
             )
         }
+
+        if coordinator?.isDragging == true, coordinator?.dragType == .rotate {
+            drawReadoutBadge(
+                maskGeometry.rotation.formatted(.number.precision(.fractionLength(1)).grouping(.never)) + "°"
+            )
+        } else if isAdjustingFeather {
+            drawReadoutBadge("Feather \(Int(maskGeometry.feather.rounded()))")
+        }
     }
 
     // MARK: - Hit testing
@@ -369,8 +546,8 @@ final class MaskOverlayNSView: NSView {
         let local = convert(point, from: superview)
         guard viewportSize.x > 0, viewportSize.y > 0 else { return nil }
 
-        // Check handle hit areas first
-        for pos in [topHandle, rightHandle, bottomHandle, leftHandle] {
+        // Check handle hit areas first (resize handles + on-screen feather handle)
+        for pos in [topHandle, rightHandle, bottomHandle, leftHandle, featherHandle] {
             let dx = local.x - pos.x
             let dy = local.y - pos.y
             if dx * dx + dy * dy <= handleHitRadius * handleHitRadius {
@@ -391,7 +568,7 @@ final class MaskOverlayNSView: NSView {
         return nil
     }
 
-    // MARK: - Mouse tracking for rotation cursor
+    // MARK: - Mouse tracking for rotation & feather cursors
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
@@ -407,34 +584,50 @@ final class MaskOverlayNSView: NSView {
         addTrackingArea(area)
     }
 
-    override func mouseMoved(with event: NSEvent) {
-        guard let coordinator else { return }
-        let location = convert(event.locationInWindow, from: nil)
-        let inZone = isInRotationZone(location)
-        if inZone, !coordinator.isShowingRotateCursor {
-            coordinator.isShowingRotateCursor = true
-            rotateCursor.set()
-        } else if !inZone, coordinator.isShowingRotateCursor {
-            coordinator.isShowingRotateCursor = false
+    private func updateCursorMode(_ mode: MaskOverlayRepresentable.Coordinator.CursorMode) {
+        guard let coordinator, coordinator.cursorMode != mode else { return }
+        coordinator.cursorMode = mode
+        switch mode {
+        case .arrow:
             NSCursor.arrow.set()
+        case .rotate:
+            rotateCursor.set()
+        case .feather:
+            NSCursor.pointingHand.set()
+        }
+    }
+
+    override func mouseMoved(with event: NSEvent) {
+        guard let coordinator, !coordinator.isDragging else { return }
+        let location = convert(event.locationInWindow, from: nil)
+        let hoveringFeather = determineDragType(at: location) == .adjustFeather
+        if coordinator.isHoveringFeatherHandle != hoveringFeather {
+            coordinator.isHoveringFeatherHandle = hoveringFeather
+            needsDisplay = true
+        }
+        if hoveringFeather {
+            updateCursorMode(.feather)
+        } else if isInRotationZone(location) {
+            updateCursorMode(.rotate)
+        } else {
+            updateCursorMode(.arrow)
         }
     }
 
     override func mouseExited(with event: NSEvent) {
         guard let coordinator else { return }
-        if coordinator.isShowingRotateCursor {
-            coordinator.isShowingRotateCursor = false
-            NSCursor.arrow.set()
+        if coordinator.isHoveringFeatherHandle {
+            coordinator.isHoveringFeatherHandle = false
+            needsDisplay = true
         }
+        updateCursorMode(.arrow)
     }
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         if window == nil, let coordinator {
-            if coordinator.isShowingRotateCursor {
-                coordinator.isShowingRotateCursor = false
-                NSCursor.arrow.set()
-            }
+            coordinator.isHoveringFeatherHandle = false
+            updateCursorMode(.arrow)
             if coordinator.isDragging {
                 coordinator.isDragging = false
                 coordinator.dragStartGeometry = nil
@@ -467,6 +660,8 @@ final class MaskOverlayNSView: NSView {
             let cx = center.x
             let cy = center.y
             coordinator.rotationStartAngle = atan2(location.y - cy, location.x - cx)
+        } else if dragType == .adjustFeather {
+            needsDisplay = true
         }
 
         coordinator.onStart?()
@@ -526,25 +721,36 @@ final class MaskOverlayNSView: NSView {
         coordinator.isDragging = false
         coordinator.dragStartGeometry = nil
         coordinator.dragType = .none
+        needsDisplay = true
         coordinator.onCommit?()
     }
 
     // MARK: - Drag type determination
 
     private func determineDragType(at point: CGPoint) -> DragType {
-        // Check handles (highest priority)
+        // Check handles (highest priority), picking the closest handle within hit radius
+        // so compact masks remain cleanly controllable.
         let handles: [(CGPoint, DragType)] = [
             (topHandle, .resizeTop),
             (rightHandle, .resizeRight),
             (bottomHandle, .resizeBottom),
             (leftHandle, .resizeLeft),
+            (featherHandle, .adjustFeather),
         ]
+        var bestHandle: (type: DragType, distSq: CGFloat)?
+        let maxDistSq = handleHitRadius * handleHitRadius
         for (pos, type) in handles {
             let dx = point.x - pos.x
             let dy = point.y - pos.y
-            if dx * dx + dy * dy <= handleHitRadius * handleHitRadius {
-                return type
+            let distSq = dx * dx + dy * dy
+            if distSq <= maxDistSq {
+                if bestHandle == nil || distSq < bestHandle!.distSq {
+                    bestHandle = (type, distSq)
+                }
             }
+        }
+        if let bestHandle {
+            return bestHandle.type
         }
 
         // Check inside analytic shape (move)
@@ -609,6 +815,17 @@ final class MaskOverlayNSView: NSView {
                 x: max(start.x - projX, 2),
                 y: uniform ? max(start.y - projX, 2) : start.y
             )
+
+        case .adjustFeather:
+            var geo = startGeometry
+            geo.feather = MaskOverlayGeometryMath.featherAfterDrag(
+                startFeather: startGeometry.feather,
+                localDelta: CGPoint(x: projX, y: projY),
+                screenRadiusX: start.x,
+                screenRadiusY: start.y,
+                normalizedCornerRadius: CGFloat(startGeometry.normalizedCornerRadius)
+            )
+            return geo
 
         case .rotate, .none:
             return startGeometry
@@ -826,13 +1043,13 @@ final class BrushMaskOverlayNSView: NSView {
         let ptsPerImagePx = bounds.width / (CGFloat(viewportSize.x) * imageSize.width)
         return max(2, CGFloat(radius) * longEdgePx * ptsPerImagePx)
     }
-    /// Zoom-aware dab spacing in image pixels. At fit zoom it matches ~20% of the brush radius
-    /// (10% diameter); when zoomed in, it caps cursor travel to ~2.5 screen points (floored at
-    /// 0.5 image px) so slow, curved brushwork stays smooth and never jumps across chords.
+    /// Zoom-aware dab spacing in image pixels. At fit zoom it matches 12% of the brush radius
+    /// (6% diameter); when zoomed in, it caps cursor travel to ~2.0 screen points (floored at
+    /// 0.5 image px) so curved brushwork and erasing stay silky smooth without scalloping.
     private var dabSpacingPx: CGFloat {
         let longEdgePx = CGFloat(max(imageSize.width, imageSize.height))
-        let radiusBased = 0.2 * CGFloat(radius) * longEdgePx
-        let maxScreenStepPt: CGFloat = 2.5
+        let radiusBased = 0.12 * CGFloat(radius) * longEdgePx
+        let maxScreenStepPt: CGFloat = 2.0
         if imageSize.width > 0, viewportSize.x > 0, bounds.width > 0 {
             let ptsPerImagePx = bounds.width / (CGFloat(viewportSize.x) * imageSize.width)
             if ptsPerImagePx > 0 {
@@ -1101,6 +1318,7 @@ struct LinearGradientOverlayRepresentable: NSViewRepresentable {
     let viewportSize: SIMD2<Float>
     let viewSize: CGSize
     let geometry: LinearGradientMaskGeometry
+    let inverted: Bool
     let onStart: () -> Void
     let onChange: (LinearGradientMaskGeometry) -> Void
     let onCommit: () -> Void
@@ -1116,6 +1334,7 @@ struct LinearGradientOverlayRepresentable: NSViewRepresentable {
         view.viewportOrigin = viewportOrigin
         view.viewportSize = viewportSize
         view.gradientGeometry = geometry
+        view.inverted = inverted
         return view
     }
 
@@ -1127,6 +1346,10 @@ struct LinearGradientOverlayRepresentable: NSViewRepresentable {
             nsView.viewportOrigin = viewportOrigin
             nsView.viewportSize = viewportSize
             nsView.gradientGeometry = geometry
+            nsView.inverted = inverted
+            nsView.needsDisplay = true
+        } else if nsView.inverted != inverted {
+            nsView.inverted = inverted
             nsView.needsDisplay = true
         }
     }
@@ -1145,14 +1368,17 @@ struct LinearGradientOverlayRepresentable: NSViewRepresentable {
 }
 
 /// Interactive AppKit overlay for ACR-compatible linear gradients. Draws three parallel lines
-/// perpendicular to the transition vector (full coverage, dashed midpoint, zero coverage) plus
-/// draggable start, midpoint, and end handles. Holding Shift snaps the gradient angle to 15° steps.
+/// perpendicular to the transition vector (solid 100% full-effect edge, medium-dashed 50%
+/// midpoint, and sparse dotted 0% fade-out edge), a directional arrow pointing from the
+/// affected side toward the fade-out side, plus draggable start, midpoint, and end handles.
+/// Holding Shift snaps the gradient angle to 15° steps.
 final class LinearGradientOverlayNSView: NSView {
     private weak var coordinator: LinearGradientOverlayRepresentable.Coordinator?
 
     var viewportOrigin: SIMD2<Float> = .zero
     var viewportSize: SIMD2<Float> = SIMD2<Float>(1, 1)
     var gradientGeometry: LinearGradientMaskGeometry = LinearGradientMaskGeometry()
+    var inverted: Bool = false
 
     private let handleSize: CGFloat = 10
     private let handleHitRadius: CGFloat = 12
@@ -1209,11 +1435,19 @@ final class LinearGradientOverlayNSView: NSView {
         let p0 = startPoint
         let p1 = endPoint
         let mid = midPoint
-        let dx = p1.x - p0.x
-        let dy = p1.y - p0.y
+        let (fullPoint, zeroPoint) = MaskOverlayGeometryMath.linearGradientEndpoints(
+            start: p0,
+            end: p1,
+            inverted: inverted
+        )
+        let dx = zeroPoint.x - fullPoint.x
+        let dy = zeroPoint.y - fullPoint.y
         let len = hypot(dx, dy)
+        let fadeDir: CGPoint = len > 1e-3
+            ? CGPoint(x: dx / len, y: dy / len)
+            : CGPoint(x: 0, y: 1)
         let perp: CGPoint = len > 1e-3
-            ? CGPoint(x: -dy / len, y: dx / len)
+            ? CGPoint(x: -fadeDir.y, y: fadeDir.x)
             : CGPoint(x: 1, y: 0)
         let span = max(bounds.width, bounds.height) * 2
 
@@ -1230,40 +1464,110 @@ final class LinearGradientOverlayNSView: NSView {
             ctx.restoreGState()
         }
 
-        // Full (100%), midpoint (50% dashed), and zero (0%) transition lines
+        // Transition lines graduate from solid on the 100% affected edge, to medium-dashed
+        // at 50%, to sparse widely-spaced dashes on the 0% less-affected fade-out edge.
         for (anchor, alpha, width, dash) in [
-            (p0, CGFloat(0.85), CGFloat(1.25), [CGFloat]()),
-            (mid, CGFloat(0.65), CGFloat(0.9), [CGFloat(5), CGFloat(4)]),
-            (p1, CGFloat(0.85), CGFloat(1.25), [CGFloat]()),
+            (fullPoint, CGFloat(0.90), CGFloat(1.4), [CGFloat]()),
+            (mid, CGFloat(0.65), CGFloat(1.0), [CGFloat(6), CGFloat(5)]),
+            (zeroPoint, CGFloat(0.45), CGFloat(0.9), [CGFloat(2), CGFloat(8)]),
         ] {
             let a = CGPoint(x: anchor.x - perp.x * span, y: anchor.y - perp.y * span)
             let b = CGPoint(x: anchor.x + perp.x * span, y: anchor.y + perp.y * span)
             drawHighContrastLine(from: a, to: b, whiteAlpha: alpha, lineWidth: width, dash: dash)
         }
 
-        // Connecting spine
-        drawHighContrastLine(from: p0, to: p1, whiteAlpha: 0.75, lineWidth: 1.0)
+        // Connecting spine graduates from solid (affected half) to dashed (fading half).
+        drawHighContrastLine(from: fullPoint, to: mid, whiteAlpha: 0.80, lineWidth: 1.2)
+        drawHighContrastLine(from: mid, to: zeroPoint, whiteAlpha: 0.55, lineWidth: 1.0, dash: [4, 4])
 
-        // Handles: start (filled white), mid (larger center pin), end (white ring)
-        for (pos, size, isCenter) in [
-            (p0, handleSize, false),
-            (mid, handleSize + 2, true),
-            (p1, handleSize, false),
-        ] {
-            let rect = CGRect(x: pos.x - size / 2, y: pos.y - size / 2, width: size, height: size)
-            ctx.setFillColor(isCenter
-                ? CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 1)
-                : CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.92))
-            ctx.fillEllipse(in: rect)
-            ctx.setStrokeColor(CGColor(gray: 0, alpha: 0.6))
-            ctx.setLineWidth(1.0)
-            ctx.strokeEllipse(in: rect)
-            if isCenter {
-                let dot = CGRect(x: pos.x - 2, y: pos.y - 2, width: 4, height: 4)
-                ctx.setFillColor(CGColor(gray: 0, alpha: 0.7))
-                ctx.fillEllipse(in: dot)
-            }
+        // Directional arrowhead along the spine pointing from 100% affected → 0% fade-out.
+        if len >= 24 {
+            let tipInset: CGFloat = len >= 40 ? (handleSize * 0.5 + 4.5) : (len * 0.22)
+            let tip = CGPoint(
+                x: zeroPoint.x - fadeDir.x * tipInset,
+                y: zeroPoint.y - fadeDir.y * tipInset
+            )
+            let wingLength: CGFloat = len >= 40 ? 8.0 : 6.0
+            let wingHalfWidth: CGFloat = len >= 40 ? 5.0 : 3.8
+            let base = CGPoint(
+                x: tip.x - fadeDir.x * wingLength,
+                y: tip.y - fadeDir.y * wingLength
+            )
+            let leftWing = CGPoint(
+                x: base.x + perp.x * wingHalfWidth,
+                y: base.y + perp.y * wingHalfWidth
+            )
+            let rightWing = CGPoint(
+                x: base.x - perp.x * wingHalfWidth,
+                y: base.y - perp.y * wingHalfWidth
+            )
+
+            ctx.saveGState()
+            ctx.setLineCap(.round)
+            ctx.setLineJoin(.round)
+
+            ctx.setStrokeColor(CGColor(gray: 0, alpha: 0.5))
+            ctx.setLineWidth(3.2)
+            ctx.move(to: leftWing)
+            ctx.addLine(to: tip)
+            ctx.addLine(to: rightWing)
+            ctx.strokePath()
+
+            ctx.setStrokeColor(CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.92))
+            ctx.setLineWidth(1.5)
+            ctx.move(to: leftWing)
+            ctx.addLine(to: tip)
+            ctx.addLine(to: rightWing)
+            ctx.strokePath()
+            ctx.restoreGState()
         }
+
+        // Handles: 100% affected edge (solid filled white dot), 50% midpoint (center pin),
+        // 0% fade-out edge (hollow white ring).
+        let fullRect = CGRect(
+            x: fullPoint.x - handleSize / 2,
+            y: fullPoint.y - handleSize / 2,
+            width: handleSize,
+            height: handleSize
+        )
+        ctx.setFillColor(CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 1))
+        ctx.fillEllipse(in: fullRect)
+        ctx.setStrokeColor(CGColor(gray: 0, alpha: 0.6))
+        ctx.setLineWidth(1.0)
+        ctx.strokeEllipse(in: fullRect)
+
+        let midSize = handleSize + 2
+        let midRect = CGRect(
+            x: mid.x - midSize / 2,
+            y: mid.y - midSize / 2,
+            width: midSize,
+            height: midSize
+        )
+        ctx.setFillColor(CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 1))
+        ctx.fillEllipse(in: midRect)
+        ctx.setStrokeColor(CGColor(gray: 0, alpha: 0.6))
+        ctx.setLineWidth(1.0)
+        ctx.strokeEllipse(in: midRect)
+        let dot = CGRect(x: mid.x - 2, y: mid.y - 2, width: 4, height: 4)
+        ctx.setFillColor(CGColor(gray: 0, alpha: 0.7))
+        ctx.fillEllipse(in: dot)
+
+        let zeroRect = CGRect(
+            x: zeroPoint.x - handleSize / 2,
+            y: zeroPoint.y - handleSize / 2,
+            width: handleSize,
+            height: handleSize
+        )
+        ctx.saveGState()
+        ctx.setFillColor(CGColor(gray: 0, alpha: 0.18))
+        ctx.fillEllipse(in: zeroRect)
+        ctx.setStrokeColor(CGColor(gray: 0, alpha: 0.55))
+        ctx.setLineWidth(3.0)
+        ctx.strokeEllipse(in: zeroRect)
+        ctx.setStrokeColor(CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.92))
+        ctx.setLineWidth(1.5)
+        ctx.strokeEllipse(in: zeroRect)
+        ctx.restoreGState()
     }
 
     private func distanceFromPoint(_ p: CGPoint, toSegment a: CGPoint, _ b: CGPoint) -> CGFloat {

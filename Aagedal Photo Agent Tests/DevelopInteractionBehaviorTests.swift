@@ -4395,4 +4395,79 @@ extension DevelopInteractionBehaviorTests {
         #expect(recreated.colorLabelStyle == .border)
         #expect(recreated.starRatingStyle == .compact)
     }
+
+    @Test("MaskOverlayGeometryMath places the on-screen feather handle on the exact SDF contour and maps drags to 0...100")
+    func ellipseFeatherHandleGeometryAndDragMath() {
+        let rx: CGFloat = 160
+        let ry: CGFloat = 90
+        for corner in [CGFloat(0.0), CGFloat(0.45), CGFloat(1.0)] {
+            let edge = MaskOverlayGeometryMath.nominalFeatherAxisPoint(
+                screenRadiusX: rx,
+                screenRadiusY: ry,
+                normalizedCornerRadius: corner
+            )
+            // Verify the point sits on the exact zero contour of the rounded-box SDF.
+            let qx = abs(edge.x / rx) - (1 - corner)
+            let qy = abs(edge.y / ry) - (1 - corner)
+            let sdf = hypot(max(qx, 0), max(qy, 0)) + min(max(qx, qy), 0) - corner
+            #expect(abs(sdf) < 1e-6)
+        }
+
+        // At feather = 0, handle sits on the nominal edge; at feather = 50, halfway inward;
+        // at feather = 100, nudged slightly off center so it stays distinct from the center dot.
+        let edge = MaskOverlayGeometryMath.nominalFeatherAxisPoint(
+            screenRadiusX: 100, screenRadiusY: 100, normalizedCornerRadius: 1
+        )
+        let f0 = MaskOverlayGeometryMath.featherHandleLocalPoint(
+            screenRadiusX: 100, screenRadiusY: 100, normalizedCornerRadius: 1, feather: 0
+        )
+        let f50 = MaskOverlayGeometryMath.featherHandleLocalPoint(
+            screenRadiusX: 100, screenRadiusY: 100, normalizedCornerRadius: 1, feather: 50
+        )
+        let f100 = MaskOverlayGeometryMath.featherHandleLocalPoint(
+            screenRadiusX: 100, screenRadiusY: 100, normalizedCornerRadius: 1, feather: 100
+        )
+        #expect(abs(f0.x - edge.x) < 1e-6 && abs(f0.y - edge.y) < 1e-6)
+        #expect(abs(f50.x - edge.x * 0.5) < 1e-6 && abs(f50.y - edge.y * 0.5) < 1e-6)
+        #expect(hypot(f100.x, f100.y) >= 10 && hypot(f100.x, f100.y) < hypot(f50.x, f50.y))
+
+        // Dragging inward along the 45° axis increases feather; outward decreases and clamps to 0...100.
+        let inward = CGPoint(x: -edge.x * 0.25, y: -edge.y * 0.25)
+        #expect(MaskOverlayGeometryMath.featherAfterDrag(
+            startFeather: 50, localDelta: inward,
+            screenRadiusX: 100, screenRadiusY: 100, normalizedCornerRadius: 1
+        ) == 75)
+
+        let outward = CGPoint(x: edge.x * 0.3, y: edge.y * 0.3)
+        #expect(MaskOverlayGeometryMath.featherAfterDrag(
+            startFeather: 50, localDelta: outward,
+            screenRadiusX: 100, screenRadiusY: 100, normalizedCornerRadius: 1
+        ) == 20)
+
+        let extremeInward = CGPoint(x: -edge.x * 2, y: -edge.y * 2)
+        #expect(MaskOverlayGeometryMath.featherAfterDrag(
+            startFeather: 50, localDelta: extremeInward,
+            screenRadiusX: 100, screenRadiusY: 100, normalizedCornerRadius: 1
+        ) == 100)
+
+        let extremeOutward = CGPoint(x: edge.x * 2, y: edge.y * 2)
+        #expect(MaskOverlayGeometryMath.featherAfterDrag(
+            startFeather: 50, localDelta: extremeOutward,
+            screenRadiusX: 100, screenRadiusY: 100, normalizedCornerRadius: 1
+        ) == 0)
+    }
+
+    @Test("MaskOverlayGeometryMath flips linear gradient affected and fade-out endpoints when inverted")
+    func linearGradientEndpointsRespectInverted() {
+        let start = CGPoint(x: 100, y: 50)
+        let end = CGPoint(x: 100, y: 250)
+
+        let normal = MaskOverlayGeometryMath.linearGradientEndpoints(start: start, end: end, inverted: false)
+        #expect(normal.fullPoint == start)
+        #expect(normal.zeroPoint == end)
+
+        let inverted = MaskOverlayGeometryMath.linearGradientEndpoints(start: start, end: end, inverted: true)
+        #expect(inverted.fullPoint == end)
+        #expect(inverted.zeroPoint == start)
+    }
 }

@@ -98,6 +98,9 @@ struct AutomationOperationHistoryView: View {
         case .metadataTemplate: "Metadata template"
         case .developTemplate: "Develop template"
         case .voiceTranscription: "Voice transcription"
+        case .autoDraft: "Auto Draft"
+        case .ingest: "Ingest"
+        case .export: "Export"
         }
     }
 

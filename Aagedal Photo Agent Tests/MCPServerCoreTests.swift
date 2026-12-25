@@ -1274,10 +1274,26 @@ struct MCPServerCoreTests {
             "open_voice_transcription_review",
             "prepare_voice_transcription", "get_voice_transcription_plan", "get_voice_transcription_review_capacity", "list_voice_transcription_review_requests", "request_voice_transcription_review", "get_voice_transcription_review_request", "cancel_voice_transcription_review_request", "get_native_review_request_capacity", "request_iptc_patch_review", "get_native_review_request", "cancel_native_review_request", "list_operations", "get_operation_status", "cancel_operation", "list_teams", "get_team", "create_team", "update_team", "get_server_capabilities", "list_supported_photo_formats", "list_metadata_fields", "open_face_scan_review", "get_face_scan_review_capacity", "request_face_scan_review", "get_face_scan_review_request", "cancel_face_scan_review_request", "prepare_face_scan", "list_templates", "inspect_develop_template", "preview_develop_template", "preview_metadata_template", "preview_metadata_template_batch", "list_transcription_providers", "list_authorized_roots", "inspect_path_authorization",
             "inspect_photo_revision", "get_photo_metadata", "prepare_iptc_patch", "get_iptc_patch_plan", "inspect_iptc_patch_publication_requirements", "get_photo_voice_memo", "inspect_app_photo_draft",
+            "list_folder_contents", "list_native_review_requests", "list_face_scan_review_requests",
+            "list_missions", "get_mission", "list_mission_presets", "suggest_missions_for_folder", "get_folder_mission_context", "create_mission", "update_mission", "delete_mission",
+            "preview_auto_draft", "get_auto_draft_review_capacity", "list_auto_draft_review_requests", "request_auto_draft_review", "get_auto_draft_review_request", "cancel_auto_draft_review_request", "open_auto_draft_review",
+            "inspect_ingest_source", "plan_ingest", "get_ingest_review_capacity", "list_ingest_review_requests", "request_ingest_review", "get_ingest_review_request", "cancel_ingest_review_request", "open_ingest_review",
+            "get_export_settings", "plan_export", "get_export_review_capacity", "list_export_review_requests", "request_export_review", "get_export_review_request", "cancel_export_review_request", "open_export_review",
         ])
+        let mutatingTools: Set<String> = [
+            "open_face_scan_review", "get_face_scan_review_capacity", "request_face_scan_review", "cancel_face_scan_review_request",
+            "start_voice_transcription", "open_voice_transcription_review",
+            "create_team", "update_team",
+            "prepare_voice_transcription", "get_voice_transcription_review_capacity", "request_voice_transcription_review", "cancel_voice_transcription_review_request",
+            "cancel_operation", "get_native_review_request_capacity", "request_iptc_patch_review", "cancel_native_review_request",
+            "create_mission", "update_mission", "delete_mission",
+            "get_auto_draft_review_capacity", "request_auto_draft_review", "cancel_auto_draft_review_request", "open_auto_draft_review",
+            "get_ingest_review_capacity", "request_ingest_review", "cancel_ingest_review_request", "open_ingest_review",
+            "get_export_review_capacity", "request_export_review", "cancel_export_review_request", "open_export_review",
+        ]
         for tool in tools {
             let annotations = try #require(tool["annotations"] as? [String: Any])
-            #expect(annotations["readOnlyHint"] as? Bool == (!["open_face_scan_review", "get_face_scan_review_capacity", "request_face_scan_review", "cancel_face_scan_review_request", "start_voice_transcription", "open_voice_transcription_review", "create_team", "update_team", "prepare_voice_transcription", "get_voice_transcription_review_capacity", "request_voice_transcription_review", "cancel_voice_transcription_review_request", "cancel_operation", "get_native_review_request_capacity", "request_iptc_patch_review", "cancel_native_review_request"].contains(tool["name"] as? String ?? "")))
+            #expect(annotations["readOnlyHint"] as? Bool == (!mutatingTools.contains(tool["name"] as? String ?? "")))
             #expect(annotations["destructiveHint"] as? Bool == false)
             #expect(annotations["openWorldHint"] as? Bool == false)
         }

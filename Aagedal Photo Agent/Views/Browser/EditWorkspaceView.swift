@@ -1632,6 +1632,7 @@ struct EditWorkspaceView: View {
                                             viewportSize: cropViewport.size,
                                             viewSize: geometry.size,
                                             geometry: linearGradientGeometryForDisplay(dragLinearGradientGeometry ?? gradient),
+                                            inverted: masks[maskIdx].inverted,
                                             onStart: {
                                                 layerGeometryInteraction.beginMaskDrag()
                                                 interactiveRender.setSliderInteraction(active: true)
@@ -1819,6 +1820,7 @@ struct EditWorkspaceView: View {
                                         viewportSize: vpSize,
                                         viewSize: geometry.size,
                                         geometry: linearGradientGeometryForDisplay(dragLinearGradientGeometry ?? gradient),
+                                        inverted: masks[maskIdx].inverted,
                                         onStart: {
                                             layerGeometryInteraction.beginMaskDrag()
                                             interactiveRender.setSliderInteraction(active: true)
@@ -2381,7 +2383,10 @@ struct EditWorkspaceView: View {
                             analyticMaskToolbar(index: idx, id: id)
                         }
 
-                        if selectedColorTransformIndex == nil, let idx = selectedMaskIndex {
+                        if selectedColorTransformIndex == nil,
+                           !selectedMaskIsBrush,
+                           !(isBrushPainting && !selectedMaskIsAI),
+                           let idx = selectedMaskIndex {
                             luminanceRangeSection(index: idx)
                         }
 
@@ -7654,6 +7659,9 @@ struct EditWorkspaceView: View {
             let isActive = !current.isFullRange
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 6) {
+                    if isActive {
+                        maskMattePreviewIcon(systemName: "circle.lefthalf.filled", maskID: masks[index].id)
+                    }
                     Text("Luminance Range")
                         .font(.system(size: 11, weight: .semibold))
                         .foregroundStyle(isActive ? Color.primary : Color.secondary)
@@ -7766,6 +7774,36 @@ struct EditWorkspaceView: View {
                         },
                         showReset: abs(((current.featherLow + current.featherHigh) * 0.5) - 0.1) > 0.005
                     )
+                    sliderRow(
+                        "Feather",
+                        value: Binding(
+                            get: { current.spatialFeather * 100 },
+                            set: { value in
+                                updateCameraRaw(actionName: "Luminance Spatial Feather") { cameraRaw in
+                                    var range = cameraRaw.localAdjustments?[index].luminanceRange ?? LuminanceRangeMask()
+                                    range.spatialFeather = min(max(value / 100, 0), 1)
+                                    cameraRaw.localAdjustments?[index].luminanceRange = range.isFullRange ? nil : range.clamped()
+                                }
+                            }
+                        ),
+                        range: 0...100,
+                        step: 1,
+                        formatter: { "\(Int($0.rounded()))%" },
+                        settingsMutator: { settings, value in
+                            var range = settings.localAdjustments?[index].luminanceRange ?? LuminanceRangeMask()
+                            range.spatialFeather = min(max(value / 100, 0), 1)
+                            settings.localAdjustments?[index].luminanceRange = range.isFullRange ? nil : range.clamped()
+                        },
+                        onReset: {
+                            updateCameraRaw(actionName: "Reset Luminance Feather") { cameraRaw in
+                                var range = cameraRaw.localAdjustments?[index].luminanceRange ?? LuminanceRangeMask()
+                                range.spatialFeather = 0
+                                cameraRaw.localAdjustments?[index].luminanceRange = range.isFullRange ? nil : range.clamped()
+                            }
+                            commitEditAdjustments()
+                        },
+                        showReset: current.spatialFeather > 0.005
+                    )
                 }
             }
             .padding(8)
@@ -7831,6 +7869,14 @@ struct EditWorkspaceView: View {
                 settingsMutator: { settings, value in
                     guard let count = settings.localAdjustments?.count, shapeIndex < count else { return }
                     settings.localAdjustments?[shapeIndex].geometry.feather = value.rounded()
+                    // Keep the AppKit mask overlay's feather guides in sync with the
+                    // Metal preview during high-frequency slider drags.
+                    dragMaskGeometry = settings.localAdjustments?[shapeIndex].geometry
+                },
+                onSliderEditingChanged: { editing in
+                    if !editing {
+                        dragMaskGeometry = nil
+                    }
                 },
                 onReset: {
                     maskGeometryBinding(shapeIndex, \.feather).wrappedValue = 50

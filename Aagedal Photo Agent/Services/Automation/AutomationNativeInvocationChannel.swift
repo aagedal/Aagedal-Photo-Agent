@@ -55,6 +55,9 @@ nonisolated enum AutomationNativeInvocationChannel {
         enum Kind: String, Sendable {
             case review = "voiceTranscriptionReview", start = "voiceTranscriptionStart"
             case faceReview = "faceScanReview"
+            case autoDraftReview = "autoDraftReview"
+            case ingestReview = "ingestReview"
+            case exportReview = "exportReview"
         }
         let requestID: UUID
         let requestEpoch: UUID

@@ -45,6 +45,17 @@ private final class AutomationSettingsModel {
         }
     }
 
+    func setPlanningMutations(_ enabled: Bool) {
+        do {
+            var current = try store.load()
+            current.allowsPlanningMutations = enabled
+            try store.save(current)
+            reload()
+        } catch {
+            message = error.localizedDescription
+        }
+    }
+
     func addFolder() {
         let panel = NSOpenPanel()
         panel.title = "Authorize Folder for Local Automation"
@@ -125,7 +136,7 @@ struct AutomationSettingsView: View {
         ScrollViewReader { scroll in
         Form {
             Section {
-                Text("Experimental. Lets a local AI client (Codex, Claude Code, OpenCode) inspect photos and metadata in folders you authorize, preview templates, and ask you to review proposed caption fixes, transcriptions or face scans. Photos are only changed after you approve a request in Photo Agent; team creation is a separate opt-in below.")
+                Text("Experimental. Lets a local AI client (Codex, Claude Code, OpenCode) inspect photos, folders, and metadata in folders you authorize, manage Planning missions and Teams (when opted in below), preview templates and Auto Draft, preflight Ingest and Export, and ask you to approve caption fixes, transcriptions, face scans, Auto Draft, Ingest, or Export in Photo Agent.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 Toggle(
@@ -148,6 +159,14 @@ struct AutomationSettingsView: View {
                 ))
                 .disabled(!model.configuration.isEnabled)
                 Text("Allows AI clients to add teams and update existing player rosters while preserving linked faces. With Teams iCloud sync enabled, review each addition or update in Teams → Review Imports before it is saved and synced.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Toggle("Allow mission planning creation and updates", isOn: Binding(
+                    get: { model.configuration.allowsPlanningMutations == true },
+                    set: { model.setPlanningMutations($0) }
+                ))
+                .disabled(!model.configuration.isEnabled)
+                Text("Allows AI clients to create, update, and delete planned shoots in the Planning workspace (schedule, pre-programmed IPTC metadata, prioritized people, team match setups, notes, and contacts).")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             } header: {
@@ -234,6 +253,24 @@ struct AutomationSettingsView: View {
             }
             .id("faceScanIntentReview")
 
+            Section("Auto Draft Review") {
+                AutomationAutoDraftReviewView()
+                    .id(model.configuration.authorizationRevision)
+            }
+            .id("autoDraftReview")
+
+            Section("Ingest Review") {
+                AutomationIngestReviewView()
+                    .id(model.configuration.authorizationRevision)
+            }
+            .id("ingestReview")
+
+            Section("Export Review") {
+                AutomationExportReviewView()
+                    .id(model.configuration.authorizationRevision)
+            }
+            .id("exportReview")
+
             Section("Operation History") {
                 AutomationOperationHistoryView()
             }
@@ -289,6 +326,21 @@ struct AutomationSettingsView: View {
             showsAdvanced = true
             // The revealed sections exist only after this update; scroll on the next turn.
             DispatchQueue.main.async { scroll.scrollTo("faceScanIntentReview", anchor: .top) }
+        }
+        .onChange(of: nativeInvocation.pendingAutoDraftReview?.id, initial: true) { _, id in
+            guard id != nil else { return }
+            showsAdvanced = true
+            DispatchQueue.main.async { scroll.scrollTo("autoDraftReview", anchor: .top) }
+        }
+        .onChange(of: nativeInvocation.pendingIngestReview?.id, initial: true) { _, id in
+            guard id != nil else { return }
+            showsAdvanced = true
+            DispatchQueue.main.async { scroll.scrollTo("ingestReview", anchor: .top) }
+        }
+        .onChange(of: nativeInvocation.pendingExportReview?.id, initial: true) { _, id in
+            guard id != nil else { return }
+            showsAdvanced = true
+            DispatchQueue.main.async { scroll.scrollTo("exportReview", anchor: .top) }
         }
         }
     }

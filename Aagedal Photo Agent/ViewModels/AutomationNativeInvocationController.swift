@@ -22,6 +22,9 @@ final class AutomationNativeInvocationController {
 
     private(set) var pendingReview: Review?
     private(set) var pendingFaceReview: FaceReview?
+    private(set) var pendingAutoDraftReview: Review?
+    private(set) var pendingIngestReview: Review?
+    private(set) var pendingExportReview: Review?
     private(set) var isAvailable = false
     private(set) var isChecking = false
     private var listener: AutomationNativeInvocationChannel.Listener?
@@ -95,6 +98,51 @@ final class AutomationNativeInvocationController {
                     let faceGate = FacePresentationGate()
                     let candidate = try AutomationNativeInvocationChannel.Listener(
                         directory: fixture?.socketDirectory ?? AutomationNativeInvocationChannel.defaultDirectory) { request in
+                        if request.kind == .autoDraftReview {
+                            let store = try MCPAutoDraftReviewRequestStore(
+                                storageDirectory: MCPAutoDraftReviewRequestStore.defaultStorageDirectory())
+                            let record = try store.inspect(request.requestID, requestEpoch: request.requestEpoch)
+                            if let opStr = record.operationID, let opID = UUID(uuidString: opStr) {
+                                return try .init(status: .linkedOperation, operationID: opID)
+                            }
+                            try store.checkFresh(record)
+                            Task { @MainActor in
+                                let controller = AutomationNativeInvocationController.shared
+                                guard controller.generation == expected else { return }
+                                controller.pendingAutoDraftReview = Review(requestID: request.requestID, requestEpoch: request.requestEpoch)
+                            }
+                            return try .init(status: .reviewRequired)
+                        }
+                        if request.kind == .ingestReview {
+                            let store = try MCPIngestReviewRequestStore(
+                                storageDirectory: MCPIngestReviewRequestStore.defaultStorageDirectory())
+                            let record = try store.inspect(request.requestID, requestEpoch: request.requestEpoch)
+                            if let opStr = record.operationID, let opID = UUID(uuidString: opStr) {
+                                return try .init(status: .linkedOperation, operationID: opID)
+                            }
+                            try store.checkFresh(record)
+                            Task { @MainActor in
+                                let controller = AutomationNativeInvocationController.shared
+                                guard controller.generation == expected else { return }
+                                controller.pendingIngestReview = Review(requestID: request.requestID, requestEpoch: request.requestEpoch)
+                            }
+                            return try .init(status: .reviewRequired)
+                        }
+                        if request.kind == .exportReview {
+                            let store = try MCPExportReviewRequestStore(
+                                storageDirectory: MCPExportReviewRequestStore.defaultStorageDirectory())
+                            let record = try store.inspect(request.requestID, requestEpoch: request.requestEpoch)
+                            if let opStr = record.operationID, let opID = UUID(uuidString: opStr) {
+                                return try .init(status: .linkedOperation, operationID: opID)
+                            }
+                            try store.checkFresh(record)
+                            Task { @MainActor in
+                                let controller = AutomationNativeInvocationController.shared
+                                guard controller.generation == expected else { return }
+                                controller.pendingExportReview = Review(requestID: request.requestID, requestEpoch: request.requestEpoch)
+                            }
+                            return try .init(status: .reviewRequired)
+                        }
                         if request.kind == .faceReview {
                             guard faceGate.acquire() else { return try .init(status: .unavailable) }
                             let retained: AutomationNativeFaceScanReviewInvocationService.Presentation
@@ -179,7 +227,9 @@ final class AutomationNativeInvocationController {
         generation = UUID()
         startup?.cancel(); startup = nil
         listener?.stop(); listener = nil
-        pendingReview = nil; pendingFaceReview = nil; isAvailable = false; isChecking = false
+        pendingReview = nil; pendingFaceReview = nil
+        pendingAutoDraftReview = nil; pendingIngestReview = nil; pendingExportReview = nil
+        isAvailable = false; isChecking = false
         executionModel?.invalidateExecutionReview()
         executionModel = nil
     }
@@ -194,5 +244,17 @@ final class AutomationNativeInvocationController {
 
     func consumeFaceReview(_ review: FaceReview) {
         if pendingFaceReview == review { pendingFaceReview = nil }
+    }
+
+    func consumeAutoDraftReview(_ review: Review) {
+        if pendingAutoDraftReview == review { pendingAutoDraftReview = nil }
+    }
+
+    func consumeIngestReview(_ review: Review) {
+        if pendingIngestReview == review { pendingIngestReview = nil }
+    }
+
+    func consumeExportReview(_ review: Review) {
+        if pendingExportReview == review { pendingExportReview = nil }
     }
 }

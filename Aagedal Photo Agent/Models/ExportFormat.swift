@@ -300,3 +300,32 @@ nonisolated enum TIFFCompression: String, CaseIterable, Identifiable, Sendable {
         }
     }
 }
+
+/// Caps the exported image's longest edge while preserving its aspect ratio.
+/// A cap never enlarges an image that is already smaller.
+nonisolated enum ExportResolutionLimit: String, CaseIterable, Identifiable, Sendable {
+    case original
+    case pixels6000
+    case pixels4000
+    case pixels3000
+    case pixels2048
+    case pixels1600
+
+    var id: String { rawValue }
+
+    var maximumPixelSize: Int? {
+        switch self {
+        case .original: nil
+        case .pixels6000: 6_000
+        case .pixels4000: 4_000
+        case .pixels3000: 3_000
+        case .pixels2048: 2_048
+        case .pixels1600: 1_600
+        }
+    }
+
+    var displayName: String {
+        guard let maximumPixelSize else { return "Original" }
+        return "\(maximumPixelSize.formatted()) px"
+    }
+}

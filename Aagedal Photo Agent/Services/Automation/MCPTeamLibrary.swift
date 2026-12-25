@@ -326,6 +326,12 @@ nonisolated struct MCPTeamLibrary: Sendable {
         return detailJSON(team, revision: revision, storage: scope.storage)
     }
 
+    /// Internal helper used by `MCPPlanningLibrary` to resolve live team snapshots by UUID.
+    func loadTeam(id: UUID) throws -> Team {
+        let scope = try resolvedReadScope()
+        return try readSingleTeam(id: id, in: scope.url).team
+    }
+
     // MARK: - Create Operation
 
     func create(arguments: [String: MCPJSONValue]) throws -> [String: MCPJSONValue] {
@@ -382,6 +388,7 @@ nonisolated struct MCPTeamLibrary: Sendable {
             throw errno == EEXIST ? Failure.teamAlreadyExists : Failure.storageUnavailable
         }
         _ = Darwin.unlinkat(fd, temporary, 0)
+        _ = Darwin.fsync(fd)
         DistributedNotificationCenter.default().postNotificationName(
             NSNotification.Name(Self.didCreateNotification), object: nil, userInfo: nil, deliverImmediately: true)
         return result(team, created: true, revision: Self.revision(for: encoded))
@@ -680,6 +687,7 @@ nonisolated struct MCPTeamLibrary: Sendable {
         guard Darwin.renameat(fd, temporary, fd, filename) == 0 else {
             throw Failure.storageUnavailable
         }
+        _ = Darwin.fsync(fd)
         DistributedNotificationCenter.default().postNotificationName(
             NSNotification.Name(Self.didCreateNotification), object: nil, userInfo: nil, deliverImmediately: true)
         return [
@@ -749,12 +757,7 @@ nonisolated struct MCPTeamLibrary: Sendable {
         defer { descriptors.reversed().forEach { _ = Darwin.close($0) } }
         let fd = descriptors.last!
 
-        let entries: [String]
-        do {
-            entries = try FileManager.default.contentsOfDirectory(atPath: directory.path)
-        } catch {
-            throw Failure.storageUnavailable
-        }
+        let entries = try Self.directoryEntryNames(in: fd)
 
         var tombstoned = Set<UUID>()
         var undownloadedCount = 0
@@ -779,7 +782,33 @@ nonisolated struct MCPTeamLibrary: Sendable {
                   team.id == id else { continue }
             results.append((team, Self.revision(for: bytes)))
         }
+        try Self.validateDirectoryChain(directory, descriptors: descriptors)
         return (results, undownloadedCount)
+    }
+
+    static func directoryEntryNames(in directoryFD: Int32) throws -> [String] {
+        let scanFD = Darwin.openat(directoryFD, ".", O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        guard scanFD >= 0 else { throw Failure.storageUnavailable }
+        guard let stream = Darwin.fdopendir(scanFD) else {
+            _ = Darwin.close(scanFD)
+            throw Failure.storageUnavailable
+        }
+        defer { Darwin.closedir(stream) }
+        var names: [String] = []
+        while true {
+            errno = 0
+            guard let entry = Darwin.readdir(stream) else {
+                guard errno == 0 else { throw Failure.storageUnavailable }
+                break
+            }
+            let name = withUnsafePointer(to: &entry.pointee.d_name) {
+                $0.withMemoryRebound(to: CChar.self, capacity: Int(entry.pointee.d_namlen) + 1) { String(cString: $0) }
+            }
+            if name != "." && name != ".." {
+                names.append(name)
+            }
+        }
+        return names
     }
 
     private func readSingleTeam(id: UUID, in directory: URL) throws -> (team: Team, revision: String) {
