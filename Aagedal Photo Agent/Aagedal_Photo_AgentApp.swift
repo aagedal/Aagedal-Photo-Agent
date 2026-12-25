@@ -111,6 +111,21 @@ struct Aagedal_Photo_AgentApp: App {
                     openSettings()
                     NSApp.activate(ignoringOtherApps: true)
                 }
+                .onChange(of: nativeInvocation.pendingAutoDraftReview?.id) { _, id in
+                    guard id != nil else { return }
+                    openSettings()
+                    NSApp.activate(ignoringOtherApps: true)
+                }
+                .onChange(of: nativeInvocation.pendingIngestReview?.id) { _, id in
+                    guard id != nil else { return }
+                    openSettings()
+                    NSApp.activate(ignoringOtherApps: true)
+                }
+                .onChange(of: nativeInvocation.pendingExportReview?.id) { _, id in
+                    guard id != nil else { return }
+                    openSettings()
+                    NSApp.activate(ignoringOtherApps: true)
+                }
         }
         .commands {
             // Grouped to stay well within Xcode 26's @CommandsBuilder 10-child limit.

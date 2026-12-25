@@ -106,6 +106,19 @@ actor MissionPlanPersistenceService {
     }
 }
 
+/// Distributed notifications carry no mission content or paths; reload through the normal store.
+nonisolated private final class MissionPlanExternalChangeObserver: @unchecked Sendable {
+    let token: NSObjectProtocol
+    init(onChange: @escaping @Sendable () -> Void) {
+        token = DistributedNotificationCenter.default().addObserver(
+            forName: NSNotification.Name(MCPPlanningLibrary.didChangeNotification),
+            object: nil,
+            queue: .main
+        ) { _ in onChange() }
+    }
+    deinit { DistributedNotificationCenter.default().removeObserver(token) }
+}
+
 // MARK: - MainActor Observable Mission Plan Store
 
 @MainActor
@@ -121,6 +134,7 @@ final class MissionPlanStore {
 
     private let storageURL: URL
     private let persistence: MissionPlanPersistenceService
+    @ObservationIgnored private var externalChangeObserver: MissionPlanExternalChangeObserver?
     private var loadTask: Task<Void, Never>?
     private var saveTask: Task<Void, Never>?
     private var linkedFolderSyncTasks: [UUID: Task<Void, Never>] = [:]
@@ -135,10 +149,18 @@ final class MissionPlanStore {
 
     init(
         storageURL: URL = MissionPlanPersistenceService.defaultStorageURL,
-        persistence: MissionPlanPersistenceService = .shared
+        persistence: MissionPlanPersistenceService = .shared,
+        observeExternalChanges: Bool = true
     ) {
         self.storageURL = storageURL
         self.persistence = persistence
+        if observeExternalChanges && storageURL == MissionPlanPersistenceService.defaultStorageURL {
+            externalChangeObserver = MissionPlanExternalChangeObserver { [weak self] in
+                Task { @MainActor [weak self] in
+                    await self?.reload()
+                }
+            }
+        }
     }
 
     func loadIfNeeded() async {
