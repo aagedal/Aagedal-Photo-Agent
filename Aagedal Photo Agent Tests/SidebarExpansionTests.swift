@@ -439,6 +439,42 @@ struct SidebarExpansionTests {
         }
         #expect(sidebar.subfoldersByOpenFolder[shoot] == [edited])
     }
+
+    @Test("Sidebar lookup and reveal tolerate trailing-slash differences and refresh stale cached parents")
+    func trailingSlashLookupAndStaleParentReveal() async throws {
+        let home = URL(fileURLWithPath: "/virtual/home", isDirectory: true)
+        let shootWithSlash = home.appendingPathComponent("Shoot", isDirectory: true)
+        let shootNoSlash = URL(fileURLWithPath: "/virtual/home/Shoot")
+        let newlyCreated = shootWithSlash.appendingPathComponent("Edited_JPEG", isDirectory: true)
+
+        let storage = MutableSubfolderListing([
+            home.standardizedFileURL.path: [shootWithSlash],
+            shootWithSlash.standardizedFileURL.path: [newlyCreated],
+            newlyCreated.standardizedFileURL.path: [],
+        ])
+        let sidebar = BrowserViewModel(subfolderLoader: { await storage.list($0) })
+        let locations = SidebarLocations(observesWorkspace: false, listRoots: {
+            [SidebarLocation(url: home, name: "home", kind: .home, isEjectable: false)]
+        })
+        locations.refresh()
+        await locations.waitForRefresh()
+
+        // Seed stale empty cache under non-trailing-slash URL (Open Panel spelling).
+        sidebar.subfoldersByOpenFolder[home] = [shootWithSlash]
+        sidebar.subfoldersByOpenFolder[shootNoSlash] = []
+        #expect(sidebar.cachedSubfolders(for: shootWithSlash) == [])
+
+        // Explicit reveal of a newly created subfolder must re-list the stale parent once and
+        // land on `newlyCreated` instead of stopping at `shootWithSlash`.
+        sidebar.revealFolderInSidebar(newlyCreated, locations: locations, includeFavorites: true, highlight: true)
+        for _ in 0..<200 where sidebar.sidebarRevealRequest?.url != newlyCreated {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(sidebar.sidebarRevealRequest?.url == newlyCreated)
+        #expect(sidebar.cachedSubfolders(for: shootWithSlash) == [newlyCreated])
+        #expect(sidebar.isExpanded(shootNoSlash, in: .locations))
+        #expect(sidebar.isExpanded(shootWithSlash, in: .locations))
+    }
 }
 
 private actor MutableSubfolderListing {

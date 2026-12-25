@@ -86,6 +86,9 @@ kernel void editAdjustments(
     // Separable Gaussian-blurred luminance matte for this pass's feathered luminance mask,
     // covering the same [0, 1] UV frame as `inputUV`. Bound to `source` when unused.
     texture2d<half, access::sample> lumFeatherMatte [[texture(7)]],
+    // Preserved or on-demand feathered luminance matte for the selected mask overlay when the
+    // overlaid mask is muted or ran in an earlier pass. Bound to `source` when unused.
+    texture2d<half, access::sample> overlayLumFeatherMatte [[texture(8)]],
     constant EditParams &params [[buffer(0)]],
     constant MaskParams *masks [[buffer(1)]],
     constant HSLParams &hslParams [[buffer(2)]],
@@ -329,8 +332,11 @@ kernel void editAdjustments(
             }
             if (capturedOverlayInput) {
                 ow *= capturedOverlayLumWeight;
-            } else if ((om.activeFlags & (1u << 12)) != 0u && om.lumSpatialFeather > 0.001) {
-                ow *= clamp(float(lumFeatherMatte.sample(bilinear, inputUV).r), 0.0, 1.0);
+            } else if ((params.executionFlags & (1u << 3)) != 0u) {
+                float2 overlayMatteUV = (params.executionFlags & (1u << 4)) != 0u
+                    ? drawableNorm
+                    : uv;
+                ow *= clamp(float(overlayLumFeatherMatte.sample(bilinear, overlayMatteUV).r), 0.0, 1.0);
             } else {
                 ow *= luminanceRangeWeight(float3(rgb), om);
             }
@@ -525,7 +531,7 @@ kernel void stampBrush(
         float t = max((dist - innerRadius) / softnessRadius, 0.0);
         // C¹-smooth taper to exact 0 at outerRadius so the feather tail never produces a
         // visible cutoff edge even under extreme +5 EV exposure boosts.
-        float tailWindow = smoothstep(3.45, 2.8, t);
+        float tailWindow = 1.0 - smoothstep(2.8, 3.45, t);
         falloff = exp2(-t * t) * tailWindow; // 50% at the nominal cursor circle
     }
 

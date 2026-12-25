@@ -1084,14 +1084,32 @@ final class MetalEditPipeline: @unchecked Sendable {
     /// Mutable compiled render-plan storage. This object does not synchronize itself: every
     /// access passes through the executor-checked pipeline wrappers below.
     nonisolated private final class ExecutorOwnedRenderPassState: @unchecked Sendable {
-        private var plan: [EditRenderPass] = []
+        struct Snapshot {
+            var plan: [EditRenderPass] = []
+            var orderEntries: [UInt32] = []
+            var overlayLuminanceFeather: LuminanceRangeMask? = nil
+        }
 
-        func replace(with plan: [EditRenderPass]) {
-            self.plan = plan
+        private var state = Snapshot()
+
+        func replace(
+            with plan: [EditRenderPass],
+            orderEntries: [UInt32] = [],
+            overlayLuminanceFeather: LuminanceRangeMask? = nil
+        ) {
+            state = Snapshot(
+                plan: plan,
+                orderEntries: orderEntries,
+                overlayLuminanceFeather: overlayLuminanceFeather
+            )
         }
 
         func snapshot() -> [EditRenderPass] {
-            plan
+            state.plan
+        }
+
+        func fullSnapshot() -> Snapshot {
+            state
         }
     }
 
@@ -1281,6 +1299,8 @@ final class MetalEditPipeline: @unchecked Sendable {
             /// Adaptive-resolution separable 2D Gaussian scratch pair (R16Float) for luminance feather.
             var lumMatteA: MTLTexture?
             var lumMatteB: MTLTexture?
+            /// Preserved or on-demand feathered luminance matte for the selected mask overlay.
+            var lumMatteOverlay: MTLTexture?
             var intermediateAllocationCount = 0
             var aiMaskTextures: [(key: AIMaskTextureKey, texture: MTLTexture)] = []
             var aiMaskTextureDecodeCount = 0
@@ -1371,14 +1391,27 @@ final class MetalEditPipeline: @unchecked Sendable {
     /// textures so each spatial node samples the complete upstream composite.
     private let renderPassState = ExecutorOwnedRenderPassState()
 
-    nonisolated private func replaceRenderPassPlan(with plan: [EditRenderPass]) {
+    nonisolated private func replaceRenderPassPlan(
+        with plan: [EditRenderPass],
+        orderEntries: [UInt32] = [],
+        overlayLuminanceFeather: LuminanceRangeMask? = nil
+    ) {
         preconditionOnStateExecutor()
-        renderPassState.replace(with: plan)
+        renderPassState.replace(
+            with: plan,
+            orderEntries: orderEntries,
+            overlayLuminanceFeather: overlayLuminanceFeather
+        )
     }
 
     nonisolated private func renderPassPlanSnapshot() -> [EditRenderPass] {
         preconditionOnStateExecutor()
         return renderPassState.snapshot()
+    }
+
+    nonisolated private func renderPassStateSnapshot() -> ExecutorOwnedRenderPassState.Snapshot {
+        preconditionOnStateExecutor()
+        return renderPassState.fullSnapshot()
     }
 
     private let viewportState = ExecutorOwnedViewportState()
@@ -1493,6 +1526,7 @@ final class MetalEditPipeline: @unchecked Sendable {
             if !keepingLuminanceScratch {
                 $0.lumMatteA = nil
                 $0.lumMatteB = nil
+                $0.lumMatteOverlay = nil
             }
         }
     }
@@ -1511,6 +1545,7 @@ final class MetalEditPipeline: @unchecked Sendable {
             $0.redactReducedB = nil
             $0.lumMatteA = nil
             $0.lumMatteB = nil
+            $0.lumMatteOverlay = nil
             $0.aiMaskTextures = []
         }
     }
@@ -1564,7 +1599,7 @@ final class MetalEditPipeline: @unchecked Sendable {
         let scratch = executorOwnedRenderScratchState.snapshot()
         let singles: [MTLTexture?] = [
             raster.alphaTexture, raster.envelopeScratch, scratch.ping, scratch.pong,
-            scratch.lumMatteA, scratch.lumMatteB,
+            scratch.lumMatteA, scratch.lumMatteB, scratch.lumMatteOverlay,
         ]
         return singles.compactMap { $0 }.count + scratch.aiMaskTextures.count
     }
@@ -1724,6 +1759,8 @@ final class MetalEditPipeline: @unchecked Sendable {
     nonisolated private static let executionIntermediate: UInt32 = 1 << 0
     nonisolated private static let executionInputInDrawableFrame: UInt32 = 1 << 1
     nonisolated private static let executionIdentitySourceFrame: UInt32 = 1 << 2
+    nonisolated private static let executionHasOverlayLumMatte: UInt32 = 1 << 3
+    nonisolated private static let executionOverlayLumMatteInDrawableFrame: UInt32 = 1 << 4
 
     // Brush-mask rasterization (Phase 2). Optional — graceful degradation if the shaders are
     // missing.
@@ -2991,25 +3028,43 @@ final class MetalEditPipeline: @unchecked Sendable {
         let globalFilmSpatialActive = settings.filmEmulation?.hasSpatialEffects ?? false
         let globalDetailNeedsUpstreamPass = (flags & ((1 << 8) | (1 << 9))) != 0
             && orderEntries.first != EditRenderPassPlanner.globalOrderSentinel
+        let overlayLuminanceFeather: LuminanceRangeMask?
+        if params.maskOverlayIndex >= 0,
+           Int(params.maskOverlayIndex) < activeMasksSlice.count,
+           let range = activeMasksSlice[Int(params.maskOverlayIndex)].luminanceRange?.clamped(),
+           !range.isFullRange,
+           range.spatialFeather > 0.001 {
+            overlayLuminanceFeather = range
+        } else {
+            overlayLuminanceFeather = nil
+        }
         if globalAnonymizerActive,
            params.anonymizerBlackOut > 0.5,
            let globalIndex = orderEntries.firstIndex(of: EditRenderPassPlanner.globalOrderSentinel) {
             // Preserve the privacy guarantee of global Black Out: it is terminal and cannot
             // be lifted by a later tone curve, mask, or watermark.
-            replaceRenderPassPlan(with: [EditRenderPass(
-                orderOffset: globalIndex,
-                orderCount: 1,
-                requiresMipmappedInput: false
-            )])
-        } else {
-            replaceRenderPassPlan(with: EditRenderPassPlanner.makePlan(
+            replaceRenderPassPlan(
+                with: [EditRenderPass(
+                    orderOffset: globalIndex,
+                    orderCount: 1,
+                    requiresMipmappedInput: false
+                )],
                 orderEntries: orderEntries,
-                globalSpatialEffectsActive: globalAnonymizerActive || globalFilmSpatialActive || globalDetailNeedsUpstreamPass,
-                anonymizerMaskIndices: anonymizerMaskIndices,
-                luminanceFeatherMasks: luminanceFeatherMasks,
-                globalRedact: globalRedact,
-                maskRedact: maskRedact
-            ))
+                overlayLuminanceFeather: overlayLuminanceFeather
+            )
+        } else {
+            replaceRenderPassPlan(
+                with: EditRenderPassPlanner.makePlan(
+                    orderEntries: orderEntries,
+                    globalSpatialEffectsActive: globalAnonymizerActive || globalFilmSpatialActive || globalDetailNeedsUpstreamPass,
+                    anonymizerMaskIndices: anonymizerMaskIndices,
+                    luminanceFeatherMasks: luminanceFeatherMasks,
+                    globalRedact: globalRedact,
+                    maskRedact: maskRedact
+                ),
+                orderEntries: orderEntries,
+                overlayLuminanceFeather: overlayLuminanceFeather
+            )
         }
 
         let ptr = buffer.contents().bindMemory(to: EditParams.self, capacity: 1)
@@ -4221,6 +4276,7 @@ final class MetalEditPipeline: @unchecked Sendable {
         params: EditParams,
         redacted: MTLTexture? = nil,
         lumFeatherMatte: MTLTexture? = nil,
+        overlayLumFeatherMatte: MTLTexture? = nil,
         commandBuffer: MTLCommandBuffer
     ) -> Bool {
         guard let encoder = commandBuffer.makeComputeCommandEncoder() else { return false }
@@ -4233,6 +4289,9 @@ final class MetalEditPipeline: @unchecked Sendable {
         // Separable Gaussian-blurred luminance matte for this pass's feathered luminance mask;
         // passes without one bind their input (never sampled) so the slot is always valid.
         encoder.setTexture(lumFeatherMatte ?? source, index: 7)
+        // Preserved or on-demand feathered luminance matte for the selected mask overlay;
+        // passes without one bind their input (never sampled) so the slot is always valid.
+        encoder.setTexture(overlayLumFeatherMatte ?? source, index: 8)
         encoder.setTexture(destination, index: 1)
         encoder.setTexture(lutTextureRing.activeTexture, index: 2)
         encoder.setTexture(brushAlphaTexture ?? emptyBrushAlphaHandle.resource, index: 3)
@@ -4521,15 +4580,15 @@ final class MetalEditPipeline: @unchecked Sendable {
         )
     }
 
-    /// Builds and blurs a true 2D separable Gaussian luminance matte for `renderPass` on `input`.
-    nonisolated private func encodeLuminanceMatteIfNeeded(
-        for renderPass: EditRenderPass?,
+    /// Builds and blurs a true 2D separable Gaussian luminance matte for `range` on `input`.
+    nonisolated private func encodeLuminanceMatte(
+        range: LuminanceRangeMask,
         input: MTLTexture,
+        targetSlot: WritableKeyPath<ExecutorOwnedRenderScratchState.Storage, MTLTexture?> = \.lumMatteA,
         commandBuffer: MTLCommandBuffer,
         reuse: Bool
     ) -> MTLTexture? {
-        guard let range = renderPass?.luminanceFeather,
-              let plan = Self.luminanceMattePlan(
+        guard let plan = Self.luminanceMattePlan(
                   inputWidth: input.width,
                   inputHeight: input.height,
                   spatialFeather: range.spatialFeather
@@ -4542,7 +4601,7 @@ final class MetalEditPipeline: @unchecked Sendable {
         let matteW = plan.matteWidth
         let matteH = plan.matteHeight
 
-        guard let matteA = luminanceMatteScratch(\.lumMatteA, width: matteW, height: matteH, reuse: reuse),
+        guard let matteA = luminanceMatteScratch(targetSlot, width: matteW, height: matteH, reuse: reuse),
               let matteB = luminanceMatteScratch(\.lumMatteB, width: matteW, height: matteH, reuse: reuse),
               let encoder = commandBuffer.makeComputeCommandEncoder() else {
             return nil
@@ -4597,6 +4656,24 @@ final class MetalEditPipeline: @unchecked Sendable {
         return matteA
     }
 
+    /// Builds and blurs a true 2D separable Gaussian luminance matte for `renderPass` on `input`.
+    nonisolated private func encodeLuminanceMatteIfNeeded(
+        for renderPass: EditRenderPass?,
+        input: MTLTexture,
+        targetSlot: WritableKeyPath<ExecutorOwnedRenderScratchState.Storage, MTLTexture?> = \.lumMatteA,
+        commandBuffer: MTLCommandBuffer,
+        reuse: Bool
+    ) -> MTLTexture? {
+        guard let range = renderPass?.luminanceFeather else { return nil }
+        return encodeLuminanceMatte(
+            range: range,
+            input: input,
+            targetSlot: targetSlot,
+            commandBuffer: commandBuffer,
+            reuse: reuse
+        )
+    }
+
     /// Encodes either the historical one-dispatch fast path or the compiled multi-pass graph.
     /// Source-frame graphs render stable full-image intermediates; crop-output graphs retain the
     /// current drawable mapping so crop-relative watermarks preserve their existing semantics.
@@ -4608,12 +4685,27 @@ final class MetalEditPipeline: @unchecked Sendable {
         commandBuffer: MTLCommandBuffer,
         reuseIntermediates: Bool = false
     ) -> Bool {
-        let renderPassPlan = renderPassPlanSnapshot()
+        let passState = renderPassStateSnapshot()
+        let renderPassPlan = passState.plan
+        let orderEntries = passState.orderEntries
+        let overlayLumRange = passState.overlayLuminanceFeather
+        let overlayMaskIndex = baseParams.maskOverlayIndex >= 0 ? Int(baseParams.maskOverlayIndex) : nil
+
+        func passContainsMask(_ pass: EditRenderPass?, maskIndex: Int) -> Bool {
+            guard let pass else { return false }
+            let start = pass.orderOffset
+            let end = min(start + pass.orderCount, orderEntries.count)
+            guard start >= 0, start < end else { return false }
+            let target = UInt32(maskIndex)
+            return orderEntries[start..<end].contains(target)
+        }
+
         guard renderPassPlan.count > 1 else {
             if reuseIntermediates {
                 releaseRenderGraphIntermediates(
                     keepingRedactScratch: renderPassPlan.first?.redact != nil,
                     keepingLuminanceScratch: renderPassPlan.first?.luminanceFeather != nil
+                        || (overlayMaskIndex != nil && overlayLumRange != nil)
                 )
             }
             var params = baseParams
@@ -4637,12 +4729,28 @@ final class MetalEditPipeline: @unchecked Sendable {
                 commandBuffer: commandBuffer,
                 reuse: reuseIntermediates
             )
+            var overlayLumMatte: MTLTexture? = nil
+            if let overlayMaskIndex,
+               let overlayLumRange,
+               !passContainsMask(renderPassPlan.first, maskIndex: overlayMaskIndex) {
+                overlayLumMatte = encodeLuminanceMatte(
+                    range: overlayLumRange,
+                    input: source,
+                    targetSlot: \.lumMatteOverlay,
+                    commandBuffer: commandBuffer,
+                    reuse: reuseIntermediates
+                )
+                if overlayLumMatte != nil {
+                    params.executionFlags |= Self.executionHasOverlayLumMatte
+                }
+            }
             return encodeEditPass(
                 source: source,
                 destination: destination,
                 params: params,
                 redacted: redacted.texture,
                 lumFeatherMatte: lumMatte,
+                overlayLumFeatherMatte: overlayLumMatte,
                 commandBuffer: commandBuffer
             )
         }
@@ -4671,7 +4779,8 @@ final class MetalEditPipeline: @unchecked Sendable {
 
         var current = source
         var writeToPing = true
-        var lastLumMatte: MTLTexture? = nil
+        var overlayLumMatte: MTLTexture? = nil
+        var overlayLumMatteInDrawableFrame = false
         for (index, renderPass) in renderPassPlan.enumerated() {
             let isLast = index == renderPassPlan.count - 1
             let output: MTLTexture
@@ -4732,19 +4841,46 @@ final class MetalEditPipeline: @unchecked Sendable {
                 reuse: reuseIntermediates
             )
             guard redacted.ok else { return false }
+            let isOverlayPass = overlayMaskIndex.map { passContainsMask(renderPass, maskIndex: $0) } ?? false
+            let preserveOverlayMatte = isOverlayPass && !isLast && renderPass.luminanceFeather != nil
             let lumMatte = encodeLuminanceMatteIfNeeded(
                 for: renderPass,
                 input: current,
+                targetSlot: preserveOverlayMatte ? \.lumMatteOverlay : \.lumMatteA,
                 commandBuffer: commandBuffer,
                 reuse: reuseIntermediates
             )
-            if let lumMatte { lastLumMatte = lumMatte }
+            if preserveOverlayMatte, let lumMatte {
+                overlayLumMatte = lumMatte
+                overlayLumMatteInDrawableFrame = workingInOutputFrame && index > 0
+            }
+            if isLast && !isOverlayPass && overlayLumMatte == nil,
+               overlayMaskIndex != nil,
+               let overlayLumRange {
+                // Muted feathered luminance mask: evaluate its Gaussian matte against the final
+                // pass's input so overlay previews match its spatial feather and UV frame.
+                overlayLumMatte = encodeLuminanceMatte(
+                    range: overlayLumRange,
+                    input: current,
+                    targetSlot: \.lumMatteOverlay,
+                    commandBuffer: commandBuffer,
+                    reuse: reuseIntermediates
+                )
+                overlayLumMatteInDrawableFrame = workingInOutputFrame && index > 0
+            }
+            if isLast && !isOverlayPass && overlayLumMatte != nil {
+                params.executionFlags |= Self.executionHasOverlayLumMatte
+                if overlayLumMatteInDrawableFrame {
+                    params.executionFlags |= Self.executionOverlayLumMatteInDrawableFrame
+                }
+            }
             guard encodeEditPass(
                 source: current,
                 destination: output,
                 params: params,
                 redacted: redacted.texture,
-                lumFeatherMatte: lumMatte ?? (isLast ? lastLumMatte : nil),
+                lumFeatherMatte: lumMatte,
+                overlayLumFeatherMatte: isLast ? overlayLumMatte : nil,
                 commandBuffer: commandBuffer
             ) else { return false }
             current = output

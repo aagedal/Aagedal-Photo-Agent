@@ -1874,15 +1874,23 @@ final class MetadataViewModel {
     }
 
     /// Synchronizes the editor's persisted Primary baselines after "Make Main Edit…" writes a
-    /// promoted named version to XMP so the promoted settings are not treated as unsaved edits.
-    func adoptPromotedPrimaryCameraRaw(_ cameraRaw: CameraRawSettings?, for url: URL) {
+    /// promoted named version to XMP so the promoted settings are not treated as unsaved edits
+    /// and subsequent Primary/IPTC saves advance against the post-promotion sidecar snapshot.
+    func adoptPromotedPrimaryCameraRaw(
+        _ cameraRaw: CameraRawSettings?,
+        xmpSnapshot: XMPSidecarWriteSnapshot? = nil,
+        for url: URL
+    ) {
         guard selectedURLs.count == 1, selectedURLs.first == url else { return }
+        if let xmpSnapshot {
+            editorXMPWriteBaseline = (url, currentFolderURL, metadataLoadRequestID, xmpSnapshot, nil)
+        }
         xmpMetadata?.cameraRaw = cameraRaw
         editingMetadata.cameraRaw = cameraRaw
         originalImageMetadata?.cameraRaw = cameraRaw
         metadata?.cameraRaw = cameraRaw
         previousEditingMetadata?.cameraRaw = cameraRaw
-        hasChanges = false
+        hasChanges = (editingMetadata != originalImageMetadata)
     }
 
     func importEmbeddedCrop() {

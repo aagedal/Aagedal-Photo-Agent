@@ -596,6 +596,80 @@ nonisolated struct MCPAuthorizationStore: Sendable {
         throw MCPAuthorizationError.outsideAuthorizedRoots
     }
 
+    /// Authorizes a destination directory path that may not exist yet, verifying every existing
+    /// path component down from the authorized root is a real directory (not a symlink or alias)
+    /// and that no remaining component is a traversal or private app component.
+    func authorizeOutputDirectoryPath(_ path: String) throws -> URL {
+        let configuration = try load()
+        guard configuration.isEnabled else { throw MCPAuthorizationError.disabled }
+        guard !path.contains("\0"), path.utf8.count <= 4096 else {
+            throw MCPAuthorizationError.traversal
+        }
+        guard path.hasPrefix("/") else { throw MCPAuthorizationError.relativePath }
+        guard !path.split(separator: "/", omittingEmptySubsequences: false).contains("..") else {
+            throw MCPAuthorizationError.traversal
+        }
+        // Pure lexical normalization matching macOS `/private/{tmp,var,etc}` standardization
+        // without resolving user symlinks or touching nonexistent leaf components.
+        func normalizedLexicalComponents(_ url: URL) -> [String] {
+            var comps = url.standardized.pathComponents
+            if comps.count >= 3, comps[0] == "/", comps[1] == "private",
+               comps[2] == "tmp" || comps[2] == "var" || comps[2] == "etc" {
+                comps.remove(at: 1)
+            }
+            return comps
+        }
+        let candidate = URL(fileURLWithPath: path, isDirectory: true).standardized
+        guard candidate.isFileURL else { throw MCPAuthorizationError.notFileURL }
+        let candidateComponents = normalizedLexicalComponents(candidate)
+
+        var sawChangedRoot = false
+        for root in configuration.roots {
+            let rootURL = URL(fileURLWithPath: root.canonicalPath, isDirectory: true).standardizedFileURL
+            let rootComponents = normalizedLexicalComponents(rootURL)
+            guard candidateComponents.count >= rootComponents.count,
+                  zip(rootComponents, candidateComponents).allSatisfy(==) else { continue }
+            do {
+                try revalidate(root, at: rootURL)
+            } catch MCPAuthorizationError.rootChanged {
+                sawChangedRoot = true
+                continue
+            }
+            let relativeComponents = Array(candidateComponents.dropFirst(rootComponents.count))
+            guard !relativeComponents.contains(where: Self.isPrivateAppComponent) else {
+                throw MCPAuthorizationError.privateAppStorage
+            }
+            var cursor = rootURL
+            for component in relativeComponents {
+                cursor = cursor.appendingPathComponent(component)
+                var info = stat()
+                if Darwin.lstat(cursor.path, &info) != 0 {
+                    if errno == ENOENT { break }
+                    throw MCPAuthorizationError.unavailable
+                }
+                let kind = info.st_mode & S_IFMT
+                if kind == S_IFLNK {
+                    throw MCPAuthorizationError.aliasOrSymbolicLink
+                }
+                guard kind == S_IFDIR else {
+                    throw MCPAuthorizationError.specialFile
+                }
+                let values = try cursor.resourceValues(forKeys: [.isAliasFileKey, .isSymbolicLinkKey])
+                guard values.isAliasFile != true, values.isSymbolicLink != true else {
+                    throw MCPAuthorizationError.aliasOrSymbolicLink
+                }
+                let resolvedComponents = normalizedLexicalComponents(cursor.resolvingSymlinksInPath())
+                guard resolvedComponents.count >= rootComponents.count,
+                      zip(rootComponents, resolvedComponents).allSatisfy(==) else {
+                    throw MCPAuthorizationError.aliasOrSymbolicLink
+                }
+            }
+            return candidate
+        }
+        if sawChangedRoot { throw MCPAuthorizationError.rootChanged }
+        throw MCPAuthorizationError.outsideAuthorizedRoots
+    }
+
     private func validatedCanonicalRoot(_ url: URL) throws -> URL {
         guard url.isFileURL else { throw MCPAuthorizationError.notFileURL }
         guard url.path.hasPrefix("/") else { throw MCPAuthorizationError.relativePath }
@@ -4105,7 +4179,9 @@ nonisolated struct MCPFoundationTools: MCPToolServing, Sendable {
                 }
                 if name == "open_auto_draft_review" {
                     let record = try store.inspect(id, requestEpoch: epoch)
-                    try store.checkFresh(record)
+                    if record.operationID == nil {
+                        try store.checkFresh(record)
+                    }
                     guard try authorizationStore.load() == configuration else { throw MCPAuthorizationError.rootChanged }
                     do {
                         let response = try nativeAutoDraftReviewInvocation(id, epoch)
@@ -4129,6 +4205,11 @@ nonisolated struct MCPFoundationTools: MCPToolServing, Sendable {
                     record = try store.request(requestID: id, requestEpoch: epoch, arguments: arguments, authorizationStore: authorizationStore)
                 } else if name == "cancel_auto_draft_review_request" {
                     record = try store.cancel(id, requestEpoch: epoch)
+                    if let opIDStr = record.operationID, let opID = UUID(uuidString: opIDStr),
+                       let registry = try? (operationRegistry ?? AutomationOperationRegistry(
+                           storageDirectory: AutomationOperationRegistry.defaultStorageDirectory())) {
+                        _ = try? registry.requestCancellation(opID)
+                    }
                 } else {
                     record = try store.inspect(id, requestEpoch: epoch)
                 }
@@ -4171,7 +4252,9 @@ nonisolated struct MCPFoundationTools: MCPToolServing, Sendable {
                 }
                 if name == "open_ingest_review" {
                     let record = try store.inspect(id, requestEpoch: epoch)
-                    try store.checkFresh(record)
+                    if record.operationID == nil {
+                        try store.checkFresh(record)
+                    }
                     guard try authorizationStore.load() == configuration else { throw MCPAuthorizationError.rootChanged }
                     do {
                         let response = try nativeIngestReviewInvocation(id, epoch)
@@ -4196,6 +4279,11 @@ nonisolated struct MCPFoundationTools: MCPToolServing, Sendable {
                         authorizationStore: authorizationStore, planningLibrary: planningLibrary)
                 } else if name == "cancel_ingest_review_request" {
                     record = try store.cancel(id, requestEpoch: epoch)
+                    if let opIDStr = record.operationID, let opID = UUID(uuidString: opIDStr),
+                       let registry = try? (operationRegistry ?? AutomationOperationRegistry(
+                           storageDirectory: AutomationOperationRegistry.defaultStorageDirectory())) {
+                        _ = try? registry.requestCancellation(opID)
+                    }
                 } else {
                     record = try store.inspect(id, requestEpoch: epoch)
                 }
@@ -4236,7 +4324,9 @@ nonisolated struct MCPFoundationTools: MCPToolServing, Sendable {
                 }
                 if name == "open_export_review" {
                     let record = try store.inspect(id, requestEpoch: epoch)
-                    try store.checkFresh(record)
+                    if record.operationID == nil {
+                        try store.checkFresh(record)
+                    }
                     guard try authorizationStore.load() == configuration else { throw MCPAuthorizationError.rootChanged }
                     do {
                         let response = try nativeExportReviewInvocation(id, epoch)
@@ -4260,6 +4350,11 @@ nonisolated struct MCPFoundationTools: MCPToolServing, Sendable {
                     record = try store.request(requestID: id, requestEpoch: epoch, arguments: arguments, facade: automationFacade)
                 } else if name == "cancel_export_review_request" {
                     record = try store.cancel(id, requestEpoch: epoch)
+                    if let opIDStr = record.operationID, let opID = UUID(uuidString: opIDStr),
+                       let registry = try? (operationRegistry ?? AutomationOperationRegistry(
+                           storageDirectory: AutomationOperationRegistry.defaultStorageDirectory())) {
+                        _ = try? registry.requestCancellation(opID)
+                    }
                 } else {
                     record = try store.inspect(id, requestEpoch: epoch)
                 }

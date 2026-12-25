@@ -50,6 +50,21 @@ nonisolated struct DevelopVersionPromotionResult: Equatable, Sendable {
     let storage: DevelopVersionCatalogStorage
     let promotedSettings: CameraRawSettings?
     let recoveryVersionID: UUID
+    let xmpSnapshot: XMPSidecarWriteSnapshot?
+
+    init(
+        catalog: DevelopVersionCatalog,
+        storage: DevelopVersionCatalogStorage,
+        promotedSettings: CameraRawSettings?,
+        recoveryVersionID: UUID,
+        xmpSnapshot: XMPSidecarWriteSnapshot? = nil
+    ) {
+        self.catalog = catalog
+        self.storage = storage
+        self.promotedSettings = promotedSettings
+        self.recoveryVersionID = recoveryVersionID
+        self.xmpSnapshot = xmpSnapshot
+    }
 }
 
 /// Coordinates the deliberate JSON-to-XMP promotion boundary. The injected operations make the
@@ -57,10 +72,11 @@ nonisolated struct DevelopVersionPromotionResult: Equatable, Sendable {
 nonisolated struct DevelopVersionPromotionService: Sendable {
     typealias CatalogSave = @Sendable (DevelopVersionCatalog) async throws -> DevelopVersionCatalogStorage
     typealias PrimaryWrite = @Sendable (CameraRawSettings?) async throws -> Void
+    typealias PrimaryWriteReturningSnapshot = @Sendable (CameraRawSettings?) async throws -> XMPSidecarWriteSnapshot?
     typealias PrimaryRead = @Sendable () async throws -> CameraRawSettings?
 
     private let saveCatalog: CatalogSave
-    private let writePrimary: PrimaryWrite
+    private let writePrimary: PrimaryWriteReturningSnapshot
     private let readPrimary: PrimaryRead
     private let orientation: Int?
     /// Set when this source has no safe Primary destination for a promotion; checked before
@@ -75,7 +91,24 @@ nonisolated struct DevelopVersionPromotionService: Sendable {
         refusal: String? = nil
     ) {
         self.saveCatalog = saveCatalog
-        self.writePrimary = writePrimary
+        self.writePrimary = { settings in
+            try await writePrimary(settings)
+            return nil
+        }
+        self.readPrimary = readPrimary
+        self.orientation = orientation
+        self.refusal = refusal
+    }
+
+    init(
+        saveCatalog: @escaping CatalogSave,
+        writePrimaryReturningSnapshot: @escaping PrimaryWriteReturningSnapshot,
+        readPrimary: @escaping PrimaryRead,
+        orientation: Int? = nil,
+        refusal: String? = nil
+    ) {
+        self.saveCatalog = saveCatalog
+        self.writePrimary = writePrimaryReturningSnapshot
         self.readPrimary = readPrimary
         self.orientation = orientation
         self.refusal = refusal
@@ -99,8 +132,8 @@ nonisolated struct DevelopVersionPromotionService: Sendable {
         let sidecars = XMPSidecarService()
         self.init(
             saveCatalog: { try await repository.save($0) },
-            writePrimary: { settings in
-                try await sidecars.saveCameraRawOnlySerialized(
+            writePrimaryReturningSnapshot: { settings in
+                try await sidecars.saveCameraRawOnlySerializedReturningSnapshot(
                     settings,
                     orientation: orientation,
                     for: imageURL
@@ -128,8 +161,9 @@ nonisolated struct DevelopVersionPromotionService: Sendable {
         let settingsToWrite = preparation.promotedSettings.isEmpty
             ? nil
             : preparation.promotedSettings
+        let writtenXMPSnapshot: XMPSidecarWriteSnapshot?
         do {
-            try await writePrimary(settingsToWrite)
+            writtenXMPSnapshot = try await writePrimary(settingsToWrite)
         } catch {
             throw DevelopVersionPromotionError.stepFailed(.xmpWrite, UserFacingErrorCause.sentence(for: error))
         }
@@ -180,7 +214,8 @@ nonisolated struct DevelopVersionPromotionService: Sendable {
             catalog: finalCatalog,
             storage: finalStorage,
             promotedSettings: settingsToWrite,
-            recoveryVersionID: preparation.recoveryVersionID
+            recoveryVersionID: preparation.recoveryVersionID,
+            xmpSnapshot: writtenXMPSnapshot
         )
     }
 

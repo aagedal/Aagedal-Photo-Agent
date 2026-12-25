@@ -88,7 +88,7 @@ struct FolderTreeRow: View {
     }
 
     private var hasOrMayHaveChildren: Bool {
-        guard let cached = viewModel.subfoldersByOpenFolder[url] else { return false }
+        guard let cached = viewModel.cachedSubfolders(for: url) else { return false }
         return !cached.isEmpty
     }
 
@@ -112,7 +112,7 @@ struct FolderTreeRow: View {
             .id(SidebarFolderRowIdentity(tree: tree, url: url))
 
         if isExpanded {
-            if let children = viewModel.subfoldersByOpenFolder[url], !children.isEmpty {
+            if let children = viewModel.cachedSubfolders(for: url), !children.isEmpty {
                 let childRows = children.map {
                     SidebarFolderRowIdentity(tree: tree, url: $0)
                 }
@@ -131,7 +131,7 @@ struct FolderTreeRow: View {
                         revealInFinder: revealInFinder
                     )
                 }
-            } else if viewModel.subfoldersByOpenFolder[url] == nil {
+            } else if viewModel.cachedSubfolders(for: url) == nil {
                 ProgressView()
                     .controlSize(.small)
                     .padding(.leading, 8 + CGFloat(depth + 1) * 16)

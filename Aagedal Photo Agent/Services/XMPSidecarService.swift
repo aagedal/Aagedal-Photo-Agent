@@ -580,14 +580,35 @@ struct XMPSidecarService: Sendable {
         orientation: Int?,
         for imageURL: URL
     ) async throws {
+        _ = try await saveCameraRawOnlySerializedReturningSnapshot(
+            settings,
+            orientation: orientation,
+            for: imageURL
+        )
+    }
+
+    /// Complete serialized Develop transaction returning the committed sidecar snapshot when written.
+    @MetadataSidecarFilesystemActor
+    func saveCameraRawOnlySerializedReturningSnapshot(
+        _ settings: CameraRawSettings?,
+        orientation: Int?,
+        for imageURL: URL
+    ) async throws -> XMPSidecarWriteSnapshot? {
         if let rawURL = PhotoSidecarOwnership.developOwningRawSibling(of: imageURL, requiringFreshListing: true) {
             // Clearing the JPEG's develop must not erase the RAW's; writing it would overwrite it.
-            guard let settings, !settings.isEmpty else { return }
+            guard let settings, !settings.isEmpty else { return nil }
             throw StemSidecarDevelopOwnedByRawError(imageURL: imageURL, rawURL: rawURL)
         }
-        try await MetadataIOCoordinator.shared.withLock(MetadataIOKey.key(for: imageURL)) { @MetadataSidecarFilesystemActor in
+        return try await MetadataIOCoordinator.shared.withLock(MetadataIOKey.key(for: imageURL)) { @MetadataSidecarFilesystemActor in
             let isReset = (settings == nil || settings?.isEmpty == true)
-            _ = try await self.updateXMPTransaction(for: imageURL, onlyIfExisting: isReset) { xmp in
+            let capturedSnapshot = OSAllocatedUnfairLock<XMPSidecarWriteSnapshot?>(initialState: nil)
+            _ = try await self.updateXMPTransaction(
+                for: imageURL,
+                onlyIfExisting: isReset,
+                onInstalled: { snapshot in
+                    capturedSnapshot.withLock { $0 = snapshot }
+                }
+            ) { xmp in
                 if let settings, !settings.isEmpty {
                     XMPDataBuilder.applyCameraRaw(
                         settings,
@@ -604,6 +625,7 @@ struct XMPSidecarService: Sendable {
                     XMPDataBuilder.removeCRSBlock(&xmp)
                 }
             }
+            return capturedSnapshot.withLock { $0 }
         }
     }
 

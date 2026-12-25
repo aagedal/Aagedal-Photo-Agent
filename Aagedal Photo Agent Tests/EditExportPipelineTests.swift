@@ -7555,4 +7555,44 @@ struct ExportBatchSchedulerTests {
         #expect(fast.software == "ILCE-1 v4.00")
         #expect(fast.captureDate == "2026:12:25 17:04:23")
     }
+
+    @Test("resolveCameraRaw with an unedited active Named Version does not inherit Main Edit adjustments")
+    @MainActor
+    func resolveCameraRawEmptyLiveNamedVersionPreservesRedactionsOnly() async throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("apa-live-named-empty-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let photo = dir.appendingPathComponent("photo.jpg")
+        try Data([0xFF, 0xD8, 0xFF, 0xD9]).write(to: photo)
+
+        var mainEdit = CameraRawSettings()
+        mainEdit.exposure2012 = 1.75
+        mainEdit.localAdjustments = [
+            MaskAdjustment(
+                id: UUID(),
+                name: "Face blur",
+                geometry: EllipseMaskGeometry(centerX: 0.5, centerY: 0.5, radiusX: 0.1, radiusY: 0.1, feather: 0),
+                anonymizer: AnonymizerSettings(blackOut: true)
+            )
+        ]
+        try XMPSidecarService().saveSidecar(
+            metadata: IPTCMetadata(cameraRaw: mainEdit),
+            for: photo
+        )
+
+        var map: [URL: IPTCMetadata] = [photo: IPTCMetadata(cameraRaw: mainEdit)]
+        try await EditExportPipeline.resolveCameraRaw(
+            into: &map,
+            urls: [photo],
+            inMemory: { _ in CameraRawSettings() },
+            liveDevelopImageURL: photo,
+            liveDevelopIsNamedVersion: true
+        )
+
+        let resolved = try #require(map[photo]?.cameraRaw)
+        #expect(resolved.exposure2012 == nil)
+        #expect(resolved.localAdjustments?.contains(where: { $0.anonymizer?.isEmpty == false }) == true)
+    }
 }

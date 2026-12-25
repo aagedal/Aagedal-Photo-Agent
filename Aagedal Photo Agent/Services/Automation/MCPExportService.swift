@@ -127,19 +127,25 @@ nonisolated enum MCPExportPlanning {
                 locationMode = defaults.locationMode == "specificFolder" ? "formatSubfolder" : defaults.locationMode
             }
 
-            let customSubfolderName: String
-            if let rawCustom = arguments["customSubfolderName"] {
-                guard let s = rawCustom.stringValue else { throw Failure.invalidArguments }
-                let trimmed = s.trimmingCharacters(in: .whitespacesAndNewlines)
+            func sanitizedSubfolderName(_ raw: String) -> String? {
+                let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
                 guard !trimmed.isEmpty, trimmed.count <= 128,
                       trimmed != ".", trimmed != "..",
                       !trimmed.contains("/"), !trimmed.contains("\\"), !trimmed.contains("\0"),
                       !trimmed.hasPrefix(".") else {
+                    return nil
+                }
+                return trimmed
+            }
+            let customSubfolderName: String
+            if let rawCustom = arguments["customSubfolderName"] {
+                guard let s = rawCustom.stringValue,
+                      let valid = sanitizedSubfolderName(s) else {
                     throw Failure.invalidArguments
                 }
-                customSubfolderName = trimmed
+                customSubfolderName = valid
             } else {
-                customSubfolderName = defaults.customSubfolderName
+                customSubfolderName = sanitizedSubfolderName(defaults.customSubfolderName) ?? "Edited"
             }
 
             let destinationPath: String?
@@ -413,7 +419,7 @@ nonisolated enum MCPExportPlanning {
             let formatName: String
             if isHDR {
                 formatName = switch hdrFormat {
-                case .jpegGainMap: "JPEG_HDR"
+                case .jpegGainMap: "JPEG_HDR_Gain_Map"
                 case .heic10bit: "HEIC_10bit"
                 case .avif10bit: "AVIF_10bit"
                 case .avifFFmpeg10bit: "AVIF_FFmpeg_10bit"

@@ -3357,7 +3357,11 @@ struct EditWorkspaceView: View {
                 primaryDevelopSettings = result.promotedSettings
                 developVersionPersistenceState = .saved
                 installDevelopSettings(result.promotedSettings)
-                metadataViewModel.adoptPromotedPrimaryCameraRaw(result.promotedSettings, for: imageURL)
+                metadataViewModel.adoptPromotedPrimaryCameraRaw(
+                    result.promotedSettings,
+                    xmpSnapshot: result.xmpSnapshot,
+                    for: imageURL
+                )
                 showCopyPasteFeedback("\(versionName) is now the main edit")
             } catch is CancellationError {
                 return
@@ -3458,8 +3462,13 @@ struct EditWorkspaceView: View {
                 break
             }
         }
-        // Leaving the photo or Develop accepts a failed edit that has a backup copy.
-        do { try await DevelopPrimaryLifecycleCoordinator.shared.flush(allowingBackedUp: reason != .applicationTermination) }
+        // Leaving the photo or Develop accepts a failed edit that has a backup copy;
+        // export and termination require a durable Primary write so stale disk XMP isn't used.
+        do {
+            try await DevelopPrimaryLifecycleCoordinator.shared.flush(
+                allowingBackedUp: reason != .applicationTermination && reason != .export
+            )
+        }
         catch {
             let message = error.localizedDescription
             primaryTransitionNotice = message

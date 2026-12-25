@@ -65,6 +65,9 @@ actor MissionPlanPersistenceService {
     }
 
     func load(from url: URL) -> MissionPlanLoadResult {
+        let directory = url.deletingLastPathComponent()
+        let reservation = try? MCPProcessReservation.acquireFolder(directory)
+        defer { reservation?.release() }
         guard FileManager.default.fileExists(atPath: url.path) else {
             return .missing
         }
@@ -88,6 +91,8 @@ actor MissionPlanPersistenceService {
     ) throws {
         let directory = url.deletingLastPathComponent()
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let reservation = try? MCPProcessReservation.acquireFolder(directory)
+        defer { reservation?.release() }
         if backupUnreadableExistingFile, FileManager.default.fileExists(atPath: url.path) {
             let stamp = Int(Date().timeIntervalSince1970)
             let base = url.deletingPathExtension().lastPathComponent
@@ -157,7 +162,7 @@ final class MissionPlanStore {
         if observeExternalChanges && storageURL == MissionPlanPersistenceService.defaultStorageURL {
             externalChangeObserver = MissionPlanExternalChangeObserver { [weak self] in
                 Task { @MainActor [weak self] in
-                    await self?.reload()
+                    await self?.reloadFromExternalChange()
                 }
             }
         }
@@ -240,6 +245,18 @@ final class MissionPlanStore {
 
     func reload() async {
         await flushPendingSave()
+        await reloadFromDisk()
+    }
+
+    /// Reloads after an out-of-process MCP mutation without flushing a stale local snapshot
+    /// back over the freshly written disk file.
+    private func reloadFromExternalChange() async {
+        saveTask?.cancel()
+        saveTask = nil
+        await reloadFromDisk()
+    }
+
+    private func reloadFromDisk() async {
         let result = await persistence.load(from: storageURL)
         switch result {
         case .loaded(let loaded, let loadedPresets):

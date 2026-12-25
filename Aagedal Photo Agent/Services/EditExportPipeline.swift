@@ -700,6 +700,7 @@ enum EditExportPipeline {
         urls: [URL],
         inMemory: @MainActor (URL) -> CameraRawSettings?,
         liveDevelopImageURL: URL? = nil,
+        liveDevelopIsNamedVersion: Bool = false,
         service: ExportCameraRawResolutionService = .shared,
         catalogLoader: (@Sendable ([URL]) async -> [URL: DevelopVersionCatalog])? = nil
     ) async throws {
@@ -732,7 +733,16 @@ enum EditExportPipeline {
         // Develop settings must still apply, or the photo would render/upload unedited.
         let requested = Set(urls)
         for (url, settings) in snapshot.settingsByImageURL where requested.contains(url) {
-            map[url, default: IPTCMetadata()].cameraRaw = settings
+            if liveDevelopIsNamedVersion, url == liveDevelopImageURL {
+                // An empty/unedited active Named Version must stay unedited (while still
+                // preserving saved redactions) rather than falling back to the Main Edit.
+                map[url, default: IPTCMetadata()].cameraRaw = namedVersionRenderSettings(
+                    liveSettingsByURL[url],
+                    saved: settings
+                )
+            } else {
+                map[url, default: IPTCMetadata()].cameraRaw = settings
+            }
         }
 
         // Outside Develop, honor an explicitly marked Default version when its catalog matches

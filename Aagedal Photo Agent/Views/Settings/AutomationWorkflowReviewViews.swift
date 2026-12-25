@@ -1,5 +1,7 @@
 import Foundation
+import ImageIO
 import Observation
+import os
 import SwiftUI
 
 // MARK: - Auto Draft Review View & Model
@@ -89,35 +91,60 @@ final class AutomationAutoDraftReviewModel {
                 defer { withExtendedLifetime(ownerLease) {} }
 
                 _ = try registry.enqueue(kind: .autoDraft, ownerID: ownerID, operationID: operationID, ownerLease: ownerLease)
-                _ = try store.admitAndLink(id, requestEpoch: epoch, operationID: operationID)
-                _ = try registry.start(operationID, ownerID: ownerID)
-                self.refresh()
+                var operationStarted = false
+                do {
+                    _ = try store.admitAndLink(id, requestEpoch: epoch, operationID: operationID)
+                    _ = try registry.start(operationID, ownerID: ownerID)
+                    operationStarted = true
+                    self.refresh()
 
-                let batch = AutoDevelopBatchService.live(
-                    metadataReadService: SwiftExifReadService(),
-                    writeEngine: SwiftExifWriteEngine(),
-                    vlmBackend: vlmBackend
-                )
-                let options = record.intent.options.draftOptions
-                var succeeded = 0
-                var failed = 0
-                for (index, url) in authorizedURLs.enumerated() {
-                    if Task.isCancelled { break }
-                    self.progressText = "Auto Draft \(index + 1)/\(authorizedURLs.count): \(url.lastPathComponent)"
-                    let result = await batch.process(AutoDevelopBatchTarget(url: url), options: options)
-                    if result.succeeded { succeeded += 1 }
-                    else if !result.wasCancelled { failed += 1 }
-                }
+                    let batch = AutoDevelopBatchService.live(
+                        metadataReadService: SwiftExifReadService(),
+                        writeEngine: SwiftExifWriteEngine(),
+                        vlmBackend: vlmBackend
+                    )
+                    let options = record.intent.options.draftOptions
+                    var succeeded = 0
+                    var failed = 0
+                    var cancelledByRequest = false
+                    for (index, url) in authorizedURLs.enumerated() {
+                        if Task.isCancelled { break }
+                        if (try? registry.inspect(operationID).cancellationRequestedAt) != nil {
+                            cancelledByRequest = true
+                            break
+                        }
+                        guard (try? authStore.load()) == config else {
+                            throw MCPAuthorizationError.rootChanged
+                        }
+                        self.progressText = "Auto Draft \(index + 1)/\(authorizedURLs.count): \(url.lastPathComponent)"
+                        let result = await batch.process(AutoDevelopBatchTarget(url: url), options: options)
+                        if result.succeeded { succeeded += 1 }
+                        else if !result.wasCancelled { failed += 1 }
+                    }
 
-                if Task.isCancelled {
+                    if Task.isCancelled || cancelledByRequest {
+                        _ = try? registry.requestCancellation(operationID)
+                        _ = try? registry.acknowledgeCancellation(operationID, ownerID: ownerID, outcome: .cancelled)
+                        self.statusMessage = "Auto Draft cancelled after \(succeeded) photo(s)."
+                    } else {
+                        let outcome: AutomationOperationRegistry.Outcome = failed == 0 ? .verified : .failed
+                        _ = try? registry.finish(operationID, ownerID: ownerID, outcome: outcome)
+                        self.statusMessage = "Auto Draft finished: \(succeeded) succeeded, \(failed) failed (operation \(operationID.uuidString.lowercased()))."
+                    }
+                } catch is CancellationError {
                     _ = try? registry.requestCancellation(operationID)
                     _ = try? registry.acknowledgeCancellation(operationID, ownerID: ownerID, outcome: .cancelled)
-                    self.statusMessage = "Auto Draft cancelled after \(succeeded) photo(s)."
-                } else {
-                    let outcome: AutomationOperationRegistry.Outcome = failed == 0 ? .verified : .failed
-                    _ = try? registry.finish(operationID, ownerID: ownerID, outcome: outcome)
-                    self.statusMessage = "Auto Draft finished: \(succeeded) succeeded, \(failed) failed (operation \(operationID.uuidString.lowercased()))."
+                    self.statusMessage = "Auto Draft cancelled."
+                } catch {
+                    if operationStarted {
+                        _ = try? registry.finish(operationID, ownerID: ownerID, outcome: .failed)
+                    } else {
+                        _ = try? registry.finish(operationID, ownerID: ownerID, outcome: .stale)
+                    }
+                    throw error
                 }
+            } catch is CancellationError {
+                self.statusMessage = "Auto Draft cancelled."
             } catch {
                 self.errorMessage = error.localizedDescription
             }
@@ -192,6 +219,7 @@ struct AutomationAutoDraftReviewView: View {
             }
         }
         .onAppear { model.refresh() }
+        .onDisappear { model.stopRunning() }
         .onChange(of: nativeInvocation.pendingAutoDraftReview?.id, initial: true) { _, id in
             guard let review = nativeInvocation.pendingAutoDraftReview, id != nil else { return }
             model.refresh()
@@ -289,187 +317,294 @@ final class AutomationIngestReviewModel {
                 defer { withExtendedLifetime(ownerLease) {} }
 
                 _ = try registry.enqueue(kind: .ingest, ownerID: ownerID, operationID: operationID, ownerLease: ownerLease)
-                _ = try store.admitAndLink(id, requestEpoch: epoch, operationID: operationID)
-                _ = try registry.start(operationID, ownerID: ownerID)
-                self.refresh()
+                var operationStarted = false
+                let committedResults = OSAllocatedUnfairLock<[ImportCopyService.CopyResult]>(initialState: [])
+                var capturedDatesByURL: [URL: Date] = [:]
+                let destRootURL = destTarget.url
 
-                let discovery = ImportSourceDiscoveryService()
-                let discovered = try await discovery.discoverFiles(at: sourceTarget.url)
-                let imageURLs = discovered.filter { url in
-                    guard SupportedImageFormats.isSupported(url: url) else { return false }
-                    let isRaw = SupportedImageFormats.isRaw(url: url)
-                    switch opts.fileTypeFilter {
-                    case "rawOnly": return isRaw
-                    case "jpegOnly": return !isRaw
-                    default: return true
+                do {
+                    _ = try store.admitAndLink(id, requestEpoch: epoch, operationID: operationID)
+                    _ = try registry.start(operationID, ownerID: ownerID)
+                    operationStarted = true
+                    self.refresh()
+
+                    func checkNotCancelledOrRevoked() throws {
+                        try Task.checkCancellation()
+                        if (try? registry.inspect(operationID).cancellationRequestedAt) != nil {
+                            throw CancellationError()
+                        }
+                        guard (try? authStore.load()) == config else {
+                            throw MCPAuthorizationError.rootChanged
+                        }
                     }
-                }
 
-                let dayFormatter = DateFormatter()
-                dayFormatter.locale = Locale(identifier: "en_US_POSIX")
-                dayFormatter.dateFormat = "yyyy-MM-dd"
-                let exifParser = DateFormatter()
-                exifParser.locale = Locale(identifier: "en_US_POSIX")
-                exifParser.dateFormat = "yyyy:MM:dd HH:mm:ss"
+                    let discovery = ImportSourceDiscoveryService()
+                    let discovered = try await discovery.discoverFiles(at: sourceTarget.url)
+                    try checkNotCancelledOrRevoked()
 
-                var captureDateByURL: [URL: Date] = [:]
-                var dateStringByURL: [URL: String] = [:]
-                for url in imageURLs {
-                    var capture: Date?
-                    if let src = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary),
-                       let props = CGImageSourceCopyPropertiesAtIndex(src, 0, [kCGImageSourceShouldCache: false] as CFDictionary) as? [CFString: Any],
-                       let exif = props[kCGImagePropertyExifDictionary] as? [CFString: Any],
-                       let raw = (exif[kCGImagePropertyExifDateTimeOriginal] as? String) ?? (exif[kCGImagePropertyExifDateTimeDigitized] as? String) {
-                        capture = exifParser.date(from: raw)
-                    }
-                    let resolved = capture ?? (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? Date()
-                    captureDateByURL[url] = resolved
-                    dateStringByURL[url] = dayFormatter.string(from: resolved)
-                }
+                    // Authorize every discovered source file (rejects symlinks, aliases,
+                    // hardlinks, private app storage, and out-of-root paths) and read EXIF
+                    // capture dates off MainActor so large cards never freeze the Stop button.
+                    let fileTypeFilter = opts.fileTypeFilter
+                    let (imageURLs, captureDateByURL, dateStringByURL) = try await Task.detached(priority: .utility) {
+                        var authorizedImages: [URL] = []
+                        for url in discovered {
+                            try Task.checkCancellation()
+                            guard SupportedImageFormats.isSupported(url: url) else { continue }
+                            let isRaw = SupportedImageFormats.isRaw(url: url)
+                            let matchesFilter: Bool = switch fileTypeFilter {
+                            case "rawOnly": isRaw
+                            case "jpegOnly": !isRaw
+                            default: true
+                            }
+                            guard matchesFilter else { continue }
+                            guard let authFile = try? authStore.authorizeExistingPath(url.path),
+                                  !authFile.isDirectory else {
+                                continue
+                            }
+                            authorizedImages.append(authFile.url)
+                        }
 
-                let conflictPolicy = ImportConflictPolicy(rawValue: opts.conflictPolicy) ?? .renameWithSuffix
-                let verificationMode = CopyVerificationMode(rawValue: opts.verificationMode) ?? .on
+                        let dayFormatter = DateFormatter()
+                        dayFormatter.locale = Locale(identifier: "en_US_POSIX")
+                        dayFormatter.dateFormat = "yyyy-MM-dd"
+                        let exifParser = DateFormatter()
+                        exifParser.locale = Locale(identifier: "en_US_POSIX")
+                        exifParser.dateFormat = "yyyy:MM:dd HH:mm:ss"
 
-                var preflightCandidates: [PreviousImportDetector.Candidate] = []
-                var jobs: [ImportCopyService.CopyJob] = []
-                var targetFolders = Set<URL>()
+                        var captureDates: [URL: Date] = [:]
+                        var dateStrings: [URL: String] = [:]
+                        for url in authorizedImages {
+                            try Task.checkCancellation()
+                            var capture: Date?
+                            if let src = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary),
+                               let props = CGImageSourceCopyPropertiesAtIndex(src, 0, [kCGImageSourceShouldCache: false] as CFDictionary) as? [CFString: Any],
+                               let exif = props[kCGImagePropertyExifDictionary] as? [CFString: Any],
+                               let raw = (exif[kCGImagePropertyExifDateTimeOriginal] as? String) ?? (exif[kCGImagePropertyExifDateTimeDigitized] as? String) {
+                                capture = exifParser.date(from: raw)
+                            }
+                            let resolved = capture ?? (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? Date()
+                            captureDates[url] = resolved
+                            dateStrings[url] = dayFormatter.string(from: resolved)
+                        }
+                        return (authorizedImages, captureDates, dateStrings)
+                    }.value
+                    capturedDatesByURL = captureDateByURL
+                    try checkNotCancelledOrRevoked()
 
-                let grouped = Dictionary(grouping: imageURLs) { dateStringByURL[$0] ?? dayFormatter.string(from: Date()) }
-                for (dateStr, files) in grouped.sorted(by: { $0.key < $1.key }) {
-                    let folderURL = MCPIngestPreflight.resolvedDateFolderURL(
-                        base: destTarget.url,
-                        dateString: dateStr,
-                        title: opts.title,
-                        grouping: opts.dateFolderGrouping
-                    )
-                    targetFolders.insert(folderURL)
-                    let hasBoth = files.contains(where: { SupportedImageFormats.isRaw(url: $0) })
-                        && files.contains(where: { !SupportedImageFormats.isRaw(url: $0) })
-                    let useSub = opts.createSubFolders && hasBoth
+                    let conflictPolicy = ImportConflictPolicy(rawValue: opts.conflictPolicy) ?? .renameWithSuffix
+                    let verificationMode = CopyVerificationMode(rawValue: opts.verificationMode) ?? .on
 
-                    for url in files {
-                        let isRaw = SupportedImageFormats.isRaw(url: url)
-                        let subName = useSub ? (isRaw ? "RAW" : "JPEG") : nil
-                        let primaryDir = subName.map { folderURL.appendingPathComponent($0, isDirectory: true) } ?? folderURL
-                        let primaryDest = primaryDir.appendingPathComponent(url.lastPathComponent)
+                    var preflightCandidates: [PreviousImportDetector.Candidate] = []
+                    var jobs: [ImportCopyService.CopyJob] = []
+                    var targetFolders = Set<URL>()
+                    let fallbackDayFormatter = DateFormatter()
+                    fallbackDayFormatter.locale = Locale(identifier: "en_US_POSIX")
+                    fallbackDayFormatter.dateFormat = "yyyy-MM-dd"
+                    let fallbackDateStr = fallbackDayFormatter.string(from: Date())
 
-                        var primaryBackup: URL?
-                        var extraBackups: [ImportCopyService.CopyJob.BackupLeg] = []
-                        for (idx, bRoot) in backupURLs.enumerated() {
-                            let bFolder = MCPIngestPreflight.resolvedDateFolderURL(
-                                base: bRoot, dateString: dateStr, title: opts.title, grouping: opts.dateFolderGrouping
-                            )
-                            let bDir = subName.map { bFolder.appendingPathComponent($0, isDirectory: true) } ?? bFolder
-                            let bDest = bDir.appendingPathComponent(url.lastPathComponent)
-                            if idx == 0 {
-                                primaryBackup = bDest
+                    let grouped = Dictionary(grouping: imageURLs) { dateStringByURL[$0] ?? fallbackDateStr }
+                    for (dateStr, files) in grouped.sorted(by: { $0.key < $1.key }) {
+                        let folderURL = try authStore.authorizeOutputDirectoryPath(
+                            MCPIngestPreflight.resolvedDateFolderURL(
+                                base: destRootURL,
+                                dateString: dateStr,
+                                title: opts.title,
+                                grouping: opts.dateFolderGrouping
+                            ).path
+                        )
+                        targetFolders.insert(folderURL)
+                        let hasBoth = files.contains(where: { SupportedImageFormats.isRaw(url: $0) })
+                            && files.contains(where: { !SupportedImageFormats.isRaw(url: $0) })
+                        let useSub = opts.createSubFolders && hasBoth
+
+                        var verifiedDirs = Set<String>()
+                        for url in files {
+                            let isRaw = SupportedImageFormats.isRaw(url: url)
+                            let subName = useSub ? (isRaw ? "RAW" : "JPEG") : nil
+                            let rawPrimaryDir = subName.map { folderURL.appendingPathComponent($0, isDirectory: true) } ?? folderURL
+                            let primaryDir: URL
+                            if verifiedDirs.insert(rawPrimaryDir.path).inserted {
+                                primaryDir = try authStore.authorizeOutputDirectoryPath(rawPrimaryDir.path)
                             } else {
-                                extraBackups.append(.init(destination: bDest, verifyAfterWrite: verificationMode == .on))
+                                primaryDir = rawPrimaryDir
+                            }
+                            let primaryDest = primaryDir.appendingPathComponent(url.lastPathComponent)
+
+                            var primaryBackup: URL?
+                            var extraBackups: [ImportCopyService.CopyJob.BackupLeg] = []
+                            for (idx, bRoot) in backupURLs.enumerated() {
+                                let bFolder = MCPIngestPreflight.resolvedDateFolderURL(
+                                    base: bRoot, dateString: dateStr, title: opts.title, grouping: opts.dateFolderGrouping
+                                )
+                                let rawBDir = subName.map { bFolder.appendingPathComponent($0, isDirectory: true) } ?? bFolder
+                                let bDir: URL
+                                if verifiedDirs.insert(rawBDir.path).inserted {
+                                    bDir = try authStore.authorizeOutputDirectoryPath(rawBDir.path)
+                                } else {
+                                    bDir = rawBDir
+                                }
+                                let bDest = bDir.appendingPathComponent(url.lastPathComponent)
+                                if idx == 0 {
+                                    primaryBackup = bDest
+                                } else {
+                                    extraBackups.append(.init(destination: bDest, verifyAfterWrite: verificationMode == .on))
+                                }
+                            }
+
+                            preflightCandidates.append(PreviousImportDetector.Candidate(
+                                source: url,
+                                dateFolderName: dateStr,
+                                captureDate: captureDateByURL[url]
+                            ))
+                            jobs.append(ImportCopyService.CopyJob(
+                                source: url,
+                                desiredPrimaryDest: primaryDest,
+                                desiredBackupDest: primaryBackup,
+                                verifyPrimaryBackup: verificationMode == .on,
+                                additionalBackupLegs: extraBackups
+                            ))
+                        }
+                    }
+
+                    let preflight = ImportPreflightService()
+                    let prepared = try await preflight.prepare(ImportPreflightService.Request(
+                        jobs: jobs,
+                        previousImportCandidates: preflightCandidates,
+                        companionParentBySource: [:],
+                        destinationBaseURL: destRootURL,
+                        skipPreviouslyImported: opts.skipPreviouslyImported,
+                        freezeOverwriteCollisions: conflictPolicy == .overwrite
+                    ))
+                    try checkNotCancelledOrRevoked()
+
+                    let copyService = ImportCopyService()
+                    let total = prepared.jobs.count
+                    var processed = 0
+                    let results = try await copyService.run(
+                        jobs: prepared.jobs,
+                        conflictPolicy: conflictPolicy,
+                        verificationMode: verificationMode,
+                        verifyBackup: verificationMode == .on,
+                        progress: { result in
+                            committedResults.withLock { $0.append(result) }
+                            let cancelRequested = (try? registry.inspect(operationID).cancellationRequestedAt) != nil
+                            let authRevoked = (try? authStore.load()) != config
+                            await MainActor.run {
+                                processed += 1
+                                self.progressText = "Ingesting \(processed)/\(total)…"
+                                if cancelRequested || authRevoked {
+                                    self.activeTask?.cancel()
+                                }
                             }
                         }
-
-                        preflightCandidates.append(PreviousImportDetector.Candidate(
-                            source: url,
-                            dateFolderName: dateStr,
-                            captureDate: captureDateByURL[url]
-                        ))
-                        jobs.append(ImportCopyService.CopyJob(
-                            source: url,
-                            desiredPrimaryDest: primaryDest,
-                            desiredBackupDest: primaryBackup,
-                            verifyPrimaryBackup: verificationMode == .on,
-                            additionalBackupLegs: extraBackups
-                        ))
-                    }
-                }
-
-                let preflight = ImportPreflightService()
-                let prepared = try await preflight.prepare(ImportPreflightService.Request(
-                    jobs: jobs,
-                    previousImportCandidates: preflightCandidates,
-                    companionParentBySource: [:],
-                    destinationBaseURL: destTarget.url,
-                    skipPreviouslyImported: opts.skipPreviouslyImported,
-                    freezeOverwriteCollisions: conflictPolicy == .overwrite
-                ))
-
-                let copyService = ImportCopyService()
-                let total = prepared.jobs.count
-                var processed = 0
-                let results = try await copyService.run(
-                    jobs: prepared.jobs,
-                    conflictPolicy: conflictPolicy,
-                    verificationMode: verificationMode,
-                    verifyBackup: verificationMode == .on,
-                    progress: { _ in
-                        await MainActor.run {
-                            processed += 1
-                            self.progressText = "Ingesting \(processed)/\(total)…"
-                        }
-                    }
-                )
-
-                var copiedCount = 0
-                var skippedCount = 0
-                var failedCount = 0
-                var copiedURLs: [URL] = []
-                var ledgerEntries: [ImportLedger.Entry] = []
-
-                for result in results {
-                    switch result.primary {
-                    case .copied(let dest, _, _, _):
-                        copiedCount += 1
-                        copiedURLs.append(dest)
-                        if let entry = try? ImportLedger.entry(
-                            source: result.source,
-                            destination: dest,
-                            root: destTarget.url,
-                            captureDate: captureDateByURL[result.source],
-                            finished: true
-                        ) {
-                            ledgerEntries.append(entry)
-                        }
-                    case .skipped:
-                        skippedCount += 1
-                    case .failed:
-                        failedCount += 1
-                    }
-                }
-                try? ImportLedger.append(ledgerEntries, root: destTarget.url)
-
-                // Link mission context if requested
-                if let missionIDStr = opts.missionID, let missionUUID = UUID(uuidString: missionIDStr) {
-                    await MissionPlanStore.shared.loadIfNeeded()
-                    if let mission = MissionPlanStore.shared.mission(withID: missionUUID) {
-                        for folderURL in targetFolders where FileManager.default.fileExists(atPath: folderURL.path) {
-                            try? await FolderMissionContextService.shared.save(mission.makeFolderContext(), to: folderURL)
-                            if let roster = mission.matchConfiguration?.makeMatchRoster(for: folderURL) {
-                                _ = try? await MatchRosterService.shared.save(roster, requestID: UUID())
-                            }
-                            MissionPlanStore.shared.recordIngestedFolder(folderURL, for: missionUUID)
-                        }
-                    }
-                }
-
-                // Trigger post-import automation hooks if requested
-                let autoDraftMode = ImportAutoDraftMode(rawValue: opts.autoDraftMode) ?? .off
-                if !copiedURLs.isEmpty && (autoDraftMode != .off || opts.autoFaceScan) {
-                    let folders = Array(targetFolders).filter { FileManager.default.fileExists(atPath: $0.path) }
-                    NotificationCenter.default.post(
-                        name: .importCompleted,
-                        object: nil,
-                        userInfo: [
-                            ImportCompletedUserInfoKey.autoDraftMode: autoDraftMode.rawValue,
-                            ImportCompletedUserInfoKey.autoFaceScanAfterImport: opts.autoFaceScan,
-                            ImportCompletedUserInfoKey.importedImageURLs: copiedURLs,
-                            ImportCompletedUserInfoKey.importedFolders: folders,
-                        ]
                     )
-                }
 
-                let outcome: AutomationOperationRegistry.Outcome = failedCount == 0 ? .verified : .failed
-                _ = try? registry.finish(operationID, ownerID: ownerID, outcome: outcome)
-                self.statusMessage = "Ingest finished: \(copiedCount) copied, \(skippedCount) skipped, \(failedCount) failed (operation \(operationID.uuidString.lowercased()))."
+                    let (copiedCount, skippedCount, failedCount, copiedURLs) = await Task.detached(priority: .utility) {
+                        var copied = 0
+                        var skipped = 0
+                        var failed = 0
+                        var urls: [URL] = []
+                        var ledgerEntries: [ImportLedger.Entry] = []
+
+                        for result in results {
+                            switch result.primary {
+                            case .copied(let dest, _, _, _):
+                                copied += 1
+                                urls.append(dest)
+                                if let entry = try? ImportLedger.entry(
+                                    source: result.source,
+                                    destination: dest,
+                                    root: destRootURL,
+                                    captureDate: captureDateByURL[result.source],
+                                    finished: true
+                                ) {
+                                    ledgerEntries.append(entry)
+                                }
+                            case .skipped:
+                                skipped += 1
+                            case .failed:
+                                failed += 1
+                            }
+                        }
+                        if !ledgerEntries.isEmpty {
+                            try? ImportLedger.append(ledgerEntries, root: destRootURL)
+                        }
+                        return (copied, skipped, failed, urls)
+                    }.value
+
+                    // Link mission context if requested
+                    if let missionIDStr = opts.missionID, let missionUUID = UUID(uuidString: missionIDStr) {
+                        await MissionPlanStore.shared.loadIfNeeded()
+                        if let mission = MissionPlanStore.shared.mission(withID: missionUUID) {
+                            for folderURL in targetFolders where FileManager.default.fileExists(atPath: folderURL.path) {
+                                try? await FolderMissionContextService.shared.save(mission.makeFolderContext(), to: folderURL)
+                                if let roster = mission.matchConfiguration?.makeMatchRoster(for: folderURL) {
+                                    _ = try? await MatchRosterService.shared.save(roster, requestID: UUID())
+                                }
+                                MissionPlanStore.shared.recordIngestedFolder(folderURL, for: missionUUID)
+                            }
+                        }
+                    }
+
+                    // Trigger post-import automation hooks if requested
+                    let autoDraftMode = ImportAutoDraftMode(rawValue: opts.autoDraftMode) ?? .off
+                    if !copiedURLs.isEmpty && (autoDraftMode != .off || opts.autoFaceScan) {
+                        let folders = Array(targetFolders).filter { FileManager.default.fileExists(atPath: $0.path) }
+                        NotificationCenter.default.post(
+                            name: .importCompleted,
+                            object: nil,
+                            userInfo: [
+                                ImportCompletedUserInfoKey.autoDraftMode: autoDraftMode.rawValue,
+                                ImportCompletedUserInfoKey.autoFaceScanAfterImport: opts.autoFaceScan,
+                                ImportCompletedUserInfoKey.importedImageURLs: copiedURLs,
+                                ImportCompletedUserInfoKey.importedFolders: folders,
+                            ]
+                        )
+                    }
+
+                    let outcome: AutomationOperationRegistry.Outcome = failedCount == 0 ? .verified : .failed
+                    _ = try? registry.finish(operationID, ownerID: ownerID, outcome: outcome)
+                    self.statusMessage = "Ingest finished: \(copiedCount) copied, \(skippedCount) skipped, \(failedCount) failed (operation \(operationID.uuidString.lowercased()))."
+                } catch is CancellationError {
+                    // Record any files committed before Stop/cancellation so they aren't re-imported.
+                    let partial = committedResults.withLock { $0 }
+                    let datesSnapshot = capturedDatesByURL
+                    let copiedBeforeCancel = await Task.detached(priority: .utility) {
+                        var ledgerEntries: [ImportLedger.Entry] = []
+                        var copied = 0
+                        for result in partial {
+                            if case .copied(let dest, _, _, _) = result.primary {
+                                copied += 1
+                                if let entry = try? ImportLedger.entry(
+                                    source: result.source,
+                                    destination: dest,
+                                    root: destRootURL,
+                                    captureDate: datesSnapshot[result.source],
+                                    finished: true
+                                ) {
+                                    ledgerEntries.append(entry)
+                                }
+                            }
+                        }
+                        if !ledgerEntries.isEmpty {
+                            try? ImportLedger.append(ledgerEntries, root: destRootURL)
+                        }
+                        return copied
+                    }.value
+                    _ = try? registry.requestCancellation(operationID)
+                    _ = try? registry.acknowledgeCancellation(operationID, ownerID: ownerID, outcome: .cancelled)
+                    self.statusMessage = "Ingest cancelled after \(copiedBeforeCancel) file(s) copied."
+                } catch {
+                    if operationStarted {
+                        _ = try? registry.finish(operationID, ownerID: ownerID, outcome: .failed)
+                    } else {
+                        _ = try? registry.finish(operationID, ownerID: ownerID, outcome: .stale)
+                    }
+                    throw error
+                }
+            } catch is CancellationError {
+                self.statusMessage = "Ingest cancelled."
             } catch {
                 self.errorMessage = error.localizedDescription
             }
@@ -540,6 +675,7 @@ struct AutomationIngestReviewView: View {
             }
         }
         .onAppear { model.refresh() }
+        .onDisappear { model.stopRunning() }
         .onChange(of: nativeInvocation.pendingIngestReview?.id, initial: true) { _, id in
             guard let review = nativeInvocation.pendingIngestReview, id != nil else { return }
             model.refresh()
@@ -635,84 +771,110 @@ final class AutomationExportReviewModel {
                 defer { withExtendedLifetime(ownerLease) {} }
 
                 _ = try registry.enqueue(kind: .export, ownerID: ownerID, operationID: operationID, ownerLease: ownerLease)
-                _ = try store.admitAndLink(id, requestEpoch: epoch, operationID: operationID)
-                _ = try registry.start(operationID, ownerID: ownerID)
-                self.refresh()
+                var operationStarted = false
+                do {
+                    _ = try store.admitAndLink(id, requestEpoch: epoch, operationID: operationID)
+                    _ = try registry.start(operationID, ownerID: ownerID)
+                    operationStarted = true
+                    self.refresh()
 
-                let s = record.intent.settings
-                let sdrFormat = ExportFormatSDR(rawValue: s.sdrFormat) ?? .jpeg
-                let hdrFormat = ExportFormatHDR(rawValue: s.hdrFormat) ?? .jpegGainMap
-                let exportConfig = AdvancedExportConfiguration(
-                    sdrFormat: sdrFormat,
-                    sdrQuality: s.sdrQuality,
-                    sdrGamut: TargetColorGamut(rawValue: s.sdrGamut) ?? .sRGB,
-                    hdrFormat: hdrFormat,
-                    hdrQuality: s.hdrQuality,
-                    hdrGamut: TargetColorGamut(rawValue: s.hdrGamut) ?? .displayP3,
-                    tiffCompression: TIFFCompression(rawValue: s.tiffCompression) ?? .lzw,
-                    resolutionLimit: ExportResolutionLimit(rawValue: s.resolutionLimit) ?? .original,
-                    locationMode: ExportLocationMode(rawValue: s.locationMode) ?? .formatSubfolder,
-                    customSubfolderName: s.customSubfolderName
-                )
-                let collisionPolicy: EditedImageRenderer.OutputCollisionPolicy =
-                    s.collisionPolicy == "replaceExisting" ? .replaceExisting : .appendNumber
+                    let s = record.intent.settings
+                    let sdrFormat = ExportFormatSDR(rawValue: s.sdrFormat) ?? .jpeg
+                    let hdrFormat = ExportFormatHDR(rawValue: s.hdrFormat) ?? .jpegGainMap
+                    let exportConfig = AdvancedExportConfiguration(
+                        sdrFormat: sdrFormat,
+                        sdrQuality: s.sdrQuality,
+                        sdrGamut: TargetColorGamut(rawValue: s.sdrGamut) ?? .sRGB,
+                        hdrFormat: hdrFormat,
+                        hdrQuality: s.hdrQuality,
+                        hdrGamut: TargetColorGamut(rawValue: s.hdrGamut) ?? .displayP3,
+                        tiffCompression: TIFFCompression(rawValue: s.tiffCompression) ?? .lzw,
+                        resolutionLimit: ExportResolutionLimit(rawValue: s.resolutionLimit) ?? .original,
+                        locationMode: ExportLocationMode(rawValue: s.locationMode) ?? .formatSubfolder,
+                        customSubfolderName: s.customSubfolderName
+                    )
+                    let collisionPolicy: EditedImageRenderer.OutputCollisionPolicy =
+                        s.collisionPolicy == "replaceExisting" ? .replaceExisting : .appendNumber
 
-                let readService = SwiftExifReadService()
-                let writeEngine = SwiftExifWriteEngine()
-                let xmpService = XMPSidecarService()
-                let failureTracker = MetadataFailureTracker()
+                    let readService = SwiftExifReadService()
+                    let writeEngine = SwiftExifWriteEngine()
+                    let xmpService = XMPSidecarService()
+                    let failureTracker = MetadataFailureTracker()
 
-                var exportedCount = 0
-                var failedCount = 0
+                    var exportedCount = 0
+                    var failedCount = 0
+                    var cancelledByRequest = false
 
-                for (index, url) in sourceURLs.enumerated() {
-                    if Task.isCancelled { break }
-                    self.progressText = "Exporting \(index + 1)/\(sourceURLs.count): \(url.lastPathComponent)"
-                    do {
-                        let embedded = try? await readService.readFullMetadata(url: url).cameraRaw
-                        let isPairedJPEG = !SupportedImageFormats.isRaw(url: url)
-                            && PhotoSidecarOwnership.stemSidecarDevelopBelongsToRawSibling(of: url, requiringFreshListing: true)
-                        let sidecar = isPairedJPEG ? nil : xmpService.loadDevelopSettings(for: url)
-                        let cameraRaw = ExportCameraRawSourcePolicy.persisted(
-                            imageURL: url,
-                            sidecar: sidecar,
-                            embedded: embedded
-                        )
-                        let isHDR = cameraRaw?.hdrEditMode == 1
-                        let outputFolder = MCPExportPlanning.resolveOutputFolder(
-                            sourceURL: url,
-                            isHDR: isHDR,
-                            settings: s,
-                            sdrFormat: sdrFormat,
-                            hdrFormat: hdrFormat
-                        )
-                        _ = try await ExportDirectoryService.shared.ensureDirectory(at: outputFolder)
-                        _ = try await EditExportPipeline.renderItem(
-                            sourceURL: url,
-                            cameraRaw: cameraRaw,
-                            kind: .format,
-                            outputFolder: outputFolder,
-                            folderURL: url.deletingLastPathComponent(),
-                            writeEngine: writeEngine,
-                            failureTracker: failureTracker,
-                            configuration: exportConfig,
-                            collisionPolicy: collisionPolicy
-                        )
-                        exportedCount += 1
-                    } catch {
-                        failedCount += 1
+                    for (index, url) in sourceURLs.enumerated() {
+                        if Task.isCancelled { break }
+                        if (try? registry.inspect(operationID).cancellationRequestedAt) != nil {
+                            cancelledByRequest = true
+                            break
+                        }
+                        guard (try? authStore.load()) == config else {
+                            throw MCPAuthorizationError.rootChanged
+                        }
+                        self.progressText = "Exporting \(index + 1)/\(sourceURLs.count): \(url.lastPathComponent)"
+                        do {
+                            let embedded = try? await readService.readFullMetadata(url: url).cameraRaw
+                            let isPairedJPEG = !SupportedImageFormats.isRaw(url: url)
+                                && PhotoSidecarOwnership.stemSidecarDevelopBelongsToRawSibling(of: url, requiringFreshListing: true)
+                            let sidecar = isPairedJPEG ? nil : xmpService.loadDevelopSettings(for: url)
+                            let cameraRaw = ExportCameraRawSourcePolicy.persisted(
+                                imageURL: url,
+                                sidecar: sidecar,
+                                embedded: embedded
+                            )
+                            let isHDR = cameraRaw?.hdrEditMode == 1
+                            let outputFolder = MCPExportPlanning.resolveOutputFolder(
+                                sourceURL: url,
+                                isHDR: isHDR,
+                                settings: s,
+                                sdrFormat: sdrFormat,
+                                hdrFormat: hdrFormat
+                            )
+                            let safeOutputFolder = try authStore.authorizeOutputDirectoryPath(outputFolder.path)
+                            _ = try await ExportDirectoryService.shared.ensureDirectory(at: safeOutputFolder)
+                            _ = try await EditExportPipeline.renderItem(
+                                sourceURL: url,
+                                cameraRaw: cameraRaw,
+                                kind: .format,
+                                outputFolder: safeOutputFolder,
+                                folderURL: url.deletingLastPathComponent(),
+                                writeEngine: writeEngine,
+                                failureTracker: failureTracker,
+                                configuration: exportConfig,
+                                collisionPolicy: collisionPolicy
+                            )
+                            exportedCount += 1
+                        } catch {
+                            failedCount += 1
+                        }
                     }
-                }
 
-                if Task.isCancelled {
+                    if Task.isCancelled || cancelledByRequest {
+                        _ = try? registry.requestCancellation(operationID)
+                        _ = try? registry.acknowledgeCancellation(operationID, ownerID: ownerID, outcome: .cancelled)
+                        self.statusMessage = "Export cancelled after \(exportedCount) photo(s)."
+                    } else {
+                        let outcome: AutomationOperationRegistry.Outcome = failedCount == 0 ? .verified : .failed
+                        _ = try? registry.finish(operationID, ownerID: ownerID, outcome: outcome)
+                        self.statusMessage = "Export finished: \(exportedCount) exported, \(failedCount) failed (operation \(operationID.uuidString.lowercased()))."
+                    }
+                } catch is CancellationError {
                     _ = try? registry.requestCancellation(operationID)
                     _ = try? registry.acknowledgeCancellation(operationID, ownerID: ownerID, outcome: .cancelled)
-                    self.statusMessage = "Export cancelled after \(exportedCount) photo(s)."
-                } else {
-                    let outcome: AutomationOperationRegistry.Outcome = failedCount == 0 ? .verified : .failed
-                    _ = try? registry.finish(operationID, ownerID: ownerID, outcome: outcome)
-                    self.statusMessage = "Export finished: \(exportedCount) exported, \(failedCount) failed (operation \(operationID.uuidString.lowercased()))."
+                    self.statusMessage = "Export cancelled."
+                } catch {
+                    if operationStarted {
+                        _ = try? registry.finish(operationID, ownerID: ownerID, outcome: .failed)
+                    } else {
+                        _ = try? registry.finish(operationID, ownerID: ownerID, outcome: .stale)
+                    }
+                    throw error
                 }
+            } catch is CancellationError {
+                self.statusMessage = "Export cancelled."
             } catch {
                 self.errorMessage = error.localizedDescription
             }
@@ -789,6 +951,7 @@ struct AutomationExportReviewView: View {
             }
         }
         .onAppear { model.refresh() }
+        .onDisappear { model.stopRunning() }
         .onChange(of: nativeInvocation.pendingExportReview?.id, initial: true) { _, id in
             guard let review = nativeInvocation.pendingExportReview, id != nil else { return }
             model.refresh()

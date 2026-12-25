@@ -457,6 +457,93 @@ struct MCPExpandedCapabilitiesTests {
         ]))
         #expect(open["status"] == .string("reviewRequired"))
     }
+
+    @Test("Output directory authorization rejects symlinked subdirectories and HDR Gain Map uses canonical folder name")
+    func outputDirectorySymlinkRejectedAndHDRGainMapFolderMatchesApp() throws {
+        let root = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let outside = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: outside) }
+
+        let authStore = makeStore()
+        try authStore.addRoot(root)
+        try authStore.setEnabled(true)
+
+        let escapedSubdir = root.appendingPathComponent("Edited_JPEG")
+        try FileManager.default.createSymbolicLink(at: escapedSubdir, withDestinationURL: outside)
+
+        #expect(throws: MCPAuthorizationError.aliasOrSymbolicLink) {
+            _ = try authStore.authorizeOutputDirectoryPath(escapedSubdir.path)
+        }
+        let nestedUnderSymlink = escapedSubdir.appendingPathComponent("Nested")
+        #expect(throws: MCPAuthorizationError.aliasOrSymbolicLink) {
+            _ = try authStore.authorizeOutputDirectoryPath(nestedUnderSymlink.path)
+        }
+        let safeNewDir = root.appendingPathComponent("Edited_PNG/Sub")
+        let authorized = try authStore.authorizeOutputDirectoryPath(safeNewDir.path)
+        #expect(authorized.standardizedFileURL.path == safeNewDir.standardizedFileURL.path)
+
+        let settings = try MCPExportPlanning.EffectiveSettings.resolved(
+            arguments: [
+                "locationMode": .string("formatSubfolder"),
+                "hdrFormat": .string(ExportFormatHDR.jpegGainMap.rawValue),
+            ],
+            authorizationStore: authStore
+        )
+
+        let samplePhoto = root.appendingPathComponent("hdr.jpg")
+        let hdrFolder = MCPExportPlanning.resolveOutputFolder(
+            sourceURL: samplePhoto,
+            isHDR: true,
+            settings: settings,
+            sdrFormat: .jpeg,
+            hdrFormat: .jpegGainMap
+        )
+        #expect(hdrFolder.lastPathComponent == "Edited_JPEG_HDR_Gain_Map")
+    }
+
+    @Test("create_mission detects conflicts across all supported metadata fields")
+    func createMissionIdempotencyChecksExtendedMetadataFields() throws {
+        let root = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let missionFile = root.appendingPathComponent("mission_plans.json")
+        let teamDir = root.appendingPathComponent("teams", isDirectory: true)
+        let photoDir = root.appendingPathComponent("shoot", isDirectory: true)
+        try FileManager.default.createDirectory(at: photoDir, withIntermediateDirectories: true)
+
+        let auth = makeStore()
+        try auth.addRoot(photoDir)
+        try auth.setEnabled(true)
+        var cfg = try auth.load()
+        cfg.allowsPlanningMutations = true
+        try auth.save(cfg)
+
+        let teams = MCPTeamLibrary(authorizationStore: auth, resolveDirectory: { teamDir }, resolveReviewDirectory: { teamDir })
+        let planning = MCPPlanningLibrary(authorizationStore: auth, teamLibrary: teams, resolveStorageURL: { missionFile })
+        let tools = MCPFoundationTools(authorizationStore: auth, teamLibrary: teams, planningLibrary: planning)
+
+        let missionID = UUID().uuidString.lowercased()
+        let baseArgs: [String: MCPJSONValue] = [
+            "missionID": .string(missionID),
+            "title": .string("Press Briefing"),
+            "startDate": .string("2026-12-26T10:00:00Z"),
+            "endDate": .string("2026-12-26T12:00:00Z"),
+            "metadata": .object([
+                "credit": .string("Agency A"),
+                "countryCode": .string("NOR"),
+            ]),
+        ]
+        let created = try structured(tools.callTool(name: "create_mission", arguments: baseArgs))
+        #expect(created["created"] == .bool(true))
+
+        var conflictingArgs = baseArgs
+        conflictingArgs["metadata"] = .object([
+            "credit": .string("Agency B"),
+            "countryCode": .string("NOR"),
+        ])
+        let code = try errorCode(tools.callTool(name: "create_mission", arguments: conflictingArgs))
+        #expect(code == "mission_already_exists")
+    }
 }
 
 private extension MCPJSONValue {

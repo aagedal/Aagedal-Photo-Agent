@@ -1011,7 +1011,19 @@ nonisolated struct MCPPlanningLibrary: Sendable {
             && a.metadata.description == b.metadata.description
             && a.metadata.keywords == b.metadata.keywords
             && a.metadata.city == b.metadata.city
+            && a.metadata.sublocation == b.metadata.sublocation
+            && a.metadata.provinceState == b.metadata.provinceState
+            && a.metadata.country == b.metadata.country
+            && a.metadata.countryCode == b.metadata.countryCode
             && a.metadata.event == b.metadata.event
+            && a.metadata.jobId == b.metadata.jobId
+            && a.metadata.credit == b.metadata.credit
+            && a.metadata.copyright == b.metadata.copyright
+            && a.metadata.creator == b.metadata.creator
+            && a.metadata.instructions == b.metadata.instructions
+            && a.metadata.source == b.metadata.source
+            && a.metadata.latitude == b.metadata.latitude
+            && a.metadata.longitude == b.metadata.longitude
     }
 
     static func missionRevision(for mission: PlannedMission) throws -> String {

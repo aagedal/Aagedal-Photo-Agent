@@ -4183,6 +4183,9 @@ struct ContentView: View {
         // Capture the pane that started the sign so the final refresh targets it.
         let browserViewModel = browserViewModel
         let liveDevelopURL = liveDevelopImageURL
+        let liveDevelopActiveVersionID = liveDevelopURL.flatMap {
+            DevelopVersionFlushCoordinator.shared.activeVersionID(for: $0)
+        }
         renderExportTask = Task {
             defer { renderExportTask = nil }
             let urls = selected.map(\.url)
@@ -4196,7 +4199,8 @@ struct ContentView: View {
                     into: &metadataByURL,
                     urls: urls,
                     inMemory: browserViewModel.currentCameraRawSettings,
-                    liveDevelopImageURL: liveDevelopURL
+                    liveDevelopImageURL: liveDevelopURL,
+                    liveDevelopIsNamedVersion: liveDevelopActiveVersionID != nil
                 )
             } catch is CancellationError {
                 // Release the export gate, or every later Export/Save As/Sign is a no-op.
@@ -4692,15 +4696,28 @@ struct ContentView: View {
     }
 
     private func revealTabFolderInSidebar(_ url: URL) {
-        if navigationSplitViewVisibility != .all {
+        let wasCollapsed = (navigationSplitViewVisibility != .all)
+        if wasCollapsed {
             navigationSplitViewVisibility = .all
+            Task { @MainActor in
+                // Allow NavigationSplitView to expand and lay out the sidebar ScrollView
+                // before scrolling and starting the transient highlight timer.
+                try? await Task.sleep(for: .milliseconds(250))
+                sidebarViewModel.revealFolderInSidebar(
+                    url,
+                    locations: sidebarLocations,
+                    includeFavorites: true,
+                    highlight: true
+                )
+            }
+        } else {
+            sidebarViewModel.revealFolderInSidebar(
+                url,
+                locations: sidebarLocations,
+                includeFavorites: true,
+                highlight: true
+            )
         }
-        sidebarViewModel.revealFolderInSidebar(
-            url,
-            locations: sidebarLocations,
-            includeFavorites: true,
-            highlight: true
-        )
     }
 
     @ViewBuilder
@@ -5439,7 +5456,8 @@ struct ContentView: View {
                     into: &metadataByURL,
                     urls: urls,
                     inMemory: browserViewModel.currentCameraRawSettings,
-                    liveDevelopImageURL: liveDevelopURL
+                    liveDevelopImageURL: liveDevelopURL,
+                    liveDevelopIsNamedVersion: liveDevelopActiveVersionID != nil
                 )
                 if editVersionsMode == .allVersions {
                     catalogsByURL = await EditExportPipeline.loadExactVersionCatalogs(for: urls)
@@ -5623,11 +5641,13 @@ struct ContentView: View {
             }
             if exportedBesideOriginals {
                 browserViewModel.refreshCurrentFolderIfNeeded()
-            } else {
-                // Files went into one or more sub-folders — surface each in the sidebar tree.
-                for outputFolder in createdOutputFolders where outputFolder != folderURL {
-                    sidebarViewModel.revealExportedSubfolder(outputFolder)
-                }
+            }
+            // Any files written into sub-folders (including secondary Advanced Export outputs)
+            // should also be surfaced in the sidebar tree.
+            let sourceFolderPath = folderURL.standardizedFileURL.path
+            for outputFolder in createdOutputFolders
+            where outputFolder.standardizedFileURL.path != sourceFolderPath {
+                sidebarViewModel.revealExportedSubfolder(outputFolder)
             }
 
             let copyFailures = await failureTracker.metadataCopyFailures
