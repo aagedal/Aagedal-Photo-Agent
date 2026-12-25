@@ -11,6 +11,32 @@
         <!-- New release items are inserted here by scripts/release.sh. -->
 
         <item>
+            <title>Version 3.0.0-beta.13</title>
+            <sparkle:channel>beta</sparkle:channel>
+            <pubDate>Sat, 26 Dec 2026 00:02:18 +0100</pubDate>
+            <sparkle:version>752</sparkle:version>
+            <sparkle:shortVersionString>3.0.0-beta.13</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
+            <sparkle:minimumAutoupdateVersion>740</sparkle:minimumAutoupdateVersion>
+            <description><![CDATA[
+                <ul>
+                    <li>Upgraded Develop masking with smoother brush/eraser strokes, improved luminance-range feathering (fixing low-feather pixelation and mask overlays), collapsible Luminance Range controls, better highlight recovery, zoomed interaction fixes, and per-image RAW decode override.</li>
+                    <li>Export all Named Develop Versions or mark a Default version for export, with faster JPEG XL high-resolution decoding and direct EXIF/technical metadata reads.</li>
+                    <li>Expanded local MCP automation with folder browsing plus gated Planning, Auto Draft, Ingest, and Export tools, native review views, and hardened path authorization and cancellation.</li>
+                    <li>Organize now defaults startup to Organize while safely pre-selecting your last edited/reviewed photo, adds Show in Sidebar to tab context menus, and speeds up sidebar subfolder refreshes.</li>
+                    <li>Updated bundled FFmpeg to 9.1 ("Gauss") with Whisper 9.1 JSON support, retuned Auto Draft face highlight protection, and fixed broad Develop, Compare, Export, Backup, C2PA, XMP, and MCP issues.</li>
+                </ul>
+            ]]></description>
+            <enclosure
+                url="https://github.com/aagedal/Aagedal-Photo-Agent/releases/download/3.0.0-beta.13/Aagedal-Photo-Agent-3.0.0-beta.13.dmg"
+                sparkle:version="752"
+                sparkle:shortVersionString="3.0.0-beta.13"
+                sparkle:edSignature="YDVWzvRVKQBMqVDngc9iRQyWg+X9psW9Nb78UbQddQiLNFi69M5eqfoAPgAZYgMGEsb1Kfs0DWBZputuPa5/DA=="
+                length="272995020"
+                type="application/octet-stream" />
+        </item>
+
+        <item>
             <title>Version 3.0.0-beta.12</title>
             <sparkle:channel>beta</sparkle:channel>
             <pubDate>Thu, 24 Dec 2026 16:31:29 +0100</pubDate>
