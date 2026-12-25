@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -21,6 +22,10 @@ struct BrowserPaneContainer: View {
     /// Opens a sub-folder from a pane's sub-folder bar or empty-folder suggestion through
     /// the window's editor-commit gate.
     var openSubfolder: ((BrowserPaneID, URL) -> Void)? = nil
+    /// Reveals a tab's folder in the Organize left sidebar (opening the sidebar if collapsed).
+    var revealInSidebar: ((URL) -> Void)? = nil
+    /// Reveals a tab's folder in Finder.
+    var revealInFinder: ((URL) -> Void)? = nil
 
     @State private var drag = BrowserPaneDragState()
 
@@ -32,7 +37,9 @@ struct BrowserPaneContainer: View {
             selectFileVisibility: selectFileVisibility,
             closeTab: closeTab,
             openDroppedFolder: openDroppedFolder,
-            openSubfolder: openSubfolder
+            openSubfolder: openSubfolder,
+            revealInSidebar: revealInSidebar,
+            revealInFinder: revealInFinder
         )
         // Always the same view path, so adding the first tab or closing the last extra one
         // keeps the primary's grid (scroll position, snapshot) instead of rebuilding it.
@@ -62,6 +69,8 @@ struct BrowserPaneLayoutContext {
     let closeTab: ((BrowserPaneID) -> Void)?
     let openDroppedFolder: ((BrowserPaneID, [NSItemProvider]) -> Bool)?
     let openSubfolder: ((BrowserPaneID, URL) -> Void)?
+    let revealInSidebar: ((URL) -> Void)?
+    let revealInFinder: ((URL) -> Void)?
 }
 
 // MARK: - Drag state
@@ -556,6 +565,30 @@ private struct BrowserPaneTab: View {
             context.drag.tabFrames[$0.key] = $0.frame
         }
         .help(pane.currentFolderURL?.path ?? "Empty tab — click a folder in the sidebar to open it here")
+        .contextMenu {
+            if let folderURL = pane.currentFolderURL {
+                if let revealInSidebar = context.revealInSidebar {
+                    Button("Show in Sidebar") {
+                        revealInSidebar(folderURL)
+                    }
+                }
+                Button("Reveal in Finder") {
+                    if let revealInFinder = context.revealInFinder {
+                        revealInFinder(folderURL)
+                    } else {
+                        NSWorkspace.shared.activateFileViewerSelecting([folderURL])
+                    }
+                }
+                if canClose {
+                    Divider()
+                }
+            }
+            if canClose {
+                Button("Close Tab") {
+                    if let closeTab = context.closeTab { closeTab(id) } else { context.panes.close(id) }
+                }
+            }
+        }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Tab \(title)")
         .accessibilityAddTraits(isFront ? [.isButton, .isSelected] : .isButton)

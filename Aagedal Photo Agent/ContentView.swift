@@ -637,6 +637,10 @@ struct ContentView: View {
                     pane.followRelocatedFolder(from: oldURL, to: newURL)
                 }
             }
+            vm.onSubfoldersDiscovered = { [weak panesModel, weak vm] folderURL, discovered in
+                guard let primary = panesModel?.primary, primary !== vm else { return }
+                primary.noteDiscoveredSubfolders(discovered, for: folderURL)
+            }
         }
         configureWithPanes(browser)
         panesModel.configurePane = configureWithPanes
@@ -2831,7 +2835,9 @@ struct ContentView: View {
                             panes.activate(paneID)
                             pane.loadFolder(url: subfolder, revealInSidebar: true)
                         }
-                    }
+                    },
+                    revealInSidebar: revealTabFolderInSidebar,
+                    revealInFinder: revealInFinder
                 )
                 .frame(minWidth: 300, maxWidth: .infinity, maxHeight: .infinity)
                 .onKeyPress("m") {
@@ -3743,7 +3749,10 @@ struct ContentView: View {
                     // The row appears once its parent's expansion renders; scroll on the next turn.
                     Task { @MainActor in
                         withAnimation(.easeInOut(duration: 0.2)) {
-                            proxy.scrollTo(SidebarFolderRowIdentity(tree: .locations, url: request.url))
+                            proxy.scrollTo(
+                                SidebarFolderRowIdentity(tree: request.tree, url: request.url),
+                                anchor: .center
+                            )
                         }
                     }
                 }
@@ -3890,15 +3899,24 @@ struct ContentView: View {
         }
         .frame(minWidth: 180)
         .task {
-            // Keep the sidebar's subfolder lists in sync with disk: favorites and
-            // their (expandable) subfolders are cached on first expand and would
-            // otherwise never reflect folders created/renamed externally. The
-            // sweep only re-reads what's already visible and leaves selection and
-            // expansion untouched. Cancels automatically when the sidebar goes away.
+            // Keep the sidebar's subfolder lists in sync with disk: favorites, locations,
+            // expanded folders, and open tab folders are synced periodically and whenever
+            // the app regains focus, always against the sidebar-owning primary pane.
             while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(10))
-                browserViewModel.refreshExpandedSubfolders()
+                try? await Task.sleep(for: .seconds(4))
+                let activeFolders = panes.panes.compactMap(\.currentFolderURL)
+                sidebarViewModel.refreshExpandedSubfolders(
+                    locations: sidebarLocations,
+                    activeFolders: activeFolders
+                )
             }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            let activeFolders = panes.panes.compactMap(\.currentFolderURL)
+            sidebarViewModel.refreshExpandedSubfolders(
+                locations: sidebarLocations,
+                activeFolders: activeFolders
+            )
         }
     }
 
@@ -4307,7 +4325,7 @@ struct ContentView: View {
                 browserViewModel.refreshCurrentFolderIfNeeded()
             } else if let outputFolder = lastOutputFolder, outputFolder != folderURL {
                 // Files went into a sub-folder — surface it in the sidebar tree.
-                browserViewModel.revealExportedSubfolder(outputFolder)
+                sidebarViewModel.revealExportedSubfolder(outputFolder)
             }
 
             let copyFailures = await failureTracker.metadataCopyFailures
@@ -4514,7 +4532,7 @@ struct ContentView: View {
         // Load scope for browse mode (edit mode posts its own notification)
         loadBrowseScopeImage(for: image)
 
-        if let cached = technicalInspectorState.technicalMetadataCache[image.url] {
+        if let cached = technicalInspectorState.cachedMetadata(for: image.url) {
             technicalInspectorState.technicalMetadata = cached
             return
         }
@@ -4550,7 +4568,7 @@ struct ContentView: View {
                   browserViewModel.selectedImages.first?.url == url else {
                 if technicalMetadataRequestID == requestID,
                    browserViewModel.selectedImages.first?.url == url {
-                    technicalInspectorState.technicalMetadataCache[url] = fast
+                    technicalInspectorState.storeMetadata(fast, for: url)
                 }
                 return
             }
@@ -4559,7 +4577,7 @@ struct ContentView: View {
             let merged = fast.hasCameraInfo
                 ? fast.mergingTechnicalExtras(from: exifMeta)
                 : fast.mergingCameraFields(from: exifMeta)
-            technicalInspectorState.technicalMetadataCache[url] = merged
+            technicalInspectorState.storeMetadata(merged, for: url)
             technicalInspectorState.technicalMetadata = merged
         }
     }
@@ -4671,6 +4689,18 @@ struct ContentView: View {
 
     private func revealInFinder(_ url: URL) {
         NSWorkspace.shared.activateFileViewerSelecting([url])
+    }
+
+    private func revealTabFolderInSidebar(_ url: URL) {
+        if navigationSplitViewVisibility != .all {
+            navigationSplitViewVisibility = .all
+        }
+        sidebarViewModel.revealFolderInSidebar(
+            url,
+            locations: sidebarLocations,
+            includeFavorites: true,
+            highlight: true
+        )
     }
 
     @ViewBuilder
@@ -4977,11 +5007,11 @@ struct ContentView: View {
                     browser.refreshCurrentFolderIfNeeded()
                 }
                 for subfolder in outputFolders where subfolder != folderURL {
-                    browser.revealExportedSubfolder(subfolder)
+                    sidebarViewModel.revealExportedSubfolder(subfolder)
                 }
             } else {
                 for subfolder in outputFolders {
-                    browser.revealExportedSubfolder(subfolder)
+                    sidebarViewModel.revealExportedSubfolder(subfolder)
                 }
             }
 
@@ -5228,11 +5258,11 @@ struct ContentView: View {
                     browser.refreshCurrentFolderIfNeeded()
                 }
                 for subfolder in destinationFolders where subfolder != folderURL {
-                    browser.revealExportedSubfolder(subfolder)
+                    sidebarViewModel.revealExportedSubfolder(subfolder)
                 }
             } else {
                 for subfolder in destinationFolders {
-                    browser.revealExportedSubfolder(subfolder)
+                    sidebarViewModel.revealExportedSubfolder(subfolder)
                 }
             }
 
@@ -5375,11 +5405,34 @@ struct ContentView: View {
         // Capture the pane that started the export so the final refresh targets it.
         let browserViewModel = browserViewModel
         let liveDevelopURL = liveDevelopImageURL
+        let liveDevelopActiveVersionID = liveDevelopURL.flatMap {
+            DevelopVersionFlushCoordinator.shared.activeVersionID(for: $0)
+        }
+        let editVersionsMode = EditedImageRenderer.currentEditVersionsMode
+        let shouldFlushDevelop = (mainViewMode == .editing)
         renderExportTask = Task {
             defer { renderExportTask = nil }
             let failureTracker = MetadataFailureTracker()
 
+            if shouldFlushDevelop {
+                let flushOutcome = await DevelopVersionFlushCoordinator.shared.flush(
+                    .export,
+                    allowingBackedUpPrimary: false
+                )
+                guard !Task.isCancelled else {
+                    isRenderingEditedFolder = false
+                    return
+                }
+                if case .failed(let message) = flushOutcome {
+                    isRenderingEditedFolder = false
+                    browserViewModel.errorMessage = "Could not save Develop changes before export: \(message)"
+                    return
+                }
+            }
+
             var metadataByURL: [URL: IPTCMetadata]
+            var catalogsByURL: [URL: DevelopVersionCatalog] = [:]
+            var persistedPrimaryByURL: [URL: CameraRawSettings?] = [:]
             do {
                 metadataByURL = try await browserViewModel.metadataReadService.readBatchFullMetadata(urls: urls)
                 try await EditExportPipeline.resolveCameraRaw(
@@ -5388,6 +5441,14 @@ struct ContentView: View {
                     inMemory: browserViewModel.currentCameraRawSettings,
                     liveDevelopImageURL: liveDevelopURL
                 )
+                if editVersionsMode == .allVersions {
+                    catalogsByURL = await EditExportPipeline.loadExactVersionCatalogs(for: urls)
+                    try Task.checkCancellation()
+                    for (url, catalog) in catalogsByURL where !catalog.versions.isEmpty {
+                        let saved = await EditExportPipeline.loadSavedDevelopState(url)
+                        persistedPrimaryByURL[url] = saved.persisted
+                    }
+                }
             } catch is CancellationError {
                 // Release the export gate, or every later Export/Save As/Sign is a no-op.
                 isRenderingEditedFolder = false
@@ -5402,41 +5463,71 @@ struct ContentView: View {
             var failureCount = 0
             var renderFailures: [(job: Int, failure: BatchOperationResult.Failure)] = []
             var exportedURLs: [(job: Int, url: URL)] = []
-            var lastOutputFolder: URL?
+            var createdOutputFolders: [URL] = []
 
-            // One job per photo and export configuration, in the order they were run before.
+            let resolvedSettingsByURL = Dictionary(
+                urls.map { ($0, metadataByURL[$0]?.cameraRaw) },
+                uniquingKeysWith: { first, _ in first }
+            )
+            let variantsByURL = EditExportPipeline.resolveExportVariants(
+                for: urls,
+                resolvedSettingsByURL: resolvedSettingsByURL,
+                persistedPrimaryByURL: persistedPrimaryByURL,
+                catalogsByURL: catalogsByURL,
+                mode: editVersionsMode,
+                liveDevelopImageURL: liveDevelopURL,
+                liveDevelopActiveVersionID: liveDevelopActiveVersionID
+            )
+
+            // One job per photo, edit version variant, and export configuration.
             struct ExportJob {
                 let url: URL
                 let cameraRaw: CameraRawSettings?
                 let configuration: AdvancedExportConfiguration?
+                let versionName: String?
+                let filenameSuffix: String
                 let isSecondary: Bool
                 let outputFolder: URL
                 var failureDisplayName: String {
-                    isSecondary ? "\(url.lastPathComponent) (Secondary)" : url.lastPathComponent
+                    var parts: [String] = []
+                    if let versionName { parts.append(versionName) }
+                    if isSecondary { parts.append("Secondary") }
+                    guard !parts.isEmpty else { return url.lastPathComponent }
+                    return "\(url.lastPathComponent) (\(parts.joined(separator: ", ")))"
                 }
             }
             var jobs: [ExportJob] = []
             for url in urls {
-                let cameraRaw = metadataByURL[url]?.cameraRaw
-                let isHDR = cameraRaw?.hdrEditMode == 1
-                for (configurationIndex, configuration) in exportConfigurations.enumerated() {
-                    let isSecondary = configurationIndex > 0
-                    jobs.append(ExportJob(
-                        url: url,
-                        cameraRaw: cameraRaw,
-                        configuration: configuration,
-                        isSecondary: isSecondary,
-                        outputFolder: EditedImageRenderer.resolveOutputFolder(
-                            sourceURL: url,
-                            rootFolder: folderURL,
-                            isHDR: isHDR,
-                            formatPrefix: isSecondary ? "Edited_Secondary" : "Edited",
-                            askedFolder: askedFolders[configurationIndex],
-                            configuration: configuration
-                        )
-                    ))
+                let variants = variantsByURL[url] ?? [ExportVersionVariant(
+                    versionName: nil,
+                    filenameSuffix: "",
+                    cameraRaw: metadataByURL[url]?.cameraRaw
+                )]
+                for variant in variants {
+                    let isHDR = variant.cameraRaw?.hdrEditMode == 1
+                    for (configurationIndex, configuration) in exportConfigurations.enumerated() {
+                        let isSecondary = configurationIndex > 0
+                        let combinedSuffix = variant.filenameSuffix + (isSecondary ? " Secondary" : "")
+                        jobs.append(ExportJob(
+                            url: url,
+                            cameraRaw: variant.cameraRaw,
+                            configuration: configuration,
+                            versionName: variant.versionName,
+                            filenameSuffix: combinedSuffix,
+                            isSecondary: isSecondary,
+                            outputFolder: EditedImageRenderer.resolveOutputFolder(
+                                sourceURL: url,
+                                rootFolder: folderURL,
+                                isHDR: isHDR,
+                                formatPrefix: isSecondary ? "Edited_Secondary" : "Edited",
+                                askedFolder: askedFolders[configurationIndex],
+                                configuration: configuration
+                            )
+                        ))
+                    }
                 }
             }
+            renderExportTotal = jobs.count
 
             // Create every output folder before rendering starts, so photos rendering side by
             // side never race on the same folder. A folder that can't be created fails its jobs.
@@ -5445,7 +5536,7 @@ struct ContentView: View {
             for job in jobs where !Task.isCancelled && checkedFolders.insert(job.outputFolder.path).inserted {
                 do {
                     _ = try await ExportDirectoryService.shared.ensureDirectory(at: job.outputFolder)
-                    lastOutputFolder = job.outputFolder
+                    createdOutputFolders.append(job.outputFolder)
                 } catch {
                     browserViewModel.errorMessage = "Failed to create \(job.outputFolder.lastPathComponent) folder: \(error.localizedDescription)"
                     folderErrors[job.outputFolder.path] = error
@@ -5459,7 +5550,7 @@ struct ContentView: View {
             // into one folder) run in order, so the numbering matches the job order.
             let width = ExportBatchScheduler.width(forOutputNames: jobs.map { job in
                 job.outputFolder.appendingPathComponent(
-                    job.url.deletingPathExtension().lastPathComponent + (job.isSecondary ? " Secondary" : "")).path
+                    job.url.deletingPathExtension().lastPathComponent + job.filenameSuffix).path
             })
             await ExportBatchScheduler.run(
                 count: Task.isCancelled ? 0 : jobs.count,
@@ -5480,7 +5571,7 @@ struct ContentView: View {
                             writeEngine: writeEngine,
                             failureTracker: failureTracker,
                             configuration: job.configuration,
-                            outputFilenameSuffix: job.isSecondary ? " Secondary" : "",
+                            outputFilenameSuffix: job.filenameSuffix,
                             collisionPolicy: .appendNumber
                         ))
                     } catch {
@@ -5516,15 +5607,27 @@ struct ContentView: View {
             renderEditedFolderFailureCount = failureCount
             isRenderingEditedFolder = false
 
+            // Drop any technical metadata cached while exported files were being finalized.
+            for outputURL in exportedURLsInOrder {
+                technicalInspectorState.invalidateMetadata(for: outputURL)
+            }
+            if browserViewModel.selectedImageIDs.count == 1,
+               let selectedURL = browserViewModel.selectedImages.first?.url,
+               exportedURLsInOrder.contains(where: { $0.standardizedFileURL == selectedURL.standardizedFileURL }) {
+                loadTechnicalMetadata()
+            }
+
             // Files written next to the originals land in the current folder — refresh to show them.
             let exportedBesideOriginals = exportConfigurations.contains {
                 ($0?.locationMode ?? EditedImageRenderer.currentLocationMode) == .sameAsOriginal
             }
             if exportedBesideOriginals {
                 browserViewModel.refreshCurrentFolderIfNeeded()
-            } else if let outputFolder = lastOutputFolder, outputFolder != folderURL {
-                // Files went into a sub-folder — surface it in the sidebar tree.
-                browserViewModel.revealExportedSubfolder(outputFolder)
+            } else {
+                // Files went into one or more sub-folders — surface each in the sidebar tree.
+                for outputFolder in createdOutputFolders where outputFolder != folderURL {
+                    sidebarViewModel.revealExportedSubfolder(outputFolder)
+                }
             }
 
             let copyFailures = await failureTracker.metadataCopyFailures
@@ -5544,7 +5647,7 @@ struct ContentView: View {
                 title: "Export",
                 outcome: outcome,
                 successCount: successCount,
-                totalCount: urls.count * exportConfigurations.count,
+                totalCount: jobs.count,
                 failures: renderFailuresInOrder,
                 copyFailureFilenames: copyFailures,
                 overlayFailureFilenames: overlayFailures,
@@ -5837,7 +5940,7 @@ struct ContentViewModifiers: ViewModifier {
                 faceRecognitionViewModel.pruneWarmFolderCache(keeping: openFolders)
                 if browserViewModel.selectedImageIDs.count == 1,
                    let selectedURL = browserViewModel.selectedImages.first?.url,
-                   let cached = technicalInspectorState.technicalMetadataCache[selectedURL] {
+                   let cached = technicalInspectorState.cachedMetadata(for: selectedURL) {
                     technicalInspectorState.technicalMetadata = cached
                 } else {
                     technicalInspectorState.technicalMetadata = nil
@@ -5903,7 +6006,7 @@ struct ContentViewModifiers: ViewModifier {
                 // sidecar tree otherwise only builds child lists on first manual expand).
                 guard completed else { return }
                 for folder in ftpViewModel.renderedUploadedFolders {
-                    browserViewModel.revealExportedSubfolder(folder)
+                    panes.primary.revealExportedSubfolder(folder)
                 }
             }
     }
@@ -6099,9 +6202,42 @@ private final class MainWindowHeightBox {
 /// fast/merged metadata updates don't re-evaluate `ContentView.body` or the sidebar folder tree.
 @Observable
 final class SidebarTechnicalInspectorState {
+    private struct FileStamp: Equatable {
+        let fileSize: Int?
+        let modificationDate: Date?
+    }
+
     var technicalMetadata: TechnicalMetadata?
     var c2paValidation: C2PAValidationResult?
     @ObservationIgnored var technicalMetadataCache: [URL: TechnicalMetadata] = [:]
+    @ObservationIgnored private var technicalMetadataStamps: [URL: FileStamp] = [:]
+
+    func cachedMetadata(for url: URL) -> TechnicalMetadata? {
+        guard let metadata = technicalMetadataCache[url] else { return nil }
+        if let cachedStamp = technicalMetadataStamps[url] {
+            let currentStamp = Self.fileStamp(for: url)
+            guard cachedStamp == currentStamp else {
+                invalidateMetadata(for: url)
+                return nil
+            }
+        }
+        return metadata
+    }
+
+    func storeMetadata(_ metadata: TechnicalMetadata, for url: URL) {
+        technicalMetadataCache[url] = metadata
+        technicalMetadataStamps[url] = Self.fileStamp(for: url)
+    }
+
+    func invalidateMetadata(for url: URL) {
+        technicalMetadataCache.removeValue(forKey: url)
+        technicalMetadataStamps.removeValue(forKey: url)
+    }
+
+    private static func fileStamp(for url: URL) -> FileStamp {
+        let values = try? url.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey])
+        return FileStamp(fileSize: values?.fileSize, modificationDate: values?.contentModificationDate)
+    }
 
     /// Keeps cached technical metadata for folders still open in any browser pane so
     /// switching between visible split panes stays instant without unbounded memory growth.
@@ -6110,8 +6246,12 @@ final class SidebarTechnicalInspectorState {
         technicalMetadataCache = technicalMetadataCache.filter { url, _ in
             openFolders.contains(url.deletingLastPathComponent().standardizedFileURL)
         }
+        technicalMetadataStamps = technicalMetadataStamps.filter { url, _ in
+            technicalMetadataCache[url] != nil
+        }
         if technicalMetadataCache.count > maxEntries {
             technicalMetadataCache.removeAll(keepingCapacity: true)
+            technicalMetadataStamps.removeAll(keepingCapacity: true)
         }
     }
 }
