@@ -167,7 +167,16 @@ nonisolated struct AdvancedExportLoupeRenderer: Sendable {
         let options: [CIImageOption: Any] = request.item.isHDR
             ? [.expandToHDR: true, .toneMapHDRtoSDR: false, .applyOrientationProperty: true]
             : [.applyOrientationProperty: true]
-        guard let encoded = CIImage(contentsOf: request.outputURL, options: options) else {
+        let encoded: CIImage
+        if FullScreenImageCache.isJPEGXL(request.outputURL),
+           let jxl = FullScreenImageCache.loadJPEGXLCIImageWithOrientation(
+               from: request.outputURL,
+               maxPixelSize: nil
+           ) {
+            encoded = jxl.image
+        } else if let loaded = CIImage(contentsOf: request.outputURL, options: options) {
+            encoded = loaded
+        } else {
             throw EditedImageRenderer.RenderError.unreadableImage
         }
         let exportImage = try EditedImageRenderer.makeLoupeCrop(

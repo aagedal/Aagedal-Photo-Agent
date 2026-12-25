@@ -2155,6 +2155,10 @@ final class FullScreenImageCache: @unchecked Sendable {
     nonisolated static func loadHDRPreviewWithOrientation(
         from url: URL, maxPixelSize: CGFloat
     ) -> (image: CIImage, orientation: Int)? {
+        if isJPEGXL(url),
+           let jxl = loadJPEGXLCIImageWithOrientation(from: url, maxPixelSize: maxPixelSize) {
+            return jxl
+        }
         // Read the tag first so it reflects the same bytes the decode below bakes in.
         let orientation = fileEXIFOrientation(at: url)
         var options: [CIImageOption: Any] = [
@@ -2279,11 +2283,14 @@ final class FullScreenImageCache: @unchecked Sendable {
             targetSize = maxPixelSize
         }
 
-        let options: [CFString: Any] = [
+        var options: [CFString: Any] = [
             kCGImageSourceThumbnailMaxPixelSize: targetSize,
             kCGImageSourceCreateThumbnailFromImageAlways: true,
             kCGImageSourceCreateThumbnailWithTransform: true,
         ]
+        if isJPEGXL(url) {
+            options[kCGImageSourceShouldCacheImmediately] = true
+        }
         let candidate = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
         let image = isRawFile(url)
             ? rawPreviewFallback(candidate: candidate, from: url, requiredSize: targetSize)
@@ -2460,6 +2467,10 @@ final class FullScreenImageCache: @unchecked Sendable {
     nonisolated static func loadHDRFullResolutionWithOrientation(
         from url: URL
     ) -> (image: CIImage, orientation: Int)? {
+        if isJPEGXL(url),
+           let jxl = loadJPEGXLCIImageWithOrientation(from: url, maxPixelSize: nil) {
+            return jxl
+        }
         let orientation = fileEXIFOrientation(at: url)
         var options: [CIImageOption: Any] = [
             .applyOrientationProperty: true,
@@ -2469,6 +2480,50 @@ final class FullScreenImageCache: @unchecked Sendable {
             options[.expandToHDR] = true
         }
         guard let ciImage = CIImage(contentsOf: url, options: options) else { return nil }
+        return (ciImage, orientation)
+    }
+
+    nonisolated static func isJPEGXL(_ url: URL) -> Bool {
+        url.pathExtension.lowercased() == "jxl"
+    }
+
+    /// Single-pass ImageIO decode for JPEG XL wrapped in a `CIImage`.
+    ///
+    /// `CIImage(contentsOf:)` evaluates JPEG XL per Core Image render tile, re-decoding the full
+    /// JXL codestream repeatedly across tiles (~15–22× slower on high-res lossy and 16-bit
+    /// lossless files). Materializing a single `CGImage` via `CGImageSourceCreateThumbnailAtIndex`
+    /// with `kCGImageSourceShouldCacheImmediately` decodes once while preserving 16-bit depth,
+    /// HDR transfer curves (HLG/PQ), and EXIF orientation.
+    nonisolated static func loadJPEGXLCIImageWithOrientation(
+        from url: URL,
+        maxPixelSize: CGFloat?
+    ) -> (image: CIImage, orientation: Int)? {
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
+        let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any]
+        let orientation = props?[kCGImagePropertyOrientation] as? Int ?? 1
+        let nativeMax: CGFloat
+        if let pw = props?[kCGImagePropertyPixelWidth] as? Int,
+           let ph = props?[kCGImagePropertyPixelHeight] as? Int {
+            nativeMax = CGFloat(max(pw, ph))
+        } else {
+            nativeMax = 32000
+        }
+        let targetSize: CGFloat
+        if let maxPixelSize, maxPixelSize > 0, nativeMax > maxPixelSize * 1.5 {
+            targetSize = maxPixelSize
+        } else {
+            targetSize = nativeMax
+        }
+        let options: [CFString: Any] = [
+            kCGImageSourceThumbnailMaxPixelSize: targetSize,
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceShouldCacheImmediately: true,
+        ]
+        guard let cgImage = CGImageSourceCreateThumbnailAtIndex(
+            source, 0, options as CFDictionary
+        ) else { return nil }
+        let ciImage = CIImage(cgImage: cgImage, options: [.toneMapHDRtoSDR: false])
         return (ciImage, orientation)
     }
 
