@@ -4,6 +4,25 @@ All notable user-visible changes are documented here. Signed, notarized DMGs are
 
 ## Unreleased
 
+## 3.0.0-beta.13 — 2026-12-25
+
+This thirteenth public beta continues 3.0 testing. See [known limitations](docs/limitations-3.0.md). Back up application data and test with copies of photos: this beta replaces the stable app and shares its data locations, and older versions may not understand data written by 3.0.
+
+### Highlights
+
+- Upgraded Develop masking with smoother brush/eraser strokes, improved luminance-range feathering (fixing low-feather pixelation and mask overlays), collapsible Luminance Range controls, better highlight recovery, zoomed interaction fixes, and per-image RAW decode override.
+- Export all Named Develop Versions or mark a Default version for export, with faster JPEG XL high-resolution decoding and direct EXIF/technical metadata reads.
+- Expanded local MCP automation with folder browsing plus gated Planning, Auto Draft, Ingest, and Export tools, native review views, and hardened path authorization and cancellation.
+- Organize now defaults startup to Organize while safely pre-selecting your last edited/reviewed photo, adds Show in Sidebar to tab context menus, and speeds up sidebar subfolder refreshes.
+- Updated bundled FFmpeg to 9.1 ("Gauss") with Whisper 9.1 JSON support, retuned Auto Draft face highlight protection, and fixed broad Develop, Compare, Export, Backup, C2PA, XMP, and MCP issues.
+
+### Changes since 3.0.0-beta.12
+
+- Develop masking, highlight recovery & versioned export (#153, #154, #155, #156): adds per-image RAW decode override, collapsible Luminance Range controls, Default version and All Versions export modes, smoother odds-accumulated brush/eraser strokes, improved mask overlay previews, and fixed low-feather luminance mask pixelation; fixes Metal `smoothstep` edge ordering UB in `stampBrush`, feathered luminance-mask overlay texture/UV handling for muted, multi-mask, and cropped views, `flushActiveDevelopVersion` export backup gating, empty active Named Version export inheritance, `adoptPromotedPrimaryCameraRaw` XMP baseline advancement after "Make Main Edit…", linked masks, redaction materialization, overlay cleanup, and Develop slider flush on photo/layer switch.
+- JPEG XL performance, Organize startup & sidebar navigation (#155, #156): speeds up JPEG XL high-resolution decoding and EXIF/technical metadata reads (`TechnicalMetadata.fromImageIO`); defaults app startup to Organize while safely pre-selecting the last edited/reviewed image; adds "Show in Sidebar" to Organize tab context menus and speeds up subfolder discovery/refresh; fixes trailing-slash URL cache/expansion desynchronization, stale parent refresh on explicit reveal, collapsed-sidebar reveal timing, and revealing secondary export subfolders when primary exports beside originals.
+- Expanded MCP automation & review workflows (#154, #155): adds folder content browsing (`list_folder_contents`), Planning CRUD/suggestions, read-only Auto Draft previews, Ingest preflight/planning, and Export planning/settings alongside native Settings approval views; hardens output-directory symlink/alias checks and default `customSubfolderName` sanitization, HDR Gain Map export folder naming (`Edited_JPEG_HDR_Gain_Map`), `MissionPlanStore` external-change serialization, full 17-field `create_mission` idempotency checks, `open_*_review` linked-operation handling, cooperative cancellation and operation finalization, off-main-thread Ingest EXIF/ledger work, MCP team library durability, and socket/schema cleanup.
+- Bundled FFmpeg 9.1, Auto Draft & stability fixes (#154): updates bundled FFmpeg to 9.1 ("Gauss") with Whisper 9.1 JSON word-detail support, retunes Auto Draft face highlight guard and bright-wall ceiling for the deferred exposure shoulder, and fixes Compare, Export, Video, Backup, slider, shortcut, hover cursor, C2PA PKCS#12 import, XMP GPS/linked-AI parsing, and bookmark retention issues.
+
 ## 3.0.0-beta.12 — 2026-12-24
 
 This twelfth public beta continues 3.0 testing. See [known limitations](docs/limitations-3.0.md). Back up application data and test with copies of photos: this beta replaces the stable app and shares its data locations, and older versions may not understand data written by 3.0.
