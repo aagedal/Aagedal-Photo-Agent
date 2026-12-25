@@ -18,6 +18,9 @@ nonisolated final class AutomationOperationRegistry: Sendable {
         case voiceTranscription = "voice_transcription"
         case iptcPatch = "iptc_patch"
         case iptcDraft = "iptc_draft"
+        case autoDraft = "auto_draft"
+        case ingest = "ingest"
+        case export = "export"
     }
     enum Outcome: String, Codable, Sendable {
         case verified, failed, cancelled, partialUncertain, recoveryRequired, stale

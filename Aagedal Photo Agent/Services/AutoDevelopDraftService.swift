@@ -388,7 +388,7 @@ nonisolated struct AutoDevelopDraftService: Sendable {
         guard isValidAnalysisExtent(sourceImage.extent) else { return nil }
         var working = sourceImage
         if let existingSettings, existingSettings.crop?.isEffectiveCrop == true {
-            working = CameraRawApproximation.applyCrop(
+            working = CameraRawCropApplier.applyCrop(
                 to: working,
                 originalExtent: working.extent,
                 settings: existingSettings,
