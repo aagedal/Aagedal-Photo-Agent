@@ -1859,4 +1859,102 @@ extension MetadataBatchSelectionTests {
             selectedHavePendingSidecars: true
         ))
     }
+
+    @Test("Explicit Write button label reflects actual write destination (XMP only for all-RAW selections)")
+    @MainActor
+    func explicitWriteButtonLabelMatchesDestination() {
+        let raw = URL(fileURLWithPath: "/tmp/frame.arw")
+        let jpeg = URL(fileURLWithPath: "/tmp/frame.jpg")
+
+        #expect(MetadataPanel.explicitWriteButtonLabel(for: [raw]) == "Write metadata to XMP sidecar")
+        #expect(MetadataPanel.explicitWriteButtonLabel(for: [jpeg]) == "Write metadata to image")
+        #expect(MetadataPanel.explicitWriteButtonLabel(for: [raw, jpeg]) == "Write metadata to image")
+        #expect(MetadataPanel.explicitWriteButtonLabel(for: []) == "Write metadata to image")
+    }
+
+    @Test("Fill Empty Fields returns false and leaves editor clean when every template field is already populated")
+    func fillEmptyTemplateNoOpReturnsFalse() async throws {
+        let folder = try makeFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let url = try makeJPEG(in: folder, name: "filled.jpg")
+        try await write(IPTCMetadata(title: "Existing headline", city: "Oslo"), to: url)
+
+        let model = MetadataViewModel(readService: SwiftExifReadService(), writeEngine: SwiftExifWriteEngine())
+        model.loadMetadata(for: [ImageFile(url: url)], folderURL: folder)
+        try await waitForSingleLoad(model)
+
+        let applied = model.applyTemplateFields(["title": "Template headline", "city": "Bergen"], mode: .fillEmpty)
+        #expect(!applied)
+        #expect(!model.hasUnpersistedEditorChanges)
+        #expect(model.editingMetadata.title == "Existing headline")
+        #expect(model.editingMetadata.city == "Oslo")
+    }
+
+    @Test("Explicit Write button presentation hides in automatic non-C2PA modes and shows orange force-embed for C2PA JPEGs")
+    @MainActor
+    func explicitWriteButtonPresentationCoversC2PAAndAutomaticModes() {
+        let raw = URL(fileURLWithPath: "/tmp/frame.arw")
+        let jpeg = URL(fileURLWithPath: "/tmp/frame.jpg")
+
+        // Automatic modes for non-C2PA photos hide the Write button (save confirmation indicator is shown instead).
+        #expect(MetadataPanel.explicitWriteButtonPresentation(
+            mode: .writeToFile, commitsToHistorySidecarOnly: false,
+            selectedHavePendingSidecars: false, selectedURLs: [jpeg], hasC2PANonRaw: false
+        ) == .hidden)
+        #expect(MetadataPanel.explicitWriteButtonPresentation(
+            mode: .writeToXMPSidecar, commitsToHistorySidecarOnly: false,
+            selectedHavePendingSidecars: false, selectedURLs: [raw], hasC2PANonRaw: false
+        ) == .hidden)
+
+        // History Only / Caption / pending drafts for non-C2PA photos show the standard button.
+        #expect(MetadataPanel.explicitWriteButtonPresentation(
+            mode: .historyOnly, commitsToHistorySidecarOnly: false,
+            selectedHavePendingSidecars: false, selectedURLs: [jpeg], hasC2PANonRaw: false
+        ) == .standard(label: "Write metadata to image"))
+        #expect(MetadataPanel.explicitWriteButtonPresentation(
+            mode: .writeToXMPSidecar, commitsToHistorySidecarOnly: true,
+            selectedHavePendingSidecars: false, selectedURLs: [raw], hasC2PANonRaw: false
+        ) == .standard(label: "Write metadata to XMP sidecar"))
+
+        // C2PA-protected non-RAW images show the orange danger force-embed icon in sidecar/history modes.
+        #expect(MetadataPanel.explicitWriteButtonPresentation(
+            mode: .writeToXMPSidecar, commitsToHistorySidecarOnly: false,
+            selectedHavePendingSidecars: false, selectedURLs: [jpeg], hasC2PANonRaw: true
+        ) == .c2paForceEmbed)
+        #expect(MetadataPanel.explicitWriteButtonPresentation(
+            mode: .historyOnly, commitsToHistorySidecarOnly: false,
+            selectedHavePendingSidecars: true, selectedURLs: [jpeg], hasC2PANonRaw: true
+        ) == .c2paForceEmbed)
+        // Simple mode (.writeToFile) already embeds directly into C2PA images without ceremony.
+        #expect(MetadataPanel.explicitWriteButtonPresentation(
+            mode: .writeToFile, commitsToHistorySidecarOnly: false,
+            selectedHavePendingSidecars: false, selectedURLs: [jpeg], hasC2PANonRaw: true
+        ) == .hidden)
+    }
+
+    @Test("Automatic XMP commit bumps save confirmation counter and keeps C2PA force-embed available")
+    func automaticXMPCommitBumpsSaveConfirmationAndAllowsC2PAForceEmbed() async throws {
+        let folder = try makeFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let url = try makeJPEG(in: folder, name: "c2pa.jpg")
+        try await write(IPTCMetadata(title: "Original"), to: url)
+
+        var file = ImageFile(url: url)
+        file.hasC2PA = true
+        let model = MetadataViewModel(readService: SwiftExifReadService(), writeEngine: SwiftExifWriteEngine())
+        model.loadMetadata(for: [file], folderURL: folder)
+        try await waitForSingleLoad(model)
+        let beforeCount = model.metadataSaveConfirmationCount
+        #expect(!model.canForceEmbedC2PAMetadata(knownC2PAURLs: [url]))
+
+        model.editingMetadata.title = "Updated in XMP"
+        model.markChanged()
+        var commitResult: MetadataCommitResult?
+        model.commitEditsReportingResult(mode: .writeToXMPSidecar) { commitResult = $0 }
+        let result = try await waitForCommit { commitResult }
+        #expect(result == .succeeded)
+        #expect(model.metadataSaveConfirmationCount == beforeCount + 1)
+        #expect(model.lastSavedDestinationDescription == "Saved to XMP sidecar")
+        #expect(model.canForceEmbedC2PAMetadata(knownC2PAURLs: [url]))
+    }
 }

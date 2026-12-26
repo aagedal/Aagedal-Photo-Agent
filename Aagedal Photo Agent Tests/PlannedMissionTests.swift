@@ -1600,4 +1600,34 @@ struct PlannedMissionTests {
         #expect(!MissionClipDragCreationSession.isSpaceRepositionKeyDown(keyCode: 49, modifiers: [.option]))
         #expect(!MissionClipDragCreationSession.isSpaceRepositionKeyDown(keyCode: 53, modifiers: []))
     }
+
+    @Test("Post-drag Space grace window suppresses buffered bare Space without swallowing modified chords or text typing")
+    func postDragSpaceKeyDownSuppression() {
+        // Buffered bare Space during grace window is suppressed.
+        #expect(MissionClipDragCreationSession.shouldSuppressPostDragSpaceKeyDown(
+            keyCode: 49, modifiers: [], isRepeat: false, isSpaceKeyHeld: false, inGraceWindow: true, isEditingText: false
+        ))
+        // Held Space repeat after grace window is still suppressed until keyUp.
+        #expect(MissionClipDragCreationSession.shouldSuppressPostDragSpaceKeyDown(
+            keyCode: 49, modifiers: [], isRepeat: true, isSpaceKeyHeld: true, inGraceWindow: false, isEditingText: false
+        ))
+        // Fresh bare Space after grace window passes through.
+        #expect(!MissionClipDragCreationSession.shouldSuppressPostDragSpaceKeyDown(
+            keyCode: 49, modifiers: [], isRepeat: false, isSpaceKeyHeld: true, inGraceWindow: false, isEditingText: false
+        ))
+        // Modified Space chords (e.g. Cmd+Space / Opt+Space / Ctrl+Space) are never swallowed even during grace window.
+        #expect(!MissionClipDragCreationSession.shouldSuppressPostDragSpaceKeyDown(
+            keyCode: 49, modifiers: [.command], isRepeat: false, isSpaceKeyHeld: true, inGraceWindow: true, isEditingText: false
+        ))
+        #expect(!MissionClipDragCreationSession.shouldSuppressPostDragSpaceKeyDown(
+            keyCode: 49, modifiers: [.option], isRepeat: false, isSpaceKeyHeld: false, inGraceWindow: true, isEditingText: false
+        ))
+        #expect(!MissionClipDragCreationSession.shouldSuppressPostDragSpaceKeyDown(
+            keyCode: 49, modifiers: [.control], isRepeat: false, isSpaceKeyHeld: false, inGraceWindow: true, isEditingText: false
+        ))
+        // Space typed after focusing a text editor is never swallowed even during grace window.
+        #expect(!MissionClipDragCreationSession.shouldSuppressPostDragSpaceKeyDown(
+            keyCode: 49, modifiers: [], isRepeat: false, isSpaceKeyHeld: true, inGraceWindow: true, isEditingText: true
+        ))
+    }
 }
