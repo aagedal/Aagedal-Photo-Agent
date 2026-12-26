@@ -1983,7 +1983,7 @@ nonisolated struct AutoDevelopDraftService: Sendable {
             let subjMid: Float?
             let subjPeak95: Float?
             if useSubject {
-                let subjSorted = Self.evalSDRLumas(subjectSamples, lut: lut, isIdentityLUT: isIdentityLUT, hasHDRHeadroom: hasHDRHeadroom, isHDREditMode: isHDREditMode).sorted()
+                let subjSorted = Self.evalSDRLumas(subjectSamples, lut: lut, isIdentityLUT: isIdentityLUT, hasHDRHeadroom: hasHDRHeadroom, isHDREditMode: isHDREditMode, positiveEV: positiveEV).sorted()
                 subjMid = Self.percentileSorted(subjSorted, 0.50)
                 subjPeak95 = Self.percentileSorted(subjSorted, 0.95)
             } else {
@@ -2138,7 +2138,7 @@ nonisolated struct AutoDevelopDraftService: Sendable {
         // Backlit foreground subject (Advanced mode foreground vs background mask).
         let isBacklitForegroundSubject: Bool = {
             guard useForeground, backgroundPixels.count >= 24, let subjMid = initial.subjectMidLuma else { return false }
-            let bgLumas = Self.applyOutputTonemapIfNeeded(backgroundPixels, hasHDRHeadroom: hasHDRHeadroom)
+            let bgLumas = Self.applyOutputTonemapIfNeeded(backgroundPixels, hasHDRHeadroom: hasHDRHeadroom, isHDREditMode: isHDREditMode)
                 .map(Self.sdrLuma)
             let bgP85 = Self.percentile(bgLumas, 0.85)
             return subjMid < 0.32 && bgP85 > 0.72

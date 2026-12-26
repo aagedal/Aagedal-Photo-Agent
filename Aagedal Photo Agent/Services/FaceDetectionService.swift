@@ -1073,7 +1073,7 @@ nonisolated struct FaceDetectionService: Sendable {
         case 7: // Rotate 90° CW + flip horizontal (transverse)
             newWidth = height
             newHeight = width
-            transform = CGAffineTransform(rotationAngle: -.pi / 2).scaledBy(x: -1, y: 1).translatedBy(x: CGFloat(-newWidth), y: 0)
+            transform = CGAffineTransform(rotationAngle: -.pi / 2).scaledBy(x: -1, y: 1)
         case 8: // Rotate 90° CCW (image was stored rotated 90° CW)
             newWidth = height
             newHeight = width
@@ -1234,7 +1234,7 @@ nonisolated struct FaceDetectionService: Sendable {
         transform = transform.rotated(by: rotation)
         transform = transform.translatedBy(x: -p0.x, y: -p0.y)
 
-        let colorSpace = cgImage.colorSpace ?? CGColorSpaceCreateDeviceRGB()
+        let colorSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
         guard let context = CGContext(
             data: nil,
             width: outputSize,

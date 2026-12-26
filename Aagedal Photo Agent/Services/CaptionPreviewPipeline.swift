@@ -233,7 +233,7 @@ final class CaptionPreviewPipeline {
     private func finish(_ request: Request, task: Task<CGImage?, Never>, image: CGImage?) {
         guard !task.isCancelled else { return }
         if inFlight[request]?.task == task { inFlight[request] = nil }
-        guard let image else { return }
+        guard let image, !RedactionPlaceholderTracking.isPlaceholder(image) else { return }
         clock &+= 1
         entries[request] = Entry(request: request, image: image,
                                  cost: image.bytesPerRow * image.height, lastUse: clock)
