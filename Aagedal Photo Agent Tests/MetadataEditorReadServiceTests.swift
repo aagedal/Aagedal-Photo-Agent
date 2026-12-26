@@ -1725,12 +1725,12 @@ struct MetadataEditorReadServiceTests {
         }))
         let model = MetadataViewModel(
             readService: SwiftExifReadService(),
-            writeEngine: MetadataCleanupSuccessfulWriter(),
+            writeEngine: SwiftExifWriteEngine(),
             editorReadService: readBoundary
         )
         model.loadMetadata(for: [ImageFile(url: firstURL), ImageFile(url: secondURL)], folderURL: folder)
         let loadDeadline = ContinuousClock.now + .seconds(5)
-        while model.isLoading, ContinuousClock.now < loadDeadline {
+        while (model.isLoading || !model.selectedHavePendingSidecars), ContinuousClock.now < loadDeadline {
             try await Task.sleep(for: .milliseconds(10))
         }
         #expect(!model.isLoading)
