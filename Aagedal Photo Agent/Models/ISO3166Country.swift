@@ -24,6 +24,42 @@ nonisolated struct ISO3166Country: Identifiable, Hashable, Sendable {
 
     static let alpha3Codes = Set(all.map(\.alpha3))
 
+    nonisolated struct LocalizedEntry: Identifiable, Sendable {
+        let country: ISO3166Country
+        let displayName: String
+
+        var id: String { country.alpha3 }
+    }
+
+    private nonisolated final class LocalizedListCache: @unchecked Sendable {
+        private let lock = NSLock()
+        private var cachedLocaleID: String?
+        private var cachedEntries: [LocalizedEntry] = []
+
+        func entries(for locale: Locale) -> [LocalizedEntry] {
+            let identifier = locale.identifier
+            if let existing = lock.withLock({ cachedLocaleID == identifier ? cachedEntries : nil }) {
+                return existing
+            }
+            let built = ISO3166Country.all
+                .map { LocalizedEntry(country: $0, displayName: $0.localizedName(locale: locale)) }
+                .sorted { $0.displayName.localizedStandardCompare($1.displayName) == .orderedAscending }
+            lock.withLock {
+                cachedLocaleID = identifier
+                cachedEntries = built
+            }
+            return built
+        }
+    }
+
+    private static let localizedCache = LocalizedListCache()
+
+    /// Pre-sorted localized country entries cached per locale identifier so SwiftUI pickers
+    /// never perform thousands of ICU lookups and comparisons on every body evaluation.
+    static func sortedLocalizedEntries(locale: Locale = .current) -> [LocalizedEntry] {
+        localizedCache.entries(for: locale)
+    }
+
     static func normalizedAlpha3(_ value: String?) -> String? {
         guard let value else { return nil }
         let normalized = value.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()

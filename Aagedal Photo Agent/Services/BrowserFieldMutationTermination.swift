@@ -16,15 +16,15 @@ enum BrowserFieldMutationTermination {
     ) {
         let id = ObjectIdentifier(pane).hashValue
         // The quit flush waits for queued writes before the editor stages run.
-        flush.registerWait("fieldMutations-\(id)") { [weak pane] in
+        flush.registerWait("fieldMutations-\(id)", owner: pane) { [weak pane] in
             await pane?.waitForPendingFieldMutationWrites()
         }
         // "Saving Changes…": "Ratings/labels: 120 remaining".
-        flush.registerActivity("fieldMutationActivity-\(id)") { [weak pane] in
+        flush.registerActivity("fieldMutationActivity-\(id)", owner: pane) { [weak pane] in
             pane?.fieldMutationActivityDescription.map { [$0] } ?? []
         }
         // Quit warning: "A rating/label write is still running."
-        monitor.registerSource("fieldMutations-\(id)") { [weak pane] in
+        monitor.registerSource("fieldMutations-\(id)", owner: pane) { [weak pane] in
             pane?.hasFieldMutationWritesInFlight == true ? ["a rating/label write"] : []
         }
     }

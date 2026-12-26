@@ -1,6 +1,6 @@
 import Foundation
 
-struct PresetVariableInterpolator: Sendable {
+nonisolated struct PresetVariableInterpolator: Sendable {
     /// Resolves city and country for a coordinate; nil leaves the place tokens unresolved.
     typealias PlaceLookup = @Sendable (Double, Double) async -> (city: String, country: String)?
 

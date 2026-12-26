@@ -544,6 +544,30 @@ struct MCPExpandedCapabilitiesTests {
         let code = try errorCode(tools.callTool(name: "create_mission", arguments: conflictingArgs))
         #expect(code == "mission_already_exists")
     }
+
+    @Test("MCPIngestPreflight detects bidirectional and case-insensitive path overlap")
+    func ingestPathsOverlapBidirectionalAndCaseInsensitive() {
+        let library = URL(fileURLWithPath: "/tmp/Library")
+        let sub = URL(fileURLWithPath: "/tmp/library/2026-06-15")
+        let sibling = URL(fileURLWithPath: "/tmp/Library2")
+
+        #expect(MCPIngestPreflight.Options.pathsOverlap(source: library, destination: sub))
+        #expect(MCPIngestPreflight.Options.pathsOverlap(source: sub, destination: library))
+        #expect(MCPIngestPreflight.Options.pathsOverlap(source: library, destination: URL(fileURLWithPath: "/tmp/LIBRARY")))
+        #expect(!MCPIngestPreflight.Options.pathsOverlap(source: library, destination: sibling))
+    }
+
+    @Test("MCPIngestPreflight rejects traversal and absolute ledger destination paths")
+    func ingestLedgerPathSafety() {
+        #expect(MCPIngestPreflight.isSafeRelativeLedgerPath("2026-06-15/IMG_0001.JPG"))
+        #expect(MCPIngestPreflight.isSafeRelativeLedgerPath("IMG_0001.JPG"))
+        #expect(!MCPIngestPreflight.isSafeRelativeLedgerPath(""))
+        #expect(!MCPIngestPreflight.isSafeRelativeLedgerPath("/etc/passwd"))
+        #expect(!MCPIngestPreflight.isSafeRelativeLedgerPath("../outside.jpg"))
+        #expect(!MCPIngestPreflight.isSafeRelativeLedgerPath("2026/../../outside.jpg"))
+        #expect(!MCPIngestPreflight.isSafeRelativeLedgerPath("2026\\file.jpg"))
+        #expect(!MCPIngestPreflight.isSafeRelativeLedgerPath("a//b.jpg"))
+    }
 }
 
 private extension MCPJSONValue {

@@ -75,6 +75,10 @@ nonisolated struct DescriptiveMetadataWriteBoundary: Sendable {
         XMPSidecarWriteSnapshot(data: xmpSidecarService.sidecarDataIfExists(for: sourceURL))
     }
 
+    nonisolated func xmpSidecarExists(for sourceURL: URL) -> Bool {
+        xmpSidecarService.sidecarExists(for: sourceURL)
+    }
+
     /// Writes one complete or partial descriptive record. Camera Raw settings are deliberately not
     /// taken from `metadata`: descriptive writes preserve the existing sidecar's develop block.
     func write(

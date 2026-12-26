@@ -99,13 +99,21 @@ final class AutomationNativeInvocationController {
                     let candidate = try AutomationNativeInvocationChannel.Listener(
                         directory: fixture?.socketDirectory ?? AutomationNativeInvocationChannel.defaultDirectory) { request in
                         if request.kind == .autoDraftReview {
-                            let store = try MCPAutoDraftReviewRequestStore(
-                                storageDirectory: MCPAutoDraftReviewRequestStore.defaultStorageDirectory())
+                            guard try facade.authorizationStore.load().isEnabled else {
+                                throw MCPAuthorizationError.disabled
+                            }
+                            let store = MCPAutoDraftReviewRequestStore(
+                                storageDirectory: try fixture?.rootURL.appendingPathComponent("auto-draft-review-requests", isDirectory: true)
+                                    ?? MCPAutoDraftReviewRequestStore.defaultStorageDirectory())
                             let record = try store.inspect(request.requestID, requestEpoch: request.requestEpoch)
                             if let opStr = record.operationID, let opID = UUID(uuidString: opStr) {
                                 return try .init(status: .linkedOperation, operationID: opID)
                             }
                             try store.checkFresh(record)
+                            for path in record.intent.canonicalPaths {
+                                let target = try facade.authorizationStore.authorizeExistingPath(path)
+                                guard !target.isDirectory else { throw MCPAutoDraftReviewRequestStore.Failure.invalidArguments }
+                            }
                             Task { @MainActor in
                                 let controller = AutomationNativeInvocationController.shared
                                 guard controller.generation == expected else { return }
@@ -114,13 +122,28 @@ final class AutomationNativeInvocationController {
                             return try .init(status: .reviewRequired)
                         }
                         if request.kind == .ingestReview {
-                            let store = try MCPIngestReviewRequestStore(
-                                storageDirectory: MCPIngestReviewRequestStore.defaultStorageDirectory())
+                            guard try facade.authorizationStore.load().isEnabled else {
+                                throw MCPAuthorizationError.disabled
+                            }
+                            let store = MCPIngestReviewRequestStore(
+                                storageDirectory: try fixture?.rootURL.appendingPathComponent("ingest-review-requests", isDirectory: true)
+                                    ?? MCPIngestReviewRequestStore.defaultStorageDirectory())
                             let record = try store.inspect(request.requestID, requestEpoch: request.requestEpoch)
                             if let opStr = record.operationID, let opID = UUID(uuidString: opStr) {
                                 return try .init(status: .linkedOperation, operationID: opID)
                             }
                             try store.checkFresh(record)
+                            let sourceTarget = try facade.authorizationStore.authorizeExistingPath(record.intent.options.sourcePath)
+                            let destTarget = try facade.authorizationStore.authorizeExistingPath(record.intent.options.destinationBasePath)
+                            guard sourceTarget.isDirectory, destTarget.isDirectory else {
+                                throw MCPIngestReviewRequestStore.Failure.invalidArguments
+                            }
+                            for backupPath in record.intent.options.backupDestinationPaths {
+                                let backupTarget = try facade.authorizationStore.authorizeExistingPath(backupPath)
+                                guard backupTarget.isDirectory else {
+                                    throw MCPIngestReviewRequestStore.Failure.invalidArguments
+                                }
+                            }
                             Task { @MainActor in
                                 let controller = AutomationNativeInvocationController.shared
                                 guard controller.generation == expected else { return }
@@ -129,13 +152,25 @@ final class AutomationNativeInvocationController {
                             return try .init(status: .reviewRequired)
                         }
                         if request.kind == .exportReview {
-                            let store = try MCPExportReviewRequestStore(
-                                storageDirectory: MCPExportReviewRequestStore.defaultStorageDirectory())
+                            guard try facade.authorizationStore.load().isEnabled else {
+                                throw MCPAuthorizationError.disabled
+                            }
+                            let store = MCPExportReviewRequestStore(
+                                storageDirectory: try fixture?.rootURL.appendingPathComponent("export-review-requests", isDirectory: true)
+                                    ?? MCPExportReviewRequestStore.defaultStorageDirectory())
                             let record = try store.inspect(request.requestID, requestEpoch: request.requestEpoch)
                             if let opStr = record.operationID, let opID = UUID(uuidString: opStr) {
                                 return try .init(status: .linkedOperation, operationID: opID)
                             }
                             try store.checkFresh(record)
+                            for path in record.intent.canonicalPaths {
+                                let target = try facade.authorizationStore.authorizeExistingPath(path)
+                                guard !target.isDirectory else { throw MCPExportReviewRequestStore.Failure.invalidArguments }
+                            }
+                            if let destPath = record.intent.settings.destinationPath {
+                                let destTarget = try facade.authorizationStore.authorizeExistingPath(destPath)
+                                guard destTarget.isDirectory else { throw MCPExportReviewRequestStore.Failure.invalidArguments }
+                            }
                             Task { @MainActor in
                                 let controller = AutomationNativeInvocationController.shared
                                 guard controller.generation == expected else { return }

@@ -23,14 +23,20 @@ child = None
 def stop(signum, frame):
     # Include yt-dlp's FFmpeg and pip children in cancellation; inherited pipes
     # must not keep the Swift process boundary waiting after Python exits.
+    # Keep the timeout strictly shorter than Process+Async's 2s SIGKILL escalation
+    # so children are forcibly killed before Swift terminates Python.
     signal.signal(signal.SIGTERM, signal.SIG_IGN)
     os.killpg(os.getpgrp(), signal.SIGTERM)
     if child is not None:
         child.terminate()
         try:
-            child.wait(timeout=3)
+            child.wait(timeout=1.0)
         except subprocess.TimeoutExpired:
             child.kill()
+            try:
+                child.wait(timeout=0.5)
+            except subprocess.TimeoutExpired:
+                pass
     raise WebDownloadCancelled("Web download cancelled or timed out")
 
 

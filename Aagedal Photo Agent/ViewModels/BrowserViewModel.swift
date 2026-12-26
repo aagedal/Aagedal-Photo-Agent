@@ -794,6 +794,10 @@ final class BrowserViewModel {
         metadataReviewMutationPreparationTask?.cancel()
         autoDevelopBatchTask?.cancel()
         missionContextLoadTask?.cancel()
+        sidebarRevealTask?.cancel()
+        sidebarHighlightClearTask?.cancel()
+        thumbnailScalePersistTask?.cancel()
+        pendingStatusRefreshTask?.cancel()
     }
 
     var selectedImages: [ImageFile] { selectedImagesCache }
@@ -2616,8 +2620,8 @@ final class BrowserViewModel {
         let urls = Array(pendingMetadataURLs)
         pendingMetadataURLs.removeAll()
         pendingMetadataDrainTask?.cancel()
-        pendingMetadataDrainTask = Task {
-            await loadBasicMetadata(for: urls)
+        pendingMetadataDrainTask = Task { [weak self] in
+            await self?.loadBasicMetadata(for: urls)
         }
     }
 

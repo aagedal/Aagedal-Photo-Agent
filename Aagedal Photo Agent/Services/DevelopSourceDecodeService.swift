@@ -113,11 +113,15 @@ actor DevelopSourceDecodeService {
         from url: URL,
         maxPixelSize: CGFloat,
         decodeProfile: RAWDecodeProfile? = nil
-    ) -> CIImage? {
+    ) -> FullScreenImageCache.RAWDecodeResult? {
         guard !Task.isCancelled,
               let result = rawDecoder(url, true, maxPixelSize, decodeProfile),
               !Task.isCancelled else { return nil }
-        return FullScreenImageCache.downsample(result.image, maxPixelSize: maxPixelSize)
+        return FullScreenImageCache.RAWDecodeResult(
+            image: FullScreenImageCache.downsample(result.image, maxPixelSize: maxPixelSize),
+            neutralTemperature: result.neutralTemperature,
+            neutralTint: result.neutralTint
+        )
     }
 
     /// Serial actor isolation is intentional here. CIRAWFilter can retain hundreds of MiB while

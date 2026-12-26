@@ -76,6 +76,7 @@ struct FTPService: Sendable {
     /// after a complete transfer, so a hot folder never ingests a truncated image (see
     /// `performUpload`). Returns what the upload learned about the server's rename support.
     @discardableResult
+    @concurrent
     nonisolated func uploadFile(
         localURL: URL,
         connection: FTPConnection,
@@ -401,6 +402,7 @@ struct FTPService: Sendable {
     /// Uploads create a missing remote folder (`--ftp-create-dirs`), so when only the folder
     /// can't be entered the server root is listed instead; if that works the test passes and
     /// the returned note says so. Returns `nil` when the configured folder itself listed.
+    @concurrent
     nonisolated func testConnection(
         connection: FTPConnection,
         password: String,

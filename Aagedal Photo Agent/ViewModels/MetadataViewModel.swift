@@ -6248,14 +6248,19 @@ final class MetadataViewModel {
             let urls = selectedURLs
             let folderURL = currentFolderURL
             let hadPendingDrafts = selectedHavePendingSidecars
+            let generationBeforeBatch = writeTaskGeneration
             writeMetadata()
             // The batch write folds its change into each pending draft; writing those drafts
             // completes them, matching the single-photo Write (which writes and clears its draft).
             // Chain onto `writeTask` so `waitForPendingWrites()` (quit flush, folder switch,
             // export) awaits the follow-up pending-draft write as well.
-            guard hadPendingDrafts, let folderURL else { return }
+            guard hadPendingDrafts, let folderURL, writeTaskGeneration != generationBeforeBatch else { return }
             let batchWrite = writeTask
+            // Replacing `writeTask` advances the generation, so `writeMetadata()`'s own defer no
+            // longer owns `isSaving`; this wrapper must clear it when it is still the latest write.
+            let wrapperGeneration = writeTaskGeneration + 1
             writeTask = Task { @MainActor in
+                defer { if self.writeTaskGeneration == wrapperGeneration { self.isSaving = false } }
                 await batchWrite?.value
                 guard saveError == nil, currentFolderURL == folderURL else { return }
                 // The caller confirmed the C2PA warning before an explicit Write.

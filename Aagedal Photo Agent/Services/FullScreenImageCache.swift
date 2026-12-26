@@ -319,6 +319,13 @@ final class FullScreenImageCache: @unchecked Sendable {
         let orientation: Int?
         let renderToken: String?
         let isEdited: Bool
+
+        init(url: URL, orientation: Int?, renderToken: String?, isEdited: Bool) {
+            self.url = url.standardizedFileURL
+            self.orientation = orientation
+            self.renderToken = renderToken
+            self.isEdited = isEdited
+        }
     }
 
     nonisolated struct FullResCacheKey: Hashable, Sendable {
@@ -1225,15 +1232,16 @@ final class FullScreenImageCache: @unchecked Sendable {
     }
 
     nonisolated private func removePrefetchTasksLocked(for url: URL) -> [Task<Void, Never>] {
-        revokedPrefetchURLs.insert(url)
+        let standardized = url.standardizedFileURL
+        revokedPrefetchURLs.insert(standardized)
         var removed: [Task<Void, Never>] = []
-        let keysToRemove = prefetchTasks.keys.filter { $0.url == url }
+        let keysToRemove = prefetchTasks.keys.filter { $0.url == standardized }
         for key in keysToRemove {
             if let task = prefetchTasks.removeValue(forKey: key) {
                 removed.append(task.task)
             }
         }
-        let preparationKeys = prefetchPreparationTasks.keys.filter { $0.url == url }
+        let preparationKeys = prefetchPreparationTasks.keys.filter { $0.url == standardized }
         for key in preparationKeys {
             if let task = prefetchPreparationTasks.removeValue(forKey: key) { removed.append(task.task) }
         }
@@ -1318,7 +1326,7 @@ final class FullScreenImageCache: @unchecked Sendable {
             return cached
         }
         let preparations = lock.withLock {
-            prefetchPreparationTasks.filter { $0.key.url == url && $0.key.isEdited == isEdited }.values.map(\.task)
+            prefetchPreparationTasks.filter { $0.key.url == key.url && $0.key.isEdited == isEdited }.values.map(\.task)
         }
         for preparation in preparations {
             guard !Task.isCancelled else { return nil }
@@ -1386,24 +1394,24 @@ final class FullScreenImageCache: @unchecked Sendable {
     /// decode for a different photo, also drops queued prefetch work for `targetURL` itself so the
     /// foreground decode starts immediately on its own worker instead of stalling behind stale work.
     nonisolated func prioritizeForegroundNavigation(to targetURL: URL) {
-        let dropQueuedTarget = prefetchRenderWorker.isOccupiedByDifferentURL(than: targetURL)
+        let standardizedTarget = targetURL.standardizedFileURL
+        let dropQueuedTarget = prefetchRenderWorker.isOccupiedByDifferentURL(than: standardizedTarget)
         let tasksToCancel = lock.withLock { () -> [Task<Void, Never>] in
             var toCancel: [Task<Void, Never>] = Array(warmEditedTasks.values)
             warmEditedTasks.removeAll()
 
-            let prefetchKeys = prefetchTasks.keys.filter { dropQueuedTarget || $0.url != targetURL }
+            let prefetchKeys = prefetchTasks.keys.filter { dropQueuedTarget || $0.url != standardizedTarget }
             for key in prefetchKeys {
                 if let request = prefetchTasks.removeValue(forKey: key) {
                     toCancel.append(request.task)
                 }
             }
-            let preparationKeys = prefetchPreparationTasks.keys.filter { dropQueuedTarget || $0.url != targetURL }
+            let preparationKeys = prefetchPreparationTasks.keys.filter { dropQueuedTarget || $0.url != standardizedTarget }
             for key in preparationKeys {
                 if let request = prefetchPreparationTasks.removeValue(forKey: key) {
                     toCancel.append(request.task)
                 }
             }
-            let standardizedTarget = targetURL.standardizedFileURL
             if let fg = foregroundEditedTask, fg.key.url != standardizedTarget {
                 foregroundEditedTask = nil
                 toCancel.append(fg.task)
@@ -2337,8 +2345,13 @@ final class FullScreenImageCache: @unchecked Sendable {
     ) -> CGImage? {
         resolvedRAWPreview(candidate: candidate, requiredSize: requiredSize) {
             cacheLogger.info("RAW preview below requested size for \(url.lastPathComponent): \(candidate?.width ?? 0)x\(candidate?.height ?? 0), requested \(requiredSize); decoding sensor pixels")
-            guard let raw = loadRAWImage(from: url, draftMode: false, maxPixelSize: requiredSize, decodeProfile: .camera),
-                  !Task.isCancelled else { return nil }
+            guard let raw = loadRAWImage(
+                from: url,
+                draftMode: false,
+                maxPixelSize: requiredSize,
+                decodeProfile: .camera,
+                extendedDynamicRangeAmount: 0.0
+            ), !Task.isCancelled else { return nil }
             let image = downsample(raw.image, maxPixelSize: requiredSize)
             return CameraRawApproximation.createDisplayCGImage(image, from: image.extent)
         }
@@ -2433,7 +2446,8 @@ final class FullScreenImageCache: @unchecked Sendable {
         from url: URL,
         draftMode: Bool = false,
         maxPixelSize: CGFloat? = nil,
-        decodeProfile: RAWDecodeProfile? = nil
+        decodeProfile: RAWDecodeProfile? = nil,
+        extendedDynamicRangeAmount: Float = 2.0
     ) -> RAWDecodeResult? {
         guard let rawFilter = CIRAWFilter(imageURL: url) else {
             cacheLogger.info("CIRAWFilter unsupported for \(url.lastPathComponent), falling back")
@@ -2445,7 +2459,8 @@ final class FullScreenImageCache: @unchecked Sendable {
             AppDefaults.store.string(forKey: UserDefaultsKeys.rawDecodeProfile) ?? "") ?? .camera
         guard let result = RAWSourceDecoder.decode(rawFilter, draftMode: draftMode,
             maxPixelSize: maxPixelSize, nativeLongestSide: nativeLongestSide(of: url),
-            profile: profile, decoderPreference: decoderPreference) else {
+            profile: profile, decoderPreference: decoderPreference,
+            extendedDynamicRangeAmount: extendedDynamicRangeAmount) else {
             cacheLogger.warning("CIRAWFilter outputImage/state unavailable for \(url.lastPathComponent)")
             return nil
         }

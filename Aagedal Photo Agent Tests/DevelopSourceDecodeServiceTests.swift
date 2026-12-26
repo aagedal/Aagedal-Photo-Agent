@@ -29,6 +29,8 @@ struct DevelopSourceDecodeServiceTests {
         let results = await [first, second]
 
         #expect(results.allSatisfy { $0 != nil })
+        #expect(results[0]?.neutralTemperature == Float("clean-feed.arw".count))
+        #expect(results[1]?.neutralTemperature == Float("develop-precache.arw".count))
         #expect(probe.callCount == 2)
         #expect(probe.maximumConcurrentCalls == 1)
         #expect(probe.draftModes == [true, true])

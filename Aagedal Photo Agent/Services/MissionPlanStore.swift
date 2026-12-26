@@ -64,10 +64,33 @@ actor MissionPlanPersistenceService {
             .appendingPathComponent("mission_plans.json")
     }
 
+    /// Acquires the cross-process folder flock shared with `MCPPlanningLibrary`, retrying briefly
+    /// on transient contention and failing closed rather than clobbering `mission_plans.json`.
+    private func acquireFolderReservation(at directory: URL) throws -> MCPProcessReservationLease {
+        let maxAttempts = 20
+        for attempt in 0..<maxAttempts {
+            do {
+                return try MCPProcessReservation.acquireFolder(directory)
+            } catch let error as MCPProcessReservationError where error == .busy && attempt + 1 < maxAttempts {
+                Thread.sleep(forTimeInterval: 0.015)
+            }
+        }
+        return try MCPProcessReservation.acquireFolder(directory)
+    }
+
     func load(from url: URL) -> MissionPlanLoadResult {
         let directory = url.deletingLastPathComponent()
-        let reservation = try? MCPProcessReservation.acquireFolder(directory)
-        defer { reservation?.release() }
+        guard FileManager.default.fileExists(atPath: url.path) else {
+            return .missing
+        }
+        let reservation: MCPProcessReservationLease
+        do {
+            reservation = try acquireFolderReservation(at: directory)
+        } catch {
+            missionPlanLog.error("Failed to reserve mission plans for read: \(error.localizedDescription, privacy: .private)")
+            return .failed(error.localizedDescription)
+        }
+        defer { reservation.release() }
         guard FileManager.default.fileExists(atPath: url.path) else {
             return .missing
         }
@@ -91,8 +114,8 @@ actor MissionPlanPersistenceService {
     ) throws {
         let directory = url.deletingLastPathComponent()
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        let reservation = try? MCPProcessReservation.acquireFolder(directory)
-        defer { reservation?.release() }
+        let reservation = try acquireFolderReservation(at: directory)
+        defer { reservation.release() }
         if backupUnreadableExistingFile, FileManager.default.fileExists(atPath: url.path) {
             let stamp = Int(Date().timeIntervalSince1970)
             let base = url.deletingPathExtension().lastPathComponent

@@ -1555,6 +1555,8 @@ struct MetadataPanel: View {
             )
         }
         .onDisappear {
+            commitDebounceTask?.cancel()
+            commitDebounceTask = nil
             programmaticFocusTask?.cancel()
             programmaticFocusTask = nil
             programmaticFocusRequest = nil
@@ -2847,17 +2849,7 @@ struct MetadataPanel: View {
                         commitEdits()
                     }
                 )) {
-                    Text("None").tag(nil as String?)
-                    if let current = viewModel.editingMetadata.countryCode,
-                       !ISO3166Country.isValidAlpha3(current) {
-                        Text("Unknown code (\(current))").tag(current as String?)
-                    }
-                    ForEach(ISO3166Country.all.sorted {
-                        $0.localizedName().localizedStandardCompare($1.localizedName()) == .orderedAscending
-                    }) { country in
-                        Text("\(country.localizedName()) (\(country.alpha3))")
-                            .tag(country.alpha3 as String?)
-                    }
+                    CountryCodePickerContent(currentCode: viewModel.editingMetadata.countryCode)
                 }
                 .pickerStyle(.menu)
                 .labelsHidden()
@@ -4804,5 +4796,22 @@ private final class SuggestionCandidateMemo {
             self.sources = sources
         }
         return result
+    }
+}
+
+/// Isolated country-code menu items backed by the locale-cached sorted list in `ISO3166Country`
+/// so typing in unrelated metadata fields never re-sorts 249 countries or runs thousands of ICU lookups.
+private struct CountryCodePickerContent: View {
+    let currentCode: String?
+
+    var body: some View {
+        Text("None").tag(nil as String?)
+        if let current = currentCode, !ISO3166Country.isValidAlpha3(current) {
+            Text("Unknown code (\(current))").tag(current as String?)
+        }
+        ForEach(ISO3166Country.sortedLocalizedEntries()) { entry in
+            Text("\(entry.displayName) (\(entry.country.alpha3))")
+                .tag(entry.country.alpha3 as String?)
+        }
     }
 }

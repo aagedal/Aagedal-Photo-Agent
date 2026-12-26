@@ -680,6 +680,10 @@ final class AnalysisWorkspaceModel {
 
     /// Waits only for the chained case and folder-map writes, never for a photo load (which may
     /// be hashing a file on a stalled volume). Termination uses this so Quit cannot hang.
+    var hasPendingTerminationWork: Bool {
+        saveTask != nil || folderMapSaveTask != nil || saveError != nil
+    }
+
     func flushPendingSaveChains() async {
         let pendingCaseSave = saveTask
         let pendingFolderMapSave = folderMapSaveTask

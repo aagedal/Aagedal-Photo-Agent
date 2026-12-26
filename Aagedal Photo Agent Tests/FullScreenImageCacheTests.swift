@@ -2232,4 +2232,29 @@ struct FullScreenZoomFullResCacheTests {
         )
         #expect(sample[0] > 1.2)
     }
+
+    @Test("Non-standardized prefetch URLs are evicted by invalidateEditedImage")
+    func nonStandardizedPrefetchURLEvictedOnInvalidate() async throws {
+        let rep = try #require(NSBitmapImageRep(
+            bitmapDataPlanes: nil, pixelsWide: 8, pixelsHigh: 8,
+            bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+            colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0
+        ))
+        let bitmap = try #require(rep.cgImage)
+        let cache = FullScreenImageCache()
+        let unstandardized = URL(fileURLWithPath: "/tmp/nonstandard/../nonstandard/photo.jpg")
+        let standardized = unstandardized.standardizedFileURL
+        let token = "tok-1"
+
+        _ = await cache.runTrackedPreCache(
+            for: unstandardized,
+            orientation: 1,
+            renderToken: token,
+            isEdited: true
+        ) { bitmap }
+
+        #expect(cache.cachedImage(for: standardized, orientation: 1, renderToken: token, isEdited: true) != nil)
+        cache.invalidateEditedImage(for: standardized)
+        #expect(cache.cachedImage(for: standardized, orientation: 1, renderToken: token, isEdited: true) == nil)
+    }
 }

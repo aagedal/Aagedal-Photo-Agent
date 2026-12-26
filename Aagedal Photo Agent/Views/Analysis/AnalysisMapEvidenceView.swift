@@ -140,10 +140,7 @@ struct AnalysisMapEvidenceView: View {
         _fieldOfViewBearing = State(initialValue: fieldOfView?.bearing ?? 0)
         _fieldOfViewAngle = State(initialValue: fieldOfView?.angle ?? 60)
         _fieldOfViewRangeMeters = State(initialValue: fieldOfView?.rangeMeters ?? 100)
-        _solarDay = State(initialValue: Self.calculateSolarDay(
-            overlay: mapState.solarOverlay,
-            location: mapState.investigationLocation
-        ))
+        _solarDay = State(initialValue: nil)
     }
 
     var body: some View {
@@ -220,6 +217,10 @@ struct AnalysisMapEvidenceView: View {
             moveMap(to: annotation.representativeCoordinate, preservingSpan: true)
         }
         .task {
+            solarDay = Self.calculateSolarDay(
+                overlay: mapState.solarOverlay,
+                location: mapState.investigationLocation
+            )
             onDraftCountChanged(annotationDraftCoordinates.count)
             mapAvailability.start()
             mapAvailability.checkImagery(

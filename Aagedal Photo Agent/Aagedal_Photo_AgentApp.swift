@@ -594,18 +594,36 @@ final class BackgroundOperationMonitor {
     var isImporting = false
     var isUploading = false
     var isRenderingForUpload = false
+    private struct SourceEntry {
+        let key: String
+        weak var owner: AnyObject?
+        let hasOwner: Bool
+        let activities: @MainActor () -> [String]
+    }
+
     /// Polled sources for work owned by window models (metadata batch writes, Person Shown
     /// writes, voice memo transcriptions, face scans). Each returns descriptions of what is
     /// running now, such as "a face scan".
-    private var sources: [(key: String, activities: @MainActor () -> [String])] = []
+    private var sources: [SourceEntry] = []
 
-    /// Registers (or replaces, by key) a source of running background work.
-    func registerSource(_ key: String, activities: @escaping @MainActor () -> [String]) {
+    /// Registers (or replaces, by key) a source of running background work. When `owner` is
+    /// provided, dead-owner entries are pruned automatically so closed tabs/panes never accumulate.
+    func registerSource(
+        _ key: String,
+        owner: AnyObject? = nil,
+        activities: @escaping @MainActor () -> [String]
+    ) {
+        pruneDeadSources()
         sources.removeAll { $0.key == key }
-        sources.append((key, activities))
+        sources.append(SourceEntry(key: key, owner: owner, hasOwner: owner != nil, activities: activities))
+    }
+
+    private func pruneDeadSources() {
+        sources.removeAll { $0.hasOwner && $0.owner == nil }
     }
 
     var activeOperations: [String] {
+        pruneDeadSources()
         var parts: [String] = []
         if isImporting { parts.append("an import") }
         if isUploading { parts.append("an upload") }

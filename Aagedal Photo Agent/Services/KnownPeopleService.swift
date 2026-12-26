@@ -3304,6 +3304,104 @@ final class KnownPeopleService {
         return results
     }
 
+    /// Runs `bestAutoMatches` off the main actor: reads a cold database snapshot through
+    /// `KnownPeopleDatabaseSnapshotReader` when no repair is needed, and executes the cosine
+    /// matching loop on a background utility task so post-scan matching never stalls UI frames.
+    func bestAutoMatchesAsync(
+        _ faces: [(id: UUID, featurePrintData: Data)],
+        queryProvenance: FaceEmbeddingProvenance = .current,
+        policy: MatchPolicy? = nil
+    ) async -> [UUID: KnownPersonMatch] {
+        guard !faces.isEmpty else { return [:] }
+        let resolvedPolicy = policy ?? currentAutoMatchPolicy()
+        let snapshot: KnownPeopleDatabase
+        if let cached = database {
+            snapshot = cached
+        } else if let root = try? await resolveDirectoryInBackground(),
+                  !Self.isReservedDestination(root),
+                  (AppDefaults.store.object(forKey: UserDefaultsKeys.knownPeopleEmbeddingVersion) as? Int)
+                      == FaceRecognitionDefaults.embeddingVersion,
+                  case .clean(let cleanDB) = await KnownPeopleDatabaseSnapshotReader.read(root: root) {
+            snapshot = cleanDB
+        } else {
+            snapshot = loadDatabase()
+        }
+        guard !snapshot.people.isEmpty else { return [:] }
+
+        return await Task.detached(priority: .utility) {
+            Self.computeBestAutoMatches(
+                faces,
+                in: snapshot,
+                queryProvenance: queryProvenance,
+                policy: resolvedPolicy
+            )
+        }.value
+    }
+
+    private nonisolated static func computeBestAutoMatches(
+        _ faces: [(id: UUID, featurePrintData: Data)],
+        in database: KnownPeopleDatabase,
+        queryProvenance: FaceEmbeddingProvenance,
+        policy: MatchPolicy
+    ) -> [UUID: KnownPersonMatch] {
+        var decodedByEmbeddingID: [UUID: [Float]] = [:]
+        var results: [UUID: KnownPersonMatch] = [:]
+
+        for face in faces {
+            guard let queryFP = EmbeddingCodec.decode(face.featurePrintData) else { continue }
+            var matches: [KnownPersonMatch] = []
+
+            for person in database.people {
+                var bestDistance: Float = .infinity
+                var bestEmbeddingID: UUID?
+
+                for embedding in person.embeddings {
+                    if let provenance = embedding.provenance {
+                        guard provenance == queryProvenance else { continue }
+                    } else if queryProvenance != .current || FaceRecognitionDefaults.embeddingVersion != 3 {
+                        continue
+                    }
+                    let personFP: [Float]
+                    if let cached = decodedByEmbeddingID[embedding.id] {
+                        personFP = cached
+                    } else if let decoded = EmbeddingCodec.decode(embedding.featurePrintData) {
+                        decodedByEmbeddingID[embedding.id] = decoded
+                        personFP = decoded
+                    } else {
+                        continue
+                    }
+                    guard let distance = EmbeddingCodec.cosineDistance(queryFP, personFP) else { continue }
+                    if distance < bestDistance {
+                        bestDistance = distance
+                        bestEmbeddingID = embedding.id
+                        if bestDistance < 0.05 { break }
+                    }
+                }
+
+                if let embeddingID = bestEmbeddingID, bestDistance < policy.threshold {
+                    let confidence = max(0, 1.0 - bestDistance)
+                    matches.append(KnownPersonMatch(
+                        person: person,
+                        confidence: confidence,
+                        matchedEmbeddingID: embeddingID
+                    ))
+                }
+            }
+
+            matches.sort { $0.confidence > $1.confidence }
+            guard let best = matches.first, best.confidence >= policy.minConfidence else {
+                continue
+            }
+            if let second = matches.dropFirst().first,
+               best.confidence - second.confidence < policy.minConfidenceGap {
+                continue
+            }
+            results[face.id] = best
+        }
+
+        return results
+    }
+
     /// Match multiple faces at once for efficiency.
     /// Loads the database once and reuses it for all faces, avoiding N redundant loads.
     /// Returns a dictionary mapping face IDs to their best match (if any).

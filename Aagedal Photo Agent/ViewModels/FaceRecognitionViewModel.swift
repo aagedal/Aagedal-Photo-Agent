@@ -2544,18 +2544,26 @@ final class FaceRecognitionViewModel {
             }
         }
 
-        // Secondary-lens prewarming can also persist the folder's face document after a scan.
-        // Drain it under the same reservation so no delayed face-data writer survives the barrier.
+        // Secondary-lens prewarming and folder face-data loads can also touch or reserve the
+        // folder's `.face_data` document. Drain them before Batch Rename acquires the folder lock.
         if faceData?.folderURL.standardizedFileURL == normalizedFolder {
             let prewarm = lensPrewarmTask
             prewarm?.cancel()
             await prewarm?.value
         }
 
-        // Face-name propagation writes the image and/or its XMP sidecar. Finish the task that
-        // existed when the reservation was acquired; new starts are refused while reserved.
-        let pendingMetadataWrite = metadataWriteTask
-        await pendingMetadataWrite?.value
+        let pendingLoad = faceDataLoadTask
+        pendingLoad?.cancel()
+        await pendingLoad?.value
+
+        // Face-name propagation writes the image and/or its XMP sidecar, and its tail schedules
+        // `faceDataPersistenceTask`. Drain both so no delayed `.face_data` writer or folder lock
+        // survives the rename barrier.
+        while let pendingMetadataWrite = metadataWriteTask {
+            await pendingMetadataWrite.value
+            if metadataWriteTask == pendingMetadataWrite { break }
+        }
+        await waitForCurrentFaceDataPersistence()
     }
 
     func endRenameQuiescence(in folderURL: URL) {
@@ -2578,7 +2586,7 @@ final class FaceRecognitionViewModel {
     /// If multiple groups match the same known person, they are merged together.
     /// Also records matches in knownPersonMatchByGroup for the "Replace Thumbnail" feature.
     private func applyKnownPeopleMatches() {
-        guard var data = faceData else { return }
+        guard let data = faceData else { return }
 
         let stats = KnownPeopleService.shared.getStatistics()
         guard stats.peopleCount > 0 else { return }
@@ -2591,17 +2599,22 @@ final class FaceRecognitionViewModel {
         }
 
         let batchMatches = KnownPeopleService.shared.bestAutoMatches(facesToMatch)
+        applyKnownPeopleMatchResults(batchMatches)
+    }
 
-        // Build a map: knownPersonID -> [groupIDs that matched this person]
-        var matchesByPerson: [UUID: [(groupID: UUID, confidence: Float)]] = [:]
+    private func applyKnownPeopleMatchResults(_ batchMatches: [UUID: KnownPersonMatch]) {
+        guard var data = faceData, !batchMatches.isEmpty else { return }
+
+        // Build a map: knownPersonID -> (name, [groupIDs that matched this person])
+        var matchesByPerson: [UUID: (name: String, groups: [(groupID: UUID, confidence: Float)])] = [:]
 
         for (groupID, bestMatch) in batchMatches {
             knownPersonMatchByGroup[groupID] = (personID: bestMatch.person.id, confidence: bestMatch.confidence)
 
             if matchesByPerson[bestMatch.person.id] == nil {
-                matchesByPerson[bestMatch.person.id] = []
+                matchesByPerson[bestMatch.person.id] = (name: bestMatch.person.name, groups: [])
             }
-            matchesByPerson[bestMatch.person.id]?.append((groupID: groupID, confidence: bestMatch.confidence))
+            matchesByPerson[bestMatch.person.id]?.groups.append((groupID: groupID, confidence: bestMatch.confidence))
         }
 
         // For each known person with matches, merge multiple groups and name them
@@ -2610,17 +2623,15 @@ final class FaceRecognitionViewModel {
         let groupIdx = groupIndexMap(from: data)
         var groupIDsToRemove: Set<UUID> = []
 
-        for (personID, groupMatches) in matchesByPerson {
-            guard let knownPerson = KnownPeopleService.shared.person(byID: personID) else { continue }
-
+        for (personID, personEntry) in matchesByPerson {
             // Sort by confidence (highest first) - the best match becomes the target
-            let sorted = groupMatches.sorted { $0.confidence > $1.confidence }
+            let sorted = personEntry.groups.sorted { $0.confidence > $1.confidence }
             guard let bestMatch = sorted.first else { continue }
             let targetGroupID = bestMatch.groupID
             guard let targetIndex = groupIdx[targetGroupID] else { continue }
 
             // Name the target group
-            data.groups[targetIndex].name = knownPerson.name
+            data.groups[targetIndex].name = personEntry.name
             data.groups[targetIndex].knownPersonID = personID
 
             // Merge other matching groups into the target
@@ -2654,8 +2665,8 @@ final class FaceRecognitionViewModel {
         let savedRedirects = isScanning(folderURL: data.folderURL) && !activeScanUsesRetainedAuthority
         var redirectPairs: [(UUID, UUID)] = []
         if savedRedirects {
-            for (_, groupMatches) in matchesByPerson {
-                let sorted = groupMatches.sorted { $0.confidence > $1.confidence }
+            for (_, personEntry) in matchesByPerson {
+                let sorted = personEntry.groups.sorted { $0.confidence > $1.confidence }
                 guard let targetGroupID = sorted.first?.groupID else { continue }
                 for match in sorted.dropFirst() where groupIDsToRemove.contains(match.groupID) {
                     redirectPairs.append((match.groupID, targetGroupID))
@@ -2671,9 +2682,21 @@ final class FaceRecognitionViewModel {
         }
     }
 
-    /// Runs Known People matching after scan completes (async wrapper for use in scan task).
+    /// Runs Known People matching off the main actor after scan completes, then publishes
+    /// matches only if the same folder is still displayed.
     private func matchKnownPeopleIntegrated() async {
-        applyKnownPeopleMatches()
+        guard let data = faceData else { return }
+        let expectedFolder = data.folderURL.standardizedFileURL
+        let unnamedGroups = data.groups.filter { $0.name == nil && !$0.isExcludedFromPersonShown }
+        let facesToMatch = unnamedGroups.compactMap { group -> (id: UUID, featurePrintData: Data)? in
+            guard let face = faceLookup[group.representativeFaceID] else { return nil }
+            return (id: group.id, featurePrintData: face.featurePrintData)
+        }
+        guard !facesToMatch.isEmpty else { return }
+        let batchMatches = await KnownPeopleService.shared.bestAutoMatchesAsync(facesToMatch)
+        guard !Task.isCancelled,
+              faceData?.folderURL.standardizedFileURL == expectedFolder else { return }
+        applyKnownPeopleMatchResults(batchMatches)
     }
 
     func matchKnownPeople() {
