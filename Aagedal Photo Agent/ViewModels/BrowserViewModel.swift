@@ -584,7 +584,6 @@ final class BrowserViewModel {
     /// even when the authoritative value happens to equal the pass's starting value.
     @ObservationIgnored private var eagerOrientationAuthoritativeURLs: Set<URL> = []
     @ObservationIgnored private var refreshOrientationLoadRequestID: UUID?
-    @ObservationIgnored private var metadataWriteTask: Task<Void, Never>?
     @ObservationIgnored private var fieldMutationTask: Task<Void, Never>?
     @ObservationIgnored private var fieldMutationBatchesInFlight = 0
     /// True while browser rating/label/rotation writes are still running. Their own
@@ -781,7 +780,6 @@ final class BrowserViewModel {
         pendingMetadataDrainTask?.cancel()
         removeIPTCPreflightTask?.cancel()
         autoRefreshTask?.cancel()
-        metadataWriteTask?.cancel()
         batchReadTask?.cancel()
         renamePlanningTask?.cancel()
         favoriteLoadTask?.cancel()
@@ -1488,7 +1486,6 @@ final class BrowserViewModel {
         autoRefreshTask?.cancel()
         autoRefreshRequestID = nil
         isAutoRefreshing = false
-        metadataWriteTask?.cancel()
         batchReadTask?.cancel()
         folderOrientationTask?.cancel()
         folderOrientationTask = nil
@@ -1505,7 +1502,7 @@ final class BrowserViewModel {
 
     /// Cancels non-durable background read and UI tasks when closing a browser tab so the
     /// closed pane stops consuming CPU/I/O, while preserving user-initiated write tasks
-    /// (`fieldMutationTask`, `metadataWriteTask`, `imageMutationTask`, `folderMutationTask`,
+    /// (`fieldMutationTask`, `imageMutationTask`, `folderMutationTask`,
     /// `resetEditsTask`, `removeIPTCTask`) so in-flight mutations finish durably.
     func cancelBackgroundReadTasksForClose() {
         loadFolderTask?.cancel()
@@ -1530,8 +1527,13 @@ final class BrowserViewModel {
         refreshOrientationLoadRequestID = nil
         subfolderLoadTask?.cancel()
         subfolderLoadTask = nil
+        subfolderLoadTaskID = nil
+        subfolderLoadQueue.removeAll(keepingCapacity: false)
+        subfolderLoadQueueIndex = 0
+        pendingSubfolderLoads.removeAll(keepingCapacity: false)
         subfolderRefreshTask?.cancel()
         subfolderRefreshTask = nil
+        subfolderRefreshTaskID = nil
         missionContextLoadTask?.cancel()
         missionContextLoadTask = nil
         sidebarRevealTask?.cancel()
@@ -2903,22 +2905,6 @@ final class BrowserViewModel {
         return []
     }
 
-    /// Merge IPTC:Keywords and XMP:Subject into a single deduplicated keyword list.
-    private func mergedKeywords(from dict: [String: Any]) -> [String] {
-        let iptc = parseStringOrArray(dict[MetadataDictKey.keywords])
-        let xmp = parseStringOrArray(dict[MetadataDictKey.subject])
-        guard !xmp.isEmpty else { return iptc }
-        guard !iptc.isEmpty else { return xmp }
-        // Merge, preserving IPTC order, then append any XMP-only entries
-        var seen = Set(iptc.map { $0.lowercased() })
-        var result = iptc
-        for kw in xmp where !seen.contains(kw.lowercased()) {
-            seen.insert(kw.lowercased())
-            result.append(kw)
-        }
-        return result
-    }
-
     private func hasDevelopEdits(in dict: [String: Any]) -> Bool {
         // A crs block marked AlreadyApplied="True" is baked into the exported pixels
         // (our own export, or ACR's rendered JPEG from RAW) — it documents history,
@@ -3651,73 +3637,6 @@ final class BrowserViewModel {
             updateImage: { _ in }, affectsSortKey: false, affectsFilterKey: false)
     }
 
-    private func applyMetadataField(
-        updateImage: (inout ImageFile) -> Void,
-        affectsSortKey: Bool,
-        affectsFilterKey: Bool,
-        applySidecar: @escaping (URL, Bool, Bool) async -> Void,
-        writeToFile: @escaping ([URL]) async throws -> Void,
-        fieldDescription: String
-    ) {
-        guard !selectedImageIDs.isEmpty else { return }
-        let urls = selectedImages.map(\.url)
-        let c2paByURL = Dictionary(uniqueKeysWithValues: selectedImages.map { ($0.url, $0.hasC2PA) })
-
-        updateMetadataFieldPresentation(urls: Array(selectedImageIDs), updateImage: updateImage,
-            affectsSortKey: affectsSortKey, affectsFilterKey: affectsFilterKey)
-
-        metadataWriteTask?.cancel()
-        metadataWriteTask = Task {
-            var writeToFileWithSidecar: [URL] = []
-            var writeToSidecar: [URL] = []
-            var writeToXmp: [URL] = []
-
-            for url in urls {
-                let hasC2PA = c2paByURL[url] ?? false
-                let mode = MetadataWriteMode.current(forC2PA: hasC2PA, isRaw: SupportedImageFormats.isRaw(url: url))
-
-                switch mode {
-                case .historyOnly:
-                    writeToSidecar.append(url)
-                case .writeToFileAndXMPSidecar:
-                    // Dual write: file (with history) + .xmp sidecar.
-                    writeToFileWithSidecar.append(url)
-                    writeToXmp.append(url)
-                case .writeToXMPSidecar:
-                    writeToXmp.append(url)
-                case .writeToFile:
-                    writeToFileWithSidecar.append(url)
-                }
-            }
-
-            for url in writeToSidecar {
-                await applySidecar(url, false, true)
-            }
-            for url in writeToXmp {
-                await applySidecar(url, true, false)
-            }
-            for url in writeToFileWithSidecar {
-                // PM-style embed: the file is the record, but an .xmp already on disk
-                // must mirror the new value or its stale copy shadows the file on
-                // read/export. (Dual-write URLs were already handled above; the
-                // unchanged-value guard makes this second pass a no-op for them.)
-                await applySidecar(url, xmpSidecarService.sidecarExists(for: url), false)
-            }
-
-            if metadataReadService.isAvailable, !writeToFileWithSidecar.isEmpty {
-                do {
-                    try await writeToFile(writeToFileWithSidecar)
-                } catch {
-                    self.errorMessage = writeToFileWithSidecar.count == 1
-                        ? "Couldn't save the \(fieldDescription) to \(writeToFileWithSidecar[0].lastPathComponent). \(UserFacingErrorCause.sentence(for: error)) Try again."
-                        : "Couldn't save the \(fieldDescription) to the selected photos. \(UserFacingErrorCause.sentence(for: error)) Try again."
-                }
-            }
-
-            self.refreshPendingStatusBatch(for: urls)
-        }
-    }
-
     private func updateMetadataFieldPresentation(urls targetURLs: [URL], updateImage: (inout ImageFile) -> Void,
         affectsSortKey: Bool, affectsFilterKey: Bool) {
         // The user's own rating/label change: a photo it filters out hands the selection on.
@@ -3898,115 +3817,6 @@ final class BrowserViewModel {
         }
     }
 
-    private func applyFieldToSidecar(
-        url: URL,
-        writeXmpSidecar: Bool,
-        pendingChanges: Bool,
-        fieldName: String,
-        getOld: (IPTCMetadata) -> String?,
-        applyNew: (inout IPTCMetadata) -> String?
-    ) async {
-        guard let folderURL = currentFolderURL else { return }
-
-        var metadata = IPTCMetadata()
-        var history: [MetadataHistoryEntry] = []
-        var snapshot: IPTCMetadata?
-        let hadSidecar: Bool
-
-        if let existing = sidecarService.loadSidecar(for: url, in: folderURL) {
-            metadata = existing.metadata
-            history = existing.history
-            history.trimToHistoryLimit()
-            snapshot = existing.imageMetadataSnapshot
-            hadSidecar = true
-        } else {
-            hadSidecar = false
-        }
-
-        if snapshot == nil {
-            snapshot = await loadMetadataSnapshot(for: url)
-        }
-
-        if !hadSidecar {
-            // Never seed a new record from nothing: a partial sidecar holding only
-            // this field would become the authoritative record and mask the file's
-            // other descriptive fields on read and export.
-            guard let snapshot else {
-                errorMessage = "Could not read metadata for \(url.lastPathComponent); \(fieldName) was not written to its sidecar."
-                return
-            }
-            metadata = snapshot
-        }
-
-        let oldValue = getOld(metadata)
-        let newValue = applyNew(&metadata)
-
-        guard oldValue != newValue else { return }
-
-        history.append(MetadataHistoryEntry(
-            timestamp: Date(),
-            fieldName: fieldName,
-            oldValue: oldValue,
-            newValue: newValue
-        ))
-        history.trimToHistoryLimit()
-
-        let sidecar = MetadataSidecar(
-            sourceFile: url.lastPathComponent,
-            lastModified: Date(),
-            pendingChanges: pendingChanges,
-            metadata: metadata,
-            imageMetadataSnapshot: pendingChanges ? snapshot : metadata,
-            history: history
-        )
-
-        let installed: MetadataSidecar
-        do {
-            installed = try await sidecarService.saveSidecarMergingHistorySerialized(
-                sidecar,
-                for: url,
-                in: folderURL
-            )
-        } catch {
-            errorMessage = "Couldn't save changes to \(url.lastPathComponent). \(UserFacingErrorCause.sentence(for: error)) Try again."
-            return
-        }
-
-        if writeXmpSidecar {
-            // `metadata` is sourced from the JSON sidecar (or an embedded snapshot),
-            // neither of which carries `cameraRaw` — crs lives only in the .xmp.
-            // Use the develop-preserving write so a rating/label/orientation change
-            // doesn't strip the user's exposure/crop/mask edits from the sidecar.
-            do {
-                try await xmpSidecarService.saveSidecarPreservingDevelopSettingsSerialized(
-                    metadata: installed.metadata,
-                    for: url,
-                    mergeWithExisting: true
-                )
-            } catch {
-                errorMessage = "Couldn't save the XMP file for \(url.lastPathComponent). \(UserFacingErrorCause.sentence(for: error)) Try again."
-            }
-        }
-    }
-
-    private func loadMetadataSnapshot(for url: URL) async -> IPTCMetadata? {
-        do {
-            var metadata = try await metadataReadService.readFullMetadata(url: url)
-            if let xmpMetadata = PhotoSidecarOwnership.applyingDevelopOwnership(
-                xmpSidecarService.loadSidecar(for: url), for: url) {
-                // Record semantics, matching the panel's reference read: a descriptive
-                // sidecar IS the record (clears stick — don't reseed cleared fields
-                // from embedded); develop-only sidecars overlay additively.
-                metadata = xmpMetadata.hasDescriptiveContent
-                    ? metadata.replacingDescriptiveFields(from: xmpMetadata)
-                    : metadata.merged(preferring: xmpMetadata)
-            }
-            return metadata
-        } catch {
-            return nil
-        }
-    }
-
     // MARK: - Favorite Folders
 
     var hasLoadedFavorites: Bool { favoritesDidLoad }
@@ -4091,6 +3901,7 @@ final class BrowserViewModel {
     @ObservationIgnored private var subfolderLoadQueue: [SubfolderLoadRequest] = []
     @ObservationIgnored private var subfolderLoadQueueIndex = 0
     @ObservationIgnored private var subfolderLoadTask: Task<Void, Never>?
+    @ObservationIgnored private var subfolderLoadTaskID: UUID?
 
     /// Resolves `url` to an existing key in `subfoldersByOpenFolder` / sidebar roots when one
     /// represents the same directory with or without a trailing slash (e.g. Open Panel vs
@@ -4190,13 +4001,23 @@ final class BrowserViewModel {
             }
         }
         guard subfolderLoadTask == nil, subfolderLoadQueueIndex < subfolderLoadQueue.count else { return }
+        let loadTaskID = UUID()
+        subfolderLoadTaskID = loadTaskID
         subfolderLoadTask = Task { [weak self] in
+            var activeRequest: SubfolderLoadRequest?
             while let self, !Task.isCancelled, self.subfolderLoadQueueIndex < self.subfolderLoadQueue.count {
                 let request = self.subfolderLoadQueue[self.subfolderLoadQueueIndex]
                 self.subfolderLoadQueueIndex += 1
                 guard self.pendingSubfolderLoads[request.url] == request.id else { continue }
+                activeRequest = request
                 let discovered = try? await self.subfolderLoader(request.url)
-                guard !Task.isCancelled else { break }
+                activeRequest = nil
+                guard !Task.isCancelled else {
+                    if self.pendingSubfolderLoads[request.url] == request.id {
+                        self.pendingSubfolderLoads.removeValue(forKey: request.url)
+                    }
+                    break
+                }
                 guard self.pendingSubfolderLoads[request.url] == request.id else { continue }
                 self.pendingSubfolderLoads.removeValue(forKey: request.url)
                 // Failed reads remain retryable; they cannot turn an inaccessible folder into
@@ -4212,10 +4033,19 @@ final class BrowserViewModel {
                     self.prefetchGrandchildren(of: request.url, prioritize: request.prioritizeChildren)
                 }
             }
-            guard let self else { return }
+            guard let self, self.subfolderLoadTaskID == loadTaskID else { return }
+            if let activeRequest, self.pendingSubfolderLoads[activeRequest.url] == activeRequest.id {
+                self.pendingSubfolderLoads.removeValue(forKey: activeRequest.url)
+            }
+            for remaining in self.subfolderLoadQueue.dropFirst(self.subfolderLoadQueueIndex) {
+                if self.pendingSubfolderLoads[remaining.url] == remaining.id {
+                    self.pendingSubfolderLoads.removeValue(forKey: remaining.url)
+                }
+            }
             self.subfolderLoadQueue.removeAll(keepingCapacity: true)
             self.subfolderLoadQueueIndex = 0
             self.subfolderLoadTask = nil
+            self.subfolderLoadTaskID = nil
         }
     }
 
@@ -4335,6 +4165,7 @@ final class BrowserViewModel {
     /// cache is only reassigned if the contents actually changed, avoiding needless
     /// view churn on the 10s tick.
     @ObservationIgnored private var subfolderRefreshTask: Task<Void, Never>?
+    @ObservationIgnored private var subfolderRefreshTaskID: UUID?
 
     private func rescanSubfolders(_ urls: Set<URL>, force: Bool) {
         guard !urls.isEmpty else { return }
@@ -4344,8 +4175,16 @@ final class BrowserViewModel {
             guard force else { return }
             subfolderRefreshTask?.cancel()
         }
+        let refreshID = UUID()
+        subfolderRefreshTaskID = refreshID
         subfolderRefreshTask = Task { [weak self] in
             guard let self else { return }
+            defer {
+                if self.subfolderRefreshTaskID == refreshID {
+                    self.subfolderRefreshTask = nil
+                    self.subfolderRefreshTaskID = nil
+                }
+            }
             for url in urls {
                 guard !Task.isCancelled else { return }
                 let subs = try? await self.subfolderLoader(url)
@@ -4356,7 +4195,6 @@ final class BrowserViewModel {
                     self.prefetchGrandchildren(of: url)
                 }
             }
-            self.subfolderRefreshTask = nil
         }
     }
 
@@ -4410,8 +4248,13 @@ final class BrowserViewModel {
         // A suspended refresh must not resurrect a removed/renamed sidebar tree.
         subfolderRefreshTask?.cancel()
         subfolderRefreshTask = nil
-        pendingSubfolderLoads.removeValue(forKey: url)
-        guard let children = subfoldersByOpenFolder.removeValue(forKey: url) else { return }
+        subfolderRefreshTaskID = nil
+        let targetPath = url.standardizedFileURL.path
+        for pendingKey in pendingSubfolderLoads.keys where pendingKey.standardizedFileURL.path == targetPath {
+            pendingSubfolderLoads.removeValue(forKey: pendingKey)
+        }
+        let cacheKey = matchingCachedSubfolderKey(for: url)
+        guard let children = subfoldersByOpenFolder.removeValue(forKey: cacheKey) else { return }
         expandedFavoriteFolders = Set(
             expandedFavoriteFolders.filter { $0.url != url }
         )
@@ -4602,9 +4445,13 @@ final class BrowserViewModel {
             // Remove from parent's children list only after the service returns immutable commit
             // evidence. A cancellation requested during Foundation's uninterruptible trash call
             // still returns success, keeping this model reconciled with disk.
+            let trashedPath = subfolderURL.standardizedFileURL.path
             for (parentURL, subfolders) in subfoldersByOpenFolder {
-                if subfolders.contains(subfolderURL) {
-                    subfoldersByOpenFolder[parentURL] = subfolders.filter { $0 != subfolderURL }
+                if subfolders.contains(where: { $0.standardizedFileURL.path == trashedPath }) {
+                    setCachedSubfolders(
+                        subfolders.filter { $0.standardizedFileURL.path != trashedPath },
+                        for: parentURL
+                    )
                     break
                 }
             }
@@ -4781,9 +4628,13 @@ final class BrowserViewModel {
             }
 
             // Update cache: append and re-sort
-            if subfoldersByOpenFolder[parentURL] != nil {
-                subfoldersByOpenFolder[parentURL]!.append(newFolderURL)
-                subfoldersByOpenFolder[parentURL]!.sort { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
+            if var existing = cachedSubfolders(for: parentURL) {
+                let newPath = newFolderURL.standardizedFileURL.path
+                if !existing.contains(where: { $0.standardizedFileURL.path == newPath }) {
+                    existing.append(newFolderURL)
+                    existing.sort { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
+                    setCachedSubfolders(existing, for: parentURL)
+                }
             } else {
                 ensureSubfoldersLoaded(for: parentURL)
             }
@@ -4867,17 +4718,25 @@ final class BrowserViewModel {
         favoriteBookmarkData: Data?
     ) {
         // Remove source from its old parent's cache
+        let sourceStandardizedPath = sourceURL.standardizedFileURL.path
         for (parentURL, children) in subfoldersByOpenFolder {
-            if children.contains(sourceURL) {
-                subfoldersByOpenFolder[parentURL] = children.filter { $0 != sourceURL }
+            if children.contains(where: { $0.standardizedFileURL.path == sourceStandardizedPath }) {
+                setCachedSubfolders(
+                    children.filter { $0.standardizedFileURL.path != sourceStandardizedPath },
+                    for: parentURL
+                )
                 break
             }
         }
 
         // Add to destination's cache
-        if subfoldersByOpenFolder[destinationURL] != nil {
-            subfoldersByOpenFolder[destinationURL]!.append(newURL)
-            subfoldersByOpenFolder[destinationURL]!.sort { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
+        if var existing = cachedSubfolders(for: destinationURL) {
+            let newPath = newURL.standardizedFileURL.path
+            if !existing.contains(where: { $0.standardizedFileURL.path == newPath }) {
+                existing.append(newURL)
+                existing.sort { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
+                setCachedSubfolders(existing, for: destinationURL)
+            }
         } else {
             ensureSubfoldersLoaded(for: destinationURL)
         }
@@ -5962,7 +5821,7 @@ final class BrowserViewModel {
         let metadata = image.metadata
         var values: [BatchRenameMetadataField: String] = [:]
         values[.title] = metadata?.title
-        values[.creator] = metadata?.creator
+        values[.creator] = metadata.flatMap { $0.creators.isEmpty ? nil : $0.creators.joined(separator: ", ") }
         values[.creatorJobTitle] = metadata?.creatorJobTitle
         values[.jobID] = metadata?.jobId
         values[.event] = metadata?.event

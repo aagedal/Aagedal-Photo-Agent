@@ -3056,48 +3056,6 @@ final class MetadataViewModel {
         writeTask = Task { await write.value }
     }
 
-    private func batchWriteFields(from metadata: IPTCMetadata) -> [MetadataFieldKey: String] {
-        var fields: [MetadataFieldKey: String] = [:]
-        if let v = metadata.title, !v.isEmpty { fields[.headline] = v }
-        if let v = metadata.description, !v.isEmpty { fields[.description] = v }
-        if let v = metadata.extendedDescription, !v.isEmpty { fields[.extendedDescription] = v }
-        if multiSelectMode(for: "keywords") == .overwrite, !metadata.keywords.isEmpty {
-            fields[.subject] = metadata.keywords.joined(separator: ", ")
-        }
-        if multiSelectMode(for: "personShown") == .overwrite, !metadata.personShown.isEmpty {
-            fields[.personInImage] = metadata.personShown.joined(separator: ", ")
-        }
-        if let v = metadata.digitalSourceType { fields[.digitalSourceType] = v.newsCodeURI }
-        if let v = metadata.urgency { fields[.urgency] = String(v) }
-        if let v = metadata.creatorTransportValue { fields[.creator] = v }
-        if let v = metadata.creatorJobTitle, !v.isEmpty { fields[.creatorJobTitle] = v }
-        if let v = metadata.descriptionWriter, !v.isEmpty { fields[.descriptionWriter] = v }
-        if let v = metadata.credit, !v.isEmpty { fields[.credit] = v }
-        if let v = metadata.copyright, !v.isEmpty { fields[.rights] = v }
-        if let v = metadata.rightsUsageTerms, !v.isEmpty { fields[.rightsUsageTerms] = v }
-        if let v = metadata.webStatementOfRights, !v.isEmpty { fields[.webStatementOfRights] = v }
-        if let v = metadata.digitalImageGUID, !v.isEmpty { fields[.digitalImageGUID] = v }
-        if let v = metadata.imageSupplierImageID, !v.isEmpty { fields[.imageSupplierImageID] = v }
-        if let v = metadata.jobId, !v.isEmpty { fields[.transmissionReference] = v }
-        if let v = metadata.dateCreated, !v.isEmpty { fields[.dateCreated] = v }
-        if let v = metadata.city, !v.isEmpty { fields[.city] = v }
-        if let v = metadata.sublocation, !v.isEmpty { fields[.sublocation] = v }
-        if let v = metadata.provinceState, !v.isEmpty { fields[.provinceState] = v }
-        if let v = metadata.country, !v.isEmpty { fields[.country] = v }
-        if let v = metadata.countryCode, !v.isEmpty { fields[.countryCode] = v }
-        if let v = metadata.event, !v.isEmpty { fields[.event] = v }
-        if let v = metadata.instructions, !v.isEmpty { fields[.instructions] = v }
-        if let v = metadata.source, !v.isEmpty { fields[.source] = v }
-        if let lat = metadata.latitude, let lon = metadata.longitude {
-            fields[.gpsLatitude] = String(abs(lat))
-            fields[.gpsLatitudeRef] = lat >= 0 ? "N" : "S"
-            fields[.gpsLongitude] = String(abs(lon))
-            fields[.gpsLongitudeRef] = lon >= 0 ? "E" : "W"
-        }
-        appendCameraRawFields(from: metadata, into: &fields)
-        return fields
-    }
-
     private nonisolated static func applyExplicitBatchWriteFields(
         _ mutations: [MetadataFieldID: MetadataFieldMutation],
         into fields: inout [MetadataFieldKey: String]
@@ -5353,160 +5311,6 @@ final class MetadataViewModel {
         isLoadingBatchMetadata = false
     }
 
-    private func refreshMetadataAfterProcessing(updatedURLs: Set<URL>, processedImages: [ImageFile]) async {
-        if selectedCount > 1 {
-            let selectionSnapshot = Set(selectedURLs)
-            guard !selectionSnapshot.isDisjoint(with: updatedURLs) else { return }
-            let selectedProcessedImages = processedImages.filter { selectionSnapshot.contains($0.url) }
-            guard Set(selectedProcessedImages.map(\.url)) == selectionSnapshot else { return }
-
-            supersedeInFlightMetadataLoad()
-            let requestID = UUID()
-            let folderSnapshot = currentFolderURL
-            metadataLoadRequestID = requestID
-            await loadBatchMetadata(
-                for: selectedProcessedImages,
-                selectionSnapshot: selectionSnapshot,
-                isReload: false,
-                requestID: requestID,
-                folderURL: folderSnapshot
-            )
-            guard metadataLoadRequestID == requestID,
-                  currentFolderURL == folderSnapshot,
-                  selectedURLs == selectedProcessedImages.map(\.url) else { return }
-            hasChanges = false
-            return
-        }
-
-        guard selectedCount == 1,
-              let url = selectedURLs.first,
-              updatedURLs.contains(url) else { return }
-
-        supersedeInFlightMetadataLoad()
-        do {
-            let requestID = UUID()
-            let folderSnapshot = currentFolderURL
-            let previousXMPBaseline = editorXMPWriteBaseline
-            let previousSourceBaseline = primaryDevelopSourceBaseline
-            metadataLoadRequestID = requestID
-            if let prev = previousXMPBaseline,
-               prev.imageURL == url, prev.folderURL == folderSnapshot {
-                editorXMPWriteBaseline = (url, folderSnapshot, requestID, prev.snapshot, prev.failure)
-            }
-            if let prev = previousSourceBaseline, prev.imageURL == url {
-                primaryDevelopSourceBaseline = (url, requestID, prev.revision)
-            }
-            let sourceBefore = try? await SourceImageRevision.capture(at: url)
-            let (embedded, conflict) = try await readService.readFullMetadataWithConflictCheck(url: url)
-            let sidecarResult = await editorReadService.load(MetadataEditorReadRequest(
-                id: requestID,
-                imageURLs: [url],
-                folderURL: folderSnapshot,
-                embeddedMetadataByImageURL: [url: embedded]
-            ))
-            guard !Task.isCancelled,
-                  metadataLoadRequestID == requestID,
-                  currentFolderURL == folderSnapshot,
-                  selectedURLs == [url],
-                  case .complete(let sidecarSnapshot) = sidecarResult,
-                  sidecarSnapshot.request.id == requestID,
-                  let sourceFacts = sidecarSnapshot.factsByImageURL[url] else { return }
-            let sourceAfter = try? await SourceImageRevision.capture(at: url)
-            guard self.metadataLoadRequestID == requestID, !Task.isCancelled else { return }
-            if let sourceBefore, let sourceAfter, sourceBefore.canonicalURL == sourceAfter.canonicalURL,
-               sourceBefore.sha256 == sourceAfter.sha256 {
-                self.primaryDevelopSourceBaseline = (url, requestID, sourceAfter)
-            } else {
-                self.primaryDevelopSourceBaseline = nil
-            }
-            let xmpMeta = sourceFacts.xmpMetadata
-            // Preserve the user's current reference source selection after processing
-            let refSource: MetadataReferenceSource
-            if metadataReferenceSource == .xmp, xmpMeta == nil {
-                refSource = .embedded
-            } else {
-                refSource = metadataReferenceSource
-            }
-            let baseMeta = referenceMetadata(for: refSource, embedded: embedded, xmp: xmpMeta, imageURL: url) ?? embedded
-
-            self.embeddedMetadata = embedded
-            let imageHasC2PA = processedImages.first(where: { $0.url == url })?.hasC2PA ?? false
-            let sidecarOwnsDescription = refSource == .xmp && xmpMeta?.description != nil
-                && !MetadataWriteMode.current(
-                    forC2PA: imageHasC2PA,
-                    isRaw: SupportedImageFormats.isRaw(url: url)
-                ).writesEmbedded
-            self.descriptionConflict = sidecarOwnsDescription ? nil : conflict
-            self.xmpMetadata = xmpMeta
-            self.editorXMPWriteBaseline = (url, folderSnapshot, requestID,
-                sourceFacts.xmpWriteSnapshot, sourceFacts.xmpReadFailure)
-            self.metadataReferenceSource = refSource
-            self.metadata = baseMeta
-            self.originalImageMetadata = baseMeta
-
-            self.cleanupBaseline = (url, folderSnapshot, sourceFacts.appSidecar)
-            // Load sidecar for images with pending changes (C2PA, historyOnly, etc.)
-            if let sidecar = sourceFacts.appSidecar,
-               sidecar.pendingChanges {
-                self.editingMetadata = sidecar.metadata
-                self.previousEditingMetadata = sidecar.metadata
-                self.hasChanges = true
-            } else {
-                self.editingMetadata = baseMeta
-                self.previousEditingMetadata = baseMeta
-                self.hasChanges = false
-                // Only delete sidecar if it has no history entries worth preserving
-                if let folderSnapshot,
-                   let sidecar = sourceFacts.appSidecar,
-                   sidecar.history.isEmpty {
-                    _ = try? await sidecarService.deleteUnneededSidecarSerialized(
-                        for: url, in: folderSnapshot
-                    )
-                }
-            }
-        } catch {
-            logger.warning("Failed to refresh metadata after processing: \(error.localizedDescription)")
-        }
-    }
-
-    private func resolveIfChanged(_ value: String?, interpolator: PresetVariableInterpolator, filename: String, ref: IPTCMetadata, changed: inout Bool, sequenceIndex: Int = 1, initials: String = "") -> String? {
-        guard let value, !value.isEmpty else { return value }
-        let resolved = interpolator.resolve(value, filename: filename, existingMetadata: ref, sequenceIndex: sequenceIndex, initials: initials)
-        if resolved != value { changed = true }
-        return resolved.isEmpty ? nil : resolved
-    }
-
-    /// Resolves variables in each entry of a keyword/person array.
-    /// After interpolation, splits on commas so a single token can expand into
-    /// multiple values, trims, drops empties, and dedups in order.
-    /// When `validateField` is set, each resolved value is checked against the
-    /// approved list — this is where variable tokens that bypassed validation at
-    /// apply time finally get validated/canonicalised (rejected values dropped).
-    private func resolveListField(_ values: [String], interpolator: PresetVariableInterpolator, filename: String, ref: IPTCMetadata, sequenceIndex: Int, initials: String, validateField: ApprovedListField? = nil) -> [String] {
-        var result: [String] = []
-        var seen = Set<String>()
-        for value in values {
-            let resolved = interpolator.resolve(value, filename: filename, existingMetadata: ref, sequenceIndex: sequenceIndex, initials: initials)
-            for part in resolved.components(separatedBy: ",") {
-                let trimmed = part.trimmingCharacters(in: .whitespacesAndNewlines)
-                guard !trimmed.isEmpty else { continue }
-                let finalValue: String
-                if let field = validateField {
-                    switch ApprovedListService.shared.validate(trimmed, in: field, source: .template) {
-                    case .accept: finalValue = trimmed
-                    case .acceptCanonical(let canonical): finalValue = canonical
-                    case .reject: continue
-                    }
-                } else {
-                    finalValue = trimmed
-                }
-                guard seen.insert(finalValue).inserted else { continue }
-                result.append(finalValue)
-            }
-        }
-        return result
-    }
-
     // MARK: - Reverse Geocoding
 
     /// Reverse geocodes the current image's GPS coordinates to fill City and Country fields.
@@ -6603,6 +6407,47 @@ final class MetadataViewModel {
     func discardPendingChanges() -> Task<Void, Never>? {
         guard let folderURL = currentFolderURL, !selectedURLs.isEmpty else { return nil }
         let urls = selectedURLs
+        return performDiscard(folderURL: folderURL, urls: urls) {
+            var failures = 0
+            for imageURL in urls {
+                do {
+                    try Task.checkCancellation()
+                    try await self.discardSidecar(imageURL, folderURL)
+                } catch is CancellationError {
+                    throw CancellationError()
+                } catch {
+                    failures += 1
+                }
+            }
+            return failures > 0
+                ? "Failed to discard metadata sidecars for \(failures) image(s)."
+                : nil
+        }
+    }
+
+    @discardableResult
+    func discardAllPendingInFolder() -> Task<Void, Never>? {
+        guard let folderURL = currentFolderURL else { return nil }
+        let urls = selectedURLs
+        return performDiscard(folderURL: folderURL, urls: urls) {
+            do {
+                try Task.checkCancellation()
+                try await self.discardFolderSidecars(folderURL)
+                return nil
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                return "Couldn't discard the app's saved edits in \(folderURL.lastPathComponent). \(UserFacingErrorCause.sentence(for: error)) Try again."
+            }
+        }
+    }
+
+    @discardableResult
+    private func performDiscard(
+        folderURL: URL,
+        urls: [URL],
+        operation: @escaping @MainActor () async throws -> String?
+    ) -> Task<Void, Never>? {
         let original = originalImageMetadata
         let edited = editingMetadata
         let fieldMutations = batchFieldMutations
@@ -6616,16 +6461,13 @@ final class MetadataViewModel {
         saveError = nil
         discardTask = Task {
             await precedingWrite?.value
-            var failures = 0
-            for imageURL in urls {
-                do {
-                    try Task.checkCancellation()
-                    try await discardSidecar(imageURL, folderURL)
-                } catch is CancellationError {
-                    return
-                } catch {
-                    failures += 1
-                }
+            let failureMessage: String?
+            do {
+                failureMessage = try await operation()
+            } catch is CancellationError {
+                return
+            } catch {
+                failureMessage = error.localizedDescription
             }
             // A completion for an older selection or draft must not reset current edits.
             guard discardRequestID == requestID,
@@ -6635,79 +6477,18 @@ final class MetadataViewModel {
                   batchFieldMutations == fieldMutations,
                   batchLocationsShownMutation == locationsMutation,
                   batchImageSupplierMutation == supplierMutation else { return }
-            guard failures == 0 else {
-                saveError = "Failed to discard metadata sidecars for \(failures) image(s)."
+            if let failureMessage {
+                saveError = failureMessage
                 return
             }
             if urls.count == 1, let original {
                 editingMetadata = original
                 previousEditingMetadata = original
+                cleanupBaseline = (urls[0], folderURL, nil)
             } else {
                 editingMetadata = IPTCMetadata()
                 previousEditingMetadata = nil
-                batchCommonMetadata = nil
-                batchDifferingFields = []
-                batchPartialKeywords = []
-                batchPartialPersonShown = []
-                batchListSelectionSummary = .empty
-                batchFieldMutations = [:]
-                batchLocationsShownMutation = .untouched
-                batchImageSupplierMutation = .untouched
-                batchMetadataByURL = [:]
-            }
-            hasChanges = false
-            selectedHavePendingSidecars = false
-            sidecarHistory = []
-        }
-        return discardTask
-    }
-
-    @discardableResult
-    func discardAllPendingInFolder() -> Task<Void, Never>? {
-        guard let folderURL = currentFolderURL else { return nil }
-        let urls = selectedURLs
-        let original = originalImageMetadata
-        let edited = editingMetadata
-        let fieldMutations = batchFieldMutations
-        let locationsMutation = batchLocationsShownMutation
-        let supplierMutation = batchImageSupplierMutation
-        let precedingWrite = writeTask
-        let loadID = metadataLoadRequestID
-        let requestID = UUID()
-        discardRequestID = requestID
-        discardTask?.cancel()
-        saveError = nil
-        discardTask = Task {
-            await precedingWrite?.value
-            do {
-                try Task.checkCancellation()
-                try await discardFolderSidecars(folderURL)
-            } catch is CancellationError {
-                return
-            } catch {
-                guard discardRequestID == requestID,
-                      currentFolderURL == folderURL, selectedURLs == urls,
-                      metadataLoadRequestID == loadID,
-                      editingMetadata == edited,
-                      batchFieldMutations == fieldMutations,
-                      batchLocationsShownMutation == locationsMutation,
-                      batchImageSupplierMutation == supplierMutation else { return }
-                saveError = "Couldn't discard the app's saved edits in \(folderURL.lastPathComponent). \(UserFacingErrorCause.sentence(for: error)) Try again."
-                return
-            }
-            guard discardRequestID == requestID,
-                  metadataLoadRequestID == loadID,
-                  currentFolderURL == folderURL, selectedURLs == urls,
-                  editingMetadata == edited,
-                  batchFieldMutations == fieldMutations,
-                  batchLocationsShownMutation == locationsMutation,
-                  batchImageSupplierMutation == supplierMutation else { return }
-            if urls.count == 1, let original {
-                editingMetadata = original
-                previousEditingMetadata = original
-            } else {
-                editingMetadata = IPTCMetadata()
-                previousEditingMetadata = nil
+                cleanupBaseline = urls.count == 1 ? (urls[0], folderURL, nil) : nil
                 batchCommonMetadata = nil
                 batchDifferingFields = []
                 batchPartialKeywords = []

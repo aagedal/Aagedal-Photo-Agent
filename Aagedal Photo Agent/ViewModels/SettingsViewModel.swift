@@ -1123,7 +1123,7 @@ final class SettingsViewModel {
     /// False until the off-main application lookup has published `detectedEditors`. Until then
     /// the list is empty and the editor picker still shows the saved editor by name.
     private(set) var hasDetectedEditors = false
-    @ObservationIgnored private var editorDetectionTask: Task<Void, Never>?
+    @ObservationIgnored nonisolated(unsafe) private var editorDetectionTask: Task<Void, Never>?
 
     /// Awaits the launch-time editor detection (tests and callers needing the final list).
     func waitForEditorDetection() async {
@@ -1276,6 +1276,7 @@ final class SettingsViewModel {
     nonisolated deinit {
         templatesFolderLoadTask?.cancel()
         quickListRefreshTask?.cancel()
+        editorDetectionTask?.cancel()
         if let quickListChangeObserver {
             NotificationCenter.default.removeObserver(quickListChangeObserver)
         }

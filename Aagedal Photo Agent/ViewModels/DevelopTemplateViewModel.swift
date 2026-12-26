@@ -287,9 +287,14 @@ final class DevelopTemplateViewModel {
 
         importPreviewTask = Task { [weak self] in
             do {
-                let preview = try await Task.detached(priority: .userInitiated) {
+                let worker = Task.detached(priority: .userInitiated) {
                     try storage.previewImport(from: source)
-                }.value
+                }
+                let preview = try await withTaskCancellationHandler {
+                    try await worker.value
+                } onCancel: {
+                    worker.cancel()
+                }
                 guard let self,
                       self.importPreviewRequestID == requestID,
                       !Task.isCancelled else { return }
@@ -318,7 +323,7 @@ final class DevelopTemplateViewModel {
 
         importCommitTask = Task { [weak self, crudService] in
             do {
-                _ = try await Task.detached(priority: .userInitiated) {
+                let worker = Task.detached(priority: .userInitiated) {
                     let scope = storage.resolvedForTransaction()
                     defer { scope.release() }
                     return try await StorageTransactionAdmission.shared.withAccess(to: [scope.directoryURL]) {
@@ -329,7 +334,12 @@ final class DevelopTemplateViewModel {
                         }
                         return try scope.access.importBundle(preview.bundle)
                     }
-                }.value
+                }
+                _ = try await withTaskCancellationHandler {
+                    try await worker.value
+                } onCancel: {
+                    worker.cancel()
+                }
                 guard let self, self.importCommitRequestID == requestID else { return }
                 self.importCommitTask = nil
                 self.importCommitRequestID = nil
