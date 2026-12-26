@@ -3721,8 +3721,7 @@ final class MetadataViewModel {
     @discardableResult
     func applyTemplateFields(_ template: [String: String], mode: TemplateApplyMode = .replace) -> Bool {
         if mode == .fillEmpty {
-            applyTemplateFillingEmptyFields(template)
-            return true
+            return applyTemplateFillingEmptyFields(template)
         }
         let append = mode == .append
         if append, selectedCount > 1 {
@@ -3938,7 +3937,8 @@ final class MetadataViewModel {
     /// empty, and an empty template value never clears anything. A single photo is decided from
     /// the editor. A multi-selection fills a field every photo has empty like a replace, leaves a
     /// field they all share alone, and records a per-photo `.fillIfEmpty` intent for a mixed one.
-    private func applyTemplateFillingEmptyFields(_ template: [String: String]) {
+    @discardableResult
+    private func applyTemplateFillingEmptyFields(_ template: [String: String]) -> Bool {
         var applied: [String: String] = [:]
         var perPhoto: [MetadataFieldID] = []
         var unsupported: [MetadataFieldID] = []
@@ -3968,7 +3968,7 @@ final class MetadataViewModel {
                 detail: ["\(unsupported.map(\.displayName).sorted().joined(separator: ", ")) can only be filled when every selected photo has it empty. Select the photos without a value and apply the template again."],
                 severity: .warning)
         }
-        guard !applied.isEmpty else { return }
+        guard !applied.isEmpty else { return false }
 
         // Mixed fields go through the replace path too, so they are parsed and validated exactly
         // like a replace; the recorded overwrite then becomes a per-photo fill and the editor
@@ -3977,7 +3977,7 @@ final class MetadataViewModel {
         let mutationsBefore = batchFieldMutations
         let intentValuesBefore = batchTextIntentEditorValues
         let tokensBefore = batchTextAppendTokens
-        applyTemplateFields(applied, mode: .replace)
+        let didApply = applyTemplateFields(applied, mode: .replace)
         for field in perPhoto {
             field.setHistoryValue(field.historyValue(in: editorBefore), in: &editingMetadata)
             guard case .overwrite(let value)? = batchFieldMutations[field] else {
@@ -3995,6 +3995,7 @@ final class MetadataViewModel {
                                    editorValue: path.map { editorBefore[keyPath: $0] } ?? nil)
             }
         }
+        return didApply
     }
 
     private enum BatchFillEmptyState { case allEmpty, mixed, mixedWithoutPerPhotoFill, filled }

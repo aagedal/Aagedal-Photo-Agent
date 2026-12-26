@@ -1859,4 +1859,34 @@ extension MetadataBatchSelectionTests {
             selectedHavePendingSidecars: true
         ))
     }
+
+    @Test("Explicit Write button label reflects actual write destination (XMP only for all-RAW selections)")
+    @MainActor
+    func explicitWriteButtonLabelMatchesDestination() {
+        let raw = URL(fileURLWithPath: "/tmp/frame.arw")
+        let jpeg = URL(fileURLWithPath: "/tmp/frame.jpg")
+
+        #expect(MetadataPanel.explicitWriteButtonLabel(for: [raw]) == "Write metadata to XMP sidecar")
+        #expect(MetadataPanel.explicitWriteButtonLabel(for: [jpeg]) == "Write metadata to image")
+        #expect(MetadataPanel.explicitWriteButtonLabel(for: [raw, jpeg]) == "Write metadata to image")
+        #expect(MetadataPanel.explicitWriteButtonLabel(for: []) == "Write metadata to image")
+    }
+
+    @Test("Fill Empty Fields returns false and leaves editor clean when every template field is already populated")
+    func fillEmptyTemplateNoOpReturnsFalse() async throws {
+        let folder = try makeFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let url = try makeJPEG(in: folder, name: "filled.jpg")
+        try await write(IPTCMetadata(title: "Existing headline", city: "Oslo"), to: url)
+
+        let model = MetadataViewModel(readService: SwiftExifReadService(), writeEngine: SwiftExifWriteEngine())
+        model.loadMetadata(for: [ImageFile(url: url)], folderURL: folder)
+        try await waitForSingleLoad(model)
+
+        let applied = model.applyTemplateFields(["title": "Template headline", "city": "Bergen"], mode: .fillEmpty)
+        #expect(!applied)
+        #expect(!model.hasUnpersistedEditorChanges)
+        #expect(model.editingMetadata.title == "Existing headline")
+        #expect(model.editingMetadata.city == "Oslo")
+    }
 }

@@ -3023,6 +3023,14 @@ struct MetadataPanel: View {
         commitsToHistorySidecarOnly || mode == .historyOnly || selectedHavePendingSidecars
     }
 
+    /// Tooltip and accessibility label matching what the explicit Write button actually writes:
+    /// `writeMetadataAndClearSidecar()` writes `.xmp` sidecars for RAW files and embeds into
+    /// the image file for non-RAW files (even when automatic writes target `.xmp` sidecars).
+    static func explicitWriteButtonLabel(for selectedURLs: [URL]) -> String {
+        let allRaw = !selectedURLs.isEmpty && selectedURLs.allSatisfy { SupportedImageFormats.isRaw(url: $0) }
+        return allRaw ? "Write metadata to XMP sidecar" : "Write metadata to image"
+    }
+
     // MARK: - Action Buttons
 
     @ViewBuilder
@@ -3067,6 +3075,12 @@ struct MetadataPanel: View {
                 Button {
                     flushBufferedFields()
                     if !commitsToHistorySidecarOnly && captionFlushCoordinator == nil {
+                        let editorURLs = viewModel.selectedURLs
+                        guard !viewModel.isLoading, !viewModel.isLoadingBatchMetadata,
+                              !editorURLs.isEmpty,
+                              Set(browserViewModel.selectedImages.map(\.url)) == Set(editorURLs) else {
+                            return
+                        }
                         viewModel.processVariablesForImages(browserViewModel.selectedImages)
                     } else {
                         let filename = browserViewModel.firstSelectedImage?.filename ?? ""
@@ -3075,7 +3089,7 @@ struct MetadataPanel: View {
                 } label: {
                     Image(systemName: "curlybraces")
                 }
-                .disabled(!viewModel.hasVariables || viewModel.isProcessingFolder)
+                .disabled(!viewModel.hasVariables || viewModel.isProcessingFolder || viewModel.isLoading || viewModel.isLoadingBatchMetadata)
                 .help("Process Variables")
                 .accessibilityLabel("Process metadata variables")
 
@@ -3129,6 +3143,7 @@ struct MetadataPanel: View {
                     commitsToHistorySidecarOnly: commitsToHistorySidecarOnly,
                     selectedHavePendingSidecars: viewModel.selectedHavePendingSidecars
                 ) {
+                    let writeLabel = Self.explicitWriteButtonLabel(for: viewModel.selectedURLs)
                     Button {
                         flushBufferedFields(includingPendingTokens: true)
                         // RAW photos are written to their XMP sidecar, which keeps credentials intact.
@@ -3146,8 +3161,8 @@ struct MetadataPanel: View {
                     .buttonStyle(.borderedProminent)
                     .disabled(!viewModel.canWriteMetadataToImage(
                         knownC2PAURLs: browserViewModel.c2paURLs(among: viewModel.selectedURLs)))
-                    .help(mode == .writeToXMPSidecar ? "Write metadata to XMP sidecar" : "Write metadata to image")
-                    .accessibilityLabel(mode == .writeToXMPSidecar ? "Write metadata to XMP sidecar" : "Write metadata to image")
+                    .help(writeLabel)
+                    .accessibilityLabel(writeLabel)
                 }
             }
         }
