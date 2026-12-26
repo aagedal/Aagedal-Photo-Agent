@@ -1476,4 +1476,128 @@ struct PlannedMissionTests {
         let configC = MissionMatchConfiguration(mode: .team, homeTeamID: teamID, homeTeamSnapshot: teamC)
         #expect(configA != configC)
     }
+
+    @Test("Holding Space while dragging out a new mission clip moves it in time and releasing resumes resizing")
+    func dragCreationSpacebarRepositioning() {
+        let day = utcDate(2026, 12, 22, 0, 0)
+        let neighbor = PlannedMission(
+            title: "Morning Briefing",
+            startDate: utcDate(2026, 12, 22, 8, 0),
+            endDate: utcDate(2026, 12, 22, 10, 0)
+        )
+        let otherClips = MissionTrackLayouter.layout(missions: [neighbor], onDay: day, calendar: fixedCalendar).clips
+
+        // Start dragging left-to-right from 11:00 to 13:00 (2h duration).
+        var (session, _) = MissionClipDragCreationSession.begin(
+            day: day,
+            rawAnchorMinute: 11 * 60,
+            rawCurrentMinute: 13 * 60,
+            otherClips: otherClips,
+            snapMinutes: 15,
+            minMinute: 6 * 60,
+            maxMinute: 24 * 60
+        )
+        #expect(session.startMinute == 11 * 60)
+        #expect(session.endMinute == 13 * 60)
+        #expect(session.durationMinutes == 120)
+        #expect(!session.isSpaceRepositioning)
+        #expect(!session.hasRepositionedWithSpace)
+
+        // Hold Space and drag left by ~50 min: clip moves flush to neighbor end (10:00) with snap guide.
+        session.beginSpaceMove()
+        #expect(session.isSpaceRepositioning)
+        #expect(session.hasRepositionedWithSpace)
+        let snapGuide = session.update(
+            rawCurrentMinute: 12 * 60 + 10,
+            otherClips: otherClips,
+            snapMinutes: 15,
+            minMinute: 6 * 60,
+            maxMinute: 24 * 60
+        )
+        #expect(session.startMinute == 10 * 60)
+        #expect(session.endMinute == 12 * 60)
+        #expect(session.durationMinutes == 120)
+        #expect(snapGuide == 10 * 60)
+
+        // Release Space: anchor stays at 10:00 and continuing to drag adjusts duration.
+        session.endSpaceMove()
+        #expect(!session.isSpaceRepositioning)
+        _ = session.update(
+            rawCurrentMinute: 14 * 60,
+            otherClips: otherClips,
+            snapMinutes: 15,
+            minMinute: 6 * 60,
+            maxMinute: 24 * 60
+        )
+        #expect(session.startMinute == 10 * 60)
+        #expect(session.endMinute == 14 * 60)
+        #expect(session.durationMinutes == 240)
+
+        // Hold Space a second time and clamp against the right timeline boundary without shrinking.
+        session.beginSpaceMove()
+        _ = session.update(
+            rawCurrentMinute: 24 * 60,
+            otherClips: otherClips,
+            snapMinutes: 15,
+            minMinute: 6 * 60,
+            maxMinute: 24 * 60
+        )
+        #expect(session.startMinute == 20 * 60)
+        #expect(session.endMinute == 24 * 60)
+        #expect(session.durationMinutes == 240)
+
+        let committed = session.resolvedCommitRange(snapMinutes: 15, minMinute: 6 * 60, maxMinute: 24 * 60)
+        #expect(committed.startMinute == 20 * 60)
+        #expect(committed.endMinute == 24 * 60)
+    }
+
+    @Test("Spacebar drag repositioning preserves right-to-left drag direction and ignores modified Space chords")
+    func dragCreationSpacebarRightToLeftAndKeyMatcher() {
+        let day = utcDate(2026, 12, 22, 0, 0)
+
+        // Drag right-to-left from 15:00 to 13:00 (anchor is right edge 15:00).
+        var (session, _) = MissionClipDragCreationSession.begin(
+            day: day,
+            rawAnchorMinute: 15 * 60,
+            rawCurrentMinute: 13 * 60,
+            otherClips: [],
+            snapMinutes: 15,
+            minMinute: 6 * 60,
+            maxMinute: 24 * 60
+        )
+        #expect(session.startMinute == 13 * 60)
+        #expect(session.endMinute == 15 * 60)
+
+        // Hold Space and move +1h right -> 14:00–16:00 (anchor moves to 16:00).
+        session.beginSpaceMove()
+        _ = session.update(
+            rawCurrentMinute: 14 * 60,
+            otherClips: [],
+            snapMinutes: 15,
+            minMinute: 6 * 60,
+            maxMinute: 24 * 60
+        )
+        #expect(session.startMinute == 14 * 60)
+        #expect(session.endMinute == 16 * 60)
+
+        // Release Space and drag left to 12:00 -> right edge stays anchored at 16:00.
+        session.endSpaceMove()
+        _ = session.update(
+            rawCurrentMinute: 12 * 60,
+            otherClips: [],
+            snapMinutes: 15,
+            minMinute: 6 * 60,
+            maxMinute: 24 * 60
+        )
+        #expect(session.startMinute == 12 * 60)
+        #expect(session.endMinute == 16 * 60)
+
+        // Key matcher allows bare Space (and Caps Lock / Shift) but never swallows Cmd/Ctrl/Opt-Space.
+        #expect(MissionClipDragCreationSession.isSpaceRepositionKeyDown(keyCode: 49, modifiers: []))
+        #expect(MissionClipDragCreationSession.isSpaceRepositionKeyDown(keyCode: 49, modifiers: [.shift]))
+        #expect(!MissionClipDragCreationSession.isSpaceRepositionKeyDown(keyCode: 49, modifiers: [.command]))
+        #expect(!MissionClipDragCreationSession.isSpaceRepositionKeyDown(keyCode: 49, modifiers: [.control]))
+        #expect(!MissionClipDragCreationSession.isSpaceRepositionKeyDown(keyCode: 49, modifiers: [.option]))
+        #expect(!MissionClipDragCreationSession.isSpaceRepositionKeyDown(keyCode: 53, modifiers: []))
+    }
 }
