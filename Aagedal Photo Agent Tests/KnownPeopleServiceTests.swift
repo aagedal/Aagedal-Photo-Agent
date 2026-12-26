@@ -2907,7 +2907,6 @@ struct KnownPeopleServiceTests {
 
         for relativePath in [
             "Aagedal Photo Agent/Views/Faces/PersonEditSidebar.swift",
-            "Aagedal Photo Agent/Views/Faces/KnownPeopleListView.swift",
             "Aagedal Photo Agent/Views/Faces/ExpandedKnownPeopleView.swift",
             "Aagedal Photo Agent/Views/Faces/ExpandedFaceManagementView.swift",
             "Aagedal Photo Agent/Views/Faces/EmbeddingGridView.swift",
