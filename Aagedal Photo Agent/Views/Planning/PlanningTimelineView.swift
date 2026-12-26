@@ -364,6 +364,24 @@ nonisolated struct MissionClipDragCreationSession: Equatable, Sendable {
         return relevant.isEmpty
     }
 
+    /// Whether a Space keyDown arriving after a drag ends should be swallowed as a buffered
+    /// or held-repeat reposition key. Never swallows modified Space chords (e.g. Cmd+Space)
+    /// or Space typed after focus moves into a text editor.
+    static func shouldSuppressPostDragSpaceKeyDown(
+        keyCode: UInt16,
+        modifiers: NSEvent.ModifierFlags,
+        isRepeat: Bool,
+        isSpaceKeyHeld: Bool,
+        inGraceWindow: Bool,
+        isEditingText: Bool
+    ) -> Bool {
+        guard !isEditingText,
+              isSpaceRepositionKeyDown(keyCode: keyCode, modifiers: modifiers) else {
+            return false
+        }
+        return (isSpaceKeyHeld && isRepeat) || inGraceWindow
+    }
+
     static func begin(
         day: Date,
         rawAnchorMinute: Double,
@@ -1237,6 +1255,10 @@ struct PlanningTimelineView: View {
         }
 
         if event.type == .keyUp {
+            if pendingCreation == nil && event.window?.firstResponder is NSTextView && !isSpaceKeyHeldForCreation {
+                suppressBufferedSpaceEventsUntil = nil
+                return event
+            }
             let inGraceWindow = suppressBufferedSpaceEventsUntil.map { Date() <= $0 } ?? false
             let wasActive = isSpaceKeyHeldForCreation || pendingCreation?.isSpaceRepositioning == true || inGraceWindow
             guard wasActive else { return event }
@@ -1246,13 +1268,26 @@ struct PlanningTimelineView: View {
         }
 
         if event.type == .keyDown {
+            let isEditingText = event.window?.firstResponder is NSTextView
             if pendingCreation == nil {
                 let inGraceWindow = suppressBufferedSpaceEventsUntil.map { Date() <= $0 } ?? false
-                if (isSpaceKeyHeldForCreation && event.isARepeat) || inGraceWindow {
+                if MissionClipDragCreationSession.shouldSuppressPostDragSpaceKeyDown(
+                    keyCode: event.keyCode,
+                    modifiers: event.modifierFlags,
+                    isRepeat: event.isARepeat,
+                    isSpaceKeyHeld: isSpaceKeyHeldForCreation,
+                    inGraceWindow: inGraceWindow,
+                    isEditingText: isEditingText
+                ) {
                     return nil
                 }
-                isSpaceKeyHeldForCreation = false
-                suppressBufferedSpaceEventsUntil = nil
+                if isEditingText || MissionClipDragCreationSession.isSpaceRepositionKeyDown(
+                    keyCode: event.keyCode,
+                    modifiers: event.modifierFlags
+                ) {
+                    isSpaceKeyHeldForCreation = false
+                    suppressBufferedSpaceEventsUntil = nil
+                }
                 return event
             }
 
