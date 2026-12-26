@@ -78,6 +78,111 @@ struct DeliveryStagingProductionFactoryTests {
         #expect(captured.locationMode == .askOnSave)
     }
 
+    @Test("staging strips GPS under remove policy, writes rating/label, and preserves comma-containing lists")
+    func stagingRemovesGPSWritesRatingLabelAndPreservesCommas() async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("delivery-staging-gps-lists-\(UUID().uuidString)", isDirectory: true)
+        let stagingRoot = directory.appendingPathComponent("staging", isDirectory: true)
+        try FileManager.default.createDirectory(at: stagingRoot, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        let sourceURL = try makeProductionAdapterJPEG(in: directory, name: "geo-source.jpg", width: 16, height: 12)
+        var embedded = try ImageMetadata.read(from: sourceURL)
+        embedded.setGPS(latitude: 59.9139, longitude: 10.7522)
+        var xmp = embedded.xmp ?? XMPData()
+        xmp.setValue(.simple("59,54.834000N"), namespace: XMPNamespace.exif, property: "GPSLatitude")
+        xmp.setValue(.simple("10,45.132000E"), namespace: XMPNamespace.exif, property: "GPSLongitude")
+        embedded.xmp = xmp
+        try embedded.write(to: sourceURL)
+
+        let revision = try await SourceImageRevision.capture(
+            at: sourceURL, pixelWidth: 16, pixelHeight: 12, exifOrientation: 1
+        )
+        let metadata = IPTCMetadata(
+            title: "Press Photo",
+            description: "Caption text",
+            keywords: ["Oslo, Norway", "Press"],
+            personShown: ["Støre, Jonas Gahr"],
+            organisationsShownNames: ["Acme, Inc."],
+            latitude: 59.9139,
+            longitude: 10.7522,
+            rating: 4,
+            label: "Approved"
+        )
+        let export = DeadlineExportSnapshot(
+            sdrFormat: .jpeg, sdrQuality: 0.85, sdrGamut: .sRGB,
+            hdrFormat: .jxl, hdrQuality: 0.85, hdrGamut: .displayP3,
+            tiffCompression: .lzw, resolutionLimit: .pixels1600
+        )
+        let connectionID = UUID().uuidString.lowercased()
+        let profile = DeadlineProfile(
+            name: "Strip GPS Profile",
+            validationProfile: .snapshot(MetadataValidationProfile(name: "None", rules: [])),
+            export: .snapshot(export),
+            destination: DeadlineDestinationConfiguration(
+                connectionIdentifier: connectionID, remotePathTemplate: "/incoming"
+            ),
+            gpsPolicy: .remove,
+            metadataWriteStrategy: .stagedCopies
+        )
+        let preflightRequest = DeadlinePreflightRequest(
+            profile: profile,
+            items: [DeadlinePreflightItemSnapshot(
+                sourceURL: sourceURL,
+                metadata: metadata,
+                source: DeadlineSourceSnapshot(
+                    byteCount: revision.byteCount, pixelWidth: 16, pixelHeight: 12, isHDR: false
+                )
+            )],
+            renameEnvironment: RenamePlanningEnvironment(
+                caseSensitivity: .caseInsensitive, existingURLs: [], isComplete: true
+            ),
+            delivery: DeadlineBatchDeliverySnapshot(
+                destinationAvailableBytes: 1_000_000,
+                estimatedRequiredBytes: 100_000,
+                stagingState: .ready,
+                connections: [connectionID: .reachable],
+                remotePathState: .valid(resolvedPath: "/incoming")
+            )
+        )
+        let report = try await DeadlinePreflightService().evaluate(preflightRequest)
+        let token = DeadlinePreflightRevisionToken(
+            selectionSourceRevision: 1, metadataRevision: 1, profileRevision: 1,
+            resourceRevision: 1, renameEnvironmentRevision: 1,
+            exportCapabilityRevision: 1, deliverySnapshotRevision: 1
+        )
+        let plan = try DeliveryPlanningService().makePlan(DeliveryPlanningRequest(
+            preflightRequest: preflightRequest,
+            publication: DeadlinePreflightPublication(token: token, report: report, wasCached: false),
+            currentRevision: token,
+            currentProfile: profile,
+            items: [DeliveryPlanningItemInput(sourceRevision: revision, resolvedMetadata: metadata)]
+        ))
+
+        let renderer = DeliveryFrozenArtifactRenderer { _, _, _, _, outputDirectory in
+            try makeProductionAdapterJPEG(in: outputDirectory, name: "geo-source.jpg", width: 16, height: 12)
+        }
+        let coordinator = try DeliveryStagingProductionFactory(artifactRenderer: renderer).makeCoordinator(for: plan)
+        let result = try await coordinator.stage(DeliveryStagingRequest(
+            plan: plan, currentProfile: profile, stagingRootURL: stagingRoot
+        ))
+
+        #expect(result.status == .completed)
+        let item = try #require(result.items.first)
+        #expect(item.stage == .verified)
+        #expect(item.mismatchedFields.isEmpty)
+
+        let stagedURL = result.stagingDirectoryURL.appendingPathComponent(plan.items[0].stagedRelativePath)
+        let stagedMeta = try await SwiftExifReadService().readFullMetadata(url: stagedURL)
+        #expect(stagedMeta.latitude == nil)
+        #expect(stagedMeta.longitude == nil)
+        #expect(stagedMeta.rating == 4)
+        #expect(stagedMeta.label == "Approved")
+        #expect(stagedMeta.keywords == ["Oslo, Norway", "Press"])
+        #expect(stagedMeta.personShown == ["Støre, Jonas Gahr"])
+        #expect(stagedMeta.organisationsShownNames == ["Acme, Inc."])
+    }
+
     @Test("source mutation during rendering is refused before descriptive write")
     func sourceMutationRefusal() async throws {
         let fixture = try await makeFixture()

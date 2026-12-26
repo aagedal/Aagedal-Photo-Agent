@@ -159,6 +159,34 @@ struct DevelopVersionSessionCoordinatorTests {
         #expect(!source.contains("@State private var developVersionPendingPromotionID"))
     }
 
+    @Test("cancelSave resets saving persistenceState so transitions do not wedge")
+    func cancelSaveResetsSavingState() async throws {
+        let imageURL = URL(fileURLWithPath: "/tmp/develop-version-cancel-\(UUID().uuidString).jpg")
+        let rev = revision(url: imageURL, hashCharacter: "c")
+        let blockingRepo = BlockingSessionPersistence()
+        let coordinator = DevelopVersionSessionCoordinator(
+            revisionCapture: { _, _ in rev },
+            repositoryFactory: { _ in blockingRepo }
+        )
+
+        coordinator.beginLoading(imageURL: imageURL, orientation: 1) {}
+        try await eventually { coordinator.persistenceState == .clean }
+
+        var candidate = try #require(coordinator.catalog)
+        var settings = CameraRawSettings()
+        settings.exposure2012 = 0.5
+        _ = try candidate.createVersion(name: "Warm", settings: settings)
+
+        coordinator.persist(candidate) {}
+        #expect(coordinator.persistenceState == .saving)
+        #expect(coordinator.isTransitioning)
+
+        coordinator.cancelSave()
+        #expect(coordinator.persistenceState != .saving)
+        #expect(!coordinator.isTransitioning)
+        await blockingRepo.release()
+    }
+
     private func revision(url: URL, hashCharacter: Character) -> SourceImageRevision {
         SourceImageRevision(
             canonicalURL: url,
@@ -206,5 +234,30 @@ private actor SessionPersistence: DevelopVersionCatalogPersisting {
         saveCount += 1
         lastSaved = catalog
         return .folderLocal
+    }
+}
+
+private actor BlockingSessionPersistence: DevelopVersionCatalogPersisting {
+    private var continuation: CheckedContinuation<Void, Never>?
+
+    func loadMostRelevantCatalog(
+        for revision: SourceImageRevision
+    ) async -> DevelopVersionCatalogMatch {
+        .none
+    }
+
+    func save(
+        _ catalog: DevelopVersionCatalog
+    ) async throws -> DevelopVersionCatalogStorage {
+        await withCheckedContinuation { continuation in
+            self.continuation = continuation
+        }
+        try Task.checkCancellation()
+        return .folderLocal
+    }
+
+    func release() {
+        continuation?.resume()
+        continuation = nil
     }
 }

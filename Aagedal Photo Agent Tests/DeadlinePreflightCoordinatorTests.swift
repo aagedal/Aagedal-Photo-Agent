@@ -585,6 +585,102 @@ struct DeadlinePreflightCoordinatorTests {
         #expect(await reload.count == 1)
     }
 
+    @Test("Live preflight refresh during execution still lets active delivery finish")
+    @MainActor
+    func livePreflightRefreshDuringExecutionCompletes() async throws {
+        let fixture = try await makeDeadlineExecutionFixture()
+        let receiptID = UUID()
+        let reload = DeadlineExecutionProbe()
+        let gate = DeadlineMetadataPersistenceGate()
+        let dependencies = DeadlineDeliveryExecutionDependencies(
+            prepare: { _ in fixture.prepared },
+            start: { batch, progress in
+                await progress(DeliveryWorkflowProgress(
+                    workflowIdentifier: batch.workflowIdentifier,
+                    planFingerprint: batch.plan.fingerprint,
+                    stage: .uploading,
+                    completedItemCount: 0,
+                    itemCount: batch.plan.items.count,
+                    failureCode: nil
+                ))
+                await gate.persist()
+                var manifest = DeliveryWorkflowManifest(
+                    workflowIdentifier: batch.workflowIdentifier,
+                    planFingerprint: batch.plan.fingerprint,
+                    profileIdentifier: batch.plan.profile.id,
+                    itemCount: batch.plan.items.count,
+                    startedAt: Date(timeIntervalSince1970: 1),
+                    remoteStatPolicy: .attemptIfAvailable
+                )
+                manifest.updatedAt = Date(timeIntervalSince1970: 2)
+                manifest.stage = .sent
+                manifest.completedReceiptIdentifier = receiptID
+                return DeliveryWorkflowResult(
+                    manifest: manifest,
+                    stagingResult: nil,
+                    uploadResult: nil,
+                    receipt: nil
+                )
+            },
+            resume: { _, _ in throw DeadlineDeliveryExecutionError.resumeUnavailable },
+            cancel: {},
+            recover: { nil },
+            reloadReceipts: { await reload.increment() }
+        )
+        let model = DeadlineDeliveryExecutionModel(dependencies: dependencies)
+        model.synchronizePreflight(fixture.publication)
+        model.requestSend(input: fixture.input, publication: fixture.publication)
+        let confirmationReady = await waitForDeadlineExecutionState(model, timeout: .seconds(2)) {
+            if case .awaitingConfirmation = $0 { true } else { false }
+        }
+        #expect(confirmationReady)
+        model.confirmAndStart()
+        await gate.waitUntilStarted()
+
+        // Simulate a live preflight refresh arriving mid-upload.
+        let newerPublication = DeadlinePreflightPublication(
+            token: deadlineTestToken(selection: 99),
+            report: fixture.publication.report,
+            wasCached: false
+        )
+        model.synchronizePreflight(newerPublication)
+        await gate.release()
+
+        #expect(await waitForDeadlineExecutionState(model, timeout: .seconds(2)) {
+            $0 == .sent(receiptIdentifier: receiptID)
+        })
+        #expect(!model.isBusy)
+        #expect(await reload.count == 1)
+    }
+
+    @Test("recoverAfterRelaunch tracks workflow identifier so abandon releases it")
+    @MainActor
+    func recoverAfterRelaunchReleasesOnAbandon() async throws {
+        let fixture = try await makeDeadlineExecutionFixture()
+        actor ReleaseRecorder {
+            var released: [UUID] = []
+            func record(_ id: UUID) { released.append(id) }
+        }
+        let recorder = ReleaseRecorder()
+        let model = DeadlineDeliveryExecutionModel(dependencies: DeadlineDeliveryExecutionDependencies(
+            prepare: { _ in fixture.prepared },
+            start: { _, _ in throw DeadlineDeliveryExecutionError.preparationFailed },
+            resume: { _, _ in throw DeadlineDeliveryExecutionError.resumeUnavailable },
+            cancel: {},
+            recover: { fixture.prepared },
+            reloadReceipts: {},
+            releaseRecoveredWorkflow: { id in await recorder.record(id) }
+        ))
+
+        await model.recoverAfterRelaunch()
+        #expect(model.canResume)
+
+        model.abandonRecoveredWorkflow()
+        try await Task.sleep(for: .milliseconds(30))
+        #expect(await recorder.released == [fixture.prepared.workflowIdentifier])
+        #expect(!model.canResume)
+    }
+
     private let root = URL(fileURLWithPath: "/deadline-coordinator", isDirectory: true)
 
     @Test("Matching composite revisions reuse the cached report")
