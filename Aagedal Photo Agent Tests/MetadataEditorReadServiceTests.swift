@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import Testing
 @testable import Aagedal_Photo_Agent
@@ -1677,6 +1678,71 @@ struct MetadataEditorReadServiceTests {
         #expect(model.saveError == nil)
         #expect(!model.hasChanges)
         #expect(service.loadSidecar(for: imageURL, in: folder) == nil)
+    }
+
+    @Test("multi-selection writeMetadataAndClearSidecar with pending drafts clears isSaving on completion")
+    @MainActor
+    func multiSelectionWriteMetadataAndClearSidecarClearsIsSaving() async throws {
+        let folder = FileManager.default.temporaryDirectory
+            .appendingPathComponent("batch-clear-issaving-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+
+        let firstURL = folder.appendingPathComponent("first.jpg")
+        let secondURL = folder.appendingPathComponent("second.jpg")
+        let rep = try #require(NSBitmapImageRep(
+            bitmapDataPlanes: nil, pixelsWide: 4, pixelsHigh: 4,
+            bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+            colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0
+        ))
+        let jpegData = try #require(rep.representation(using: .jpeg, properties: [:]))
+        try jpegData.write(to: firstURL)
+        try jpegData.write(to: secondURL)
+
+        let service = MetadataSidecarService()
+        var pending = IPTCMetadata()
+        pending.title = "Pending Draft"
+        try service.saveSidecar(
+            MetadataSidecar(
+                sourceFile: firstURL.lastPathComponent,
+                lastModified: Date(),
+                pendingChanges: true,
+                metadata: pending,
+                imageMetadataSnapshot: IPTCMetadata(),
+                history: []
+            ),
+            for: firstURL,
+            in: folder
+        )
+
+        let readBoundary = MetadataEditorReadService(access: .init(read: { url, _, _, _ in
+            MetadataEditorSourceFacts(
+                imageURL: url,
+                xmpMetadata: IPTCMetadata(),
+                appSidecar: service.loadSidecar(for: url, in: folder),
+                reconciliationVerdict: nil
+            )
+        }))
+        let model = MetadataViewModel(
+            readService: SwiftExifReadService(),
+            writeEngine: MetadataCleanupSuccessfulWriter(),
+            editorReadService: readBoundary
+        )
+        model.loadMetadata(for: [ImageFile(url: firstURL), ImageFile(url: secondURL)], folderURL: folder)
+        let loadDeadline = ContinuousClock.now + .seconds(5)
+        while model.isLoading, ContinuousClock.now < loadDeadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(!model.isLoading)
+        #expect(model.selectedHavePendingSidecars)
+
+        model.editingMetadata.city = "Oslo"
+        model.markChanged()
+        model.writeMetadataAndClearSidecar()
+
+        await model.waitForPendingWrites()
+        #expect(!model.isSaving)
+        #expect(model.saveError == nil)
     }
 
     @Test("failed selected discard retains the draft and history")

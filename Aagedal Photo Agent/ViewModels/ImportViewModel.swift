@@ -916,7 +916,7 @@ final class ImportViewModel {
     private(set) var previousImportFolderSuggestions: [String: [URL]] = [:]
     var isScanningPreviousImportFolders: Bool = false
 
-    private let readService: SwiftExifReadService
+    private nonisolated let readService: SwiftExifReadService
     private let writeEngine: any MetadataWriteEngine
     @ObservationIgnored private let activityHistory: ActivityHistoryStore?
     /// Per-file copy results accumulated during the current run, used to build the
@@ -3181,15 +3181,31 @@ final class ImportViewModel {
         }
         var failureDetail: String?
         do {
-            let mode = await writeModes.mode(for: destination, hasC2PA: c2paDetector)
+            var mode = await writeModes.mode(for: destination, hasC2PA: c2paDetector)
             // Merge never clears: drop empty values so a blank field can't erase what the
             // camera wrote.
-            _ = try await boundary.write(
-                metadata: IPTCMetadata().merged(preferring: fileMetadata),
-                for: destination,
-                requestedMode: mode,
-                semantics: .merge
-            )
+            let overlay = IPTCMetadata().merged(preferring: fileMetadata)
+            if mode == .historyOnly {
+                let fallback = (try? await readService.readFullMetadata(url: destination)) ?? IPTCMetadata()
+                _ = try await MetadataSidecarService().updateMetadataSerialized(
+                    for: destination,
+                    in: destination.deletingLastPathComponent(),
+                    fallback: fallback,
+                    pendingChanges: true
+                ) { current in
+                    current = current.merged(preferring: overlay)
+                }
+            } else {
+                if mode == .writeToFile, boundary.xmpSidecarExists(for: destination) {
+                    mode = .writeToFileAndXMPSidecar
+                }
+                _ = try await boundary.write(
+                    metadata: overlay,
+                    for: destination,
+                    requestedMode: mode,
+                    semantics: .merge
+                )
+            }
         } catch {
             failureDetail = "Metadata not written: \(error.localizedDescription)"
         }
@@ -3537,7 +3553,7 @@ final class ImportViewModel {
         return parts.joined(separator: ", ") + "."
     }
 
-    private func resolveMetadataForFile(
+    private nonisolated func resolveMetadataForFile(
         _ url: URL,
         metadata: IPTCMetadata,
         interpolator: PresetVariableInterpolator,
@@ -3676,13 +3692,13 @@ final class ImportViewModel {
         return resolved
     }
 
-    private static func resolveField(_ value: String?, filename: String, ref: IPTCMetadata, interpolator: PresetVariableInterpolator, sequenceIndex: Int = 1, initials: String = "") -> String? {
+    private nonisolated static func resolveField(_ value: String?, filename: String, ref: IPTCMetadata, interpolator: PresetVariableInterpolator, sequenceIndex: Int = 1, initials: String = "") -> String? {
         guard let value, !value.isEmpty else { return value }
         let resolved = interpolator.resolve(value, filename: filename, existingMetadata: ref, sequenceIndex: sequenceIndex, initials: initials)
         return resolved.isEmpty ? nil : resolved
     }
 
-    private static func resolveListField(_ values: [String], filename: String, ref: IPTCMetadata, interpolator: PresetVariableInterpolator, sequenceIndex: Int, initials: String = "", keepsLiteralTokens: Bool = false) -> [String] {
+    private nonisolated static func resolveListField(_ values: [String], filename: String, ref: IPTCMetadata, interpolator: PresetVariableInterpolator, sequenceIndex: Int, initials: String = "", keepsLiteralTokens: Bool = false) -> [String] {
         values.flatMap { value -> [String] in
             let expanded = interpolator.resolve(
                 value,

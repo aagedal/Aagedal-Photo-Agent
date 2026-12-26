@@ -174,10 +174,10 @@ extension ImageMetadata {
             ) {
                 dict[MetadataDictKey.imageSupplier] = values.map(unwrapXMPStruct)
             }
-            if let v = xmp.headline, dict[MetadataDictKey.headline] == nil {
+            if let v = xmp.headline {
                 dict[MetadataDictKey.headline] = v
             }
-            if let v = xmp.city, dict[MetadataDictKey.city] == nil {
+            if let v = xmp.city {
                 dict[MetadataDictKey.city] = v
             }
             if let v = xmp.simpleValue(namespace: XMPNamespace.iptcCore, property: "Location") {
@@ -188,7 +188,7 @@ extension ImageMetadata {
             if let v = xmp.simpleValue(namespace: XMPNamespace.iptcCore, property: "CountryCode") {
                 dict[MetadataDictKey.countryCode] = v
             }
-            if let v = xmp.credit, dict[MetadataDictKey.credit] == nil {
+            if let v = xmp.credit {
                 dict[MetadataDictKey.credit] = v
             }
             if let v = xmp.jobId { dict[MetadataDictKey.transmissionReference] = v }

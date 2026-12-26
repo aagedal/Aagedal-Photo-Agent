@@ -7114,4 +7114,27 @@ struct OffscreenViewportResetTests {
             #expect(dict[MetadataDictKey.rating] == nil)
         }
     }
+
+    @Test("ImageMetadata.asMetadataDict prefers XMP over legacy IPTC-IIM for headline, city, and credit")
+    func asMetadataDictPrefersXMPOverIIMForHeadlineCityCredit() {
+        var iptc = IPTCData()
+        iptc.headline = "Truncated IIM Headline"
+        iptc.city = "Truncated IIM City"
+        iptc.credit = "Truncated IIM Credit"
+
+        var xmp = XMPData()
+        xmp.headline = "Full XMP Headline Beyond Legacy Limit"
+        xmp.city = "Longer XMP City Name Beyond 32 Bytes"
+        xmp.credit = "Longer XMP Credit Line Beyond 32 Bytes"
+
+        let merged = iptcMetadataFromDict(ImageMetadata(iptc: iptc, xmp: xmp).asMetadataDict())
+        #expect(merged.title == "Full XMP Headline Beyond Legacy Limit")
+        #expect(merged.city == "Longer XMP City Name Beyond 32 Bytes")
+        #expect(merged.credit == "Longer XMP Credit Line Beyond 32 Bytes")
+
+        let iimOnly = iptcMetadataFromDict(ImageMetadata(iptc: iptc, xmp: nil).asMetadataDict())
+        #expect(iimOnly.title == "Truncated IIM Headline")
+        #expect(iimOnly.city == "Truncated IIM City")
+        #expect(iimOnly.credit == "Truncated IIM Credit")
+    }
 }
