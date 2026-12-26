@@ -486,6 +486,9 @@ nonisolated enum MetadataFieldID: String, CaseIterable, Codable, Sendable {
     }
 
     func reviewTextValue(in metadata: IPTCMetadata) -> String? {
+        if self == .creator {
+            return IPTCMetadata.creatorEditorValue(metadata.creators)
+        }
         guard usesReviewNameListSeparator else { return textValue(in: metadata) }
         return repeatableValues(in: metadata).joined(separator: Self.reviewNameListSeparator)
     }
@@ -500,6 +503,11 @@ nonisolated enum MetadataFieldID: String, CaseIterable, Codable, Sendable {
     }
 
     func setReviewTextValue(_ value: String, in metadata: inout IPTCMetadata) {
+        if self == .creator {
+            guard value != IPTCMetadata.creatorEditorValue(metadata.creators) else { return }
+            metadata.creators = IPTCMetadata.creators(fromEditorValue: value)
+            return
+        }
         guard usesReviewNameListSeparator else {
             setTextValue(value, in: &metadata)
             return
@@ -660,7 +668,7 @@ nonisolated enum MetadataFieldID: String, CaseIterable, Codable, Sendable {
                 value.components(separatedBy: CharacterSet(charactersIn: ",;"))
                     .compactMap { IPTCControlledVocabularyTerm.genre(metadataValue: $0) }
             )
-        case .creator: metadata.creator = scalar
+        case .creator: metadata.creators = IPTCMetadata.creators(fromEditorValue: value)
         case .creatorJobTitle: metadata.creatorJobTitle = scalar
         case .descriptionWriter: metadata.descriptionWriter = scalar
         case .credit: metadata.credit = scalar

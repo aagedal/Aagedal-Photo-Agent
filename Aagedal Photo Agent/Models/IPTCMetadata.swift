@@ -3245,8 +3245,8 @@ extension IPTCMetadata {
         if provinceState != original.provinceState { names.append("State / Province") }
         if country != original.country { names.append("Country") }
         if countryCode != original.countryCode { names.append("Country Code") }
-        if locationsCreated != original.locationsCreated { names.append("Location Created") }
-        if locationsShown != original.locationsShown { names.append("Location Shown") }
+        if Set(locationsCreated) != Set(original.locationsCreated) { names.append("Location Created") }
+        if Set(locationsShown) != Set(original.locationsShown) { names.append("Location Shown") }
         if event != original.event { names.append("Event") }
         if instructions != original.instructions { names.append("Instructions") }
         if source != original.source { names.append("Source") }

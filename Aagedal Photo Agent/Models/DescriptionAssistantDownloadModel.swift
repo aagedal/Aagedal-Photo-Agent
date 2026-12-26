@@ -79,8 +79,8 @@ nonisolated enum DescriptionAssistantDownloadModel: String, CaseIterable, Identi
             url: sourceURL.appendingPathComponent("resolve/\(pin.revision)/\(pin.file)"), fileName: pin.file)
     }
     static var storageDirectory: URL {
-        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("Aagedal Photo Agent/DescriptionModels", isDirectory: true)
+        AppPaths.applicationSupportDirectoryURL
+            .appendingPathComponent("DescriptionModels", isDirectory: true)
     }
-    var installedFile: URL { Self.storageDirectory.appendingPathComponent(artifact.fileName!) }
+    var installedFile: URL { Self.storageDirectory.appendingPathComponent(pin.file) }
 }

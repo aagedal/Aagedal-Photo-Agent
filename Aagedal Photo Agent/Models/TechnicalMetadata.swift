@@ -319,9 +319,7 @@ struct TechnicalMetadata: Sendable {
         // File modification date
         if let attrs = try? FileManager.default.attributesOfItem(atPath: url.path),
            let modDate = attrs[.modificationDate] as? Date {
-            let formatter = DateFormatter()
-            formatter.dateFormat = "yyyy:MM:dd HH:mm:ssZ"
-            dict[ExifKey.fileModifyDate] = formatter.string(from: modDate)
+            dict[ExifKey.fileModifyDate] = POSIXDateFormatters.formatEXIFFileModifyDate(modDate)
         }
 
         // Build via the existing init (which also calls nativeImageInfo for bitDepth/colorSpace)
