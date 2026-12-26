@@ -453,6 +453,70 @@ struct BrowserPanesModelTests {
         #expect(abs(last.width - first.width) <= 2)
     }
 
+    @Test("ThumbnailCollectionView.scrollTargetFrame reveals the entire cell and rating/label strip above bottom clearance")
+    func scrollTargetFrameRevealsWholeCellAndRatingStrip() {
+        let visible = NSRect(x: 0, y: 100, width: 1000, height: 600)
+        let clearance: CGFloat = 36 // effective visible Y is 100...664
+
+        // Fully visible above bottom clearance -> no scroll.
+        let fullyVisible = NSRect(x: 10, y: 200, width: 200, height: 220)
+        #expect(ThumbnailCollectionView.scrollTargetFrame(
+            forItemFrame: fullyVisible, visibleRect: visible, contentMaxY: 2000, bottomClearance: clearance
+        ) == nil)
+
+        // More than half visible (75% visible), but bottom 40pt (stars/label) sits behind the floating bottom bar -> scrolls down with clearance.
+        let bottomClipped = NSRect(x: 10, y: 484, width: 200, height: 220) // maxY = 704 > 664
+        let downTarget = ThumbnailCollectionView.scrollTargetFrame(
+            forItemFrame: bottomClipped, visibleRect: visible, contentMaxY: 2000, bottomClearance: clearance
+        )
+        #expect(downTarget == NSRect(x: 10, y: 484, width: 200, height: 256))
+
+        // Final row clamps extra clearance to bounds.maxY.
+        let lastRowTarget = ThumbnailCollectionView.scrollTargetFrame(
+            forItemFrame: bottomClipped, visibleRect: visible, contentMaxY: 724, bottomClearance: clearance
+        )
+        #expect(lastRowTarget == NSRect(x: 10, y: 484, width: 200, height: 240))
+
+        // Partially clipped at the top (even if >50% visible) -> scrolls up cleanly to itemFrame without extra downward clearance.
+        let topClipped = NSRect(x: 10, y: 50, width: 200, height: 220)
+        let upTarget = ThumbnailCollectionView.scrollTargetFrame(
+            forItemFrame: topClipped, visibleRect: visible, contentMaxY: 2000, bottomClearance: clearance
+        )
+        #expect(upTarget == topClipped)
+
+        // Short viewport smaller than a single cell falls back to half-visibility without oscillating.
+        let shortVisible = NSRect(x: 0, y: 100, width: 1000, height: 200) // effective height = 164 < 220
+        let mostlyVisibleInShort = NSRect(x: 10, y: 110, width: 200, height: 220)
+        #expect(ThumbnailCollectionView.scrollTargetFrame(
+            forItemFrame: mostlyVisibleInShort, visibleRect: shortVisible, contentMaxY: 2000, bottomClearance: clearance
+        ) == nil)
+    }
+
+    @Test("Leaving Full Screen keeps the last viewed photo selected and requests scrolling it into view")
+    @MainActor
+    func leavingFullScreenKeepsLastViewedPhotoSelectedAndRequestsScroll() {
+        let model = BrowserViewModel()
+        let folder = URL(fileURLWithPath: "/virtual/fullscreen-exit")
+        let urls = ["a.jpg", "b.jpg", "c.jpg", "d.jpg"].map { folder.appendingPathComponent($0) }
+        model.currentFolderURL = folder
+        model.images = urls.map { ImageFile(url: $0) }
+        model.batchUpdate {}
+        model.applySelection(ids: [urls[0]], active: urls[0])
+        model.gridScrollAnchor = GridScrollAnchor(url: urls[0], offset: 0)
+
+        let tokenBefore = model.scrollActiveItemRequestToken
+        model.isFullScreen = true
+        #expect(model.stepFullScreen(by: 1) == .moved)
+        #expect(model.stepFullScreen(by: 1) == .moved)
+        #expect(model.fullScreenImage?.url == urls[2])
+
+        model.isFullScreen = false
+        #expect(model.selectedImageIDs == [urls[2]])
+        #expect(model.lastClickedImageURL == urls[2])
+        #expect(model.gridScrollAnchor == nil)
+        #expect(model.scrollActiveItemRequestToken == tokenBefore + 1)
+    }
+
     @Test("Promoting a primary pane before favorites finish loading triggers favorites reload")
     func adoptSidebarStateReloadsUnloadedFavorites() async throws {
         let suiteName = "BrowserPanesModelTests.favorites.\(UUID().uuidString)"

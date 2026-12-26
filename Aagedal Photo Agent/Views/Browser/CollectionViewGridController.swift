@@ -470,6 +470,27 @@ final class CollectionViewGridController: NSViewController, NSCollectionViewDele
             }
         })
 
+        // 5. Explicit reveal loop — ensure the active selected photo (e.g. the last photo viewed
+        // in Full Screen) is painted as selected and scrolled fully into view on return.
+        observationTasks.append(Task { [weak self] in
+            while !Task.isCancelled {
+                await awaitObservationChange {
+                    _ = viewModel.scrollActiveItemRequestToken
+                }
+                guard !Task.isCancelled, let self, !self.isTornDown else { return }
+                self.collectionView.refreshVisibleSelections(
+                    selectedIDs: viewModel.selectedImageIDs,
+                    activeURL: viewModel.lastClickedImageURL,
+                    scrollToActive: false
+                )
+                self.scrollActiveItemIntoView()
+                DispatchQueue.main.async { [weak self] in
+                    guard let self, !self.isTornDown else { return }
+                    self.scrollActiveItemIntoView()
+                }
+            }
+        })
+
         // A new RAW decode profile drops the edited-thumbnail cache without changing any
         // row; re-render what is on screen instead of waiting for it to scroll back in.
         NotificationCenter.default.addObserver(

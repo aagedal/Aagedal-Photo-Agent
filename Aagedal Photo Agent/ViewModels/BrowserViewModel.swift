@@ -268,12 +268,36 @@ final class BrowserViewModel {
     var isFullScreen = false {
         didSet {
             syncFullScreenImage()
+            if oldValue && !isFullScreen {
+                reconcileSelectionOnFullScreenExit()
+            }
             if !isFullScreen, deleteConfirmationFullScreenURL != nil {
                 cancelDeleteConfirmation()
             }
         }
     }
     var shouldRestoreGridFocus = false
+    /// Monotonic token bumped when the grid should explicitly reveal and scroll to the active
+    /// selected photo (for example when leaving Full Screen after stepping through images).
+    private(set) var scrollActiveItemRequestToken: Int = 0
+
+    func requestScrollActiveItemIntoView() {
+        scrollActiveItemRequestToken &+= 1
+    }
+
+    /// Ensures the last image viewed in Full Screen stays selected and becomes the active
+    /// scroll target when returning to the browser grid.
+    private func reconcileSelectionOnFullScreenExit() {
+        if let viewedURL = fullScreenImage?.url, urlToVisibleIndex[viewedURL] != nil {
+            if !selectedImageIDs.contains(viewedURL) {
+                applySelection(ids: [viewedURL], active: viewedURL)
+            } else if lastClickedImageURL != viewedURL {
+                lastClickedImageURL = viewedURL
+            }
+        }
+        gridScrollAnchor = nil
+        requestScrollActiveItemIntoView()
+    }
     /// Where this pane's grid was scrolled when SwiftUI last removed it (a split, a collapse,
     /// a tab move, leaving Develop). The next grid built for this pane scrolls back there.
     @ObservationIgnored var gridScrollAnchor: GridScrollAnchor?

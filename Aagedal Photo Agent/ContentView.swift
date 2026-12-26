@@ -4590,8 +4590,11 @@ struct ContentView: View {
             // automatically to file/XMP, matching Photo Mechanic's Stationery Pad.
             if applied,
                !metadataEditorIsOwnedElsewhere,
+               !metadataViewModel.isShowingLoadPlaceholder,
+               metadataViewModel.hasUnpersistedEditorChanges,
                !metadataViewModel.shouldDeferAutomaticCommitForVariables {
                 let editorURLs = metadataViewModel.selectedURLs
+                guard !editorURLs.isEmpty else { return }
                 let writeMode = metadataViewModel.editorWriteMode(
                     knownC2PAURLs: browserViewModel.c2paURLs(among: editorURLs)
                 )

@@ -439,4 +439,34 @@ struct VariableMetadataWriteServiceTests {
         #expect(saved.metadata.description == "Caption with trailing space ")
     }
 
+    @Test("Localized Titles variable expansion with trailing whitespace replays history and verifies against XMP")
+    func localizedTitlesVariableExpansionReplaysAndVerifies() async throws {
+        let (folder, image, base) = try await fixture()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        var record = base
+        record.metadata.localizedTitles = [
+            LocalizedMetadataText(languageTag: "x-default", value: "Title {seq}: {voiceMemoTranscript}")
+        ]
+        let baseline = try MetadataSidecarService().saveSidecar(record, for: image, in: folder)
+        let options = VariableMetadataOptions(ordinaryMode: .writeToXMPSidecar, credentialMode: .writeToXMPSidecar,
+            rawMode: .writeToXMPSidecar, credentialRawMode: .writeToXMPSidecar, initials: "",
+            addJobIDToKeywords: false, approvedKeywords: [:], strictKeywords: false)
+        let resolved = try await VariableMetadataResolver.resolve(.init(
+            metadata: baseline.metadata,
+            imageURL: image,
+            filename: image.lastPathComponent,
+            sequenceIndex: 1,
+            options: options,
+            voiceMemoTranscriptContext: nil
+        ))
+        #expect(resolved.localizedTitles == [LocalizedMetadataText(languageTag: "x-default", value: "Title 1: ")])
+        let result = await service().execute(try await capture(image, baseline, mode: .writeToXMPSidecar, resolved: resolved))
+        #expect(result.completed, "\(result.failure ?? "no failure")")
+        let saved = try #require(MetadataSidecarService().loadSidecar(for: image, in: folder))
+        #expect(saved.metadata.localizedTitles == [LocalizedMetadataText(languageTag: "x-default", value: "Title 1: ")])
+        #expect(saved.history.contains { $0.displayName == "Localized Titles" })
+        let xmp = try #require(XMPSidecarService().loadSidecar(for: image))
+        #expect(xmp.localizedTitles == [LocalizedMetadataText(languageTag: "x-default", value: "Title 1:")])
+    }
+
 }

@@ -181,7 +181,9 @@ struct MetadataPanel: View {
     @State private var fieldSelections = MetadataFieldSelectionBox<String>()
     @State private var showExtendedDescription = false
     @State private var showingHistoryPopover = false
-    @State private var showingC2PAWarning = false
+    @State private var showingC2PAForceWritePopover = false
+    @State private var showingSaveConfirmation = false
+    @State private var saveConfirmationHideTask: Task<Void, Never>?
     @State private var showingListFilePicker = false
     @State private var listFilePickerTarget: ListFileTarget = .keywords
     @FocusState private var focusedField: String?
@@ -1557,6 +1559,8 @@ struct MetadataPanel: View {
         .onDisappear {
             commitDebounceTask?.cancel()
             commitDebounceTask = nil
+            saveConfirmationHideTask?.cancel()
+            saveConfirmationHideTask = nil
             programmaticFocusTask?.cancel()
             programmaticFocusTask = nil
             programmaticFocusRequest = nil
@@ -1587,17 +1591,36 @@ struct MetadataPanel: View {
             }
             fieldSelections[key] = editor.selectedRange()
         }
-        .alert("C2PA Protected Image", isPresented: $showingC2PAWarning) {
-            Button("Cancel", role: .cancel) {}
-            Button("Write Anyway") {
-                // Explicit "Write metadata to image" override from a sidecar mode —
-                // the one place a C2PA embed still warrants confirmation. (Simple
-                // resolves C2PA to .writeToFile and writes without asking.)
-                viewModel.writeMetadataAndClearSidecar()
-                onPendingStatusChanged?()
+        .onChange(of: viewModel.metadataSaveConfirmationCount) { _, newValue in
+            guard newValue > 0, viewModel.saveError == nil else { return }
+            saveConfirmationHideTask?.cancel()
+            withAnimation(.spring(response: 0.28, dampingFraction: 0.72)) {
+                showingSaveConfirmation = true
             }
-        } message: {
-            Text("This image has C2PA content credentials. Writing metadata will invalidate the authenticity chain.")
+            saveConfirmationHideTask = Task { @MainActor in
+                try? await Task.sleep(for: .seconds(2.0))
+                guard !Task.isCancelled else { return }
+                withAnimation(.easeOut(duration: 0.35)) {
+                    showingSaveConfirmation = false
+                }
+            }
+        }
+        .onChange(of: viewModel.isSaving) { _, isSaving in
+            if isSaving {
+                saveConfirmationHideTask?.cancel()
+                showingSaveConfirmation = false
+            }
+        }
+        .onChange(of: viewModel.saveError) { _, error in
+            if error != nil {
+                saveConfirmationHideTask?.cancel()
+                showingSaveConfirmation = false
+            }
+        }
+        .onChange(of: viewModel.selectedURLs) { _, _ in
+            saveConfirmationHideTask?.cancel()
+            showingSaveConfirmation = false
+            showingC2PAForceWritePopover = false
         }
         .alert("Discard Pending Changes?", isPresented: $viewModel.showDiscardConfirmation) {
             Button("Cancel", role: .cancel) {}
@@ -3023,6 +3046,47 @@ struct MetadataPanel: View {
         commitsToHistorySidecarOnly || mode == .historyOnly || selectedHavePendingSidecars
     }
 
+    /// Tooltip and accessibility label matching what the explicit Write button actually writes:
+    /// `writeMetadataAndClearSidecar()` writes `.xmp` sidecars for RAW files and embeds into
+    /// the image file for non-RAW files (even when automatic writes target `.xmp` sidecars).
+    static func explicitWriteButtonLabel(for selectedURLs: [URL]) -> String {
+        let allRaw = !selectedURLs.isEmpty && selectedURLs.allSatisfy { SupportedImageFormats.isRaw(url: $0) }
+        return allRaw ? "Write metadata to XMP sidecar" : "Write metadata to image"
+    }
+
+    enum ExplicitWriteButtonPresentation: Equatable {
+        /// Automatic mode without C2PA force-embed: no manual Write button (shows save confirmation indicator).
+        case hidden
+        /// Standard explicit Write button (History Only, Caption, or pending drafts on non-C2PA/RAW files).
+        case standard(label: String)
+        /// Orange danger icon with confirmation popover for explicitly embedding into C2PA-protected non-RAW files.
+        case c2paForceEmbed
+    }
+
+    static func explicitWriteButtonPresentation(
+        mode: MetadataWriteMode,
+        commitsToHistorySidecarOnly: Bool,
+        selectedHavePendingSidecars: Bool,
+        selectedURLs: [URL],
+        hasC2PANonRaw: Bool
+    ) -> ExplicitWriteButtonPresentation {
+        if hasC2PANonRaw {
+            // Simple preset (.writeToFile) already embeds directly into C2PA files without ceremony.
+            if !commitsToHistorySidecarOnly && !selectedHavePendingSidecars && mode == .writeToFile {
+                return .hidden
+            }
+            return .c2paForceEmbed
+        }
+        guard showsExplicitWriteButton(
+            mode: mode,
+            commitsToHistorySidecarOnly: commitsToHistorySidecarOnly,
+            selectedHavePendingSidecars: selectedHavePendingSidecars
+        ) else {
+            return .hidden
+        }
+        return .standard(label: explicitWriteButtonLabel(for: selectedURLs))
+    }
+
     // MARK: - Action Buttons
 
     @ViewBuilder
@@ -3067,6 +3131,12 @@ struct MetadataPanel: View {
                 Button {
                     flushBufferedFields()
                     if !commitsToHistorySidecarOnly && captionFlushCoordinator == nil {
+                        let editorURLs = viewModel.selectedURLs
+                        guard !viewModel.isLoading, !viewModel.isLoadingBatchMetadata,
+                              !editorURLs.isEmpty,
+                              Set(browserViewModel.selectedImages.map(\.url)) == Set(editorURLs) else {
+                            return
+                        }
                         viewModel.processVariablesForImages(browserViewModel.selectedImages)
                     } else {
                         let filename = browserViewModel.firstSelectedImage?.filename ?? ""
@@ -3075,7 +3145,7 @@ struct MetadataPanel: View {
                 } label: {
                     Image(systemName: "curlybraces")
                 }
-                .disabled(!viewModel.hasVariables || viewModel.isProcessingFolder)
+                .disabled(!viewModel.hasVariables || viewModel.isProcessingFolder || viewModel.isLoading || viewModel.isLoadingBatchMetadata)
                 .help("Process Variables")
                 .accessibilityLabel("Process metadata variables")
 
@@ -3108,6 +3178,14 @@ struct MetadataPanel: View {
                 if viewModel.isSaving {
                     ProgressView()
                         .controlSize(.small)
+                } else if showingSaveConfirmation {
+                    Image(systemName: "checkmark.circle.fill")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(.green)
+                        .symbolEffect(.bounce, value: viewModel.metadataSaveConfirmationCount)
+                        .transition(.scale(scale: 0.7).combined(with: .opacity))
+                        .help(viewModel.lastSavedDestinationDescription)
+                        .accessibilityLabel(viewModel.lastSavedDestinationDescription)
                 }
 
                 if viewModel.selectedHavePendingSidecars {
@@ -3122,32 +3200,84 @@ struct MetadataPanel: View {
                 }
 
                 // Automatic modes (Write to File, Write to XMP Sidecar, and dual write) save
-                // directly without manual confirmation, matching Photo Mechanic. Show an explicit
-                // Write button only in History Only / Caption mode or when pending drafts exist.
-                if Self.showsExplicitWriteButton(
+                // directly without manual confirmation, matching Photo Mechanic, and display the
+                // animated save confirmation indicator above. C2PA-protected non-RAW photos show
+                // an orange danger icon with a confirmation popover for explicit force-embedding.
+                let hasC2PANonRaw = browserViewModel.selectedImages.contains {
+                    $0.hasC2PA && !SupportedImageFormats.isRaw(url: $0.url)
+                }
+                let knownC2PAURLs = browserViewModel.c2paURLs(among: viewModel.selectedURLs)
+                switch Self.explicitWriteButtonPresentation(
                     mode: mode,
                     commitsToHistorySidecarOnly: commitsToHistorySidecarOnly,
-                    selectedHavePendingSidecars: viewModel.selectedHavePendingSidecars
+                    selectedHavePendingSidecars: viewModel.selectedHavePendingSidecars,
+                    selectedURLs: viewModel.selectedURLs,
+                    hasC2PANonRaw: hasC2PANonRaw
                 ) {
+                case .hidden:
+                    EmptyView()
+                case .standard(let writeLabel):
                     Button {
                         flushBufferedFields(includingPendingTokens: true)
-                        // RAW photos are written to their XMP sidecar, which keeps credentials intact.
-                        if browserViewModel.selectedImages.contains(where: {
-                            $0.hasC2PA && !SupportedImageFormats.isRaw(url: $0.url)
-                        }) {
-                            showingC2PAWarning = true
-                        } else {
-                            viewModel.writeMetadataAndClearSidecar()
-                            onPendingStatusChanged?()
-                        }
+                        viewModel.writeMetadataAndClearSidecar()
+                        onPendingStatusChanged?()
                     } label: {
                         Image(systemName: "square.and.arrow.down")
                     }
                     .buttonStyle(.borderedProminent)
-                    .disabled(!viewModel.canWriteMetadataToImage(
-                        knownC2PAURLs: browserViewModel.c2paURLs(among: viewModel.selectedURLs)))
-                    .help(mode == .writeToXMPSidecar ? "Write metadata to XMP sidecar" : "Write metadata to image")
-                    .accessibilityLabel(mode == .writeToXMPSidecar ? "Write metadata to XMP sidecar" : "Write metadata to image")
+                    .disabled(!viewModel.canWriteMetadataToImage(knownC2PAURLs: knownC2PAURLs))
+                    .help(writeLabel)
+                    .accessibilityLabel(writeLabel)
+                case .c2paForceEmbed:
+                    Button {
+                        flushBufferedFields(includingPendingTokens: true)
+                        showingC2PAForceWritePopover = true
+                    } label: {
+                        Image(systemName: "square.and.arrow.down")
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(.orange)
+                    .disabled(!viewModel.canForceEmbedC2PAMetadata(knownC2PAURLs: knownC2PAURLs))
+                    .help("Write metadata directly into C2PA-protected image (invalidates Content Credentials)")
+                    .accessibilityLabel("Force-write metadata to C2PA-protected image")
+                    .popover(isPresented: $showingC2PAForceWritePopover, arrowEdge: .top) {
+                        VStack(alignment: .leading, spacing: 10) {
+                            HStack(spacing: 6) {
+                                Image(systemName: "exclamationmark.triangle.fill")
+                                    .foregroundStyle(.orange)
+                                Text("C2PA-Protected Image")
+                                    .font(.headline)
+                            }
+                            Text(
+                                mode == .writeToXMPSidecar && !commitsToHistorySidecarOnly
+                                    ? "Writing metadata directly into this image file will invalidate its Content Credentials. Automatic edits are already saved safely to its XMP sidecar."
+                                    : "Writing metadata directly into this image file will invalidate its Content Credentials authenticity chain."
+                            )
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+
+                            HStack {
+                                Spacer()
+                                Button("Cancel") {
+                                    showingC2PAForceWritePopover = false
+                                }
+                                .keyboardShortcut(.cancelAction)
+                                Button("Write to Image") {
+                                    showingC2PAForceWritePopover = false
+                                    // Explicit "Write metadata to image" override from a sidecar mode —
+                                    // the one place a C2PA embed still warrants confirmation. (Simple
+                                    // resolves C2PA to .writeToFile and writes without asking.)
+                                    viewModel.writeMetadataAndClearSidecar()
+                                    onPendingStatusChanged?()
+                                }
+                                .buttonStyle(.borderedProminent)
+                                .tint(.orange)
+                            }
+                        }
+                        .padding(14)
+                        .frame(width: 280)
+                    }
                 }
             }
         }

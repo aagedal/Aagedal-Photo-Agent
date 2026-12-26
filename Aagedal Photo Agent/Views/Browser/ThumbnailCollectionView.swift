@@ -107,8 +107,56 @@ final class ThumbnailCollectionView: NSCollectionView {
         )
     }
 
-    /// Scrolls to the item only if it is more than half outside the visible area.
-    /// When scrolling is needed, scrolls the minimum amount to make the item fully visible.
+    /// Computes the rectangle to pass to `scrollToVisible(_:)` so an item (including its
+    /// bottom star rating and color label strip) is fully visible above the floating bottom
+    /// overlay, or returns `nil` if the item is already completely visible there.
+    nonisolated static func scrollTargetFrame(
+        forItemFrame itemFrame: NSRect,
+        visibleRect: NSRect,
+        contentMaxY: CGFloat,
+        bottomClearance: CGFloat
+    ) -> NSRect? {
+        let effectiveVisibleRect = NSRect(
+            x: visibleRect.origin.x,
+            y: visibleRect.origin.y,
+            width: visibleRect.width,
+            height: max(0, visibleRect.height - bottomClearance)
+        )
+
+        let tolerance: CGFloat = 0.5
+        if itemFrame.height <= effectiveVisibleRect.height + tolerance {
+            let fullyVisibleVertically = itemFrame.minY >= effectiveVisibleRect.minY - tolerance
+                && itemFrame.maxY <= effectiveVisibleRect.maxY + tolerance
+            if fullyVisibleVertically {
+                return nil
+            }
+
+            // Scrolling down (or revealing below): include bottomClearance below the cell so
+            // scrollToVisible reveals the whole thumbnail and its star/label strip cleanly
+            // above the floating bottom bar.
+            if itemFrame.maxY > effectiveVisibleRect.maxY + tolerance {
+                var targetFrame = itemFrame
+                targetFrame.size.height = min(
+                    itemFrame.height + bottomClearance,
+                    max(itemFrame.height, contentMaxY - itemFrame.minY)
+                )
+                return targetFrame
+            }
+
+            // Scrolling up: reveal the top of the cell cleanly without over-scrolling downward.
+            return itemFrame
+        }
+
+        // Fallback when the viewport is shorter than a single cell: keep at least half visible.
+        let intersection = itemFrame.intersection(effectiveVisibleRect)
+        if !intersection.isNull && intersection.height >= itemFrame.height / 2 {
+            return nil
+        }
+        return itemFrame
+    }
+
+    /// Scrolls the minimum amount needed so the entire item (thumbnail plus star/label strip)
+    /// is visible above the floating bottom bar.
     func scrollToItemIfNeeded(at indexPath: IndexPath) {
         guard indexPath.section >= 0,
               indexPath.section < numberOfSections,
@@ -117,28 +165,14 @@ final class ThumbnailCollectionView: NSCollectionView {
               let layoutAttributes = collectionViewLayout?.layoutAttributesForItem(at: indexPath),
               let scrollView = enclosingScrollView else { return }
 
-        let itemFrame = layoutAttributes.frame
-        let visibleRect = scrollView.documentVisibleRect
-        let clearance = CollectionViewGridController.bottomOverlayClearance
-        let effectiveVisibleRect = NSRect(
-            x: visibleRect.origin.x,
-            y: visibleRect.origin.y,
-            width: visibleRect.width,
-            height: max(0, visibleRect.height - clearance)
-        )
-        let intersection = itemFrame.intersection(effectiveVisibleRect)
-
-        // If more than half the item is visible above the floating bottom bar, don't scroll
-        if !intersection.isNull && intersection.height >= itemFrame.height / 2 {
+        guard let targetFrame = Self.scrollTargetFrame(
+            forItemFrame: layoutAttributes.frame,
+            visibleRect: scrollView.documentVisibleRect,
+            contentMaxY: bounds.maxY,
+            bottomClearance: CollectionViewGridController.bottomOverlayClearance
+        ) else {
             return
         }
-
-        // Include bottom overlay clearance so scrolling down reveals the item's star rating cleanly
-        var targetFrame = itemFrame
-        targetFrame.size.height = min(
-            itemFrame.height + clearance,
-            max(itemFrame.height, bounds.maxY - itemFrame.minY)
-        )
         scrollToVisible(targetFrame)
     }
 

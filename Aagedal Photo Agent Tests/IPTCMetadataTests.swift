@@ -1909,6 +1909,27 @@ struct EditorialMetadataInteroperabilityTests {
         let conflict = try #require(descriptionConflict(in: dict))
         #expect(conflict.xmpDescription == "Modern XMP caption")
         #expect(conflict.iptcCaptionAbstract == "Legacy IIM caption")
+
+        // Carrier-only CR/CRLF vs LF line endings and outer whitespace (e.g. Photo Mechanic
+        // writing CR + trailing space in IPTC IIM vs LF trimmed in XMP) are not conflicts.
+        let pmStyleDict: [String: Any] = [
+            MetadataDictKey.description: "20261224, Norge, Malmefjorden.\n\n\nPersoner i Bildet:",
+            MetadataDictKey.captionAbstract: "20261224, Norge, Malmefjorden.\r\r\rPersoner i Bildet: ",
+        ]
+        #expect(descriptionConflict(in: pmStyleDict) == nil)
+
+        let crlfDict: [String: Any] = [
+            MetadataDictKey.description: "Line 1\nLine 2",
+            MetadataDictKey.captionAbstract: "  Line 1\r\nLine 2  ",
+        ]
+        #expect(descriptionConflict(in: crlfDict) == nil)
+
+        // Different paragraph counts still raise a real conflict.
+        let extraBlankLineDict: [String: Any] = [
+            MetadataDictKey.description: "Line 1\n\nLine 2",
+            MetadataDictKey.captionAbstract: "Line 1\rLine 2",
+        ]
+        #expect(descriptionConflict(in: extraBlankLineDict) != nil)
     }
 
     @Test("description conflict diff highlights changed tokens and reconstructs both sides losslessly")

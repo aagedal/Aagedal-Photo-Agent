@@ -144,6 +144,7 @@ struct MetadataHistoryTests {
     func currentFieldCoverage() {
         let edited = IPTCMetadata(
             title: "Headline",
+            localizedTitles: [LocalizedMetadataText(languageTag: "nb-NO", value: "Lokal tittel")],
             urgency: 2,
             sceneCodes: ["010100"],
             captureDate: "2026-08-21T10:00:00Z",
@@ -172,9 +173,11 @@ struct MetadataHistoryTests {
         ]))
         let names = Set(entries.map(\.displayName))
         #expect(names.isSuperset(of: [
-            "Capture Date", "Rating", "Label", "Creator Contact Information",
+            "Capture Date", "Rating", "Label", "Localized Titles", "Creator Contact Information",
             "Location Created", "Location Shown",
         ]))
+        let localizedTitleEntry = entries.first { $0.displayName == "Localized Titles" }
+        #expect(localizedTitleEntry?.valueStorage == .redacted)
     }
 
     @Test("non-exact entries refuse partial restoration")

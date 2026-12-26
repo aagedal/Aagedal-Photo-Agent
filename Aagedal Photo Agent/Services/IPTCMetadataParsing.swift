@@ -1494,10 +1494,24 @@ nonisolated func crsIsAlreadyApplied(in dict: [String: Any]) -> Bool {
 }
 
 /// Detect a Description vs IPTC Caption-Abstract conflict.
+///
+/// Carrier-only differences — `CR`/`CRLF` vs `LF` line endings (Photo Mechanic writes `CR`
+/// into IPTC IIM and `LF` into XMP) and outer whitespace trimmed by XMP parsers — are
+/// normalized before comparing so identical captions do not raise false conflict banners.
 nonisolated func descriptionConflict(in dict: [String: Any]) -> DescriptionConflict? {
-    guard let xmp = dict[MetadataDictKey.description] as? String, !xmp.isEmpty,
-          let iptc = dict[MetadataDictKey.captionAbstract] as? String, !iptc.isEmpty,
-          xmp != iptc else { return nil }
+    func normalizedForComparison(_ text: String) -> String {
+        text
+            .replacingOccurrences(of: "\r\n", with: "\n")
+            .replacingOccurrences(of: "\r", with: "\n")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    guard let xmp = dict[MetadataDictKey.description] as? String,
+          let iptc = dict[MetadataDictKey.captionAbstract] as? String else { return nil }
+    let normalizedXMP = normalizedForComparison(xmp)
+    let normalizedIPTC = normalizedForComparison(iptc)
+    guard !normalizedXMP.isEmpty, !normalizedIPTC.isEmpty,
+          normalizedXMP != normalizedIPTC else { return nil }
     return DescriptionConflict(xmpDescription: xmp, iptcCaptionAbstract: iptc)
 }
 
