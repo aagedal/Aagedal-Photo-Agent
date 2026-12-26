@@ -800,9 +800,13 @@ private struct SportsReviewSidebar: View {
                     NSCursor.pop()
                     cursorPushed = false
                 }
+                if dragStartWidth != nil {
+                    dragStartWidth = nil
+                    onResizingChanged(false)
+                }
             }
             .gesture(
-                DragGesture(minimumDistance: 1)
+                DragGesture(minimumDistance: 1, coordinateSpace: .global)
                     .onChanged { value in
                         if dragStartWidth == nil {
                             dragStartWidth = width

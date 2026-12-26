@@ -118,7 +118,7 @@ final class FaceGroupCollectionView: NSCollectionView {
         // Use face thumbnail as drag image if available
         let iconSize = NSSize(width: 64, height: 64)
         if let firstID = faceIDs.first,
-           let thumb = viewModel.thumbnailImage(for: firstID) {
+           let thumb = viewModel.thumbnailImage(for: firstID)?.copy() as? NSImage {
             thumb.size = iconSize
             draggingItem.setDraggingFrame(NSRect(origin: .zero, size: iconSize), contents: thumb)
         } else {

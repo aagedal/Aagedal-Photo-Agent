@@ -226,7 +226,8 @@ final class WatermarkOverlayNSView: NSView {
 
     override func mouseDragged(with event: NSEvent) {
         guard let coordinator, coordinator.isDragging,
-              let startGeo = coordinator.dragStartGeometry else { return }
+              let startGeo = coordinator.dragStartGeometry,
+              uvToScreenScaleX > 0, uvToScreenScaleY > 0 else { return }
         let location = convert(event.locationInWindow, from: nil)
         let dx = location.x - coordinator.mouseDownLocation.x
         let dy = location.y - coordinator.mouseDownLocation.y
@@ -249,5 +250,14 @@ final class WatermarkOverlayNSView: NSView {
         coordinator.isDragging = false
         coordinator.dragStartGeometry = nil
         coordinator.onCommit?()
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window == nil, let coordinator, coordinator.isDragging {
+            coordinator.isDragging = false
+            coordinator.dragStartGeometry = nil
+            coordinator.onCommit?()
+        }
     }
 }
