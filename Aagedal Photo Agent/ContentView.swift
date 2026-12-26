@@ -65,9 +65,29 @@ enum MetadataAutomaticSaveBoundary {
 @MainActor
 final class MetadataEditorTerminationFlush {
     static let shared = MetadataEditorTerminationFlush()
-    private var waits: [(key: String, wait: @MainActor () async -> Void)] = []
+
+    private struct WaitEntry {
+        let key: String
+        weak var owner: AnyObject?
+        let hasOwner: Bool
+        let wait: @MainActor () async -> Void
+    }
+
+    private struct ActivityEntry {
+        let key: String
+        weak var owner: AnyObject?
+        let hasOwner: Bool
+        let describe: @MainActor () -> [String]
+    }
+
+    private var waits: [WaitEntry] = []
     private var editorFlushes: [(key: String, flush: @MainActor () async throws -> Void)] = []
-    private var activitySources: [(key: String, describe: @MainActor () -> [String])] = []
+    private var activitySources: [ActivityEntry] = []
+
+    private func pruneDeadEntries() {
+        waits.removeAll { $0.hasOwner && $0.owner == nil }
+        activitySources.removeAll { $0.hasOwner && $0.owner == nil }
+    }
 
     /// Adds (or replaces, by key) an editor flush. Failures of several editors are combined.
     func registerEditorFlush(_ key: String, _ flush: @escaping @MainActor () async throws -> Void) {
@@ -75,25 +95,41 @@ final class MetadataEditorTerminationFlush {
         editorFlushes.append((key, flush))
     }
 
+    func unregisterEditorFlush(_ key: String) {
+        editorFlushes.removeAll { $0.key == key }
+    }
+
     /// Adds (or replaces, by key) a wait that runs before the editor flushes.
-    func registerWait(_ key: String, _ wait: @escaping @MainActor () async -> Void) {
+    func registerWait(
+        _ key: String,
+        owner: AnyObject? = nil,
+        _ wait: @escaping @MainActor () async -> Void
+    ) {
+        pruneDeadEntries()
         waits.removeAll { $0.key == key }
-        waits.append((key, wait))
+        waits.append(WaitEntry(key: key, owner: owner, hasOwner: owner != nil, wait: wait))
     }
 
     /// Adds (or replaces, by key) a description of what this stage is still writing.
-    func registerActivity(_ key: String, _ describe: @escaping @MainActor () -> [String]) {
+    func registerActivity(
+        _ key: String,
+        owner: AnyObject? = nil,
+        _ describe: @escaping @MainActor () -> [String]
+    ) {
+        pruneDeadEntries()
         activitySources.removeAll { $0.key == key }
-        activitySources.append((key, describe))
+        activitySources.append(ActivityEntry(key: key, owner: owner, hasOwner: owner != nil, describe: describe))
     }
 
     /// "Write All: 340 of 2000 and Person Shown names", or nil when nothing specific is known.
     var pendingActivityDescription: String? {
+        pruneDeadEntries()
         let parts = activitySources.flatMap { $0.describe() }
         return parts.isEmpty ? nil : BackgroundOperationMonitor.summary(of: parts)
     }
 
     func flush() async throws {
+        pruneDeadEntries()
         for entry in waits { await entry.wait() }
         var failures: [String] = []
         for entry in editorFlushes {
@@ -590,7 +626,7 @@ struct ContentView: View {
     private let commandRouter: AppCommandRouter
 
     // Keyword-list backup recovery (prompts when a list comes back empty at launch).
-    @State private var voiceMemoBatchModel = CaptionVoiceMemoBatchTranscriptionModel()
+    @State private var voiceMemoBatchModel: CaptionVoiceMemoBatchTranscriptionModel
     @State private var isShowingVoiceMemoBatch = false
     @State private var voiceMemoBatchPreparationTask: Task<Void, Never>?
 
@@ -630,8 +666,12 @@ struct ContentView: View {
                 if panesModel?.primary.isAtOrBelowFavorite(url) == true { return }
                 commandRouter?.send(.revealFolderInSidebar(url))
             }
-            // Quit waits for (and the quit prompts list) this pane's rating/label/rotate writes.
-            BrowserFieldMutationTermination.register(vm)
+            // Quit waits for (and the quit prompts list) secondary panes' rating/label/rotate writes.
+            // The primary pane registers in `registerTerminationFlushes()` on appear so discarded
+            // `ContentView.init` evaluations never perform global side effects.
+            if vm !== panesModel?.primary {
+                BrowserFieldMutationTermination.register(vm)
+            }
             vm.onFolderRelocated = { [weak panesModel, weak vm] oldURL, newURL in
                 for pane in panesModel?.panes ?? [] where pane !== vm {
                     pane.followRelocatedFolder(from: oldURL, to: newURL)
@@ -1576,6 +1616,14 @@ struct ContentView: View {
             )
             .cleanFeedPresenter(controller: CleanFeedController.shared, panes: panes)
             .onDisappear {
+                technicalMetadataTask?.cancel()
+                technicalMetadataTask = nil
+                scopeImageTask?.cancel()
+                scopeImageTask = nil
+                advancedExportPreparationTask?.cancel()
+                advancedExportPreparationTask = nil
+                voiceMemoBatchPreparationTask?.cancel()
+                voiceMemoBatchPreparationTask = nil
                 DetachedScopeWindowManager.shared.closeAll(in: .develop)
             }
             .task {
@@ -2115,6 +2163,7 @@ struct ContentView: View {
         let flush = MetadataEditorTerminationFlush.shared
         let model = metadataViewModel
         let faces = faceRecognitionViewModel
+        BrowserFieldMutationTermination.register(panes.primary)
         flush.registerEditorFlush(Self.terminationKey("editor", model)) {
             try await MetadataEditorTerminationFlush.commitEditor(
                 model,
@@ -2123,13 +2172,14 @@ struct ContentView: View {
                 isOwnedElsewhere: { metadataEditorIsOwnedElsewhere }
             )
         }
-        flush.registerWait(Self.terminationKey("personShown", faces)) {
-            await faces.waitForPendingPersonShownWritesAndRecords()
+        flush.registerWait(Self.terminationKey("personShown", faces), owner: faces) { [weak faces] in
+            await faces?.waitForPendingPersonShownWritesAndRecords()
         }
-        flush.registerActivity(Self.terminationKey("activity", model)) {
+        flush.registerActivity(Self.terminationKey("activity", model), owner: model) { [weak model, weak faces] in
+            guard let model else { return [] }
             var parts: [String] = []
             if let batch = model.runningBatchDescription { parts.append(batch) }
-            if faces.hasPendingFieldMutationWrites { parts.append("Person Shown names") }
+            if faces?.hasPendingFieldMutationWrites == true { parts.append("Person Shown names") }
             if model.isSaving || model.hasUnpersistedEditorChanges { parts.append("metadata panel edits") }
             return parts
         }
@@ -2193,17 +2243,29 @@ struct ContentView: View {
                     knownC2PAURLs: browserViewModel.c2paURLs(among: model.selectedURLs)) { _ in }
             }
         }
-        let browser = browserViewModel
-        let ownedElsewhere = metadataEditorIsOwnedElsewhere
-        MetadataEditorTerminationFlush.shared.registerEditorFlush(Self.terminationKey("editor", model)) {
-            try await MetadataEditorTerminationFlush.commitEditor(
-                model,
-                c2paURLs: { browser.c2paURLs(among: $0) },
-                refreshPendingStatus: { browser.refreshPendingStatusBatch(for: $0) },
-                isOwnedElsewhere: { ownedElsewhere }
-            )
+        let editorKey = Self.terminationKey("editor", model)
+        let needsClosedWindowEditorRetention = model.isSaving
+            || model.hasUnpersistedEditorChanges
+            || model.isProcessingFolder
+            || model.saveError != nil
+            || model.hasRetainedPrimaryDevelopWrites
+        if needsClosedWindowEditorRetention {
+            let browser = browserViewModel
+            let ownedElsewhere = metadataEditorIsOwnedElsewhere
+            MetadataEditorTerminationFlush.shared.registerEditorFlush(editorKey) {
+                try await MetadataEditorTerminationFlush.commitEditor(
+                    model,
+                    c2paURLs: { browser.c2paURLs(among: $0) },
+                    refreshPendingStatus: { browser.refreshPendingStatusBatch(for: $0) },
+                    isOwnedElsewhere: { ownedElsewhere }
+                )
+            }
+        } else {
+            MetadataEditorTerminationFlush.shared.unregisterEditorFlush(editorKey)
         }
-        AnalysisWorkspaceTerminationFlush.shared.retainUntilTermination(analysisWorkspaceModel)
+        if analysisWorkspaceModel.hasPendingTerminationWork {
+            AnalysisWorkspaceTerminationFlush.shared.retainUntilTermination(analysisWorkspaceModel)
+        }
     }
 
     private func resumeDeadlineWorkflow(_ identifier: UUID) async -> Bool {
@@ -6432,21 +6494,10 @@ private struct DevelopScopesSidebarSection: View {
             }
         }
         .frame(minWidth: 180)
-        .onReceive(NotificationCenter.default.publisher(for: .scopeSourceImageDidChange)) { notification in
-            let update = ScopeSourceImageUpdate(notification: notification)
-            scopeViewModel.updateImage(update?.image)
-            if let isHDR = update?.isHDR {
-                scopeViewModel.waveformScale = isHDR ? .nits : .percentage
-                scopeViewModel.displayGamut = isHDR
-                    ? settingsViewModel.exportColorGamutHDR
-                    : settingsViewModel.exportColorGamutSDR
-            }
-        }
-        .onReceive(NotificationCenter.default.publisher(for: .editSliderDragStateChanged)) { notification in
-            if let isDragging = notification.userInfo?["isDragging"] as? Bool {
-                scopeViewModel.isDragMode = isDragging
-            }
-        }
+        .modifier(ScopeSidebarSyncModifier(
+            scopeViewModel: scopeViewModel,
+            settingsViewModel: settingsViewModel
+        ))
         .onChange(of: commandRouter.latestDelivery) { _, delivery in
             guard let delivery, !CaptionWorkspaceFlushCoordinator.shared.isTransitioning else { return }
             switch delivery.command {
@@ -6464,16 +6515,42 @@ private struct DevelopScopesSidebarSection: View {
                 break
             }
         }
-        .onChange(of: settingsViewModel.exportColorGamutSDR) { _, newValue in
-            if scopeViewModel.waveformScale == .percentage {
-                scopeViewModel.targetGamut = newValue
+    }
+}
+
+/// Shared observer modifier synchronizing scope image updates, drag state, and SDR/HDR target
+/// gamut settings for both `DevelopScopesSidebarSection` and `SidebarTechnicalInspectorSection`.
+private struct ScopeSidebarSyncModifier: ViewModifier {
+    let scopeViewModel: ScopeViewModel
+    let settingsViewModel: SettingsViewModel
+
+    func body(content: Content) -> some View {
+        content
+            .onReceive(NotificationCenter.default.publisher(for: .scopeSourceImageDidChange)) { notification in
+                let update = ScopeSourceImageUpdate(notification: notification)
+                scopeViewModel.updateImage(update?.image)
+                if let isHDR = update?.isHDR {
+                    scopeViewModel.waveformScale = isHDR ? .nits : .percentage
+                    scopeViewModel.displayGamut = isHDR
+                        ? settingsViewModel.exportColorGamutHDR
+                        : settingsViewModel.exportColorGamutSDR
+                }
             }
-        }
-        .onChange(of: settingsViewModel.exportColorGamutHDR) { _, newValue in
-            if scopeViewModel.waveformScale == .nits {
-                scopeViewModel.targetGamut = newValue
+            .onReceive(NotificationCenter.default.publisher(for: .editSliderDragStateChanged)) { notification in
+                if let isDragging = notification.userInfo?["isDragging"] as? Bool {
+                    scopeViewModel.isDragMode = isDragging
+                }
             }
-        }
+            .onChange(of: settingsViewModel.exportColorGamutSDR) { _, newValue in
+                if scopeViewModel.waveformScale == .percentage {
+                    scopeViewModel.targetGamut = newValue
+                }
+            }
+            .onChange(of: settingsViewModel.exportColorGamutHDR) { _, newValue in
+                if scopeViewModel.waveformScale == .nits {
+                    scopeViewModel.targetGamut = newValue
+                }
+            }
     }
 }
 
@@ -6528,22 +6605,10 @@ private struct SidebarTechnicalInspectorSection: View {
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
-            .onReceive(NotificationCenter.default.publisher(for: .scopeSourceImageDidChange)) { notification in
-                let update = ScopeSourceImageUpdate(notification: notification)
-                scopeViewModel.updateImage(update?.image)
-                // Auto-select waveform scale and display gamut from settings
-                if let isHDR = update?.isHDR {
-                    scopeViewModel.waveformScale = isHDR ? .nits : .percentage
-                    scopeViewModel.displayGamut = isHDR
-                        ? settingsViewModel.exportColorGamutHDR
-                        : settingsViewModel.exportColorGamutSDR
-                }
-            }
-            .onReceive(NotificationCenter.default.publisher(for: .editSliderDragStateChanged)) { notification in
-                if let isDragging = notification.userInfo?["isDragging"] as? Bool {
-                    scopeViewModel.isDragMode = isDragging
-                }
-            }
+            .modifier(ScopeSidebarSyncModifier(
+                scopeViewModel: scopeViewModel,
+                settingsViewModel: settingsViewModel
+            ))
             .onChange(of: commandRouter.latestDelivery) { _, delivery in
                 guard let delivery, !CaptionWorkspaceFlushCoordinator.shared.isTransitioning else { return }
                 switch delivery.command {
@@ -6551,38 +6616,8 @@ private struct SidebarTechnicalInspectorSection: View {
                     scopeViewModel.scopeMode = mode
                 case .toggleGamutClipping:
                     scopeViewModel.showClippedGamut.toggle()
-                case .openFolder, .openRecentFolder, .setRating, .setLabel,
-                     .renderSelected, .advancedExportSelected, .renderAll,
-                     .saveAsJPEG, .saveAsPNG, .archiveRAW,
-                     .selectPreviousImage, .selectNextImage,
-                     .rotateClockwise, .rotateCounterclockwise,
-                     .renameSelected, .duplicateSelected,
-                     .autoDraftSelected, .resetAllEdits, .removeAllIPTC,
-                     .showImport, .showWebImport, .backupEditedFiles, .backupEditedFilesForFolder,
-                     .openInInternalEditor, .openInExternalEditor,
-                     .deleteSelected, .moveRejectedToFolder,
-                     .addNewMask, .removeOrResetSelectedEditLayer, .toggleHDR,
-                     .uploadSelected, .uploadAll,
-                     .processVariablesSelected, .processVariablesAll, .transcribeVoiceMemosSelected,
-                     .showTemplatePalette, .applyTemplateShortcut, .applyDevelopTemplate,
-                     .writeAllPendingMetadata, .openCaptionWorkspace,
-                     .openPlanningWorkspace, .openDeliverWorkspace,
-                     .openImageAnalysis, .openComparison, .openMetadataReview,
-                     .renderAndSignSelected, .copyIPTCMetadata, .pasteIPTCMetadata,
-                     .showVariableReference, .showRawMetadata, .showStructuredKeywords,
-                     .showKnownPeopleDatabase, .revealFolderInSidebar, .browserTab,
-                     .restoreCaptionEditorFocus:
+                default:
                     break
-                }
-            }
-            .onChange(of: settingsViewModel.exportColorGamutSDR) { _, newValue in
-                if scopeViewModel.waveformScale == .percentage {
-                    scopeViewModel.targetGamut = newValue
-                }
-            }
-            .onChange(of: settingsViewModel.exportColorGamutHDR) { _, newValue in
-                if scopeViewModel.waveformScale == .nits {
-                    scopeViewModel.targetGamut = newValue
                 }
             }
         }

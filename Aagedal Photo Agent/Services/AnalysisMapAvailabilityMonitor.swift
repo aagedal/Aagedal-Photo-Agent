@@ -91,11 +91,7 @@ final class AnalysisMapAvailabilityMonitor {
     private(set) var imageryAvailability: AnalysisMapImageryAvailability = .checking
     private(set) var isNetworkAvailable: Bool?
 
-    private let pathMonitor = NWPathMonitor()
-    private let monitorQueue = DispatchQueue(
-        label: "com.aagedal.photoagent.analysis-map-network",
-        qos: .utility
-    )
+    @ObservationIgnored private var pathMonitor: AnalysisPathMonitorBox?
     private var hasStarted = false
     private var probeTask: Task<Void, Never>?
     private var lastRegion: MKCoordinateRegion?
@@ -109,13 +105,12 @@ final class AnalysisMapAvailabilityMonitor {
     func start() {
         guard !hasStarted else { return }
         hasStarted = true
-        pathMonitor.pathUpdateHandler = { [weak self] path in
-            let isAvailable = path.status == .satisfied
+        let box = AnalysisPathMonitorBox { [weak self] isAvailable in
             Task { @MainActor [weak self] in
                 self?.receiveNetworkAvailability(isAvailable)
             }
         }
-        pathMonitor.start(queue: monitorQueue)
+        self.pathMonitor = box
         tileFailureObserver = AnalysisNotificationObservation(NotificationCenter.default.addObserver(
             forName: Self.openStreetMapTileFailed,
             object: nil,
@@ -222,8 +217,26 @@ final class AnalysisMapAvailabilityMonitor {
         }
     }
 
+    deinit {}
+}
+
+/// Cancels `NWPathMonitor` on deallocation without needing nonisolated access from `@MainActor` `deinit`.
+nonisolated private final class AnalysisPathMonitorBox {
+    private let monitor = NWPathMonitor()
+    private let queue = DispatchQueue(
+        label: "com.aagedal.photoagent.analysis-map-network",
+        qos: .utility
+    )
+
+    init(onUpdate: @escaping @Sendable (Bool) -> Void) {
+        monitor.pathUpdateHandler = { path in
+            onUpdate(path.status == .satisfied)
+        }
+        monitor.start(queue: queue)
+    }
+
     deinit {
-        pathMonitor.cancel()
+        monitor.cancel()
     }
 }
 

@@ -1837,68 +1837,19 @@ struct AnalysisWorkspaceView: View {
                 HStack(spacing: 10) {
                     Text("Compare").font(.caption)
                         .fixedSize()
-                    Menu {
-                        Button {
-                            comparisonImageFile = nil
-                        } label: {
-                            if comparisonImageFile == nil {
-                                Label("Same image", systemImage: "checkmark")
-                            } else {
-                                Text("Same image")
-                            }
-                        }
-                        let otherImages = folderImages.filter { $0.url != model.sourceURL }
-                        if !otherImages.isEmpty {
-                            Divider()
-                            ForEach(otherImages) { image in
-                                Button {
-                                    comparisonImageFile = image
-                                } label: {
-                                    if comparisonImageFile?.url == image.url {
-                                        Label(image.filename, systemImage: "checkmark")
-                                    } else {
-                                        Text(image.filename)
-                                    }
-                                }
-                            }
-                        }
-                        Divider()
-                        Button("Choose File…", systemImage: "folder") {
-                            chooseComparisonImageFile()
-                        }
-                    } label: {
-                        HStack(spacing: 4) {
-                            Image(systemName: comparisonImageFile == nil ? "photo" : "photo.on.rectangle")
-                                .font(.caption)
-                            Text(comparisonImageFile?.filename ?? "Same image")
-                                .font(.caption)
-                                .lineLimit(1)
-                                .truncationMode(.middle)
-                        }
-                        .frame(maxWidth: 165, alignment: .leading)
-                    }
-                    .menuStyle(.borderlessButton)
-                    .fixedSize()
-                    .help("Choose the same image or another photo to compare side by side")
-                    .accessibilityLabel("Comparison image source")
-
-                    if let comparisonImageFile,
-                       let matchingFolderImage = folderImages.first(where: { $0.url == comparisonImageFile.url }),
-                       let currentImage = folderImages.first(where: { $0.url == model.sourceURL }) {
-                        Button {
+                    AnalysisComparisonImagePickerBar(
+                        folderImages: folderImages,
+                        sourceURL: model.sourceURL,
+                        comparisonImageFile: $comparisonImageFile,
+                        onChooseFile: chooseComparisonImageFile,
+                        onSwap: { matchingFolderImage, currentImage in
                             pendingSwapComparisonImage = (
                                 targetPrimaryURL: matchingFolderImage.url.standardizedFileURL,
                                 replacementComparison: currentImage
                             )
                             onSelectImage(matchingFolderImage)
-                        } label: {
-                            Image(systemName: "arrow.left.arrow.right")
-                                .font(.caption)
                         }
-                        .buttonStyle(.borderless)
-                        .help("Swap primary and comparison photos")
-                        .accessibilityLabel("Swap primary and comparison photos")
-                    }
+                    )
 
                     Picker("Comparison pixel view", selection: Binding(
                         get: { comparisonPixelMode ?? .normal },
@@ -2381,6 +2332,79 @@ struct AnalysisWorkspaceView: View {
         case .informational: .secondary
         case .notable: .yellow
         case .caution: .orange
+        }
+    }
+}
+
+/// Isolated comparison photo selector bar so unrelated Analysis state updates (annotations,
+/// tools, scopes, wipe/channel controls) never re-filter and diff thousands of folder items.
+private struct AnalysisComparisonImagePickerBar: View {
+    let folderImages: [ImageFile]
+    let sourceURL: URL?
+    @Binding var comparisonImageFile: ImageFile?
+    let onChooseFile: () -> Void
+    let onSwap: (ImageFile, ImageFile) -> Void
+
+    var body: some View {
+        let imageByURL = Dictionary(folderImages.map { ($0.url, $0) }, uniquingKeysWith: { first, _ in first })
+        Menu {
+            Button {
+                comparisonImageFile = nil
+            } label: {
+                if comparisonImageFile == nil {
+                    Label("Same image", systemImage: "checkmark")
+                } else {
+                    Text("Same image")
+                }
+            }
+            let otherImages = folderImages.filter { $0.url != sourceURL }
+            if !otherImages.isEmpty {
+                Divider()
+                ForEach(otherImages) { image in
+                    Button {
+                        comparisonImageFile = image
+                    } label: {
+                        if comparisonImageFile?.url == image.url {
+                            Label(image.filename, systemImage: "checkmark")
+                        } else {
+                            Text(image.filename)
+                        }
+                    }
+                }
+            }
+            Divider()
+            Button("Choose File…", systemImage: "folder") {
+                onChooseFile()
+            }
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: comparisonImageFile == nil ? "photo" : "photo.on.rectangle")
+                    .font(.caption)
+                Text(comparisonImageFile?.filename ?? "Same image")
+                    .font(.caption)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            }
+            .frame(maxWidth: 165, alignment: .leading)
+        }
+        .menuStyle(.borderlessButton)
+        .fixedSize()
+        .help("Choose the same image or another photo to compare side by side")
+        .accessibilityLabel("Comparison image source")
+
+        if let comparisonImageFile,
+           let sourceURL,
+           let matchingFolderImage = imageByURL[comparisonImageFile.url],
+           let currentImage = imageByURL[sourceURL] {
+            Button {
+                onSwap(matchingFolderImage, currentImage)
+            } label: {
+                Image(systemName: "arrow.left.arrow.right")
+                    .font(.caption)
+            }
+            .buttonStyle(.borderless)
+            .help("Swap primary and comparison photos")
+            .accessibilityLabel("Swap primary and comparison photos")
         }
     }
 }

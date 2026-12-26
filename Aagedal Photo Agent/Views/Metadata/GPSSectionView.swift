@@ -739,7 +739,7 @@ class LocationSearchCompleter: NSObject, MKLocalSearchCompleterDelegate {
     var results: [MKLocalSearchCompletion] = []
     private(set) var resultsQuery: String = ""
     private(set) var errorMessage: String?
-    private let completer = MKLocalSearchCompleter()
+    @ObservationIgnored private var completer: MKLocalSearchCompleter?
     @ObservationIgnored private var debounceTask: Task<Void, Never>?
     @ObservationIgnored private var activeQuery: String = ""
     @ObservationIgnored private var generation: UInt64 = 0
@@ -747,8 +747,15 @@ class LocationSearchCompleter: NSObject, MKLocalSearchCompleterDelegate {
 
     override init() {
         super.init()
-        completer.delegate = self
-        completer.resultTypes = [.address, .pointOfInterest]
+    }
+
+    private func ensureCompleter() -> MKLocalSearchCompleter {
+        if let completer { return completer }
+        let created = MKLocalSearchCompleter()
+        created.delegate = self
+        created.resultTypes = [.address, .pointOfInterest]
+        completer = created
+        return created
     }
 
     func search(query: String) {
@@ -767,7 +774,7 @@ class LocationSearchCompleter: NSObject, MKLocalSearchCompleterDelegate {
             try? await Task.sleep(for: .milliseconds(200))
             guard let self, !Task.isCancelled, self.generation == requestGeneration else { return }
             self.dispatchedGeneration = requestGeneration
-            self.completer.queryFragment = trimmed
+            self.ensureCompleter().queryFragment = trimmed
         }
     }
 
@@ -779,7 +786,7 @@ class LocationSearchCompleter: NSObject, MKLocalSearchCompleterDelegate {
         resultsQuery = ""
         results = []
         errorMessage = nil
-        completer.cancel()
+        completer?.cancel()
     }
 
     nonisolated func completerDidUpdateResults(_ completer: MKLocalSearchCompleter) {

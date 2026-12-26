@@ -7137,4 +7137,16 @@ struct OffscreenViewportResetTests {
         #expect(iimOnly.city == "Truncated IIM City")
         #expect(iimOnly.credit == "Truncated IIM Credit")
     }
+
+    @Test("ISO3166Country.sortedLocalizedEntries returns all countries in locale-sorted order")
+    func iso3166CountrySortedLocalizedEntries() {
+        let locale = Locale(identifier: "en_US")
+        let entries = ISO3166Country.sortedLocalizedEntries(locale: locale)
+        #expect(entries.count == ISO3166Country.all.count)
+        let names = entries.map(\.displayName)
+        let sortedNames = names.sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+        #expect(names == sortedNames)
+        // Second call hits the cache cleanly and returns identical order.
+        #expect(ISO3166Country.sortedLocalizedEntries(locale: locale).map(\.id) == entries.map(\.id))
+    }
 }

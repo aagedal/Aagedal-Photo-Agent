@@ -414,6 +414,7 @@ struct EditWorkspaceView: View {
     @State private var pendingMultiSelectPatch = DevelopMultiSelectGlobalPatch()
     @State private var pendingMultiSelectActionName: String?
     @State private var multiSelectAnchorLoadTask: Task<Void, Never>?
+    @State private var watermarkLoadTask: Task<Void, Never>?
     @State private var multiSelectPersistenceTask: Task<Void, Never>?
     @State private var multiSelectPersistenceGeneration: UInt64 = 0
     @State private var wasMultiImageDevelopEdit = false
@@ -3678,6 +3679,8 @@ struct EditWorkspaceView: View {
         cropSession.endImageSession()
         whiteBalanceSession.endImageSession()
         cancelAutoDevelopDraft()
+        watermarkLoadTask?.cancel()
+        watermarkLoadTask = nil
         multiSelectAnchorLoadTask?.cancel()
         multiSelectAnchorLoadTask = nil
         maskInteraction.endImageSession()
@@ -3773,8 +3776,10 @@ struct EditWorkspaceView: View {
 
     private func handleEditWorkspaceAppear() {
         let revisionBeforeWatermarkLoad = WatermarkStore.currentLibraryRevision
-        Task {
+        watermarkLoadTask?.cancel()
+        watermarkLoadTask = Task {
             await watermarkStore.loadIfNeeded()
+            guard !Task.isCancelled, metalSession.isWorkspaceActive else { return }
             let hasWatermarks = !(displayedCameraRaw?.watermarkLayers?.isEmpty ?? true)
             if WatermarkStore.currentLibraryRevision != revisionBeforeWatermarkLoad || hasWatermarks {
                 renderPreview()
@@ -3822,6 +3827,7 @@ struct EditWorkspaceView: View {
         }
         DevelopPrimaryLifecycleCoordinator.shared.unregisterEditor(ownerID: primaryEditorOwnerID)
         metadataViewModel.unregisterPrimaryDevelopRecoveryEditorBarrier(owner: primaryEditorOwnerID)
+        DevelopUndoMenuRouter.shared.unregister(ownerID: primaryEditorOwnerID)
         KeyboardShortcutAlternateDispatcher.unregisterDevelopGestureOwner(primaryEditorOwnerID)
         primaryEditorOwnerID = UUID()
         DevelopPrimaryLifecycleCoordinator.shared.registerEditor(ownerID: primaryEditorOwnerID,
@@ -11973,6 +11979,7 @@ struct EditWorkspaceView: View {
         // M key — hold to show before, release to hide
         if chars == "m", isKeyUp || modifiers.isDisjoint(with: [.command, .option, .control]) {
             if isKeyUp {
+                guard transientPreview.isShowingBefore else { return event }
                 transientPreview.endBeforeComparison()
                 return nil
             }
