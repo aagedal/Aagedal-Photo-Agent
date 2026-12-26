@@ -1019,7 +1019,7 @@ nonisolated struct MCPPlanningLibrary: Sendable {
             && a.metadata.jobId == b.metadata.jobId
             && a.metadata.credit == b.metadata.credit
             && a.metadata.copyright == b.metadata.copyright
-            && a.metadata.creator == b.metadata.creator
+            && a.metadata.creators == b.metadata.creators
             && a.metadata.instructions == b.metadata.instructions
             && a.metadata.source == b.metadata.source
             && a.metadata.latitude == b.metadata.latitude

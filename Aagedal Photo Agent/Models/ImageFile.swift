@@ -226,13 +226,14 @@ struct ImageFile: Identifiable, Hashable, Sendable {
     /// fields are dropped; returns "" when there's nothing searchable.
     static func searchableText(from metadata: IPTCMetadata?) -> String {
         guard let metadata else { return "" }
-        let fields = [metadata.title, metadata.description, metadata.creator,
+        let fields = [metadata.title, metadata.description,
                       metadata.creatorJobTitle, metadata.descriptionWriter,
                       metadata.rightsUsageTerms, metadata.webStatementOfRights, metadata.digitalImageGUID,
                       metadata.imageSupplierImageID,
                       metadata.city, metadata.country, metadata.countryCode, metadata.event,
                       metadata.urgency.map(String.init)]
         return (fields.compactMap { $0 }
+            + metadata.creators
             + metadata.organisationsShownNames
             + metadata.organisationsShownCodes
             + metadata.sceneCodes

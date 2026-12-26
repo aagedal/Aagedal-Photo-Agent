@@ -972,10 +972,11 @@ nonisolated enum FTPCurlProcessExecutor {
                     }
                 }
                 do {
-                    try process.run()
                     ActiveSubprocessRegistry.shared.register(process)
+                    try process.run()
                     if state.install(process) { terminate(process) }
                 } catch {
+                    ActiveSubprocessRegistry.shared.unregister(process)
                     stdout.fileHandleForReading.readabilityHandler = nil
                     stderr.fileHandleForReading.readabilityHandler = nil
                     let outcome = state.claim()

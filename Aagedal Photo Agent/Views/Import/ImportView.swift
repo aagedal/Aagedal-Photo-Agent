@@ -1682,8 +1682,8 @@ struct ImportView: View {
             EditableTextField(
                 label: "Creator",
                 text: Binding(
-                    get: { viewModel.configuration.metadata.creator ?? "" },
-                    set: { viewModel.configuration.metadata.creator = $0.isEmpty ? nil : $0 }
+                    get: { IPTCMetadata.creatorEditorValue(viewModel.configuration.metadata.creators) },
+                    set: { viewModel.configuration.metadata.creators = IPTCMetadata.creators(fromEditorValue: $0) }
                 )
             )
             .metadataField(.creator)

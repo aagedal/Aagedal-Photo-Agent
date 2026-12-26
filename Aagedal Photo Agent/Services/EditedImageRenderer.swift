@@ -1032,60 +1032,23 @@ nonisolated enum EditedImageRenderer {
         isHDR: Bool,
         gamut: TargetColorGamut
     ) async throws {
-        let ctx = CameraRawApproximation.ciContext
-        let tempDir = FileManager.default.temporaryDirectory
-
-        if isHDR {
-            let tempPNG = tempDir
-                .appendingPathComponent(UUID().uuidString)
-                .appendingPathExtension("png")
-            defer { try? FileManager.default.removeItem(at: tempPNG) }
-
-            guard let pngData = ctx.pngRepresentation(
-                of: ciImage,
-                format: .RGBA16,
-                colorSpace: gamut.hdrHLGColorSpace,
-                options: [:]
-            ) else {
-                throw RenderError.encodeFailed
-            }
-            try pngData.write(to: tempPNG, options: .atomic)
-            try await writeAtomicallyAsync(to: destURL) { stagedURL in
-                try await FFmpegService.encodeAVIF(
-                    input: tempPNG.path,
-                    output: stagedURL.path,
-                    quality: quality,
-                    isHDR: true,
-                    gamut: gamut
-                )
-            }
-        } else {
-            let tempTIFF = tempDir
-                .appendingPathComponent(UUID().uuidString)
-                .appendingPathExtension("tiff")
-            defer { try? FileManager.default.removeItem(at: tempTIFF) }
-
-            // AV1 has no Adobe RGB primaries code: render Adobe RGB as Display P3 (the
-            // nclx tag FFmpegService writes for it) so the pixels match their tag.
-            let intermediateGamut: TargetColorGamut = gamut == .adobeRGB ? .displayP3 : gamut
-            guard let cgImage = ctx.createCGImage(
-                ciImage,
-                from: ciImage.extent,
-                format: .RGBA8,
-                colorSpace: intermediateGamut.sdrColorSpace
-            ) else {
-                throw RenderError.encodeFailed
-            }
-            try writeTIFF(cgImage: cgImage, to: tempTIFF, compression: TIFFCompression.none)
-            try await writeAtomicallyAsync(to: destURL) { stagedURL in
-                try await FFmpegService.encodeAVIF(
-                    input: tempTIFF.path,
-                    output: stagedURL.path,
-                    quality: quality,
-                    isHDR: false,
-                    gamut: gamut
-                )
-            }
+        // AV1 has no Adobe RGB primaries code: render Adobe RGB as Display P3 (the
+        // nclx tag FFmpegService writes for it) so the pixels match their tag.
+        let sdrGamut: TargetColorGamut = gamut == .adobeRGB ? .displayP3 : gamut
+        try await encodeViaFFmpegIntermediate(
+            ciImage,
+            to: destURL,
+            isHDR: isHDR,
+            hdrColorSpace: gamut.hdrHLGColorSpace,
+            sdrColorSpace: sdrGamut.sdrColorSpace
+        ) { inputPath, outputPath in
+            try await FFmpegService.encodeAVIF(
+                input: inputPath,
+                output: outputPath,
+                quality: quality,
+                isHDR: isHDR,
+                gamut: gamut
+            )
         }
     }
 
@@ -1100,44 +1063,70 @@ nonisolated enum EditedImageRenderer {
         isHDR: Bool,
         gamut: TargetColorGamut
     ) async throws {
+        try await encodeViaFFmpegIntermediate(
+            ciImage,
+            to: destURL,
+            isHDR: isHDR,
+            hdrColorSpace: gamut.hdrHLGColorSpace,
+            sdrColorSpace: gamut.sdrColorSpace
+        ) { inputPath, outputPath in
+            try await FFmpegService.encodeJXL(
+                input: inputPath,
+                output: outputPath,
+                quality: quality,
+                isHDR: isHDR,
+                gamut: gamut
+            )
+        }
+    }
+
+    /// Shared FFmpeg intermediate pipeline: 16-bit HLG PNG for HDR, 8-bit uncompressed TIFF for SDR.
+    private static func encodeViaFFmpegIntermediate(
+        _ ciImage: CIImage,
+        to destURL: URL,
+        isHDR: Bool,
+        hdrColorSpace: CGColorSpace,
+        sdrColorSpace: CGColorSpace,
+        encode: @escaping (_ inputPath: String, _ outputPath: String) async throws -> Void
+    ) async throws {
         let ctx = CameraRawApproximation.ciContext
         let tempDir = FileManager.default.temporaryDirectory
 
         if isHDR {
-            let tempPNG = tempDir.appendingPathComponent(UUID().uuidString).appendingPathExtension("png")
+            let tempPNG = tempDir
+                .appendingPathComponent(UUID().uuidString)
+                .appendingPathExtension("png")
             defer { try? FileManager.default.removeItem(at: tempPNG) }
 
-            let hdrColorSpace = gamut.hdrHLGColorSpace
-            guard let pngData = ctx.pngRepresentation(of: ciImage, format: .RGBA16, colorSpace: hdrColorSpace, options: [:]) else {
+            guard let pngData = ctx.pngRepresentation(
+                of: ciImage,
+                format: .RGBA16,
+                colorSpace: hdrColorSpace,
+                options: [:]
+            ) else {
                 throw RenderError.encodeFailed
             }
             try pngData.write(to: tempPNG, options: .atomic)
             try await writeAtomicallyAsync(to: destURL) { stagedURL in
-                try await FFmpegService.encodeJXL(
-                    input: tempPNG.path,
-                    output: stagedURL.path,
-                    quality: quality,
-                    isHDR: true,
-                    gamut: gamut
-                )
+                try await encode(tempPNG.path, stagedURL.path)
             }
         } else {
-            let tempTIFF = tempDir.appendingPathComponent(UUID().uuidString).appendingPathExtension("tiff")
+            let tempTIFF = tempDir
+                .appendingPathComponent(UUID().uuidString)
+                .appendingPathExtension("tiff")
             defer { try? FileManager.default.removeItem(at: tempTIFF) }
 
-            let colorSpace = gamut.sdrColorSpace
-            guard let cgImage = ctx.createCGImage(ciImage, from: ciImage.extent, format: .RGBA8, colorSpace: colorSpace) else {
+            guard let cgImage = ctx.createCGImage(
+                ciImage,
+                from: ciImage.extent,
+                format: .RGBA8,
+                colorSpace: sdrColorSpace
+            ) else {
                 throw RenderError.encodeFailed
             }
             try writeTIFF(cgImage: cgImage, to: tempTIFF, compression: TIFFCompression.none)
             try await writeAtomicallyAsync(to: destURL) { stagedURL in
-                try await FFmpegService.encodeJXL(
-                    input: tempTIFF.path,
-                    output: stagedURL.path,
-                    quality: quality,
-                    isHDR: false,
-                    gamut: gamut
-                )
+                try await encode(tempTIFF.path, stagedURL.path)
             }
         }
     }

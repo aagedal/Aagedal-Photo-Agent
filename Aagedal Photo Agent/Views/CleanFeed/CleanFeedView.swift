@@ -242,7 +242,7 @@ struct CleanFeedRenderView: NSViewRepresentable {
         func setContinuousRendering(_ on: Bool) {
             guard let mtkView else { return }
             if on {
-                mtkView.preferredFramesPerSecond = NSScreen.main?.maximumFramesPerSecond ?? 60
+                mtkView.preferredFramesPerSecond = (mtkView.window?.screen ?? NSScreen.main)?.maximumFramesPerSecond ?? 60
                 mtkView.isPaused = false
                 mtkView.enableSetNeedsDisplay = false
             } else {

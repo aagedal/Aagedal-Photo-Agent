@@ -150,13 +150,18 @@ nonisolated struct BatchRenameRecipeRenderer: Sendable {
         }
     }
 
+    private static let whitespaceCollapseRegex = try! NSRegularExpression(pattern: #"\s+"#)
+    private static let whitespaceSingleRegex = try! NSRegularExpression(pattern: #"\s"#)
+    private static let forbiddenSanitizationCharacters = CharacterSet(charactersIn: "/\\:?%*|\"<>").union(.controlCharacters)
+
     private func format(_ date: Date, pattern: String, recipe: BatchRenameRecipe) -> String {
-        let formatter = DateFormatter()
-        formatter.locale = Self.posixLocale
-        formatter.calendar = Self.gregorianCalendar
-        formatter.timeZone = TimeZone(identifier: recipe.timeZoneIdentifier) ?? TimeZone(secondsFromGMT: 0)
-        formatter.dateFormat = canonicalDateFormat(pattern)
-        return formatter.string(from: date)
+        let timeZone = TimeZone(identifier: recipe.timeZoneIdentifier) ?? TimeZone(secondsFromGMT: 0)
+        return POSIXDateFormatters.format(
+            date,
+            dateFormat: canonicalDateFormat(pattern),
+            timeZone: timeZone,
+            gregorian: true
+        )
     }
 
     /// Mirrors the useful aliases supported by metadata interpolation, but is deliberately local
@@ -220,8 +225,7 @@ nonisolated struct BatchRenameRecipeRenderer: Sendable {
         case .preserve:
             return input
         case let .replace(replacement, collapseRuns):
-            let pattern = collapseRuns ? #"\s+"# : #"\s"#
-            guard let expression = try? NSRegularExpression(pattern: pattern) else { return input }
+            let expression = collapseRuns ? Self.whitespaceCollapseRegex : Self.whitespaceSingleRegex
             return expression.stringByReplacingMatches(
                 in: input,
                 range: NSRange(input.startIndex..<input.endIndex, in: input),
@@ -235,7 +239,7 @@ nonisolated struct BatchRenameRecipeRenderer: Sendable {
 
         // This superset covers path separators and characters rejected by Windows, ensuring
         // portable sidecars/exports while still allowing the full range of normal Unicode names.
-        let forbidden = CharacterSet(charactersIn: "/\\:?%*|\"<>").union(.controlCharacters)
+        let forbidden = Self.forbiddenSanitizationCharacters
         let safeReplacementScalars = rule.replacement.unicodeScalars.filter { !forbidden.contains($0) }
         let safeReplacement = safeReplacementScalars.isEmpty
             ? "_"
@@ -263,9 +267,13 @@ nonisolated struct BatchRenameRecipeRenderer: Sendable {
         let fallbackScalars = rule.emptyFilenameFallback.unicodeScalars.filter {
             !forbidden.contains($0)
         }
-        let fallback = String(String.UnicodeScalarView(fallbackScalars))
+        var fallback = String(String.UnicodeScalarView(fallbackScalars))
             .trimmingCharacters(in: .whitespacesAndNewlines)
-        let safeFallback = fallback.isEmpty ? "untitled" : fallback
+        while fallback.last == "." { fallback.removeLast() }
+        if !rule.allowHiddenFiles {
+            while fallback.hasPrefix(".") { fallback.removeFirst() }
+        }
+        let safeFallback = (fallback.isEmpty || fallback == "." || fallback == "..") ? "untitled" : fallback
         if result.isEmpty || result == "." || result == ".." {
             result = safeFallback
         }

@@ -1223,23 +1223,25 @@ nonisolated struct ScopeRenderService: Sendable {
             let dp2 = toPixel(x: disp[2].x, y: disp[2].y)
 
             ctx.saveGState()
-            ctx.beginPath()
-            ctx.move(to: dp0); ctx.addLine(to: dp1); ctx.addLine(to: dp2); ctx.closePath()
-            let dispPath = ctx.path!.copy()!
+            let dispPath = CGMutablePath()
+            dispPath.move(to: dp0)
+            dispPath.addLine(to: dp1)
+            dispPath.addLine(to: dp2)
+            dispPath.closeSubpath()
 
-            let srgb = Self.gamutTriangles.first(where: { $0.gamut == .sRGB })!.primaries
-            ctx.beginPath()
-            ctx.move(to: toPixel(x: srgb[0].x, y: srgb[0].y))
-            ctx.addLine(to: toPixel(x: srgb[1].x, y: srgb[1].y))
-            ctx.addLine(to: toPixel(x: srgb[2].x, y: srgb[2].y))
-            ctx.closePath()
-            let srgbPath = ctx.path!.copy()!
+            if let srgb = Self.gamutTriangles.first(where: { $0.gamut == .sRGB })?.primaries {
+                let srgbPath = CGMutablePath()
+                srgbPath.move(to: toPixel(x: srgb[0].x, y: srgb[0].y))
+                srgbPath.addLine(to: toPixel(x: srgb[1].x, y: srgb[1].y))
+                srgbPath.addLine(to: toPixel(x: srgb[2].x, y: srgb[2].y))
+                srgbPath.closeSubpath()
 
-            ctx.beginPath()
-            ctx.addPath(dispPath)
-            ctx.addPath(srgbPath)
-            ctx.setFillColor(red: 0.45, green: 0.30, blue: 0.0, alpha: 0.15)
-            ctx.fillPath(using: .evenOdd)
+                ctx.beginPath()
+                ctx.addPath(dispPath)
+                ctx.addPath(srgbPath)
+                ctx.setFillColor(red: 0.45, green: 0.30, blue: 0.0, alpha: 0.15)
+                ctx.fillPath(using: .evenOdd)
+            }
             ctx.restoreGState()
         }
 
@@ -1363,20 +1365,23 @@ nonisolated struct ScopeRenderService: Sendable {
     private func downsampledPixels(from cgImage: CGImage, width: Int, height: Int) -> [UInt8]? {
         let bytesPerRow = width * 4
         var pixels = [UInt8](repeating: 0, count: height * bytesPerRow)
-        guard let srgb = CGColorSpace(name: CGColorSpace.sRGB),
-              let ctx = CGContext(
-            data: &pixels,
-            width: width,
-            height: height,
-            bitsPerComponent: 8,
-            bytesPerRow: bytesPerRow,
-            space: srgb,
-            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-        ) else { return nil }
-
-        ctx.interpolationQuality = .medium
-        ctx.draw(cgImage, in: CGRect(x: 0, y: 0, width: width, height: height))
-        return pixels
+        guard let srgb = CGColorSpace(name: CGColorSpace.sRGB) else { return nil }
+        let drew = pixels.withUnsafeMutableBytes { ptr -> Bool in
+            guard let baseAddress = ptr.baseAddress,
+                  let ctx = CGContext(
+                    data: baseAddress,
+                    width: width,
+                    height: height,
+                    bitsPerComponent: 8,
+                    bytesPerRow: bytesPerRow,
+                    space: srgb,
+                    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+                  ) else { return false }
+            ctx.interpolationQuality = .medium
+            ctx.draw(cgImage, in: CGRect(x: 0, y: 0, width: width, height: height))
+            return true
+        }
+        return drew ? pixels : nil
     }
 
     /// Downsample to 32-bit float RGBA in extended linear sRGB, preserving HDR values >1.0.
@@ -1386,20 +1391,23 @@ nonisolated struct ScopeRenderService: Sendable {
         let bitmapInfo = CGBitmapInfo.floatComponents.rawValue
             | CGBitmapInfo.byteOrder32Little.rawValue
             | CGImageAlphaInfo.premultipliedLast.rawValue
-        guard let colorSpace = CGColorSpace(name: CGColorSpace.extendedLinearSRGB),
-              let ctx = CGContext(
-                data: &pixels,
-                width: width,
-                height: height,
-                bitsPerComponent: 32,
-                bytesPerRow: bytesPerRow,
-                space: colorSpace,
-                bitmapInfo: bitmapInfo
-              ) else { return nil }
-
-        ctx.interpolationQuality = .medium
-        ctx.draw(cgImage, in: CGRect(x: 0, y: 0, width: width, height: height))
-        return pixels
+        guard let colorSpace = CGColorSpace(name: CGColorSpace.extendedLinearSRGB) else { return nil }
+        let drew = pixels.withUnsafeMutableBytes { ptr -> Bool in
+            guard let baseAddress = ptr.baseAddress,
+                  let ctx = CGContext(
+                    data: baseAddress,
+                    width: width,
+                    height: height,
+                    bitsPerComponent: 32,
+                    bytesPerRow: bytesPerRow,
+                    space: colorSpace,
+                    bitmapInfo: bitmapInfo
+                  ) else { return false }
+            ctx.interpolationQuality = .medium
+            ctx.draw(cgImage, in: CGRect(x: 0, y: 0, width: width, height: height))
+            return true
+        }
+        return drew ? pixels : nil
     }
 
     private func createContext(width: Int, height: Int) -> CGContext? {

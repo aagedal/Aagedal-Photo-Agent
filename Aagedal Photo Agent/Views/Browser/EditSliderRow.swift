@@ -29,11 +29,11 @@ struct EditSliderRow: View {
     @State private var typedText: String?
     @FocusState private var isTyping: Bool
     @State private var ownerWindow = WorkspaceEventWindowReference()
-    @State private var clickAwayBox = EditSliderClickAwayBox()
+    @State private var clickAwayBox = LocalEventMonitorBox()
 
     var body: some View {
         let _ = {
-            clickAwayBox.handleClickAway = { [self] event in
+            clickAwayBox.handler = { [self] event in
                 handleClickAway(event)
             }
         }()
@@ -136,7 +136,7 @@ struct EditSliderRow: View {
     /// control, which would leave Develop's shortcuts blocked. Any click outside the field
     /// applies the typed value (like Camera Raw) and hands the keyboard back.
     private func installClickAwayMonitor() {
-        clickAwayBox.install()
+        clickAwayBox.reinstall(matching: [.leftMouseDown, .rightMouseDown])
     }
 
     private func handleClickAway(_ event: NSEvent) -> NSEvent? {
@@ -212,34 +212,5 @@ nonisolated enum EditSliderTypedValue {
     static func editableText(for value: Double, step: Double) -> String {
         let decimals = step > 0 && step < 1 ? min(4, Int(ceil(-log10(step)))) : 0
         return value.formatted(.number.precision(.fractionLength(decimals)).grouping(.never))
-    }
-}
-
-/// Non-observable box holding EditSliderRow's click-away monitor so live bindings/window
-/// references are always read and the monitor is removed if the row deallocates unexpectedly.
-@MainActor
-private final class EditSliderClickAwayBox {
-    var handleClickAway: ((NSEvent) -> NSEvent?)?
-    private nonisolated(unsafe) var monitor: Any?
-
-    func install() {
-        remove(keepHandler: true)
-        monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] event in
-            self?.handleClickAway?(event) ?? event
-        }
-    }
-
-    func remove(keepHandler: Bool = false) {
-        if !keepHandler { handleClickAway = nil }
-        if let monitor {
-            NSEvent.removeMonitor(monitor)
-            self.monitor = nil
-        }
-    }
-
-    nonisolated deinit {
-        if let monitor {
-            DispatchQueue.main.async { NSEvent.removeMonitor(monitor) }
-        }
     }
 }

@@ -110,7 +110,14 @@ final class DeadlinePreflightLiveSnapshotModel {
         }
         guard !Task.isCancelled else { return }
         workspaceInput = nil
-        if let input = await coordinator.latest(request) {
+        let coordinator = self.coordinator
+        let input = await withTaskCancellationHandler {
+            await coordinator.latest(request)
+        } onCancel: {
+            Task { await coordinator.cancel() }
+        }
+        guard !Task.isCancelled else { return }
+        if let input {
             workspaceInput = input
         }
     }

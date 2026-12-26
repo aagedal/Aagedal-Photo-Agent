@@ -33,6 +33,17 @@ final class DescriptionDictationModel {
         self.requestMicrophoneAccess = requestMicrophoneAccess
     }
 
+    isolated deinit {
+        task?.cancel()
+        recorder?.stop()
+        recorder = nil
+        if let directory = folder {
+            folder = nil
+            let storage = self.storage
+            Task { await storage.removeWorkspace(directory) }
+        }
+    }
+
     func refresh() async {
         let request = UUID()
         availabilityRequest = request
@@ -53,22 +64,26 @@ final class DescriptionDictationModel {
         let requestedLocale = localeIdentifier
         isWorking = true
         errorMessage = nil
-        task = Task {
-            defer { isWorking = false; task = nil }
+        task = Task { [weak self] in
+            defer {
+                self?.isWorking = false
+                self?.task = nil
+            }
             do {
                 let locale = Locale(identifier: requestedLocale)
                 let result: VoiceMemoTranscriptionAvailability
-                if let installLanguage { result = try await installLanguage(locale) }
-                else { result = try await speech.downloadLanguage(locale) }
-                guard !Task.isCancelled, availabilityRequest == request,
-                      localeIdentifier == requestedLocale else { return }
-                availability = result
+                if let installLanguage = self?.installLanguage { result = try await installLanguage(locale) }
+                else if let speech = self?.speech { result = try await speech.downloadLanguage(locale) }
+                else { return }
+                guard let self, !Task.isCancelled, self.availabilityRequest == request,
+                      self.localeIdentifier == requestedLocale else { return }
+                self.availability = result
             }
             catch is CancellationError { }
             catch {
-                guard !Task.isCancelled, availabilityRequest == request,
-                      localeIdentifier == requestedLocale else { return }
-                errorMessage = error.localizedDescription
+                guard let self, !Task.isCancelled, self.availabilityRequest == request,
+                      self.localeIdentifier == requestedLocale else { return }
+                self.errorMessage = error.localizedDescription
             }
         }
     }

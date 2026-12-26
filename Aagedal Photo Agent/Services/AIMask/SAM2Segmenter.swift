@@ -113,6 +113,9 @@ nonisolated final class SAM2Segmenter: @unchecked Sendable {
                 prompts.append((CGPoint(x: box.minX, y: box.minY), .boxTopLeft))
                 prompts.append((CGPoint(x: box.maxX, y: box.maxY), .boxBottomRight))
             }
+            guard !prompts.isEmpty else {
+                throw AIMaskGeneratorError.couldNotGenerateMask
+            }
             let side = Float(Self.inputSide)
             let points = try MLMultiArray(shape: [1, NSNumber(value: prompts.count), 2], dataType: .float32)
             let labels = try MLMultiArray(shape: [1, NSNumber(value: prompts.count)], dataType: .float32)

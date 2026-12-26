@@ -43,7 +43,10 @@ final class WebMediaImportService {
                 throw WebDownloadRuntimeService.RuntimeError.failed("The downloaded media did not match your selection. Find the media again before importing.")
             }
             guard result.files.allSatisfy({ file in
-                !file.filename.isEmpty && file.filename == URL(fileURLWithPath: file.filename).lastPathComponent
+                !file.filename.isEmpty
+                    && !file.filename.contains("/")
+                    && !file.filename.contains("\0")
+                    && file.filename == URL(fileURLWithPath: file.filename).lastPathComponent
                     && !file.filename.hasPrefix(".")
             }) else { throw WebDownloadRuntimeService.RuntimeError.invalidResponse }
             try await filesystem.createWorkingDirectory(working)

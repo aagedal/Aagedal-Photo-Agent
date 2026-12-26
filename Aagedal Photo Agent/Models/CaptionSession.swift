@@ -16,8 +16,8 @@ nonisolated struct CaptionDraftPersistence: Sendable {
     func persistAsync() async throws -> MetadataSidecar {
         let persistence = await MetadataSidecarService().replayHistoryAndMirrorXMP(request)
         guard persistence.completed else {
-            if persistence.failure?.kind == .replayConflict {
-                throw CaptionWorkspaceFlushError.replayConflict(persistence.failure!.message)
+            if let failure = persistence.failure, failure.kind == .replayConflict {
+                throw CaptionWorkspaceFlushError.replayConflict(failure.message)
             }
             throw CaptionWorkspaceFlushError.persistenceFailed(
                 persistence.failure?.message ?? "The captured Caption draft did not finish saving."
@@ -286,12 +286,16 @@ nonisolated final class CaptionDraftPersistenceQueue: @unchecked Sendable {
                   let current = failureRecord(), current.kind == .replayConflict,
                   let photo = current.photoURL else { throw CaptionConflictRecoveryError.obsoleteReview }
             let affected = items.filter { $0.photoURL == photo }
-            guard affected.allSatisfy({ $0.persistence != nil }) else { throw CaptionConflictRecoveryError.obsoleteReview }
+            let recoveryRequests: [CaptionRecoveryRequest] = affected.compactMap { item in
+                guard let persistence = item.persistence else { return nil }
+                return CaptionRecoveryRequest(id: item.id, persistence: persistence)
+            }
+            guard recoveryRequests.count == affected.count else { throw CaptionConflictRecoveryError.obsoleteReview }
             let id = UUID()
             let revision = photoGenerations[photo, default: 0]
             let document = CaptionRecoveryDocument(reviewID: id, photoURL: photo,
                 queueGeneration: revision, conflictReason: current.message,
-                requests: affected.map { CaptionRecoveryRequest(id: $0.id, persistence: $0.persistence!) })
+                requests: recoveryRequests)
             let encoder = JSONEncoder()
             encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
             encoder.dateEncodingStrategy = .secondsSince1970

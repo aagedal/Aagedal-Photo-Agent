@@ -221,6 +221,8 @@ final class PreferencesSyncService {
     }
 
     private func removeObservers() {
+        pushWorkItem?.cancel()
+        pushWorkItem = nil
         guard observersInstalled else { return }
         observersInstalled = false
         let center = NotificationCenter.default
@@ -239,7 +241,7 @@ final class PreferencesSyncService {
         // Coalesce bursts of `didSet` writes into a single cloud push.
         pushWorkItem?.cancel()
         let work = DispatchWorkItem { [weak self] in
-            guard let self else { return }
+            guard let self, self.isEnabled else { return }
             self.pushLocalToRemote(keys: Self.syncedKeys)
             self.kvs.synchronize()
         }

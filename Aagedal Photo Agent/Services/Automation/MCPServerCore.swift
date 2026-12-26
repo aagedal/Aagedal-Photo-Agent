@@ -293,7 +293,7 @@ nonisolated enum MCPProcessReservation {
         let written = confstr(_CS_DARWIN_USER_TEMP_DIR, &buffer, buffer.count)
         let base: String
         if written > 1, written <= buffer.count {
-            let raw = String(cString: buffer)
+            let raw = String(decoding: buffer.prefix { $0 != 0 }.map(UInt8.init(bitPattern:)), as: UTF8.self)
             base = URL(fileURLWithPath: raw, isDirectory: true)
                 .resolvingSymlinksInPath()
                 .standardizedFileURL
@@ -4692,7 +4692,7 @@ nonisolated final class MCPServerSession {
             error: MCPErrorObject(code: code, message: message)
         ))) ?? Data()
         // A near-limit string ID can itself make the error envelope too large.
-        if data.count > MCPServerConstants.maximumMessageBytes {
+        if data.count > MCPServerConstants.maximumMessageBytes, id != .null {
             return encodedError(id: .null, code: code, message: message)
         }
         return data

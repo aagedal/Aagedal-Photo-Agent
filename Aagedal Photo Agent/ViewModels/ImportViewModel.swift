@@ -3968,18 +3968,6 @@ final class ImportViewModel {
         folderGroupingComponents(for: group, grouping: dateFolderGrouping).joined(separator: "/")
     }
 
-    private func destinationFolderURL(for group: ImportDateGroup) -> URL {
-        var url = Self.appendingPathComponents(
-            folderGroupingComponents(for: group, grouping: dateFolderGrouping),
-            to: configuration.destinationBaseURL
-        )
-        url = url.appendingPathComponent(group.folderName)
-        if let shoot = group.shootFolderName?.trimmingCharacters(in: .whitespaces), !shoot.isEmpty {
-            url = url.appendingPathComponent(shoot)
-        }
-        return url
-    }
-
     private func folderGroupingComponents(for group: ImportDateGroup, grouping: ImportDateFolderGrouping) -> [String] {
         switch grouping {
         case .none:
@@ -4348,10 +4336,10 @@ final class ImportViewModel {
             let sources = ([source] + configuration.additionalSourceURLs)
             let excluded = [configuration.destinationBaseURL] + configuration.backupDestinations.map(\.url)
             let generation = ejectGeneration
-            Task {
+            Task { [weak self] in
                 let volume = await Self.resolveEjectableVolume(sources: sources, excluding: excluded)
-                guard generation == ejectGeneration else { return }
-                ejectableSourceVolume = volume
+                guard let self, generation == self.ejectGeneration else { return }
+                self.ejectableSourceVolume = volume
             }
         default:
             break
@@ -4369,16 +4357,16 @@ final class ImportViewModel {
         guard sourceVolumeEjectState != .ejecting, let volume = ejectableSourceVolume else { return }
         sourceVolumeEjectState = .ejecting
         let generation = ejectGeneration
-        Task {
+        Task { [weak self] in
             let failure = await Self.eject(volume)
-            guard generation == ejectGeneration else { return }
+            guard let self, generation == self.ejectGeneration else { return }
             if let failure {
-                sourceVolumeEjectState = .failed(failure)
+                self.sourceVolumeEjectState = .failed(failure)
             } else {
-                sourceVolumeEjectState = .ejected(volume.companions.isEmpty
+                self.sourceVolumeEjectState = .ejected(volume.companions.isEmpty
                     ? "\(volume.name) was ejected. You can remove it now."
                     : "\(volume.displayName) were ejected. You can remove them now.")
-                ejectableSourceVolume = nil
+                self.ejectableSourceVolume = nil
             }
         }
     }

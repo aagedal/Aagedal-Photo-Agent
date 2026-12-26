@@ -522,6 +522,9 @@ nonisolated struct VoiceMemoTranscriptRecord: Codable, Equatable, Sendable {
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         let version = try container.decode(Int.self, forKey: .schemaVersion)
+        if version <= 0 {
+            throw EditorialJSONSchemaError.missingOrInvalidSchemaVersion
+        }
         guard version == Self.currentSchemaVersion else {
             throw EditorialJSONSchemaError.newerSchemaRequiresReadOnly(
                 document: "voice-memo transcript",

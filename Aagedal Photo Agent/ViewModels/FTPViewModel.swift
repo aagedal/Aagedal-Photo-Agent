@@ -395,7 +395,6 @@ final class FTPViewModel {
     @ObservationIgnored private let execution: FTPUploadExecutionAccess
     private let connectionsKey = UserDefaultsKeys.ftpConnections
     @ObservationIgnored private var uploadTask: Task<Void, Never>?
-    @ObservationIgnored private var completionTask: Task<Void, Never>?
     @ObservationIgnored private var connectionTestTask: Task<Void, Never>?
     @ObservationIgnored private var uploadGeneration = UUID()
     /// What the in-flight run will report to Activity, so a cancel can still record it.
@@ -468,7 +467,6 @@ final class FTPViewModel {
     deinit {
         uploadTask?.cancel()
         inFlightTransfer?.cancel()
-        completionTask?.cancel()
         connectionTestTask?.cancel()
         if let connectionsObserver {
             NotificationCenter.default.removeObserver(connectionsObserver)
@@ -692,8 +690,6 @@ final class FTPViewModel {
         uploadTask = nil
         inFlightTransfer?.cancel()
         inFlightTransfer = nil
-        completionTask?.cancel()
-        completionTask = nil
         isUploading = false
         isRendering = false
         uploadCompleted = false
@@ -1599,7 +1595,6 @@ final class FTPViewModel {
 
     /// Dismisses the sticky upload-completion banner (the green-check confirm action).
     func dismissUploadCompletion() {
-        completionTask?.cancel()
         uploadCompleted = false
         uploadStopped = false
     }

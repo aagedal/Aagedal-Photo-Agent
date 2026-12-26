@@ -62,6 +62,22 @@ nonisolated enum AppPaths {
         iCloudDocuments?.appendingPathComponent("Watermarks", isDirectory: true)
     }
 
+    /// Base user Application Support directory without side-effecting directory creation.
+    static var userApplicationSupportRoot: URL {
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? FileManager.default.homeDirectoryForCurrentUser
+                .appendingPathComponent("Library/Application Support", isDirectory: true)
+    }
+
+    /// App-scoped Application Support directory (`.../Aagedal Photo Agent`) without creating it on disk.
+    static var applicationSupportDirectoryURL: URL {
+        guard let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else {
+            return FileManager.default.homeDirectoryForCurrentUser
+                .appendingPathComponent(".aagedal-photo-agent", isDirectory: true)
+        }
+        return base.appendingPathComponent("Aagedal Photo Agent", isDirectory: true)
+    }
+
     static var applicationSupport: URL {
         guard let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else {
             logger.error("Application Support directory not found, falling back to home directory")

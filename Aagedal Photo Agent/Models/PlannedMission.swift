@@ -214,16 +214,6 @@ nonisolated struct MissionMatchConfiguration: Codable, Equatable, Sendable {
     var homeTeamSnapshot: Team?
     var awayTeamSnapshot: Team?
 
-    static func == (lhs: MissionMatchConfiguration, rhs: MissionMatchConfiguration) -> Bool {
-        lhs.mode == rhs.mode
-            && lhs.homeTeamID == rhs.homeTeamID
-            && lhs.awayTeamID == rhs.awayTeamID
-            && lhs.homeTeamSnapshot?.id == rhs.homeTeamSnapshot?.id
-            && lhs.homeTeamSnapshot?.name == rhs.homeTeamSnapshot?.name
-            && lhs.awayTeamSnapshot?.id == rhs.awayTeamSnapshot?.id
-            && lhs.awayTeamSnapshot?.name == rhs.awayTeamSnapshot?.name
-    }
-
     init(
         mode: MatchMode = .team,
         homeTeamID: UUID? = nil,

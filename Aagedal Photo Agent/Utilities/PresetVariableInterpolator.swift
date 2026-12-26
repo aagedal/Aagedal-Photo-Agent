@@ -11,40 +11,11 @@ nonisolated struct PresetVariableInterpolator: Sendable {
     /// are accepted: `(number)` for Photo Mechanic-style caption templates and `{number}` for the
     /// app's variable catalog. An image with multiple confirmed players expands in number order.
     func resolvingSportsNumberVariables(in metadata: IPTCMetadata, number: String) -> IPTCMetadata {
-        func replace(_ value: String?) -> String? {
+        mapStringFields(in: metadata) { value in
             value?
                 .replacingOccurrences(of: "(number)", with: number)
                 .replacingOccurrences(of: "{number}", with: number)
         }
-        var result = metadata
-        result.title = replace(result.title)
-        result.description = replace(result.description)
-        result.extendedDescription = replace(result.extendedDescription)
-        result.creators = IPTCMetadata.normalizedCreators(result.creators.compactMap(replace))
-        result.creatorJobTitle = replace(result.creatorJobTitle)
-        result.descriptionWriter = replace(result.descriptionWriter)
-        result.credit = replace(result.credit)
-        result.copyright = replace(result.copyright)
-        result.rightsUsageTerms = replace(result.rightsUsageTerms)
-        result.webStatementOfRights = replace(result.webStatementOfRights)
-        result.digitalImageGUID = replace(result.digitalImageGUID)
-        result.imageSupplierImageID = replace(result.imageSupplierImageID)
-        result.jobId = replace(result.jobId)
-        result.dateCreated = replace(result.dateCreated)
-        result.city = replace(result.city)
-        result.sublocation = replace(result.sublocation)
-        result.provinceState = replace(result.provinceState)
-        result.country = replace(result.country)
-        result.event = replace(result.event)
-        result.instructions = replace(result.instructions)
-        result.source = replace(result.source)
-        result.keywords = result.keywords.compactMap(replace)
-        result.personShown = result.personShown.compactMap(replace)
-        result.organisationsShownNames = result.organisationsShownNames.compactMap(replace)
-        result.organisationsShownCodes = result.organisationsShownCodes.compactMap(replace)
-        result.sceneCodes = result.sceneCodes.compactMap(replace)
-        result.subjectCodes = IPTCSubjectCode.normalizedValues(result.subjectCodes.compactMap(replace))
-        return result
     }
 
     /// Resolves the two place-name variables with one reverse-geocode lookup, then returns a
@@ -101,42 +72,48 @@ nonisolated struct PresetVariableInterpolator: Sendable {
         city: String,
         country: String
     ) -> IPTCMetadata {
-        func replace(_ value: String?) -> String? {
+        mapStringFields(in: metadata) { value in
             value?
                 .replacingOccurrences(of: Self.gpsCityToken, with: city)
                 .replacingOccurrences(of: Self.gpsCountryToken, with: country)
         }
+    }
+
+    private func mapStringFields(
+        in metadata: IPTCMetadata,
+        transform: (String?) -> String?
+    ) -> IPTCMetadata {
         var result = metadata
-        result.title = replace(result.title)
-        result.description = replace(result.description)
-        result.extendedDescription = replace(result.extendedDescription)
-        result.creators = IPTCMetadata.normalizedCreators(result.creators.compactMap(replace))
-        result.creatorJobTitle = replace(result.creatorJobTitle)
-        result.descriptionWriter = replace(result.descriptionWriter)
-        result.credit = replace(result.credit)
-        result.copyright = replace(result.copyright)
-        result.rightsUsageTerms = replace(result.rightsUsageTerms)
-        result.webStatementOfRights = replace(result.webStatementOfRights)
-        result.digitalImageGUID = replace(result.digitalImageGUID)
-        result.imageSupplierImageID = replace(result.imageSupplierImageID)
-        result.jobId = replace(result.jobId)
-        result.dateCreated = replace(result.dateCreated)
-        result.city = replace(result.city)
-        result.sublocation = replace(result.sublocation)
-        result.provinceState = replace(result.provinceState)
-        result.country = replace(result.country)
-        result.event = replace(result.event)
-        result.instructions = replace(result.instructions)
-        result.source = replace(result.source)
-        result.keywords = result.keywords.compactMap { replace($0) }
-        result.personShown = result.personShown.compactMap { replace($0) }
-        result.organisationsShownNames = result.organisationsShownNames.compactMap { replace($0) }
-        result.organisationsShownCodes = result.organisationsShownCodes.compactMap { replace($0) }
-        result.sceneCodes = result.sceneCodes.compactMap { replace($0) }
-        result.subjectCodes = IPTCSubjectCode.normalizedValues(result.subjectCodes.compactMap { replace($0) })
+        result.title = transform(result.title)
+        result.description = transform(result.description)
+        result.extendedDescription = transform(result.extendedDescription)
+        result.creators = IPTCMetadata.normalizedCreators(result.creators.compactMap(transform))
+        result.creatorJobTitle = transform(result.creatorJobTitle)
+        result.descriptionWriter = transform(result.descriptionWriter)
+        result.credit = transform(result.credit)
+        result.copyright = transform(result.copyright)
+        result.rightsUsageTerms = transform(result.rightsUsageTerms)
+        result.webStatementOfRights = transform(result.webStatementOfRights)
+        result.digitalImageGUID = transform(result.digitalImageGUID)
+        result.imageSupplierImageID = transform(result.imageSupplierImageID)
+        result.jobId = transform(result.jobId)
+        result.dateCreated = transform(result.dateCreated)
+        result.city = transform(result.city)
+        result.sublocation = transform(result.sublocation)
+        result.provinceState = transform(result.provinceState)
+        result.country = transform(result.country)
+        result.event = transform(result.event)
+        result.instructions = transform(result.instructions)
+        result.source = transform(result.source)
+        result.keywords = result.keywords.compactMap(transform)
+        result.personShown = result.personShown.compactMap(transform)
+        result.organisationsShownNames = result.organisationsShownNames.compactMap(transform)
+        result.organisationsShownCodes = result.organisationsShownCodes.compactMap(transform)
+        result.sceneCodes = result.sceneCodes.compactMap(transform)
+        result.subjectCodes = IPTCSubjectCode.normalizedValues(result.subjectCodes.compactMap(transform))
         result.imageSuppliers = EditorialImageSupplier.normalizedValues(
             result.imageSuppliers.map {
-                EditorialImageSupplier(identifier: replace($0.identifier), name: replace($0.name))
+                EditorialImageSupplier(identifier: transform($0.identifier), name: transform($0.name))
             }
         )
         return result
@@ -303,11 +280,14 @@ nonisolated struct PresetVariableInterpolator: Sendable {
     /// Parses the raw EXIF/IPTC date and outputs date-only by default,
     /// or applies a custom DateFormatter format when specified.
     private func resolveMetadataDate(in template: String, tag: String, raw: String?) -> String {
+        let prefix = "{\(tag):"
+        let plain = "{\(tag)}"
+        guard template.contains(prefix) || template.contains(plain) else { return template }
+
         var result = template
         let parsedDate = parseMetadataDate(raw)
 
         // {tag:FORMAT} — custom format (resolve before plain {tag})
-        let prefix = "{\(tag):"
         var searchStart = result.startIndex
         while searchStart < result.endIndex,
               let startRange = result.range(of: prefix, range: searchStart..<result.endIndex) {
@@ -316,10 +296,7 @@ nonisolated struct PresetVariableInterpolator: Sendable {
             let fullRange = startRange.lowerBound..<endRange.upperBound
             let replacement: String
             if let date = parsedDate {
-                let formatter = DateFormatter()
-                formatter.locale = Locale(identifier: "en_US_POSIX")
-                formatter.dateFormat = canonicalDateFormat(format)
-                replacement = formatter.string(from: date)
+                replacement = POSIXDateFormatters.format(date, dateFormat: canonicalDateFormat(format))
             } else {
                 replacement = ""
             }
@@ -329,13 +306,9 @@ nonisolated struct PresetVariableInterpolator: Sendable {
         }
 
         // {tag} — date only, medium style
-        let plain = "{\(tag)}"
         if result.contains(plain) {
             if let date = parsedDate {
-                let formatter = DateFormatter()
-                formatter.dateStyle = .medium
-                formatter.timeStyle = .none
-                result = result.replacingOccurrences(of: plain, with: formatter.string(from: date))
+                result = result.replacingOccurrences(of: plain, with: POSIXDateFormatters.formatMediumDate(date))
             } else {
                 result = result.replacingOccurrences(of: plain, with: "")
             }
@@ -348,64 +321,7 @@ nonisolated struct PresetVariableInterpolator: Sendable {
     /// Handles: "2024:03:15 14:30:45", "2024:03:15 14:30:45+02:00",
     /// "2024-03-15T14:30:45", "2024-03-15", "2024:03:15", etc.
     private func parseMetadataDate(_ raw: String?) -> Date? {
-        guard let raw else { return nil }
-        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return nil }
-
-        // Handle trailing UTC 'Z' explicitly in GMT/UTC (with or without fractional seconds).
-        if trimmed.hasSuffix("Z") || trimmed.hasSuffix("z") {
-            let isoFractional = ISO8601DateFormatter()
-            isoFractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-            if let date = isoFractional.date(from: trimmed) { return date }
-
-            let isoStandard = ISO8601DateFormatter()
-            isoStandard.formatOptions = [.withInternetDateTime]
-            if let date = isoStandard.date(from: trimmed) { return date }
-
-            let utcFormatter = DateFormatter()
-            utcFormatter.locale = Locale(identifier: "en_US_POSIX")
-            utcFormatter.timeZone = TimeZone(secondsFromGMT: 0)
-            let utcFormats = [
-                "yyyy:MM:dd HH:mm:ss.SSS'Z'",
-                "yyyy:MM:dd HH:mm:ss'Z'",
-                "yyyy-MM-dd'T'HH:mm:ss.SSS'Z'",
-                "yyyy-MM-dd'T'HH:mm:ss'Z'",
-                "yyyy-MM-dd HH:mm:ss.SSS'Z'",
-                "yyyy-MM-dd HH:mm:ss'Z'",
-            ]
-            for format in utcFormats {
-                utcFormatter.dateFormat = format
-                if let date = utcFormatter.date(from: trimmed) {
-                    return date
-                }
-            }
-        }
-
-        let formats = [
-            "yyyy:MM:dd HH:mm:ss.SSSxxx", // EXIF with fractional seconds & timezone offset
-            "yyyy:MM:dd HH:mm:ssxxx",     // EXIF with timezone offset
-            "yyyy:MM:dd HH:mm:ss.SSS",    // EXIF with fractional seconds
-            "yyyy:MM:dd HH:mm:ss",        // EXIF standard
-            "yyyy-MM-dd'T'HH:mm:ss.SSSxxx", // ISO 8601 with fractional seconds & timezone
-            "yyyy-MM-dd'T'HH:mm:ssxxx",   // ISO 8601 with timezone
-            "yyyy-MM-dd'T'HH:mm:ss.SSS",  // ISO 8601 with fractional seconds
-            "yyyy-MM-dd'T'HH:mm:ss",      // ISO 8601
-            "yyyy-MM-dd HH:mm:ss.SSS",    // Dash-separated with fractional seconds
-            "yyyy-MM-dd HH:mm:ss",        // Dash-separated with time
-            "yyyy:MM:dd",                 // Date only, colon
-            "yyyy-MM-dd",                 // Date only, dash
-        ]
-
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        for format in formats {
-            formatter.dateFormat = format
-            if let date = formatter.date(from: trimmed) {
-                return date
-            }
-        }
-
-        return nil
+        POSIXDateFormatters.parseMetadataDate(raw)
     }
 
     private func resolveSequence(in template: String, index: Int) -> String {
@@ -426,23 +342,22 @@ nonisolated struct PresetVariableInterpolator: Sendable {
     }
 
     private func resolveDate(in template: String) -> String {
+        guard template.contains("{date") else { return template }
         var result = template
+        let now = Date()
 
         // {date:FORMAT}
         let formatPattern = /\{date:([^}]+)\}/
         for match in result.matches(of: formatPattern) {
             let format = String(match.1)
-            let formatter = DateFormatter()
-            formatter.locale = Locale(identifier: "en_US_POSIX")
-            formatter.dateFormat = canonicalDateFormat(format)
-            let dateStr = formatter.string(from: Date())
+            let dateStr = POSIXDateFormatters.format(now, dateFormat: canonicalDateFormat(format))
             result = result.replacingOccurrences(of: String(match.0), with: dateStr)
         }
 
         // {date} (no format)
-        let formatter = DateFormatter()
-        formatter.dateStyle = .medium
-        result = result.replacingOccurrences(of: "{date}", with: formatter.string(from: Date()))
+        if result.contains("{date}") {
+            result = result.replacingOccurrences(of: "{date}", with: POSIXDateFormatters.formatMediumDate(now))
+        }
 
         return result
     }
@@ -540,7 +455,7 @@ nonisolated struct PresetVariableInterpolator: Sendable {
             return metadata.mediaTopics.map(\.termIdentifier).joined(separator: ", ")
         case "genre", "genres":
             return metadata.genres.map(\.termIdentifier).joined(separator: ", ")
-        case "creator": return metadata.creators.joined(separator: ", ")
+        case "creator", "creators": return metadata.creators.joined(separator: ", ")
         case "creatorjobtitle", "authorsposition": return metadata.creatorJobTitle ?? ""
         case "descriptionwriter", "captionwriter": return metadata.descriptionWriter ?? ""
         case "credit": return metadata.credit ?? ""

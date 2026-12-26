@@ -124,7 +124,9 @@ final class AnalysisWorkspaceModel {
     /// Tail of the chained case-save queue. Saves are never cancelled: each waits for the one
     /// before it, so an older snapshot can never land on disk after a newer one.
     @ObservationIgnored private var saveTask: Task<Void, Never>?
+    @ObservationIgnored private var saveTaskToken: UUID?
     @ObservationIgnored private var folderMapSaveTask: Task<Void, Never>?
+    @ObservationIgnored private var folderMapSaveTaskToken: UUID?
     @ObservationIgnored private var saveSequence = 0
     /// Newest queued save per case/folder-map document ID; superseded snapshots skip their write.
     @ObservationIgnored private var latestCaseSaveSequence: [UUID: Int] = [:]
@@ -438,7 +440,14 @@ final class AnalysisWorkspaceModel {
                 }
             }
         }
-        saveTask = saveOperation
+        let saveToken = UUID()
+        saveTaskToken = saveToken
+        saveTask = Task { [weak self] in
+            await saveOperation.value
+            guard let self, self.saveTaskToken == saveToken else { return }
+            self.saveTask = nil
+            self.saveTaskToken = nil
+        }
     }
 
     func pastePhotoAnnotations(
@@ -524,7 +533,14 @@ final class AnalysisWorkspaceModel {
             try await targetRepository.save(targetCase)
             return targetCase
         }
-        saveTask = Task { _ = try? await pasteSave.value }
+        let pasteToken = UUID()
+        saveTaskToken = pasteToken
+        saveTask = Task { [weak self] in
+            _ = try? await pasteSave.value
+            guard let self, self.saveTaskToken == pasteToken else { return }
+            self.saveTask = nil
+            self.saveTaskToken = nil
+        }
         let targetCase = try await pasteSave.value
         // The pasted copies are durable on disk; a workspace that moved on keeps its own state.
         guard workspaceGeneration == generation else { return }
@@ -774,7 +790,9 @@ final class AnalysisWorkspaceModel {
 
         loadTask = nil
         saveTask = nil
+        saveTaskToken = nil
         folderMapSaveTask = nil
+        folderMapSaveTaskToken = nil
         repository = nil
         folderRepository = nil
         openedImage = nil
@@ -1477,7 +1495,15 @@ final class AnalysisWorkspaceModel {
         // Chained behind earlier saves, and later edits chain behind it, so neither cancels the
         // other and the loading state always resolves once the new case is on disk.
         let previousSave = saveTask
+        let token = UUID()
+        saveTaskToken = token
         saveTask = Task { [weak self] in
+            defer {
+                if let self, self.saveTaskToken == token {
+                    self.saveTask = nil
+                    self.saveTaskToken = nil
+                }
+            }
             await previousSave?.value
             do {
                 try Task.checkCancellation()
@@ -2221,7 +2247,15 @@ final class AnalysisWorkspaceModel {
         let sequence = saveSequence
         latestCaseSaveSequence[updatedCase.id] = sequence
         let previousSave = saveTask
+        let token = UUID()
+        saveTaskToken = token
         saveTask = Task { [weak self] in
+            defer {
+                if let self, self.saveTaskToken == token {
+                    self.saveTask = nil
+                    self.saveTaskToken = nil
+                }
+            }
             await previousSave?.value
             // A newer snapshot of the same case is queued behind this one and will write it.
             guard !Task.isCancelled,
@@ -2281,7 +2315,15 @@ final class AnalysisWorkspaceModel {
         let sequence = saveSequence
         latestFolderMapSaveSequence[document.id] = sequence
         let previousSave = folderMapSaveTask
+        let token = UUID()
+        folderMapSaveTaskToken = token
         folderMapSaveTask = Task { [weak self] in
+            defer {
+                if let self, self.folderMapSaveTaskToken == token {
+                    self.folderMapSaveTask = nil
+                    self.folderMapSaveTaskToken = nil
+                }
+            }
             await previousSave?.value
             guard !Task.isCancelled,
                   (self?.latestFolderMapSaveSequence[document.id] ?? sequence) == sequence else {
@@ -2382,8 +2424,14 @@ final class AnalysisWorkspaceTerminationFlush {
     }
 
     func retainUntilTermination(_ model: AnalysisWorkspaceModel) {
+        guard model.hasPendingTerminationWork else { return }
         guard !closedWindowModels.contains(where: { $0 === model }) else { return }
         closedWindowModels.append(model)
+        Task { @MainActor [weak self] in
+            await model.flushPendingSaveChains()
+            guard let self, !model.hasPendingTerminationWork else { return }
+            self.closedWindowModels.removeAll { $0 === model }
+        }
     }
 
     /// Every window is saved before any failure is reported, so one failing window cannot stop
@@ -2395,6 +2443,8 @@ final class AnalysisWorkspaceTerminationFlush {
         for model in all {
             if await !model.savePendingChanges(waitingForLoad: false) {
                 failures.append(model.saveError ?? "Analysis changes could not be saved.")
+            } else if !model.hasPendingTerminationWork {
+                closedWindowModels.removeAll { $0 === model }
             }
         }
         guard failures.isEmpty else {

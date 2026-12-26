@@ -1338,7 +1338,9 @@ final class CaptionAdvanceShortcutRegistry {
         var seen = Set<KeyboardShortcutChord>()
         var result: [CaptionAdvanceShortcutCommand: KeyboardShortcutChord] = [:]
         for command in CaptionAdvanceShortcutCommand.allCases {
-            guard let chord = decoded[command], seen.insert(chord).inserted else { continue }
+            guard let rawChord = decoded[command] else { continue }
+            let chord = rawChord.normalizedFromStorage
+            guard seen.insert(chord).inserted else { continue }
             result[command] = chord
         }
         return result

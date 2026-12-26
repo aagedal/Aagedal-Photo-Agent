@@ -30,6 +30,7 @@ final class BatchRenameRecipeLibraryModel {
     }
 
     func reload() async {
+        guard !isBusy else { return }
         isBusy = true
         defer { isBusy = false }
         do {
@@ -99,6 +100,7 @@ final class BatchRenameRecipeLibraryModel {
     }
 
     func export(id: UUID, to destination: URL) async {
+        guard !isBusy else { return }
         isBusy = true
         defer { isBusy = false }
         do {
@@ -111,6 +113,7 @@ final class BatchRenameRecipeLibraryModel {
 
     @discardableResult
     func delete(id: UUID) async -> Bool {
+        guard !isBusy else { return false }
         isBusy = true
         defer { isBusy = false }
         do {
@@ -127,6 +130,7 @@ final class BatchRenameRecipeLibraryModel {
     private func mutate(
         _ operation: () async throws -> BatchRenameRecipePreset?
     ) async -> BatchRenameRecipePreset? {
+        guard !isBusy else { return nil }
         isBusy = true
         defer { isBusy = false }
         do {

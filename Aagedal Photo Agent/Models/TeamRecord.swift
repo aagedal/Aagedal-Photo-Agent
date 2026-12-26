@@ -89,7 +89,7 @@ nonisolated enum TeamSport: String, Codable, Sendable, CaseIterable {
 /// Stands alone with zero face data: the photographer enters or imports the team sheet
 /// (number → player) up front. Kit colours drive the colour-based home/away
 /// disambiguation when two teams share a number.
-nonisolated struct Team: Codable, Identifiable, Sendable {
+nonisolated struct Team: Codable, Equatable, Identifiable, Sendable {
     let id: UUID
     var name: String
     var primaryColor: TeamKitColor

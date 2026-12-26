@@ -244,18 +244,22 @@ nonisolated struct JerseyDetectionService: Sendable {
         let bytesPerRow = side * bytesPerPixel
         var pixels = [UInt8](repeating: 0, count: side * side * bytesPerPixel)
         guard let colorSpace = CGColorSpace(name: CGColorSpace.sRGB) else { return nil }
-        guard let context = CGContext(
-            data: &pixels,
-            width: side,
-            height: side,
-            bitsPerComponent: 8,
-            bytesPerRow: bytesPerRow,
-            space: colorSpace,
-            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-        ) else { return nil }
-
-        context.interpolationQuality = .medium
-        context.draw(cgImage, in: CGRect(x: 0, y: 0, width: side, height: side))
+        let drew = pixels.withUnsafeMutableBytes { ptr -> Bool in
+            guard let baseAddress = ptr.baseAddress,
+                  let context = CGContext(
+                    data: baseAddress,
+                    width: side,
+                    height: side,
+                    bitsPerComponent: 8,
+                    bytesPerRow: bytesPerRow,
+                    space: colorSpace,
+                    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+                  ) else { return false }
+            context.interpolationQuality = .medium
+            context.draw(cgImage, in: CGRect(x: 0, y: 0, width: side, height: side))
+            return true
+        }
+        guard drew else { return nil }
 
         var rs: [UInt8] = []; rs.reserveCapacity(side * side)
         var gs: [UInt8] = []; gs.reserveCapacity(side * side)

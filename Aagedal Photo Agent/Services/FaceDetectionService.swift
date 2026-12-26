@@ -426,37 +426,39 @@ nonisolated struct FaceDetectionService: Sendable {
         )
         guard convertErr == kvImageNoError else { return 0 }
 
-        // Apply 3x3 Laplacian kernel via vImageConvolve_PlanarF
-        guard var laplacianBuffer = try? vImage_Buffer(
-            width: width,
-            height: height,
-            bitsPerPixel: 32
-        ) else { return 0 }
-        defer { laplacianBuffer.free() }
-
+        // Apply 3x3 Laplacian kernel into a tightly packed Float buffer so vDSP never reads
+        // SIMD row-padding bytes or skips bottom rows.
+        let pixelCount = width * height
+        var laplacianPixels = [Float](repeating: 0, count: pixelCount)
         var kernel: [Float] = [
             0,  1,  0,
             1, -4,  1,
             0,  1,  0
         ]
-        let convolveErr = vImageConvolve_PlanarF(
-            &floatBuffer,
-            &laplacianBuffer,
-            nil,
-            0, 0,
-            &kernel,
-            3, 3,
-            0,
-            vImage_Flags(kvImageEdgeExtend)
-        )
+        let convolveErr: vImage_Error = laplacianPixels.withUnsafeMutableBytes { ptr in
+            guard let baseAddress = ptr.baseAddress else { return kvImageNullPointerArgument }
+            var laplacianBuffer = vImage_Buffer(
+                data: baseAddress,
+                height: vImagePixelCount(height),
+                width: vImagePixelCount(width),
+                rowBytes: width * MemoryLayout<Float>.stride
+            )
+            return vImageConvolve_PlanarF(
+                &floatBuffer,
+                &laplacianBuffer,
+                nil,
+                0, 0,
+                &kernel,
+                3, 3,
+                0,
+                vImage_Flags(kvImageEdgeExtend)
+            )
+        }
         guard convolveErr == kvImageNoError else { return 0 }
 
         // Compute variance using vDSP: Var(X) = E[X²] - E[X]²
-        let pixelCount = width * height
-        let laplacianPtr = laplacianBuffer.data.assumingMemoryBound(to: Float.self)
-        let laplacianData = UnsafeBufferPointer(start: laplacianPtr, count: pixelCount)
-        let mean = vDSP.mean(laplacianData)
-        let meanSquare = vDSP.meanSquare(laplacianData)
+        let mean = vDSP.mean(laplacianPixels)
+        let meanSquare = vDSP.meanSquare(laplacianPixels)
         let variance = meanSquare - (mean * mean)
 
         // Normalize to 0-1 range (empirically, values > 500 are very sharp)
@@ -481,66 +483,13 @@ nonisolated struct FaceDetectionService: Sendable {
     /// Hierarchical agglomerative clustering with average linkage.
     /// Produces deterministic, order-independent results.
     private func clusterFacesHierarchical(_ faces: [DetectedFace], threshold: Float, cache: FeaturePrintCache? = nil) -> [FaceGroup] {
-        guard !faces.isEmpty else { return [] }
-
-        // Use provided cache or create a new one
         let fpCache = cache ?? FeaturePrintCache()
-
-        // Start with each face in its own cluster, using stable IDs
-        var clusters: [Int: [DetectedFace]] = Dictionary(uniqueKeysWithValues: faces.indices.map { ($0, [faces[$0]]) })
-        var activeIndices = Set(0..<faces.count)
-        var nextClusterID = faces.count
-
-        // Build initial distance matrix using the cache
-        var distanceMatrix = buildDistanceMatrix(faces, cache: fpCache)
-
-        // Iteratively merge closest clusters until all distances exceed threshold
-        while activeIndices.count > 1 {
-            guard !Task.isCancelled else { break }
-
-            // Find minimum distance pair
-            var minDistance: Float = .infinity
-            var minI = 0
-            var minJ = 0
-            let active = activeIndices.sorted()
-
-            for ai in 0..<active.count {
-                for aj in (ai + 1)..<active.count {
-                    let key = distanceKey(active[ai], active[aj])
-                    if let distance = distanceMatrix[key], distance < minDistance {
-                        minDistance = distance
-                        minI = active[ai]
-                        minJ = active[aj]
-                    }
-                }
-            }
-
-            // Stop if minimum distance exceeds threshold
-            if minDistance > threshold {
-                break
-            }
-
-            // Merge clusters using stable IDs — no matrix rebuild needed
-            let mergedCluster = clusters[minI]! + clusters[minJ]!
-            activeIndices.remove(minI)
-            activeIndices.remove(minJ)
-
-            let mergedID = nextClusterID
-            nextClusterID += 1
-            clusters[mergedID] = mergedCluster
-
-            // Compute distances from the merged cluster to each surviving cluster
-            for otherID in activeIndices {
-                let distance = computeAverageLinkageDistance(mergedCluster, clusters[otherID]!, cache: fpCache)
-                distanceMatrix[distanceKey(otherID, mergedID)] = distance
-            }
-
-            activeIndices.insert(mergedID)
+        let clusters = HierarchicalClusterer.cluster(faces, threshold: threshold) { a, b in
+            guard let fp1 = fpCache.getFeaturePrint(for: a),
+                  let fp2 = fpCache.getFeaturePrint(for: b) else { return nil }
+            return computeDistanceCached(fp1, fp2)
         }
-
-        // Convert clusters to FaceGroups
-        return activeIndices.compactMap { id -> FaceGroup? in
-            guard let clusterFaces = clusters[id] else { return nil }
+        return clusters.compactMap { clusterFaces -> FaceGroup? in
             // Pick the face with highest quality score as representative
             let sortedByQuality = clusterFaces.sorted { ($0.qualityScore ?? 0) > ($1.qualityScore ?? 0) }
             guard let representative = sortedByQuality.first else { return nil }
@@ -552,44 +501,6 @@ nonisolated struct FaceDetectionService: Sendable {
                 faceIDs: clusterFaces.map(\.id)
             )
         }
-    }
-
-    private func buildDistanceMatrix(_ faces: [DetectedFace], cache: FeaturePrintCache) -> [Int64: Float] {
-        var matrix: [Int64: Float] = [:]
-        for i in 0..<faces.count {
-            guard !Task.isCancelled else { break }
-            for j in (i + 1)..<faces.count {
-                if let fp1 = cache.getFeaturePrint(for: faces[i]),
-                   let fp2 = cache.getFeaturePrint(for: faces[j]),
-                   let distance = computeDistanceCached(fp1, fp2) {
-                    matrix[distanceKey(i, j)] = distance
-                }
-            }
-        }
-        return matrix
-    }
-
-    private func computeAverageLinkageDistance(_ cluster1: [DetectedFace], _ cluster2: [DetectedFace], cache: FeaturePrintCache) -> Float {
-        var totalDistance: Float = 0
-        var count = 0
-
-        for face1 in cluster1 {
-            guard let fp1 = cache.getFeaturePrint(for: face1) else { continue }
-            for face2 in cluster2 {
-                guard let fp2 = cache.getFeaturePrint(for: face2) else { continue }
-                if let distance = computeDistanceCached(fp1, fp2) {
-                    totalDistance += distance
-                    count += 1
-                }
-            }
-        }
-
-        return count > 0 ? totalDistance / Float(count) : .infinity
-    }
-
-    private func distanceKey(_ i: Int, _ j: Int) -> Int64 {
-        let (a, b) = i < j ? (i, j) : (j, i)
-        return Int64(a) &<< 32 | Int64(b)
     }
 
     // MARK: - Quality-Gated Two-Pass Clustering
@@ -795,7 +706,11 @@ nonisolated struct FaceDetectionService: Sendable {
 
                 guard !group1Faces.isEmpty, !group2Faces.isEmpty else { continue }
 
-                let avgDistance = computeAverageLinkageDistance(group1Faces, group2Faces, cache: fpCache)
+                let avgDistance = HierarchicalClusterer.averageLinkage(group1Faces, group2Faces) { a, b in
+                    guard let fp1 = fpCache.getFeaturePrint(for: a),
+                          let fp2 = fpCache.getFeaturePrint(for: b) else { return nil }
+                    return computeDistanceCached(fp1, fp2)
+                } ?? .infinity
 
                 // If distance is within margin of threshold, suggest merge
                 let margin = threshold * marginPercent
@@ -843,7 +758,11 @@ nonisolated struct FaceDetectionService: Sendable {
                 let namedFaces = namedGroup.faceIDs.compactMap { faceLookup[$0] }
                 guard !namedFaces.isEmpty else { continue }
 
-                let avgDistance = computeAverageLinkageDistance(unnamedFaces, namedFaces, cache: cache)
+                let avgDistance = HierarchicalClusterer.averageLinkage(unnamedFaces, namedFaces) { a, b in
+                    guard let fp1 = cache.getFeaturePrint(for: a),
+                          let fp2 = cache.getFeaturePrint(for: b) else { return nil }
+                    return computeDistanceCached(fp1, fp2)
+                } ?? .infinity
 
                 // Use a slightly relaxed threshold for refinement (user has provided context)
                 let refinementThreshold = threshold * 1.15

@@ -14,7 +14,7 @@ nonisolated final class LargeStackSerialExecutor: SerialExecutor, @unchecked Sen
     private let condition = NSCondition()
     private var jobs: [UnownedJob] = []
 
-    init(name: String, stackSize: Int) {
+    private init(name: String, stackSize: Int) {
         let thread = Thread { [unowned self] in self.run() }
         thread.name = name
         thread.stackSize = stackSize

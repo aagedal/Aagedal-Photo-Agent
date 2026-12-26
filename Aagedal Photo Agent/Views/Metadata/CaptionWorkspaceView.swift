@@ -61,7 +61,8 @@ struct CaptionWorkspaceView: View {
     @State private var conflictRecoveryError: String?
     @State private var conflictRecoveryNotice: String?
     @State private var isCopyingPrevious = false
-    @State private var codeReplacementStore: CodeReplacementSettingsStore
+    @State private var codeReplacementStore: CodeReplacementSettingsStore?
+    @State private var cachedRequirementsProfile: MetadataValidationProfile?
     @State private var showingCodeReplacementSettings = false
     @State private var showingCodeReplacementPreview = false
     @State private var pendingCodeReplacement: CaptionCodeReplacementPendingPreview?
@@ -75,7 +76,7 @@ struct CaptionWorkspaceView: View {
     @State private var focusRequestToken = 0
     @State private var pendingWriteAndNextURL: URL?
     @State private var captionAdvanceShortcuts = CaptionAdvanceShortcutRegistry.shared
-    @State private var captionShortcutMonitorBox = CaptionShortcutMonitorBox()
+    @State private var captionShortcutMonitorBox = LocalEventMonitorBox()
     @State private var captionKeyboardWindow = WorkspaceEventWindowReference()
     private let isOverlayPresented: Bool
     @State private var activeEditorField: MetadataFieldID?
@@ -102,10 +103,24 @@ struct CaptionWorkspaceView: View {
         if case let .snapshot(profile) = deadlineProfile?.validationProfile {
             return profile
         }
-        return MetadataValidationProfile.currentRequirements(
+        if let cachedRequirementsProfile {
+            return cachedRequirementsProfile
+        }
+        return Self.loadCurrentRequirementsProfile()
+    }
+
+    private static func loadCurrentRequirementsProfile() -> MetadataValidationProfile {
+        MetadataValidationProfile.currentRequirements(
             levels: MetadataRequirements.load(from: AppDefaults.store),
             minimumLengths: MetadataRequirements.loadMinimumLengths(from: AppDefaults.store)
         )
+    }
+
+    private func ensureCodeReplacementStore() -> CodeReplacementSettingsStore {
+        if let codeReplacementStore { return codeReplacementStore }
+        let store = CodeReplacementSettingsStore()
+        codeReplacementStore = store
+        return store
     }
 
     private var fieldLayout: CaptionWorkspaceFieldLayout {
@@ -140,26 +155,18 @@ struct CaptionWorkspaceView: View {
         self.onApplyTemplate = onApplyTemplate
         self.onClose = onClose
 
-        let photoList = CaptionPhotoList(browserImages: browserViewModel.visibleImages)
-        let urls = photoList.urls
-        _photoList = State(initialValue: photoList)
-        let selected = browserViewModel.selectedImageIDs
-        let focused = browserViewModel.lastClickedImageURL
-            .flatMap { selected.contains($0) ? $0 : nil }
-            ?? selected.first
-            ?? urls.first
+        _photoList = State(initialValue: CaptionPhotoList(browserImages: []))
         _session = State(initialValue: CaptionSession(
-            imageURLs: urls,
-            currentURL: focused,
-            selectedURLs: Set(focused.map { [$0] } ?? [])
+            imageURLs: [],
+            currentURL: nil,
+            selectedURLs: []
         ))
-        _codeReplacementStore = State(initialValue: CodeReplacementSettingsStore())
         _requestedFocusedField = State(initialValue: initialFocusedField)
     }
 
     var body: some View {
         let _ = {
-            captionShortcutMonitorBox.handleKeyDown = { [self] event in
+            captionShortcutMonitorBox.handler = { [self] event in
                 handleCaptionShortcutKeyDown(event)
             }
         }()
@@ -275,10 +282,20 @@ struct CaptionWorkspaceView: View {
         .onAppear {
             isWorkspaceActive = true
             workspaceLifetimeID = UUID()
+            _ = ensureCodeReplacementStore()
+            cachedRequirementsProfile = Self.loadCurrentRequirementsProfile()
             photoList = CaptionPhotoList(browserImages: browserViewModel.visibleImages)
             synchronizeSessionWithBrowser()
             updateReadiness()
             installCaptionShortcutMonitor()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)) { _ in
+            guard isWorkspaceActive, deadlineProfile == nil else { return }
+            let updated = Self.loadCurrentRequirementsProfile()
+            if updated != cachedRequirementsProfile {
+                cachedRequirementsProfile = updated
+                updateReadiness()
+            }
         }
         .onDisappear {
             isWorkspaceActive = false
@@ -407,7 +424,7 @@ struct CaptionWorkspaceView: View {
             isPresented: $showingCodeReplacementSettings,
             onDismiss: restoreLastEditorFocus
         ) {
-            CodeReplacementSettingsView(store: codeReplacementStore)
+            CodeReplacementSettingsView(store: ensureCodeReplacementStore())
         }
         .sheet(
             isPresented: $showingCodeReplacementPreview,
@@ -909,8 +926,8 @@ struct CaptionWorkspaceView: View {
                         .disabled(metadataViewModel.isSaving || session.currentURL == nil)
                     Button("Preview Code Replacement…") { prepareCodeReplacementPreview() }
                         .disabled(
-                            !codeReplacementStore.configuration.isEnabled
-                                || codeReplacementStore.configuration.source == nil
+                            !(codeReplacementStore?.configuration.isEnabled ?? false)
+                                || codeReplacementStore?.configuration.source == nil
                                 || session.currentURL == nil
                                 || metadataViewModel.isLoading
                         )
@@ -1226,6 +1243,7 @@ struct CaptionWorkspaceView: View {
 
     private func prepareCodeReplacementPreview() {
         Task { @MainActor in
+            let codeReplacementStore = ensureCodeReplacementStore()
             guard !flushCoordinator.isTransitioning, let target = session.currentURL,
                   await waitForEditor(describing: target), !flushCoordinator.isTransitioning else { return }
             do {
@@ -1432,7 +1450,7 @@ struct CaptionWorkspaceView: View {
     }
 
     private func installCaptionShortcutMonitor() {
-        captionShortcutMonitorBox.installIfNeeded()
+        captionShortcutMonitorBox.installIfNeeded(matching: .keyDown)
     }
 
     private func handleCaptionShortcutKeyDown(_ event: NSEvent) -> NSEvent? {
@@ -2034,35 +2052,6 @@ private struct CaptionFilmstripItem: View {
             } else {
                 thumbnail = await thumbnailService.loadThumbnail(for: image.url)
             }
-        }
-    }
-}
-
-/// Non-observable box that lets Caption's long-lived AppKit key monitor read live view
-/// state (`deadlineProfile`, `isOverlayPresented`) and removes the monitor on deinit.
-@MainActor
-private final class CaptionShortcutMonitorBox {
-    var handleKeyDown: ((NSEvent) -> NSEvent?)?
-    private nonisolated(unsafe) var monitor: Any?
-
-    func installIfNeeded() {
-        guard monitor == nil else { return }
-        monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-            self?.handleKeyDown?(event) ?? event
-        }
-    }
-
-    func remove() {
-        handleKeyDown = nil
-        if let monitor {
-            NSEvent.removeMonitor(monitor)
-            self.monitor = nil
-        }
-    }
-
-    nonisolated deinit {
-        if let monitor {
-            DispatchQueue.main.async { NSEvent.removeMonitor(monitor) }
         }
     }
 }

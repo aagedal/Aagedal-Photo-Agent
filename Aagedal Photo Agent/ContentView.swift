@@ -6063,10 +6063,13 @@ struct ContentViewModifiers: ViewModifier {
                 try? await Task.sleep(for: .seconds(1))
                 if WhatsNewLaunchState.shared.consume(in: AppDefaults.store) { isShowingWhatsNew = true }
             }
-            .environment(\.openSettingsDestination) { [settingsViewModel] destination in
-                settingsViewModel.requestedDestination = destination
-                openSettings()
-            }
+            .environment(
+                \.openSettingsDestination,
+                OpenSettingsDestinationAction(owner: settingsViewModel) { [settingsViewModel] destination in
+                    settingsViewModel.requestedDestination = destination
+                    openSettings()
+                }
+            )
             .modifier(PersonShownUpdatePromptModifier(viewModel: faceRecognitionViewModel,
                                                       isEnabled: !browserViewModel.isFullScreen,
                                                       images: { browserViewModel.images }))

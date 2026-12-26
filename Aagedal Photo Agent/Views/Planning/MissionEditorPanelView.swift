@@ -465,7 +465,13 @@ struct MissionEditorPanelView: View {
                         HStack(spacing: 8) {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text("Creator").font(.caption).foregroundStyle(.secondary)
-                                TextField("Photographer", text: optionalBinding(\.creator))
+                                TextField(
+                                    "Photographer",
+                                    text: Binding(
+                                        get: { IPTCMetadata.creatorEditorValue(mission.metadata.creators) },
+                                        set: { mission.metadata.creators = IPTCMetadata.creators(fromEditorValue: $0) }
+                                    )
+                                )
                                     .textFieldStyle(.roundedBorder)
                             }
                             VStack(alignment: .leading, spacing: 2) {
@@ -1616,7 +1622,7 @@ struct MissionEditorPanelView: View {
             case "countryCode": mission.metadata.countryCode = value
             case "event": mission.metadata.event = value
             case "jobId": mission.metadata.jobId = value
-            case "creator": mission.metadata.creator = value
+            case "creator": mission.metadata.creators = IPTCMetadata.creators(fromEditorValue: value)
             case "credit": mission.metadata.credit = value
             case "copyright": mission.metadata.copyright = value
             case "instructions": mission.metadata.instructions = value
@@ -1660,76 +1666,6 @@ struct MissionEditorPanelView: View {
         if let url = URL(string: "sms:\(clean)") {
             NSWorkspace.shared.open(url)
         }
-    }
-}
-
-// MARK: - Wrapping Flow Layout for Chips
-
-struct MissionFlowChipLayout: Layout {
-    var spacing: CGFloat = 6
-
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        arrange(proposal: proposal, subviews: subviews).size
-    }
-
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        let layoutProposal = ProposedViewSize(width: bounds.width, height: proposal.height)
-        let result = arrange(proposal: layoutProposal, subviews: subviews)
-        for (index, item) in result.items.enumerated() {
-            let childProposal: ProposedViewSize = item.isConstrained
-                ? ProposedViewSize(width: item.size.width, height: item.size.height)
-                : .unspecified
-            subviews[index].place(
-                at: CGPoint(x: bounds.minX + item.position.x, y: bounds.minY + item.position.y),
-                proposal: childProposal
-            )
-        }
-    }
-
-    private struct ArrangedItem {
-        let position: CGPoint
-        let size: CGSize
-        let isConstrained: Bool
-    }
-
-    private func arrange(proposal: ProposedViewSize, subviews: Subviews) -> (items: [ArrangedItem], size: CGSize) {
-        let maxWidth = proposal.width ?? .infinity
-        var items: [ArrangedItem] = []
-        items.reserveCapacity(subviews.count)
-        var x: CGFloat = 0
-        var y: CGFloat = 0
-        var lineHeight: CGFloat = 0
-        var maxRowWidth: CGFloat = 0
-
-        for subview in subviews {
-            let naturalSize = subview.sizeThatFits(.unspecified)
-            let size: CGSize
-            let isConstrained: Bool
-            if maxWidth.isFinite && naturalSize.width > maxWidth {
-                let constrained = subview.sizeThatFits(ProposedViewSize(width: maxWidth, height: nil))
-                size = CGSize(width: min(constrained.width, maxWidth), height: constrained.height)
-                isConstrained = true
-            } else {
-                size = naturalSize
-                isConstrained = false
-            }
-
-            if x > 0 && x + size.width > maxWidth {
-                x = 0
-                y += lineHeight + spacing
-                lineHeight = 0
-            }
-
-            items.append(ArrangedItem(position: CGPoint(x: x, y: y), size: size, isConstrained: isConstrained))
-            lineHeight = max(lineHeight, size.height)
-            let rowEnd = x + size.width
-            maxRowWidth = max(maxRowWidth, rowEnd)
-            x = rowEnd + spacing
-        }
-
-        let totalWidth = maxWidth.isFinite ? min(maxRowWidth, maxWidth) : maxRowWidth
-        let totalHeight = subviews.isEmpty ? 0 : y + lineHeight
-        return (items, CGSize(width: totalWidth, height: totalHeight))
     }
 }
 

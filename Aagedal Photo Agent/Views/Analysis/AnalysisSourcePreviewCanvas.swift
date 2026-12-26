@@ -163,10 +163,10 @@ struct AnalysisSourceThumbnail: View {
     @State private var pointer = AnalysisPointerLocation()
     @State private var loupeCorner: ImageInspectionLoupePlacement.Corner = .topTrailing
     @State private var eventWindow = WorkspaceEventWindowReference()
-    @State private var scrollEventMonitor: Any?
-    @State private var keyEventMonitor: Any?
-    @State private var contextClickMonitor: Any?
-    @State private var middleMouseMonitor: Any?
+    @State private var scrollEventMonitor = LocalEventMonitorBox()
+    @State private var keyEventMonitor = LocalEventMonitorBox()
+    @State private var contextClickMonitor = LocalEventMonitorBox()
+    @State private var middleMouseMonitor = LocalEventMonitorBox()
     @State private var isSpaceHandToolActive = false
 
     private let loupeDisplaySize: CGFloat = 198
@@ -204,7 +204,7 @@ struct AnalysisSourceThumbnail: View {
                 .gesture(
                     DragGesture(minimumDistance: 0, coordinateSpace: .local)
                         .onChanged { value in
-                            if Self.isEditableTextResponder(eventWindow.window?.firstResponder) {
+                            if NSResponder.isEditableTextInput(eventWindow.window?.firstResponder) {
                                 eventWindow.window?.makeFirstResponder(nil)
                             }
                             if handleAnnotationDragChanged(value, image: image, size: geometry.size) {
@@ -1520,39 +1520,35 @@ struct AnalysisSourceThumbnail: View {
     }
 
     private func installScrollEventMonitor() {
-        guard scrollEventMonitor == nil else { return }
         let livePointer = pointer
-        scrollEventMonitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { event in
+        scrollEventMonitor.handler = { event in
             guard let handler = livePointer.handleScrollEvent else { return event }
             return handler(event)
         }
+        scrollEventMonitor.installIfNeeded(matching: .scrollWheel)
     }
 
     private func removeScrollEventMonitor() {
-        guard let scrollEventMonitor else { return }
-        NSEvent.removeMonitor(scrollEventMonitor)
-        self.scrollEventMonitor = nil
+        scrollEventMonitor.remove()
     }
 
     private func installKeyEventMonitor() {
-        guard keyEventMonitor == nil else { return }
         let livePointer = pointer
-        keyEventMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp]) { event in
+        keyEventMonitor.handler = { event in
             guard let handler = livePointer.handleKeyEvent else { return event }
             return handler(event)
         }
+        keyEventMonitor.installIfNeeded(matching: [.keyDown, .keyUp])
     }
 
     /// A right-click (or Control-click) selects the photo annotation under the pointer
     /// before the context menu opens, so Rename and Delete act on what was clicked.
     private func installContextClickMonitor() {
-        guard contextClickMonitor == nil else { return }
         let livePointer = pointer
-        contextClickMonitor = NSEvent.addLocalMonitorForEvents(
-            matching: [.rightMouseDown, .leftMouseDown]
-        ) { event in
+        contextClickMonitor.handler = { event in
             livePointer.handleContextClick?(event) ?? event
         }
+        contextClickMonitor.installIfNeeded(matching: [.rightMouseDown, .leftMouseDown])
     }
 
     private func handleContextClick(_ event: NSEvent) -> NSEvent? {
@@ -1578,26 +1574,20 @@ struct AnalysisSourceThumbnail: View {
     }
 
     private func removeContextClickMonitor() {
-        guard let contextClickMonitor else { return }
-        NSEvent.removeMonitor(contextClickMonitor)
-        self.contextClickMonitor = nil
+        contextClickMonitor.remove()
     }
 
     private func installMiddleMouseMonitor() {
-        guard middleMouseMonitor == nil else { return }
         let livePointer = pointer
-        middleMouseMonitor = NSEvent.addLocalMonitorForEvents(
-            matching: [.otherMouseDown, .otherMouseDragged, .otherMouseUp]
-        ) { event in
+        middleMouseMonitor.handler = { event in
             guard let handler = livePointer.handleMiddleMouseEvent else { return event }
             return handler(event)
         }
+        middleMouseMonitor.installIfNeeded(matching: [.otherMouseDown, .otherMouseDragged, .otherMouseUp])
     }
 
     private func removeMiddleMouseMonitor() {
-        guard let middleMouseMonitor else { return }
-        NSEvent.removeMonitor(middleMouseMonitor)
-        self.middleMouseMonitor = nil
+        middleMouseMonitor.remove()
         pointer.middleMousePanStartInWindow = nil
     }
 
@@ -1678,9 +1668,8 @@ struct AnalysisSourceThumbnail: View {
     }
 
     private func removeKeyEventMonitor() {
-        guard let keyEventMonitor else { return }
-        NSEvent.removeMonitor(keyEventMonitor)
-        self.keyEventMonitor = nil
+        guard keyEventMonitor.isInstalled else { return }
+        keyEventMonitor.remove()
         resetTransientInput()
     }
 
@@ -1696,11 +1685,6 @@ struct AnalysisSourceThumbnail: View {
         }
     }
 
-    private static func isEditableTextResponder(_ responder: NSResponder?) -> Bool {
-        (responder as? NSText)?.isEditable == true
-            || (responder as? NSTextField)?.isEditable == true
-    }
-
     private func handleKeyEvent(_ event: NSEvent) -> NSEvent? {
         // Reset a held gesture on ownership loss, but leave the foreign key-up
         // untouched so its real window can finish its own interaction.
@@ -1714,7 +1698,7 @@ struct AnalysisSourceThumbnail: View {
         // Only treat *editable* text responders as owning text input. Read-only selectable
         // NSTextViews (`.textSelection(.enabled)` in the inspector) are NSTextView subclasses
         // with `isEditable == false`; letting Space fall through to them triggers NSBeep().
-        let textEditorOwnsInput = Self.isEditableTextResponder(event.window?.firstResponder)
+        let textEditorOwnsInput = NSResponder.isEditableTextInput(event.window?.firstResponder)
         let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
 
         // Space is a momentary override: handle key-down (including repeats) and key-up
@@ -3452,18 +3436,13 @@ struct AnalysisEscapeKeyMonitor: NSViewRepresentable {
                       event.window === window, window.isKeyWindow,
                       window.attachedSheet == nil, NSApp.modalWindow == nil,
                       !self.isHiddenOrHasHiddenAncestor,
-                      !Self.isEditableTextResponder(window.firstResponder),
+                      !NSResponder.isEditableTextInput(window.firstResponder),
                       event.modifierFlags.isDisjoint(with: [.command, .control, .option, .shift]),
                       self.onEscape?() == true else {
                     return event
                 }
                 return nil
             }
-        }
-
-        private static func isEditableTextResponder(_ responder: NSResponder?) -> Bool {
-            (responder as? NSText)?.isEditable == true
-                || (responder as? NSTextField)?.isEditable == true
         }
 
         func removeMonitor() {

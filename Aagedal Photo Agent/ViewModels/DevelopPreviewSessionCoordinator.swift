@@ -154,6 +154,7 @@ final class DevelopPreviewSessionCoordinator {
         sourceImage = image
         sourceCIImage = ciImage
         sourceLoadedOrientation = orientation
+        layerCardThumbnail = image.map(Self.makeLayerCardThumbnail)
         isLoadingPreview = false
         isDecodingFullResolution = false
         return true

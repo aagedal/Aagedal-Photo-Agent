@@ -12414,6 +12414,10 @@ private struct CrosshairCursorView: NSViewRepresentable {
     func makeNSView(context: Context) -> NSView { TrackingView() }
     func updateNSView(_ nsView: NSView, context: Context) {}
 
+    static func dismantleNSView(_ nsView: NSView, coordinator: ()) {
+        NSCursor.arrow.set()
+    }
+
     private final class TrackingView: NSView {
         private var area: NSTrackingArea?
 
@@ -12429,8 +12433,16 @@ private struct CrosshairCursorView: NSViewRepresentable {
             self.area = area
         }
 
+        override func viewWillMove(toWindow newWindow: NSWindow?) {
+            super.viewWillMove(toWindow: newWindow)
+            if newWindow == nil {
+                NSCursor.arrow.set()
+            }
+        }
+
         override func cursorUpdate(with event: NSEvent) { NSCursor.crosshair.set() }
         override func mouseEntered(with event: NSEvent) { NSCursor.crosshair.set() }
+        override func mouseExited(with event: NSEvent) { NSCursor.arrow.set() }
     }
 }
 

@@ -330,10 +330,12 @@ final class FaceRecognitionViewModel {
     /// Confirmed players for the Sports lens, most-photographed first. These are the names that
     /// will be written on Apply.
     var confirmedPlayerCards: [SportsPlayerCard] {
-        let confirmed = (faceData?.numberDetections ?? []).filter {
-            $0.effectiveClaimState == .confirmed && ($0.resolvedPlayerName?.isEmpty == false)
+        var grouped: [String: [NumberDetection]] = [:]
+        for detection in faceData?.numberDetections ?? [] {
+            guard detection.effectiveClaimState == .confirmed,
+                  let name = detection.resolvedPlayerName, !name.isEmpty else { continue }
+            grouped[name, default: []].append(detection)
         }
-        let grouped = Dictionary(grouping: confirmed) { $0.resolvedPlayerName! }
         return grouped.map { name, dets in
             SportsPlayerCard(
                 name: name,
@@ -885,6 +887,7 @@ final class FaceRecognitionViewModel {
         lensPrewarmTask?.cancel()
         faceDataLoadTask?.cancel()
         matchRosterLoadTask?.cancel()
+        missionContextLoadTask?.cancel()
         mergeSuggestionsTask?.cancel()
     }
 
@@ -3247,16 +3250,16 @@ final class FaceRecognitionViewModel {
         guard var data = faceData,
               let index = data.groups.firstIndex(where: { $0.id == groupID }) else { return }
         data.groups[index].excludedFromPersonShown = excluded ? true : nil
-        if excluded, data.numberDetections != nil {
+        if excluded, var detections = data.numberDetections {
             let faceIDs = Set(data.groups[index].faceIDs)
-            for detectionIndex in data.numberDetections!.indices {
-                guard let faceID = data.numberDetections![detectionIndex].associatedFaceID,
+            for detectionIndex in detections.indices {
+                guard let faceID = detections[detectionIndex].associatedFaceID,
                       faceIDs.contains(faceID) else { continue }
-                data.numberDetections![detectionIndex].claimState = .rejected
-                ambiguousNumberDetections.removeAll {
-                    $0.id == data.numberDetections![detectionIndex].id
-                }
+                detections[detectionIndex].claimState = .rejected
+                let rejectedID = detections[detectionIndex].id
+                ambiguousNumberDetections.removeAll { $0.id == rejectedID }
             }
+            data.numberDetections = detections
         }
         commitFaceEdit(data, failurePrefix: "Failed to save face exclusion")
     }
@@ -3602,12 +3605,13 @@ final class FaceRecognitionViewModel {
     /// needs confirmation afterwards — picking a side disambiguates the team, it doesn't
     /// assert the player is actually in the frame.
     func assignSide(_ side: TeamSide, toNumberDetection detectionID: UUID) {
-        guard var data = faceData, let match = matchRoster, data.numberDetections != nil else { return }
-        guard let i = data.numberDetections!.firstIndex(where: { $0.id == detectionID }) else { return }
-        data.numberDetections![i].teamSide = side
-        if case .resolved(let player, _) = playerResolver.resolve(number: data.numberDetections![i].number, side: side, match: match) {
-            data.numberDetections![i].resolvedPlayerName = resolvedDisplayName(for: player)
+        guard var data = faceData, let match = matchRoster, var detections = data.numberDetections,
+              let i = detections.firstIndex(where: { $0.id == detectionID }) else { return }
+        detections[i].teamSide = side
+        if case .resolved(let player, _) = playerResolver.resolve(number: detections[i].number, side: side, match: match) {
+            detections[i].resolvedPlayerName = resolvedDisplayName(for: player)
         }
+        data.numberDetections = detections
         guard commitFaceEdit(data) else { return }
         ambiguousNumberDetections.removeAll { $0.id == detectionID }
     }
@@ -3615,9 +3619,10 @@ final class FaceRecognitionViewModel {
     /// Mutate a single number claim's confirmation state and persist. Confirmed claims (and only
     /// confirmed claims) write their resolved player name to metadata on Apply.
     private func setClaimState(_ state: NumberClaimState, forNumberDetection detectionID: UUID) {
-        guard var data = faceData, data.numberDetections != nil,
-              let i = data.numberDetections!.firstIndex(where: { $0.id == detectionID }) else { return }
-        data.numberDetections![i].claimState = state
+        guard var data = faceData, var detections = data.numberDetections,
+              let i = detections.firstIndex(where: { $0.id == detectionID }) else { return }
+        detections[i].claimState = state
+        data.numberDetections = detections
         commitFaceEdit(data)
     }
 
@@ -3641,22 +3646,25 @@ final class FaceRecognitionViewModel {
     /// the group is unnamed, the group takes the number's resolved name). Either way it then
     /// writes on Apply.
     func bindNumberDetection(_ detectionID: UUID, toGroup groupID: UUID) {
-        guard var data = faceData, data.numberDetections != nil,
-              let i = data.numberDetections!.firstIndex(where: { $0.id == detectionID }),
+        guard var data = faceData, var detections = data.numberDetections,
+              let i = detections.firstIndex(where: { $0.id == detectionID }),
               let group = data.groups.first(where: { $0.id == groupID }) else { return }
 
-        data.numberDetections![i].associatedFaceID = group.representativeFaceID
+        detections[i].associatedFaceID = group.representativeFaceID
         let groupName = group.name?.trimmingCharacters(in: .whitespacesAndNewlines)
         if let groupName, !groupName.isEmpty {
-            data.numberDetections![i].resolvedPlayerName = groupName
-            data.numberDetections![i].claimState = .confirmed
+            detections[i].resolvedPlayerName = groupName
+            detections[i].claimState = .confirmed
+            data.numberDetections = detections
             commitFaceEdit(data)
-        } else if let resolved = data.numberDetections![i].resolvedPlayerName?.trimmingCharacters(in: .whitespacesAndNewlines), !resolved.isEmpty {
-            data.numberDetections![i].claimState = .confirmed
+        } else if let resolved = detections[i].resolvedPlayerName?.trimmingCharacters(in: .whitespacesAndNewlines), !resolved.isEmpty {
+            detections[i].claimState = .confirmed
+            data.numberDetections = detections
             commitFaceEdit(data)
             // Name the previously-unnamed group with the number's player (user-asserted identity).
             nameGroup(groupID, name: resolved)
         } else {
+            data.numberDetections = detections
             commitFaceEdit(data)
         }
         ambiguousNumberDetections.removeAll { $0.id == detectionID }
@@ -3666,16 +3674,17 @@ final class FaceRecognitionViewModel {
     /// standalone (back-turned-style) claim. Use when the number clearly belongs to a different
     /// player than the face it landed on; resolution by colour/side is otherwise unchanged.
     func detachNumberFromFace(_ detectionID: UUID) {
-        guard var data = faceData, data.numberDetections != nil,
-              let i = data.numberDetections!.firstIndex(where: { $0.id == detectionID }) else { return }
-        let det = data.numberDetections![i]
+        guard var data = faceData, var detections = data.numberDetections,
+              let i = detections.firstIndex(where: { $0.id == detectionID }) else { return }
+        let det = detections[i]
         // Clear the matching denormalised hint on the face so the overlay/merge stop showing it.
         if let faceID = det.associatedFaceID, let fi = data.faces.firstIndex(where: { $0.id == faceID }) {
             data.faces[fi].jerseyNumber = nil
             data.faces[fi].numberConfidence = nil
             data.faces[fi].jerseyNumberBox = nil
         }
-        data.numberDetections![i].associatedFaceID = nil
+        detections[i].associatedFaceID = nil
+        data.numberDetections = detections
         commitFaceEdit(data)
     }
 
@@ -3683,28 +3692,29 @@ final class FaceRecognitionViewModel {
     /// denormalised face hint, re-resolves against the roster with the current side, and resets the
     /// claim to `suggested` so the corrected identity is reviewed before it's written.
     func correctNumber(_ detectionID: UUID, to newNumber: Int) {
-        guard var data = faceData, let match = matchRoster, data.numberDetections != nil,
-              let i = data.numberDetections!.firstIndex(where: { $0.id == detectionID }) else { return }
-        guard newNumber != data.numberDetections![i].number else { return }
+        guard var data = faceData, let match = matchRoster, var detections = data.numberDetections,
+              let i = detections.firstIndex(where: { $0.id == detectionID }) else { return }
+        guard newNumber != detections[i].number else { return }
 
-        data.numberDetections![i].number = newNumber
-        if let faceID = data.numberDetections![i].associatedFaceID,
+        detections[i].number = newNumber
+        if let faceID = detections[i].associatedFaceID,
            let fi = data.faces.firstIndex(where: { $0.id == faceID }) {
             data.faces[fi].jerseyNumber = newNumber
         }
 
-        let side = data.numberDetections![i].teamSide
+        let side = detections[i].teamSide
         ambiguousNumberDetections.removeAll { $0.id == detectionID }
         switch playerResolver.resolve(number: newNumber, side: side, match: match) {
         case .resolved(let player, _):
-            data.numberDetections![i].resolvedPlayerName = resolvedDisplayName(for: player)
+            detections[i].resolvedPlayerName = resolvedDisplayName(for: player)
         case .ambiguous:
-            data.numberDetections![i].resolvedPlayerName = nil
-            ambiguousNumberDetections.append(data.numberDetections![i])
+            detections[i].resolvedPlayerName = nil
+            ambiguousNumberDetections.append(detections[i])
         case .notFound:
-            data.numberDetections![i].resolvedPlayerName = nil
+            detections[i].resolvedPlayerName = nil
         }
-        data.numberDetections![i].claimState = .suggested
+        detections[i].claimState = .suggested
+        data.numberDetections = detections
         commitFaceEdit(data)
     }
 
@@ -3991,15 +4001,7 @@ final class FaceRecognitionViewModel {
             var c2pa: [String: Bool] = [:]
             for (url, value) in capturedC2PA ?? [:] { c2pa[url.standardizedFileURL.path] = value }
             let undescribed = urls.filter { c2pa[$0.standardizedFileURL.path] == nil }
-            var existingUndescribed: [URL] = []
-            var missingUndescribedPaths: Set<String> = []
-            for url in undescribed {
-                if FileManager.default.fileExists(atPath: url.path) {
-                    existingUndescribed.append(url)
-                } else {
-                    missingUndescribedPaths.insert(url.standardizedFileURL.path)
-                }
-            }
+            let (existingUndescribed, missingUndescribedPaths) = await Self.partitionExistingURLs(undescribed)
             if !existingUndescribed.isEmpty {
                 for (url, value) in await loadC2PALookup(urls: existingUndescribed) { c2pa[url.standardizedFileURL.path] = value }
             }
@@ -5207,7 +5209,7 @@ final class FaceRecognitionViewModel {
             return image
         }
         guard let folderURL = faceData?.folderURL ?? displayedFolderURL,
-              faceData?.faces.contains(where: { $0.id == faceID }) == true,
+              faceLookup[faceID] != nil,
               inFlightThumbnailReloadIDs.insert(faceID).inserted else {
             return nil
         }
@@ -5228,6 +5230,21 @@ final class FaceRecognitionViewModel {
             self.thumbnailReloadRevision &+= 1
         }
         return nil
+    }
+
+    @concurrent
+    nonisolated private static func partitionExistingURLs(_ urls: [URL]) async -> (existing: [URL], missingPaths: Set<String>) {
+        guard !urls.isEmpty else { return ([], []) }
+        var existing: [URL] = []
+        var missingPaths: Set<String> = []
+        for url in urls {
+            if FileManager.default.fileExists(atPath: url.path) {
+                existing.append(url)
+            } else {
+                missingPaths.insert(url.standardizedFileURL.path)
+            }
+        }
+        return (existing, missingPaths)
     }
 }
 

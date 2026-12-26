@@ -761,3 +761,17 @@ struct PersonContactCard: View {
         }
     }
 }
+
+/// Async editors can outlive removal or reordering of their original array element.
+/// Retain a display fallback for that disappearing view and ignore writes to missing identities.
+@MainActor
+func knownPersonBinding(for person: KnownPerson, in people: Binding<[KnownPerson]>) -> Binding<KnownPerson> {
+    Binding(
+        get: { people.wrappedValue.first(where: { $0.id == person.id }) ?? person },
+        set: { updated in
+            guard updated.id == person.id,
+                  let index = people.wrappedValue.firstIndex(where: { $0.id == person.id }) else { return }
+            people.wrappedValue[index] = updated
+        }
+    )
+}

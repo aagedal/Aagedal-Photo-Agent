@@ -1450,4 +1450,30 @@ struct PlannedMissionTests {
         #expect(!MainViewMode.imageAnalysis.suppressesHiddenSelectionCommand(.selectNextImage))
         #expect(!MainViewMode.imageAnalysis.suppressesHiddenSelectionCommand(.selectPreviousImage))
     }
+
+    @Test("MissionMatchConfiguration equality detects roster, kit color, and sport updates in team snapshots")
+    func missionMatchConfigurationDetectsTeamSnapshotChanges() {
+        let teamID = UUID()
+        let timestamp = Date(timeIntervalSince1970: 1_700_000_000)
+        let teamA = Team(
+            id: teamID,
+            name: "Rosenborg",
+            primaryColor: TeamKitColor(r: 1, g: 1, b: 1),
+            sport: .football,
+            roster: [RosterPlayer(number: 9, playerName: "Player One")],
+            createdAt: timestamp,
+            updatedAt: timestamp
+        )
+        var teamB = teamA
+        teamB.roster.append(RosterPlayer(number: 10, playerName: "Player Two"))
+
+        let configA = MissionMatchConfiguration(mode: .team, homeTeamID: teamID, homeTeamSnapshot: teamA)
+        let configB = MissionMatchConfiguration(mode: .team, homeTeamID: teamID, homeTeamSnapshot: teamB)
+        #expect(configA != configB)
+
+        var teamC = teamA
+        teamC.primaryColor = TeamKitColor(r: 0, g: 0, b: 0)
+        let configC = MissionMatchConfiguration(mode: .team, homeTeamID: teamID, homeTeamSnapshot: teamC)
+        #expect(configA != configC)
+    }
 }

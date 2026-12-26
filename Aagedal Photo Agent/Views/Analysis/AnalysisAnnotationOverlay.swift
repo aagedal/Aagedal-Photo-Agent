@@ -427,7 +427,7 @@ private struct AnalysisUndoShortcutView: NSViewRepresentable {
                       event.window === window, window.isKeyWindow,
                       window.attachedSheet == nil, NSApp.modalWindow == nil,
                       !self.isHiddenOrHasHiddenAncestor,
-                      !isEditableTextResponder(window.firstResponder),
+                      !NSResponder.isEditableTextInput(window.firstResponder),
                       event.charactersIgnoringModifiers?.lowercased() == "z",
                       modifiers.contains(.command),
                       modifiers.isDisjoint(with: [.control, .option]) else {
@@ -485,7 +485,7 @@ private struct AnalysisColorShortcutView: NSViewRepresentable {
                       event.window === window, window.isKeyWindow,
                       window.attachedSheet == nil, NSApp.modalWindow == nil,
                       !self.isHiddenOrHasHiddenAncestor,
-                      !isEditableTextResponder(window.firstResponder),
+                      !NSResponder.isEditableTextInput(window.firstResponder),
                       event.modifierFlags.isDisjoint(with: [.command, .control, .option, .shift]),
                       let key = event.charactersIgnoringModifiers, key.count == 1,
                       let number = Int(key),
@@ -505,11 +505,6 @@ private struct AnalysisColorShortcutView: NSViewRepresentable {
             self.monitor = nil
         }
     }
-}
-
-private func isEditableTextResponder(_ responder: NSResponder?) -> Bool {
-    (responder as? NSText)?.isEditable == true
-        || (responder as? NSTextField)?.isEditable == true
 }
 
 struct AnalysisAnnotationOverlay: View {

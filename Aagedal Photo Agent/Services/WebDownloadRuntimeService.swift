@@ -26,7 +26,7 @@ actor WebDownloadRuntimeService {
         let flatBridge = resources.appendingPathComponent("web_download_bridge.py")
         bridge = FileManager.default.fileExists(atPath: flatBridge.path) ? flatBridge
             : resources.appendingPathComponent("WebDownloads/web_download_bridge.py")
-        support = supportURL ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        support = supportURL ?? AppPaths.userApplicationSupportRoot
             .appendingPathComponent("AagedalPhotoAgent/WebDownloads", isDirectory: true)
     }
 

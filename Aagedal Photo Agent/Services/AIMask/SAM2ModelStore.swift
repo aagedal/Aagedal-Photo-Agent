@@ -87,8 +87,8 @@ nonisolated enum SAM2ModelStore {
     nonisolated(unsafe) static var rootOverride: URL?
 
     static var root: URL {
-        rootOverride ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("Aagedal Photo Agent/SAM2Models", isDirectory: true)
+        rootOverride ?? AppPaths.applicationSupportDirectoryURL
+            .appendingPathComponent("SAM2Models", isDirectory: true)
     }
     static var downloadDirectory: URL { root.appendingPathComponent("Downloads", isDirectory: true) }
     static var compiledDirectory: URL { root.appendingPathComponent("Compiled", isDirectory: true) }

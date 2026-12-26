@@ -7,21 +7,31 @@ nonisolated struct CurrentLocationCoordinate: Equatable, Sendable {
     let longitude: Double
 }
 
+@MainActor
 @Observable
 final class CurrentLocationProvider: NSObject, CLLocationManagerDelegate {
-    private let manager = CLLocationManager()
+    @ObservationIgnored private var manager: CLLocationManager?
 
     private(set) var coordinate: CurrentLocationCoordinate?
     private(set) var isLocating = false
     private(set) var errorMessage: String?
 
-    override init() {
-        super.init()
-        manager.delegate = self
-        manager.desiredAccuracy = kCLLocationAccuracyBest
+    @ObservationIgnored private var locationTask: Task<Void, Never>?
+
+    isolated deinit {
+        locationTask?.cancel()
+        manager?.stopUpdatingLocation()
+        manager?.delegate = nil
     }
 
-    private var locationTask: Task<Void, Never>?
+    private func ensureManager() -> CLLocationManager {
+        if let manager { return manager }
+        let created = CLLocationManager()
+        created.delegate = self
+        created.desiredAccuracy = kCLLocationAccuracyBest
+        manager = created
+        return created
+    }
 
     func requestLocation() {
         guard !isLocating else { return }
@@ -47,7 +57,7 @@ final class CurrentLocationProvider: NSObject, CLLocationManagerDelegate {
         isLocating = false
         coordinate = nil
         errorMessage = nil
-        manager.stopUpdatingLocation()
+        manager?.stopUpdatingLocation()
     }
 
     @concurrent
@@ -56,6 +66,7 @@ final class CurrentLocationProvider: NSObject, CLLocationManagerDelegate {
     }
 
     private func requestAuthorizedLocation() {
+        let manager = ensureManager()
         switch manager.authorizationStatus {
         case .notDetermined:
             manager.requestWhenInUseAuthorization()
@@ -72,11 +83,11 @@ final class CurrentLocationProvider: NSObject, CLLocationManagerDelegate {
 
     nonisolated func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
         let status = manager.authorizationStatus
-        Task { @MainActor in
-            guard self.isLocating else { return }
+        Task { @MainActor [weak self] in
+            guard let self, self.isLocating else { return }
             switch status {
             case .authorizedAlways, .authorizedWhenInUse:
-                self.manager.requestLocation()
+                self.ensureManager().requestLocation()
             case .denied:
                 self.finish(with: "Location access is denied. Allow it in System Settings → Privacy & Security → Location Services.")
             case .restricted:
@@ -92,8 +103,8 @@ final class CurrentLocationProvider: NSObject, CLLocationManagerDelegate {
     nonisolated func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
         guard let location = locations.last,
               location.horizontalAccuracy >= 0 else {
-            Task { @MainActor in
-                guard self.isLocating else { return }
+            Task { @MainActor [weak self] in
+                guard let self, self.isLocating else { return }
                 self.finish(with: "The current location could not be determined.")
             }
             return
@@ -103,8 +114,8 @@ final class CurrentLocationProvider: NSObject, CLLocationManagerDelegate {
             latitude: location.coordinate.latitude,
             longitude: location.coordinate.longitude
         )
-        Task { @MainActor in
-            guard self.isLocating else { return }
+        Task { @MainActor [weak self] in
+            guard let self, self.isLocating else { return }
             self.coordinate = coordinate
             self.isLocating = false
             self.errorMessage = nil
@@ -118,8 +129,8 @@ final class CurrentLocationProvider: NSObject, CLLocationManagerDelegate {
         } else {
             message = "Could not get the current location: \(error.localizedDescription)"
         }
-        Task { @MainActor in
-            guard self.isLocating else { return }
+        Task { @MainActor [weak self] in
+            guard let self, self.isLocating else { return }
             self.finish(with: message)
         }
     }

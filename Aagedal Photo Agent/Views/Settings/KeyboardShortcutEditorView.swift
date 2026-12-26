@@ -596,6 +596,10 @@ final class ShortcutRecorder: ObservableObject {
         target = nil
         heldModifiers = []
     }
+
+    isolated deinit {
+        uninstall()
+    }
 }
 
 private struct ShortcutField: View {
