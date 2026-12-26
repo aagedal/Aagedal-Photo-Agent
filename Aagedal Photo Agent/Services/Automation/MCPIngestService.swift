@@ -86,17 +86,17 @@ nonisolated enum MCPIngestPreflight {
             }
 
             var backups: [String] = []
-            var seenDirs: Set<String> = [sourceTarget.url.path.lowercased(), destTarget.url.path.lowercased()]
+            var claimedRoots: [URL] = [sourceTarget.url, destTarget.url]
             if let rawBackups = arguments["backupDestinationPaths"] {
                 guard case .array(let items) = rawBackups, items.count <= 4 else { throw Failure.invalidArguments }
                 for item in items {
                     guard let path = item.stringValue else { throw Failure.invalidArguments }
                     let target = try authorizationStore.authorizeExistingPath(path)
                     guard target.isDirectory else { throw Failure.invalidArguments }
-                    guard !Self.pathsOverlap(source: sourceTarget.url, destination: target.url),
-                          seenDirs.insert(target.url.path.lowercased()).inserted else {
+                    guard !claimedRoots.contains(where: { Self.pathsOverlap(source: $0, destination: target.url) }) else {
                         throw Failure.overlappingPaths
                     }
+                    claimedRoots.append(target.url)
                     backups.append(target.url.path)
                 }
             }
@@ -149,11 +149,19 @@ nonisolated enum MCPIngestPreflight {
             self.backupDestinationPaths = backups
         }
 
-        private static func pathsOverlap(source: URL, destination: URL) -> Bool {
-            let s = source.standardizedFileURL.pathComponents
-            let d = destination.standardizedFileURL.pathComponents
+        private static func normalizedComponents(of url: URL) -> [String] {
+            let posix = Locale(identifier: "en_US_POSIX")
+            return url.standardizedFileURL.resolvingSymlinksInPath().pathComponents.map {
+                $0.precomposedStringWithCanonicalMapping.lowercased(with: posix)
+            }
+        }
+
+        static func pathsOverlap(source: URL, destination: URL) -> Bool {
+            let s = normalizedComponents(of: source)
+            let d = normalizedComponents(of: destination)
             if s == d { return true }
             if d.count > s.count && Array(d.prefix(s.count)) == s { return true }
+            if s.count > d.count && Array(s.prefix(d.count)) == d { return true }
             return false
         }
 
@@ -555,13 +563,29 @@ nonisolated enum MCPIngestPreflight {
         guard let candidates = ledgerIndex[key], !candidates.isEmpty else { return false }
         guard let hash = try? HashStream.quickHashFile(at: file.url) else { return false }
         let hex = hash.map { String(format: "%02x", $0) }.joined()
+        let canonicalBase = destinationBase.standardizedFileURL.resolvingSymlinksInPath()
+        let basePrefix = canonicalBase.path.hasSuffix("/") ? canonicalBase.path : canonicalBase.path + "/"
         for entry in candidates where entry.quickHash == hex {
-            let destFile = destinationBase.appendingPathComponent(entry.destination)
-            if FileManager.default.fileExists(atPath: destFile.path) {
-                return true
-            }
+            guard Self.isSafeRelativeLedgerPath(entry.destination) else { continue }
+            let candidate = canonicalBase.appendingPathComponent(entry.destination).standardizedFileURL
+            guard candidate.path.hasPrefix(basePrefix) else { continue }
+            var st = stat()
+            // `lstat` rejects symlinks without following them outside `destinationBase`.
+            guard lstat(candidate.path, &st) == 0,
+                  (st.st_mode & S_IFMT) == S_IFREG,
+                  candidate.resolvingSymlinksInPath().path.hasPrefix(basePrefix) else { continue }
+            return true
         }
         return false
+    }
+
+    static func isSafeRelativeLedgerPath(_ relativePath: String) -> Bool {
+        guard !relativePath.isEmpty,
+              !relativePath.hasPrefix("/"),
+              !relativePath.contains("\0"),
+              !relativePath.contains("\\") else { return false }
+        let components = relativePath.split(separator: "/", omittingEmptySubsequences: false)
+        return !components.contains { $0 == ".." || $0 == "." || $0.isEmpty }
     }
 }
 

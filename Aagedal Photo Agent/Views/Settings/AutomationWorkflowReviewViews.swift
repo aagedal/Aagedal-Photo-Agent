@@ -69,11 +69,11 @@ final class AutomationAutoDraftReviewModel {
                 let config = try authStore.load()
                 guard config.isEnabled else { throw MCPAuthorizationError.disabled }
 
-                var authorizedURLs: [URL] = []
+                var authorizedTargets: [(url: URL, identity: MCPFileIdentity)] = []
                 for path in record.intent.canonicalPaths {
                     let target = try authStore.authorizeExistingPath(path)
                     guard !target.isDirectory else { throw MCPAutoDraftReviewRequestStore.Failure.invalidArguments }
-                    authorizedURLs.append(target.url)
+                    authorizedTargets.append((target.url, target.identity))
                 }
 
                 let store = try MCPAutoDraftReviewRequestStore(
@@ -107,7 +107,7 @@ final class AutomationAutoDraftReviewModel {
                     var succeeded = 0
                     var failed = 0
                     var cancelledByRequest = false
-                    for (index, url) in authorizedURLs.enumerated() {
+                    for (index, item) in authorizedTargets.enumerated() {
                         if Task.isCancelled { break }
                         if (try? registry.inspect(operationID).cancellationRequestedAt) != nil {
                             cancelledByRequest = true
@@ -116,8 +116,17 @@ final class AutomationAutoDraftReviewModel {
                         guard (try? authStore.load()) == config else {
                             throw MCPAuthorizationError.rootChanged
                         }
-                        self.progressText = "Auto Draft \(index + 1)/\(authorizedURLs.count): \(url.lastPathComponent)"
-                        let result = await batch.process(AutoDevelopBatchTarget(url: url), options: options)
+                        // Re-verify path containment and file identity under a photo reservation
+                        // before processing so post-approval symlink/file swaps fail closed.
+                        let liveTarget = try authStore.authorizeExistingPath(item.url.path)
+                        guard !liveTarget.isDirectory, liveTarget.identity == item.identity else {
+                            failed += 1
+                            continue
+                        }
+                        let reservation = try MCPProcessReservation.acquirePhoto(liveTarget.url)
+                        defer { reservation.release() }
+                        self.progressText = "Auto Draft \(index + 1)/\(authorizedTargets.count): \(liveTarget.url.lastPathComponent)"
+                        let result = await batch.process(AutoDevelopBatchTarget(url: liveTarget.url), options: options)
                         if result.succeeded { succeeded += 1 }
                         else if !result.wasCancelled { failed += 1 }
                     }
@@ -745,11 +754,11 @@ final class AutomationExportReviewModel {
                 let config = try authStore.load()
                 guard config.isEnabled else { throw MCPAuthorizationError.disabled }
 
-                var sourceURLs: [URL] = []
+                var sourceTargets: [(url: URL, identity: MCPFileIdentity)] = []
                 for path in record.intent.canonicalPaths {
                     let target = try authStore.authorizeExistingPath(path)
                     guard !target.isDirectory else { throw MCPExportReviewRequestStore.Failure.invalidArguments }
-                    sourceURLs.append(target.url)
+                    sourceTargets.append((target.url, target.identity))
                 }
                 if let destPath = record.intent.settings.destinationPath {
                     let destTarget = try authStore.authorizeExistingPath(destPath)
@@ -805,7 +814,7 @@ final class AutomationExportReviewModel {
                     var failedCount = 0
                     var cancelledByRequest = false
 
-                    for (index, url) in sourceURLs.enumerated() {
+                    for (index, item) in sourceTargets.enumerated() {
                         if Task.isCancelled { break }
                         if (try? registry.inspect(operationID).cancellationRequestedAt) != nil {
                             cancelledByRequest = true
@@ -814,8 +823,18 @@ final class AutomationExportReviewModel {
                         guard (try? authStore.load()) == config else {
                             throw MCPAuthorizationError.rootChanged
                         }
-                        self.progressText = "Exporting \(index + 1)/\(sourceURLs.count): \(url.lastPathComponent)"
+                        self.progressText = "Exporting \(index + 1)/\(sourceTargets.count): \(item.url.lastPathComponent)"
                         do {
+                            // Re-verify path containment and file identity under a photo reservation
+                            // so post-approval symlink/file swaps or concurrent edits cannot race export.
+                            let liveTarget = try authStore.authorizeExistingPath(item.url.path)
+                            guard !liveTarget.isDirectory, liveTarget.identity == item.identity else {
+                                failedCount += 1
+                                continue
+                            }
+                            let url = liveTarget.url
+                            let reservation = try MCPProcessReservation.acquirePhoto(url)
+                            defer { reservation.release() }
                             let embedded = try? await readService.readFullMetadata(url: url).cameraRaw
                             let isPairedJPEG = !SupportedImageFormats.isRaw(url: url)
                                 && PhotoSidecarOwnership.stemSidecarDevelopBelongsToRawSibling(of: url, requiringFreshListing: true)

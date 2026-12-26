@@ -140,12 +140,15 @@ extension Process {
         // Drain both pipes concurrently with the child's execution. Reading only in the
         // termination handler (after the process exits) deadlocks any child that writes
         // more than the ~64 KB pipe buffer to stdout/stderr: it blocks on write(), so it
-        // never exits, so the handler never fires. ffmpeg's stderr and c2patool's JSON
-        // report can both exceed that. Each fd has exactly one reader (no readability/
-        // termination-handler race over the final bytes), and the reads run off the
-        // cooperative pool so a blocking read can't starve other tasks.
-        async let stdoutData = Self.readToEnd(stdoutPipe.fileHandleForReading, maxBytes: maxOutputBytes)
-        async let stderrData = Self.readToEnd(stderrPipe.fileHandleForReading, maxBytes: maxOutputBytes)
+        // never exits, so the handler never fires. Using detached tasks (instead of `async let`)
+        // avoids hanging `Process.run()` on cancellation if an orphaned grandchild still holds
+        // an inherited pipe write descriptor open after the direct child is killed.
+        let stdoutTask = Task.detached(priority: .utility) {
+            await Self.readToEnd(stdoutPipe.fileHandleForReading, maxBytes: maxOutputBytes)
+        }
+        let stderrTask = Task.detached(priority: .utility) {
+            await Self.readToEnd(stderrPipe.fileHandleForReading, maxBytes: maxOutputBytes)
+        }
 
         let terminateWithEscalation: @Sendable () -> Void = {
             process.terminate()
@@ -170,8 +173,10 @@ extension Process {
                     }
                 }
                 do {
-                    try process.run()
+                    // Register BEFORE `process.run()` so a fast-exiting child cannot run
+                    // `terminationHandler` -> `unregister` before `register` and leak forever.
                     ActiveSubprocessRegistry.shared.register(process)
+                    try process.run()
                     // If cancellation arrived before the process finished launching,
                     // the cancel handler couldn't terminate it (it wasn't running
                     // yet). Honor the cancellation now that it's live.
@@ -179,6 +184,7 @@ extension Process {
                         terminateWithEscalation()
                     }
                 } catch {
+                    ActiveSubprocessRegistry.shared.unregister(process)
                     // The child never launched, so Process won't close the pipes' write
                     // ends — close them ourselves so the background readers see EOF
                     // instead of blocking on read forever.
@@ -200,8 +206,8 @@ extension Process {
             }
         }
 
-        let stdout = String(data: await stdoutData, encoding: .utf8) ?? ""
-        let stderr = String(data: await stderrData, encoding: .utf8) ?? ""
+        let stdout = String(data: await stdoutTask.value, encoding: .utf8) ?? ""
+        let stderr = String(data: await stderrTask.value, encoding: .utf8) ?? ""
 
         if status != 0 && !allowNonZeroExit {
             let message = stderr.isEmpty

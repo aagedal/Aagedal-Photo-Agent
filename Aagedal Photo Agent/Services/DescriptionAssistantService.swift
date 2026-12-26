@@ -14,6 +14,10 @@ actor DescriptionAssistantService {
     private var container: ModelContainer?
     private var loadedDirectory: URL?
     private var busy = false
+    private let idleUnloadDelay: TimeInterval
+    private let memoryCoordinator: ImageMemoryCoordinator
+    private var idleUnloadTask: Task<Void, Never>?
+    private var pressureRegistration: ImageMemoryCoordinator.Registration?
     private let appleGenerator: @Sendable (String, DescriptionAssistantLanguage) async throws -> String
     private let appleImageGenerator: @Sendable (String, DescriptionAssistantLanguage, CGImage) async throws -> String
     private let appleAutoDraftAnalyzer: @Sendable (String, String, CGImage) async throws -> String
@@ -41,11 +45,53 @@ actor DescriptionAssistantService {
         try await AppleFoundationDescriptionBackend.generate(prompt: $0, language: $1, image: $2)
     }, appleAutoDraftAnalyzer: @escaping @Sendable (String, String, CGImage) async throws -> String = {
         try await AppleFoundationDescriptionBackend.analyzeImage(prompt: $0, instructions: $1, image: $2)
-    }, textGenerator: (@Sendable (String, URL) async throws -> String)? = nil) {
+    }, textGenerator: (@Sendable (String, URL) async throws -> String)? = nil,
+       idleUnloadDelay: TimeInterval = 180,
+       memoryCoordinator: ImageMemoryCoordinator = .shared) {
         self.appleGenerator = appleGenerator
         self.appleImageGenerator = appleImageGenerator
         self.appleAutoDraftAnalyzer = appleAutoDraftAnalyzer
         self.textGenerator = textGenerator
+        self.idleUnloadDelay = idleUnloadDelay
+        self.memoryCoordinator = memoryCoordinator
+    }
+
+    private func ensurePressureEvictionRegistered() {
+        guard pressureRegistration == nil else { return }
+        pressureRegistration = memoryCoordinator.registerPressureEviction(level: .critical) { [weak self] in
+            guard let self else { return }
+            Task { await self.unloadIfIdle() }
+        }
+    }
+
+    private func releaseContainer() {
+        idleUnloadTask?.cancel()
+        idleUnloadTask = nil
+        let hadContainer = container != nil
+        container = nil
+        loadedDirectory = nil
+        if hadContainer {
+            MLX.Memory.clearCache()
+        }
+    }
+
+    private func scheduleIdleUnloadIfLoaded() {
+        idleUnloadTask?.cancel()
+        guard container != nil, idleUnloadDelay > 0 else {
+            idleUnloadTask = nil
+            return
+        }
+        let delay = idleUnloadDelay
+        idleUnloadTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(delay))
+            guard !Task.isCancelled, let self else { return }
+            await self.unloadIfIdle()
+        }
+    }
+
+    func unloadIfIdle() {
+        guard !busy else { return }
+        releaseContainer()
     }
 
     func install(model: DescriptionAssistantDownloadModel = .recommended, progress: @Sendable @escaping (Double) -> Void) async throws -> URL {
@@ -58,8 +104,7 @@ actor DescriptionAssistantService {
 
     func unload() throws {
         guard !busy else { throw DescriptionAssistantError.busy }
-        container = nil
-        loadedDirectory = nil
+        releaseContainer()
     }
 
     func generate(_ request: DescriptionAssistantRequest, modelDirectory: URL) async throws -> DescriptionAssistantProposal {
@@ -74,7 +119,12 @@ actor DescriptionAssistantService {
         }
         guard !busy else { throw DescriptionAssistantError.busy }
         busy = true
-        defer { busy = false }
+        idleUnloadTask?.cancel()
+        idleUnloadTask = nil
+        defer {
+            busy = false
+            scheduleIdleUnloadIfLoaded()
+        }
         try Task.checkCancellation()
         let text: String
         let modelName: String
@@ -88,8 +138,7 @@ actor DescriptionAssistantService {
                     imageURL: request.action == .writeFromImage ? request.imageURL : nil)
             }
         case .appleFoundationModels:
-            container = nil
-            loadedDirectory = nil
+            releaseContainer()
             modelName = "Apple Foundation Models (on-device)"
             if request.action == .writeFromImage {
                 let image = try await DescriptionAssistantImageInput.loadAsync(request.imageURL)
@@ -120,20 +169,24 @@ actor DescriptionAssistantService {
         }
         guard !busy else { throw DescriptionAssistantError.busy }
         busy = true
-        defer { busy = false }
+        idleUnloadTask?.cancel()
+        idleUnloadTask = nil
+        defer {
+            busy = false
+            scheduleIdleUnloadIfLoaded()
+        }
         try Task.checkCancellation()
 
         switch backend {
         case .appleFoundationModels:
-            container = nil
-            loadedDirectory = nil
+            releaseContainer()
             return try await appleAutoDraftAnalyzer(prompt, instructions, cgImage)
         case .localModel(let modelDirectory):
             let accessing = modelDirectory.startAccessingSecurityScopedResource()
             defer { if accessing { modelDirectory.stopAccessingSecurityScopedResource() } }
             if loadedDirectory != modelDirectory || container == nil {
-                container = nil
-                loadedDirectory = nil
+                releaseContainer()
+                ensurePressureEvictionRegistered()
                 let config = ModelConfiguration(directory: modelDirectory, extraEOSTokens: ["<end_of_turn>"])
                 container = try await vlmFactory.loadContainer(configuration: config)
                 loadedDirectory = modelDirectory
@@ -192,20 +245,19 @@ actor DescriptionAssistantService {
         }
         try Task.checkCancellation()
         if DescriptionModelDiscovery.isGGUF(modelDirectory) {
-            container = nil
-            loadedDirectory = nil
+            releaseContainer()
             return try await LlamaCPPDescriptionBackend.generate(prompt: prompt, model: modelDirectory)
         }
         let accessing = modelDirectory.startAccessingSecurityScopedResource()
         defer { if accessing { modelDirectory.stopAccessingSecurityScopedResource() } }
         if loadedDirectory != modelDirectory || container == nil {
-            // Release the previous model before allocating a replacement's weights.
-            container = nil
-            loadedDirectory = nil
+            // Release the previous model and MLX GPU buffer cache before allocating a replacement.
+            releaseContainer()
+            ensurePressureEvictionRegistered()
             let config = ModelConfiguration(directory: modelDirectory, extraEOSTokens: ["<end_of_turn>"])
             let data = try Data(contentsOf: modelDirectory.appendingPathComponent("config.json"))
             let json = try JSONSerialization.jsonObject(with: data) as? [String: Any]
-            if json?["vision_config"] != nil {
+            if json?["vision_config"] is [String: Any] {
                 container = try await vlmFactory.loadContainer(configuration: config)
             } else {
                 container = try await llmFactory.loadContainer(configuration: config)
