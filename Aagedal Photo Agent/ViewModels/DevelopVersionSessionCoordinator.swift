@@ -323,10 +323,19 @@ final class DevelopVersionSessionCoordinator {
         notice = nil
         saveTask = Task { [weak self] in
             do {
-                guard let self,
-                      let (saved, storage) = try await saveFollowingRewrites(candidate, repository: repository,
-                        sessionID: expectedSessionID),
-                      !Task.isCancelled else { return }
+                guard let self else { return }
+                let result = try await saveFollowingRewrites(
+                    candidate,
+                    repository: repository,
+                    sessionID: expectedSessionID
+                )
+                guard !Task.isCancelled, sessionID == expectedSessionID else { return }
+                guard let (saved, storage) = result else {
+                    let message = "The source changed before the named version could be saved."
+                    persistenceState = .failed(message)
+                    notice = message
+                    return
+                }
                 catalog = saved
                 self.storage = storage
                 persistenceState = .saved
@@ -467,6 +476,9 @@ final class DevelopVersionSessionCoordinator {
     func cancelSave() {
         saveTask?.cancel()
         saveTask = nil
+        if persistenceState == .saving {
+            persistenceState = catalog?.activeVersionID != nil ? .dirty : .clean
+        }
     }
 
     /// A Primary Develop save of a RAW+JPEG pair's JPEG rewrites only the file's embedded XMP
