@@ -196,6 +196,11 @@ final class MetadataViewModel {
     var editingMetadata = IPTCMetadata()
     var isLoading = false
     var isSaving = false
+    /// Monotonic counter incremented when a metadata save completes cleanly, driving the
+    /// Photo Mechanic–style save confirmation animation in `MetadataPanel`.
+    private(set) var metadataSaveConfirmationCount: Int = 0
+    /// Human-readable destination summary for the latest completed metadata save.
+    private(set) var lastSavedDestinationDescription: String = "Saved"
     var isProcessingFolder = false
     var folderProcessProgress = ""
     private(set) var pendingWriteBatchOutcome: PendingMetadataWriteBatchOutcome?
@@ -378,6 +383,40 @@ final class MetadataViewModel {
             return editingMetadata != embedded
         }
         return false
+    }
+
+    /// Whether an explicit forced-embed write into a C2PA-protected non-RAW image can run.
+    /// Unlike `canWriteMetadataToImage` in sidecar modes, this stays enabled when the editor
+    /// holds XMP/sidecar metadata that differs from the file's embedded metadata.
+    func canForceEmbedC2PAMetadata(knownC2PAURLs: Set<URL> = []) -> Bool {
+        if isSaving || isLoading || isLoadingBatchMetadata || selectedURLs.isEmpty { return false }
+        if hasChanges || selectedHavePendingSidecars { return true }
+        if selectedCount == 1, let url = selectedURLs.first, !SupportedImageFormats.isRaw(url: url) {
+            if let embedded = embeddedMetadata {
+                return editingMetadata != embedded
+            }
+            return editingMetadata.hasDescriptiveContent
+        }
+        return selectedCount > 1 && selectedURLs.contains { !SupportedImageFormats.isRaw(url: $0) }
+    }
+
+    private func recordMetadataSaveConfirmation(destination: String) {
+        lastSavedDestinationDescription = destination
+        metadataSaveConfirmationCount &+= 1
+    }
+
+    private func saveConfirmationDestination(for mode: MetadataWriteMode, urls: [URL]) -> String {
+        let allRaw = !urls.isEmpty && urls.allSatisfy { SupportedImageFormats.isRaw(url: $0) }
+        switch mode {
+        case .historyOnly:
+            return "Saved pending draft"
+        case .writeToXMPSidecar:
+            return "Saved to XMP sidecar"
+        case .writeToFile:
+            return allRaw ? "Saved to XMP sidecar" : "Saved to image"
+        case .writeToFileAndXMPSidecar:
+            return allRaw ? "Saved to XMP sidecar" : "Saved to image & XMP sidecar"
+        }
     }
 
     /// The write mode for the photos this editor holds. `knownC2PAURLs` adds Content Credentials
@@ -2487,16 +2526,24 @@ final class MetadataViewModel {
         catch { saveError = error.localizedDescription; onComplete(.failed(message: error.localizedDescription)); return }
         do { try requireVariableDiscardedEditorReconciled() }
         catch { saveError = error.localizedDescription; onComplete(.failed(message: error.localizedDescription)); return }
+        let confirmationURLs = selectedURLs
+        let confirmationDestination = saveConfirmationDestination(for: mode, urls: confirmationURLs)
+        let reportCompletion: (MetadataCommitResult) -> Void = { [weak self] result in
+            if case .succeeded = result, let self, self.selectedURLs == confirmationURLs {
+                self.recordMetadataSaveConfirmation(destination: confirmationDestination)
+            }
+            onComplete(result)
+        }
         switch mode {
         case .historyOnly:
             // Report when the draft is durable, so a boundary waits for it instead of racing it.
             saveToSidecar { failure in
-                onComplete(failure.map { .failed(message: $0) } ?? .succeeded)
+                reportCompletion(failure.map { .failed(message: $0) } ?? .succeeded)
             }
         case .writeToXMPSidecar:
-            writeXMPSidecarAndPreserveHistory(onComplete: onComplete)
+            writeXMPSidecarAndPreserveHistory(onComplete: reportCompletion)
         case .writeToFile, .writeToFileAndXMPSidecar:
-            writeMetadataAndPreserveHistory(alsoWriteXMPSidecar: mode.writesXMPSidecar, onComplete: onComplete)
+            writeMetadataAndPreserveHistory(alsoWriteXMPSidecar: mode.writesXMPSidecar, onComplete: reportCompletion)
         }
     }
 
@@ -5302,7 +5349,13 @@ final class MetadataViewModel {
             }
             variableBatchOutcome = outcome
             variableProcessingHadFailures = outcome.attention != nil
-            variableProcessingStatus = "Variable processing: \(results.filter { $0.writeResult?.physicalResult?.completed == true }.count) written, \(results.filter { $0.writeResult?.savedToHistory == true }.count) saved to history, \(results.filter(\.unchanged).count) unchanged, \(results.filter { !$0.completed }.count) incomplete."
+            let writtenCount = results.filter { $0.writeResult?.physicalResult?.completed == true }.count
+            let historyCount = results.filter { $0.writeResult?.savedToHistory == true }.count
+            variableProcessingStatus = "Variable processing: \(writtenCount) written, \(historyCount) saved to history, \(results.filter(\.unchanged).count) unchanged, \(results.filter { !$0.completed }.count) incomplete."
+            if outcome.attention == nil, !cancelled, writtenCount > 0 || historyCount > 0,
+               !Set(selectedURLs).isDisjoint(with: Set(urls)) {
+                recordMetadataSaveConfirmation(destination: writtenCount > 0 ? "Variables saved" : "Variables saved to draft")
+            }
             if transcriptBatch {
                 AccessibilityAnnouncementCenter.post(
                     outcome.attention == nil
@@ -6207,6 +6260,9 @@ final class MetadataViewModel {
                 // The written revision is now the baseline, even if the user typed a newer value
                 // while the writer ran. Preserve that buffer and keep Write & Next on this photo.
                 self.hasChanges = self.editingMetadata != edited
+                self.recordMetadataSaveConfirmation(
+                    destination: wroteToRawSidecar ? "Saved to XMP sidecar" : "Saved to image"
+                )
             } catch {
                 if writeTaskGeneration == generation, metadataLoadRequestID == loadID,
                    currentFolderURL == folderURL, selectedURLs == [imageURL] {
