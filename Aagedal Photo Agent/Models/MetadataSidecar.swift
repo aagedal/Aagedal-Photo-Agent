@@ -223,6 +223,12 @@ nonisolated struct MetadataHistoryEntry: Codable, Sendable, Identifiable, Equata
         recordExact("Rating", previous.rating.map(String.init), edited.rating.map(String.init))
         recordExact("Label", previous.label, edited.label)
         recordRedacted(
+            "Localized Titles",
+            changed: previous.localizedTitles != edited.localizedTitles,
+            oldPresent: !(previous.localizedTitles?.isEmpty ?? true),
+            newPresent: !(edited.localizedTitles?.isEmpty ?? true)
+        )
+        recordRedacted(
             "Creator Contact Information",
             changed: previous.creatorContactInfo != edited.creatorContactInfo,
             oldPresent: !(previous.creatorContactInfo?.isEmpty ?? true),

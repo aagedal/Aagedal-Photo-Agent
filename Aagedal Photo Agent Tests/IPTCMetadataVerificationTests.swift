@@ -314,6 +314,14 @@ struct IPTCMetadataVerificationTests {
         #expect(report.differences.first?.rule == .coordinateSixDecimalPlaces)
         #expect(report.differences.first?.expected == .decimal("59.913868"))
         #expect(report.differences.first?.actual == .decimal("59.913870"))
+
+        // Exact half-to-even boundary at the 6th decimal place matches XMPDataBuilder's %.6f output.
+        let halfToEvenExpected = IPTCMetadata(latitude: 62.809284999999996, longitude: 7.1553825)
+        let halfToEvenActual = IPTCMetadata(latitude: 62.809285, longitude: 7.155382)
+        #expect(IPTCMetadataVerifier.compare(expected: halfToEvenExpected, actual: halfToEvenActual).isMatch)
+        #expect(throws: Never.self) {
+            try PendingMetadataWriteService.verifyEditorial(halfToEvenActual, expected: halfToEvenExpected)
+        }
     }
 
     @Test("Structured contact and Location Bag semantics are explicit")

@@ -360,7 +360,7 @@ nonisolated enum MetadataFieldID: String, CaseIterable, Codable, Sendable {
             return
         }
         guard isRepeatable else {
-            setTextValue(value ?? "", in: &metadata)
+            setExactScalarHistoryValue(value, in: &metadata)
             return
         }
 
@@ -380,6 +380,43 @@ nonisolated enum MetadataFieldID: String, CaseIterable, Codable, Sendable {
             return
         }
         setRepeatableValues(values, in: &metadata)
+    }
+
+    /// Replays a non-repeatable history value verbatim so trailing/leading whitespace
+    /// (for example after expanding an empty `{voiceMemoTranscript}` token) round-trips
+    /// without triggering false history-replay conflicts.
+    private func setExactScalarHistoryValue(_ value: String?, in metadata: inout IPTCMetadata) {
+        switch self {
+        case .headline: metadata.title = value
+        case .description: metadata.description = value
+        case .extendedDescription: metadata.extendedDescription = value
+        case .digitalSourceType:
+            let trimmed = value?.trimmingCharacters(in: .whitespacesAndNewlines)
+            metadata.digitalSourceType = trimmed.flatMap { $0.isEmpty ? nil : DigitalSourceType(metadataValue: $0) }
+        case .urgency:
+            let trimmed = value?.trimmingCharacters(in: .whitespacesAndNewlines)
+            metadata.urgency = trimmed.flatMap(Int.init)
+        case .creatorJobTitle: metadata.creatorJobTitle = value
+        case .descriptionWriter: metadata.descriptionWriter = value
+        case .credit: metadata.credit = value
+        case .copyright: metadata.copyright = value
+        case .rightsUsageTerms: metadata.rightsUsageTerms = value
+        case .webStatementOfRights: metadata.webStatementOfRights = value
+        case .digitalImageGUID: metadata.digitalImageGUID = value
+        case .imageSupplierImageID: metadata.imageSupplierImageID = value
+        case .jobId: metadata.jobId = value
+        case .dateCreated: metadata.dateCreated = value
+        case .city: metadata.city = value
+        case .sublocation: metadata.sublocation = value
+        case .provinceState: metadata.provinceState = value
+        case .country: metadata.country = value
+        case .countryCode: metadata.countryCode = ISO3166Country.normalizedAlpha3(value)
+        case .event: metadata.event = value
+        case .instructions: metadata.instructions = value
+        case .source: metadata.source = value
+        default:
+            setTextValue(value ?? "", in: &metadata)
+        }
     }
 
     var isRepeatable: Bool {

@@ -390,4 +390,53 @@ struct VariableMetadataWriteServiceTests {
         #expect(try Data(contentsOf: json(image)) == jsonBytes)
     }
 
+    @Test("Trailing whitespace after empty variable expansion does not trigger a false replay conflict",
+        arguments: [MetadataWriteMode.historyOnly, .writeToFile, .writeToXMPSidecar, .writeToFileAndXMPSidecar])
+    func trailingWhitespaceAfterEmptyVariableExpansion(mode: MetadataWriteMode) async throws {
+        let (folder, image, base) = try await fixture()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        var record = base
+        record.metadata.title = "[TITLE HERE] - {seq}"
+        record.metadata.captureDate = "2026:12:25 18:10:00"
+        record.metadata.description = "{dateCaptured:YYYY-MM-DD} {field:country}, {field:city}: {voiceMemoTranscript}"
+        let baseline = try MetadataSidecarService().saveSidecar(record, for: image, in: folder)
+        let original = baseline.metadata
+        let options = VariableMetadataOptions(ordinaryMode: mode, credentialMode: .writeToXMPSidecar,
+            rawMode: .writeToXMPSidecar, credentialRawMode: .writeToXMPSidecar, initials: "",
+            addJobIDToKeywords: false, approvedKeywords: [:], strictKeywords: false)
+        let resolved = try await VariableMetadataResolver.resolve(.init(
+            metadata: original,
+            imageURL: image,
+            filename: image.lastPathComponent,
+            sequenceIndex: 1,
+            options: options,
+            voiceMemoTranscriptContext: nil
+        ))
+        // Empty {voiceMemoTranscript} leaves a trailing space after ": ".
+        #expect(resolved.description == "2026-12-25 , : ")
+        let result = await service().execute(try await capture(image, baseline, mode: mode, resolved: resolved))
+        #expect(result.completed, "\(result.failure ?? "no failure")")
+        let saved = try #require(MetadataSidecarService().loadSidecar(for: image, in: folder))
+        #expect(saved.metadata.title == "[TITLE HERE] - 1")
+        #expect(saved.metadata.description == "2026-12-25 , : ")
+        #expect(saved.pendingChanges == (mode == .historyOnly))
+        if mode.writesXMPSidecar {
+            let xmp = try #require(XMPSidecarService().loadSidecar(for: image))
+            #expect(xmp.title == "[TITLE HERE] - 1")
+            #expect(xmp.description == "2026-12-25 , :")
+        }
+    }
+
+    @Test("MetadataFieldID history replay preserves exact scalar whitespace without false replay conflicts")
+    func historyReplayPreservesScalarWhitespace() async throws {
+        let (folder, image, base) = try await fixture()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        var resolved = base.metadata
+        resolved.description = "Caption with trailing space "
+        let result = await service().execute(try await capture(image, base, mode: .writeToXMPSidecar, resolved: resolved))
+        #expect(result.completed, "\(result.failure ?? "no failure")")
+        let saved = try #require(MetadataSidecarService().loadSidecar(for: image, in: folder))
+        #expect(saved.metadata.description == "Caption with trailing space ")
+    }
+
 }

@@ -179,15 +179,58 @@ nonisolated struct PendingMetadataWriteService: Sendable {
     /// Compare the actual modeled editorial values. Capture Date is a read-only physical fact;
     /// technical fields are excluded by IPTCMetadata Codable. Unknown JSON is retained separately.
     static func verifyEditorial(_ actual: IPTCMetadata, expected: IPTCMetadata) throws {
+        func normalizedScalar(_ text: String?) -> String? {
+            guard let text else { return nil }
+            let normalized = text
+                .replacingOccurrences(of: "\r\n", with: "\n")
+                .replacingOccurrences(of: "\r", with: "\n")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            return normalized.isEmpty ? nil : normalized
+        }
         func data(_ record: IPTCMetadata) throws -> Data {
             var value = record
+            // XMP and IPTC readers normalize line endings and trim outer scalar whitespace on read-back.
+            value.title = normalizedScalar(value.title)
+            value.description = normalizedScalar(value.description)
+            value.extendedDescription = normalizedScalar(value.extendedDescription)
+            value.creatorJobTitle = normalizedScalar(value.creatorJobTitle)
+            value.descriptionWriter = normalizedScalar(value.descriptionWriter)
+            value.credit = normalizedScalar(value.credit)
+            value.copyright = normalizedScalar(value.copyright)
+            value.rightsUsageTerms = normalizedScalar(value.rightsUsageTerms)
+            value.webStatementOfRights = normalizedScalar(value.webStatementOfRights)
+            value.digitalImageGUID = normalizedScalar(value.digitalImageGUID)
+            value.imageSupplierImageID = normalizedScalar(value.imageSupplierImageID)
+            value.jobId = normalizedScalar(value.jobId)
+            value.dateCreated = normalizedScalar(value.dateCreated)
+            value.city = normalizedScalar(value.city)
+            value.sublocation = normalizedScalar(value.sublocation)
+            value.provinceState = normalizedScalar(value.provinceState)
+            value.country = normalizedScalar(value.country)
+            value.countryCode = normalizedScalar(value.countryCode)
+            value.event = normalizedScalar(value.event)
+            value.instructions = normalizedScalar(value.instructions)
+            value.source = normalizedScalar(value.source)
             value.captureDate = nil
             value.rating = MetadataPhysicalFieldMutation.normalizedRating(value.rating)
             value.label = MetadataPhysicalFieldMutation.normalizedLabel(value.label)
-            if expected.localizedTitles == nil { value.localizedTitles = nil }
-            // XMP GPS uses six decimal places; comparing that represented precision is deliberate.
-            value.latitude = value.latitude.map { ($0 * 1_000_000).rounded() / 1_000_000 }
-            value.longitude = value.longitude.map { ($0 * 1_000_000).rounded() / 1_000_000 }
+            if expected.localizedTitles == nil {
+                value.localizedTitles = nil
+            } else if let titles = value.localizedTitles {
+                value.localizedTitles = titles.map {
+                    LocalizedMetadataText(languageTag: $0.languageTag, value: normalizedScalar($0.value) ?? "")
+                }
+            }
+            // XMP GPS uses %.6f decimal formatting (IEEE half-to-even); match the writer's exact rounding.
+            func normalizedCoordinate(_ coordinate: Double?) -> Double? {
+                guard let coordinate, coordinate.isFinite else { return coordinate }
+                let formatted = String(format: "%.6f", locale: Locale(identifier: "en_US_POSIX"), coordinate)
+                guard var parsed = Double(formatted) else { return coordinate }
+                if parsed == 0 { parsed = 0 }
+                return parsed
+            }
+            value.latitude = normalizedCoordinate(value.latitude)
+            value.longitude = normalizedCoordinate(value.longitude)
             let encoder = JSONEncoder(); encoder.outputFormatting = [.sortedKeys]
             return try encoder.encode(value)
         }

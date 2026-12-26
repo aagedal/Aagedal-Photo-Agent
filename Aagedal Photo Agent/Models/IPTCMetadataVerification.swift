@@ -301,15 +301,16 @@ nonisolated enum IPTCMetadataVerifier {
         decimalPlaces: Int
     ) -> IPTCMetadataCanonicalValue {
         guard let value, value.isFinite else { return .absent }
-        let scale = pow(10.0, Double(decimalPlaces))
-        var rounded = (value * scale).rounded() / scale
-        if rounded == 0 { rounded = 0 } // Canonicalize negative zero.
-        return .decimal(String(
+        let formatted = String(
             format: "%.*f",
             locale: Locale(identifier: "en_US_POSIX"),
             decimalPlaces,
-            rounded
-        ))
+            value
+        )
+        let canonical = (Double(formatted) == 0)
+            ? String(format: "%.*f", locale: Locale(identifier: "en_US_POSIX"), decimalPlaces, 0.0)
+            : formatted
+        return .decimal(canonical)
     }
 
     // MARK: - Structured normalization
