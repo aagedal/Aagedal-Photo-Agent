@@ -139,13 +139,17 @@ struct SettingsViewModelPreferencesSyncTests {
 private final class InMemoryCloudKeyValueStore: PreferencesCloudKeyValueStore {
     var values: [String: Any] = [:]
     private(set) var removedKeys: [String] = []
+    private(set) var synchronizeCount = 0
     func object(forKey key: String) -> Any? { values[key] }
     func set(_ value: Any?, forKey key: String) { values[key] = value }
     func removeObject(forKey key: String) {
         removedKeys.append(key)
         values.removeValue(forKey: key)
     }
-    @discardableResult func synchronize() -> Bool { true }
+    @discardableResult func synchronize() -> Bool {
+        synchronizeCount += 1
+        return true
+    }
 }
 
 @MainActor
@@ -240,5 +244,35 @@ struct PreferencesSyncReEnablingTests {
 
         #expect(defaults.double(forKey: UserDefaultsKeys.exportQualitySDR) == 0.5)
         #expect(cloud.values[UserDefaultsKeys.exportQualitySDR] as? Double == 0.5)
+    }
+
+    @Test("local preference push does not self-trigger an infinite sync loop")
+    func localPushDoesNotSelfLoop() async throws {
+        let suiteName = "PreferencesSyncReEnablingTests.NoLoop.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let cloud = InMemoryCloudKeyValueStore()
+
+        let service = PreferencesSyncService(kvs: cloud, defaults: defaults)
+        service.setEnabled(true)
+        defer { service.setEnabled(false) }
+
+        let baselineSyncs = cloud.synchronizeCount
+        defaults.set(0.65, forKey: UserDefaultsKeys.exportQualitySDR)
+
+        // Wait past one 0.5s debounce window so the single push completes.
+        try await Task.sleep(for: .milliseconds(700))
+        let afterFirstPush = cloud.synchronizeCount
+        #expect(afterFirstPush == baselineSyncs + 1)
+        #expect(cloud.values[UserDefaultsKeys.exportQualitySDR] as? Double == 0.65)
+
+        // Wait past another debounce window; stampLastWriter() must NOT re-trigger a push.
+        try await Task.sleep(for: .milliseconds(700))
+        #expect(cloud.synchronizeCount == afterFirstPush)
+
+        // Unrelated local-only key writes must also not trigger cloud pushes.
+        defaults.set("unrelated-local-value", forKey: "nonSyncedTestKey")
+        try await Task.sleep(for: .milliseconds(700))
+        #expect(cloud.synchronizeCount == afterFirstPush)
     }
 }

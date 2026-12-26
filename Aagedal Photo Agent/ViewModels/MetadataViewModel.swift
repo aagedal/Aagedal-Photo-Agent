@@ -1107,7 +1107,13 @@ final class MetadataViewModel {
             isLoadingBatchMetadata = true
 
             metadataLoadTask = Task {
-                await loadBatchMetadata(
+                defer {
+                    if !Task.isCancelled, self.metadataLoadRequestID == requestID, self.isLoadingBatchMetadata {
+                        self.isLoadingBatchMetadata = false
+                        self.deferredLoadActions = nil
+                    }
+                }
+                let loaded = await loadBatchMetadata(
                     for: images,
                     selectionSnapshot: selectionSnapshot,
                     isReload: preservesUnsavedEdits || (preservingUnsavedEdits && isReloadingSameBatch),
@@ -1119,7 +1125,11 @@ final class MetadataViewModel {
                       self.currentFolderURL == folderSnapshot,
                       self.selectedURLs == images.map(\.url) else { return }
                 self.isLoadingBatchMetadata = false
-                self.runDeferredLoadActions()
+                if loaded {
+                    self.runDeferredLoadActions()
+                } else {
+                    self.deferredLoadActions = nil
+                }
             }
         }
     }
@@ -1146,14 +1156,15 @@ final class MetadataViewModel {
         }
     }
 
-    /// Load metadata for all selected images and compute common values
+    /// Load metadata for all selected images and compute common values.
+    /// Returns true only when batch metadata was loaded and published into the editor.
     private func loadBatchMetadata(
         for images: [ImageFile],
         selectionSnapshot: Set<URL>,
         isReload: Bool = false,
         requestID: UUID,
         folderURL: URL?
-    ) async {
+    ) async -> Bool {
         let urls = images.map(\.url)
         var allMetadata: [IPTCMetadata] = []
         var metadataByURL: [URL: IPTCMetadata] = [:]
@@ -1161,7 +1172,7 @@ final class MetadataViewModel {
 
         do {
             let batchResults = try await readService.readBatchFullMetadata(urls: urls)
-            if Task.isCancelled { return }
+            if Task.isCancelled { return false }
 
             let sidecarResult = await editorReadService.load(MetadataEditorReadRequest(
                 id: requestID,
@@ -1172,7 +1183,7 @@ final class MetadataViewModel {
             ))
             guard !Task.isCancelled,
                   case .complete(let sidecarSnapshot) = sidecarResult,
-                  sidecarSnapshot.request.id == requestID else { return }
+                  sidecarSnapshot.request.id == requestID else { return false }
 
             for image in images {
                 guard var meta = batchResults[image.url] else { continue }
@@ -1199,20 +1210,25 @@ final class MetadataViewModel {
             }
         } catch is CancellationError {
             // Superseded by a newer selection; its load owns the editor now.
-            return
+            return false
         } catch {
             logger.error("Failed to load batch metadata: \(error.localizedDescription)")
+            if !Task.isCancelled, metadataLoadRequestID == requestID {
+                saveError = "Failed to load metadata: \(error.localizedDescription)"
+            }
+            return false
         }
 
-        guard !allMetadata.isEmpty else { return }
-        guard !Task.isCancelled else { return }
+        guard !allMetadata.isEmpty else { return false }
+        guard !Task.isCancelled else { return false }
         guard metadataLoadRequestID == requestID,
               currentFolderURL == folderURL,
               selectedURLs == urls,
-              Set(selectedURLs) == selectionSnapshot else { return }
+              Set(selectedURLs) == selectionSnapshot else { return false }
         selectedHavePendingSidecars = hasPendingSidecar
 
         publishBatchMetadata(allMetadata, metadataByURL: metadataByURL, isReload: isReload)
+        return true
     }
 
     private func publishBatchMetadata(_ allMetadata: [IPTCMetadata], metadataByURL: [URL: IPTCMetadata], isReload: Bool) {

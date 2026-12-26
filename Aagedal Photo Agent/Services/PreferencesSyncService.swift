@@ -137,7 +137,9 @@ final class PreferencesSyncService {
     private var deviceID: String {
         if let id = defaults.string(forKey: Self.deviceIDKey) { return id }
         let id = UUID().uuidString
-        defaults.set(id, forKey: Self.deviceIDKey)
+        withoutObservingLocalDefaults {
+            defaults.set(id, forKey: Self.deviceIDKey)
+        }
         return id
     }
 
@@ -176,7 +178,24 @@ final class PreferencesSyncService {
     private func stampLastWriter() {
         let now = Date().timeIntervalSince1970
         kvs.set(["device": deviceID, "time": now], forKey: Self.lastWriterKey)
-        defaults.set(now, forKey: Self.lastPushTimeKey)
+        withoutObservingLocalDefaults {
+            defaults.set(now, forKey: Self.lastPushTimeKey)
+        }
+    }
+
+    private func withoutObservingLocalDefaults(_ body: () -> Void) {
+        let previous = isApplyingRemote
+        isApplyingRemote = true
+        defer { isApplyingRemote = previous }
+        body()
+    }
+
+    private static func valuesEqual(_ lhs: Any?, _ rhs: Any?) -> Bool {
+        switch (lhs, rhs) {
+        case (nil, nil): return true
+        case (let l as NSObject, let r as NSObject): return l.isEqual(r)
+        default: return false
+        }
     }
 
     // MARK: - Observers
@@ -242,8 +261,9 @@ final class PreferencesSyncService {
         pushWorkItem?.cancel()
         let work = DispatchWorkItem { [weak self] in
             guard let self, self.isEnabled else { return }
-            self.pushLocalToRemote(keys: Self.syncedKeys)
-            self.kvs.synchronize()
+            if self.pushLocalToRemoteIfChanged(keys: Self.syncedKeys) {
+                self.kvs.synchronize()
+            }
         }
         pushWorkItem = work
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5, execute: work)
@@ -275,14 +295,33 @@ final class PreferencesSyncService {
         stampLastWriter()
     }
 
-    private func applyRemoteToLocal(keys: [String]) {
-        isApplyingRemote = true
-        defer { isApplyingRemote = false }
+    private func pushLocalToRemoteIfChanged(keys: [String]) -> Bool {
+        var changed = false
         for key in keys {
-            if let value = kvs.object(forKey: key) {
-                defaults.set(value, forKey: key)
+            let localValue = defaults.object(forKey: key)
+            let cloudValue = kvs.object(forKey: key)
+            guard !Self.valuesEqual(localValue, cloudValue) else { continue }
+            if let localValue {
+                kvs.set(localValue, forKey: key)
+            } else {
+                kvs.removeObject(forKey: key)
             }
+            changed = true
         }
-        NotificationCenter.default.post(name: Self.didChangeRemotely, object: nil)
+        if changed {
+            stampLastWriter()
+        }
+        return changed
+    }
+
+    private func applyRemoteToLocal(keys: [String]) {
+        withoutObservingLocalDefaults {
+            for key in keys {
+                if let value = kvs.object(forKey: key) {
+                    defaults.set(value, forKey: key)
+                }
+            }
+            NotificationCenter.default.post(name: Self.didChangeRemotely, object: nil)
+        }
     }
 }

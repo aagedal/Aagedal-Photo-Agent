@@ -997,7 +997,21 @@ nonisolated final class SwiftExifWriteEngine: MetadataWriteEngine, MetadataField
             let lon = applyHemisphere(lonMagnitude, ref: fields[.gpsLongitudeRef], negativeRef: "W")
             metadata.setGPS(latitude: lat, longitude: lon)
         } else if bothCleared {
+            // `SwiftMediaMetadata.removeGPS()` calls `stripGPS()`, which clears
+            // `Iptc4xmpCore:Location` (sublocation) and leaves XMP `exif:GPS*` keys behind.
+            // Preserve sublocation and clear all XMP GPS properties explicitly.
+            let preservedSublocation = metadata.xmp?.value(namespace: XMPNamespace.iptcCore, property: "Location")
             metadata.removeGPS()
+            if let preservedSublocation {
+                if metadata.xmp == nil { metadata.xmp = XMPData() }
+                metadata.xmp?.setValue(preservedSublocation, namespace: XMPNamespace.iptcCore, property: "Location")
+            }
+            metadata.xmp?.removeValue(namespace: XMPNamespace.exif, property: "GPSLatitude")
+            metadata.xmp?.removeValue(namespace: XMPNamespace.exif, property: "GPSLongitude")
+            metadata.xmp?.removeValue(namespace: XMPNamespace.exif, property: "GPSLatitudeRef")
+            metadata.xmp?.removeValue(namespace: XMPNamespace.exif, property: "GPSLongitudeRef")
+            metadata.xmp?.removeValue(namespace: XMPNamespace.exif, property: "GPSAltitude")
+            metadata.xmp?.removeValue(namespace: XMPNamespace.exif, property: "GPSAltitudeRef")
         }
 
         let listValues = structuredData.listValues ?? completeEditorial.map { EditorialListWriteData(metadata: $0) }
@@ -1716,17 +1730,21 @@ nonisolated final class SwiftExifWriteEngine: MetadataWriteEngine, MetadataField
             )
 
         case .subjectCode:
-            removeXMPListValues(
-                IPTCSubjectCode.normalizedValues(values),
-                namespace: XMPNamespace.iptcCore,
-                property: "SubjectCode",
-                metadata: &metadata
+            let toRemove = Set(IPTCSubjectCode.normalizedValues(values))
+            let combined = IPTCSubjectCode.normalizedValues(
+                metadata.iptc.values(for: .subjectReference)
+                    + (metadata.xmp?.arrayValue(namespace: XMPNamespace.iptcCore, property: "SubjectCode") ?? [])
             )
-            let remaining = metadata.xmp?.arrayValue(
-                namespace: XMPNamespace.iptcCore,
-                property: "SubjectCode"
-            ) ?? []
-            try? metadata.iptc.setValues(remaining.map(IPTCSubjectCode.iimValue), for: .subjectReference)
+            let remaining = combined.filter { !toRemove.contains($0) }
+            if remaining.isEmpty {
+                metadata.xmp?.removeValue(namespace: XMPNamespace.iptcCore, property: "SubjectCode")
+                metadata.iptc.removeAll(for: .subjectReference)
+            } else {
+                if metadata.xmp == nil { metadata.xmp = XMPData() }
+                metadata.xmp?.setValue(.array(remaining), namespace: XMPNamespace.iptcCore, property: "SubjectCode")
+                metadata.iptc.removeAll(for: .subjectReference)
+                try? metadata.iptc.setValues(remaining.map(IPTCSubjectCode.iimValue), for: .subjectReference)
+            }
 
         default:
             swiftExifLog.warning("addRemoveListValues: unsupported key \(key.rawValue, privacy: .public) for remove")
@@ -1781,17 +1799,20 @@ nonisolated final class SwiftExifWriteEngine: MetadataWriteEngine, MetadataField
             )
 
         case .subjectCode:
-            addXMPListValues(
-                IPTCSubjectCode.normalizedValues(values),
-                namespace: XMPNamespace.iptcCore,
-                property: "SubjectCode",
-                metadata: &metadata
+            var existing = IPTCSubjectCode.normalizedValues(
+                metadata.iptc.values(for: .subjectReference)
+                    + (metadata.xmp?.arrayValue(namespace: XMPNamespace.iptcCore, property: "SubjectCode") ?? [])
             )
-            let updated = metadata.xmp?.arrayValue(
-                namespace: XMPNamespace.iptcCore,
-                property: "SubjectCode"
-            ) ?? []
-            try? metadata.iptc.setValues(updated.map(IPTCSubjectCode.iimValue), for: .subjectReference)
+            for value in IPTCSubjectCode.normalizedValues(values) {
+                existing.removeAll { $0 == value }
+                existing.append(value)
+            }
+            if !existing.isEmpty {
+                if metadata.xmp == nil { metadata.xmp = XMPData() }
+                metadata.xmp?.setValue(.array(existing), namespace: XMPNamespace.iptcCore, property: "SubjectCode")
+                metadata.iptc.removeAll(for: .subjectReference)
+                try? metadata.iptc.setValues(existing.map(IPTCSubjectCode.iimValue), for: .subjectReference)
+            }
 
         default:
             swiftExifLog.warning("addRemoveListValues: unsupported key \(key.rawValue, privacy: .public) for add")

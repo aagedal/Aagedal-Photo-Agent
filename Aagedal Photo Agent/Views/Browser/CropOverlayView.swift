@@ -770,7 +770,9 @@ struct CropOverlayView: View {
                 )
                 let startRadians = atan2(startVector.y, startVector.x)
                 let currentRadians = atan2(currentVector.y, currentVector.x)
-                let deltaDegrees = (currentRadians - startRadians) * 180.0 / .pi
+                var deltaDegrees = (currentRadians - startRadians) * 180.0 / .pi
+                if deltaDegrees > 180 { deltaDegrees -= 360 }
+                else if deltaDegrees <= -180 { deltaDegrees += 360 }
                 let newAngle = min(max(startAngle + deltaDegrees, -45), 45)
                 onAngleChange(newAngle)
             }

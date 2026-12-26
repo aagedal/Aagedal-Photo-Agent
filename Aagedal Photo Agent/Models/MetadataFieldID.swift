@@ -517,7 +517,7 @@ nonisolated enum MetadataFieldID: String, CaseIterable, Codable, Sendable {
         setRepeatableValues(value.split(separator: ";").map(String.init), in: &metadata)
     }
 
-    fileprivate func setRepeatableValues(_ values: [String], in metadata: inout IPTCMetadata) {
+    func setRepeatableValues(_ values: [String], in metadata: inout IPTCMetadata) {
         let trimmed = values
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { !$0.isEmpty }
@@ -658,15 +658,10 @@ nonisolated enum MetadataFieldID: String, CaseIterable, Codable, Sendable {
             metadata.subjectCodes = IPTCSubjectCode.normalizedValues(
                 value.components(separatedBy: CharacterSet(charactersIn: ",;"))
             )
-        case .mediaTopic:
-            metadata.mediaTopics = IPTCControlledVocabularyTerm.normalizedValues(
-                value.components(separatedBy: CharacterSet(charactersIn: ",;"))
-                    .compactMap { IPTCControlledVocabularyTerm.mediaTopic(metadataValue: $0) }
-            )
-        case .genre:
-            metadata.genres = IPTCControlledVocabularyTerm.normalizedValues(
-                value.components(separatedBy: CharacterSet(charactersIn: ",;"))
-                    .compactMap { IPTCControlledVocabularyTerm.genre(metadataValue: $0) }
+        case .mediaTopic, .genre:
+            setRepeatableValues(
+                value.components(separatedBy: CharacterSet(charactersIn: ",;")),
+                in: &metadata
             )
         case .creator: metadata.creators = IPTCMetadata.creators(fromEditorValue: value)
         case .creatorJobTitle: metadata.creatorJobTitle = scalar

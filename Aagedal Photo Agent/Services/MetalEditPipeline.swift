@@ -2891,6 +2891,15 @@ final class MetalEditPipeline: @unchecked Sendable {
                 mp.amount = Float(mask.amount)
                 mp.cornerRadius = Float(shape.geometry.normalizedCornerRadius)
                 if let transform = mask.colorTransform {
+                    if transform.mode == .lut, lutSlotByMaskIndex[i] == nil {
+                        // Overflow LUT (> maxColorLUTs) has no allocated 3D texture slot:
+                        // skip executing it so it does not alias and re-apply slot 0.
+                        enabledMaskIndexByID.removeValue(forKey: mask.id)
+                        mp.maskType = 3
+                        mp.amount = 0
+                        maskPtr[i] = mp
+                        continue
+                    }
                     let lutSlot = lutSlotByMaskIndex[i] ?? 0
                     mp.maskType = 3
                     mp.brushLayer = UInt32(lutSlot * Self.colorLUTSize)
@@ -3509,7 +3518,7 @@ final class MetalEditPipeline: @unchecked Sendable {
             updateRenderScratchState { $0.aiMaskTextures = [] }
             return nil
         }
-        let layers = min(sources.count, Self.maxMasks)
+        let layers = min(sources.count, Self.maxMaskBufferSlots)
         let rasterState = brushRasterStateSnapshot()
 
         if let onlyAILayers {
@@ -5143,7 +5152,6 @@ final class MetalEditPipeline: @unchecked Sendable {
             commandBuffer: commandBuffer,
             reuseIntermediates: !dedicatedTexture
         ) else { return nil }
-        commandBuffer.commit()
         return (commandBuffer, outTexture, outputWidth, outputHeight)
     }
 
@@ -5227,6 +5235,7 @@ final class MetalEditPipeline: @unchecked Sendable {
             maxLongEdge: maxLongEdge,
             dedicatedTexture: false
         ) else { return nil }
+        encoded.commandBuffer.commit()
         encoded.commandBuffer.waitUntilCompleted()
         guard encoded.commandBuffer.status == .completed else { return nil }
         return Self.materializeSnapshotCGImage(
@@ -5272,6 +5281,7 @@ final class MetalEditPipeline: @unchecked Sendable {
                     continuation.resume(returning: image)
                 }
             }
+            commandBuffer.commit()
         }
     }
 

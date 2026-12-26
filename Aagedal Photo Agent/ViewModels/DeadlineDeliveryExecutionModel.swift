@@ -416,6 +416,7 @@ final class DeadlineDeliveryExecutionModel {
         do {
             guard let recovered = try await dependencies.recover() else { return }
             preparedBatch = recovered
+            recoveredWorkflowIdentifier = recovered.workflowIdentifier
             canResume = true
             state = .failed(nil)
             error = nil
@@ -425,12 +426,12 @@ final class DeadlineDeliveryExecutionModel {
     }
 
     func abandonRecoveredWorkflow(_ selectedWorkflowIdentifier: UUID? = nil) {
+        let priorRecovered = recoveredWorkflowIdentifier
+        releaseRecoveredWorkflowIfNeeded()
         if let selectedWorkflowIdentifier,
-           selectedWorkflowIdentifier != recoveredWorkflowIdentifier {
+           selectedWorkflowIdentifier != priorRecovered {
             let release = dependencies.releaseRecoveredWorkflow
             Task { await release(selectedWorkflowIdentifier) }
-        } else {
-            releaseRecoveredWorkflowIfNeeded()
         }
         preparedBatch = nil
         canResume = false
@@ -544,10 +545,11 @@ final class DeadlineDeliveryExecutionModel {
                     result = try await dependencies.start(batch, reportProgress)
                 }
                 // A file-boundary cancellation can return a persisted `.cancelled` result even
-                // though the owning task is marked cancelled. Apply that exact result unless a
-                // newer preflight publication has replaced this batch.
+                // though the owning task is marked cancelled. Apply that exact result while this
+                // workflow remains the active execution.
                 guard executionIsCurrent(batch, resume: resume) else { return }
                 canResume = result.hasRecoverableStagedEvidence && !result.isSent
+                recoveredWorkflowIdentifier = canResume ? batch.workflowIdentifier : nil
                 uploadFailureSummary = result.uploadResult.flatMap {
                     Self.uploadFailureSummary($0, plan: batch.plan)
                 }
@@ -558,6 +560,7 @@ final class DeadlineDeliveryExecutionModel {
                     }
                     state = State.sent(receiptIdentifier: receiptID)
                     canResume = false
+                    recoveredWorkflowIdentifier = nil
                     preparedBatch = nil
                     acceptedWarningIDs = []
                     await dependencies.reloadReceipts()
@@ -575,10 +578,14 @@ final class DeadlineDeliveryExecutionModel {
                 }
             } catch is CancellationError {
                 guard executionIsCurrent(batch, resume: resume) else { return }
+                canResume = false
+                recoveredWorkflowIdentifier = nil
                 state = State.cancelled
                 resetCompletedBatchAcceptanceIfNeeded()
             } catch {
                 guard executionIsCurrent(batch, resume: resume) else { return }
+                canResume = false
+                recoveredWorkflowIdentifier = nil
                 state = State.failed(nil)
                 self.error = DeadlineDeliveryExecutionError.executionFailed
                 resetCompletedBatchAcceptanceIfNeeded()
@@ -616,8 +623,7 @@ final class DeadlineDeliveryExecutionModel {
         _ batch: DeadlinePreparedDeliveryBatch,
         resume: Bool
     ) -> Bool {
-        guard activeExecutionWorkflowIdentifier == batch.workflowIdentifier else { return false }
-        return resume || preflightIdentity == batch.plan.preflight.revision
+        activeExecutionWorkflowIdentifier == batch.workflowIdentifier
     }
 
     private var canBeginNewBatch: Bool {
@@ -976,11 +982,15 @@ final class DeadlineDeliveryProductionSession {
             stagingRootURL: batch.stagingRootURL,
             remoteStatPolicy: .attemptIfAvailable
         )
-        return if resume {
+        let result: DeliveryWorkflowResult = if resume {
             try await coordinator.resume(request, progress: progress)
         } else {
             try await coordinator.start(request, progress: progress)
         }
+        if result.hasRecoverableStagedEvidence && !result.isSent {
+            reservedResumeWorkflowIdentifier = batch.workflowIdentifier
+        }
+        return result
     }
 
     func requestCancellation() async {

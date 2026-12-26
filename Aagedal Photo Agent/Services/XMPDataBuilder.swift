@@ -108,6 +108,30 @@ enum XMPDataBuilder {
         _ editorial: EditorialStructuredWriteData,
         into xmp: inout XMPData
     ) {
+        if editorial.mergeNonEmptyOnly {
+            if let localizedTitles = editorial.localizedTitles, !localizedTitles.isEmpty {
+                applyLocalizedTitles(localizedTitles, into: &xmp)
+            }
+            if let contact = editorial.creatorContactInfo, !contact.isEmpty {
+                applyCreatorContactInfo(contact, into: &xmp)
+            }
+            if editorial.locationsCreated.contains(where: { !$0.isEmpty }) {
+                applyLocations(editorial.locationsCreated, property: "LocationCreated", into: &xmp)
+            }
+            if editorial.locationsShown.contains(where: { !$0.isEmpty }) {
+                applyLocations(editorial.locationsShown, property: "LocationShown", into: &xmp)
+            }
+            if !IPTCControlledVocabularyTerm.normalizedValues(editorial.mediaTopics).isEmpty {
+                applyControlledVocabularyTerms(editorial.mediaTopics, property: "AboutCvTerm", into: &xmp)
+            }
+            if !IPTCControlledVocabularyTerm.normalizedValues(editorial.genres).isEmpty {
+                applyControlledVocabularyTerms(editorial.genres, property: "Genre", into: &xmp)
+            }
+            if !EditorialImageSupplier.normalizedValues(editorial.imageSuppliers).isEmpty {
+                applyImageSuppliers(editorial.imageSuppliers, into: &xmp)
+            }
+            return
+        }
         applyLocalizedTitles(editorial.localizedTitles, into: &xmp)
         applyCreatorContactInfo(editorial.creatorContactInfo, into: &xmp)
         applyLocations(editorial.locationsCreated, property: "LocationCreated", into: &xmp)

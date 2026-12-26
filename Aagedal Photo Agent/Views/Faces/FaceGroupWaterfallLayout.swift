@@ -46,7 +46,7 @@ final class FaceGroupWaterfallLayout: NSCollectionViewLayout {
         let cols = columnCount(for: width)
         let usable = width - sectionInset.left - sectionInset.right - interitemSpacing * CGFloat(cols - 1)
         let columnWidth = max(minColumnWidth, usable / CGFloat(cols))
-        let fullWidth = width - sectionInset.left - sectionInset.right
+        let fullWidth = max(minColumnWidth, width - sectionInset.left - sectionInset.right)
 
         // Running bottom edge of each column (starts at the top inset).
         var columnHeights = [CGFloat](repeating: sectionInset.top, count: cols)

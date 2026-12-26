@@ -308,14 +308,8 @@ nonisolated enum CaptionAutocompleteService {
         case .organisationShownCode: metadata.organisationsShownCodes = values
         case .sceneCode: metadata.sceneCodes = values
         case .subjectCode: metadata.subjectCodes = IPTCSubjectCode.normalizedValues(values)
-        case .mediaTopic:
-            metadata.mediaTopics = IPTCControlledVocabularyTerm.normalizedValues(
-                values.compactMap { IPTCControlledVocabularyTerm.mediaTopic(metadataValue: $0) }
-            )
-        case .genre:
-            metadata.genres = IPTCControlledVocabularyTerm.normalizedValues(
-                values.compactMap { IPTCControlledVocabularyTerm.genre(metadataValue: $0) }
-            )
+        case .mediaTopic, .genre:
+            field.setRepeatableValues(values, in: &metadata)
         default: break
         }
     }

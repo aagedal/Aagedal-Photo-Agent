@@ -935,7 +935,10 @@ struct ContentView: View {
                     onStartUpload: { ftpUploadItem = nil }
                 )
             }
-            .sheet(isPresented: $ftpViewModel.isShowingServerForm) {
+            .sheet(isPresented: Binding(
+                get: { ftpViewModel.isShowingServerForm && ftpUploadItem == nil },
+                set: { if !$0, ftpUploadItem == nil { ftpViewModel.isShowingServerForm = false } }
+            )) {
                 FTPServerForm(viewModel: ftpViewModel)
             }
             .sheet(isPresented: $isShowingDeadlineStagingActivity) {

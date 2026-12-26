@@ -272,6 +272,7 @@ final class MaskOverlayNSView: NSView {
     /// Re-encode true screen-point semi-axes into the stored oriented-corner box
     /// half-extents (UV), using the rotation already set on `geo`.
     private func settingTrueScreenRadii(_ geo: EllipseMaskGeometry, x: CGFloat, y: CGFloat) -> EllipseMaskGeometry {
+        guard uvToScreenScaleX > 0, uvToScreenScaleY > 0 else { return geo }
         var out = geo
         let theta = geo.rotation * .pi / 180
         out.radiusX = (x * cos(theta) - y * sin(theta)) / uvToScreenScaleX
@@ -783,6 +784,7 @@ final class MaskOverlayNSView: NSView {
 
         switch dragType {
         case .move:
+            guard uvToScreenScaleX > 0, uvToScreenScaleY > 0 else { return startGeometry }
             var geo = startGeometry
             geo.centerX = startGeometry.centerX + translation.width / uvToScreenScaleX
             geo.centerY = startGeometry.centerY + translation.height / uvToScreenScaleY

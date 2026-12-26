@@ -65,10 +65,19 @@ nonisolated enum BradfordWhiteBalance {
         let v: Double
         if abs(clampedTint) > 1e-6 {
             let dt = max(5.0, clampedTemp * 0.005)
-            let (x1, y1) = planckianXY(min(50_000.0, clampedTemp + dt))
-            let (u1, v1) = xyToUV(x1, y1)
-            let du = u1 - u0
-            let dv = v1 - v0
+            let du: Double
+            let dv: Double
+            if clampedTemp + dt <= 50_000.0 {
+                let (x1, y1) = planckianXY(clampedTemp + dt)
+                let (u1, v1) = xyToUV(x1, y1)
+                du = u1 - u0
+                dv = v1 - v0
+            } else {
+                let (x1, y1) = planckianXY(clampedTemp - dt)
+                let (u1, v1) = xyToUV(x1, y1)
+                du = u0 - u1
+                dv = v0 - v1
+            }
             let len = max(hypot(du, dv), 1e-9)
             let nu = -dv / len
             let nv = du / len

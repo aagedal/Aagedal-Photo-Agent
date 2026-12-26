@@ -182,6 +182,8 @@ nonisolated struct DescriptiveMetadataWriteBoundary: Sendable {
             || metadata.creatorContactInfo?.isEmpty == false
             || metadata.locationsCreated.contains(where: { !$0.isEmpty })
             || metadata.locationsShown.contains(where: { !$0.isEmpty })
+            || !metadata.mediaTopics.isEmpty
+            || !metadata.genres.isEmpty
             || !metadata.imageSuppliers.isEmpty
         let isReplacement: Bool
         switch semantics {
@@ -192,7 +194,12 @@ nonisolated struct DescriptiveMetadataWriteBoundary: Sendable {
         // ("Støre, Jonas Gahr") is content, not a separator the engine re-splits on.
         let listValues = EditorialListWriteData(metadata: metadata)
         guard isReplacement || hasStructuredContent else { return StructuredWriteData(listValues: listValues) }
-        return StructuredWriteData(editorial: EditorialStructuredWriteData(metadata: metadata),
-                                   listValues: listValues)
+        return StructuredWriteData(
+            editorial: EditorialStructuredWriteData(
+                metadata: metadata,
+                mergeNonEmptyOnly: !isReplacement
+            ),
+            listValues: listValues
+        )
     }
 }

@@ -1814,7 +1814,7 @@ extension CameraRawCrop {
         case 3: (st, sl, sb, sr) = (1-b, 1-r, 1-t, 1-l)   // 180° is self-inverse
         case 4: (st, sl, sb, sr) = (1-b, l, 1-t, r)        // flip V is self-inverse
         case 5: (st, sl, sb, sr) = (l, t, r, b)             // transpose is self-inverse
-        case 6: (st, sl, sb, sr) = (1-l, t, 1-r, b)        // inverse of 90° CW = 90° CCW
+        case 6: (st, sl, sb, sr) = (1-r, t, 1-l, b)        // inverse of 90° CW = 90° CCW
         case 7: (st, sl, sb, sr) = (1-r, 1-b, 1-l, 1-t)    // transverse is self-inverse
         case 8: (st, sl, sb, sr) = (l, 1-b, r, 1-t)        // inverse of 90° CCW = 90° CW
         default: return self

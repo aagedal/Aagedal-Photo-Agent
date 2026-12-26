@@ -72,7 +72,9 @@ nonisolated struct CodeReplacementSourceAccess: Sendable {
             return try Data(contentsOf: url, options: .mappedIfSafe)
         },
         modificationDate: { url in
-            try url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
+            let didStart = url.startAccessingSecurityScopedResource()
+            defer { if didStart { url.stopAccessingSecurityScopedResource() } }
+            return try url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
         },
         byteCount: { url in
             let didStart = url.startAccessingSecurityScopedResource()

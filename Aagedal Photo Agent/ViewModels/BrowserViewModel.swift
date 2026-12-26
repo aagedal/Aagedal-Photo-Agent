@@ -1721,7 +1721,7 @@ final class BrowserViewModel {
                             && Self.thumbnailContentToken(for: prev) == Self.thumbnailContentToken(for: scanned)
                         if unchanged {
                             files[index].exifOrientation = prev.exifOrientation
-                            if prev.developSettingsLoaded {
+                            if prev.developSettingsLoaded && prev.metadata != nil {
                                 files[index].starRating = prev.starRating
                                 files[index].colorLabel = prev.colorLabel
                                 files[index].hasC2PA = prev.hasC2PA
@@ -1735,6 +1735,14 @@ final class BrowserViewModel {
                                 files[index].personShown = prev.personShown
                                 files[index].keywords = prev.keywords
                                 carriedOverMetadataURLs.insert(scanned.url)
+                            } else if prev.developSettingsLoaded {
+                                // Only develop settings were loaded on demand (basic metadata has not
+                                // run yet): keep develop/crop fields without skipping `loadBasicMetadata`.
+                                files[index].hasDevelopEdits = prev.hasDevelopEdits
+                                files[index].hasCropEdits = prev.hasCropEdits
+                                files[index].cropRegion = prev.cropRegion
+                                files[index].cameraRawSettings = prev.cameraRawSettings
+                                files[index].developSettingsLoaded = true
                             }
                         }
                     } else if let existingIndex = self.urlToImageIndex[scanned.url] {
@@ -2687,11 +2695,14 @@ final class BrowserViewModel {
         updateImagesInPlace(targets) { image in
             guard !image.developSettingsLoaded,
                   image.dateModified == modificationDates[image.url] else { return }
-            image.cameraRawSettings = ExportCameraRawSourcePolicy.persisted(
+            let resolved = ExportCameraRawSourcePolicy.persisted(
                 imageURL: image.url,
                 sidecar: sidecars[image.url],
                 embedded: embedded[image.url]?.cameraRaw
             )
+            image.cameraRawSettings = resolved
+            image.hasDevelopEdits = resolved?.hasEffectiveEdits == true
+            self.applySidecarCropState(to: &image, cameraRaw: resolved)
             image.developSettingsLoaded = true
         }
     }
@@ -3347,6 +3358,7 @@ final class BrowserViewModel {
                 tagReadRevisions[request.imageURL] = UUID()
                 currentResults.append(contentsOf: unresolved)
                 if !unresolved.contains(where: { $0.requestID == result.requestID }) { currentResults.append(result) }
+                let wasSuppressed = suppressImagesCascade
                 suppressImagesCascade = true
                 if field == "orientation" { noteAuthoritativeOrientation(for: request.imageURL) }
                 let oldOrientation = images[index].exifOrientation
@@ -3378,7 +3390,7 @@ final class BrowserViewModel {
                     thumbnailService.invalidateThumbnail(for: request.imageURL)
                     fullScreenImageCache.invalidateImage(for: request.imageURL)
                 }
-                suppressImagesCascade = false
+                suppressImagesCascade = wasSuppressed
                 publishMetadataFieldCompletion(for: request.imageURL,
                     sortKeyChanged: (sortOrder == .rating && oldRating != images[index].starRating)
                         || (sortOrder == .label && oldLabel != images[index].colorLabel))
@@ -3645,8 +3657,9 @@ final class BrowserViewModel {
         movesSelectionToNeighborOnRebuild = true
         defer { movesSelectionToNeighborOnRebuild = previousNeighborMove }
         // Phase 1: In-place mutation — skip the didSet cascade since URLs don't change
+        let wasSuppressed = suppressImagesCascade
         suppressImagesCascade = true
-        defer { suppressImagesCascade = false }
+        defer { suppressImagesCascade = wasSuppressed }
         for url in targetURLs {
             guard let index = urlToImageIndex[url] else { continue }
             updateImage(&images[index])
@@ -5485,6 +5498,12 @@ final class BrowserViewModel {
         guard prepareMetadataReviewBeforeMutation({ self.moveSelectedImages(toSubfolderNamed: name, in: folderURL) }) else { return }
         let destinationFolder = folderURL.appendingPathComponent(name)
         let urlsToMove = Array(selectedImageIDs)
+        guard !urlsToMove.isEmpty else { return }
+        pruneFromAutoDevelopQueue(Set(urlsToMove))
+        for url in urlsToMove {
+            thumbnailService.invalidateThumbnail(for: url)
+            fullScreenImageCache.invalidateImage(for: url)
+        }
         let xmpService = xmpSidecarService
         let metaService = sidecarService
 
@@ -5521,6 +5540,7 @@ final class BrowserViewModel {
                 await Self.recordImportLedgerRelocations(relocationPairs)
                 images.removeAll { moved.contains($0.url) }
                 manualOrder.removeAll { moved.contains($0) }
+                pendingMetadataURLs.subtract(moved)
                 reindexAfterInventoryChange()
                 selectedImageIDs.subtract(moved)
                 if let last = lastClickedImageURL, moved.contains(last) {
@@ -5616,6 +5636,7 @@ final class BrowserViewModel {
                     await Self.recordImportLedgerRelocations(relocationPairs)
                     images.removeAll { result.movedSourceURLs.contains($0.url) }
                     manualOrder.removeAll { result.movedSourceURLs.contains($0) }
+                    pendingMetadataURLs.subtract(result.movedSourceURLs)
                     reindexAfterInventoryChange()
                     selectedImageIDs.subtract(result.movedSourceURLs)
                     if let last = lastClickedImageURL, result.movedSourceURLs.contains(last) {

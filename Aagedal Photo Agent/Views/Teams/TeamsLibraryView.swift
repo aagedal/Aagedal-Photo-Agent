@@ -495,6 +495,7 @@ private struct TeamEditorView: View {
     }
 
     var body: some View {
+        let peopleByID = knownPeopleByID
         Form {
             Section("Team") {
                 TextField("Name", text: $name)
@@ -531,7 +532,7 @@ private struct TeamEditorView: View {
 
                     LazyVStack(alignment: .leading, spacing: 8) {
                         ForEach($roster) { $player in
-                            rosterRow(player: $player)
+                            rosterRow(player: $player, peopleByID: peopleByID)
                         }
                     }
                 }
@@ -598,10 +599,13 @@ private struct TeamEditorView: View {
         }
     }
 
-    private func rosterRow(player: Binding<RosterPlayer>) -> some View {
+    private func rosterRow(
+        player: Binding<RosterPlayer>,
+        peopleByID: [UUID: KnownPersonOption]
+    ) -> some View {
         let playerID = player.wrappedValue.id
         let linkedID = player.wrappedValue.knownPersonID
-        let linkedName = linkedID.flatMap { knownPeopleByID[$0]?.name }
+        let linkedName = linkedID.flatMap { peopleByID[$0]?.name }
 
         return HStack(spacing: 10) {
             TextField("No.", value: player.number, format: .number, prompt: Text("No."))

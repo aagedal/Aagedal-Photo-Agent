@@ -246,6 +246,32 @@ struct CaptionAutocompleteServiceTests {
         ).isEmpty)
     }
 
+    @Test("Applying mediaTopic or genre suggestion preserves existing custom CV-Term URIs and labels")
+    func applyCVTermPreservesCustomExistingTerms() throws {
+        let customTopic = IPTCControlledVocabularyTerm(
+            vocabularyIdentifier: "https://example.test/vocab",
+            termIdentifier: "https://example.test/vocab/custom",
+            name: "Custom",
+            refinedAbout: "https://example.test/refined"
+        )
+        let metadata = IPTCMetadata(mediaTopics: [customTopic])
+        let suggestions = CaptionAutocompleteService.suggestions(
+            for: .mediaTopic,
+            query: "20000574",
+            currentMetadata: metadata,
+            seeds: [seed(.mediaTopic, "medtop:20000574", .currentFolder)]
+        )
+        let suggestion = try #require(suggestions.first)
+        let updated = try appliedMetadata(CaptionAutocompleteService.apply(
+            suggestion,
+            to: .mediaTopic,
+            metadata: metadata,
+            compositionState: .committed
+        ))
+        #expect(updated.mediaTopics.contains(customTopic))
+        #expect(updated.mediaTopics.contains { $0.termIdentifier == "http://cv.iptc.org/newscodes/mediatopic/20000574" })
+    }
+
     private func seed(
         _ field: MetadataFieldID,
         _ value: String,

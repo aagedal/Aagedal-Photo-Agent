@@ -7,6 +7,7 @@ import ImageIO
 import UniformTypeIdentifiers
 import SwiftMediaMetadata
 import SwiftUI
+import simd
 @testable import Aagedal_Photo_Agent
 
 @Suite("Ordered creators and typed Date Created")
@@ -7283,5 +7284,252 @@ struct OffscreenViewportResetTests {
         #expect(clusters.count == 2)
         #expect(clusters[0] == [0.0, 0.1])
         #expect(clusters[1] == [10.0, 10.2])
+    }
+
+    @Test("CameraRawCrop display/sensor transforms are exact inverses for all EXIF orientations 1...8")
+    func cameraRawCropOrientationRoundTrip() {
+        let sensor = CameraRawCrop(top: 0.12, left: 0.21, bottom: 0.78, right: 0.86, angle: 3.5, hasCrop: true)
+        for orientation in 1...8 {
+            let display = sensor.transformedForDisplay(orientation: orientation)
+            #expect((display.top ?? 0) < (display.bottom ?? 0), "orientation \(orientation) display top < bottom")
+            #expect((display.left ?? 0) < (display.right ?? 0), "orientation \(orientation) display left < right")
+
+            let restored = display.transformedForSensor(orientation: orientation)
+            #expect((restored.top ?? 0) < (restored.bottom ?? 0), "orientation \(orientation) sensor top < bottom")
+            #expect((restored.left ?? 0) < (restored.right ?? 0), "orientation \(orientation) sensor left < right")
+            #expect(abs((restored.top ?? 0) - 0.12) < 1e-9)
+            #expect(abs((restored.left ?? 0) - 0.21) < 1e-9)
+            #expect(abs((restored.bottom ?? 0) - 0.78) < 1e-9)
+            #expect(abs((restored.right ?? 0) - 0.86) < 1e-9)
+            #expect(restored.angle == 3.5)
+        }
+    }
+
+    @Test("MetadataFieldID.setTextValue preserves custom CV-Term URIs and labels for mediaTopic and genre")
+    func setTextValuePreservesCustomCVTerms() {
+        let customTopic = IPTCControlledVocabularyTerm(
+            vocabularyIdentifier: "https://example.test/vocab",
+            termIdentifier: "https://example.test/vocab/custom-topic",
+            name: "Custom Topic",
+            refinedAbout: "https://example.test/refined"
+        )
+        let customGenre = IPTCControlledVocabularyTerm(
+            vocabularyIdentifier: "https://example.test/genre-vocab",
+            termIdentifier: "https://example.test/genre-vocab/feature",
+            name: "Feature Story"
+        )
+        var metadata = IPTCMetadata(mediaTopics: [customTopic], genres: [customGenre])
+
+        MetadataFieldID.mediaTopic.setTextValue(
+            "\(customTopic.termIdentifier), medtop:20000574",
+            in: &metadata
+        )
+        MetadataFieldID.genre.setTextValue(
+            "\(customGenre.termIdentifier), Current",
+            in: &metadata
+        )
+
+        #expect(metadata.mediaTopics.contains(customTopic))
+        #expect(metadata.mediaTopics.contains { $0.termIdentifier == "http://cv.iptc.org/newscodes/mediatopic/20000574" })
+        #expect(metadata.genres.contains(customGenre))
+        #expect(metadata.genres.contains { $0.termIdentifier == "http://cv.iptc.org/newscodes/genre/Current" })
+    }
+
+    @Test("DescriptiveMetadataWriteBoundary merge preserves unrelated structured XMP and writes mediaTopics/genres")
+    func descriptiveMergePreservesStructuredEditorialAndWritesCVTerms() async throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("descriptive-merge-structured-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let jpegURL = dir.appendingPathComponent("sample.jpg")
+        try makeMinimalJPEGFile(at: jpegURL)
+
+        let engine = SwiftExifWriteEngine()
+        let boundary = DescriptiveMetadataWriteBoundary(writeEngine: engine)
+        let reader = SwiftExifReadService()
+
+        let initial = IPTCMetadata(
+            title: "Original",
+            imageSuppliers: [EditorialImageSupplier(identifier: "SUP-1", name: "Agency One")],
+            creatorContactInfo: CreatorContactInfo(emails: ["desk@example.test"]),
+            locationsCreated: [EditorialLocation(name: "City Hall", city: "Oslo", countryCode: "NOR")]
+        )
+        _ = try await boundary.write(metadata: initial, for: jpegURL, requestedMode: .writeToFile, semantics: .replace)
+
+        // Merge only mediaTopics and genres — must write them AND keep existing contact/location/supplier.
+        let cvOnly = IPTCMetadata(
+            mediaTopics: [try #require(IPTCControlledVocabularyTerm.mediaTopic(metadataValue: "medtop:20000574"))],
+            genres: [try #require(IPTCControlledVocabularyTerm.genre(metadataValue: "Current"))]
+        )
+        _ = try await boundary.write(metadata: cvOnly, for: jpegURL, requestedMode: .writeToFile, semantics: .merge)
+
+        let afterCVMerge = try await reader.readFullMetadata(url: jpegURL)
+        #expect(afterCVMerge.mediaTopics.count == 1)
+        #expect(afterCVMerge.genres.count == 1)
+        #expect(afterCVMerge.creatorContactInfo?.emails == ["desk@example.test"])
+        #expect(afterCVMerge.locationsCreated.first?.name == "City Hall")
+        #expect(afterCVMerge.imageSuppliers.first?.name == "Agency One")
+
+        // Merge only a new supplier — must not wipe contact, locationsCreated, mediaTopics, or genres.
+        let supplierOnly = IPTCMetadata(
+            imageSuppliers: [EditorialImageSupplier(identifier: "SUP-2", name: "Agency Two")]
+        )
+        _ = try await boundary.write(metadata: supplierOnly, for: jpegURL, requestedMode: .writeToFile, semantics: .merge)
+
+        let afterSupplierMerge = try await reader.readFullMetadata(url: jpegURL)
+        #expect(afterSupplierMerge.imageSuppliers.first?.name == "Agency Two")
+        #expect(afterSupplierMerge.creatorContactInfo?.emails == ["desk@example.test"])
+        #expect(afterSupplierMerge.locationsCreated.first?.name == "City Hall")
+        #expect(afterSupplierMerge.mediaTopics.count == 1)
+        #expect(afterSupplierMerge.genres.count == 1)
+    }
+
+    @Test("SwiftExifWriteEngine addRemoveListValues preserves legacy IIM SubjectReference codes")
+    func subjectCodeListAddPreservesIIMValues() async throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("subject-code-iim-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let jpegURL = dir.appendingPathComponent("legacy-iim.jpg")
+        try makeMinimalJPEGFile(at: jpegURL)
+
+        var raw = try ImageMetadata.read(from: jpegURL)
+        try raw.iptc.setValues(["IPTC:01001000:::"], for: .subjectReference)
+        raw.xmp?.removeValue(namespace: XMPNamespace.iptcCore, property: "SubjectCode")
+        try raw.write(to: jpegURL)
+
+        let engine = SwiftExifWriteEngine()
+        try await engine.addRemoveListValues(
+            add: [.subjectCode: ["04008001"]],
+            remove: [:],
+            to: [jpegURL]
+        )
+
+        let reread = try await SwiftExifReadService().readFullMetadata(url: jpegURL)
+        #expect(reread.subjectCodes == ["01001000", "04008001"])
+    }
+
+    @Test("SwiftExifWriteEngine GPS removal strips XMP GPS keys while preserving sublocation")
+    func gpsRemovalClearsXMPGPSAndPreservesSublocation() async throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("gps-removal-sublocation-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let jpegURL = dir.appendingPathComponent("geo.jpg")
+        try makeMinimalJPEGFile(at: jpegURL)
+
+        var raw = try ImageMetadata.read(from: jpegURL)
+        raw.setGPS(latitude: 59.9139, longitude: 10.7522)
+        var xmp = raw.xmp ?? XMPData()
+        xmp.setValue(.simple("59,54.834000N"), namespace: XMPNamespace.exif, property: "GPSLatitude")
+        xmp.setValue(.simple("10,45.132000E"), namespace: XMPNamespace.exif, property: "GPSLongitude")
+        xmp.setValue(.simple("Aker Brygge"), namespace: XMPNamespace.iptcCore, property: "Location")
+        raw.xmp = xmp
+        try raw.write(to: jpegURL)
+
+        let engine = SwiftExifWriteEngine()
+        try await engine.writeFieldsToRenderedFiles(
+            [.gpsLatitude: "", .gpsLongitude: ""],
+            to: [jpegURL]
+        )
+
+        let reread = try ImageMetadata.read(from: jpegURL)
+        #expect(reread.exif?.gpsLatitude == nil)
+        #expect(reread.xmp?.simpleValue(namespace: XMPNamespace.exif, property: "GPSLatitude") == nil)
+        #expect(reread.xmp?.simpleValue(namespace: XMPNamespace.exif, property: "GPSLongitude") == nil)
+        #expect(reread.xmp?.simpleValue(namespace: XMPNamespace.iptcCore, property: "Location") == "Aker Brygge")
+    }
+
+    @Test("BradfordWhiteBalance tint remains active at 50000 K ceiling")
+    func bradfordWhiteBalanceTintAtMaxTemperature() {
+        let reference = (temperature: 6500.0, tint: 0.0)
+        let neutral = BradfordWhiteBalance.matrix(temperature: 50_000, tint: 0, reference: reference)
+        let magenta = BradfordWhiteBalance.matrix(temperature: 50_000, tint: 50, reference: reference)
+        let green = BradfordWhiteBalance.matrix(temperature: 50_000, tint: -50, reference: reference)
+
+        let diffMagenta = abs(magenta.columns.1.y - neutral.columns.1.y)
+        let diffGreen = abs(green.columns.1.y - neutral.columns.1.y)
+        #expect(diffMagenta > 0.01)
+        #expect(diffGreen > 0.01)
+        #expect(magenta.columns.1.y != green.columns.1.y)
+    }
+
+    @Test("ClothingFeatureService.estimateTorsoRect clips instead of shifting onto the face")
+    func clothingFeatureTorsoClipsBottomEdge() {
+        let service = ClothingFeatureService()
+        // Face near bottom of frame (Vision bottom-left origin): no visible torso below it.
+        let bottomFace = CGRect(x: 0.4, y: 0.05, width: 0.2, height: 0.25)
+        #expect(service.estimateTorsoRect(from: bottomFace, imageSize: CGSize(width: 1000, height: 1000)) == nil)
+
+        // Face well above bottom of frame: torso stays strictly below the face.
+        let upperFace = CGRect(x: 0.4, y: 0.65, width: 0.2, height: 0.2)
+        let torso = service.estimateTorsoRect(from: upperFace, imageSize: CGSize(width: 1000, height: 1000))
+        #expect(torso != nil)
+        if let torso {
+            #expect(torso.maxY <= upperFace.minY)
+        }
+    }
+
+    @Test("CaptionPreviewPipeline does not cache redaction placeholders")
+    @MainActor
+    func captionPreviewPipelineSkipsRedactionPlaceholder() async throws {
+        let url = URL(fileURLWithPath: "/tmp/caption-placeholder-\(UUID().uuidString).jpg")
+        let placeholder = try #require(makeSolidCGImage(width: 8, height: 8))
+        RedactionPlaceholderTracking.register(placeholder)
+        defer { RedactionPlaceholderTracking.unregister(placeholder) }
+
+        actor DecodeCounter {
+            var count = 0
+            func next() -> Int { count += 1; return count }
+        }
+        let counter = DecodeCounter()
+        let realImage = try #require(makeSolidCGImage(width: 8, height: 8))
+        let pipeline = CaptionPreviewPipeline { _, _, _, _ in
+            let attempt = await counter.next()
+            return attempt == 1 ? placeholder : realImage
+        }
+
+        let request = CaptionPreviewPipeline.Request(
+            url: url,
+            orientation: 1,
+            renderToken: "v1",
+            fileSize: 100,
+            fileModified: nil,
+            maxPixelSize: 64
+        )
+        let first = await pipeline.image(for: request, settings: nil)
+        #expect(first != nil)
+        #expect(pipeline.cachedImage(for: request) == nil)
+
+        let second = await pipeline.image(for: request, settings: nil)
+        #expect(second != nil)
+        #expect(await counter.count == 2)
+        #expect(pipeline.cachedImage(for: request) != nil)
+    }
+
+    private func makeMinimalJPEGFile(at url: URL) throws {
+        let image = try #require(makeSolidCGImage(width: 4, height: 4))
+        guard let dest = CGImageDestinationCreateWithURL(url as CFURL, "public.jpeg" as CFString, 1, nil) else {
+            throw CocoaError(.fileWriteUnknown)
+        }
+        CGImageDestinationAddImage(dest, image, nil)
+        guard CGImageDestinationFinalize(dest) else {
+            throw CocoaError(.fileWriteUnknown)
+        }
+    }
+
+    private func makeSolidCGImage(width: Int, height: Int) -> CGImage? {
+        guard let cs = CGColorSpace(name: CGColorSpace.sRGB),
+              let ctx = CGContext(
+                data: nil, width: width, height: height, bitsPerComponent: 8,
+                bytesPerRow: width * 4, space: cs,
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+              ) else { return nil }
+        ctx.setFillColor(CGColor(red: 0.4, green: 0.5, blue: 0.6, alpha: 1))
+        ctx.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        return ctx.makeImage()
     }
 }

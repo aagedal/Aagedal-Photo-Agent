@@ -30,8 +30,11 @@ nonisolated struct EditorialStructuredWriteData: Sendable {
     var mediaTopics: [IPTCControlledVocabularyTerm]
     var genres: [IPTCControlledVocabularyTerm]
     var imageSuppliers: [EditorialImageSupplier]
+    /// When true (`.merge` descriptive writes), empty/nil fields leave the target's existing
+    /// structured XMP properties untouched instead of clearing them.
+    var mergeNonEmptyOnly: Bool = false
 
-    nonisolated init(metadata: IPTCMetadata) {
+    nonisolated init(metadata: IPTCMetadata, mergeNonEmptyOnly: Bool = false) {
         localizedTitles = metadata.localizedTitles
         creatorContactInfo = metadata.creatorContactInfo
         locationsCreated = metadata.locationsCreated
@@ -39,6 +42,7 @@ nonisolated struct EditorialStructuredWriteData: Sendable {
         mediaTopics = metadata.mediaTopics
         genres = metadata.genres
         imageSuppliers = metadata.imageSuppliers
+        self.mergeNonEmptyOnly = mergeNonEmptyOnly
     }
 }
 

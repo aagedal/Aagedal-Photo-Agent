@@ -28,26 +28,24 @@ nonisolated struct ClothingFeatureService: Sendable {
         let torsoY = faceRect.minY - gap - torsoHeight
         let torsoX = faceRect.midX - (torsoWidth / 2)
 
-        var torsoRect = CGRect(
+        let torsoRect = CGRect(
             x: torsoX,
             y: torsoY,
             width: torsoWidth,
             height: torsoHeight
         )
 
-        // Clamp to normalized bounds (0-1)
-        torsoRect.origin.x = max(0, torsoRect.origin.x)
-        torsoRect.origin.y = max(0, torsoRect.origin.y)
-        torsoRect.size.width = min(torsoRect.size.width, 1 - torsoRect.origin.x)
-        torsoRect.size.height = min(torsoRect.size.height, 1 - torsoRect.origin.y)
+        // Clip to normalized bounds (0-1) rather than shifting out-of-bounds origins onto the face
+        let clampedRect = torsoRect.intersection(CGRect(x: 0, y: 0, width: 1, height: 1))
 
         // Ensure the torso region is meaningful (at least 30% of face size)
-        guard torsoRect.width > faceWidth * 0.3,
-              torsoRect.height > faceHeight * 0.3 else {
+        guard !clampedRect.isNull,
+              clampedRect.width > faceWidth * 0.3,
+              clampedRect.height > faceHeight * 0.3 else {
             return nil
         }
 
-        return torsoRect
+        return clampedRect
     }
 
     /// Generate a VNFeaturePrint for a clothing/torso region.
