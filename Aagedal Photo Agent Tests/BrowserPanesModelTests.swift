@@ -434,6 +434,23 @@ struct BrowserPanesModelTests {
         #expect(floored.width.isFinite && floored.width <= 80)
         // 24pt image height floor + 16pt inner padding + 44pt text area = 84pt.
         #expect(floored.height == 84)
+
+        // An incomplete trailing row matches the preceding full row's scale so identical-aspect
+        // photos keep identical cell sizes across every row (including a lone last photo).
+        let uniformAspectSizes = BrowserJustifiedRowLayout.computeItemSizes(
+            aspectRatios: Array(repeating: 1.5, count: 10),
+            containerWidth: 1100,
+            targetImageHeight: 200,
+            interitemSpacing: 3,
+            gridPadding: 8,
+            cellInnerPadding: 6,
+            textAreaHeight: 44
+        )
+        #expect(uniformAspectSizes.count == 10)
+        let first = try #require(uniformAspectSizes.first)
+        let last = try #require(uniformAspectSizes.last)
+        #expect(last.height == first.height)
+        #expect(abs(last.width - first.width) <= 2)
     }
 
     @Test("Promoting a primary pane before favorites finish loading triggers favorites reload")

@@ -3007,6 +3007,22 @@ struct MetadataPanel: View {
         )
     }
 
+    /// Whether the panel needs an explicit Write button instead of relying purely on
+    /// automatic file/XMP commits.
+    ///
+    /// Mirrors Photo Mechanic: automatic modes (`writeToFile`, `writeToXMPSidecar`, and
+    /// `writeToFileAndXMPSidecar`) commit directly to the image file or `.xmp` sidecar on
+    /// field blur, Return, selection change, or template/variable application without requiring
+    /// a confirmation click. Only `historyOnly`, Caption's history-only mode, or existing
+    /// pending drafts on disk need an explicit Write button.
+    static func showsExplicitWriteButton(
+        mode: MetadataWriteMode,
+        commitsToHistorySidecarOnly: Bool,
+        selectedHavePendingSidecars: Bool
+    ) -> Bool {
+        commitsToHistorySidecarOnly || mode == .historyOnly || selectedHavePendingSidecars
+    }
+
     // MARK: - Action Buttons
 
     @ViewBuilder
@@ -3050,12 +3066,16 @@ struct MetadataPanel: View {
 
                 Button {
                     flushBufferedFields()
-                    let filename = browserViewModel.firstSelectedImage?.filename ?? ""
-                    viewModel.processVariables(filename: filename)
+                    if !commitsToHistorySidecarOnly && captionFlushCoordinator == nil {
+                        viewModel.processVariablesForImages(browserViewModel.selectedImages)
+                    } else {
+                        let filename = browserViewModel.firstSelectedImage?.filename ?? ""
+                        viewModel.processVariables(filename: filename)
+                    }
                 } label: {
                     Image(systemName: "curlybraces")
                 }
-                .disabled(!viewModel.hasVariables)
+                .disabled(!viewModel.hasVariables || viewModel.isProcessingFolder)
                 .help("Process Variables")
                 .accessibilityLabel("Process metadata variables")
 
@@ -3101,9 +3121,14 @@ struct MetadataPanel: View {
                     .accessibilityLabel("Discard pending metadata changes")
                 }
 
-                // In Write-to-file mode edits are written automatically, but a pending draft
-                // (from History Only, Caption or a template) still needs an explicit Write.
-                if mode != .writeToFile || viewModel.selectedHavePendingSidecars {
+                // Automatic modes (Write to File, Write to XMP Sidecar, and dual write) save
+                // directly without manual confirmation, matching Photo Mechanic. Show an explicit
+                // Write button only in History Only / Caption mode or when pending drafts exist.
+                if Self.showsExplicitWriteButton(
+                    mode: mode,
+                    commitsToHistorySidecarOnly: commitsToHistorySidecarOnly,
+                    selectedHavePendingSidecars: viewModel.selectedHavePendingSidecars
+                ) {
                     Button {
                         flushBufferedFields(includingPendingTokens: true)
                         // RAW photos are written to their XMP sidecar, which keeps credentials intact.
@@ -3121,8 +3146,8 @@ struct MetadataPanel: View {
                     .buttonStyle(.borderedProminent)
                     .disabled(!viewModel.canWriteMetadataToImage(
                         knownC2PAURLs: browserViewModel.c2paURLs(among: viewModel.selectedURLs)))
-                    .help("Write metadata to image")
-                    .accessibilityLabel("Write metadata to image")
+                    .help(mode == .writeToXMPSidecar ? "Write metadata to XMP sidecar" : "Write metadata to image")
+                    .accessibilityLabel(mode == .writeToXMPSidecar ? "Write metadata to XMP sidecar" : "Write metadata to image")
                 }
             }
         }

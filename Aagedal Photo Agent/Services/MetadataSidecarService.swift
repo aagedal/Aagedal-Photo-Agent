@@ -1907,6 +1907,8 @@ struct MetadataSidecarService: Sendable {
         }
 
         switch entry.fieldName {
+        case "Localized Titles":
+            metadata.localizedTitles = incoming.localizedTitles
         case "Creator Contact Information":
             metadata.creatorContactInfo = incoming.creatorContactInfo
         case "Location Created":

@@ -326,6 +326,163 @@ nonisolated enum MissionTrackLayouter {
     }
 }
 
+/// State machine for dragging out a new mission clip on a Planning day track.
+///
+/// Holding Space mid-drag switches from adjusting duration to moving the clip in time
+/// while preserving its current duration, so a mistimed start point can be corrected
+/// before releasing the mouse button.
+nonisolated struct MissionClipDragCreationSession: Equatable, Sendable {
+    struct SpaceMoveOrigin: Equatable, Sendable {
+        let startMinute: Int
+        let durationMinutes: Int
+        let cursorMinute: Double
+        /// True when dragging right-to-left (`anchorMinute > currentMinute`) when Space was pressed.
+        let anchorIsEnd: Bool
+    }
+
+    let day: Date
+    private(set) var anchorMinute: Int
+    private(set) var currentMinute: Int
+    private(set) var initialAnchorGuideMinute: Int?
+    private(set) var lastRawCursorMinute: Double
+    private(set) var spaceMoveOrigin: SpaceMoveOrigin?
+    private(set) var hasRepositionedWithSpace: Bool
+
+    var startMinute: Int { min(anchorMinute, currentMinute) }
+    var endMinute: Int { max(anchorMinute, currentMinute) }
+    var durationMinutes: Int { max(0, endMinute - startMinute) }
+    var isSpaceRepositioning: Bool { spaceMoveOrigin != nil }
+
+    static func isSpaceRepositionKeyDown(
+        keyCode: UInt16,
+        modifiers: NSEvent.ModifierFlags
+    ) -> Bool {
+        guard keyCode == 49 else { return false }
+        let relevant = modifiers
+            .intersection(.deviceIndependentFlagsMask)
+            .subtracting([.capsLock, .numericPad, .function, .shift])
+        return relevant.isEmpty
+    }
+
+    static func begin(
+        day: Date,
+        rawAnchorMinute: Double,
+        rawCurrentMinute: Double,
+        otherClips: [PlacedMissionClip],
+        snapMinutes: Int,
+        minMinute: Int,
+        maxMinute: Int
+    ) -> (session: Self, snapGuideMinute: Int?) {
+        let anchorSnap = MissionClipSnapper.snapEdge(
+            rawMinute: Int(rawAnchorMinute.rounded()),
+            otherClips: otherClips,
+            snapMinutes: snapMinutes,
+            minBound: minMinute,
+            maxBound: maxMinute
+        )
+        var session = Self(
+            day: day,
+            anchorMinute: anchorSnap.minute,
+            currentMinute: anchorSnap.minute,
+            initialAnchorGuideMinute: anchorSnap.snappedGuideMinute,
+            lastRawCursorMinute: rawCurrentMinute,
+            spaceMoveOrigin: nil,
+            hasRepositionedWithSpace: false
+        )
+        let guide = session.update(
+            rawCurrentMinute: rawCurrentMinute,
+            otherClips: otherClips,
+            snapMinutes: snapMinutes,
+            minMinute: minMinute,
+            maxMinute: maxMinute
+        )
+        return (session, guide)
+    }
+
+    mutating func beginSpaceMove() {
+        guard spaceMoveOrigin == nil else { return }
+        let duration = max(1, durationMinutes)
+        spaceMoveOrigin = SpaceMoveOrigin(
+            startMinute: startMinute,
+            durationMinutes: duration,
+            cursorMinute: lastRawCursorMinute,
+            anchorIsEnd: anchorMinute > currentMinute
+        )
+        hasRepositionedWithSpace = true
+        initialAnchorGuideMinute = nil
+    }
+
+    mutating func endSpaceMove() {
+        spaceMoveOrigin = nil
+    }
+
+    mutating func update(
+        rawCurrentMinute: Double,
+        otherClips: [PlacedMissionClip],
+        snapMinutes: Int,
+        minMinute: Int,
+        maxMinute: Int
+    ) -> Int? {
+        lastRawCursorMinute = rawCurrentMinute
+        if let origin = spaceMoveOrigin {
+            let deltaMinutes = Int((rawCurrentMinute - origin.cursorMinute).rounded())
+            let rawStart = origin.startMinute + deltaMinutes
+            let snapped = MissionClipSnapper.snapMove(
+                rawStart: rawStart,
+                duration: origin.durationMinutes,
+                otherClips: otherClips,
+                snapMinutes: snapMinutes,
+                minMinute: minMinute,
+                maxMinute: maxMinute
+            )
+            let newStart = snapped.start
+            let newEnd = min(maxMinute, newStart + origin.durationMinutes)
+            if origin.anchorIsEnd {
+                anchorMinute = newEnd
+                currentMinute = newStart
+            } else {
+                anchorMinute = newStart
+                currentMinute = newEnd
+            }
+            return snapped.snappedGuideMinute
+        }
+
+        let step = max(15, snapMinutes)
+        let currentSnap = MissionClipSnapper.snapEdge(
+            rawMinute: Int(rawCurrentMinute.rounded()),
+            otherClips: otherClips,
+            snapMinutes: snapMinutes,
+            minBound: minMinute,
+            maxBound: maxMinute
+        )
+        var endEdge = currentSnap.minute
+        if endEdge == anchorMinute {
+            let prefersForward: Bool
+            if rawCurrentMinute != Double(anchorMinute) {
+                prefersForward = rawCurrentMinute > Double(anchorMinute)
+            } else {
+                prefersForward = currentMinute >= anchorMinute
+            }
+            if prefersForward {
+                let forwardEnd = min(maxMinute, anchorMinute + step)
+                endEdge = forwardEnd > anchorMinute ? forwardEnd : max(minMinute, anchorMinute - step)
+            } else {
+                let backwardEnd = max(minMinute, anchorMinute - step)
+                endEdge = backwardEnd < anchorMinute ? backwardEnd : min(maxMinute, anchorMinute + step)
+            }
+        }
+        currentMinute = endEdge
+        return currentSnap.snappedGuideMinute ?? (hasRepositionedWithSpace ? nil : initialAnchorGuideMinute)
+    }
+
+    func resolvedCommitRange(snapMinutes: Int, minMinute: Int, maxMinute: Int) -> (startMinute: Int, endMinute: Int) {
+        let step = max(15, snapMinutes)
+        let startMin = min(max(minMinute, startMinute), maxMinute - step)
+        let endMin = min(maxMinute, max(startMin + step, endMinute))
+        return (startMin, endMin)
+    }
+}
+
 // MARK: - Planning Timeline View
 
 struct PlanningTimelineView: View {
@@ -354,16 +511,6 @@ struct PlanningTimelineView: View {
     var onIngestMission: ((PlannedMission) -> Void)? = nil
     var onDeleteMission: (UUID) -> Void = { _ in }
 
-    private struct PendingDragCreation {
-        let day: Date
-        let anchorMinute: Int
-        let currentMinute: Int
-
-        var startMinute: Int { min(anchorMinute, currentMinute) }
-        var endMinute: Int { max(anchorMinute, currentMinute) }
-        var durationMinutes: Int { max(0, endMinute - startMinute) }
-    }
-
     private struct PendingPresetDrop {
         let day: Date
         let preset: QuickMissionPreset
@@ -378,9 +525,14 @@ struct PlanningTimelineView: View {
     }
 
     @State private var activeSnapGuide: (day: Date, minute: Int)?
-    @State private var pendingCreation: PendingDragCreation?
+    @State private var pendingCreation: MissionClipDragCreationSession?
     @State private var pendingPresetDrop: PendingPresetDrop?
     @State private var activeRollingEdit: ActiveRollingEdit?
+    @State private var eventWindow = WorkspaceEventWindowReference()
+    @State private var spaceKeyMonitor = LocalEventMonitorBox()
+    @State private var isSpaceKeyHeldForCreation = false
+    @State private var suppressBufferedSpaceEventsUntil: Date?
+    @State private var spaceMoveCursorPushed = false
 
     static let defaultBaseTrackHeight: CGFloat = 56
     private let calendar = Calendar.current
@@ -443,6 +595,11 @@ struct PlanningTimelineView: View {
     }
 
     var body: some View {
+        let _ = {
+            spaceKeyMonitor.handler = { [self] event in
+                handleSpaceKeyEvent(event)
+            }
+        }()
         let naturalTracksHeight = totalDayTracksHeight
         let viewportHeight = maxTracksViewportHeight.map {
             min(naturalTracksHeight, max(baseTrackHeight, $0))
@@ -470,10 +627,22 @@ struct PlanningTimelineView: View {
             Divider()
             footerHintBar
         }
+        .background(WorkspaceEventWindowReader(reference: eventWindow))
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification)) { notification in
+            guard let owner = eventWindow.window,
+                  let resigned = notification.object as? NSWindow, resigned === owner else { return }
+            resetSpaceRepositionState()
+        }
+        .onAppear {
+            installSpaceKeyMonitor()
+        }
         .onDisappear {
+            removeSpaceKeyMonitor()
             draggingPreset = nil
+            pendingCreation = nil
             pendingPresetDrop = nil
             activeSnapGuide = nil
+            syncSpaceMoveCursor()
         }
     }
 
@@ -642,6 +811,7 @@ struct PlanningTimelineView: View {
 
                     // Drag horizontally or double-click empty lane space to create a mission.
                     // Single clicks never create clips (calibrated to Aagedal FTP Sync).
+                    // Hold Space mid-drag to move the clip in time instead of adjusting duration.
                     Color.clear
                         .contentShape(Rectangle())
                         .gesture(
@@ -649,59 +819,60 @@ struct PlanningTimelineView: View {
                                 .onChanged { value in
                                     let horizontalDistance = abs(value.translation.width)
                                     let verticalDistance = abs(value.translation.height)
-                                    if pendingCreation == nil {
-                                        guard horizontalDistance >= 6,
-                                              horizontalDistance >= verticalDistance else { return }
-                                    } else if horizontalDistance < 6 {
-                                        pendingCreation = nil
-                                        if activeSnapGuide?.day == day {
+                                    let rawCurrent = rawMinuteDouble(forX: value.location.x, laneWidth: laneWidth)
+
+                                    if var draft = pendingCreation {
+                                        guard calendar.isDate(draft.day, inSameDayAs: day) else { return }
+                                        let spacePressed = isSpaceRepositionCurrentlyPressed()
+                                        if spacePressed && !draft.isSpaceRepositioning {
+                                            draft.beginSpaceMove()
+                                            isSpaceKeyHeldForCreation = true
+                                        } else if !spacePressed && draft.isSpaceRepositioning {
+                                            draft.endSpaceMove()
+                                            isSpaceKeyHeldForCreation = false
+                                        }
+
+                                        if !draft.hasRepositionedWithSpace, horizontalDistance < 6 {
+                                            pendingCreation = nil
+                                            if activeSnapGuide?.day == day {
+                                                activeSnapGuide = nil
+                                            }
+                                            syncSpaceMoveCursor()
+                                            return
+                                        }
+
+                                        let guide = draft.update(
+                                            rawCurrentMinute: rawCurrent,
+                                            otherClips: laidOut.clips,
+                                            snapMinutes: snapInterval.rawValue,
+                                            minMinute: hoursMode.startMinute,
+                                            maxMinute: hoursMode.endMinute
+                                        )
+                                        pendingCreation = draft
+                                        syncSpaceMoveCursor()
+                                        if let guide {
+                                            activeSnapGuide = (day: day, minute: guide)
+                                        } else if activeSnapGuide?.day == day {
                                             activeSnapGuide = nil
                                         }
                                         return
                                     }
 
-                                    let rawAnchor = rawMinute(forX: value.startLocation.x, laneWidth: laneWidth)
-                                    let rawCurrent = rawMinute(forX: value.location.x, laneWidth: laneWidth)
-                                    let step = max(15, snapInterval.rawValue)
-
-                                    let anchorSnap = MissionClipSnapper.snapEdge(
-                                        rawMinute: rawAnchor,
-                                        otherClips: laidOut.clips,
-                                        snapMinutes: snapInterval.rawValue,
-                                        minBound: hoursMode.startMinute,
-                                        maxBound: hoursMode.endMinute
-                                    )
-                                    let currentSnap = MissionClipSnapper.snapEdge(
-                                        rawMinute: rawCurrent,
-                                        otherClips: laidOut.clips,
-                                        snapMinutes: snapInterval.rawValue,
-                                        minBound: hoursMode.startMinute,
-                                        maxBound: hoursMode.endMinute
-                                    )
-
-                                    var startEdge = anchorSnap.minute
-                                    var endEdge = currentSnap.minute
-                                    if endEdge == startEdge {
-                                        if value.translation.width >= 0 {
-                                            endEdge = min(hoursMode.endMinute, startEdge + step)
-                                            if endEdge == startEdge {
-                                                startEdge = max(hoursMode.startMinute, endEdge - step)
-                                            }
-                                        } else {
-                                            endEdge = max(hoursMode.startMinute, startEdge - step)
-                                            if endEdge == startEdge {
-                                                startEdge = min(hoursMode.endMinute, endEdge + step)
-                                            }
-                                        }
-                                    }
-
-                                    pendingCreation = PendingDragCreation(
+                                    guard horizontalDistance >= 6,
+                                          horizontalDistance >= verticalDistance else { return }
+                                    NSApp.keyWindow?.makeFirstResponder(nil)
+                                    let rawAnchor = rawMinuteDouble(forX: value.startLocation.x, laneWidth: laneWidth)
+                                    let started = MissionClipDragCreationSession.begin(
                                         day: day,
-                                        anchorMinute: startEdge,
-                                        currentMinute: endEdge
+                                        rawAnchorMinute: rawAnchor,
+                                        rawCurrentMinute: rawCurrent,
+                                        otherClips: laidOut.clips,
+                                        snapMinutes: snapInterval.rawValue,
+                                        minMinute: hoursMode.startMinute,
+                                        maxMinute: hoursMode.endMinute
                                     )
-
-                                    if let guide = currentSnap.snappedGuideMinute ?? anchorSnap.snappedGuideMinute {
+                                    pendingCreation = started.session
+                                    if let guide = started.snapGuideMinute {
                                         activeSnapGuide = (day: day, minute: guide)
                                     } else if activeSnapGuide?.day == day {
                                         activeSnapGuide = nil
@@ -713,15 +884,22 @@ struct PlanningTimelineView: View {
                                     }
                                     guard let draft = pendingCreation,
                                           calendar.isDate(draft.day, inSameDayAs: day),
-                                          abs(value.translation.width) >= 6 else {
+                                          draft.hasRepositionedWithSpace || abs(value.translation.width) >= 6 else {
                                         pendingCreation = nil
+                                        syncSpaceMoveCursor()
                                         return
                                     }
+                                    if draft.hasRepositionedWithSpace {
+                                        suppressBufferedSpaceEventsUntil = Date().addingTimeInterval(0.35)
+                                    }
                                     pendingCreation = nil
-                                    let step = max(15, snapInterval.rawValue)
-                                    let startMin = min(max(hoursMode.startMinute, draft.startMinute), hoursMode.endMinute - step)
-                                    let endMin = min(hoursMode.endMinute, max(startMin + step, draft.endMinute))
-                                    onCreateMission(day, startMin, endMin)
+                                    syncSpaceMoveCursor()
+                                    let range = draft.resolvedCommitRange(
+                                        snapMinutes: snapInterval.rawValue,
+                                        minMinute: hoursMode.startMinute,
+                                        maxMinute: hoursMode.endMinute
+                                    )
+                                    onCreateMission(day, range.startMinute, range.endMinute)
                                 }
                         )
                         .simultaneousGesture(
@@ -979,9 +1157,17 @@ struct PlanningTimelineView: View {
 
     private var footerHintBar: some View {
         HStack {
-            Text("Drag a preset or swipe/double-click empty space to add · Click to select · ⌫ to delete · Drag clips or edges (\(snapInterval.label) snap)")
-                .font(.caption2)
-                .foregroundStyle(.secondary)
+            if let draft = pendingCreation {
+                Text(draft.isSpaceRepositioning
+                     ? "Moving clip in time · Release Space to adjust duration · Release mouse to create"
+                     : "Dragging new clip · Hold Space to move clip in time · Release mouse to create")
+                    .font(.caption2.weight(.medium))
+                    .foregroundStyle(draft.isSpaceRepositioning ? Color.accentColor : .secondary)
+            } else {
+                Text("Drag a preset or swipe/double-click empty space to add (hold Space while dragging to move) · ⌫ to delete · Drag clips or edges (\(snapInterval.label) snap)")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            }
             Spacer()
             Text("\(store.missions.count) \(store.missions.count == 1 ? "mission" : "missions") planned")
                 .font(.caption2)
@@ -992,11 +1178,112 @@ struct PlanningTimelineView: View {
         .background(Color(nsColor: .controlBackgroundColor).opacity(0.6))
     }
 
+    // MARK: - Spacebar Reposition Monitor
+
+    private func installSpaceKeyMonitor() {
+        spaceKeyMonitor.handler = { [self] event in
+            handleSpaceKeyEvent(event)
+        }
+        spaceKeyMonitor.installIfNeeded(matching: [.keyDown, .keyUp])
+    }
+
+    private func removeSpaceKeyMonitor() {
+        spaceKeyMonitor.remove()
+        suppressBufferedSpaceEventsUntil = nil
+        resetSpaceRepositionState()
+    }
+
+    private func resetSpaceRepositionState() {
+        isSpaceKeyHeldForCreation = false
+        if var draft = pendingCreation, draft.isSpaceRepositioning {
+            draft.endSpaceMove()
+            pendingCreation = draft
+        }
+        syncSpaceMoveCursor()
+    }
+
+    private func isSpaceRepositionCurrentlyPressed() -> Bool {
+        let modifiers = NSEvent.modifierFlags
+            .intersection(.deviceIndependentFlagsMask)
+            .subtracting([.capsLock, .numericPad, .function, .shift])
+        guard modifiers.isEmpty else { return false }
+        return CGEventSource.keyState(.combinedSessionState, key: 49)
+    }
+
+    private func syncSpaceMoveCursor() {
+        let shouldPush = pendingCreation?.isSpaceRepositioning == true
+        if shouldPush && !spaceMoveCursorPushed {
+            NSCursor.closedHand.push()
+            spaceMoveCursorPushed = true
+        } else if !shouldPush && spaceMoveCursorPushed {
+            NSCursor.pop()
+            spaceMoveCursorPushed = false
+        }
+    }
+
+    private func handleSpaceKeyEvent(_ event: NSEvent) -> NSEvent? {
+        guard event.keyCode == 49 else { return event }
+
+        let ownsWindow = eventWindow.ownsEvent(in: event.window)
+            || (eventWindow.window == nil
+                && event.window?.isKeyWindow == true
+                && event.window?.attachedSheet == nil
+                && NSApp.modalWindow == nil)
+        guard ownsWindow else {
+            if isSpaceKeyHeldForCreation || pendingCreation?.isSpaceRepositioning == true {
+                resetSpaceRepositionState()
+            }
+            return event
+        }
+
+        if event.type == .keyUp {
+            let inGraceWindow = suppressBufferedSpaceEventsUntil.map { Date() <= $0 } ?? false
+            let wasActive = isSpaceKeyHeldForCreation || pendingCreation?.isSpaceRepositioning == true || inGraceWindow
+            guard wasActive else { return event }
+            suppressBufferedSpaceEventsUntil = nil
+            resetSpaceRepositionState()
+            return nil
+        }
+
+        if event.type == .keyDown {
+            if pendingCreation == nil {
+                let inGraceWindow = suppressBufferedSpaceEventsUntil.map { Date() <= $0 } ?? false
+                if (isSpaceKeyHeldForCreation && event.isARepeat) || inGraceWindow {
+                    return nil
+                }
+                isSpaceKeyHeldForCreation = false
+                suppressBufferedSpaceEventsUntil = nil
+                return event
+            }
+
+            guard MissionClipDragCreationSession.isSpaceRepositionKeyDown(
+                keyCode: event.keyCode,
+                modifiers: event.modifierFlags
+            ) else {
+                return event
+            }
+
+            isSpaceKeyHeldForCreation = true
+            if var draft = pendingCreation, !draft.isSpaceRepositioning {
+                draft.beginSpaceMove()
+                pendingCreation = draft
+                syncSpaceMoveCursor()
+            }
+            return nil
+        }
+
+        return event
+    }
+
     // MARK: - Helpers
 
+    private func rawMinuteDouble(forX x: CGFloat, laneWidth: CGFloat) -> Double {
+        let ratio = min(max(0, Double(x / max(1, laneWidth))), 1.0)
+        return Double(hoursMode.startMinute) + ratio * Double(hoursMode.totalMinutes)
+    }
+
     private func rawMinute(forX x: CGFloat, laneWidth: CGFloat) -> Int {
-        let ratio = min(max(0, x / max(1, laneWidth)), 1.0)
-        return hoursMode.startMinute + Int((ratio * Double(hoursMode.totalMinutes)).rounded())
+        Int(rawMinuteDouble(forX: x, laneWidth: laneWidth).rounded())
     }
 
     private func formatMinute(_ minute: Int) -> String {
@@ -1013,29 +1300,42 @@ struct PlanningTimelineView: View {
     }
 
     @ViewBuilder
-    private func pendingCreationPreview(draft: PendingDragCreation, laneWidth: CGFloat, trackHeight: CGFloat) -> some View {
+    private func pendingCreationPreview(draft: MissionClipDragCreationSession, laneWidth: CGFloat, trackHeight: CGFloat) -> some View {
         let span = max(1, hoursMode.totalMinutes)
         let clampedStart = max(hoursMode.startMinute, draft.startMinute)
         let clampedEnd = min(hoursMode.endMinute, draft.endMinute)
         let startX = CGFloat(clampedStart - hoursMode.startMinute) / CGFloat(span) * laneWidth
         let width = max(18, CGFloat(clampedEnd - clampedStart) / CGFloat(span) * laneWidth)
+        let isMoving = draft.isSpaceRepositioning
 
         ZStack(alignment: .leading) {
             RoundedRectangle(cornerRadius: 6)
-                .fill(Color.accentColor.opacity(0.26))
+                .fill(Color.accentColor.opacity(isMoving ? 0.34 : 0.26))
                 .overlay(
                     RoundedRectangle(cornerRadius: 6)
                         .strokeBorder(
                             Color.accentColor,
-                            style: StrokeStyle(lineWidth: 1.5, dash: [4, 3])
+                            style: isMoving
+                                ? StrokeStyle(lineWidth: 2)
+                                : StrokeStyle(lineWidth: 1.5, dash: [4, 3])
                         )
                 )
 
             VStack(alignment: .leading, spacing: 2) {
-                Text("New Mission")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.primary)
-                    .lineLimit(1)
+                HStack(spacing: 4) {
+                    Text("New Mission")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                    if isMoving && width >= 110 {
+                        Text("Moving")
+                            .font(.system(size: 9, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 4)
+                            .padding(.vertical, 1)
+                            .background(Color.accentColor, in: Capsule())
+                    }
+                }
                 Text("\(formatMinute(draft.startMinute)) – \(formatMinute(draft.endMinute)) · \(formatDuration(draft.durationMinutes))")
                     .font(.system(size: 10, weight: .medium, design: .monospaced))
                     .foregroundStyle(.secondary)

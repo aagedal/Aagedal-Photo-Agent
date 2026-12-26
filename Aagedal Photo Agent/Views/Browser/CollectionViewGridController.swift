@@ -55,6 +55,7 @@ nonisolated enum BrowserJustifiedRowLayout {
 
         var result: [NSSize] = []
         result.reserveCapacity(normalizedAspects.count)
+        var lastFullRowImageHeight: CGFloat?
 
         var rowStart = 0
         while rowStart < normalizedAspects.count {
@@ -94,19 +95,24 @@ nonisolated enum BrowserJustifiedRowLayout {
 
             let rowImageHeight: CGFloat
             let shouldFillRow: Bool
+            let trailingReferenceHeight = lastFullRowImageHeight ?? targetImageHeight
             if count == 1 && rawHeight < minRowHeight {
                 // In narrow panes, avoid clamping a single-item row up to minRowHeight,
                 // which would create tall vertical letterboxing when width is capped to usableWidth.
                 rowImageHeight = max(rawHeight, 24)
                 shouldFillRow = true
-            } else if isFinalRow && rawHeight > targetImageHeight {
-                // Keep an incomplete trailing row at natural target scale rather than stretching
-                // one or two leftover photos across the full window width.
-                rowImageHeight = targetImageHeight
+            } else if isFinalRow && rawHeight > trailingReferenceHeight {
+                // Keep an incomplete trailing row at the same scale as preceding full rows
+                // (falling back to natural target height if it is the only row) rather than
+                // stretching or shrinking leftover photos relative to the rows above.
+                rowImageHeight = trailingReferenceHeight
                 shouldFillRow = false
             } else {
                 rowImageHeight = min(max(rawHeight, minRowHeight), maxRowHeight)
                 shouldFillRow = rawHeight <= maxRowHeight
+                if !isFinalRow {
+                    lastFullRowImageHeight = rowImageHeight
+                }
             }
 
             let cellHeight = (rowImageHeight + cellInnerPadding + textAreaHeight).rounded()
@@ -201,6 +207,9 @@ final class CollectionViewGridController: NSViewController, NSCollectionViewDele
     /// Vertical gap between rows (a touch larger, since each row has a label strip below it).
     private let lineSpacing: CGFloat = 8
     private let gridPadding: CGFloat = 8
+    /// Extra bottom inset so the final row's star ratings and color labels scroll cleanly
+    /// above the floating folder-stats pill and zoom controls (with or without filenames).
+    static let bottomOverlayClearance: CGFloat = 36
     /// Matches ThumbnailItemView's internal padding and label area, so cell-height math lines up.
     private let cellInnerPadding: CGFloat = 6
     private let baseImageHeight: CGFloat = 140
@@ -297,7 +306,12 @@ final class CollectionViewGridController: NSViewController, NSCollectionViewDele
         let layout = NSCollectionViewFlowLayout()
         layout.minimumInteritemSpacing = interitemSpacing
         layout.minimumLineSpacing = lineSpacing
-        layout.sectionInset = NSEdgeInsets(top: gridPadding, left: gridPadding, bottom: gridPadding, right: gridPadding)
+        layout.sectionInset = NSEdgeInsets(
+            top: gridPadding,
+            left: gridPadding,
+            bottom: gridPadding + Self.bottomOverlayClearance,
+            right: gridPadding
+        )
         updateLayoutItemSize(layout, scale: viewModel.thumbnailScale)
         collectionView.collectionViewLayout = layout
 

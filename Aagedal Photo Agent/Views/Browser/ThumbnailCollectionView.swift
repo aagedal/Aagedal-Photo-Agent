@@ -119,15 +119,27 @@ final class ThumbnailCollectionView: NSCollectionView {
 
         let itemFrame = layoutAttributes.frame
         let visibleRect = scrollView.documentVisibleRect
-        let intersection = itemFrame.intersection(visibleRect)
+        let clearance = CollectionViewGridController.bottomOverlayClearance
+        let effectiveVisibleRect = NSRect(
+            x: visibleRect.origin.x,
+            y: visibleRect.origin.y,
+            width: visibleRect.width,
+            height: max(0, visibleRect.height - clearance)
+        )
+        let intersection = itemFrame.intersection(effectiveVisibleRect)
 
-        // If more than half the item is visible, don't scroll
+        // If more than half the item is visible above the floating bottom bar, don't scroll
         if !intersection.isNull && intersection.height >= itemFrame.height / 2 {
             return
         }
 
-        // Scroll the minimum amount to make the item fully visible
-        scrollToVisible(itemFrame)
+        // Include bottom overlay clearance so scrolling down reveals the item's star rating cleanly
+        var targetFrame = itemFrame
+        targetFrame.size.height = min(
+            itemFrame.height + clearance,
+            max(itemFrame.height, bounds.maxY - itemFrame.minY)
+        )
+        scrollToVisible(targetFrame)
     }
 
     // MARK: - First Responder
