@@ -131,9 +131,10 @@ final class BrowserPaneDragState {
             if let bar = tabBarFrames[group.id], bar.contains(point) {
                 let tabs = group.paneIDs.compactMap { id in tabFrames[id].map { (id, $0) } }
                 let index = tabs.filter { $0.1.midX < point.x }.count
-                let insertionX: CGFloat = index < tabs.count
+                let rawInsertionX: CGFloat = index < tabs.count
                     ? tabs[index].1.minX
                     : (tabs.last?.1.maxX ?? bar.minX)
+                let insertionX = min(max(rawInsertionX, bar.minX), bar.maxX)
                 let candidate = Target(
                     groupID: group.id,
                     edge: .center,
@@ -389,33 +390,59 @@ private struct BrowserPaneTabBar: View {
 
     var body: some View {
         HStack(spacing: 0) {
-            ForEach(group.paneIDs, id: \.self) { id in
-                if let pane = panes.pane(withID: id) {
-                    BrowserPaneTab(
-                        pane: pane,
-                        isFront: id == group.selectedPaneID,
-                        isActive: id == panes.activePaneID,
-                        canClose: true,
-                        context: context
-                    )
+            ScrollViewReader { scrollProxy in
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 0) {
+                        ForEach(group.paneIDs, id: \.self) { id in
+                            if let pane = panes.pane(withID: id) {
+                                BrowserPaneTab(
+                                    pane: pane,
+                                    isFront: id == group.selectedPaneID,
+                                    isActive: id == panes.activePaneID,
+                                    canClose: true,
+                                    context: context
+                                )
+                                .id(id)
+                            }
+                        }
+                    }
+                    .frame(height: 28)
+                }
+                .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .clipped()
+                .onAppear {
+                    scrollProxy.scrollTo(group.selectedPaneID)
+                }
+                .onChange(of: group.selectedPaneID) { _, selectedID in
+                    withAnimation(.easeOut(duration: 0.15)) {
+                        scrollProxy.scrollTo(selectedID)
+                    }
+                }
+                .onChange(of: group.paneIDs.count) { _, _ in
+                    withAnimation(.easeOut(duration: 0.15)) {
+                        scrollProxy.scrollTo(group.selectedPaneID)
+                    }
                 }
             }
-            Button {
-                panes.addTab(toGroup: group.id)
-            } label: {
-                Image(systemName: "plus")
-                    .font(.caption)
-                    .frame(width: 22, height: 22)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.borderless)
-            .foregroundStyle(.secondary)
-            .disabled(!panes.canAddPane)
-            .help("New Tab")
-            .accessibilityLabel("New tab")
-            .padding(.horizontal, 4)
-            Spacer(minLength: 0)
+            Rectangle()
+                .fill(Color(nsColor: .separatorColor))
+                .frame(width: 1)
             HStack(spacing: 2) {
+                Button {
+                    panes.addTab(toGroup: group.id)
+                } label: {
+                    Image(systemName: "plus")
+                        .font(.caption)
+                        .frame(width: 22, height: 22)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.borderless)
+                .foregroundStyle(.secondary)
+                .disabled(!panes.canAddPane)
+                .help("New Tab")
+                .accessibilityLabel("New tab")
+
                 Button {
                     panes.activate(group.selectedPaneID)
                     panes.splitActive(.trailing)
@@ -461,10 +488,11 @@ private struct BrowserPaneTabBar: View {
                     .accessibilityLabel("Merge all splits into tabs")
                 }
             }
-            .padding(.trailing, 6)
+            .padding(.horizontal, 6)
         }
         .frame(height: 28)
         .frame(maxWidth: .infinity, alignment: .leading)
+        .clipped()
         .background(groupIsActive ? Color(nsColor: .controlBackgroundColor) : Color(nsColor: .windowBackgroundColor))
     }
 }
@@ -511,7 +539,7 @@ private struct BrowserPaneTab: View {
         }
         .padding(.leading, 10)
         .padding(.trailing, 4)
-        .frame(minWidth: 70, idealWidth: 160, maxWidth: 200, maxHeight: .infinity)
+        .frame(minWidth: 110, idealWidth: 150, maxWidth: 200, maxHeight: .infinity)
         .background {
             if isFront {
                 Rectangle().fill(isActive ? Color.accentColor.opacity(0.18) : Color.primary.opacity(0.06))
