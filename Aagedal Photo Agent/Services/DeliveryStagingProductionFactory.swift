@@ -239,11 +239,19 @@ nonisolated struct DeliveryStagingProductionFactory: Sendable {
                       ) else {
                     throw DeliveryStagingProductionError.unsafeDestination
                 }
+                var fields = metadata.toOverwriteFields()
+                fields[.rating] = metadata.rating.map(String.init) ?? ""
+                fields[.label] = metadata.label ?? ""
+                if snapshot.gpsPolicy == .remove || metadata.latitude == nil || metadata.longitude == nil {
+                    fields[.gpsLatitude] = ""
+                    fields[.gpsLongitude] = ""
+                }
                 try await engine.writeFieldsToRenderedFiles(
-                    metadata.toOverwriteFields(),
+                    fields,
                     to: [stagedURL],
                     structuredData: StructuredWriteData(
-                        editorial: EditorialStructuredWriteData(metadata: metadata)
+                        editorial: EditorialStructuredWriteData(metadata: metadata),
+                        listValues: EditorialListWriteData(metadata: metadata)
                     )
                 )
             },
