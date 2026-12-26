@@ -136,10 +136,13 @@ struct MetalPreviewView: NSViewRepresentable {
         nonisolated static let clearBackgroundColor = CIColor(
             red: 0.0197, green: 0.0197, blue: 0.0197, alpha: 1.0, colorSpace: colorSpace
         )!
-        nonisolated static let ciContext = CIContext(mtlDevice: device, options: [
-            .workingFormat: CIFormat.RGBAh,
-            .workingColorSpace: colorSpace,
-        ])
+        nonisolated static let ciContext = MetalPipelineStateCache.shared.ciContext(
+            device: device,
+            purpose: "live",
+            workingFormat: .RGBAh,
+            workingColorSpace: colorSpace,
+            cacheIntermediates: false
+        )
         /// Clears the shared preview context's Core Image caches on critical memory pressure.
         /// Installed once, the first time a preview coordinator is created.
         nonisolated static let ciContextPressureRegistration = ImageMemoryCoordinator.shared

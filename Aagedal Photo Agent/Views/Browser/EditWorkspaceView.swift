@@ -5215,7 +5215,7 @@ struct EditWorkspaceView: View {
                     throw CancellationError()
                 }
                 pipeline.updateParams(liveSettings)
-                guard let cgImage = pipeline.renderLiveSnapshotCGImage(
+                guard let cgImage = await pipeline.renderLiveSnapshotCGImageAsync(
                     crop: liveSettings?.crop,
                     exifOrientation: orientation,
                     maxLongEdge: maxLongEdge,

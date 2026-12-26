@@ -114,15 +114,15 @@ actor CleanFeedBrowseRenderService {
 
         let fileOrientation = facts.fileOrientation ?? request.displayOrientation
         var base: CIImage?
-        var isRawDecode = false
+        var rawDecodeResult: FullScreenImageCache.RAWDecodeResult?
 
         if FullScreenImageCache.isRawFile(request.imageURL) {
-            base = await DevelopSourceDecodeService.shared.loadRAWPreviewSource(
+            rawDecodeResult = await DevelopSourceDecodeService.shared.loadRAWPreviewSource(
                 from: request.imageURL,
                 maxPixelSize: request.maxPixelSize,
                 decodeProfile: request.settings?.rawDecodeProfile
             )
-            isRawDecode = base != nil
+            base = rawDecodeResult?.image
             if base == nil,
                let embedded = await FullScreenImageCache.extractEmbeddedPreviewOffPool(
                    from: request.imageURL
@@ -146,16 +146,18 @@ actor CleanFeedBrowseRenderService {
         guard !Task.isCancelled, let base else { return nil }
 
         var effectiveSettings = request.settings
-        if isRawDecode {
-            // Flat RAW decode carries EDR headroom even when no user edits are present.
+        if let rawDecodeResult {
+            // Flat RAW decode carries EDR headroom and camera as-shot WB even when no user edits are present.
             var settings = effectiveSettings ?? CameraRawSettings()
             settings.sourceHasHDRHeadroom = true
+            settings.asShotNeutralTemperature = Double(rawDecodeResult.neutralTemperature)
+            settings.asShotNeutralTint = Double(rawDecodeResult.neutralTint)
             effectiveSettings = settings
         }
 
         // Edit in the display frame like Develop, export and full screen, so watermarks
         // stay upright on sidecar-rotated files.
-        let processed = FullScreenImageCache.applyEditsInDisplayFrame(
+        let processed = await FullScreenImageCache.applyEditsInDisplayFrameAsync(
             to: base,
             settings: effectiveSettings,
             fileOrientation: fileOrientation,

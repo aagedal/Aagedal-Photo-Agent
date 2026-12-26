@@ -23,10 +23,17 @@ nonisolated final class MetalPipelineStateCache: @unchecked Sendable {
         let pixelFormat: UInt
     }
 
+    private struct CIContextKey: Hashable {
+        let registryID: UInt64
+        let purpose: String
+        let cacheIntermediates: Bool
+    }
+
     private let lock = NSLock()
     private var libraries: [UInt64: MTLLibrary] = [:]
     private var computeStates: [ComputeKey: MTLComputePipelineState] = [:]
     private var renderStates: [RenderKey: MTLRenderPipelineState] = [:]
+    private var ciContexts: [CIContextKey: CIContext] = [:]
     private var prewarmedDeviceIDs: Set<UInt64> = []
     private var inFlightPrewarmDeviceIDs: Set<UInt64> = []
 
@@ -157,6 +164,36 @@ nonisolated final class MetalPipelineStateCache: @unchecked Sendable {
             if let existing = renderStates[key] { return existing }
             renderStates[key] = state
             return state
+        }
+    }
+
+    /// Pools thread-safe `CIContext(mtlDevice:)` instances per device/purpose so creating live,
+    /// Clean Feed, export, and test `MetalEditPipeline`s does not multiply Core Image Metal
+    /// shader caches (`MDB_MAP_FULL`).
+    func ciContext(
+        device: MTLDevice,
+        purpose: String,
+        workingFormat: CIFormat,
+        workingColorSpace: CGColorSpace,
+        cacheIntermediates: Bool
+    ) -> CIContext {
+        let key = CIContextKey(
+            registryID: device.registryID,
+            purpose: purpose,
+            cacheIntermediates: cacheIntermediates
+        )
+        if let cached = lock.withLock({ ciContexts[key] }) {
+            return cached
+        }
+        let created = CIContext(mtlDevice: device, options: [
+            .workingFormat: workingFormat,
+            .workingColorSpace: workingColorSpace,
+            .cacheIntermediates: cacheIntermediates,
+        ])
+        return lock.withLock {
+            if let existing = ciContexts[key] { return existing }
+            ciContexts[key] = created
+            return created
         }
     }
 }
@@ -1736,6 +1773,9 @@ final class MetalEditPipeline: @unchecked Sendable {
     }
 
     nonisolated private static let maxMasks = DevelopLayerLimits.maxEnabledMasks
+    /// One extra slot beyond `maxMasks` holds a hovered/overlaid muted mask without evicting
+    /// the 16th enabled mask (e.g. an Anonymizer redaction mask). 17 × 120 B = 2040 B <= 4096 B.
+    nonisolated private static let maxMaskBufferSlots = maxMasks + 1
     /// Max simultaneous 3D color LUT slots packed into the shared 2D-array texture. Decoupled
     /// from `maxMasks` so raising the mask limit to 16 doesn't double unused LUT VRAM.
     nonisolated static let maxColorLUTs = 4
@@ -1856,8 +1896,39 @@ final class MetalEditPipeline: @unchecked Sendable {
 
     /// Fixed 33³ LUT slots packed as `[mask slot × 33 blue slices]`. Identity data occupies
     /// slots without a valid imported cube, so malformed/missing LUTs safely no-op.
-    nonisolated private let colorLUTTextureHandle: StableMetalHandle<MTLTexture>
-    var colorLUTTexture: MTLTexture { colorLUTTextureHandle.resource }
+    /// 3-slot ring buffer of 3D color LUT texture arrays (4 slots × 33×33×33 RGBA16F).
+    /// Rotating slots on every LUT change prevents CPU `replace(region:)` writes from racing
+    /// in-flight live preview and scope GPU frames.
+    nonisolated private let colorLUTTextureRing: LUTTextureRingBuffer
+    var colorLUTTexture: MTLTexture { colorLUTTextureRing.activeTexture }
+
+    /// Process-wide cache of parsed & resampled `.cube` payloads keyed by data so switching
+    /// between LUT-graded photos or re-entering Develop avoids re-parsing on `@MainActor`.
+    nonisolated private static let sharedParsedColorLUTCache = ParsedColorLUTCache()
+
+    nonisolated private final class ParsedColorLUTCache: @unchecked Sendable {
+        private let lock = NSLock()
+        private var entries: [Data: (parsed: ParsedCubeLUT, halfSlices: [[UInt16]])] = [:]
+        private var order: [Data] = []
+        private let capacity = 32
+
+        func entry(for data: Data) -> (parsed: ParsedCubeLUT, halfSlices: [[UInt16]])? {
+            lock.withLock { entries[data] }
+        }
+
+        func insert(_ value: (parsed: ParsedCubeLUT, halfSlices: [[UInt16]]), for data: Data) {
+            lock.withLock {
+                if entries[data] == nil {
+                    order.append(data)
+                    while order.count > capacity {
+                        let evicted = order.removeFirst()
+                        entries.removeValue(forKey: evicted)
+                    }
+                }
+                entries[data] = value
+            }
+        }
+    }
     nonisolated private static let colorSpace = CGColorSpace(name: CGColorSpace.extendedLinearSRGB)!
 
     /// Dedicated serialized owner for export rendering. The public `MetalEditPipeline` static
@@ -1993,7 +2064,6 @@ final class MetalEditPipeline: @unchecked Sendable {
     nonisolated private final class AuxiliaryCIContextStore: @unchecked Sendable {
         private let lock = NSLock()
         private var precache: CIContext?
-        private var wb: CIContext?
 
         func precacheContext(create: () -> CIContext) -> CIContext {
             if let existing = lock.withLock({ precache }) { return existing }
@@ -2005,48 +2075,27 @@ final class MetalEditPipeline: @unchecked Sendable {
             }
         }
 
-        func wbContext(create: () -> CIContext) -> CIContext {
-            if let existing = lock.withLock({ wb }) { return existing }
-            let created = create()
-            return lock.withLock {
-                if let existing = wb { return existing }
-                wb = created
-                return created
-            }
-        }
-
         func clearCaches() {
-            let (precacheContext, wbContext) = lock.withLock { (precache, wb) }
+            let precacheContext = lock.withLock { precache }
             precacheContext?.clearCaches()
-            wbContext?.clearCaches()
         }
     }
 
     private let ciContext: CIContext
     private let auxiliaryCIContexts = AuxiliaryCIContextStore()
 
-    /// Dedicated CIContext for background adjacent-image precaching so slow background RAW
-    /// demosaics never lock-contend with foreground `makeSourceTexture` uploads. Created
-    /// lazily off-main on first precache use instead of blocking MainActor in `init`.
+    /// Dedicated pooled CIContext for background adjacent-image precaching so slow background RAW
+    /// demosaics never lock-contend with foreground `makeSourceTexture` uploads while avoiding
+    /// per-instance Metal shader cache churn.
     nonisolated private var precacheCIContext: CIContext {
         auxiliaryCIContexts.precacheContext {
-            CIContext(mtlDevice: device, options: [
-                .workingFormat: CIFormat.RGBAh,
-                .workingColorSpace: Self.colorSpace,
-                .cacheIntermediates: false,
-            ])
-        }
-    }
-
-    /// Separate lightweight CIContext for white balance 1×1 pixel renders. Created lazily
-    /// (typically during the detached `warmupCIContext()` task) so `init` doesn't pay for
-    /// extra `CIContext` setup synchronously on MainActor.
-    nonisolated private var wbCIContext: CIContext {
-        auxiliaryCIContexts.wbContext {
-            CIContext(mtlDevice: device, options: [
-                .workingFormat: CIFormat.RGBAf,
-                .workingColorSpace: Self.colorSpace,
-            ])
+            MetalPipelineStateCache.shared.ciContext(
+                device: device,
+                purpose: "precache",
+                workingFormat: .RGBAh,
+                workingColorSpace: Self.colorSpace,
+                cacheIntermediates: false
+            )
         }
     }
 
@@ -2173,22 +2222,25 @@ final class MetalEditPipeline: @unchecked Sendable {
             functionName: "blurLuminanceMatte1D"
         )
 
-        var ciOptions: [CIContextOption: Any] = [
-            .workingFormat: CIFormat.RGBAh,
-            .workingColorSpace: Self.colorSpace,
-        ]
+        let contextPurpose: String
         if case .offscreenRenderQueue = stateExecutor {
-            // Export renders are one-off per image: cached intermediates are never reused by the
-            // next image and would otherwise accumulate in this process-lifetime context.
-            ciOptions[.cacheIntermediates] = false
+            contextPurpose = "offscreen"
+        } else {
+            contextPurpose = "live"
         }
-        self.ciContext = CIContext(mtlDevice: device, options: ciOptions)
+        self.ciContext = MetalPipelineStateCache.shared.ciContext(
+            device: device,
+            purpose: contextPurpose,
+            workingFormat: .RGBAh,
+            workingColorSpace: Self.colorSpace,
+            cacheIntermediates: false
+        )
         self.paramsBufferHandle = StableMetalHandle(resource: device.makeBuffer(
             length: MemoryLayout<EditParams>.stride,
             options: .storageModeShared
         ))
         self.maskBufferHandle = StableMetalHandle(resource: device.makeBuffer(
-            length: MemoryLayout<MaskParams>.stride * Self.maxMasks,
+            length: MemoryLayout<MaskParams>.stride * Self.maxMaskBufferSlots,
             options: .storageModeShared
         ))
         self.hslBufferHandle = StableMetalHandle(resource: device.makeBuffer(
@@ -2285,11 +2337,16 @@ final class MetalEditPipeline: @unchecked Sendable {
         colorDesc.arrayLength = Self.maxColorLUTs * Self.colorLUTSize
         colorDesc.usage = .shaderRead
         colorDesc.storageMode = .shared
-        guard let colorTexture = device.makeTexture(descriptor: colorDesc) else { return nil }
-        self.colorLUTTextureHandle = StableMetalHandle(resource: colorTexture)
-        for slot in 0..<Self.maxColorLUTs {
-            uploadIdentityColorLUT(slot: slot)
+        var colorSlots: [MTLTexture] = []
+        colorSlots.reserveCapacity(3)
+        for _ in 0..<3 {
+            guard let tex = device.makeTexture(descriptor: colorDesc) else { return nil }
+            for slot in 0..<Self.maxColorLUTs {
+                Self.writeIdentityColorLUT(into: tex, slot: slot)
+            }
+            colorSlots.append(tex)
         }
+        self.colorLUTTextureRing = LUTTextureRingBuffer(slots: colorSlots)
         // Only live foreground engines that actually precache adjacent images should claim a
         // `.developSpeculative` budget share; Clean Feed and offscreen engines never fill it.
         if case .offscreenRenderQueue = stateExecutor { return }
@@ -2484,7 +2541,7 @@ final class MetalEditPipeline: @unchecked Sendable {
         return slices
     }()
 
-    nonisolated private func uploadIdentityColorLUT(slot: Int) {
+    nonisolated private static func writeIdentityColorLUT(into texture: MTLTexture, slot: Int) {
         let size = Self.colorLUTSize
         let slices = Self.identityColorLUTSliceHalfs
         let bytesPerRow = size * 4 * MemoryLayout<UInt16>.size
@@ -2492,7 +2549,7 @@ final class MetalEditPipeline: @unchecked Sendable {
         for blue in 0..<size {
             slices[blue].withUnsafeBytes { raw in
                 guard let base = raw.baseAddress else { return }
-                colorLUTTextureHandle.resource.replace(
+                texture.replace(
                     region: MTLRegionMake2D(0, 0, size, size),
                     mipmapLevel: 0,
                     slice: slot * size + blue,
@@ -2504,7 +2561,8 @@ final class MetalEditPipeline: @unchecked Sendable {
         }
     }
 
-    /// Parses/resamples only changed `.cube` payloads and packs them into `0..<maxColorLUTs`.
+    /// Parses/resamples only changed `.cube` payloads and packs them into `0..<maxColorLUTs`
+    /// in the next ring-buffer texture so in-flight GPU frames never race CPU writes.
     /// Returns a mapping from mask-buffer index → allocated LUT slot. Invalid data becomes
     /// identity; the UI reports validation errors before committing imports, but this defensive
     /// fallback also protects hand-edited XMP.
@@ -2519,35 +2577,50 @@ final class MetalEditPipeline: @unchecked Sendable {
                 slotData[nextSlot] = mask.colorTransform?.lutData
                 nextSlot += 1
             }
+            let anyChanged = (0..<Self.maxColorLUTs).contains { slotData[$0] != cacheState.lastBuiltColorLUTData[$0] }
+            guard anyChanged else { return slotByMaskIndex }
+
             var lutsInUse = Set<Data>()
+            var resolvedEntries: [(parsed: ParsedCubeLUT, halfSlices: [[UInt16]])?] = Array(
+                repeating: nil, count: Self.maxColorLUTs
+            )
             for slot in 0..<Self.maxColorLUTs {
                 let data = slotData[slot]
                 if let data { lutsInUse.insert(data) }
-                guard data != cacheState.lastBuiltColorLUTData[slot] else { continue }
                 cacheState.lastBuiltColorLUTData[slot] = data
                 cacheState.parsedColorLUTs[slot] = nil
-                guard let data else {
-                    uploadIdentityColorLUT(slot: slot)
-                    continue
-                }
-                let entry: (parsed: ParsedCubeLUT, halfSlices: [[UInt16]])
-                if let cached = cacheState.colorLUTsByData[data] {
-                    entry = cached
+                guard let data else { continue }
+                if let cached = cacheState.colorLUTsByData[data] ?? Self.sharedParsedColorLUTCache.entry(for: data) {
+                    cacheState.colorLUTsByData[data] = cached
+                    cacheState.parsedColorLUTs[slot] = cached.parsed
+                    resolvedEntries[slot] = cached
                 } else {
                     do {
                         let parsed = try CubeLUTParser.parse(data)
-                        entry = (parsed, parsed.resampledSlices(size: Self.colorLUTSize).map(Self.floatsToHalfs))
-                        cacheState.colorLUTsByData[data] = entry
+                        let built: (parsed: ParsedCubeLUT, halfSlices: [[UInt16]]) = (
+                            parsed: parsed,
+                            halfSlices: parsed.resampledSlices(size: Self.colorLUTSize).map(Self.floatsToHalfs)
+                        )
+                        cacheState.colorLUTsByData[data] = built
+                        Self.sharedParsedColorLUTCache.insert(built, for: data)
+                        cacheState.parsedColorLUTs[slot] = built.parsed
+                        resolvedEntries[slot] = built
                     } catch {
                         metalPipelineLog.error("Invalid color LUT in slot \(slot): \(error.localizedDescription)")
-                        uploadIdentityColorLUT(slot: slot)
-                        continue
                     }
                 }
-                cacheState.parsedColorLUTs[slot] = entry.parsed
+            }
+
+            let nextRingSlot = colorLUTTextureRing.nextWritableSlot()
+            let targetTexture = nextRingSlot.texture
+            for slot in 0..<Self.maxColorLUTs {
+                guard let entry = resolvedEntries[slot] else {
+                    Self.writeIdentityColorLUT(into: targetTexture, slot: slot)
+                    continue
+                }
                 for (blue, halfSlice) in entry.halfSlices.enumerated() {
                     var halfs = halfSlice
-                    colorLUTTextureHandle.resource.replace(
+                    targetTexture.replace(
                         region: MTLRegionMake2D(0, 0, Self.colorLUTSize, Self.colorLUTSize),
                         mipmapLevel: 0,
                         slice: slot * Self.colorLUTSize + blue,
@@ -2558,6 +2631,7 @@ final class MetalEditPipeline: @unchecked Sendable {
                     )
                 }
             }
+            colorLUTTextureRing.publish(slotIndex: nextRingSlot.index)
             cacheState.colorLUTsByData = cacheState.colorLUTsByData.filter { lutsInUse.contains($0.key) }
             return slotByMaskIndex
         }
@@ -2766,18 +2840,19 @@ final class MetalEditPipeline: @unchecked Sendable {
         // exact full-frame coverage (2).
         let allDisplayMasks = displaySettings.localAdjustments ?? []
         let enabledMasks = allDisplayMasks.filter { $0.enabled }
-        var masks = enabledMasks
-        // A muted mask normally has no GPU slot. Include the hovered/persistent overlay target
-        // solely for coverage visualization, while keeping it out of the processing-order map
-        // below so its adjustments remain muted. Put it first so it remains previewable at the limit.
+        var masks = Array(enabledMasks.prefix(Self.maxMasks))
+        // A muted mask normally has no GPU slot. Append the hovered/persistent overlay target
+        // in the dedicated extra buffer slot (`maxMasks`) so visualizing it never evicts the
+        // 16th enabled mask (including Anonymizer redaction masks), while keeping it out of
+        // `enabledMaskIndexByID` so its adjustments remain muted.
         let overlayVisualizationID = liveState.maskMattePreviewMaskID
             ?? (liveState.maskOverlayModeOverride != 0 ? liveState.maskOverlayMaskID : nil)
         if let previewID = overlayVisualizationID,
            !masks.contains(where: { $0.id == previewID }),
            let previewMask = allDisplayMasks.first(where: { $0.id == previewID }) {
-            masks.insert(previewMask, at: 0)
+            masks.append(previewMask)
         }
-        let maskCount = min(masks.count, Self.maxMasks)
+        let maskCount = min(masks.count, Self.maxMaskBufferSlots)
         params.maskCount = UInt32(maskCount)
         let activeMasksSlice = Array(masks.prefix(maskCount))
         let lutSlotByMaskIndex = refreshColorLUTs(activeMasksSlice)
@@ -2801,7 +2876,7 @@ final class MetalEditPipeline: @unchecked Sendable {
         var luminanceFeatherMasks: [Int: LuminanceRangeMask] = [:]
         var maskRedact: [Int: RedactParameters] = [:]
         if maskCount > 0, let maskBuf = maskBufferHandle.resource {
-            let maskPtr = maskBuf.contents().bindMemory(to: MaskParams.self, capacity: Self.maxMasks)
+            let maskPtr = maskBuf.contents().bindMemory(to: MaskParams.self, capacity: Self.maxMaskBufferSlots)
             for i in 0..<maskCount {
                 let mask = masks[i]
                 let shape = mask.resolvedMaskShape(in: allDisplayMasks)
@@ -4296,7 +4371,7 @@ final class MetalEditPipeline: @unchecked Sendable {
         encoder.setTexture(lutTextureRing.activeTexture, index: 2)
         encoder.setTexture(brushAlphaTexture ?? emptyBrushAlphaHandle.resource, index: 3)
         encoder.setTexture(watermarkTexture ?? emptyWatermarkTextureHandle.resource, index: 4)
-        encoder.setTexture(colorLUTTextureHandle.resource, index: 5)
+        encoder.setTexture(colorLUTTextureRing.activeTexture, index: 5)
         encoder.setBytes(&passParams, length: MemoryLayout<EditParams>.stride, index: 0)
         // Snapshot small uniform buffers inline via `setBytes` (Metal limit: 4096 B) so 120 Hz
         // slider updates on `.storageModeShared` buffers never race in-flight GPU frames.
@@ -4933,15 +5008,14 @@ final class MetalEditPipeline: @unchecked Sendable {
         return commandBuffer.status == .completed
     }
 
-    /// Fast GPU snapshot directly from the already-uploaded `sourceTexture` and live `paramsBuffer`
-    /// for interactive Develop comparison rendering, avoiding Core Image re-upload and per-frame
-    /// texture reallocation. Preserves the live MTKView's stored viewport state untouched.
-    nonisolated func renderLiveSnapshotCGImage(
+    /// Encodes a live snapshot onto `commandQueue` without blocking the caller, returning the
+    /// committed command buffer and target texture for synchronous or off-main readback.
+    nonisolated private func encodeLiveSnapshot(
         crop: CameraRawCrop?,
         exifOrientation: Int,
         maxLongEdge: Int,
-        isHDR: Bool
-    ) -> CGImage? {
+        dedicatedTexture: Bool
+    ) -> (commandBuffer: MTLCommandBuffer, texture: MTLTexture, width: Int, height: Int)? {
         preconditionOnStateExecutor()
         guard let source = sourceTexture,
               let buffer = paramsBufferHandle.resource,
@@ -4973,12 +5047,8 @@ final class MetalEditPipeline: @unchecked Sendable {
         let outputWidth = max(1, Int((rawW * downscale).rounded()))
         let outputHeight = max(1, Int((rawH * downscale).rounded()))
 
-        let outTexture: MTLTexture? = updateRenderScratchState { state in
-            if let existing = state.comparisonSnapshot,
-               existing.width == outputWidth,
-               existing.height == outputHeight {
-                return existing
-            }
+        let outTexture: MTLTexture?
+        if dedicatedTexture {
             let desc = MTLTextureDescriptor.texture2DDescriptor(
                 pixelFormat: .rgba16Float,
                 width: outputWidth,
@@ -4987,9 +5057,26 @@ final class MetalEditPipeline: @unchecked Sendable {
             )
             desc.usage = [.shaderRead, .shaderWrite]
             desc.storageMode = .shared
-            let created = device.makeTexture(descriptor: desc)
-            state.comparisonSnapshot = created
-            return created
+            outTexture = device.makeTexture(descriptor: desc)
+        } else {
+            outTexture = updateRenderScratchState { state in
+                if let existing = state.comparisonSnapshot,
+                   existing.width == outputWidth,
+                   existing.height == outputHeight {
+                    return existing
+                }
+                let desc = MTLTextureDescriptor.texture2DDescriptor(
+                    pixelFormat: .rgba16Float,
+                    width: outputWidth,
+                    height: outputHeight,
+                    mipmapped: false
+                )
+                desc.usage = [.shaderRead, .shaderWrite]
+                desc.storageMode = .shared
+                let created = device.makeTexture(descriptor: desc)
+                state.comparisonSnapshot = created
+                return created
+            }
         }
         guard let outTexture,
               let commandBuffer = commandQueue.makeCommandBuffer() else { return nil }
@@ -5031,18 +5118,41 @@ final class MetalEditPipeline: @unchecked Sendable {
             snapshotParams.watermarkFrame = 0
         }
 
+        // Recompute watermark half-extents for the snapshot's output aspect when cropped while
+        // the live preview is currently uncropped; `encodeEditPass` snapshots the buffer inline
+        // via `setBytes`, so restoring immediately after encoding keeps live preview intact.
+        let snapshotWatermarkSize = MTLSize(width: outputWidth, height: outputHeight, depth: 1)
+        let savedWatermarkSize = cachedWatermarkImageSize
+        let needsTemporaryWatermarkResize = displayCrop != nil
+            && !activeDisplayWatermarkLayers.isEmpty
+            && (savedWatermarkSize.width != outputWidth || savedWatermarkSize.height != outputHeight)
+        if needsTemporaryWatermarkResize {
+            _ = refreshWatermarkParams(activeDisplayWatermarkLayers, imageSize: snapshotWatermarkSize)
+        }
+        defer {
+            if needsTemporaryWatermarkResize {
+                _ = refreshWatermarkParams(activeDisplayWatermarkLayers, imageSize: savedWatermarkSize)
+            }
+        }
+
         guard encodeRenderGraph(
             source: source,
             destination: outTexture,
             baseParams: snapshotParams,
             workingInOutputFrame: displayCrop != nil,
             commandBuffer: commandBuffer,
-            reuseIntermediates: true
+            reuseIntermediates: !dedicatedTexture
         ) else { return nil }
         commandBuffer.commit()
-        commandBuffer.waitUntilCompleted()
-        guard commandBuffer.status == .completed else { return nil }
+        return (commandBuffer, outTexture, outputWidth, outputHeight)
+    }
 
+    nonisolated private static func materializeSnapshotCGImage(
+        from outTexture: MTLTexture,
+        width outputWidth: Int,
+        height outputHeight: Int,
+        isHDR: Bool
+    ) -> CGImage? {
         let bytesPerRow = outputWidth * 8
         let byteCount = bytesPerRow * outputHeight
         var pixelData = Data(count: byteCount)
@@ -5100,6 +5210,69 @@ final class MetalEditPipeline: @unchecked Sendable {
             return CGImageCreateCopyWithContentHeadroom(peakHeadroom, cgImage) ?? cgImage
         }
         return cgImage
+    }
+
+    /// Fast GPU snapshot directly from the already-uploaded `sourceTexture` and live `paramsBuffer`
+    /// for interactive Develop comparison rendering, avoiding Core Image re-upload and per-frame
+    /// texture reallocation. Preserves the live MTKView's stored viewport state untouched.
+    nonisolated func renderLiveSnapshotCGImage(
+        crop: CameraRawCrop?,
+        exifOrientation: Int,
+        maxLongEdge: Int,
+        isHDR: Bool
+    ) -> CGImage? {
+        guard let encoded = encodeLiveSnapshot(
+            crop: crop,
+            exifOrientation: exifOrientation,
+            maxLongEdge: maxLongEdge,
+            dedicatedTexture: false
+        ) else { return nil }
+        encoded.commandBuffer.waitUntilCompleted()
+        guard encoded.commandBuffer.status == .completed else { return nil }
+        return Self.materializeSnapshotCGImage(
+            from: encoded.texture,
+            width: encoded.width,
+            height: encoded.height,
+            isHDR: isHDR
+        )
+    }
+
+    /// Encodes the live snapshot on the state executor, then awaits GPU completion and performs
+    /// texture readback + peak-headroom scanning off the main thread so interactive Develop Compare
+    /// drags never block `@MainActor`.
+    nonisolated func renderLiveSnapshotCGImageAsync(
+        crop: CameraRawCrop?,
+        exifOrientation: Int,
+        maxLongEdge: Int,
+        isHDR: Bool
+    ) async -> CGImage? {
+        guard let encoded = encodeLiveSnapshot(
+            crop: crop,
+            exifOrientation: exifOrientation,
+            maxLongEdge: maxLongEdge,
+            dedicatedTexture: true
+        ) else { return nil }
+        let commandBuffer = encoded.commandBuffer
+        let texture = encoded.texture
+        let width = encoded.width
+        let height = encoded.height
+        return await withCheckedContinuation { continuation in
+            commandBuffer.addCompletedHandler { completed in
+                guard completed.status == .completed else {
+                    continuation.resume(returning: nil)
+                    return
+                }
+                DispatchQueue.global(qos: .userInitiated).async {
+                    let image = Self.materializeSnapshotCGImage(
+                        from: texture,
+                        width: width,
+                        height: height,
+                        isHDR: isHDR
+                    )
+                    continuation.resume(returning: image)
+                }
+            }
+        }
     }
 
     nonisolated private func encodeLiveFrame(
@@ -6330,6 +6503,20 @@ final class MetalLivePreviewPipeline {
         isHDR: Bool
     ) -> CGImage? {
         engine.renderLiveSnapshotCGImage(
+            crop: crop,
+            exifOrientation: exifOrientation,
+            maxLongEdge: maxLongEdge,
+            isHDR: isHDR
+        )
+    }
+
+    func renderLiveSnapshotCGImageAsync(
+        crop: CameraRawCrop?,
+        exifOrientation: Int,
+        maxLongEdge: Int,
+        isHDR: Bool
+    ) async -> CGImage? {
+        await engine.renderLiveSnapshotCGImageAsync(
             crop: crop,
             exifOrientation: exifOrientation,
             maxLongEdge: maxLongEdge,

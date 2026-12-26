@@ -109,7 +109,8 @@ nonisolated enum RAWSourceDecoder {
 
     static func decode(_ filter: CIRAWFilter, draftMode: Bool, maxPixelSize: CGFloat?,
                        nativeLongestSide: CGFloat?, profile: RAWDecodeProfile,
-                       decoderPreference: RAWDecoderVersionPreference) -> Result? {
+                       decoderPreference: RAWDecoderVersionPreference,
+                       extendedDynamicRangeAmount: Float = 2.0) -> Result? {
         guard !Task.isCancelled else { return nil }
         let supported = filter.supportedDecoderVersions
         let candidateRawValues = decoderPreference.orderedCandidateDecoders(in: supported.map(\.rawValue))
@@ -138,8 +139,9 @@ nonisolated enum RAWSourceDecoder {
                 // caps the final bitmap to `maxPixelSize`).
                 filter.scaleFactor = min(1.0, Float((maxPixelSize * 1.04) / longestSide))
             }
-            // Scene-referred highlight recovery is retained regardless of SDR output mode.
-            filter.extendedDynamicRangeAmount = 2.0
+            // Scene-referred highlight recovery is retained for edit pipelines (`2.0`);
+            // unedited SDR fallback decodes pass `0.0` so highlights stay SDR-tonemapped.
+            filter.extendedDynamicRangeAmount = extendedDynamicRangeAmount
             let temperature = filter.neutralTemperature
             let tint = filter.neutralTint
             guard temperature.isFinite, temperature > 0, tint.isFinite,
