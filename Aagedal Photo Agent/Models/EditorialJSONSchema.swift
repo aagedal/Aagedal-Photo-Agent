@@ -69,9 +69,9 @@ nonisolated enum EditorialJSONSchemaError: Error, Equatable, LocalizedError, Sen
             "The file is damaged or isn't a Photo Agent file."
         case .missingOrInvalidSchemaVersion:
             "The file is damaged or isn't a Photo Agent file."
-        case .unsupportedOlderSchema(let document, let found, let supported):
+        case .unsupportedOlderSchema(let document, let found, _):
             "The \(document) was saved in an old format (\(found)) that this version of Photo Agent can't update."
-        case .newerSchemaRequiresReadOnly(let document, let found, let supported):
+        case .newerSchemaRequiresReadOnly(let document, let found, _):
             "The \(document) was saved by a newer version of Photo Agent (format \(found)). Update Photo Agent to change it."
         }
     }

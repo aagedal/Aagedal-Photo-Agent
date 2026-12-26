@@ -587,8 +587,8 @@ private struct BrowserPaneTab: View {
                 }
             }
         }
-        .onGeometryChange(for: KeyedGeometryFrame<BrowserPaneID>.self) {
-            KeyedGeometryFrame(key: id, frame: $0.frame(in: .global))
+        .onGeometryChange(for: KeyedGeometryFrame<BrowserPaneID>.self) { [paneID = id] proxy in
+            KeyedGeometryFrame(key: paneID, frame: proxy.frame(in: .global))
         } action: {
             context.drag.tabFrames[$0.key] = $0.frame
         }

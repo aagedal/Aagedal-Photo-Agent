@@ -51,7 +51,7 @@ nonisolated enum FolderOutsideDragPolicy {
 /// in-app moves working (the row's `FolderDropDelegate` still receives a file URL) and refuses
 /// `.outsideApplication` while the folder holds — or may hold — redacted photos.
 @MainActor
-final class FolderRowDragSource: NSObject, @preconcurrency NSDraggingSource {
+final class FolderRowDragSource: NSObject, NSDraggingSource {
     /// Recent on-disk scan results, so a drag refused while "checking" works on the next try.
     private static var scanCache: [URL: (result: FolderRedactionScanner.Result, date: Date)] = [:]
     private static let scanCacheLifetime: TimeInterval = 60

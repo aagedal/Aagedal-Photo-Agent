@@ -76,7 +76,7 @@ nonisolated final class MetalPipelineStateCache: @unchecked Sendable {
         }
         guard shouldRun else { return }
         defer {
-            lock.withLock {
+            _ = lock.withLock {
                 inFlightPrewarmDeviceIDs.remove(id)
             }
         }
@@ -91,7 +91,7 @@ nonisolated final class MetalPipelineStateCache: @unchecked Sendable {
             pixelFormat: .bgra8Unorm
         )
         MetalEditPipeline.prewarmStaticTables()
-        lock.withLock {
+        _ = lock.withLock {
             prewarmedDeviceIDs.insert(id)
         }
     }
@@ -5253,7 +5253,7 @@ final class MetalEditPipeline: @unchecked Sendable {
             dedicatedTexture: true
         ) else { return nil }
         let commandBuffer = encoded.commandBuffer
-        let texture = encoded.texture
+        let textureHandle = StableMetalHandle(resource: encoded.texture)
         let width = encoded.width
         let height = encoded.height
         return await withCheckedContinuation { continuation in
@@ -5264,7 +5264,7 @@ final class MetalEditPipeline: @unchecked Sendable {
                 }
                 DispatchQueue.global(qos: .userInitiated).async {
                     let image = Self.materializeSnapshotCGImage(
-                        from: texture,
+                        from: textureHandle.resource,
                         width: width,
                         height: height,
                         isHDR: isHDR

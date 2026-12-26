@@ -26,7 +26,7 @@ nonisolated enum AutomationNativeInvocationChannel {
         let written = confstr(_CS_DARWIN_USER_TEMP_DIR, &buffer, buffer.count)
         let candidateBase: URL
         if written > 1, written <= buffer.count {
-            let raw = String(cString: buffer)
+            let raw = String(decoding: buffer.prefix { $0 != 0 }.map(UInt8.init(bitPattern:)), as: UTF8.self)
             candidateBase = URL(fileURLWithPath: raw, isDirectory: true)
                 .resolvingSymlinksInPath()
                 .standardizedFileURL

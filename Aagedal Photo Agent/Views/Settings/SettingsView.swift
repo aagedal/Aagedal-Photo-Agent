@@ -1,9 +1,28 @@
 import SwiftUI
 
+struct OpenSettingsDestinationAction: Equatable {
+    private let ownerID: ObjectIdentifier
+    private let action: @MainActor (SettingsDestination) -> Void
+
+    init(owner: AnyObject, action: @escaping @MainActor (SettingsDestination) -> Void) {
+        self.ownerID = ObjectIdentifier(owner)
+        self.action = action
+    }
+
+    @MainActor
+    func callAsFunction(_ destination: SettingsDestination) {
+        action(destination)
+    }
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.ownerID == rhs.ownerID
+    }
+}
+
 extension EnvironmentValues {
     /// Opens Settings at a pane. Provided by the main window; nil elsewhere, where callers
     /// omit their "Open Settings" buttons.
-    @Entry var openSettingsDestination: (@MainActor (SettingsDestination) -> Void)? = nil
+    @Entry var openSettingsDestination: OpenSettingsDestinationAction? = nil
 }
 import AppKit
 import UniformTypeIdentifiers

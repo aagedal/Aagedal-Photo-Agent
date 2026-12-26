@@ -195,7 +195,7 @@ actor DevelopSourceDecodeService {
 
         guard !Task.isCancelled, let image = NSImage(contentsOf: url) else { return nil }
         let ciImage = image.tiffRepresentation.flatMap { CIImage(data: $0) }
-        let fileOrientation = await orientationReader(url)
+        let fileOrientation = orientationReader(url)
         let oriented = Self.orientedToTarget(
             ciImage: ciImage,
             nsImage: nil,
