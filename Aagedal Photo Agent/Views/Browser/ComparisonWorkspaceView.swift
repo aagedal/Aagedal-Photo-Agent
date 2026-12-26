@@ -115,7 +115,8 @@ struct ComparisonWorkspaceView: View {
 
     private var liveSourceIdentity: String? {
         guard let liveSource else { return nil }
-        return "\(liveSource.source.revision.canonicalURL.path)|\(liveSource.source.representation.renderToken)"
+        let token = liveSource.source.representation.renderToken.map { "token:\($0)" } ?? "original"
+        return "\(liveSource.source.revision.canonicalURL.path)|\(token)"
     }
 
     private var sourceInput: ComparisonWorkspaceSourceInput {
@@ -1040,7 +1041,7 @@ private struct ComparisonImagePane: View {
     @State private var dragStart: ViewportState?
     @State private var magnifyStart: ViewportState?
     @State private var inputBox = ComparisonPaneInputBox()
-    @State private var scrollEventMonitor: Any?
+    @State private var scrollEventMonitor = LocalEventMonitorBox()
     @State private var inputWindow = WorkspaceEventWindowReference()
 
     var body: some View {
@@ -1201,10 +1202,10 @@ private struct ComparisonImagePane: View {
     }
 
     private func installScrollEventMonitor() {
-        guard scrollEventMonitor == nil else { return }
-        let box = inputBox
-        scrollEventMonitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { event in
-            guard inputWindow.ownsEvent(in: event.window),
+        let inputWindow = self.inputWindow
+        scrollEventMonitor.handler = { [weak inputBox] event in
+            guard let box = inputBox,
+                  inputWindow.ownsEvent(in: event.window),
                   let pointerLocation = box.pointerLocation,
                   let geometry = box.latestGeometry,
                   let viewport = box.latestViewport else { return event }
@@ -1222,14 +1223,13 @@ private struct ComparisonImagePane: View {
             )
             return nil
         }
+        scrollEventMonitor.installIfNeeded(matching: .scrollWheel)
     }
 
     private func removeScrollEventMonitor() {
         inputBox.onFocus = nil
         inputBox.onViewportChange = nil
-        guard let scrollEventMonitor else { return }
-        NSEvent.removeMonitor(scrollEventMonitor)
-        self.scrollEventMonitor = nil
+        scrollEventMonitor.remove()
     }
 }
 
@@ -1254,7 +1254,7 @@ private struct WipeComparisonPane: View {
     @State private var dragStart: ViewportState?
     @State private var magnifyStart: ViewportState?
     @State private var inputBox = ComparisonOverlayInputBox()
-    @State private var scrollEventMonitor: Any?
+    @State private var scrollEventMonitor = LocalEventMonitorBox()
     @State private var inputWindow = WorkspaceEventWindowReference()
 
     var body: some View {
@@ -1494,10 +1494,10 @@ private struct WipeComparisonPane: View {
     }
 
     private func installScrollEventMonitor() {
-        guard scrollEventMonitor == nil else { return }
-        let box = inputBox
-        scrollEventMonitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { event in
-            guard inputWindow.ownsEvent(in: event.window),
+        let inputWindow = self.inputWindow
+        scrollEventMonitor.handler = { [weak inputBox] event in
+            guard let box = inputBox,
+                  inputWindow.ownsEvent(in: event.window),
                   let pointerLocation = box.pointerLocation,
                   let geometry = box.latestGeometries[box.latestFocusedPane],
                   let viewport = box.latestViewports[box.latestFocusedPane] else { return event }
@@ -1515,13 +1515,12 @@ private struct WipeComparisonPane: View {
             )
             return nil
         }
+        scrollEventMonitor.installIfNeeded(matching: .scrollWheel)
     }
 
     private func removeScrollEventMonitor() {
         inputBox.onViewportChange = nil
-        guard let scrollEventMonitor else { return }
-        NSEvent.removeMonitor(scrollEventMonitor)
-        self.scrollEventMonitor = nil
+        scrollEventMonitor.remove()
     }
 }
 

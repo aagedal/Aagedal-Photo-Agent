@@ -39,19 +39,22 @@ final class FaceThumbnailSubview: NSView {
         guard let img = NSImage(systemSymbolName: "checkmark.circle.fill", accessibilityDescription: nil)?
             .withSymbolConfiguration(config) else { return nil }
         let size = NSSize(width: 16, height: 16)
-        let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(size.width * 2),
-                                   pixelsHigh: Int(size.height * 2), bitsPerSample: 8,
-                                   samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
-                                   colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+        guard let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(size.width * 2),
+                                         pixelsHigh: Int(size.height * 2), bitsPerSample: 8,
+                                         samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                                         colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0) else {
+            return nil
+        }
         rep.size = size
         NSGraphicsContext.saveGraphicsState()
-        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+        defer { NSGraphicsContext.restoreGraphicsState() }
+        guard let graphicsContext = NSGraphicsContext(bitmapImageRep: rep) else { return nil }
+        NSGraphicsContext.current = graphicsContext
         // White circle background
-        let ctx = NSGraphicsContext.current!.cgContext
+        let ctx = graphicsContext.cgContext
         ctx.setFillColor(NSColor.white.cgColor)
         ctx.fillEllipse(in: CGRect(x: 1, y: 1, width: 14, height: 14))
         img.draw(in: CGRect(origin: .zero, size: size))
-        NSGraphicsContext.restoreGraphicsState()
         return rep.cgImage
     }()
 

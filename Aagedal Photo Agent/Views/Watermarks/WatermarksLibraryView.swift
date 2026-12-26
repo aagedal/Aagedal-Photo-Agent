@@ -499,23 +499,24 @@ struct CheckerboardBackground: View {
 
     var body: some View {
         Canvas { context, size in
+            guard tileSize > 0, size.width > 0, size.height > 0 else { return }
+            context.fill(Path(CGRect(origin: .zero, size: size)), with: .color(lightColor))
             let columns = Int(ceil(size.width / tileSize))
             let rows = Int(ceil(size.height / tileSize))
+            var darkPath = Path()
             for row in 0..<rows {
-                for column in 0..<columns {
-                    let isLight = (row + column).isMultiple(of: 2)
-                    let rect = CGRect(
+                let firstDarkColumn = row.isMultiple(of: 2) ? 1 : 0
+                let y = CGFloat(row) * tileSize
+                for column in stride(from: firstDarkColumn, to: columns, by: 2) {
+                    darkPath.addRect(CGRect(
                         x: CGFloat(column) * tileSize,
-                        y: CGFloat(row) * tileSize,
+                        y: y,
                         width: tileSize,
                         height: tileSize
-                    )
-                    context.fill(
-                        Path(rect),
-                        with: .color(isLight ? lightColor : darkColor)
-                    )
+                    ))
                 }
             }
+            context.fill(darkPath, with: .color(darkColor))
         }
     }
 }

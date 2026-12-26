@@ -636,6 +636,7 @@ struct FTPUploadView: View {
         // Evaluate metadata requirements against the global config, with the Person Shown
         // face-scan rule. Face data and XMP sidecars are loaded off the main actor (file I/O).
         let levels = MetadataRequirements.load(from: AppDefaults.store)
+        let minimumLengths = MetadataRequirements.loadMinimumLengths(from: AppDefaults.store)
         async let faceInfoRequest = Self.loadFaceInfo(for: urls)
         async let sidecarRequest = sidecarLoadService.load(
             imageURLs: urls,
@@ -690,7 +691,7 @@ struct FTPUploadView: View {
                 alwaysRenderRAW: requestKey.alwaysRenderRAW,
                 signsWithC2PA: requestKey.signsWithC2PA
             )
-            status[url] = Self.evaluateRequirements(url: url, embedded: embedded, sidecar: sidecar, willRender: renders, levels: levels, face: faceInfo[url])
+            status[url] = Self.evaluateRequirements(url: url, embedded: embedded, sidecar: sidecar, willRender: renders, levels: levels, minimumLengths: minimumLengths, face: faceInfo[url])
             // Offer a sidecar→file sync for as-is files whose sidecar holds non-optional
             // fields the embedded copy is missing (the JXL/JPEG drift case).
             if !renders, let sidecar, Self.sidecarFillsMissing(embedded: embedded, sidecar: sidecar, levels: levels, face: faceInfo[url]) {
@@ -714,7 +715,7 @@ struct FTPUploadView: View {
             info[url]?.credentialedNeedsOverlay = true
             guard requestKey.signsWithC2PA else { continue }
             status[url] = Self.evaluateRequirements(url: url, embedded: metadataMap[url], sidecar: sidecars[url],
-                                                    willRender: true, levels: levels, face: faceInfo[url])
+                                                    willRender: true, levels: levels, minimumLengths: minimumLengths, face: faceInfo[url])
             mergeable.remove(url)
         }
         fileInfo = info
@@ -859,10 +860,9 @@ struct FTPUploadView: View {
     /// Computes which non-optional fields are empty for one file. Person Shown is suppressed when the
     /// image was scanned and has no faces — requiring a name on a faceless photo is meaningless and
     /// would otherwise permanently block its upload.
-    nonisolated private static func evaluateRequirements(url: URL, embedded: IPTCMetadata?, sidecar: IPTCMetadata?, willRender: Bool, levels: MetadataRequirements.Levels, face: FaceInfo?) -> UploadMetadataStatus {
+    nonisolated private static func evaluateRequirements(url: URL, embedded: IPTCMetadata?, sidecar: IPTCMetadata?, willRender: Bool, levels: MetadataRequirements.Levels, minimumLengths: MetadataRequirements.MinimumLengths, face: FaceInfo?) -> UploadMetadataStatus {
         var missingRequired: [String] = []
         var missingWarn: [String] = []
-        let minimumLengths = MetadataRequirements.loadMinimumLengths(from: AppDefaults.store)
         for field in MetadataFieldID.userSelectable {
             guard let level = levels[field], level != .optional else { continue }
             let embeddedEmpty = embedded.map { MetadataRequirements.fieldFails(field, in: $0, levels: levels, minimumLengths: minimumLengths) } ?? true

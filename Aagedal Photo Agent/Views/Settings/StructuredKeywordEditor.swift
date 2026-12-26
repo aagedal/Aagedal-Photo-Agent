@@ -913,6 +913,7 @@ private struct SynonymEditorPopover: View {
                             Text(synonym)
                             Spacer()
                             Button {
+                                guard node.synonyms.indices.contains(idx) else { return }
                                 node.synonyms.remove(at: idx)
                                 onMutated()
                             } label: {
@@ -975,6 +976,7 @@ private struct RelatedKeywordsEditorPopover: View {
                             Text(keyword)
                             Spacer()
                             Button {
+                                guard node.relatedKeywords.indices.contains(idx) else { return }
                                 node.relatedKeywords.remove(at: idx)
                                 onMutated()
                             } label: {

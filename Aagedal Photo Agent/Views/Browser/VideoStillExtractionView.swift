@@ -1,5 +1,4 @@
 import SwiftUI
-import Combine
 import AVKit
 
 struct ExtractionVideo: Identifiable {
@@ -7,21 +6,73 @@ struct ExtractionVideo: Identifiable {
     let url: URL
 }
 
+/// Owns the extraction sheet's `AVPlayer` and periodic time observer so view re-renders never
+/// allocate throwaway players or poll at 10 Hz while paused/dismissed.
+@MainActor
+@Observable
+private final class VideoStillPlaybackController {
+    @ObservationIgnored private var _player: AVPlayer?
+    @ObservationIgnored private var timeObserver: Any?
+    @ObservationIgnored private var rateObservation: NSKeyValueObservation?
+    var position = 0.0
+    var duration = 0.0
+    var isPlaying = false
+    var scrubbing = false
+
+    var player: AVPlayer {
+        if let _player { return _player }
+        let created = AVPlayer()
+        _player = created
+        installObservers(on: created)
+        return created
+    }
+
+    isolated deinit {
+        tearDown()
+    }
+
+    private func installObservers(on player: AVPlayer) {
+        let interval = CMTime(seconds: 0.1, preferredTimescale: 600)
+        timeObserver = player.addPeriodicTimeObserver(forInterval: interval, queue: .main) { [weak self] time in
+            MainActor.assumeIsolated {
+                guard let self, !self.scrubbing else { return }
+                let seconds = time.seconds
+                if seconds.isFinite {
+                    self.position = min(max(seconds, 0), self.duration)
+                }
+            }
+        }
+        rateObservation = player.observe(\.rate, options: [.new]) { [weak self] player, _ in
+            let playing = player.rate > 0
+            Task { @MainActor [weak self] in
+                self?.isPlaying = playing
+            }
+        }
+    }
+
+    func tearDown() {
+        rateObservation?.invalidate()
+        rateObservation = nil
+        if let timeObserver, let _player {
+            _player.removeTimeObserver(timeObserver)
+        }
+        timeObserver = nil
+        _player?.pause()
+        _player?.replaceCurrentItem(with: nil)
+    }
+}
+
 /// A separate workspace keeps movie playback out of the photo editing pipeline.
 struct VideoStillExtractionView: View {
     let url: URL
     let onSaved: () -> Void
     @Environment(\.dismiss) private var dismiss
-    @State private var player = AVPlayer()
+    @State private var playback = VideoStillPlaybackController()
     @State private var frames: [CMTime] = []
     @State private var timecode: VideoTimecode?
-    @State private var duration = 0.0
-    @State private var position = 0.0
-    @State private var scrubbing = false
     @State private var scrubGeneration = 0
-    @State private var isPlaying = false
     @State private var pendingMarkers = 0
-    private let playbackClock = Timer.publish(every: 0.1, on: .main, in: .common).autoconnect()
+    @State private var markerTasks: [UUID: Task<Void, Never>] = [:]
     @State private var format = "jpg"
     @State private var saving = false
     @State private var saveTask: Task<Void, Never>?
@@ -33,28 +84,32 @@ struct VideoStillExtractionView: View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Extract still(s) from video").font(.title2)
             Text(url.lastPathComponent).foregroundStyle(.secondary)
-            VideoStillPlayerSurface(player: player).frame(minWidth: 720, minHeight: 360)
-            VideoStillTimeline(position: $position, duration: duration, markers: frames) { seconds, ended in
-                scrubbing = true
+            VideoStillPlayerSurface(player: playback.player).frame(minWidth: 720, minHeight: 360)
+            VideoStillTimeline(
+                position: $playback.position,
+                duration: playback.duration,
+                markers: frames
+            ) { seconds, ended in
+                playback.scrubbing = true
                 scrubGeneration &+= 1
                 let generation = scrubGeneration
-                player.pause()
-                player.seek(to: CMTime(seconds: seconds, preferredTimescale: 60000), toleranceBefore: .zero, toleranceAfter: .zero) { _ in
+                playback.player.pause()
+                playback.player.seek(to: CMTime(seconds: seconds, preferredTimescale: 60000), toleranceBefore: .zero, toleranceAfter: .zero) { _ in
                     if ended {
                         Task { @MainActor in
                             if scrubGeneration == generation {
-                                scrubbing = false
+                                playback.scrubbing = false
                             }
                         }
                     }
                 }
-            }.disabled(duration <= 0 || saving)
+            }.disabled(playback.duration <= 0 || saving)
             HStack {
-                Button(isPlaying ? "Pause" : "Play", systemImage: isPlaying ? "pause.fill" : "play.fill") {
-                    scrubbing = false
+                Button(playback.isPlaying ? "Pause" : "Play", systemImage: playback.isPlaying ? "pause.fill" : "play.fill") {
+                    playback.scrubbing = false
                     scrubGeneration &+= 1
-                    if player.rate > 0 { player.pause(); isPlaying = false }
-                    else { player.play(); isPlaying = true }
+                    if playback.player.rate > 0 { playback.player.pause() }
+                    else { playback.player.play() }
                 }.keyboardShortcut(.space, modifiers: [])
                 Button("Previous frame", systemImage: "backward.end") { step(-1) }
                     .keyboardShortcut(.leftArrow, modifiers: [])
@@ -64,11 +119,11 @@ struct VideoStillExtractionView: View {
                     .keyboardShortcut("m", modifiers: [])
                     .help("Press M to mark the current frame without stopping playback")
                 Spacer()
-                Text(timecode?.label(at: CMTime(seconds: position, preferredTimescale: 60000)) ?? "--:--:--:--")
+                Text(timecode?.label(at: CMTime(seconds: playback.position, preferredTimescale: 60000)) ?? "--:--:--:--")
                     .monospacedDigit()
                 Text("\(frames.count) marker(s)")
                 if pendingMarkers > 0 { ProgressView().controlSize(.small) }
-            }.disabled(duration <= 0 || saving)
+            }.disabled(playback.duration <= 0 || saving)
             Text(timecode?.hasSourceTimecode == true ? "Source timecode" : "Relative timecode (starts at 00:00:00:00)")
                 .font(.caption).foregroundStyle(.secondary)
             ScrollView(.horizontal) {
@@ -77,7 +132,10 @@ struct VideoStillExtractionView: View {
                         HStack(spacing: 4) {
                             Button(timecode?.label(at: time) ?? "--:--:--:--") { seek(time) }
                                 .monospacedDigit().help("Go to this marker")
-                            Button { frames.remove(at: index) } label: { Image(systemName: "xmark") }
+                            Button {
+                                guard frames.indices.contains(index) else { return }
+                                frames.remove(at: index)
+                            } label: { Image(systemName: "xmark") }
                                 .help("Remove this marker")
                                 .accessibilityLabel("Remove this marker")
                         }
@@ -120,64 +178,78 @@ struct VideoStillExtractionView: View {
                     throw CocoaError(.fileReadCorruptFile)
                 }
                 timecode = try await VideoTimecode.load(url: url)
-                duration = loadedDuration.seconds
-                player.replaceCurrentItem(with: AVPlayerItem(asset: asset))
+                playback.duration = loadedDuration.seconds
+                playback.player.replaceCurrentItem(with: AVPlayerItem(asset: asset))
             } catch { loadFailed = true; message = "Cannot open this video: \(error.localizedDescription)" }
-        }
-        .onReceive(playbackClock) { _ in
-            isPlaying = player.rate > 0
-            let seconds = player.currentTime().seconds
-            if !scrubbing, seconds.isFinite { position = min(max(seconds, 0), duration) }
         }
         .onDisappear {
             saveTask?.cancel()
-            player.pause()
-            player.replaceCurrentItem(with: nil)
+            for task in markerTasks.values { task.cancel() }
+            markerTasks.removeAll()
+            playback.tearDown()
         }
         .interactiveDismissDisabled(saving)
     }
 
     private func markCurrentFrame() {
         // Deliberately only read the transport: M must never pause or seek during playback.
-        guard duration > 0, !saving else { return }
-        let time = player.currentTime()
-        guard time.seconds.isFinite, time.seconds >= 0, time.seconds < duration else { return }
+        guard playback.duration > 0, !saving else { return }
+        let time = playback.player.currentTime()
+        guard time.seconds.isFinite, time.seconds >= 0, time.seconds < playback.duration else { return }
         pendingMarkers += 1
-        Task {
-            defer { pendingMarkers -= 1 }
+        let taskID = UUID()
+        let videoURL = url
+        markerTasks[taskID] = Task {
+            defer {
+                pendingMarkers -= 1
+                markerTasks.removeValue(forKey: taskID)
+            }
             do {
                 // Resolve the actual presentation timestamp independently of the player.
                 // This also keeps markers accurate for variable-frame-rate footage.
-                let generator = AVAssetImageGenerator(asset: AVURLAsset(url: url))
+                let generator = AVAssetImageGenerator(asset: AVURLAsset(url: videoURL))
                 generator.maximumSize = CGSize(width: 64, height: 64)
                 generator.requestedTimeToleranceBefore = .zero
                 generator.requestedTimeToleranceAfter = .zero
                 let result = try await generator.image(at: time)
+                guard !Task.isCancelled else { return }
                 if !frames.contains(where: { CMTimeCompare($0, result.actualTime) == 0 }) {
                     frames.append(result.actualTime)
                     frames.sort { CMTimeCompare($0, $1) < 0 }
                 }
-            } catch { message = "Cannot mark this frame: \(error.localizedDescription)" }
+            } catch is CancellationError {
+            } catch {
+                guard !Task.isCancelled else { return }
+                message = "Cannot mark this frame: \(error.localizedDescription)"
+            }
         }
     }
 
     private func seek(_ time: CMTime) {
-        scrubbing = false
+        playback.scrubbing = false
         scrubGeneration &+= 1
-        player.pause()
-        player.seek(to: time, toleranceBefore: .zero, toleranceAfter: .zero)
+        playback.player.pause()
+        playback.player.seek(to: time, toleranceBefore: .zero, toleranceAfter: .zero)
+        let seconds = time.seconds
+        if seconds.isFinite {
+            playback.position = min(max(seconds, 0), playback.duration)
+        }
     }
 
     private func step(_ direction: Int) {
-        scrubbing = false
+        playback.scrubbing = false
         scrubGeneration &+= 1
-        player.pause()
-        player.currentItem?.step(byCount: direction)
+        playback.player.pause()
+        playback.player.currentItem?.step(byCount: direction)
+        let seconds = playback.player.currentTime().seconds
+        if seconds.isFinite {
+            playback.position = min(max(seconds, 0), playback.duration)
+        }
         // AVPlayerItem performs actual frame stepping, including variable-rate clips.
     }
 
     private func chooseDestination() {
-        player.pause()
+        playback.player.pause()
         let panel = NSOpenPanel()
         panel.canChooseFiles = false
         panel.canChooseDirectories = true
