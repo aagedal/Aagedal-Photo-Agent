@@ -435,6 +435,8 @@ extension FTPService {
         let result: DeliveryProcessResult
         do {
             result = try await processRunner.run(URL(fileURLWithPath: "/usr/bin/curl"), arguments)
+        } catch is CancellationError {
+            throw CancellationError()
         } catch {
             return .unavailable
         }
@@ -512,18 +514,10 @@ extension FTPService {
               let data = content.data(using: .utf8) else {
             throw DeliveryBoundaryError.credentialUnavailable
         }
-        let descriptor = open(url.path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, mode_t(0o600))
-        guard descriptor >= 0 else { throw DeliveryBoundaryError.processLaunchFailed }
-        TempCredentialFileRegistry.shared.register(url)
-        let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
         do {
-            try handle.write(contentsOf: data)
-            try handle.close()
+            try Self.writePrivateFile(data, to: url)
             return url
         } catch {
-            try? handle.close()
-            try? FileManager.default.removeItem(at: url)
-            TempCredentialFileRegistry.shared.unregister(url)
             throw DeliveryBoundaryError.processLaunchFailed
         }
     }

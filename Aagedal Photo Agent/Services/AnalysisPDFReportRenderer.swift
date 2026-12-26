@@ -575,6 +575,7 @@ private final class Renderer {
                         width: figureSize.width,
                         height: figureSize.height
                     )
+                    NSGraphicsContext.current?.cgContext.saveGState()
                     NSGraphicsContext.current?.cgContext.interpolationQuality = .none
                     evidenceCropImage.draw(
                         in: figureRect,
@@ -582,6 +583,7 @@ private final class Renderer {
                         operation: .sourceOver,
                         fraction: 1
                     )
+                    NSGraphicsContext.current?.cgContext.restoreGState()
                     hairline.setStroke()
                     let border = NSBezierPath(rect: figureRect)
                     border.lineWidth = 0.75

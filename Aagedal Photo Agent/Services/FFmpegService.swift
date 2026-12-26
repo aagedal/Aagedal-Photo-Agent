@@ -40,6 +40,8 @@ nonisolated enum FFmpegService {
                 executableURL: URL(fileURLWithPath: path),
                 arguments: arguments
             )
+        } catch is CancellationError {
+            throw CancellationError()
         } catch {
             let message = error.localizedDescription
             ffmpegLogger.error("ffmpeg failed: \(message, privacy: .private)")

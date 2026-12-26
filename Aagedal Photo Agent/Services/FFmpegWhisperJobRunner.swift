@@ -149,7 +149,10 @@ actor FFmpegWhisperJobRunner {
         } catch {
             // Reap before deleting owned inputs/output. SIGKILL avoids a child that ignores TERM
             // retaining the job indefinitely; only the directly launched process is supported.
-            if process.isRunning { _ = kill(process.processIdentifier, SIGKILL) }
+            if process.isRunning {
+                let pid = process.processIdentifier
+                if pid > 0 { _ = kill(pid, SIGKILL) }
+            }
             // Foundation owns reaping. Its isRunning flag becomes false after termination is
             // collected, so a second synchronous wait is unnecessary and can strand this actor
             // in a thread-local run loop after an async executor hop. Observe completion without

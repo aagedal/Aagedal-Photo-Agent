@@ -24,7 +24,7 @@ nonisolated final class AuraFaceZIPArchive {
     }
 
     init(url: URL, descriptor: AuraFaceDistributionDescriptor? = nil) throws {
-        let fd = open(url.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
+        let fd = open(url.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
         guard fd >= 0 else { throw AuraFaceComponentError.unsafeArchive }
         var shouldClose = true
         defer { if shouldClose { close(fd) } }
@@ -130,29 +130,29 @@ nonisolated final class AuraFaceZIPArchive {
     func extract(to destination: URL, descriptor: AuraFaceDistributionDescriptor? = nil) throws {
         defer { close(fd); fd = -1 }
         guard mkdir(destination.path, S_IRWXU) == 0 else { throw AuraFaceComponentError.unsafeArchive }
-        let root = open(destination.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW)
+        let root = open(destination.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
         guard root >= 0 else { throw AuraFaceComponentError.unsafeArchive }
         defer { close(root) }
         guard mkdirat(root, AuraFaceComponentStore.packageDirectory, S_IRWXU) == 0 else {
             throw AuraFaceComponentError.unsafeArchive
         }
-        let package = openat(root, AuraFaceComponentStore.packageDirectory, O_RDONLY | O_DIRECTORY | O_NOFOLLOW)
+        let package = openat(root, AuraFaceComponentStore.packageDirectory, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
         guard package >= 0 else { throw AuraFaceComponentError.unsafeArchive }
         defer { close(package) }
         for entry in entries.sorted(by: { $0.relativePath < $1.relativePath }) {
             try Task.checkCancellation()
             let components = entry.relativePath.split(separator: "/").map(String.init)
-            var parent = dup(package)
+            var parent = fcntl(package, F_DUPFD_CLOEXEC, 0)
             guard parent >= 0 else { throw AuraFaceComponentError.io }
             defer { close(parent) }
             for component in components.dropLast() {
                 if mkdirat(parent, component, S_IRWXU) != 0, errno != EEXIST { throw AuraFaceComponentError.io }
-                let child = openat(parent, component, O_RDONLY | O_DIRECTORY | O_NOFOLLOW)
+                let child = openat(parent, component, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
                 guard child >= 0 else { throw AuraFaceComponentError.unsafeArchive }
                 close(parent); parent = child
             }
             let name = components[components.count - 1]
-            let output = openat(parent, name, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, S_IRUSR | S_IWUSR)
+            let output = openat(parent, name, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, S_IRUSR | S_IWUSR)
             guard output >= 0 else { throw AuraFaceComponentError.io }
             var succeeded = false
             defer { close(output); if !succeeded { _ = unlinkat(parent, name, 0) } }

@@ -108,9 +108,7 @@ actor TextFileImportService {
             )
         }
 
-        guard let text = String(data: data, encoding: .utf8)
-            ?? String(data: data, encoding: .utf16)
-            ?? String(data: data, encoding: .isoLatin1) else {
+        guard let text = TextDataDecoder.decode(data) else {
             throw TextFileImportError.unsupportedEncoding(sourceURL)
         }
 

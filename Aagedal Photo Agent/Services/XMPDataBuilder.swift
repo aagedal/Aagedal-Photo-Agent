@@ -411,15 +411,19 @@ enum XMPDataBuilder {
             .uniqued()
     }
 
-    nonisolated private static func formatXMPGPSCoordinate(
+    nonisolated static func formatXMPGPSCoordinate(
         _ coordinate: Double,
         latitude: Bool
     ) -> String? {
         let limit = latitude ? 90.0 : 180.0
         guard coordinate.isFinite, abs(coordinate) <= limit else { return nil }
         let magnitude = abs(coordinate)
-        let degrees = Int(floor(magnitude))
-        let minutes = (magnitude - Double(degrees)) * 60
+        // Round to micro-minutes before splitting so minutes never round to 60.000000
+        // (which parseXMPGPSCoordinate rejects as out of range).
+        let microMinutesPerDegree: Int64 = 60_000_000
+        let totalMicroMinutes = Int64((magnitude * Double(microMinutesPerDegree)).rounded())
+        let degrees = Int(totalMicroMinutes / microMinutesPerDegree)
+        let minutes = Double(totalMicroMinutes % microMinutesPerDegree) / 1_000_000.0
         let direction: String
         if latitude {
             direction = coordinate < 0 ? "S" : "N"
@@ -434,9 +438,10 @@ enum XMPDataBuilder {
     }
 
     nonisolated private static func formatXMPRational(_ value: Double) -> String? {
-        guard value.isFinite, value >= 0, value <= Double(Int64.max) / 1000 else { return nil }
         let denominator: Int64 = 1000
-        let numerator = Int64((value * Double(denominator)).rounded())
+        guard value.isFinite, value >= 0 else { return nil }
+        let scaled = (value * Double(denominator)).rounded()
+        guard let numerator = Int64(exactly: scaled) else { return nil }
         let divisor = greatestCommonDivisor(numerator, denominator)
         return "\(numerator / divisor)/\(denominator / divisor)"
     }

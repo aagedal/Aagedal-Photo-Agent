@@ -73,8 +73,8 @@ actor WhisperModelDownloadService {
     init(directory: URL? = nil, fetch: Fetch? = nil, maximumModelByteCount: Int64 = 4_000_000_000,
          verificationCheckpoint: @escaping @Sendable () throws -> Void = {}) {
         self.verificationCheckpoint = verificationCheckpoint
-        self.directory = (directory ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("Aagedal Photo Agent/WhisperModels", isDirectory: true)).standardizedFileURL
+        self.directory = (directory ?? AppPaths.applicationSupportDirectoryURL
+            .appendingPathComponent("WhisperModels", isDirectory: true)).standardizedFileURL
         self.fetch = fetch
         self.maximumModelByteCount = maximumModelByteCount
     }
@@ -453,7 +453,7 @@ actor WhisperModelDownloadService {
     }
 
     private func verify(_ url: URL, model: WhisperDownloadableModel, directoryDescriptor: Int32, makePrivate: Bool = false) throws -> FileIdentity {
-        let descriptor = openat(directoryDescriptor, url.lastPathComponent, O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
+        let descriptor = openat(directoryDescriptor, url.lastPathComponent, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
         guard descriptor >= 0 else { throw DownloadError.unsafeStorage }
         let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
         defer { try? handle.close() }
@@ -593,7 +593,7 @@ nonisolated enum WhisperDownloadedFileStaging {
             throw WhisperModelDownloadService.DownloadError.unsafeStorage
         }
         try checkCancellation()
-        let sourceDescriptor = open(source.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
+        let sourceDescriptor = open(source.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
         guard sourceDescriptor >= 0 else { throw WhisperModelDownloadService.DownloadError.unsafeStorage }
         let input = FileHandle(fileDescriptor: sourceDescriptor, closeOnDealloc: true)
         defer { try? input.close() }
@@ -602,7 +602,7 @@ nonisolated enum WhisperDownloadedFileStaging {
             throw WhisperModelDownloadService.DownloadError.unsafeStorage
         }
         guard info.st_size == byteCount else { throw WhisperModelDownloadService.DownloadError.sizeMismatch }
-        let outputDescriptor = openat(directoryDescriptor, name, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0o600)
+        let outputDescriptor = openat(directoryDescriptor, name, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
         guard outputDescriptor >= 0 else { throw WhisperModelDownloadService.DownloadError.unsafeStorage }
         let output = FileHandle(fileDescriptor: outputDescriptor, closeOnDealloc: true)
         var completed = false

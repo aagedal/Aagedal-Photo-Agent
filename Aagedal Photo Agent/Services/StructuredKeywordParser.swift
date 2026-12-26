@@ -171,12 +171,7 @@ enum StructuredKeywordParser {
     }
 
     private static func decode(_ data: Data) -> String? {
-        if let s = String(data: data, encoding: .utf8) { return s }
-        if let s = String(data: data, encoding: .utf16) { return s }
-        if let s = String(data: data, encoding: .utf16LittleEndian) { return s }
-        if let s = String(data: data, encoding: .utf16BigEndian) { return s }
-        if let s = String(data: data, encoding: .isoLatin1) { return s }
-        return nil
+        TextDataDecoder.decode(data)
     }
 
     // MARK: - Builder

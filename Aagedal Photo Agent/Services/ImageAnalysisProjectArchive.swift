@@ -685,32 +685,9 @@ nonisolated enum ImageAnalysisProjectArchive {
     }
 
     private static func runDitto(_ arguments: [String]) throws {
-        try Task.checkCancellation()
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/ditto")
-        process.arguments = arguments
-        try process.run()
-        ActiveSubprocessRegistry.shared.register(process)
-        defer { ActiveSubprocessRegistry.shared.unregister(process) }
-        while process.isRunning {
-            if Task.isCancelled {
-                process.terminate()
-                let deadline = Date().addingTimeInterval(2.0)
-                while process.isRunning && Date() < deadline {
-                    Thread.sleep(forTimeInterval: 0.02)
-                }
-                if process.isRunning {
-                    kill(process.processIdentifier, SIGKILL)
-                }
-                process.waitUntilExit()
-                throw CancellationError()
-            }
-            Thread.sleep(forTimeInterval: 0.02)
-        }
-        process.waitUntilExit()
-        try Task.checkCancellation()
-        guard process.terminationStatus == 0 else {
-            throw ArchiveError.archiveCommandFailed(process.terminationStatus)
+        let status = try DittoArchiveRunner.run(arguments: arguments)
+        guard status == 0 else {
+            throw ArchiveError.archiveCommandFailed(status)
         }
     }
 }

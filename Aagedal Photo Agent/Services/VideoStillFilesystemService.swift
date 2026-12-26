@@ -203,8 +203,8 @@ nonisolated struct VideoStillSourceMetadata: Equatable, Sendable {
             xmp.exifDateTimeOriginal = Self.formatted(date, Self.isoFormat)
         }
         if let latitude, let longitude {
-            xmp.exifGPSLatitude = Self.xmpCoordinate(latitude, positive: "N", negative: "S")
-            xmp.exifGPSLongitude = Self.xmpCoordinate(longitude, positive: "E", negative: "W")
+            xmp.exifGPSLatitude = XMPDataBuilder.formatXMPGPSCoordinate(latitude, latitude: true)
+            xmp.exifGPSLongitude = XMPDataBuilder.formatXMPGPSCoordinate(longitude, latitude: false)
         }
         return xmp
     }
@@ -269,12 +269,5 @@ nonisolated struct VideoStillSourceMetadata: Equatable, Sendable {
             if let date = local.date(from: trimmed) { return date }
         }
         return nil
-    }
-
-    private static func xmpCoordinate(_ value: Double, positive: String, negative: String) -> String {
-        let magnitude = abs(value)
-        let degrees = Int(magnitude)
-        let minutes = (magnitude - Double(degrees)) * 60
-        return String(format: "%d,%.6f%@", degrees, minutes, value < 0 ? negative : positive)
     }
 }

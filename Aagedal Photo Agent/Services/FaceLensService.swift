@@ -211,7 +211,7 @@ nonisolated struct FaceLensService: Sendable {
             var bestIndex: Int?
             var bestDistance = threshold
             for (index, cluster) in clusters.enumerated() {
-                guard let d = averageLinkage([face], cluster, distance: distance) else { continue }
+                guard let d = HierarchicalClusterer.averageLinkage([face], cluster, distance: distance) else { continue }
                 if d < bestDistance {
                     bestDistance = d
                     bestIndex = index
@@ -246,81 +246,7 @@ nonisolated struct FaceLensService: Sendable {
         threshold: Float,
         distance: (DetectedFace, DetectedFace) -> Float?
     ) -> [[DetectedFace]] {
-        guard !faces.isEmpty else { return [] }
-
-        var clusters: [Int: [DetectedFace]] = Dictionary(uniqueKeysWithValues: faces.indices.map { ($0, [faces[$0]]) })
-        var activeIndices = Set(0..<faces.count)
-        var nextClusterID = faces.count
-
-        var distanceMatrix: [Int64: Float] = [:]
-        for i in 0..<faces.count {
-            if Task.isCancelled { break }
-            for j in (i + 1)..<faces.count {
-                if let d = distance(faces[i], faces[j]) {
-                    distanceMatrix[Self.distanceKey(i, j)] = d
-                }
-            }
-        }
-
-        while activeIndices.count > 1 {
-            if Task.isCancelled { break }
-
-            var minDistance = Float.infinity
-            var minI = 0
-            var minJ = 0
-            let active = activeIndices.sorted()
-            for ai in 0..<active.count {
-                for aj in (ai + 1)..<active.count {
-                    let key = Self.distanceKey(active[ai], active[aj])
-                    if let d = distanceMatrix[key], d < minDistance {
-                        minDistance = d
-                        minI = active[ai]
-                        minJ = active[aj]
-                    }
-                }
-            }
-
-            if minDistance > threshold { break }
-
-            let merged = clusters[minI]! + clusters[minJ]!
-            activeIndices.remove(minI)
-            activeIndices.remove(minJ)
-            let mergedID = nextClusterID
-            nextClusterID += 1
-            clusters[mergedID] = merged
-
-            for otherID in activeIndices {
-                if let d = averageLinkage(merged, clusters[otherID]!, distance: distance) {
-                    distanceMatrix[Self.distanceKey(otherID, mergedID)] = d
-                }
-            }
-            activeIndices.insert(mergedID)
-        }
-
-        return activeIndices.sorted().compactMap { clusters[$0] }
-    }
-
-    private func averageLinkage(
-        _ cluster1: [DetectedFace],
-        _ cluster2: [DetectedFace],
-        distance: (DetectedFace, DetectedFace) -> Float?
-    ) -> Float? {
-        var total: Float = 0
-        var count = 0
-        for a in cluster1 {
-            for b in cluster2 {
-                if let d = distance(a, b) {
-                    total += d
-                    count += 1
-                }
-            }
-        }
-        return count > 0 ? total / Float(count) : nil
-    }
-
-    private static func distanceKey(_ i: Int, _ j: Int) -> Int64 {
-        let (a, b) = i < j ? (i, j) : (j, i)
-        return Int64(a) &<< 32 | Int64(b)
+        HierarchicalClusterer.cluster(faces, threshold: threshold, distance: distance)
     }
 
     // MARK: - Decode helpers

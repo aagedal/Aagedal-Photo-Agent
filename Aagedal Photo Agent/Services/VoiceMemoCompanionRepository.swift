@@ -581,7 +581,10 @@ nonisolated struct VoiceMemoCompanionRepository: Sendable {
         let stagingName = ".voice-memo-association-\(UUID().uuidString)"
         guard Darwin.mkdirat(parent, stagingName, 0o700) == 0 else { throw RepositoryError.copySourceChanged }
         let staging = Darwin.openat(parent, stagingName, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
-        guard staging >= 0 else { throw RepositoryError.copySourceChanged }
+        guard staging >= 0 else {
+            _ = Darwin.unlinkat(parent, stagingName, AT_REMOVEDIR)
+            throw RepositoryError.copySourceChanged
+        }
         defer {
             _ = Darwin.unlinkat(staging, "relationship.json", 0)
             Darwin.close(staging)

@@ -31,7 +31,9 @@ enum AnalysisOpenStreetMapSnapshotter {
         viewport: AnalysisMapViewport,
         pixelSize: CGSize
     ) async throws -> NSImage {
-        guard viewport.isValid, pixelSize.width > 0, pixelSize.height > 0 else {
+        guard viewport.isValid,
+              pixelSize.width.isFinite, pixelSize.height.isFinite,
+              pixelSize.width > 0, pixelSize.height > 0 else {
             throw AnalysisOpenStreetMapSnapshotError.invalidViewport
         }
 
@@ -57,6 +59,9 @@ enum AnalysisOpenStreetMapSnapshotter {
         let tileXMax = Int(floor((xMax - 0.001) / tileSize))
         let tileYMin = max(0, Int(floor(yMin / tileSize)))
         let tileYMax = min(tileCountAtZoom - 1, Int(floor((yMax - 0.001) / tileSize)))
+        guard tileXMin <= tileXMax, tileYMin <= tileYMax else {
+            throw AnalysisOpenStreetMapSnapshotError.invalidViewport
+        }
         let numberOfTiles = (tileXMax - tileXMin + 1) * (tileYMax - tileYMin + 1)
         guard numberOfTiles > 0, numberOfTiles <= 64 else {
             throw AnalysisOpenStreetMapSnapshotError.tooManyTiles

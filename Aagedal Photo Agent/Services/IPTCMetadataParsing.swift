@@ -306,9 +306,11 @@ nonisolated private func parseXMPAltitude(_ value: Any?) -> Double? {
     if let number = parseDoubleValue(value) { return number }
     guard let raw = value as? String else { return nil }
     let parts = raw.split(separator: "/", omittingEmptySubsequences: false)
-    guard parts.count == 2, let numerator = Double(parts[0]),
-          let denominator = Double(parts[1]), denominator != 0 else { return nil }
-    return numerator / denominator
+    guard parts.count == 2,
+          let numerator = Double(parts[0]), numerator.isFinite,
+          let denominator = Double(parts[1]), denominator.isFinite, denominator != 0 else { return nil }
+    let quotient = numerator / denominator
+    return quotient.isFinite ? quotient : nil
 }
 
 nonisolated private func parseEditorialLocation(_ value: Any?) -> EditorialLocation? {
@@ -724,11 +726,11 @@ nonisolated private func parseDabs(_ records: [String], flow: Double, hardness: 
         guard let tag = parts.first else { continue }
         switch String(tag) {
         case "f":
-            if parts.count >= 2, let f = Double(parts[1]) { currentFlow = f }
+            if parts.count >= 2, let f = Double(parts[1]), f.isFinite { currentFlow = f }
         case "h":
-            if parts.count >= 2, let h = Double(parts[1]) { currentHardness = h }
+            if parts.count >= 2, let h = Double(parts[1]), h.isFinite { currentHardness = h }
         case "d":
-            if parts.count >= 3, let x = Double(parts[1]), let y = Double(parts[2]) {
+            if parts.count >= 3, let x = Double(parts[1]), x.isFinite, let y = Double(parts[2]), y.isFinite {
                 dabs.append(BrushDab(x: x, y: y, flow: currentFlow, hardness: currentHardness))
             }
         default:

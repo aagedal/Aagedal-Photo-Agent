@@ -543,12 +543,13 @@ nonisolated final class SwiftExifWriteEngine: MetadataWriteEngine, MetadataField
     }
 
     func writeOrientation(_ orientation: Int, to urls: [URL]) async throws {
+        guard (1...8).contains(orientation) else { return }
         let urls = embeddableURLs(urls)
         guard !urls.isEmpty else { return }
 
         try await forEachFileContinuingPastLoss(urls) { url in
                 var metadata = try readMetadata(from: url)
-                let clamped = UInt16(clamping: orientation)
+                let clamped = UInt16(orientation)
                 metadata.setOrientation(clamped)
                 if metadata.xmp != nil {
                     let value = String(clamped)

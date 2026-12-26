@@ -112,6 +112,7 @@ nonisolated enum CloudCoordinatedIO {
             if name.hasPrefix("."), name.hasSuffix(".icloud") {
                 // ".Foo.json.icloud" -> "Foo.json"
                 let realName = String(name.dropFirst().dropLast(".icloud".count))
+                guard !realName.isEmpty, realName != ".", realName != ".." else { continue }
                 let realURL = entry.deletingLastPathComponent().appendingPathComponent(realName)
                 kickDownloadIfNeeded(realURL)
                 resolved.append(realURL)
