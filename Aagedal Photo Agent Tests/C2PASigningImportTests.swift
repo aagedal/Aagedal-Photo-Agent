@@ -675,4 +675,54 @@ struct C2PASignedOutputReplacementTests {
         )
         #expect(parsedKey.rawRepresentation == originalKey.rawRepresentation)
     }
+
+    @Test("replaceWithSignedOutput succeeds even when a stale .c2pa_backup already exists")
+    func swapSucceedsDespiteStaleBackup() throws {
+        let (folder, image, output) = try makeFiles()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let staleBackup = folder.appendingPathComponent(".photo.jpg.c2pa_backup")
+        try Data("stale".utf8).write(to: staleBackup)
+
+        try C2PASigningService.replaceWithSignedOutput(output, at: image)
+        #expect(try Data(contentsOf: image) == Data("signed".utf8))
+        #expect(try Data(contentsOf: staleBackup) == Data("stale".utf8))
+    }
+
+    @Test("signingAlgorithm infers es384 and ps256 from real PEM certificates")
+    func signingAlgorithmInfersFromPEMCertificates() throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("c2pa-alg-test-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        func runOpenSSL(_ args: [String]) throws {
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: "/usr/bin/openssl")
+            process.arguments = args
+            process.standardOutput = Pipe()
+            process.standardError = Pipe()
+            try process.run()
+            process.waitUntilExit()
+            try #require(process.terminationStatus == 0)
+        }
+
+        let p384Key = dir.appendingPathComponent("p384.key")
+        let p384Cert = dir.appendingPathComponent("p384.pem")
+        try runOpenSSL(["ecparam", "-name", "secp384r1", "-genkey", "-noout", "-out", p384Key.path])
+        try runOpenSSL(["req", "-new", "-x509", "-key", p384Key.path, "-out", p384Cert.path, "-days", "1", "-subj", "/CN=P384"])
+        #expect(C2PASigningService.signingAlgorithm(certificatePath: p384Cert.path) == "es384")
+
+        let manifestData = try C2PASigningService.buildManifestJSON(
+            title: "test.jpg", author: nil, actions: [],
+            certificatePath: p384Cert.path, claimGenerator: "Aagedal Photo Agent/1.0"
+        )
+        let manifest = try #require(JSONSerialization.jsonObject(with: manifestData) as? [String: Any])
+        #expect(manifest["alg"] as? String == "es384")
+
+        let rsaKey = dir.appendingPathComponent("rsa.key")
+        let rsaCert = dir.appendingPathComponent("rsa.pem")
+        try runOpenSSL(["genrsa", "-out", rsaKey.path, "2048"])
+        try runOpenSSL(["req", "-new", "-x509", "-key", rsaKey.path, "-out", rsaCert.path, "-days", "1", "-subj", "/CN=RSA"])
+        #expect(C2PASigningService.signingAlgorithm(certificatePath: rsaCert.path) == "ps256")
+    }
 }

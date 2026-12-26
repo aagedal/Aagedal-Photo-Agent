@@ -7,6 +7,7 @@ nonisolated private let ftpLog = Logger(subsystem: "com.aagedal.photo-agent", ca
 /// network services, rendering hardware, and signing tools.
 nonisolated struct FTPUploadExecutionAccess: Sendable {
     var password: @MainActor @Sendable (String) -> String? = { KeychainService.load(forKey: $0) }
+    var c2paPrivateKey: @MainActor @Sendable () -> String? = { KeychainService.load(forKey: "c2pa_private_key") }
     var upload: @Sendable (URL, FTPConnection, String, @escaping @Sendable (FTPUploadProgress) -> Void) async throws -> FTPUploadOutcome = { url, connection, password, progress in
         try await FTPService().uploadFile(localURL: url, connection: connection, password: password, progressHandler: progress)
     }
@@ -16,9 +17,14 @@ nonisolated struct FTPUploadExecutionAccess: Sendable {
     var render: @MainActor @Sendable (URL, CameraRawSettings?, URL, URL?, any MetadataWriteEngine, MetadataFailureTracker) async throws -> URL = { source, raw, output, folder, engine, tracker in
         try await EditExportPipeline.renderForDelivery(sourceURL: source, cameraRaw: raw, kind: .jpeg, outputFolder: output, folderURL: folder, writeEngine: engine, failureTracker: tracker, collisionPolicy: .replaceExisting)
     }
+    private(set) var hasCustomSignHook = false
     var sign: @Sendable (C2PAUploadSigningConfiguration, URL) async throws -> Void = { configuration, url in
         try await configuration.sign(url)
+    } {
+        didSet { hasCustomSignHook = true }
     }
+    /// Optional context-aware signing hook used by tests that verify provenance/redaction actions.
+    var signPrepared: (@Sendable (C2PAUploadSigningConfiguration, URL, URL, Bool, [C2PAAction], Bool) async throws -> Void)?
     /// Develop settings stored in each file's own `.xmp` sidecar (pair ownership applied), read
     /// fresh at upload time for the redaction check — independent of the browser's copy.
     var loadSidecarDevelop: @Sendable ([URL]) async -> [URL: CameraRawSettings] = { urls in
@@ -896,8 +902,33 @@ final class FTPViewModel {
             plannedFileNames: []
         )
         let connectionID = connection.id
+        // Never retain raw privateKeyPEM in `retryLauncher` across idle time: reload it from
+        // Keychain when retrying an upload.
+        let retrySigningMetadata = signingConfiguration.map {
+            (certificatePath: $0.certificatePath, author: $0.author, usesTestCertificate: $0.usesTestCertificate)
+        }
         retryLauncher = { [weak self] sources in
             guard let self else { return false }
+            let retrySigningConfiguration: C2PAUploadSigningConfiguration?
+            if let meta = retrySigningMetadata {
+                let reloadedKey: String
+                if meta.usesTestCertificate {
+                    reloadedKey = ""
+                } else if let stored = self.execution.c2paPrivateKey(), !stored.isEmpty {
+                    reloadedKey = stored
+                } else {
+                    self.uploadAdmissionError = "The C2PA private key is unavailable; retry was not started."
+                    return false
+                }
+                retrySigningConfiguration = C2PAUploadSigningConfiguration(
+                    certificatePath: meta.certificatePath,
+                    privateKeyPEM: reloadedKey,
+                    author: meta.author,
+                    usesTestCertificate: meta.usesTestCertificate
+                )
+            } else {
+                retrySigningConfiguration = nil
+            }
             let subset = Set(sources)
             return self.uploadFiles(
                 sources,
@@ -907,7 +938,7 @@ final class FTPViewModel {
                 readService: readService,
                 writeEngine: writeEngine,
                 inMemoryCameraRaw: inMemoryCameraRaw,
-                signingConfiguration: signingConfiguration
+                signingConfiguration: retrySigningConfiguration
             )
         }
 
@@ -1146,8 +1177,14 @@ final class FTPViewModel {
                             guard self.ownsUpload(generation) else { return }
                         }
                         if let overlayed, let signingConfiguration {
-                            try await self.signForUpload(overlayed, configuration: signingConfiguration,
-                                                         generation: generation)
+                            try await self.signForUpload(
+                                overlayed,
+                                sourceURL: url,
+                                isRendered: false,
+                                renderedSettings: nil,
+                                configuration: signingConfiguration,
+                                generation: generation
+                            )
                         }
                         prepared = overlayed
                     } else if usedNames.insert(url.lastPathComponent).inserted {
@@ -1291,7 +1328,14 @@ final class FTPViewModel {
         }
 
         if let signingConfiguration {
-            try await signForUpload(outputURL, configuration: signingConfiguration, generation: generation)
+            try await signForUpload(
+                outputURL,
+                sourceURL: url,
+                isRendered: true,
+                renderedSettings: cameraRaw,
+                configuration: signingConfiguration,
+                generation: generation
+            )
         }
 
         if !collidesLocally, !usedNames.insert(outputURL.lastPathComponent).inserted {
@@ -1306,12 +1350,29 @@ final class FTPViewModel {
     /// Signs an app-owned upload file (a render or a staged copy — never the user's original).
     private func signForUpload(
         _ url: URL,
+        sourceURL: URL,
+        isRendered: Bool,
+        renderedSettings: CameraRawSettings?,
         configuration: C2PAUploadSigningConfiguration,
         generation: UUID
     ) async throws {
         try Task.checkCancellation()
+        let actions = isRendered ? C2PAAction.fromSettings(renderedSettings) : []
+        let hasActiveRedaction = renderedSettings?.hasActiveRedaction == true
         do {
-            try await execution.sign(configuration, url)
+            if let signPrepared = execution.signPrepared {
+                try await signPrepared(configuration, url, sourceURL, isRendered, actions, hasActiveRedaction)
+            } else if execution.hasCustomSignHook {
+                try await execution.sign(configuration, url)
+            } else {
+                try await configuration.sign(
+                    url,
+                    sourceURL: sourceURL,
+                    isRendered: isRendered,
+                    actions: actions,
+                    hasActiveRedaction: hasActiveRedaction
+                )
+            }
         } catch is CancellationError {
             throw CancellationError()
         } catch {

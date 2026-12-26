@@ -1,5 +1,6 @@
 import Foundation
 import os
+import Security
 
 nonisolated private let logger = Logger(subsystem: "com.aagedal.photo-agent", category: "C2PASigning")
 
@@ -237,11 +238,13 @@ nonisolated enum C2PASigningService {
     /// Validates the C2PA store using the bundled `c2patool` and local C2PA trust
     /// lists. The current official list is primary; the frozen interim list is a
     /// compatibility fallback for credentials created before the official program.
-    static func validate(imageURL: URL) async throws -> C2PAValidationResult {
+    @concurrent
+    nonisolated static func validate(imageURL: URL) async throws -> C2PAValidationResult {
         try await validate(imageURL: imageURL, forceRefresh: false)
     }
 
-    static func validate(imageURL: URL, forceRefresh: Bool) async throws -> C2PAValidationResult {
+    @concurrent
+    nonisolated static func validate(imageURL: URL, forceRefresh: Bool) async throws -> C2PAValidationResult {
         guard let toolPath = c2patoolPath else {
             throw C2PASigningError.c2patoolMissing
         }
@@ -439,7 +442,8 @@ nonisolated enum C2PASigningService {
     // MARK: - Signing
 
     /// Sign an image with a C2PA manifest (first-time signing, no prior C2PA).
-    static func sign(
+    @concurrent
+    nonisolated static func sign(
         imageURL: URL,
         certificatePath: String,
         privateKeyPEM: String,
@@ -451,74 +455,77 @@ nonisolated enum C2PASigningService {
             throw C2PASigningError.c2patoolMissing
         }
 
-        let appVersion = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.0.0"
+        try await MetadataIOCoordinator.shared.withLock(MetadataIOKey.key(for: imageURL)) {
+            let appVersion = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.0.0"
 
-        let tempDir = FileManager.default.temporaryDirectory
-        let manifestFile = tempDir.appendingPathComponent("c2pa_manifest_\(UUID().uuidString).json")
-        let outputFile = tempDir.appendingPathComponent("c2pa_output_\(UUID().uuidString)_\(imageURL.lastPathComponent)")
+            let stagingDir = makeStagingDirectory(beside: imageURL)
+            let manifestFile = stagingDir.appendingPathComponent("manifest.json")
+            let outputFile = stagingDir.appendingPathComponent("output_\(imageURL.lastPathComponent)")
 
-        defer {
-            try? FileManager.default.removeItem(at: manifestFile)
-            try? FileManager.default.removeItem(at: outputFile)
-        }
+            defer {
+                try? FileManager.default.removeItem(at: stagingDir)
+            }
 
-        // Build manifest JSON; the private key is passed via the environment, not on disk.
-        let claimGenerator = "Aagedal Photo Agent/\(appVersion)"
-        let effectiveActions = actions.map { a in
-            C2PAAction(
-                action: a.action,
-                softwareAgent: a.softwareAgent ?? claimGenerator,
-                description: a.description,
-                digitalSourceType: a.digitalSourceType ?? digitalSourceType
+            // Build manifest JSON; the private key is passed via the environment, not on disk.
+            let claimGenerator = "Aagedal Photo Agent/\(appVersion)"
+            let effectiveActions = actions.map { a in
+                C2PAAction(
+                    action: a.action,
+                    softwareAgent: a.softwareAgent ?? claimGenerator,
+                    description: a.description,
+                    digitalSourceType: a.digitalSourceType ?? digitalSourceType
+                )
+            }
+            let manifestData = try buildManifestJSON(
+                title: imageURL.lastPathComponent,
+                author: author,
+                actions: effectiveActions,
+                certificatePath: certificatePath,
+                claimGenerator: claimGenerator
             )
-        }
-        let manifestData = try buildManifestJSON(
-            title: imageURL.lastPathComponent,
-            author: author,
-            actions: effectiveActions,
-            certificatePath: certificatePath,
-            claimGenerator: claimGenerator
-        )
-        try manifestData.write(to: manifestFile)
+            try manifestData.write(to: manifestFile)
 
-        let imagePath = imageURL.path(percentEncoded: false)
+            let imagePath = imageURL.path(percentEncoded: false)
 
-        // c2patool <input> -m <manifest.json> -o <output> -f
-        let arguments = signArguments(
-            imagePath: imagePath,
-            manifestPath: manifestFile.path(percentEncoded: false),
-            outputPath: outputFile.path(percentEncoded: false)
-        )
-
-        logger.info("Signing: \(imageURL.lastPathComponent, privacy: .private(mask: .hash))")
-
-        do {
-            _ = try await Process.run(
-                executableURL: URL(fileURLWithPath: toolPath),
-                arguments: arguments,
-                environment: signingEnvironment(privateKeyPEM)
+            // c2patool <input> -m <manifest.json> -o <output> -f
+            let arguments = signArguments(
+                imagePath: imagePath,
+                manifestPath: manifestFile.path(percentEncoded: false),
+                outputPath: outputFile.path(percentEncoded: false)
             )
-        } catch {
-            let message = error.localizedDescription
-            logger.error("c2patool failed: \(message, privacy: .private)")
-            throw C2PASigningError.processFailed(message)
+
+            logger.info("Signing: \(imageURL.lastPathComponent, privacy: .private(mask: .hash))")
+
+            do {
+                _ = try await Process.run(
+                    executableURL: URL(fileURLWithPath: toolPath),
+                    arguments: arguments,
+                    environment: signingEnvironment(privateKeyPEM)
+                )
+            } catch {
+                let message = error.localizedDescription
+                logger.error("c2patool failed: \(message, privacy: .private)")
+                throw C2PASigningError.processFailed(message)
+            }
+
+            guard FileManager.default.fileExists(atPath: outputFile.path(percentEncoded: false)) else {
+                throw C2PASigningError.outputMissing
+            }
+
+            // Replace original with signed output (same-volume rename when stagingDir succeeded)
+            try replaceWithSignedOutput(outputFile, at: imageURL)
+            await invalidateValidationCache(for: imageURL)
+
+            logger.info("Signed successfully: \(imageURL.lastPathComponent, privacy: .private(mask: .hash))")
         }
-
-        guard FileManager.default.fileExists(atPath: outputFile.path(percentEncoded: false)) else {
-            throw C2PASigningError.outputMissing
-        }
-
-        // Replace original with signed output
-        try replaceWithSignedOutput(outputFile, at: imageURL)
-
-        logger.info("Signed successfully: \(imageURL.lastPathComponent, privacy: .private(mask: .hash))")
     }
 
     /// Sign an image that already has C2PA, preserving the history chain.
     ///
     /// Uses c2patool's `--ingredient` extraction + `--parent` flag to read the existing
     /// manifest store and embed it as a parent ingredient in the new signature.
-    static func signPreservingHistory(
+    @concurrent
+    nonisolated static func signPreservingHistory(
         imageURL: URL,
         certificatePath: String,
         privateKeyPEM: String,
@@ -530,84 +537,85 @@ nonisolated enum C2PASigningService {
             throw C2PASigningError.c2patoolMissing
         }
 
-        let appVersion = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.0.0"
+        try await MetadataIOCoordinator.shared.withLock(MetadataIOKey.key(for: imageURL)) {
+            let appVersion = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.0.0"
 
-        let tempDir = FileManager.default.temporaryDirectory
-        let ingredientDir = tempDir.appendingPathComponent("c2pa_ingredient_\(UUID().uuidString)")
-        let manifestFile = tempDir.appendingPathComponent("c2pa_manifest_\(UUID().uuidString).json")
-        let outputFile = tempDir.appendingPathComponent("c2pa_output_\(UUID().uuidString)_\(imageURL.lastPathComponent)")
+            let stagingDir = makeStagingDirectory(beside: imageURL)
+            let ingredientDir = stagingDir.appendingPathComponent("ingredient")
+            let manifestFile = stagingDir.appendingPathComponent("manifest.json")
+            let outputFile = stagingDir.appendingPathComponent("output_\(imageURL.lastPathComponent)")
 
-        defer {
-            try? FileManager.default.removeItem(at: ingredientDir)
-            try? FileManager.default.removeItem(at: manifestFile)
-            try? FileManager.default.removeItem(at: outputFile)
-        }
+            defer {
+                try? FileManager.default.removeItem(at: stagingDir)
+            }
 
-        let imagePath = imageURL.path(percentEncoded: false)
+            let imagePath = imageURL.path(percentEncoded: false)
 
-        // Step 1: Extract ingredient data from the existing signed image
-        // c2patool <input> --ingredient -o <ingredient_dir>
-        do {
-            _ = try await Process.run(
-                executableURL: URL(fileURLWithPath: toolPath),
-                arguments: [imagePath, "--ingredient", "-o", ingredientDir.path(percentEncoded: false)]
+            // Step 1: Extract ingredient data from the existing signed image
+            // c2patool <input> --ingredient -o <ingredient_dir>
+            do {
+                _ = try await Process.run(
+                    executableURL: URL(fileURLWithPath: toolPath),
+                    arguments: [imagePath, "--ingredient", "-o", ingredientDir.path(percentEncoded: false)]
+                )
+            } catch {
+                let message = error.localizedDescription
+                logger.error("c2patool ingredient extraction failed: \(message, privacy: .private)")
+                throw C2PASigningError.processFailed("Ingredient extraction failed: \(message)")
+            }
+
+            // Step 2: Build manifest (the private key is passed via the environment, not on disk)
+            let claimGenerator = "Aagedal Photo Agent/\(appVersion)"
+            let effectiveActions = actions.map { a in
+                C2PAAction(
+                    action: a.action,
+                    softwareAgent: a.softwareAgent ?? claimGenerator,
+                    description: a.description,
+                    digitalSourceType: a.digitalSourceType ?? digitalSourceType
+                )
+            }
+            let manifestData = try buildManifestJSON(
+                title: imageURL.lastPathComponent,
+                author: author,
+                actions: effectiveActions,
+                certificatePath: certificatePath,
+                claimGenerator: claimGenerator
             )
-        } catch {
-            let message = error.localizedDescription
-            logger.error("c2patool ingredient extraction failed: \(message, privacy: .private)")
-            throw C2PASigningError.processFailed("Ingredient extraction failed: \(message)")
-        }
+            try manifestData.write(to: manifestFile)
 
-        // Step 2: Build manifest (the private key is passed via the environment, not on disk)
-        let claimGenerator = "Aagedal Photo Agent/\(appVersion)"
-        let effectiveActions = actions.map { a in
-            C2PAAction(
-                action: a.action,
-                softwareAgent: a.softwareAgent ?? claimGenerator,
-                description: a.description,
-                digitalSourceType: a.digitalSourceType ?? digitalSourceType
+            // Step 3: Sign with parent ingredient
+            // c2patool <input> -m <manifest.json> -p <ingredient_dir> -o <output> -f
+            let signArguments = Self.signArguments(
+                imagePath: imagePath,
+                manifestPath: manifestFile.path(percentEncoded: false),
+                outputPath: outputFile.path(percentEncoded: false),
+                parentIngredientDirectoryPath: ingredientDir.path(percentEncoded: false)
             )
+
+            logger.info("Re-signing with history: \(imageURL.lastPathComponent, privacy: .private(mask: .hash))")
+
+            do {
+                _ = try await Process.run(
+                    executableURL: URL(fileURLWithPath: toolPath),
+                    arguments: signArguments,
+                    environment: signingEnvironment(privateKeyPEM)
+                )
+            } catch {
+                let message = error.localizedDescription
+                logger.error("c2patool signing failed: \(message, privacy: .private)")
+                throw C2PASigningError.processFailed(message)
+            }
+
+            guard FileManager.default.fileExists(atPath: outputFile.path(percentEncoded: false)) else {
+                throw C2PASigningError.outputMissing
+            }
+
+            // Replace original with signed output
+            try replaceWithSignedOutput(outputFile, at: imageURL)
+            await invalidateValidationCache(for: imageURL)
+
+            logger.info("Re-signed successfully: \(imageURL.lastPathComponent, privacy: .private(mask: .hash))")
         }
-        let manifestData = try buildManifestJSON(
-            title: imageURL.lastPathComponent,
-            author: author,
-            actions: effectiveActions,
-            certificatePath: certificatePath,
-            claimGenerator: claimGenerator
-        )
-        try manifestData.write(to: manifestFile)
-
-        // Step 3: Sign with parent ingredient
-        // c2patool <input> -m <manifest.json> -p <ingredient_dir> -o <output> -f
-        let signArguments = Self.signArguments(
-            imagePath: imagePath,
-            manifestPath: manifestFile.path(percentEncoded: false),
-            outputPath: outputFile.path(percentEncoded: false),
-            parentIngredientDirectoryPath: ingredientDir.path(percentEncoded: false)
-        )
-
-        logger.info("Re-signing with history: \(imageURL.lastPathComponent, privacy: .private(mask: .hash))")
-
-        do {
-            _ = try await Process.run(
-                executableURL: URL(fileURLWithPath: toolPath),
-                arguments: signArguments,
-                environment: signingEnvironment(privateKeyPEM)
-            )
-        } catch {
-            let message = error.localizedDescription
-            logger.error("c2patool signing failed: \(message, privacy: .private)")
-            throw C2PASigningError.processFailed(message)
-        }
-
-        guard FileManager.default.fileExists(atPath: outputFile.path(percentEncoded: false)) else {
-            throw C2PASigningError.outputMissing
-        }
-
-        // Replace original with signed output
-        try replaceWithSignedOutput(outputFile, at: imageURL)
-
-        logger.info("Re-signed successfully: \(imageURL.lastPathComponent, privacy: .private(mask: .hash))")
     }
 
     // MARK: - Sign Rendered Image with Parent Ingredient
@@ -616,7 +624,8 @@ nonisolated enum C2PASigningService {
     ///
     /// The rendered output is a new file without C2PA. The parent source may have
     /// existing C2PA data that should be preserved as a parent ingredient.
-    static func signWithParentIngredient(
+    @concurrent
+    nonisolated static func signWithParentIngredient(
         imageURL: URL,
         parentURL: URL,
         certificatePath: String,
@@ -628,84 +637,103 @@ nonisolated enum C2PASigningService {
             throw C2PASigningError.c2patoolMissing
         }
 
-        let appVersion = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.0.0"
+        try await MetadataIOCoordinator.shared.withLock(MetadataIOKey.key(for: imageURL)) {
+            let appVersion = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.0.0"
 
-        let tempDir = FileManager.default.temporaryDirectory
-        let ingredientDir = tempDir.appendingPathComponent("c2pa_ingredient_\(UUID().uuidString)")
-        let manifestFile = tempDir.appendingPathComponent("c2pa_manifest_\(UUID().uuidString).json")
-        let outputFile = tempDir.appendingPathComponent("c2pa_output_\(UUID().uuidString)_\(imageURL.lastPathComponent)")
+            let stagingDir = makeStagingDirectory(beside: imageURL)
+            let ingredientDir = stagingDir.appendingPathComponent("ingredient")
+            let manifestFile = stagingDir.appendingPathComponent("manifest.json")
+            let outputFile = stagingDir.appendingPathComponent("output_\(imageURL.lastPathComponent)")
 
-        defer {
-            try? FileManager.default.removeItem(at: ingredientDir)
-            try? FileManager.default.removeItem(at: manifestFile)
-            try? FileManager.default.removeItem(at: outputFile)
-        }
+            defer {
+                try? FileManager.default.removeItem(at: stagingDir)
+            }
 
-        // Step 1: Extract ingredient data from the parent (original signed) image
-        do {
-            _ = try await Process.run(
-                executableURL: URL(fileURLWithPath: toolPath),
-                arguments: ingredientExtractionArguments(
-                    parentPath: parentURL.path(percentEncoded: false),
-                    ingredientDirectoryPath: ingredientDir.path(percentEncoded: false)
+            // Step 1: Extract ingredient data from the parent (original signed) image
+            do {
+                _ = try await Process.run(
+                    executableURL: URL(fileURLWithPath: toolPath),
+                    arguments: ingredientExtractionArguments(
+                        parentPath: parentURL.path(percentEncoded: false),
+                        ingredientDirectoryPath: ingredientDir.path(percentEncoded: false)
+                    )
                 )
+            } catch {
+                let message = error.localizedDescription
+                logger.error("c2patool ingredient extraction failed: \(message, privacy: .private)")
+                throw C2PASigningError.processFailed("Ingredient extraction failed: \(message)")
+            }
+
+            // Step 2: Build manifest (the private key is passed via the environment, not on disk)
+            let claimGenerator = "Aagedal Photo Agent/\(appVersion)"
+            let effectiveActions = actions.map { a in
+                C2PAAction(
+                    action: a.action,
+                    softwareAgent: a.softwareAgent ?? claimGenerator,
+                    description: a.description,
+                    digitalSourceType: a.digitalSourceType
+                )
+            }
+            let manifestData = try buildManifestJSON(
+                title: imageURL.lastPathComponent,
+                author: author,
+                actions: effectiveActions,
+                certificatePath: certificatePath,
+                claimGenerator: claimGenerator
             )
-        } catch {
-            let message = error.localizedDescription
-            logger.error("c2patool ingredient extraction failed: \(message, privacy: .private)")
-            throw C2PASigningError.processFailed("Ingredient extraction failed: \(message)")
-        }
+            try manifestData.write(to: manifestFile)
 
-        // Step 2: Build manifest (the private key is passed via the environment, not on disk)
-        let claimGenerator = "Aagedal Photo Agent/\(appVersion)"
-        let effectiveActions = actions.map { a in
-            C2PAAction(
-                action: a.action,
-                softwareAgent: a.softwareAgent ?? claimGenerator,
-                description: a.description,
-                digitalSourceType: a.digitalSourceType
+            // Step 3: Sign rendered output with parent ingredient
+            let imagePath = imageURL.path(percentEncoded: false)
+            let signArguments = Self.signArguments(
+                imagePath: imagePath,
+                manifestPath: manifestFile.path(percentEncoded: false),
+                outputPath: outputFile.path(percentEncoded: false),
+                parentIngredientDirectoryPath: ingredientDir.path(percentEncoded: false)
             )
+
+            logger.info("Signing rendered image with parent ingredient: \(imageURL.lastPathComponent, privacy: .private(mask: .hash))")
+
+            do {
+                _ = try await Process.run(
+                    executableURL: URL(fileURLWithPath: toolPath),
+                    arguments: signArguments,
+                    environment: signingEnvironment(privateKeyPEM)
+                )
+            } catch {
+                let message = error.localizedDescription
+                logger.error("c2patool signing failed: \(message, privacy: .private)")
+                throw C2PASigningError.processFailed(message)
+            }
+
+            guard FileManager.default.fileExists(atPath: outputFile.path(percentEncoded: false)) else {
+                throw C2PASigningError.outputMissing
+            }
+
+            // Replace rendered output with signed version
+            try replaceWithSignedOutput(outputFile, at: imageURL)
+            await invalidateValidationCache(for: imageURL)
+
+            logger.info("Signed with parent ingredient: \(imageURL.lastPathComponent, privacy: .private(mask: .hash))")
         }
-        let manifestData = try buildManifestJSON(
-            title: imageURL.lastPathComponent,
-            author: author,
-            actions: effectiveActions,
-            certificatePath: certificatePath,
-            claimGenerator: claimGenerator
-        )
-        try manifestData.write(to: manifestFile)
+    }
 
-        // Step 3: Sign rendered output with parent ingredient
-        let imagePath = imageURL.path(percentEncoded: false)
-        let signArguments = Self.signArguments(
-            imagePath: imagePath,
-            manifestPath: manifestFile.path(percentEncoded: false),
-            outputPath: outputFile.path(percentEncoded: false),
-            parentIngredientDirectoryPath: ingredientDir.path(percentEncoded: false)
-        )
-
-        logger.info("Signing rendered image with parent ingredient: \(imageURL.lastPathComponent, privacy: .private(mask: .hash))")
-
-        do {
-            _ = try await Process.run(
-                executableURL: URL(fileURLWithPath: toolPath),
-                arguments: signArguments,
-                environment: signingEnvironment(privateKeyPEM)
-            )
-        } catch {
-            let message = error.localizedDescription
-            logger.error("c2patool signing failed: \(message, privacy: .private)")
-            throw C2PASigningError.processFailed(message)
+    /// Creates a private staging directory next to `imageURL` so signed output lands on the
+    /// same volume and replaces the target via an atomic same-filesystem rename. Falls back to
+    /// the system temporary directory if the parent directory rejects creating a hidden directory.
+    nonisolated private static func makeStagingDirectory(beside imageURL: URL) -> URL {
+        let fm = FileManager.default
+        let localDir = imageURL.deletingLastPathComponent()
+            .appendingPathComponent(".c2pa_staging_\(UUID().uuidString)", isDirectory: true)
+        if (try? fm.createDirectory(at: localDir, withIntermediateDirectories: false,
+                                    attributes: [.posixPermissions: 0o700])) != nil {
+            return localDir
         }
-
-        guard FileManager.default.fileExists(atPath: outputFile.path(percentEncoded: false)) else {
-            throw C2PASigningError.outputMissing
-        }
-
-        // Replace rendered output with signed version
-        try replaceWithSignedOutput(outputFile, at: imageURL)
-
-        logger.info("Signed with parent ingredient: \(imageURL.lastPathComponent, privacy: .private(mask: .hash))")
+        let fallbackDir = fm.temporaryDirectory
+            .appendingPathComponent("c2pa_staging_\(UUID().uuidString)", isDirectory: true)
+        try? fm.createDirectory(at: fallbackDir, withIntermediateDirectories: true,
+                                attributes: [.posixPermissions: 0o700])
+        return fallbackDir
     }
 
     /// Swaps the signed output into place. The original is moved aside first and only deleted
@@ -714,8 +742,13 @@ nonisolated enum C2PASigningService {
     static func replaceWithSignedOutput(_ outputFile: URL, at imageURL: URL,
                                         fileManager: FileManager = .default) throws {
         let imagePath = imageURL.path(percentEncoded: false)
-        let backupURL = imageURL.deletingLastPathComponent()
+        let parentDir = imageURL.deletingLastPathComponent()
+        let defaultBackupURL = parentDir
             .appendingPathComponent(".\(imageURL.lastPathComponent).c2pa_backup")
+        // Avoid colliding with a stale backup left behind by an earlier failed sign.
+        let backupURL = fileManager.fileExists(atPath: defaultBackupURL.path(percentEncoded: false))
+            ? parentDir.appendingPathComponent(".\(imageURL.lastPathComponent).c2pa_backup.\(UUID().uuidString)")
+            : defaultBackupURL
         let creationDate = (try? fileManager.attributesOfItem(atPath: imagePath))?[.creationDate] as? Date
 
         try fileManager.moveItem(at: imageURL, to: backupURL)
@@ -768,6 +801,47 @@ nonisolated enum C2PASigningService {
 
     // MARK: - Manifest Builder
 
+    /// Infers the C2PA COSE algorithm identifier (`es256`, `es384`, `es512`, `ps256`, `ps384`,
+    /// `ps512`) from the leaf certificate in a PEM file. Falls back to `es256` for test credentials
+    /// or unreadable certificates.
+    nonisolated static func signingAlgorithm(certificatePath: String) -> String {
+        guard !certificatePath.isEmpty,
+              let pem = try? String(contentsOfFile: certificatePath, encoding: .utf8),
+              let derData = firstPEMCertificateDER(in: pem),
+              let certificate = SecCertificateCreateWithData(nil, derData as CFData),
+              let publicKey = SecCertificateCopyKey(certificate),
+              let attributes = SecKeyCopyAttributes(publicKey) as? [CFString: Any],
+              let keyType = attributes[kSecAttrKeyType] as? String,
+              let keySize = attributes[kSecAttrKeySizeInBits] as? Int
+        else {
+            return "es256"
+        }
+
+        if keyType == (kSecAttrKeyTypeECSECPrimeRandom as String) {
+            if keySize >= 512 { return "es512" }
+            if keySize >= 384 { return "es384" }
+            return "es256"
+        }
+        if keyType == (kSecAttrKeyTypeRSA as String) {
+            if keySize >= 4096 { return "ps512" }
+            if keySize >= 3072 { return "ps384" }
+            return "ps256"
+        }
+        return "es256"
+    }
+
+    nonisolated private static func firstPEMCertificateDER(in pem: String) -> Data? {
+        let beginMarker = "-----BEGIN CERTIFICATE-----"
+        let endMarker = "-----END CERTIFICATE-----"
+        guard let startRange = pem.range(of: beginMarker),
+              let endRange = pem.range(of: endMarker, range: startRange.upperBound..<pem.endIndex) else {
+            return nil
+        }
+        let body = pem[startRange.upperBound..<endRange.lowerBound]
+            .filter { !$0.isWhitespace }
+        return Data(base64Encoded: body)
+    }
+
     /// Build c2patool manifest definition JSON.
     ///
     /// Empty credentials select c2patool's built-in test credential. It is useful for
@@ -777,12 +851,14 @@ nonisolated enum C2PASigningService {
         author: String?,
         actions: [C2PAAction],
         certificatePath: String,
-        claimGenerator: String
+        claimGenerator: String,
+        algorithm: String? = nil
     ) throws -> Data {
         let version = claimGenerator.components(separatedBy: "/").last ?? "0.0.0"
+        let resolvedAlgorithm = algorithm ?? signingAlgorithm(certificatePath: certificatePath)
 
         var manifest: [String: Any] = [
-            "alg": "es256",
+            "alg": resolvedAlgorithm,
             "claim_generator": claimGenerator,
             "claim_generator_info": [
                 ["name": "Aagedal Photo Agent", "version": version]
@@ -862,6 +938,56 @@ nonisolated struct C2PAUploadSigningConfiguration: Sendable {
             privateKeyPEM: privateKeyPEM,
             author: author?.isEmpty == true ? nil : author
         )
+    }
+
+    /// Signs a prepared upload file while preserving camera provenance chains and recording
+    /// Develop/Anonymizer edit actions. Redacted renders omit the unredacted parent ingredient.
+    @concurrent
+    nonisolated func sign(
+        _ imageURL: URL,
+        sourceURL: URL,
+        isRendered: Bool,
+        actions: [C2PAAction],
+        hasActiveRedaction: Bool
+    ) async throws {
+        let effectiveCertificatePath = usesTestCertificate ? "" : certificatePath
+        let effectiveAuthor = author?.isEmpty == true ? nil : author
+        let sourceHasC2PA = SwiftExifReadService.fileHasContentCredentials(at: sourceURL)
+
+        if isRendered {
+            if sourceHasC2PA && !hasActiveRedaction {
+                try await C2PASigningService.signWithParentIngredient(
+                    imageURL: imageURL,
+                    parentURL: sourceURL,
+                    certificatePath: effectiveCertificatePath,
+                    privateKeyPEM: privateKeyPEM,
+                    author: effectiveAuthor,
+                    actions: actions
+                )
+            } else {
+                try await C2PASigningService.sign(
+                    imageURL: imageURL,
+                    certificatePath: effectiveCertificatePath,
+                    privateKeyPEM: privateKeyPEM,
+                    author: effectiveAuthor,
+                    actions: actions
+                )
+            }
+        } else if sourceHasC2PA {
+            try await C2PASigningService.signPreservingHistory(
+                imageURL: imageURL,
+                certificatePath: effectiveCertificatePath,
+                privateKeyPEM: privateKeyPEM,
+                author: effectiveAuthor
+            )
+        } else {
+            try await C2PASigningService.sign(
+                imageURL: imageURL,
+                certificatePath: effectiveCertificatePath,
+                privateKeyPEM: privateKeyPEM,
+                author: effectiveAuthor
+            )
+        }
     }
 }
 
