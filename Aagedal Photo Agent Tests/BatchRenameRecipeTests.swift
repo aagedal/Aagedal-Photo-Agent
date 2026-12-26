@@ -369,4 +369,26 @@ struct BatchRenameRecipeTests {
         // bounds existed must not make the whole preset store fail to load.
         #expect(throws: Never.self) { try io.validate(recipe) }
     }
+
+    @Test("Sanitization rejects dot and double-dot emptyFilenameFallback values")
+    func sanitizationRejectsDotEmptyFilenameFallback() {
+        for badFallback in [".", "..", "...", " . "] {
+            let recipe = BatchRenameRecipe(
+                name: "DotFallback",
+                components: [.literal("...")],
+                sanitization: BatchRenameSanitization(
+                    enabled: true,
+                    replacement: "",
+                    collapseReplacementRuns: true,
+                    allowHiddenFiles: false,
+                    emptyFilenameFallback: badFallback
+                )
+            )
+            let result = renderer.evaluate(
+                recipe,
+                context: BatchRenameContext(originalFilename: "IMG_0001.JPG", sequenceIndex: 0)
+            )
+            #expect(result.proposedFilename == "untitled")
+        }
+    }
 }

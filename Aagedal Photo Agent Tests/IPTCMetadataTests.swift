@@ -5730,7 +5730,7 @@ struct BrushRasterizationTests {
             "nonisolated private let emptyBrushAlphaHandle: StableMetalHandle<MTLTexture>",
             "nonisolated private let watermarkParamsBufferHandle: StableMetalHandle<MTLBuffer?>",
             "nonisolated private let emptyWatermarkTextureHandle: StableMetalHandle<MTLTexture>",
-            "nonisolated private let colorLUTTextureHandle: StableMetalHandle<MTLTexture>",
+            "nonisolated private let colorLUTTextureRing: LUTTextureRingBuffer",
         ] {
             #expect(source.contains(declaration), Comment(rawValue: declaration))
         }
@@ -7148,5 +7148,140 @@ struct OffscreenViewportResetTests {
         #expect(names == sortedNames)
         // Second call hits the cache cleanly and returns identical order.
         #expect(ISO3166Country.sortedLocalizedEntries(locale: locale).map(\.id) == entries.map(\.id))
+    }
+
+    @Test("FolderRedactionScanner detects trailing marker in 256-512 KB files and fails closed on unreadable files")
+    func folderRedactionScannerMidSizeTailAndUnreadable() throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("redaction-midsize-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        // 300 KB JPEG with the Anonymizer marker only in the trailing bytes (> 256 KB, < 512 KB).
+        let midSizeURL = dir.appendingPathComponent("midsize.jpg")
+        var payload = Data(repeating: 0x00, count: 300 * 1024)
+        payload.append(Data("aaphoto:AnonymizerBlur".utf8))
+        try payload.write(to: midSizeURL)
+
+        #expect(FolderRedactionScanner.scan(folderURL: dir) == .redacts)
+
+        // Unreadable file fails closed as .incomplete rather than .clean.
+        try FileManager.default.removeItem(at: midSizeURL)
+        let unreadableURL = dir.appendingPathComponent("unreadable.jpg")
+        try Data(repeating: 0x00, count: 1024).write(to: unreadableURL)
+        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: unreadableURL.path)
+        defer {
+            try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: unreadableURL.path)
+        }
+        // Only assert when running non-root (root can read mode 000 files).
+        if geteuid() != 0 {
+            #expect(FolderRedactionScanner.scan(folderURL: dir) == .incomplete)
+        }
+    }
+
+    @Test("XMPDataBuilder.formatXMPGPSCoordinate carries 60.000000 minutes into the next degree")
+    func xmpGPSCoordinateRoundingCarry() {
+        let nearCarry = 59.0 + (59.9999999 / 60.0)
+        let formatted = XMPDataBuilder.formatXMPGPSCoordinate(nearCarry, latitude: true)
+        #expect(formatted == "60,0.000000N")
+        #expect(parseXMPGPSCoordinate(formatted) == 60.0)
+        #expect(parseXMPGPSCoordinate("59,60.000000N") == nil)
+    }
+
+    @Test("TextDataDecoder preserves Windows-1252 characters without UTF-16 mojibake")
+    func textDataDecoderWindows1252AndUTF16BOM() throws {
+        // Even-length Windows-1252 text with Norwegian characters (no BOM).
+        let cp1252 = try #require("Blåbær".data(using: .windowsCP1252))
+        #expect(cp1252.count.isMultiple(of: 2))
+        #expect(TextDataDecoder.decode(cp1252) == "Blåbær")
+
+        // UTF-16 with BOM still decodes accurately.
+        let utf16 = try #require("Blåbær".data(using: .utf16))
+        #expect(TextDataDecoder.decode(utf16) == "Blåbær")
+    }
+
+    @Test("Multi-creator round-trips in MetadataFieldID review editor and ImageFile.searchableText")
+    func multiCreatorRoundTripAndSearchIndex() {
+        var metadata = IPTCMetadata()
+        metadata.creators = ["Doe, Jane", "Hansen, Ola"]
+
+        let reviewText = MetadataFieldID.creator.reviewTextValue(in: metadata)
+        #expect(reviewText == "Doe, Jane; Hansen, Ola")
+
+        var roundTripped = IPTCMetadata()
+        MetadataFieldID.creator.setReviewTextValue(reviewText ?? "", in: &roundTripped)
+        #expect(roundTripped.creators == ["Doe, Jane", "Hansen, Ola"])
+
+        let searchable = ImageFile.searchableText(from: metadata)
+        #expect(searchable.contains("doe, jane"))
+        #expect(searchable.contains("hansen, ola"))
+    }
+
+    @Test("IPTCMetadata hasIPTCDifferences and changedFieldNames agree on reordered locationsCreated")
+    func iptcLocationsCreatedDiffConsistency() {
+        let locA = EditorialLocation(name: "Oslo")
+        let locB = EditorialLocation(name: "Bergen")
+        var lhs = IPTCMetadata()
+        lhs.locationsCreated = [locA, locB]
+        var rhs = IPTCMetadata()
+        rhs.locationsCreated = [locB, locA]
+
+        // XMP location bags are unordered, so both diff helpers treat reordered lists as equal.
+        #expect(!lhs.hasIPTCDifferences(from: rhs))
+        #expect(lhs.changedFieldNames(from: rhs).isEmpty)
+
+        var different = IPTCMetadata()
+        different.locationsCreated = [locA]
+        #expect(lhs.hasIPTCDifferences(from: different))
+        #expect(lhs.changedFieldNames(from: different) == ["Location Created"])
+    }
+
+    @Test("VoiceMemoTranscriptRecord rejects schemaVersion <= 0 as missingOrInvalidSchemaVersion")
+    func voiceMemoTranscriptRejectsZeroSchemaVersion() {
+        let json = Data("""
+        {
+            "schemaVersion": 0,
+            "sourceImageFilename": "IMG_0001.JPG",
+            "sourceMemoFilename": "IMG_0001.WAV",
+            "memoByteCount": 128,
+            "memoSHA256": "abc",
+            "associationProfileIdentifier": "default",
+            "localeIdentifier": "en_US",
+            "provider": "appleSpeech",
+            "generatedAt": "2026-07-01T10:00:00Z",
+            "generatedText": "Test"
+        }
+        """.utf8)
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        #expect(throws: EditorialJSONSchemaError.missingOrInvalidSchemaVersion) {
+            _ = try decoder.decode(VoiceMemoTranscriptRecord.self, from: json)
+        }
+    }
+
+    @Test("CaptionAdvanceShortcutRegistry normalizes stored uppercase chords on decode")
+    func captionAdvanceShortcutRegistryNormalizesStoredChords() throws {
+        let suiteName = "CaptionAdvanceShortcutRegistryTest.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let key = "captionAdvanceShortcuts.test"
+        let rawJSON = Data("""
+        ["writeAndNext", {"key": "A", "modifiers": \(KeyboardShortcutModifiers.command.rawValue | 1024)}]
+        """.utf8)
+        defaults.set(rawJSON, forKey: key)
+
+        let registry = CaptionAdvanceShortcutRegistry(defaults: defaults, storageKey: key)
+        #expect(registry.chord(for: .writeAndNext) == KeyboardShortcutChord(key: "a", modifiers: .command))
+    }
+
+    @Test("HierarchicalClusterer merges close items with deterministic average linkage")
+    func hierarchicalClustererAverageLinkage() {
+        let clusters = HierarchicalClusterer.cluster([0.0, 0.1, 10.0, 10.2], threshold: 0.5) { a, b in
+            Float(abs(a - b))
+        }
+        #expect(clusters.count == 2)
+        #expect(clusters[0] == [0.0, 0.1])
+        #expect(clusters[1] == [10.0, 10.2])
     }
 }

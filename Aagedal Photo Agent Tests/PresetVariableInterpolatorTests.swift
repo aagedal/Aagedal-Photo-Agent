@@ -392,4 +392,17 @@ struct PresetVariableInterpolatorTests {
         let resolved = interpolator.resolve("{dateCreated:'{dateCreated:yyyy}'}-ok", existingMetadata: meta)
         #expect(resolved == "{dateCreated:yyyy'}-ok")
     }
+
+    @Test("{field:creators} resolves all creators and sports number replacement updates imageSuppliers")
+    func creatorsFieldAliasAndSportsNumberImageSuppliers() {
+        var meta = IPTCMetadata()
+        meta.creators = ["Alice", "Bob"]
+        meta.imageSuppliers = [EditorialImageSupplier(identifier: "SUP-{number}", name: "Agency (number)")]
+
+        #expect(interpolator.resolve("{field:creators}", existingMetadata: meta) == "Alice, Bob")
+        #expect(interpolator.resolve("{field:creator}", existingMetadata: meta) == "Alice, Bob")
+
+        let resolved = interpolator.resolvingSportsNumberVariables(in: meta, number: "7")
+        #expect(resolved.imageSuppliers == [EditorialImageSupplier(identifier: "SUP-7", name: "Agency 7")])
+    }
 }
