@@ -3343,13 +3343,17 @@ struct ContentView: View {
         }
         if metadataViewModel.isProcessingFolder {
             ToolbarItem(id: "folder-processing-status", placement: .secondaryAction) {
-                HStack(spacing: 4) {
+                HStack(spacing: 6) {
                     ProgressView()
                         .controlSize(.small)
                     Text(metadataViewModel.folderProcessProgress)
-                        .font(.caption)
+                        .font(.caption.monospacedDigit())
                         .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .fixedSize()
                 }
+                .padding(.horizontal, 8)
+                .fixedSize()
             }
         }
     }
@@ -4581,7 +4585,23 @@ struct ContentView: View {
             // exactly these images, not whatever is selected later.
             metadataViewModel.applyTemplateFieldsAndProcessVariables(raw, to: appliedImages, mode: mode)
         } else {
-            metadataViewModel.applyTemplateFields(raw, mode: mode)
+            let applied = metadataViewModel.applyTemplateFields(raw, mode: mode)
+            // In Organize view, static templates without unresolved variables commit
+            // automatically to file/XMP, matching Photo Mechanic's Stationery Pad.
+            if applied,
+               !metadataEditorIsOwnedElsewhere,
+               !metadataViewModel.shouldDeferAutomaticCommitForVariables {
+                let editorURLs = metadataViewModel.selectedURLs
+                let writeMode = metadataViewModel.editorWriteMode(
+                    knownC2PAURLs: browserViewModel.c2paURLs(among: editorURLs)
+                )
+                metadataViewModel.commitEdits(
+                    mode: writeMode,
+                    onComplete: {
+                        browserViewModel.refreshPendingStatusBatch(for: editorURLs)
+                    }
+                )
+            }
         }
     }
 

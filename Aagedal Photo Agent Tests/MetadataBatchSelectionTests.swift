@@ -1822,4 +1822,41 @@ extension MetadataBatchSelectionTests {
             #expect(sidecar.metadata.city == "Oslo")
         }
     }
+
+    @Test("Organize panel hides the manual Write button in automatic file/XMP modes unless pending drafts exist")
+    @MainActor
+    func organizePanelWriteButtonVisibilityMatchesAutoWriteModes() {
+        #expect(!MetadataPanel.showsExplicitWriteButton(
+            mode: .writeToFile,
+            commitsToHistorySidecarOnly: false,
+            selectedHavePendingSidecars: false
+        ))
+        #expect(!MetadataPanel.showsExplicitWriteButton(
+            mode: .writeToXMPSidecar,
+            commitsToHistorySidecarOnly: false,
+            selectedHavePendingSidecars: false
+        ))
+        #expect(!MetadataPanel.showsExplicitWriteButton(
+            mode: .writeToFileAndXMPSidecar,
+            commitsToHistorySidecarOnly: false,
+            selectedHavePendingSidecars: false
+        ))
+
+        // History Only mode, Caption's history-only mode, or existing pending drafts still show Write.
+        #expect(MetadataPanel.showsExplicitWriteButton(
+            mode: .historyOnly,
+            commitsToHistorySidecarOnly: false,
+            selectedHavePendingSidecars: false
+        ))
+        #expect(MetadataPanel.showsExplicitWriteButton(
+            mode: .writeToXMPSidecar,
+            commitsToHistorySidecarOnly: true,
+            selectedHavePendingSidecars: false
+        ))
+        #expect(MetadataPanel.showsExplicitWriteButton(
+            mode: .writeToXMPSidecar,
+            commitsToHistorySidecarOnly: false,
+            selectedHavePendingSidecars: true
+        ))
+    }
 }

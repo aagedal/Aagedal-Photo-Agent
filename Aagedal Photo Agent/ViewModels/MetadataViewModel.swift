@@ -5067,7 +5067,7 @@ final class MetadataViewModel {
         synchronizeVariableLifecycleRetention()
         isProcessingFolder = true
         batchProcessScope = (.processVariables, folder)
-        folderProcessProgress = "0/\(urls.count)"
+        folderProcessProgress = "Preparing 0/\(urls.count)"
         variableBatchOutcome = nil
         variableProcessingStatus = nil
         variableProcessingHadFailures = false
