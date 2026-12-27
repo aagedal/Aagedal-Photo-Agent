@@ -1,0 +1,779 @@
+import AppKit
+import SwiftUI
+
+/// Display-only AppKit text editor backed by TextKit 1 (`NSLayoutManager`) that keeps
+/// `NSTextStorage` 100% pure metadata text while optionally drawing variable provenance overlays:
+/// - Dashed underlines under tracked non-empty variable spans (accent when fresh, amber when stale)
+/// - Option 2 empty variable anchors: tiny floating dot above the baseline paired with a 6 pt
+///   dashed underline tick on the baseline (spaced cleanly if multiple empty anchors share an offset)
+/// - Hover popover showing which variable produced the span, its conditional prefix/suffix,
+///   fresh/stale diff, and quick Update / Detach actions.
+struct ProvenanceTextView: NSViewRepresentable {
+    @Binding var text: String
+    let placeholder: String
+    let accessibilityIdentifier: String
+    let focusedField: FocusState<String?>.Binding
+    let focusKey: String
+    let showsProvenanceOverlay: Bool
+    let spans: [VariableProvenanceSpan]
+    let stalenessBySpanID: [UUID: VariableSpanStaleness]
+    var onTrackedEdit: ((String, NSRange, String, String) -> Void)?
+    var onUpdateSpan: ((UUID) -> Void)?
+    var onDetachSpan: ((UUID) -> Void)?
+    var onCommit: () -> Void
+    var onFocusLost: () -> Void
+    var onTabTraversalRequested: ((Bool) -> Void)?
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(parent: self)
+    }
+
+    func makeNSView(context: Context) -> NSScrollView {
+        let scrollView = NSScrollView()
+        scrollView.hasVerticalScroller = true
+        scrollView.hasHorizontalScroller = false
+        scrollView.autohidesScrollers = true
+        scrollView.drawsBackground = false
+        scrollView.borderType = .noBorder
+
+        // Explicitly construct with TextKit 1 so `layoutManager` is guaranteed available for
+        // deterministic glyph rect enumeration and zero-width anchor placement.
+        let textView = ProvenanceDrawingNSTextView(usingTextLayoutManager: false)
+        textView.delegate = context.coordinator
+        textView.provenanceCoordinator = context.coordinator
+        textView.isEditable = true
+        textView.isSelectable = true
+        textView.isRichText = false
+        textView.importsGraphics = false
+        textView.allowsUndo = true
+        textView.drawsBackground = false
+        textView.font = NSFont.preferredFont(forTextStyle: .body)
+        textView.textColor = .labelColor
+        textView.insertionPointColor = .labelColor
+        textView.isAutomaticQuoteSubstitutionEnabled = false
+        textView.isAutomaticDashSubstitutionEnabled = false
+        textView.isAutomaticTextReplacementEnabled = false
+        textView.isVerticallyResizable = true
+        textView.isHorizontallyResizable = false
+        textView.autoresizingMask = [.width]
+        textView.minSize = NSSize(width: 0, height: 0)
+        textView.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
+        textView.textContainerInset = NSSize(width: 3, height: 8)
+        textView.textContainer?.lineFragmentPadding = 5
+        textView.textContainer?.widthTracksTextView = true
+        textView.textContainer?.containerSize = NSSize(width: 0, height: CGFloat.greatestFiniteMagnitude)
+        textView.setAccessibilityLabel(placeholder)
+        textView.setAccessibilityIdentifier(accessibilityIdentifier)
+        textView.string = text
+        textView.updateOverlay(
+            showsOverlay: showsProvenanceOverlay,
+            spans: spans,
+            stalenessBySpanID: stalenessBySpanID
+        )
+
+        scrollView.documentView = textView
+        context.coordinator.textView = textView
+        return scrollView
+    }
+
+    func updateNSView(_ scrollView: NSScrollView, context: Context) {
+        context.coordinator.parent = self
+        guard let textView = scrollView.documentView as? ProvenanceDrawingNSTextView else { return }
+
+        if textView.accessibilityLabel() != placeholder {
+            textView.setAccessibilityLabel(placeholder)
+        }
+        if textView.accessibilityIdentifier() != accessibilityIdentifier {
+            textView.setAccessibilityIdentifier(accessibilityIdentifier)
+        }
+
+        // Sync external text changes (load, template apply, variable re-process) without clobbering
+        // active IME composition or moving the caret unnecessarily.
+        var didUpdateText = false
+        if !textView.hasMarkedText(), textView.string != text {
+            context.coordinator.isApplyingProgrammaticText = true
+            let previousSelection = textView.selectedRange()
+            textView.string = text
+            let maxLen = (text as NSString).length
+            let clampedLoc = min(previousSelection.location, maxLen)
+            let clampedLen = min(previousSelection.length, maxLen - clampedLoc)
+            textView.setSelectedRange(NSRange(location: clampedLoc, length: clampedLen))
+            context.coordinator.isApplyingProgrammaticText = false
+            didUpdateText = true
+        }
+
+        textView.updateOverlay(
+            showsOverlay: showsProvenanceOverlay,
+            spans: spans,
+            stalenessBySpanID: stalenessBySpanID,
+            forceRedraw: didUpdateText
+        )
+
+        // Sync programmatic SwiftUI focus request into AppKit firstResponder.
+        let wantsFocus = focusedField.wrappedValue == focusKey
+        if wantsFocus, let window = textView.window, window.firstResponder !== textView {
+            DispatchQueue.main.async {
+                guard let currentWindow = textView.window,
+                      currentWindow.firstResponder !== textView,
+                      context.coordinator.parent.focusedField.wrappedValue == context.coordinator.parent.focusKey else {
+                    return
+                }
+                currentWindow.makeFirstResponder(textView)
+            }
+        }
+    }
+
+    // MARK: - Coordinator
+
+    @MainActor
+    final class Coordinator: NSObject, NSTextViewDelegate, NSPopoverDelegate {
+        var parent: ProvenanceTextView
+        weak var textView: ProvenanceDrawingNSTextView?
+        var isApplyingProgrammaticText = false
+
+        private var pendingEdit: (oldText: String, range: NSRange, replacement: String)?
+        private var hoverTask: Task<Void, Never>?
+        private var closeTask: Task<Void, Never>?
+        private var hoveredSpanID: UUID?
+        private var popover: NSPopover?
+        private var popoverSpanID: UUID?
+        private var isPointerInsidePopover = false
+
+        init(parent: ProvenanceTextView) {
+            self.parent = parent
+        }
+
+        deinit {
+            hoverTask?.cancel()
+            closeTask?.cancel()
+        }
+
+        // MARK: NSTextViewDelegate
+
+        func textView(
+            _ textView: NSTextView,
+            shouldChangeTextIn affectedCharRange: NSRange,
+            replacementString: String?
+        ) -> Bool {
+            if !isApplyingProgrammaticText, !textView.hasMarkedText(), let replacementString {
+                pendingEdit = (textView.string, affectedCharRange, replacementString)
+            } else {
+                pendingEdit = nil
+            }
+            return true
+        }
+
+        func textDidChange(_ notification: Notification) {
+            guard !isApplyingProgrammaticText,
+                  let textView = notification.object as? ProvenanceDrawingNSTextView else {
+                pendingEdit = nil
+                return
+            }
+            let newText = textView.string
+            let edit = pendingEdit
+            pendingEdit = nil
+
+            if parent.text != newText {
+                parent.text = newText
+            }
+            if let edit, !textView.hasMarkedText() {
+                parent.onTrackedEdit?(edit.oldText, edit.range, edit.replacement, newText)
+            }
+            textView.needsDisplay = true
+        }
+
+        func textDidBeginEditing(_ notification: Notification) {
+            if parent.focusedField.wrappedValue != parent.focusKey {
+                parent.focusedField.wrappedValue = parent.focusKey
+            }
+        }
+
+        func textDidEndEditing(_ notification: Notification) {
+            parent.onFocusLost()
+            if parent.focusedField.wrappedValue == parent.focusKey {
+                parent.focusedField.wrappedValue = nil
+            }
+        }
+
+        func textView(_ textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
+            if textView.hasMarkedText() {
+                return false
+            }
+            if commandSelector == #selector(NSResponder.insertNewline(_:)) {
+                if NSEvent.modifierFlags.contains(.shift) {
+                    textView.insertNewlineIgnoringFieldEditor(nil)
+                    return true
+                }
+                parent.onFocusLost()
+                parent.onCommit()
+                return true
+            }
+            if commandSelector == #selector(NSResponder.insertTab(_:)) {
+                if let onTab = parent.onTabTraversalRequested {
+                    parent.onFocusLost()
+                    onTab(false)
+                    return true
+                }
+                return false
+            }
+            if commandSelector == #selector(NSResponder.insertBacktab(_:)) {
+                if let onTab = parent.onTabTraversalRequested {
+                    parent.onFocusLost()
+                    onTab(true)
+                    return true
+                }
+                return false
+            }
+            return false
+        }
+
+        func handleFirstResponderChanged(isFirstResponder: Bool) {
+            if isFirstResponder {
+                if parent.focusedField.wrappedValue != parent.focusKey {
+                    parent.focusedField.wrappedValue = parent.focusKey
+                }
+            } else {
+                parent.onFocusLost()
+                if parent.focusedField.wrappedValue == parent.focusKey {
+                    parent.focusedField.wrappedValue = nil
+                }
+            }
+        }
+
+        // MARK: Hover Popover Management
+
+        func handleHoverSpan(_ span: VariableProvenanceSpan?, anchorRect: NSRect?, in textView: ProvenanceDrawingNSTextView) {
+            let newID = span?.id
+            if newID == hoveredSpanID {
+                if newID != nil {
+                    closeTask?.cancel()
+                    closeTask = nil
+                }
+                return
+            }
+            hoveredSpanID = newID
+            textView.setHoveredSpanID(newID)
+
+            hoverTask?.cancel()
+            hoverTask = nil
+
+            guard let span, let anchorRect else {
+                scheduleClosePopover()
+                return
+            }
+
+            closeTask?.cancel()
+            closeTask = nil
+
+            // If a popover is already open, switch immediately; otherwise wait briefly so rapid
+            // cursor sweeps don't flash popovers.
+            let delayMs: Int = (popover?.isShown == true) ? 40 : 180
+            hoverTask = Task { @MainActor [weak self, weak textView] in
+                try? await Task.sleep(for: .milliseconds(delayMs))
+                guard !Task.isCancelled, let self, let textView, self.hoveredSpanID == span.id else { return }
+                self.showPopover(for: span, at: anchorRect, in: textView)
+            }
+        }
+
+        func handleMouseExited(in textView: ProvenanceDrawingNSTextView) {
+            hoverTask?.cancel()
+            hoverTask = nil
+            hoveredSpanID = nil
+            textView.setHoveredSpanID(nil)
+            scheduleClosePopover()
+        }
+
+        private func scheduleClosePopover() {
+            closeTask?.cancel()
+            closeTask = Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .milliseconds(220))
+                guard !Task.isCancelled, let self, !self.isPointerInsidePopover, self.hoveredSpanID == nil else { return }
+                self.closePopover()
+            }
+        }
+
+        func closePopover() {
+            hoverTask?.cancel()
+            hoverTask = nil
+            closeTask?.cancel()
+            closeTask = nil
+            popover?.performClose(nil)
+            popover = nil
+            popoverSpanID = nil
+            isPointerInsidePopover = false
+        }
+
+        private func showPopover(
+            for span: VariableProvenanceSpan,
+            at rect: NSRect,
+            in textView: ProvenanceDrawingNSTextView
+        ) {
+            guard textView.window != nil, parent.showsProvenanceOverlay else { return }
+            let staleness = parent.stalenessBySpanID[span.id] ?? .fresh
+
+            let content = VariableProvenanceHoverCard(
+                span: span,
+                staleness: staleness,
+                onHoverChanged: { [weak self] inside in
+                    self?.isPointerInsidePopover = inside
+                    if inside {
+                        self?.closeTask?.cancel()
+                        self?.closeTask = nil
+                    } else if self?.hoveredSpanID == nil {
+                        self?.scheduleClosePopover()
+                    }
+                },
+                onUpdate: { [weak self] in
+                    self?.closePopover()
+                    self?.parent.onUpdateSpan?(span.id)
+                },
+                onDetach: { [weak self] in
+                    self?.closePopover()
+                    self?.parent.onDetachSpan?(span.id)
+                }
+            )
+
+            let hosting = NSHostingController(rootView: content)
+            hosting.sizingOptions = [.preferredContentSize]
+
+            let pop: NSPopover
+            if let existing = popover, existing.isShown {
+                pop = existing
+                pop.contentViewController = hosting
+            } else {
+                pop = NSPopover()
+                pop.behavior = .semitransient
+                pop.animates = true
+                pop.delegate = self
+                pop.contentViewController = hosting
+                popover = pop
+            }
+            popoverSpanID = span.id
+
+            // Clamp rect into visible area so the popover stays anchored inside the scroll viewport.
+            let clamped = rect.intersection(textView.visibleRect)
+            let targetRect = clamped.isNull ? rect : clamped
+            pop.show(relativeTo: targetRect, of: textView, preferredEdge: .maxY)
+        }
+
+        func popoverDidClose(_ notification: Notification) {
+            popover = nil
+            popoverSpanID = nil
+            isPointerInsidePopover = false
+        }
+    }
+}
+
+// MARK: - Custom Drawing NSTextView
+
+final class ProvenanceDrawingNSTextView: NSTextView {
+    weak var provenanceCoordinator: ProvenanceTextView.Coordinator?
+
+    private var showsOverlay = false
+    private var provenanceSpans: [VariableProvenanceSpan] = []
+    private var stalenessBySpanID: [UUID: VariableSpanStaleness] = [:]
+    private var hoveredSpanID: UUID?
+    private var trackingAreaRef: NSTrackingArea?
+
+    private struct HitTarget {
+        let span: VariableProvenanceSpan
+        let hitRect: NSRect
+        let popoverRect: NSRect
+    }
+    private var hitTargets: [HitTarget] = []
+
+    func updateOverlay(
+        showsOverlay: Bool,
+        spans: [VariableProvenanceSpan],
+        stalenessBySpanID: [UUID: VariableSpanStaleness],
+        forceRedraw: Bool = false
+    ) {
+        let changed = forceRedraw
+            || self.showsOverlay != showsOverlay
+            || self.provenanceSpans != spans
+            || self.stalenessBySpanID != stalenessBySpanID
+        self.showsOverlay = showsOverlay
+        self.provenanceSpans = spans
+        self.stalenessBySpanID = stalenessBySpanID
+        if !showsOverlay {
+            provenanceCoordinator?.closePopover()
+            hoveredSpanID = nil
+            hitTargets = []
+        }
+        if changed {
+            needsDisplay = true
+        }
+    }
+
+    func setHoveredSpanID(_ id: UUID?) {
+        guard hoveredSpanID != id else { return }
+        hoveredSpanID = id
+        needsDisplay = true
+    }
+
+    override func becomeFirstResponder() -> Bool {
+        let result = super.becomeFirstResponder()
+        if result {
+            provenanceCoordinator?.handleFirstResponderChanged(isFirstResponder: true)
+        }
+        return result
+    }
+
+    override func resignFirstResponder() -> Bool {
+        let result = super.resignFirstResponder()
+        if result {
+            provenanceCoordinator?.handleFirstResponderChanged(isFirstResponder: false)
+        }
+        return result
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let trackingAreaRef {
+            removeTrackingArea(trackingAreaRef)
+        }
+        let area = NSTrackingArea(
+            rect: .zero,
+            options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
+            owner: self,
+            userInfo: nil
+        )
+        addTrackingArea(area)
+        trackingAreaRef = area
+    }
+
+    override func mouseMoved(with event: NSEvent) {
+        super.mouseMoved(with: event)
+        guard showsOverlay, !provenanceSpans.isEmpty else { return }
+        let point = convert(event.locationInWindow, from: nil)
+        if let target = hitTargets.first(where: { $0.hitRect.contains(point) }) {
+            provenanceCoordinator?.handleHoverSpan(target.span, anchorRect: target.popoverRect, in: self)
+        } else {
+            provenanceCoordinator?.handleHoverSpan(nil, anchorRect: nil, in: self)
+        }
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        super.mouseExited(with: event)
+        guard showsOverlay else { return }
+        provenanceCoordinator?.handleMouseExited(in: self)
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        super.draw(dirtyRect)
+        guard showsOverlay, !provenanceSpans.isEmpty,
+              let layoutManager, let textContainer else {
+            hitTargets = []
+            return
+        }
+
+        layoutManager.ensureLayout(for: textContainer)
+        let origin = textContainerOrigin
+        let textLength = (string as NSString).length
+
+        var newTargets: [HitTarget] = []
+        newTargets.reserveCapacity(provenanceSpans.count)
+
+        // Track stacked empty anchors sharing the same UTF-16 offset so each gets a clean
+        // horizontal slot instead of overlapping.
+        var emptyOffsetCounts: [Int: Int] = [:]
+
+        for span in provenanceSpans {
+            let staleness = stalenessBySpanID[span.id] ?? .fresh
+            let isStale = staleness.isStale
+            let isHovered = hoveredSpanID == span.id
+
+            let strokeColor: NSColor = isStale
+                ? NSColor.systemOrange.withAlphaComponent(isHovered ? 1.0 : 0.95)
+                : NSColor.controlAccentColor.withAlphaComponent(isHovered ? 1.0 : 0.85)
+            let hoverFillColor: NSColor = isStale
+                ? NSColor.systemOrange.withAlphaComponent(0.16)
+                : NSColor.controlAccentColor.withAlphaComponent(0.12)
+
+            if span.isEmptyAnchor {
+                guard span.location >= 0, span.location <= textLength else { continue }
+                let stackIndex = emptyOffsetCounts[span.location, default: 0]
+                emptyOffsetCounts[span.location] = stackIndex + 1
+
+                guard let anchorMetrics = emptyAnchorMetrics(
+                    atUTF16Offset: span.location,
+                    textLength: textLength,
+                    layoutManager: layoutManager,
+                    textContainer: textContainer,
+                    origin: origin
+                ) else { continue }
+
+                // Offset stacked empty anchors slightly to the right so each dot+tick is distinct.
+                let x = anchorMetrics.x + CGFloat(stackIndex) * 9.0
+                let baselineY = anchorMetrics.bottomY - 1.5
+                let dotDiameter: CGFloat = isHovered ? 4.8 : 4.0
+                let dotCenterY = anchorMetrics.topY + 3.0
+
+                if isHovered {
+                    let pillRect = NSRect(
+                        x: x - 4.5,
+                        y: anchorMetrics.topY,
+                        width: 9.0,
+                        height: max(12.0, anchorMetrics.bottomY - anchorMetrics.topY)
+                    )
+                    hoverFillColor.setFill()
+                    NSBezierPath(roundedRect: pillRect, xRadius: 3, yRadius: 3).fill()
+                }
+
+                // Option 2a: Tiny floating dot above the baseline.
+                let dotRect = NSRect(
+                    x: x - dotDiameter / 2.0,
+                    y: dotCenterY - dotDiameter / 2.0,
+                    width: dotDiameter,
+                    height: dotDiameter
+                )
+                strokeColor.setFill()
+                NSBezierPath(ovalIn: dotRect).fill()
+
+                // Option 2b: Tiny dashed underline tick on the baseline.
+                let tickPath = NSBezierPath()
+                tickPath.move(to: NSPoint(x: x - 3.5, y: baselineY))
+                tickPath.line(to: NSPoint(x: x + 3.5, y: baselineY))
+                tickPath.lineWidth = isHovered ? 2.0 : 1.5
+                let pattern: [CGFloat] = [2.2, 1.5]
+                tickPath.setLineDash(pattern, count: pattern.count, phase: 0)
+                strokeColor.setStroke()
+                tickPath.stroke()
+
+                let popoverRect = NSRect(
+                    x: x - 4.0,
+                    y: anchorMetrics.topY,
+                    width: 8.0,
+                    height: max(12.0, anchorMetrics.bottomY - anchorMetrics.topY)
+                )
+                let hitRect = popoverRect.insetBy(dx: -2.0, dy: -2.0)
+                newTargets.append(HitTarget(span: span, hitRect: hitRect, popoverRect: popoverRect))
+            } else {
+                guard span.location >= 0, span.endLocation <= textLength else { continue }
+                let glyphRange = layoutManager.glyphRange(forCharacterRange: span.range, actualCharacterRange: nil)
+                guard glyphRange.length > 0 else { continue }
+
+                var lineRects: [NSRect] = []
+                layoutManager.enumerateEnclosingRects(
+                    forGlyphRange: glyphRange,
+                    withinSelectedGlyphRange: NSRange(location: NSNotFound, length: 0),
+                    in: textContainer
+                ) { rect, _ in
+                    var shifted = rect
+                    shifted.origin.x += origin.x
+                    shifted.origin.y += origin.y
+                    lineRects.append(shifted)
+                }
+
+                for rect in lineRects {
+                    if isHovered {
+                        hoverFillColor.setFill()
+                        NSBezierPath(roundedRect: rect.insetBy(dx: -1.0, dy: 0.0), xRadius: 3, yRadius: 3).fill()
+                    }
+                    let y = rect.maxY - 1.5
+                    let underline = NSBezierPath()
+                    underline.move(to: NSPoint(x: rect.minX, y: y))
+                    underline.line(to: NSPoint(x: rect.maxX, y: y))
+                    underline.lineWidth = isHovered ? 2.0 : 1.5
+                    let dash: [CGFloat] = [3.5, 2.0]
+                    underline.setLineDash(dash, count: dash.count, phase: 0)
+                    strokeColor.setStroke()
+                    underline.stroke()
+
+                    newTargets.append(
+                        HitTarget(
+                            span: span,
+                            hitRect: rect.insetBy(dx: -1.0, dy: -2.0),
+                            popoverRect: rect
+                        )
+                    )
+                }
+            }
+        }
+
+        hitTargets = newTargets
+    }
+
+    private struct AnchorMetrics {
+        let x: CGFloat
+        let topY: CGFloat
+        let bottomY: CGFloat
+    }
+
+    private func emptyAnchorMetrics(
+        atUTF16Offset offset: Int,
+        textLength: Int,
+        layoutManager: NSLayoutManager,
+        textContainer: NSTextContainer,
+        origin: NSPoint
+    ) -> AnchorMetrics? {
+        let defaultLineHeight = layoutManager.defaultLineHeight(for: font ?? NSFont.preferredFont(forTextStyle: .body))
+        let padding = textContainer.lineFragmentPadding
+
+        if textLength == 0 {
+            let extra = layoutManager.extraLineFragmentRect
+            if extra.height > 0 {
+                return AnchorMetrics(
+                    x: origin.x + extra.minX + padding + 3.0,
+                    topY: origin.y + extra.minY,
+                    bottomY: origin.y + extra.maxY
+                )
+            }
+            return AnchorMetrics(
+                x: origin.x + padding + 3.0,
+                topY: origin.y,
+                bottomY: origin.y + defaultLineHeight
+            )
+        }
+
+        if offset < textLength {
+            let glyphIndex = layoutManager.glyphIndexForCharacter(at: offset)
+            let lineRect = layoutManager.lineFragmentRect(forGlyphAt: glyphIndex, effectiveRange: nil)
+            let glyphLoc = layoutManager.location(forGlyphAt: glyphIndex)
+            return AnchorMetrics(
+                x: origin.x + lineRect.minX + glyphLoc.x,
+                topY: origin.y + lineRect.minY,
+                bottomY: origin.y + lineRect.maxY
+            )
+        }
+
+        // Offset is at end of text.
+        let ns = string as NSString
+        if ns.character(at: textLength - 1) == 0x0A { // '\n'
+            let extra = layoutManager.extraLineFragmentRect
+            if extra.height > 0 {
+                return AnchorMetrics(
+                    x: origin.x + extra.minX + padding + 3.0,
+                    topY: origin.y + extra.minY,
+                    bottomY: origin.y + extra.maxY
+                )
+            }
+        }
+
+        let lastGlyphIndex = layoutManager.glyphIndexForCharacter(at: textLength - 1)
+        let lineRect = layoutManager.lineFragmentRect(forGlyphAt: lastGlyphIndex, effectiveRange: nil)
+        let glyphRect = layoutManager.boundingRect(
+            forGlyphRange: NSRange(location: lastGlyphIndex, length: 1),
+            in: textContainer
+        )
+        return AnchorMetrics(
+            x: origin.x + max(lineRect.minX + padding, glyphRect.maxX) + 1.5,
+            topY: origin.y + lineRect.minY,
+            bottomY: origin.y + lineRect.maxY
+        )
+    }
+}
+
+// MARK: - Hover Popover Card
+
+private struct VariableProvenanceHoverCard: View {
+    let span: VariableProvenanceSpan
+    let staleness: VariableSpanStaleness
+    let onHoverChanged: (Bool) -> Void
+    let onUpdate: () -> Void
+    let onDetach: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 6) {
+                Text(span.variableToken)
+                    .font(.system(.caption, design: .monospaced).weight(.semibold))
+                    .padding(.horizontal, 5)
+                    .padding(.vertical, 2)
+                    .background(
+                        (staleness.isStale ? Color.orange : Color.accentColor).opacity(0.14),
+                        in: RoundedRectangle(cornerRadius: 4)
+                    )
+
+                if staleness.isStale {
+                    Label("Stale", systemImage: "arrow.triangle.2.circlepath")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(.orange)
+                } else if span.isEmptyAnchor {
+                    Text("Empty anchor")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                } else {
+                    Text("Up to date")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
+
+                Spacer(minLength: 8)
+            }
+
+            if let templateName = span.templateName, !templateName.isEmpty {
+                Text("From template “\(templateName)”")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            }
+
+            if !span.prefix.isEmpty || !span.suffix.isEmpty {
+                HStack(spacing: 4) {
+                    if !span.prefix.isEmpty {
+                        Text("Prefix: “\(span.prefix)”")
+                    }
+                    if !span.suffix.isEmpty {
+                        Text("Suffix: “\(span.suffix)”")
+                    }
+                }
+                .font(.caption2)
+                .foregroundStyle(.tertiary)
+            }
+
+            switch staleness {
+            case .fresh:
+                if span.isEmptyAnchor {
+                    Text("Will expand here automatically when re-processed with data.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            case .stale(_, let newRenderedText):
+                VStack(alignment: .leading, spacing: 2) {
+                    if !span.renderedText.isEmpty {
+                        Text(span.renderedText)
+                            .font(.caption)
+                            .strikethrough()
+                            .foregroundStyle(.secondary)
+                            .lineLimit(2)
+                    }
+                    Text(newRenderedText.isEmpty ? "(will clear)" : newRenderedText)
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(.primary)
+                        .lineLimit(3)
+                }
+                .padding(6)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Color.orange.opacity(0.08), in: RoundedRectangle(cornerRadius: 5))
+            case .staleNeedsAsyncLookup:
+                Text("GPS coordinates changed — update to reverse-geocode the new location.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            HStack(spacing: 8) {
+                if staleness.isStale {
+                    Button("Update") {
+                        onUpdate()
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
+                }
+
+                Button(span.isEmptyAnchor ? "Remove Anchor" : "Detach") {
+                    onDetach()
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .help(span.isEmptyAnchor
+                      ? "Remove this empty variable anchor"
+                      : "Keep the text as manual text and stop tracking this variable")
+            }
+        }
+        .padding(10)
+        .frame(minWidth: 210, maxWidth: 300, alignment: .leading)
+        .onHover(perform: onHoverChanged)
+    }
+}
