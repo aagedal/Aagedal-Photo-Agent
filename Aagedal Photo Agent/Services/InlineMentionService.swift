@@ -110,11 +110,12 @@ nonisolated struct InlineMentionMatch: Identifiable, Hashable, Sendable {
         self.matchedByTitle = matchedByTitle
     }
 
-    /// Stable key for prefix-pick memory so homonyms in different tree branches
-    /// (e.g. "Brann" under sport vs "brann" under ulykke) are learned independently.
+    /// Stable key for prefix-pick memory so homonymous keywords in different tree branches
+    /// (e.g. "Brann" under sport vs "brann" under ulykke) are learned independently, while
+    /// people (which deduplicate by normalized name across sources) match their rank key.
     var memoryKey: String {
         let base = InlineMentionService.normalized(canonicalValue)
-        if let contextPath, !contextPath.isEmpty {
+        if kind == .keyword, let contextPath, !contextPath.isEmpty {
             return "\(base)|\(InlineMentionService.normalized(contextPath))"
         }
         return base
@@ -248,6 +249,7 @@ nonisolated enum InlineMentionService {
             var canonicalValue: String
             var title: String?
             var synonyms: [String]
+            var normalizedSynonyms: Set<String>
             var contextPath: String?
             var expansionValues: [String]?
             var relatedKeywords: [String]
@@ -259,6 +261,7 @@ nonisolated enum InlineMentionService {
 
         var mergedByKey: [String: Merged] = [:]
         var keysByNormalizedName: [String: [String]] = [:]
+        var pathlessKeywordCandidatesByName: [String: [(InlineMentionCandidate, String)]] = [:]
         var keysInOrder: [String] = []
 
         func mergeCandidate(_ candidate: InlineMentionCandidate, display: String, into existing: inout Merged) {
@@ -284,10 +287,43 @@ nonisolated enum InlineMentionService {
                 existing.categoryKeywords = candidate.categoryKeywords
             }
             for synonym in candidate.synonyms {
-                if !existing.synonyms.contains(where: { normalized($0) == normalized(synonym) }) {
+                let normSyn = normalized(synonym)
+                if !normSyn.isEmpty, existing.normalizedSynonyms.insert(normSyn).inserted {
                     existing.synonyms.append(synonym)
                 }
             }
+        }
+
+        func makeMerged(
+            dedupKey: String,
+            nameKey: String,
+            display: String,
+            candidate: InlineMentionCandidate,
+            index: Int
+        ) -> Merged {
+            var uniqueSynonyms: [String] = []
+            var normSynonyms = Set<String>()
+            for synonym in candidate.synonyms {
+                let normSyn = normalized(synonym)
+                if !normSyn.isEmpty, normSynonyms.insert(normSyn).inserted {
+                    uniqueSynonyms.append(synonym)
+                }
+            }
+            return Merged(
+                dedupKey: dedupKey,
+                normalizedName: nameKey,
+                canonicalValue: display,
+                title: candidate.title,
+                synonyms: uniqueSynonyms,
+                normalizedSynonyms: normSynonyms,
+                contextPath: candidate.contextPath,
+                expansionValues: candidate.expansionValues,
+                relatedKeywords: candidate.relatedKeywords,
+                categoryKeywords: candidate.categoryKeywords,
+                sourcePriority: candidate.sourcePriority,
+                sourceLabel: candidate.sourceLabel,
+                originalOrder: candidate.originalOrder == 0 ? index : candidate.originalOrder
+            )
         }
 
         for (index, candidate) in candidates.enumerated() where candidate.kind == kind {
@@ -297,6 +333,7 @@ nonisolated enum InlineMentionService {
             guard !nameKey.isEmpty else { continue }
 
             let normalizedPath = candidate.contextPath.map(normalized)
+            let hasPath = (normalizedPath?.isEmpty == false)
             let desiredKey: String
             if kind == .keyword, let normalizedPath, !normalizedPath.isEmpty {
                 desiredKey = "\(nameKey)|\(normalizedPath)"
@@ -304,10 +341,14 @@ nonisolated enum InlineMentionService {
                 desiredKey = nameKey
             }
 
+            if kind == .keyword, !hasPath {
+                pathlessKeywordCandidatesByName[nameKey, default: []].append((candidate, display))
+            }
+
             if var existing = mergedByKey[desiredKey] {
                 mergeCandidate(candidate, display: display, into: &existing)
                 mergedByKey[desiredKey] = existing
-            } else if kind == .keyword, normalizedPath == nil, let existingKeys = keysByNormalizedName[nameKey], !existingKeys.isEmpty {
+            } else if kind == .keyword, !hasPath, let existingKeys = keysByNormalizedName[nameKey], !existingKeys.isEmpty {
                 // Non-structured keyword candidate (e.g. Folder or Approved) matching one or more
                 // structured entries: enrich existing structured entries rather than adding a pathless duplicate.
                 for key in existingKeys {
@@ -316,47 +357,40 @@ nonisolated enum InlineMentionService {
                         mergedByKey[key] = existing
                     }
                 }
-            } else if kind == .keyword, let normalizedPath, !normalizedPath.isEmpty, var bareExisting = mergedByKey.removeValue(forKey: nameKey) {
-                // A non-structured candidate (e.g. Approved) arrived first, and now a structured
-                // candidate with a tree path arrived: promote the bare entry into this pathed key.
-                mergeCandidate(candidate, display: display, into: &bareExisting)
-                bareExisting.contextPath = candidate.contextPath
-                bareExisting.expansionValues = candidate.expansionValues
-                let promoted = Merged(
+            } else if kind == .keyword, hasPath {
+                // Create this pathed structured entry and enrich it with every earlier pathless
+                // candidate (e.g. Approved) so all homonymous branches inherit pathless metadata equally.
+                var entry = makeMerged(
                     dedupKey: desiredKey,
-                    normalizedName: nameKey,
-                    canonicalValue: bareExisting.canonicalValue,
-                    title: bareExisting.title,
-                    synonyms: bareExisting.synonyms,
-                    contextPath: bareExisting.contextPath,
-                    expansionValues: bareExisting.expansionValues,
-                    relatedKeywords: bareExisting.relatedKeywords,
-                    categoryKeywords: bareExisting.categoryKeywords,
-                    sourcePriority: bareExisting.sourcePriority,
-                    sourceLabel: bareExisting.sourceLabel,
-                    originalOrder: bareExisting.originalOrder
+                    nameKey: nameKey,
+                    display: display,
+                    candidate: candidate,
+                    index: index
                 )
-                mergedByKey[desiredKey] = promoted
-                if let pos = keysInOrder.firstIndex(of: nameKey) {
-                    keysInOrder[pos] = desiredKey
+                if let earlierPathless = pathlessKeywordCandidatesByName[nameKey] {
+                    for (pathlessCandidate, pathlessDisplay) in earlierPathless {
+                        mergeCandidate(pathlessCandidate, display: pathlessDisplay, into: &entry)
+                    }
+                }
+                mergedByKey[desiredKey] = entry
+                if mergedByKey.removeValue(forKey: nameKey) != nil {
+                    if let pos = keysInOrder.firstIndex(of: nameKey) {
+                        keysInOrder[pos] = desiredKey
+                    } else {
+                        keysInOrder.append(desiredKey)
+                    }
+                    keysByNormalizedName[nameKey] = [desiredKey]
                 } else {
                     keysInOrder.append(desiredKey)
+                    keysByNormalizedName[nameKey, default: []].append(desiredKey)
                 }
-                keysByNormalizedName[nameKey] = [desiredKey]
             } else {
-                mergedByKey[desiredKey] = Merged(
+                mergedByKey[desiredKey] = makeMerged(
                     dedupKey: desiredKey,
-                    normalizedName: nameKey,
-                    canonicalValue: display,
-                    title: candidate.title,
-                    synonyms: candidate.synonyms,
-                    contextPath: candidate.contextPath,
-                    expansionValues: candidate.expansionValues,
-                    relatedKeywords: candidate.relatedKeywords,
-                    categoryKeywords: candidate.categoryKeywords,
-                    sourcePriority: candidate.sourcePriority,
-                    sourceLabel: candidate.sourceLabel,
-                    originalOrder: candidate.originalOrder == 0 ? index : candidate.originalOrder
+                    nameKey: nameKey,
+                    display: display,
+                    candidate: candidate,
+                    index: index
                 )
                 keysInOrder.append(desiredKey)
                 keysByNormalizedName[nameKey, default: []].append(desiredKey)
@@ -418,7 +452,7 @@ nonisolated enum InlineMentionService {
                     memoryCount: memory?.count ?? 0,
                     memoryLastUsed: memory?.lastUsed ?? .distantPast
                 ))
-            } else if key.contains(needle) || item.synonyms.contains(where: { normalized($0).contains(needle) }) {
+            } else if key.contains(needle) || item.normalizedSynonyms.contains(where: { $0.contains(needle) }) {
                 scored.append(Scored(
                     key: key,
                     merged: item,

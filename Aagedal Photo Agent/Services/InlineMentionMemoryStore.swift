@@ -61,9 +61,10 @@ final class InlineMentionMemoryStore {
         now: Date = Date()
     ) {
         let normalizedQuery = InlineMentionService.normalized(query)
-        let normalizedValue = canonicalValue.contains("|")
-            ? canonicalValue
-            : InlineMentionService.normalized(canonicalValue)
+        let normalizedValue = canonicalValue
+            .split(separator: "|", omittingEmptySubsequences: false)
+            .map { InlineMentionService.normalized(String($0)) }
+            .joined(separator: "|")
         guard !normalizedQuery.isEmpty, !normalizedValue.isEmpty else { return }
 
         var prefixes: [String] = []
