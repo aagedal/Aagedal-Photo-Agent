@@ -377,12 +377,39 @@ struct MetadataPanel: View {
                 editingQuickList = .keywords
             },
             chipStructuredActionProvider: { keyword in
-                let _ = StructuredKeywordLibrary.shared.version
+                let library = StructuredKeywordLibrary.shared
+                let _ = library.version
                 let _ = StructuredKeywordService.legacy.version
-                if let listID = StructuredKeywordLibrary.shared.editableListID(containingKeyword: keyword) {
+                let _ = StructuredKeywordService.shared.version
+                let needle = InlineMentionService.normalized(keyword)
+
+                var sources: [String] = []
+                let editableListID = library.editableListID(containingKeyword: keyword)
+                if let editableListID {
+                    if editableListID == StructuredKeywordLibraryDocument.legacyID {
+                        sources.append("My Keywords")
+                    } else if let list = library.document.lists.first(where: { $0.id == editableListID }) {
+                        sources.append(list.name)
+                    } else {
+                        sources.append("Structured")
+                    }
+                } else if StructuredKeywordService.shared.containsNameOrSynonym(keyword) {
+                    sources.append("IPTC Media Topics")
+                }
+                if settingsViewModel.approvedLists.isActive(for: .keywords),
+                   settingsViewModel.approvedLists.contains(keyword, in: .keywords) {
+                    sources.append("Approved")
+                }
+                if settingsViewModel.loadKeywordsList().contains(where: { InlineMentionService.normalized($0) == needle }) {
+                    sources.append("Quick list")
+                }
+                let sourceSummary = sources.isEmpty ? "Not in lists" : sources.joined(separator: " · ")
+
+                if let listID = editableListID {
                     return MetadataChipStructuredAction(
                         mode: .showInList,
                         titleBadge: nil,
+                        sourceSummary: sourceSummary,
                         helpText: "Show in Structured Keywords",
                         accessibilityLabel: "Show \(keyword) in Structured Keywords",
                         perform: {
@@ -397,6 +424,7 @@ struct MetadataPanel: View {
                     return MetadataChipStructuredAction(
                         mode: .addToList,
                         titleBadge: nil,
+                        sourceSummary: sourceSummary,
                         helpText: "Add to Structured Keywords",
                         accessibilityLabel: "Add \(keyword) to Structured Keywords",
                         perform: {
@@ -595,10 +623,31 @@ struct MetadataPanel: View {
                 chipStructuredActionProvider: { person in
                     let service = StructuredKeywordService.personShown
                     let _ = service.version
-                    if service.containsNameOrSynonym(person) {
+                    let needle = InlineMentionService.normalized(person)
+                    let inStructured = service.containsNameOrSynonym(person)
+
+                    var sources: [String] = []
+                    if inStructured {
+                        sources.append("Structured")
+                    }
+                    if let missionEntry = browserViewModel.prioritizedFolderPeople.first(where: {
+                        InlineMentionService.normalized($0.person.name) == needle
+                    }) {
+                        sources.append(missionEntry.badge)
+                    }
+                    if settingsViewModel.loadPersonShownList().contains(where: { InlineMentionService.normalized($0) == needle }) {
+                        sources.append("Quick list")
+                    }
+                    if KnownPeopleNameSuggestions.shared.currentNames.contains(where: { InlineMentionService.normalized($0) == needle }) {
+                        sources.append("Known People")
+                    }
+                    let sourceSummary = sources.isEmpty ? "Not in lists" : sources.joined(separator: " · ")
+
+                    if inStructured {
                         return MetadataChipStructuredAction(
                             mode: .showInList,
                             titleBadge: service.title(forName: person),
+                            sourceSummary: sourceSummary,
                             helpText: "Show in Structured Person Shown",
                             accessibilityLabel: "Show \(person) in Structured Person Shown",
                             perform: {
@@ -612,6 +661,7 @@ struct MetadataPanel: View {
                         return MetadataChipStructuredAction(
                             mode: .addToList,
                             titleBadge: nil,
+                            sourceSummary: sourceSummary,
                             helpText: "Add to Structured Person Shown",
                             accessibilityLabel: "Add \(person) to Structured Person Shown",
                             perform: {
@@ -3772,6 +3822,7 @@ struct MetadataChipStructuredAction {
 
     let mode: Mode
     let titleBadge: String?
+    let sourceSummary: String?
     let helpText: String
     let accessibilityLabel: String
     let perform: () -> Void
@@ -4353,6 +4404,11 @@ private struct MetadataKeywordChip: View {
                         }
                         .font(.caption2)
                         .foregroundStyle(Color.accentColor)
+                    }
+                    if let sourceSummary = structuredAction?.sourceSummary, !sourceSummary.isEmpty {
+                        Text(sourceSummary)
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
                     }
                     if isFlagged {
                         Text("Not in approved list")

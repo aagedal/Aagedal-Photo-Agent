@@ -56,6 +56,9 @@ struct StructuredKeywordEditor: View {
     @State private var synonymPopoverFor: UUID?
     @State private var relatedKeywordsPopoverFor: UUID?
     @State private var scrollRequestID: Int = 0
+    @State private var searchText: String = ""
+    @State private var dropTargetNodeID: UUID?
+    @State private var isDropTargetRoot = false
     @State private var feedback: String?
     @State private var saveTask: Task<Void, Never>?
     @State private var isSaving = false
@@ -74,6 +77,20 @@ struct StructuredKeywordEditor: View {
     @State private var baselineText: String?
     @State private var showingSaveConflict = false
     @FocusState private var renameFieldFocused: Bool
+    @FocusState private var searchFieldFocused: Bool
+
+    private var trimmedSearch: String {
+        searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private var isSearching: Bool {
+        !trimmedSearch.isEmpty
+    }
+
+    private var hasExactSearchMatch: Bool {
+        guard isSearching else { return false }
+        return findNode(matchingNameOrSynonym: trimmedSearch, in: root) != nil
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -89,6 +106,9 @@ struct StructuredKeywordEditor: View {
             }
             Divider()
             toolbar
+                .disabled(isLoading || isSaving)
+            Divider()
+            searchBar
                 .disabled(isLoading || isSaving)
             Divider()
             treeList
@@ -140,6 +160,14 @@ struct StructuredKeywordEditor: View {
     private var header: some View {
         HStack(spacing: 8) {
             Text(title).font(.headline)
+            if isDropTargetRoot {
+                Text("Drop to move to top level")
+                    .font(.caption2.weight(.medium))
+                    .foregroundStyle(Color.accentColor)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(Color.accentColor.opacity(0.14), in: Capsule())
+            }
             Spacer()
             Text("\(keywordCount) \(keywordCount == 1 ? leafNounLower : leafNounLower + "s")")
                 .font(.caption)
@@ -147,6 +175,19 @@ struct StructuredKeywordEditor: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 10)
+        .background(isDropTargetRoot ? Color.accentColor.opacity(0.08) : Color.clear)
+        .overlay {
+            if isDropTargetRoot {
+                RoundedRectangle(cornerRadius: 4)
+                    .strokeBorder(Color.accentColor, lineWidth: 1.5)
+                    .padding(2)
+            }
+        }
+        .dropDestination(for: String.self) { items, _ in
+            handleDrop(items, into: root)
+        } isTargeted: { targeted in
+            isDropTargetRoot = targeted
+        }
     }
 
     private var toolbar: some View {
@@ -172,10 +213,72 @@ struct StructuredKeywordEditor: View {
         .padding(.vertical, 8)
     }
 
+    private var searchBar: some View {
+        HStack(spacing: 8) {
+            HStack(spacing: 6) {
+                Image(systemName: "magnifyingglass")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                TextField(
+                    supportsTitles ? "Search names, titles, or synonyms…" : "Search \(leafNounLower)s or synonyms…",
+                    text: $searchText
+                )
+                .textFieldStyle(.plain)
+                .font(.callout)
+                .focused($searchFieldFocused)
+                .onSubmit { handleSearchSubmit() }
+                .onExitCommand {
+                    if isSearching {
+                        clearSearchAndRevealFocus()
+                    }
+                }
+                if !searchText.isEmpty {
+                    Button {
+                        clearSearchAndRevealFocus()
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Clear search")
+                    .help("Clear search")
+                }
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 4)
+            .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 6))
+
+            if isSearching {
+                if hasExactSearchMatch {
+                    Label("In list", systemImage: "checkmark.circle.fill")
+                        .font(.caption)
+                        .foregroundStyle(.green)
+                        .fixedSize()
+                } else {
+                    Button {
+                        quickAddFromSearch()
+                    } label: {
+                        Label("Add “\(trimmedSearch)”", systemImage: "plus.circle.fill")
+                            .font(.caption)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .help("Add \"\(trimmedSearch)\" to \(title)")
+                }
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 6)
+    }
+
     private var treeList: some View {
-        ScrollViewReader { proxy in
+        let rows = visibleRows()
+        return ScrollViewReader { proxy in
             List {
-                ForEach(visibleRows(), id: \.id) { node in
+                ForEach(rows, id: \.id) { node in
                     row(for: node)
                         .id(node.id)
                 }
@@ -202,16 +305,39 @@ struct StructuredKeywordEditor: View {
             .onKeyPress(.downArrow) { moveFocus(by: +1) }
             .onKeyPress(.rightArrow) { expandOrDescend() }
             .onKeyPress(.leftArrow) { collapseOrAscend() }
-            .onKeyPress(.return) { addSiblingViaShortcut() }
-            .onKeyPress(.tab) { indentFocused() }
-            .onKeyPress(keys: ["\u{19}"]) { _ in shiftTabOutdent() } // Shift-Tab
-            .onKeyPress(.delete) { deleteFocusedIfRenameEmpty() }
+            .onKeyPress(.return) { searchFieldFocused ? .ignored : addSiblingViaShortcut() }
+            .onKeyPress(.tab) { searchFieldFocused ? .ignored : indentFocused() }
+            .onKeyPress(keys: ["\u{19}"]) { _ in searchFieldFocused ? .ignored : shiftTabOutdent() } // Shift-Tab
+            .onKeyPress(.delete) { searchFieldFocused ? .ignored : deleteFocusedIfRenameEmpty() }
         }
         .overlay {
             if root.children.isEmpty {
                 emptyState
+            } else if isSearching, rows.isEmpty {
+                emptySearchState
             }
         }
+    }
+
+    private var emptySearchState: some View {
+        VStack(spacing: 10) {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 28))
+                .foregroundStyle(.secondary)
+            Text("No matching \(leafNounLower)s")
+                .font(.headline)
+            Text("“\(trimmedSearch)” isn’t in this list yet.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            Button {
+                quickAddFromSearch()
+            } label: {
+                Label("Add “\(trimmedSearch)”", systemImage: "plus.circle.fill")
+            }
+            .buttonStyle(.borderedProminent)
+            .controlSize(.small)
+        }
+        .padding(.horizontal, 24)
     }
 
     private var emptyState: some View {
@@ -310,6 +436,7 @@ struct StructuredKeywordEditor: View {
     private func row(for node: EditableStructuredKeyword) -> some View {
         let isFocused = (focusedID == node.id)
         let isRenaming = (renamingID == node.id)
+        let isDropTarget = (dropTargetNodeID == node.id)
         let depth = node.depthFromRoot
         HStack(spacing: 4) {
             Spacer().frame(width: CGFloat(max(0, depth)) * 16)
@@ -443,9 +570,35 @@ struct StructuredKeywordEditor: View {
         .padding(.vertical, 2)
         .padding(.horizontal, 4)
         .contentShape(Rectangle())
-        .background(isFocused ? Color.accentColor.opacity(0.18) : Color.clear)
+        .background(
+            isDropTarget
+                ? Color.accentColor.opacity(0.24)
+                : (isFocused ? Color.accentColor.opacity(0.18) : Color.clear),
+            in: RoundedRectangle(cornerRadius: 4)
+        )
+        .overlay {
+            if isDropTarget {
+                RoundedRectangle(cornerRadius: 4)
+                    .strokeBorder(Color.accentColor, lineWidth: 1.5)
+            }
+        }
         .onTapGesture {
             focusedID = node.id
+        }
+        .modifier(ConditionalNodeDraggable(
+            enabled: !isRenaming,
+            payload: node.id.uuidString,
+            label: node.name.isEmpty ? "(empty)" : node.name,
+            systemImage: node.isContainer ? "folder" : "tag"
+        ))
+        .dropDestination(for: String.self) { items, _ in
+            handleDrop(items, into: node)
+        } isTargeted: { targeted in
+            if targeted {
+                dropTargetNodeID = node.id
+            } else if dropTargetNodeID == node.id {
+                dropTargetNodeID = nil
+            }
         }
         .popover(isPresented: Binding(
             get: { titlePopoverFor == node.id },
@@ -523,6 +676,13 @@ struct StructuredKeywordEditor: View {
 
     private func visibleRows() -> [EditableStructuredKeyword] {
         var rows: [EditableStructuredKeyword] = []
+        if isSearching {
+            let needle = Self.normalizedSearch(trimmedSearch)
+            for child in root.children {
+                appendFilteredRows(child, needle: needle, ancestorMatched: false, into: &rows)
+            }
+            return rows
+        }
         for child in root.children {
             appendRows(child, into: &rows)
         }
@@ -536,6 +696,92 @@ struct StructuredKeywordEditor: View {
                 appendRows(child, into: &rows)
             }
         }
+    }
+
+    @discardableResult
+    private func appendFilteredRows(
+        _ node: EditableStructuredKeyword,
+        needle: String,
+        ancestorMatched: Bool,
+        into rows: inout [EditableStructuredKeyword]
+    ) -> Bool {
+        let selfMatches = ancestorMatched || nodeMatchesSearch(node, needle: needle)
+        var childRows: [EditableStructuredKeyword] = []
+        var anyChildMatched = false
+        for child in node.children {
+            if appendFilteredRows(
+                child,
+                needle: needle,
+                ancestorMatched: selfMatches && node.isContainer,
+                into: &childRows
+            ) {
+                anyChildMatched = true
+            }
+        }
+        guard selfMatches || anyChildMatched else { return false }
+        rows.append(node)
+        rows.append(contentsOf: childRows)
+        return true
+    }
+
+    private func nodeMatchesSearch(_ node: EditableStructuredKeyword, needle: String) -> Bool {
+        if Self.normalizedSearch(node.name).contains(needle) { return true }
+        if supportsTitles, let title = node.title, Self.normalizedSearch(title).contains(needle) { return true }
+        if node.synonyms.contains(where: { Self.normalizedSearch($0).contains(needle) }) { return true }
+        if supportsRelatedKeywords,
+           node.relatedKeywords.contains(where: { Self.normalizedSearch($0).contains(needle) }) {
+            return true
+        }
+        return false
+    }
+
+    private static func normalizedSearch(_ raw: String) -> String {
+        raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            .precomposedStringWithCanonicalMapping
+            .folding(options: [.caseInsensitive, .diacriticInsensitive], locale: Locale(identifier: "en_US_POSIX"))
+    }
+
+    private func handleSearchSubmit() {
+        guard isSearching else { return }
+        let rows = visibleRows()
+        if rows.isEmpty && !hasExactSearchMatch {
+            quickAddFromSearch()
+        } else if let firstLeaf = rows.first(where: \.isKeyword) ?? rows.first {
+            focusedID = firstLeaf.id
+            clearSearchAndRevealFocus()
+        }
+    }
+
+    private func clearSearchAndRevealFocus() {
+        searchText = ""
+        searchFieldFocused = false
+        if let id = focusedID, let node = findNode(id: id, in: root) {
+            expandAncestors(of: node)
+            scrollRequestID &+= 1
+        }
+    }
+
+    private func quickAddFromSearch() {
+        let trimmed = trimmedSearch
+        guard !trimmed.isEmpty else { return }
+        if let existing = findNode(matchingNameOrSynonym: trimmed, in: root) {
+            searchText = ""
+            searchFieldFocused = false
+            expandAncestors(of: existing)
+            focusedID = existing.id
+            scrollRequestID &+= 1
+            feedback = "\"\(trimmed)\" is already in this list."
+            return
+        }
+        let added = EditableStructuredKeyword(name: trimmed, kind: .keyword, parent: root)
+        root.children.append(added)
+        searchText = ""
+        searchFieldFocused = false
+        renamingID = nil
+        focusedID = added.id
+        scrollRequestID &+= 1
+        markMutated()
+        feedback = "Added \"\(trimmed)\" — review and Save to commit."
     }
 
     private var keywordCount: Int {
@@ -619,6 +865,42 @@ struct StructuredKeywordEditor: View {
 
     private func canOutdent(_ node: EditableStructuredKeyword) -> Bool {
         guard let parent = node.parent, parent !== root else { return false }
+        return true
+    }
+
+    private func canMove(_ node: EditableStructuredKeyword, into targetParent: EditableStructuredKeyword) -> Bool {
+        guard node !== targetParent, node.parent !== targetParent else { return false }
+        // Prevent cycles: targetParent cannot be a descendant of node.
+        var cursor: EditableStructuredKeyword? = targetParent
+        while let current = cursor {
+            if current === node { return false }
+            cursor = current.parent
+        }
+        return true
+    }
+
+    private func handleDrop(_ items: [String], into targetParent: EditableStructuredKeyword) -> Bool {
+        dropTargetNodeID = nil
+        isDropTargetRoot = false
+        guard let idString = items.first,
+              let draggedID = UUID(uuidString: idString),
+              let dragged = findNode(id: draggedID, in: root),
+              canMove(dragged, into: targetParent),
+              let oldParent = dragged.parent,
+              let oldIdx = oldParent.children.firstIndex(where: { $0 === dragged }) else {
+            return false
+        }
+        oldParent.children.remove(at: oldIdx)
+        dragged.parent = targetParent
+        targetParent.children.append(dragged)
+        if targetParent !== root {
+            expandedIDs.insert(targetParent.id)
+        }
+        focusedID = dragged.id
+        scrollRequestID &+= 1
+        markMutated()
+        let destinationName = targetParent === root ? "top level" : "“\(targetParent.name)”"
+        feedback = "Moved “\(dragged.name)” into \(destinationName)."
         return true
     }
 
@@ -852,6 +1134,8 @@ struct StructuredKeywordEditor: View {
     private func applyPendingNavigationRequestIfReady() {
         guard !isLoading, let request = navigationRequest else { return }
         onConsumeNavigationRequest?()
+        searchText = ""
+        searchFieldFocused = false
         switch request.action {
         case .show(let name):
             if let match = findNode(matchingNameOrSynonym: name, in: root) {
@@ -1215,6 +1499,28 @@ private struct RelatedKeywordsEditorPopover: View {
             onMutated()
         }
         newKeyword = ""
+    }
+}
+
+private struct ConditionalNodeDraggable: ViewModifier {
+    let enabled: Bool
+    let payload: String
+    let label: String
+    let systemImage: String
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if enabled {
+            content.draggable(payload) {
+                Label(label, systemImage: systemImage)
+                    .font(.caption)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 6))
+            }
+        } else {
+            content
+        }
     }
 }
 
