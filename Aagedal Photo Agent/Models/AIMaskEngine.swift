@@ -1,31 +1,39 @@
 import Foundation
 
-/// The model behind click-to-select AI masks. Vision is the shipping default; SAM 2.1 is an
-/// experimental, opt-in download kept side by side so the two can be compared on real photos.
-/// Both produce the same `AIMaskGeometry` raster, so saved masks never depend on the engine.
+/// The underlying segmentation engine behind an interactive AI mask. Apple Vision is built in;
+/// SAM 2.1 Large is used automatically for Object selection (and Auto/refinement) whenever
+/// downloaded in Settings › Develop Sliders. Saved masks are engine-agnostic grayscale PNGs.
 nonisolated enum AIMaskEngine: String, CaseIterable, Sendable {
     case vision
     case sam21
 
-    /// Master switch for the SAM 2.1 experiment: the Settings section, the Develop engine picker
-    /// and the engine preference itself. Turn off before a release that should not offer it; the
-    /// model files and code stay intact, and every AI mask falls back to Vision.
+    /// Master switch for optional on-demand AI mask models (BiRefNet Lite, SkySeg, SAM 2.1 Large).
     static let samExperimentEnabled = true
 
     var title: String {
         switch self {
         case .vision: return "Vision"
-        case .sam21: return "SAM 2.1"
+        case .sam21: return "SAM 2.1 Large"
         }
     }
 
-    /// The engine the next generation uses. Read at click time (off the main actor too), so a
-    /// picker change applies to the very next selection.
+    /// Automatic engine choice for interactive selection: uses SAM 2.1 Large whenever installed
+    /// for Object/Auto prompts; keeps Apple Vision's dedicated person model for single-click
+    /// Person selections unless refining or box-prompting.
+    static func effective(for target: AIMaskTarget, hasPromptBox: Bool = false) -> AIMaskEngine {
+        guard samExperimentEnabled, SAM2ModelStore.isInstalled else { return .vision }
+        if hasPromptBox { return .sam21 }
+        switch target {
+        case .object, .automatic:
+            return .sam21
+        case .person, .face, .subject, .background, .sky:
+            return .vision
+        }
+    }
+
+    /// Compatibility accessor returning SAM 2.1 Large whenever installed, else Vision.
     static var current: AIMaskEngine {
-        guard samExperimentEnabled,
-              let raw = AppDefaults.store.string(forKey: UserDefaultsKeys.aiMaskEngine),
-              let engine = AIMaskEngine(rawValue: raw)
-        else { return .vision }
-        return engine
+        guard samExperimentEnabled, SAM2ModelStore.isInstalled else { return .vision }
+        return .sam21
     }
 }

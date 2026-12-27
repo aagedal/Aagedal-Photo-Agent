@@ -1,32 +1,46 @@
+import CoreGraphics
 import CoreImage
 import Foundation
 
-/// Cleans SAM's 256×256 logit grid before it is upsampled. Where SAM is unsure, its logits hover
-/// around zero with a patch-sized texture from the image encoder, which thresholds into blotches,
-/// pinholes and stray islands. Cleanup smooths that texture, keeps only the regions the user
-/// clicked, and fills small enclosed holes, the same way selection tools tidy a raw segmentation.
+/// Cleans SAM's 256×256 logit grid before it is upsampled and edge-refined. Where SAM is unsure,
+/// its logits hover around zero with a patch-sized texture from the image encoder, which thresholds
+/// into blotches, pinholes and stray islands. Cleanup gently smooths that texture, keeps only the
+/// prompted regions, and fills small enclosed holes.
 nonisolated enum SAM2MatteCleanup {
-    /// Gaussian sigma in logit cells; about one encoder patch at the 1024 px input.
-    static let smoothingSigma: Float = 1
+    /// Gentle Gaussian sigma in logit cells: removes single-cell patch jitter without rounding
+    /// off corners or erasing thin edges before the Oklab Guided Filter runs.
+    static let smoothingSigma: Float = 0.5
     /// Enclosed holes smaller than this fraction of the frame are filled.
     static let maximumHoleFraction = 0.01
     /// Logit magnitude written into removed islands and filled holes: enough to clear the
     /// upsampler's [-1, 1] edge band without overwriting real edges with a hard step.
     static let settledLogit: Float = 2
 
-    static func cleaned(_ logits: [Float], points: [AIMaskPromptPoint]) -> [Float] {
+    static func cleaned(_ logits: [Float], points: [AIMaskPromptPoint], box: CGRect? = nil) -> [Float] {
         let side = SAM2LowResolutionMask.side
         guard logits.count == side * side else { return logits }
         var result = smoothed(logits, side: side)
         var inside = result.map { $0 > 0 }
 
-        // Keep only the components under a positive click. A click whose cell ended up outside
-        // the mask (SAM disagreed) keeps nothing by itself; if no click lands inside, keep all.
+        // Keep only the components under a positive click (or overlapping the dragged prompt box
+        // when the user selected by box with no positive clicks). If none match, keep all.
         let islands = components(of: inside, side: side)
         var kept = Set<Int>()
         for point in points where point.isPositive {
             let label = islands.labels[cell(point.y, side) * side + cell(point.x, side)]
             if label >= 0 { kept.insert(label) }
+        }
+        if kept.isEmpty, let box {
+            let minX = cell(box.minX, side)
+            let maxX = cell(box.maxX, side)
+            let minY = cell(box.minY, side)
+            let maxY = cell(box.maxY, side)
+            for row in minY...maxY {
+                for column in minX...maxX {
+                    let label = islands.labels[row * side + column]
+                    if label >= 0 { kept.insert(label) }
+                }
+            }
         }
         if !kept.isEmpty {
             for index in inside.indices where inside[index] && !kept.contains(islands.labels[index]) {
@@ -125,13 +139,14 @@ nonisolated enum SAM2MatteCleanup {
 
 /// Accumulated SAM logits per point prefix for the most recent image (weak, like the encoder
 /// cache), so extending a selection by one click, or dragging that click, reruns only the last
-/// step. Bounded; a different photo, target or size simply misses.
+/// step. Bounded; a different photo, box, target or size simply misses.
 nonisolated final class SAMAccumulationCache: @unchecked Sendable {
     static let shared = SAMAccumulationCache()
     private static let capacity = 96
 
     private struct Key: Hashable {
         var points: [AIMaskPromptPoint]
+        var box: AIMaskPromptBox?
         var target: AIMaskTarget
         var size: AIMaskSelectionSize
     }
@@ -159,6 +174,7 @@ nonisolated final class SAMAccumulationCache: @unchecked Sendable {
     func logits(
         for image: CIImage,
         points: [AIMaskPromptPoint],
+        box: AIMaskPromptBox? = nil,
         target: AIMaskTarget,
         size: AIMaskSelectionSize
     ) -> [Float]? {
@@ -170,7 +186,7 @@ nonisolated final class SAMAccumulationCache: @unchecked Sendable {
                 }
                 return nil
             }
-            return entries[Key(points: points, target: target, size: size)]
+            return entries[Key(points: points, box: box, target: target, size: size)]
         }
     }
 
@@ -178,6 +194,7 @@ nonisolated final class SAMAccumulationCache: @unchecked Sendable {
         _ logits: [Float],
         for image: CIImage,
         points: [AIMaskPromptPoint],
+        box: AIMaskPromptBox? = nil,
         target: AIMaskTarget,
         size: AIMaskSelectionSize
     ) {
@@ -187,7 +204,7 @@ nonisolated final class SAMAccumulationCache: @unchecked Sendable {
                 entries = [:]
                 order = []
             }
-            let key = Key(points: points, target: target, size: size)
+            let key = Key(points: points, box: box, target: target, size: size)
             if entries.updateValue(logits, forKey: key) == nil { order.append(key) }
             while order.count > Self.capacity {
                 entries[order.removeFirst()] = nil

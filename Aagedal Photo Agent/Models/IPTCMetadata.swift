@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 
 nonisolated struct ToneCurvePoint: Codable, Sendable, Equatable {
@@ -505,9 +506,13 @@ nonisolated struct BrushMaskGeometry: Codable, Sendable, Equatable {
     }
 }
 
-/// Which specialized Vision instance model should interpret the user's click.
+/// Which photographic target an AI mask selects. One-click targets (`subject`, `sky`, `background`)
+/// generate immediately without a click; interactive targets (`object`, `person`) prompt on the photo.
 nonisolated enum AIMaskTarget: String, Codable, CaseIterable, Sendable, Equatable {
     case automatic
+    case subject
+    case background
+    case sky
     case face
     case person
     case object
@@ -515,15 +520,29 @@ nonisolated enum AIMaskTarget: String, Codable, CaseIterable, Sendable, Equatabl
     var title: String {
         switch self {
         case .automatic: return "Auto"
+        case .subject: return "Subject"
+        case .background: return "Background"
+        case .sky: return "Sky"
         case .face: return "Face"
         case .person: return "Person"
         case .object: return "Object"
         }
     }
 
-    /// Targets offered in the Develop UI. `face` is gated off: the Vision face-rectangle oval
-    /// tracks heads too loosely to be useful. The case itself stays so masks already saved with
-    /// it keep decoding and rendering; flip it back in here once the matte is good enough.
+    var isOneClick: Bool {
+        switch self {
+        case .subject, .background, .sky: return true
+        case .automatic, .face, .person, .object: return false
+        }
+    }
+
+    /// One-click photo-editor mask actions (no canvas click required).
+    static var oneClickCases: [AIMaskTarget] { [.subject, .sky, .background] }
+
+    /// Interactive canvas selection targets (click or drag a box).
+    static var interactiveCases: [AIMaskTarget] { [.object, .person] }
+
+    /// Legacy compatibility list of interactive targets.
     static var selectableCases: [AIMaskTarget] { [.automatic, .person, .object] }
 }
 
@@ -605,12 +624,79 @@ nonisolated struct AIMaskPromptPoint: Codable, Sendable, Hashable {
     }
 }
 
-/// Photo Agent's persisted result from Vision instance selection. The mask PNG is a compact,
+/// A user-drawn bounding box that prompted an interactive AI mask (top-left normalized, in the
+/// frame of `AIMaskGeometry.sourceOrientation`). Runtime-agnostic for cross-platform XMP portability.
+nonisolated struct AIMaskPromptBox: Codable, Sendable, Hashable {
+    var x: Double
+    var y: Double
+    var width: Double
+    var height: Double
+
+    init(x: Double, y: Double, width: Double, height: Double) {
+        let minX = min(max(x, 0), 1)
+        let minY = min(max(y, 0), 1)
+        let maxX = min(max(x + width, minX), 1)
+        let maxY = min(max(y + height, minY), 1)
+        self.x = minX
+        self.y = minY
+        self.width = maxX - minX
+        self.height = maxY - minY
+    }
+
+    init?(rect: CGRect) {
+        let clamped = rect.standardized.intersection(CGRect(x: 0, y: 0, width: 1, height: 1))
+        guard clamped.width > 1e-4, clamped.height > 1e-4 else { return nil }
+        self.init(
+            x: Double(clamped.minX),
+            y: Double(clamped.minY),
+            width: Double(clamped.width),
+            height: Double(clamped.height)
+        )
+    }
+
+    var rect: CGRect {
+        CGRect(x: x, y: y, width: width, height: height)
+    }
+
+    func mapped(fromOrientation source: Int, toOrientation target: Int) -> AIMaskPromptBox {
+        guard source != target else { return self }
+        let p1 = AIMaskPromptPoint(x: x, y: y, isPositive: true)
+            .mapped(fromOrientation: source, toOrientation: target)
+        let p2 = AIMaskPromptPoint(x: x + width, y: y + height, isPositive: true)
+            .mapped(fromOrientation: source, toOrientation: target)
+        let minX = min(p1.x, p2.x)
+        let minY = min(p1.y, p2.y)
+        return AIMaskPromptBox(
+            x: minX,
+            y: minY,
+            width: max(p1.x, p2.x) - minX,
+            height: max(p1.y, p2.y) - minY
+        )
+    }
+
+    /// Compact XMP form: `x,y,w,h` with six decimals.
+    func encoded() -> String {
+        String(format: "%.6f,%.6f,%.6f,%.6f", x, y, width, height)
+    }
+
+    static func decode(_ value: String) -> AIMaskPromptBox? {
+        let parts = value.trimmingCharacters(in: .whitespaces).split(separator: ",")
+        guard parts.count == 4,
+              let x = Double(parts[0]), let y = Double(parts[1]),
+              let w = Double(parts[2]), let h = Double(parts[3]),
+              x.isFinite, y.isFinite, w.isFinite, h.isFinite,
+              w > 1e-4, h > 1e-4
+        else { return nil }
+        return AIMaskPromptBox(x: x, y: y, width: w, height: h)
+    }
+}
+
+/// Photo Agent's persisted result from AI mask selection. The mask PNG is a compact,
 /// resolution-independent alpha source: the render pipeline scales it to the current
 /// preview/export resolution. It is intentionally Photo Agent-only; ACR has no fallback mask for
 /// this layer and may ignore the custom correction entirely.
 ///
-/// `sourceOrientation` records the display orientation in which Vision authored the pixels.
+/// `sourceOrientation` records the display orientation in which the matte was authored.
 /// `displayOrientation` is rewritten only on the transient render copy so a later in-app image
 /// rotation carries the selected subject with the photo without rewriting the stored PNG.
 nonisolated struct AIMaskGeometry: Codable, Sendable, Equatable {
@@ -619,10 +705,10 @@ nonisolated struct AIMaskGeometry: Codable, Sendable, Equatable {
     var pngData: Data
     var sourceOrientation: Int = 1
     var displayOrientation: Int = 1
-    /// The Vision model used to create this matte. Optional for backward compatibility with AI
+    /// The target used to create this matte. Optional for backward compatibility with AI
     /// masks written before target selection was exposed; absence means Auto.
     var target: AIMaskTarget? = nil
-    /// Non-destructive levels applied to Vision's confidence matte. Optional endpoints preserve
+    /// Non-destructive levels applied to the confidence matte. Optional endpoints preserve
     /// byte-for-byte rendering for masks written before refinement controls existed.
     var blackPoint: Double? = nil
     var whitePoint: Double? = nil
@@ -630,8 +716,10 @@ nonisolated struct AIMaskGeometry: Codable, Sendable, Equatable {
     /// stable between the compact stored PNG, the editor preview, and a full-resolution export.
     var blurRadius: Double? = nil
     /// The clicks that produced the matte, in the PNG's frame. Nil for masks made before points
-    /// were recorded; those can be reselected but not extended.
+    /// were recorded or for one-click / box-only masks.
     var promptPoints: [AIMaskPromptPoint]? = nil
+    /// Optional user-drawn box prompt, in the PNG's frame.
+    var promptBox: AIMaskPromptBox? = nil
     /// The SAM proposal the matte was built from; absence means Auto.
     var selectionSize: AIMaskSelectionSize? = nil
 
@@ -639,7 +727,9 @@ nonisolated struct AIMaskGeometry: Codable, Sendable, Equatable {
     var resolvedSelectionSize: AIMaskSelectionSize { selectionSize ?? .automatic }
 
     /// Whether Add/Subtract can replay this mask's recipe with another point.
-    var canRefineWithPoints: Bool { promptPoints?.first?.isPositive == true }
+    var canRefineWithPoints: Bool {
+        promptPoints?.first?.isPositive == true || promptBox != nil
+    }
 
     /// The recorded points re-expressed in the photo's current display orientation, which is the
     /// frame a new click and a regenerated matte use.
@@ -647,6 +737,10 @@ nonisolated struct AIMaskGeometry: Codable, Sendable, Equatable {
         (promptPoints ?? []).map {
             $0.mapped(fromOrientation: sourceOrientation, toOrientation: orientation)
         }
+    }
+
+    func promptBox(inDisplayOrientation orientation: Int) -> AIMaskPromptBox? {
+        promptBox?.mapped(fromOrientation: sourceOrientation, toOrientation: orientation)
     }
     var resolvedBlackPoint: Double {
         guard let blackPoint, blackPoint.isFinite else { return 0 }

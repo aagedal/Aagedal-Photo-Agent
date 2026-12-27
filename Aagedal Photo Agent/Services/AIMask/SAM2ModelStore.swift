@@ -2,8 +2,8 @@ import CoreML
 import Foundation
 import Observation
 
-/// Apple's Core ML conversion of SAM 2.1 Small (Apache-2.0, `apple/coreml-sam2.1-small`), fetched
-/// on demand for the experimental AI-mask engine. Every file is pinned to an immutable revision,
+/// Apple's Core ML conversion of SAM 2.1 Large (Apache-2.0, `apple/coreml-sam2.1-large`), fetched
+/// on demand for interactive object masking. Every file is pinned to an immutable revision,
 /// byte count and SHA-256 and downloaded through `WhisperModelDownloadService`'s verified transfer.
 /// The three `.mlpackage`s are then reassembled from those flat files and compiled locally; only
 /// the compiled `.mlmodelc`s are kept.
@@ -15,9 +15,9 @@ nonisolated enum SAM2ModelStore {
 
         var packageName: String {
             switch self {
-            case .imageEncoder: return "SAM2_1SmallImageEncoderFLOAT16"
-            case .promptEncoder: return "SAM2_1SmallPromptEncoderFLOAT16"
-            case .maskDecoder: return "SAM2_1SmallMaskDecoderFLOAT16"
+            case .imageEncoder: return "SAM2_1LargeImageEncoderFLOAT16"
+            case .promptEncoder: return "SAM2_1LargePromptEncoderFLOAT16"
+            case .maskDecoder: return "SAM2_1LargeMaskDecoderFLOAT16"
             }
         }
 
@@ -42,7 +42,7 @@ nonisolated enum SAM2ModelStore {
             let kind = (packagePath as NSString).lastPathComponent
                 .replacingOccurrences(of: ".", with: "-")
                 .lowercased()
-            let id = "sam21s-\(component.idStem)-\(kind)"
+            let id = "sam21l-\(component.idStem)-\(kind)"
             var url = URL(string: "https://huggingface.co/\(SAM2ModelStore.repository)/resolve/\(SAM2ModelStore.revision)")!
                 .appendingPathComponent("\(component.packageName).mlpackage")
             for part in packagePath.split(separator: "/") {
@@ -50,7 +50,7 @@ nonisolated enum SAM2ModelStore {
             }
             return WhisperDownloadableModel(
                 id: id,
-                title: "SAM 2.1 \(component.idStem) \(kind)",
+                title: "SAM 2.1 Large \(component.idStem) \(kind)",
                 byteCount: byteCount,
                 sha256: sha256,
                 url: url,
@@ -59,27 +59,27 @@ nonisolated enum SAM2ModelStore {
         }
     }
 
-    static let repository = "apple/coreml-sam2.1-small"
-    static let revision = "883f5787eb0be35ce6965907a8bc1f5320a5a02e"
+    static let repository = "apple/coreml-sam2.1-large"
+    static let revision = "e830c0874326be7ada2bdc9dff23b7073f884a83"
     static let files: [PinnedFile] = [
         PinnedFile(component: .imageEncoder, packagePath: "Manifest.json", byteCount: 617,
-                   sha256: "442f9102d1a37c2699fce89b1f5257d35ebd0a7096f1773501cb0aba94fe95b6"),
-        PinnedFile(component: .imageEncoder, packagePath: "Data/com.apple.CoreML/model.mlmodel", byteCount: 203_631,
-                   sha256: "736602a3130875072f843df123ce3ceff41ec2f917a867da56f7c2264d81a567"),
-        PinnedFile(component: .imageEncoder, packagePath: "Data/com.apple.CoreML/weights/weight.bin", byteCount: 81_268_288,
-                   sha256: "6128a58f10cbcb7797bd12a7ec1e05ab4e9f8c80bd14ed05bbc43a9c9935a9c3"),
+                   sha256: "824ba98e9bf70d99139f69383284ca7a84b5666a5a54850b54a617c58fbecc63"),
+        PinnedFile(component: .imageEncoder, packagePath: "Data/com.apple.CoreML/model.mlmodel", byteCount: 528_540,
+                   sha256: "b382195d0c3e2a93798f39e36085a71e66b1525ebd679d23a1bc8466361028b8"),
+        PinnedFile(component: .imageEncoder, packagePath: "Data/com.apple.CoreML/weights/weight.bin", byteCount: 444_351_360,
+                   sha256: "a2908ac87bd862d756a4966c0ea9e710297bbc38b37b8c0243fc33dac5ff51d0"),
         PinnedFile(component: .promptEncoder, packagePath: "Manifest.json", byteCount: 617,
-                   sha256: "b368a8e831599464347890a79c054df143c163d9928e3e0a2ab6ef7c00a425d4"),
+                   sha256: "babfa641ed5d14501a8036258561fe5fbcee90223f6045d92f64ca0d42e2e895"),
         PinnedFile(component: .promptEncoder, packagePath: "Data/com.apple.CoreML/model.mlmodel", byteCount: 20_618,
                    sha256: "3a83c167d8bd63e80f86349a78c2ab0527ce97eca1f848a4ce57fe5351241fa3"),
         PinnedFile(component: .promptEncoder, packagePath: "Data/com.apple.CoreML/weights/weight.bin", byteCount: 2_101_056,
-                   sha256: "e29c6c65ef7754f8f6ed26155ca39ea703de3a7f576be5a7d3b8e29545059f31"),
+                   sha256: "eadc79dd01eaf71001525a84bf835c8925d3a0463d1b34786bb6b734714fb0e7"),
         PinnedFile(component: .maskDecoder, packagePath: "Manifest.json", byteCount: 617,
-                   sha256: "d95d732931f590dbf6a08ea1fe58a6659ced8971c5b2a671d79091be1a63b9e1"),
+                   sha256: "9b88413746456ef5e562dadd5676c3f2b391f51867ebd24c69e374033cbe094c"),
         PinnedFile(component: .maskDecoder, packagePath: "Data/com.apple.CoreML/model.mlmodel", byteCount: 75_167,
-                   sha256: "3536b71674dc706381f42833b55627fd3d1f2c1b68a365b49255284b4f7b55c7"),
+                   sha256: "71d343eb9464951bb6e7de6d8099c268b0dd2bdeb78e694e792b2562a5b55bea"),
         PinnedFile(component: .maskDecoder, packagePath: "Data/com.apple.CoreML/weights/weight.bin", byteCount: 10_222_400,
-                   sha256: "dbc4910c434fee657ed9f001da7abcb467d2a37ac235099c6aa47628b122ec4e"),
+                   sha256: "d7ccf6fc95e4fe21dba407f0d97a5859c1abce0c31edf1befb14714cfac58a7f"),
     ]
 
     static var totalByteCount: Int64 { files.reduce(0) { $0 + $1.byteCount } }
@@ -110,7 +110,7 @@ nonisolated enum SAM2ModelStore {
     /// Downloads, verifies, reassembles and compiles the three models, then publishes them in one
     /// directory swap. `progress` covers the download (0...0.95) and compilation (to 1).
     static func install(progress: @escaping @Sendable (Double) -> Void) async throws {
-        let service = WhisperModelDownloadService(directory: downloadDirectory, maximumModelByteCount: 200_000_000)
+        let service = WhisperModelDownloadService(directory: downloadDirectory, maximumModelByteCount: 600_000_000)
         let total = Double(totalByteCount)
         var completed: Int64 = 0
         var downloaded: [(PinnedFile, URL)] = []
@@ -170,64 +170,14 @@ nonisolated enum SAM2ModelStore {
     }
 }
 
-/// Settings/Develop-facing install state for the SAM 2.1 models.
+/// Compatibility shim forwarding to `AIMaskModelManager.shared` for the SAM 2.1 Large model.
 @MainActor
-@Observable
 final class SAM2ModelManager {
     static let shared = SAM2ModelManager()
 
-    enum State: Equatable {
-        case notInstalled
-        case downloading(Double)
-        case installed
-        case failed(String)
-    }
-
-    private(set) var state: State
-    @ObservationIgnored private var task: Task<Void, Never>?
-
-    init() {
-        state = SAM2ModelStore.isInstalled ? .installed : .notInstalled
-    }
-
-    var isInstalled: Bool { state == .installed }
-
-    var downloadSizeText: String {
-        ByteCountFormatter.string(fromByteCount: SAM2ModelStore.totalByteCount, countStyle: .decimal)
-    }
-
-    func download() {
-        guard task == nil else { return }
-        state = .downloading(0)
-        task = Task { [weak self] in
-            do {
-                try await SAM2ModelStore.install { fraction in
-                    Task { @MainActor in
-                        guard let self, case .downloading = self.state else { return }
-                        self.state = .downloading(fraction)
-                    }
-                }
-                self?.state = .installed
-            } catch is CancellationError {
-                self?.state = SAM2ModelStore.isInstalled ? .installed : .notInstalled
-            } catch {
-                self?.state = .failed(error.localizedDescription)
-            }
-            self?.task = nil
-        }
-    }
-
-    func cancel() {
-        task?.cancel()
-    }
-
-    func remove() {
-        guard task == nil else { return }
-        do {
-            try SAM2ModelStore.remove()
-            state = .notInstalled
-        } catch {
-            state = .failed(error.localizedDescription)
-        }
-    }
+    var isInstalled: Bool { AIMaskModelManager.shared.isInstalled(.object) }
+    var downloadSizeText: String { AIMaskModelKind.object.downloadSizeText }
+    func download() { AIMaskModelManager.shared.download(.object) }
+    func cancel() { AIMaskModelManager.shared.cancel(.object) }
+    func remove() { AIMaskModelManager.shared.remove(.object) }
 }
