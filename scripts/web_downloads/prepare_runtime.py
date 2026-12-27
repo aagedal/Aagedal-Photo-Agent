@@ -17,7 +17,7 @@ source = args.python_tree.resolve()
 lock = json.loads((root / "scripts/web_downloads/packages.lock.json").read_text())
 if not (source / "bin/python3").is_file() or not (source / "lib").is_dir():
     raise SystemExit("Expected a standalone Python installation root")
-version = subprocess.check_output([str(source / "bin/python3"), "-I", "-c", "import platform; print(platform.python_version())"], text=True).strip()
+version = subprocess.check_output([str(source / "bin/python3"), "-I", "-B", "-c", "import platform; print(platform.python_version())"], text=True).strip()
 if version != lock["pythonVersion"]:
     raise SystemExit(f"Expected pinned Python {lock['pythonVersion']}, got {version}")
 destination = args.destination.resolve()
@@ -30,7 +30,7 @@ with tempfile.TemporaryDirectory() as temporary:
     request = Path(temporary) / "request.json"
     def run(payload):
         request.write_text(json.dumps(payload))
-        result = subprocess.run([str(python), "-I", str(bridge), str(request)], capture_output=True, text=True)
+        result = subprocess.run([str(python), "-I", "-B", str(bridge), str(request)], capture_output=True, text=True)
         if result.returncode:
             raise RuntimeError(result.stderr + result.stdout)
         return json.loads(result.stdout)["result"]
@@ -42,7 +42,7 @@ with tempfile.TemporaryDirectory() as temporary:
     # Prove relocation, including SSL and native extension loading, before accepting it.
     relocated = Path(temporary) / "Relocated Runtime With Spaces"
     shutil.copytree(destination, relocated, symlinks=True)
-    subprocess.run([str(relocated / "bin/python3"), "-I", "-c",
+    subprocess.run([str(relocated / "bin/python3"), "-I", "-B", "-c",
                     "import ssl, sqlite3, hashlib, zlib; print(ssl.OPENSSL_VERSION)"], check=True)
 files = {}
 for path in sorted(destination.rglob("*")):
@@ -56,5 +56,5 @@ for path in sorted(destination.rglob("*")):
 for path in destination.rglob("__pycache__"):
     shutil.rmtree(path)
 (destination / "runtime.json").write_text(json.dumps({"python": subprocess.check_output(
-    [str(python), "-I", "--version"], text=True).strip(), "packages": versions, "files": files}, indent=2))
+    [str(python), "-I", "-B", "--version"], text=True).strip(), "packages": versions, "files": files}, indent=2))
 print(f"Prepared {destination}: {versions}")

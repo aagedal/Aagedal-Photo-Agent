@@ -11,7 +11,7 @@ struct DescriptionAssistantModelSetupView: View {
             }.disabled(setup.isInstalling)
                 .accessibilityIdentifier("descriptionAssistant.provider")
             if setup.provider == .appleFoundationModels {
-                Text("Uses Apple’s on-device model for text editing and image-based drafts on macOS 27 or later. Requires an eligible Mac, Apple Intelligence enabled, and Apple’s model ready. Availability and language support depend on this Mac.")
+                Text("Uses Apple’s on-device model for text editing (and image-based drafts on macOS 27 or later). Requires an eligible Mac, Apple Intelligence enabled, and Apple’s model ready. Availability and language support depend on this Mac.")
                     .font(.caption).foregroundStyle(.secondary)
                 Text(setup.appleAvailability.message).font(.caption)
                     .accessibilityIdentifier("descriptionAssistant.apple.availability")
