@@ -71,14 +71,51 @@ nonisolated struct TrashOperationFeedback: Sendable, Equatable {
 /// A native, scrollable text view exposes every recovery path to accessibility and copying.
 @MainActor
 enum OperationIssueDetailsPresenter {
-    static func present(title: String, message: String) {
+    struct Action {
+        let title: String
+        var isDestructive: Bool = false
+        let handler: @MainActor () -> Void
+    }
+
+    static func present(
+        title: String,
+        message: String,
+        primaryAction: Action? = nil,
+        secondaryActions: [Action] = []
+    ) {
         // End any current menu/popover event before presenting a sheet on the main window.
         DispatchQueue.main.async {
             let alert = NSAlert()
             alert.alertStyle = .warning
             alert.messageText = title
             alert.informativeText = "Review the complete details below. You can select and copy this text."
-            alert.addButton(withTitle: "Done")
+
+            var handlers: [NSApplication.ModalResponse: @MainActor () -> Void] = [:]
+            var buttonIndex = 0
+            func addAlertButton(_ title: String, isDestructive: Bool = false, keyEquivalent: String? = nil, handler: (@MainActor () -> Void)? = nil) {
+                let button = alert.addButton(withTitle: title)
+                if isDestructive {
+                    button.hasDestructiveAction = true
+                }
+                if let keyEquivalent {
+                    button.keyEquivalent = keyEquivalent
+                }
+                let response = NSApplication.ModalResponse(rawValue: NSApplication.ModalResponse.alertFirstButtonReturn.rawValue + buttonIndex)
+                if let handler {
+                    handlers[response] = handler
+                }
+                buttonIndex += 1
+            }
+
+            if let primaryAction {
+                addAlertButton(primaryAction.title, isDestructive: primaryAction.isDestructive, handler: primaryAction.handler)
+                addAlertButton("Done", keyEquivalent: "\u{1b}")
+            } else {
+                addAlertButton("Done")
+            }
+            for action in secondaryActions {
+                addAlertButton(action.title, isDestructive: action.isDestructive, handler: action.handler)
+            }
 
             let scrollView = NSScrollView(frame: NSRect(x: 0, y: 0, width: 560, height: 280))
             scrollView.hasVerticalScroller = true
@@ -106,9 +143,12 @@ enum OperationIssueDetailsPresenter {
             alert.accessoryView = scrollView
 
             if let window = NSApp.mainWindow ?? NSApp.keyWindow {
-                alert.beginSheetModal(for: window)
+                alert.beginSheetModal(for: window) { response in
+                    handlers[response]?()
+                }
             } else {
-                alert.runModal()
+                let response = alert.runModal()
+                handlers[response]?()
             }
         }
     }

@@ -4488,6 +4488,50 @@ final class MetadataViewModel {
             previewAction: .processExisting)
     }
 
+    /// Discards retained variable admissions/requests for `urls` (or all retained variable work
+    /// when `urls` is nil) and reconciles the live editor back to saved disk state.
+    func discardRetainedVariableWrites(for urls: [URL]? = nil) {
+        guard !isProcessingFolder, variableRecoveryOwnerID == nil else { return }
+        let targetKeys: Set<String>? = urls.map { Set($0.map(Self.variablePhotoKey)) }
+        let matches: (URL) -> Bool = { url in
+            guard let targetKeys else { return true }
+            return targetKeys.contains(Self.variablePhotoKey(url))
+        }
+
+        let removedAdmissions = retainedVariableAdmissions.filter { matches($0.imageURL) }
+        let removedWrites = retainedVariableWrites.filter { matches($0.imageURL) }
+        let removedOrigins = removedAdmissions + removedWrites.compactMap { retainedVariableOrigins[$0.id] }
+        let removedIDs = Set(removedAdmissions.map(\.id) + removedWrites.map(\.id))
+
+        retainedVariableAdmissions.removeAll { matches($0.imageURL) }
+        retainedVariableWrites.removeAll { matches($0.imageURL) }
+        for id in removedIDs {
+            retainedVariableEditorCheckpoints.removeValue(forKey: id)
+            retainedVariableOrigins.removeValue(forKey: id)
+        }
+        if let targetKeys {
+            for key in targetKeys { variableFailures.removeValue(forKey: key) }
+        } else {
+            variableFailures.removeAll()
+        }
+        for origin in removedOrigins where variableDiscardOwnsCurrentEditor(origin) {
+            if !variableDiscardedEditorCheckpoints.contains(where: { $0.id == origin.id }) {
+                variableDiscardedEditorCheckpoints.append(origin)
+            }
+        }
+        saveError = nil
+        variableProcessingHadFailures = false
+        variableProcessingStatus = "Discarded retained variable edits."
+        synchronizeVariableLifecycleRetention()
+
+        if !variableDiscardedEditorCheckpoints.isEmpty {
+            batchProcessTask = Task {
+                await reconcileVariableDiscardedEditors()
+                synchronizeVariableLifecycleRetention()
+            }
+        }
+    }
+
     func waitForVariableProcessing() async { await batchProcessTask?.value }
 
     func requireVariableDraftsPersisted() throws {

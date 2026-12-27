@@ -6076,9 +6076,29 @@ struct ContentViewModifiers: ViewModifier {
                 }
             }
             .onChange(of: metadataViewModel.variableBatchOutcome?.requestID) { _, requestID in
-                guard let attention = metadataViewModel.variableBatchOutcome?.attention,
+                guard let outcome = metadataViewModel.variableBatchOutcome,
+                      let attention = outcome.attention,
                       attention.id == requestID else { return }
-                OperationIssueDetailsPresenter.present(title: attention.title, message: attention.message)
+                let failedURLs = outcome.results.filter { !$0.completed }.map(\.imageURL)
+                if metadataViewModel.hasRetainedVariableWrites {
+                    OperationIssueDetailsPresenter.present(
+                        title: attention.title,
+                        message: attention.message,
+                        primaryAction: .init(title: "Retry Variable Writes") {
+                            metadataViewModel.retryVariableWrites()
+                        },
+                        secondaryActions: [
+                            .init(title: "Discard Retained", isDestructive: true) {
+                                metadataViewModel.discardRetainedVariableWrites(
+                                    for: failedURLs.isEmpty ? nil : failedURLs
+                                )
+                                browserViewModel.refreshPendingStatus()
+                            }
+                        ]
+                    )
+                } else {
+                    OperationIssueDetailsPresenter.present(title: attention.title, message: attention.message)
+                }
             }
             .onChange(of: metadataViewModel.pendingWriteBatchOutcome?.requestID) { _, requestID in
                 guard let attention = metadataViewModel.pendingWriteBatchOutcome?.attention,
