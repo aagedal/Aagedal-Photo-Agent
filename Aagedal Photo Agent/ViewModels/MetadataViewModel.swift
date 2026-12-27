@@ -258,6 +258,9 @@ final class MetadataViewModel {
         let options: VariableMetadataOptions
         let sequenceIndex: Int
         let previewAction: VoiceMemoVariablePreviewAction
+        let editorProvenance: MetadataVariableProvenance?
+        let fieldAffixOverrides: [String: [VariableAffixRule]]
+        let templateName: String?
         var cachedInput: VariableMetadataInputSnapshot?
 
         init(id: UUID, imageURL: URL, folderURL: URL, editorCheckpoint: CaptionConflictEditorCheckpoint?, loadID: UUID?,
@@ -265,7 +268,10 @@ final class MetadataViewModel {
              previous: IPTCMetadata?, expectedRecord: MetadataSidecar?, referenceSource: MetadataReferenceSource,
              hasEditorInput: Bool, batchInput: VariableCapturedBatchInput?, batchBaseline: IPTCMetadata?,
              options: VariableMetadataOptions, sequenceIndex: Int,
-             previewAction: VoiceMemoVariablePreviewAction) {
+             previewAction: VoiceMemoVariablePreviewAction,
+             editorProvenance: MetadataVariableProvenance? = nil,
+             fieldAffixOverrides: [String: [VariableAffixRule]] = [:],
+             templateName: String? = nil) {
             self.id = id; self.imageURL = imageURL; self.folderURL = folderURL
             self.editorCheckpoint = editorCheckpoint; self.loadID = loadID; self.requiresPersistence = requiresPersistence
             self.selectedURLs = selectedURLs; self.edited = edited; self.previous = previous
@@ -273,6 +279,9 @@ final class MetadataViewModel {
             self.hasEditorInput = hasEditorInput; self.batchInput = batchInput; self.batchBaseline = batchBaseline
             self.options = options; self.sequenceIndex = sequenceIndex
             self.previewAction = previewAction
+            self.editorProvenance = editorProvenance
+            self.fieldAffixOverrides = fieldAffixOverrides
+            self.templateName = templateName
         }
     }
     private var retainedVariableAdmissions: [VariableAdmission] = [] {
@@ -338,6 +347,15 @@ final class MetadataViewModel {
     @ObservationIgnored private var captionCaptureGenerations: [String: Int] = [:]
     @ObservationIgnored private var captionCleanupOwners: [String: CaptionMetadataCleanupPhase] = [:]
     var sidecarHistory: [MetadataHistoryEntry] = []
+    /// Tracked variable provenance for the loaded single photo (Description & Extended Description).
+    /// Stored strictly in `.photo_metadata/<filename>.meta.json` — never written to IPTC or XMP.
+    var variableProvenance: MetadataVariableProvenance?
+    /// Bumped whenever global variable prefix/suffix rules change in Settings so live staleness refreshes.
+    var variableAffixRulesVersion: Int = 0
+    /// Cached reviewed voice-memo transcript for the loaded photo (populated when a `{voiceMemoTranscript}` span is present).
+    var loadedVoiceMemoTranscriptContext: VoiceMemoTranscriptVariableContext?
+    @ObservationIgnored private var voiceMemoStalenessLoadTask: Task<Void, Never>?
+    @ObservationIgnored private var provenanceObserverTasks: [Task<Void, Never>] = []
     var currentFolderURL: URL?
     var metadataReferenceSource: MetadataReferenceSource = .embedded
     /// Incremented after every metadata load completes. Observed by EditWorkspaceView
@@ -558,7 +576,7 @@ final class MetadataViewModel {
     @ObservationIgnored private let variableInputLoader: (@MainActor @Sendable (URL, URL) async throws -> VariableMetadataInputSnapshot)?
     @ObservationIgnored private let variableWriteExecutor: (@Sendable (VariableMetadataWriteRequest) async -> VariableMetadataWriteResult)?
     @ObservationIgnored private let variableOptions: @MainActor () -> VariableMetadataOptions
-    @ObservationIgnored private let variableResolver: @MainActor @Sendable (VariableMetadataResolutionInput) async throws -> IPTCMetadata
+    @ObservationIgnored private let customVariableResolver: (@MainActor @Sendable (VariableMetadataResolutionInput) async throws -> IPTCMetadata)?
     @ObservationIgnored private let voiceMemoTranscriptContextLoader: @Sendable (URL) async throws -> VoiceMemoTranscriptVariableContext
     @ObservationIgnored private var geocodingTask: Task<Void, Never>?
     @ObservationIgnored private var geocodingRequestID: UInt64 = 0
@@ -587,9 +605,7 @@ final class MetadataViewModel {
         variableRecoveryExportAccess: CaptionConflictExportAccess = .init(),
         variableRecoveryBeforeDiscard: @escaping @Sendable () async -> Void = {},
         variableOptions: @escaping @MainActor () -> VariableMetadataOptions = { .capture() },
-        variableResolver: @escaping @MainActor @Sendable (VariableMetadataResolutionInput) async throws -> IPTCMetadata = {
-            try await VariableMetadataResolver.resolve($0)
-        },
+        variableResolver: (@MainActor @Sendable (VariableMetadataResolutionInput) async throws -> IPTCMetadata)? = nil,
         voiceMemoTranscriptContextLoader: @escaping @Sendable (URL) async throws -> VoiceMemoTranscriptVariableContext = { imageURL in
             try await VoiceMemoTranscriptionService().readyVariableContext(imageURL: imageURL)
         },
@@ -611,13 +627,18 @@ final class MetadataViewModel {
         self.variableRecoveryExportAccess = variableRecoveryExportAccess
         self.variableRecoveryBeforeDiscard = variableRecoveryBeforeDiscard
         self.variableOptions = variableOptions
-        self.variableResolver = variableResolver
+        self.customVariableResolver = variableResolver
         self.voiceMemoTranscriptContextLoader = voiceMemoTranscriptContextLoader
         self.primaryDevelopLifecycle = primaryDevelopLifecycle
         self.primaryDevelopExecutor = primaryDevelopExecutor
+        installVariableProvenanceObservers()
     }
 
     deinit {
+        for task in provenanceObserverTasks {
+            task.cancel()
+        }
+        voiceMemoStalenessLoadTask?.cancel()
         AutomationDraftEditorAdmission.shared.remove(owner: automationDraftEditorOwner)
         metadataLoadTask?.cancel()
         writeTask?.cancel()
@@ -877,6 +898,10 @@ final class MetadataViewModel {
         if !isReloadingSameImage {
             descriptionConflict = nil
             sidecarHistory = []
+            variableProvenance = nil
+            loadedVoiceMemoTranscriptContext = nil
+            voiceMemoStalenessLoadTask?.cancel()
+            voiceMemoStalenessLoadTask = nil
         }
         if !isReloadingSameBatch && !isReloadingSameImage {
             if noticeSurvivesNextSelectionLoad {
@@ -1074,10 +1099,32 @@ final class MetadataViewModel {
                             } else {
                                 self.selectedHavePendingSidecars = false
                             }
+                            if let rawProvenance = sidecar.variableProvenance {
+                                let (reconciled, externallyModified) = rawProvenance.reconciling(with: newEditingMetadata)
+                                self.variableProvenance = reconciled.normalizedForPersistence
+                                if !externallyModified.isEmpty, let folder = folderSnapshot {
+                                    // External app modified a tracked field: file text wins, archive prior anchors cleanly.
+                                    let persistedProvenance = reconciled.normalizedForPersistence
+                                    let fallbackMeta = newEditingMetadata
+                                    let service = self.sidecarService
+                                    Task {
+                                        _ = try? await service.saveVariableProvenanceSerialized(
+                                            persistedProvenance,
+                                            fallbackMetadata: fallbackMeta,
+                                            for: imageURL,
+                                            in: folder
+                                        )
+                                    }
+                                }
+                            } else {
+                                self.variableProvenance = nil
+                            }
                         } else {
                             self.sidecarHistory = []
+                            self.variableProvenance = nil
                             self.selectedHavePendingSidecars = false
                         }
+                        self.refreshVoiceMemoTranscriptContextForProvenance(imageURL: imageURL)
                         if self.editingMetadata != newEditingMetadata {
                             self.editingMetadata = newEditingMetadata
                         }
@@ -2642,7 +2689,8 @@ final class MetadataViewModel {
         history.trimToHistoryLimit()
         let sidecar = MetadataSidecar(sourceFile: imageURL.lastPathComponent, lastModified: now,
             pendingChanges: true, metadata: editingMetadata,
-            imageMetadataSnapshot: pendingDraftImageMetadataSnapshot, history: history)
+            imageMetadataSnapshot: pendingDraftImageMetadataSnapshot, history: history,
+            variableProvenance: variableProvenance)
         return CaptionDraftPersistence(request: MetadataSidecarReplayRequest(
             sidecar: sidecar, baselineMetadata: previous, baselineHistory: sidecarHistory,
             baselineRecordExisted: currentWriteExpectedRecord != nil,
@@ -3486,6 +3534,7 @@ final class MetadataViewModel {
 
         cancelInFlightSamePhotoReload(for: imageURL)
         let edited = editingMetadata
+        let editedProvenance = variableProvenance
         let previous = previousEditingMetadata ?? IPTCMetadata()
         let existingHistory = sidecarHistory
         let expectedRecord = currentWriteExpectedRecord
@@ -3516,7 +3565,8 @@ final class MetadataViewModel {
                     lastModified: now, pendingChanges: false, metadata: edited,
                     imageMetadataSnapshot: edited,
                     history: buildHistory(previous: previous, edited: edited,
-                        timestamp: now, existing: existingHistory))
+                        timestamp: now, existing: existingHistory),
+                    variableProvenance: editedProvenance)
                 let result = await sidecarService.completeSidecarAndMirrorXMP(sidecar, snapshot: snapshot,
                     replaceDevelopSettings: Self.developSettingsChanged(edited.cameraRaw, previous.cameraRaw),
                     replaceOrientation: edited.exifOrientation != previous.exifOrientation)
@@ -3673,6 +3723,7 @@ final class MetadataViewModel {
 
         cancelInFlightSamePhotoReload(for: imageURL)
         let edited = editingMetadata
+        let editedProvenance = variableProvenance
         let previous = previousEditingMetadata
         let existingHistory = sidecarHistory
         let expectedRecord = currentWriteExpectedRecord
@@ -3725,7 +3776,8 @@ final class MetadataViewModel {
                     lastModified: now, pendingChanges: false, metadata: edited,
                     imageMetadataSnapshot: edited,
                     history: buildHistory(previous: previous ?? IPTCMetadata(), edited: edited,
-                        timestamp: now, existing: existingHistory))
+                        timestamp: now, existing: existingHistory),
+                    variableProvenance: editedProvenance)
                 let result = await sidecarService.completeSidecarAndMirrorXMP(sidecar,
                     snapshot: completionSnapshot, mirrorOnlyIfExisting: !alsoWriteXMPSidecar,
                     replaceDevelopSettings: developChanged,
@@ -3943,6 +3995,18 @@ final class MetadataViewModel {
             case "source":
                 editingMetadata.source = append ? appendString(editingMetadata.source, value) : value
             default: break
+            }
+        }
+        if selectedCount == 1 {
+            for (key, _) in template where MetadataVariableProvenance.trackedFieldKeys.contains(key) {
+                let previousText = MetadataVariableProvenance.fieldText(for: key, in: editorBeforeTemplate)
+                let nextText = MetadataVariableProvenance.fieldText(for: key, in: editingMetadata)
+                updateProvenanceForTemplateApplication(
+                    fieldKey: key,
+                    previousText: previousText,
+                    newText: nextText,
+                    append: append
+                )
             }
         }
         if selectedCount > 1 {
@@ -4220,7 +4284,13 @@ final class MetadataViewModel {
     /// Template intent and editor inputs are captured before asynchronous work. Each photo's
     /// local copy resolves its own {filename}/{seq} values, then awaited JSON preparation saves
     /// that complete result. No separate literal save can race the variable operation.
-    func applyTemplateFieldsAndProcessVariables(_ template: [String: String], to images: [ImageFile], mode: TemplateApplyMode = .replace) {
+    func applyTemplateFieldsAndProcessVariables(
+        _ template: [String: String],
+        to images: [ImageFile],
+        mode: TemplateApplyMode = .replace,
+        fieldAffixOverrides: [String: [VariableAffixRule]] = [:],
+        templateName: String? = nil
+    ) {
         do { try requireVariableDiscardedEditorReconciled() }
         catch { saveError = error.localizedDescription; return }
         guard variableRecoveryOwnerID == nil else {
@@ -4235,7 +4305,12 @@ final class MetadataViewModel {
         case .fillEmpty: .fillEmpty
         case .append: .append
         }
-        startVariableBatch(images: images, previewAction: previewAction)
+        startVariableBatch(
+            images: images,
+            previewAction: previewAction,
+            fieldAffixOverrides: fieldAffixOverrides,
+            templateName: templateName
+        )
     }
 
     private static let variablePattern = /(?:\{(date|date:[^}]+|dateCreated|dateCreated:[^}]+|dateCaptured|dateCaptured:[^}]+|filename|initials|persons|keywords|voiceMemoTranscript|number|gps|gps:city|gps:country|latitude|longitude|field:[^}]+|seq|seq:\d+)\}|\(number\))/
@@ -4292,6 +4367,7 @@ final class MetadataViewModel {
         }
         guard let imageURL = selectedURLs.first, selectedCount == 1 else { return }
         let original = editingMetadata
+        let originalProvenance = variableProvenance
         let selection = selectedURLs
         let folder = currentFolderURL
         let loadID = metadataLoadRequestID
@@ -4301,7 +4377,7 @@ final class MetadataViewModel {
         batchProcessTask = Task {
             do {
                 let transcriptContext: VoiceMemoTranscriptVariableContext?
-                if VariableMetadataResolver.requiresVoiceMemoTranscript(original) {
+                if VariableMetadataResolver.requiresVoiceMemoTranscript(original, provenance: originalProvenance) {
                     do {
                         transcriptContext = try await voiceMemoTranscriptContextLoader(imageURL)
                     } catch VoiceMemoTranscriptVariableError.missing, VoiceMemoTranscriptVariableError.empty {
@@ -4310,15 +4386,28 @@ final class MetadataViewModel {
                 } else {
                     transcriptContext = nil
                 }
-                let input = VariableMetadataResolutionInput(metadata: original, imageURL: imageURL,
-                    filename: filename, sequenceIndex: sequenceIndex, options: options,
-                    voiceMemoTranscriptContext: transcriptContext)
-                let resolved = try await variableResolver(input)
+                let input = VariableMetadataResolutionInput(
+                    metadata: original,
+                    imageURL: imageURL,
+                    filename: filename,
+                    sequenceIndex: sequenceIndex,
+                    options: options,
+                    voiceMemoTranscriptContext: transcriptContext,
+                    existingProvenance: originalProvenance
+                )
+                let output: VariableMetadataResolutionOutput
+                if let customVariableResolver {
+                    output = .init(metadata: try await customVariableResolver(input), provenance: originalProvenance)
+                } else {
+                    output = try await VariableMetadataResolver.resolveWithProvenance(input)
+                }
                 guard !Task.isCancelled, batchProcessGeneration == generation,
                       metadataLoadRequestID == loadID, selectedURLs == selection,
                       currentFolderURL == folder, editingMetadata == original else { return }
-                editingMetadata = resolved
-                if resolved != original { hasChanges = true }
+                editingMetadata = output.metadata
+                variableProvenance = output.provenance
+                if output.metadata != original { hasChanges = true }
+                refreshVoiceMemoTranscriptContextForProvenance(imageURL: imageURL)
             } catch {
                 guard batchProcessGeneration == generation, metadataLoadRequestID == loadID,
                       selectedURLs == selection, currentFolderURL == folder, editingMetadata == original else { return }
@@ -5003,9 +5092,19 @@ final class MetadataViewModel {
                 batchLocationsShownMutation: batchInput.locations, batchImageSupplierMutation: batchInput.suppliers,
                 keywordsMode: batchInput.keywordsMode, personMode: batchInput.personMode)
         }
+        let existingProvenance: MetadataVariableProvenance? = {
+            if isCapturedSelection {
+                return admission.editorProvenance
+            }
+            if let sidecarProv = input.baselineSidecar?.variableProvenance {
+                let (reconciled, _) = sidecarProv.reconciling(with: local)
+                return reconciled.normalizedForPersistence
+            }
+            return nil
+        }()
         let transcriptDestinations: [MetadataFieldID]
         let transcriptContext: VoiceMemoTranscriptVariableContext?
-        if VariableMetadataResolver.requiresVoiceMemoTranscript(local) {
+        if VariableMetadataResolver.requiresVoiceMemoTranscript(local, provenance: existingProvenance) {
             transcriptDestinations = try VoiceMemoTranscriptVariablePolicy.validateDestinations(in: local)
             do {
                 transcriptContext = try await voiceMemoTranscriptContextLoader(url)
@@ -5016,23 +5115,82 @@ final class MetadataViewModel {
             transcriptDestinations = []
             transcriptContext = nil
         }
-        let resolved = try await variableResolver(.init(metadata: local, imageURL: url,
-            filename: url.lastPathComponent, sequenceIndex: admission.sequenceIndex,
-            options: options, voiceMemoTranscriptContext: transcriptContext))
+        let resolutionInput = VariableMetadataResolutionInput(
+            metadata: local,
+            imageURL: url,
+            filename: url.lastPathComponent,
+            sequenceIndex: admission.sequenceIndex,
+            options: options,
+            voiceMemoTranscriptContext: transcriptContext,
+            existingProvenance: existingProvenance,
+            fieldAffixOverridesByFieldKey: admission.fieldAffixOverrides,
+            templateName: admission.templateName
+        )
+        let resolvedOutput: VariableMetadataResolutionOutput
+        if let customVariableResolver {
+            resolvedOutput = .init(
+                metadata: try await customVariableResolver(resolutionInput),
+                provenance: existingProvenance
+            )
+        } else {
+            resolvedOutput = try await VariableMetadataResolver.resolveWithProvenance(resolutionInput)
+        }
+        let resolved = resolvedOutput.metadata
         try Task.checkCancellation()
-        return try VariableMetadataWriteRequest.capture(original: original, resolved: resolved,
+        let request = try VariableMetadataWriteRequest.capture(original: original, resolved: resolved,
             baselineSidecar: input.baselineSidecar, imageURL: url, folderURL: folder,
             requestedMode: options.mode(hasC2PA: input.hasC2PA, imageURL: url),
             creationEvidence: input.evidence, voiceMemoTranscriptContext: transcriptContext,
             voiceMemoTranscriptDestinationFields: transcriptDestinations,
-            voiceMemoVariablePreviewAction: admission.previewAction)
+            voiceMemoVariablePreviewAction: admission.previewAction,
+            variableProvenance: resolvedOutput.provenance)
+        if request == nil {
+            // Resolved metadata matches what is already on disk (e.g. an empty {persons} anchor
+            // placed into an already-empty Description). Persist provenance cleanly and update the
+            // live editor so raw {variable} tokens disappear without writing unnecessary XMP/EXIF.
+            let provenanceChanged = resolvedOutput.provenance != input.baselineSidecar?.variableProvenance
+            var installedRecord: MetadataSidecar? = input.baselineSidecar
+            if provenanceChanged {
+                installedRecord = try? await sidecarService.saveVariableProvenanceSerialized(
+                    resolvedOutput.provenance,
+                    fallbackMetadata: original,
+                    for: url,
+                    in: folder
+                )
+            }
+            if let checkpoint = admission.editorCheckpoint,
+               metadataLoadRequestID == checkpoint.loadID,
+               currentFolderURL == checkpoint.folderURL,
+               selectedURLs == [checkpoint.photoURL],
+               editingMetadata == checkpoint.metadata {
+                var displayed = resolved
+                displayed.cameraRaw = edited.cameraRaw
+                displayed.exifOrientation = edited.exifOrientation
+                editingMetadata = displayed
+                previousEditingMetadata = displayed
+                variableProvenance = installedRecord?.variableProvenance ?? resolvedOutput.provenance
+                if let installedRecord {
+                    cleanupBaseline = (url, folder, installedRecord)
+                    sidecarHistory = installedRecord.history
+                    hasChanges = installedRecord.pendingChanges
+                    selectedHavePendingSidecars = installedRecord.pendingChanges
+                } else {
+                    hasChanges = false
+                    selectedHavePendingSidecars = false
+                }
+                refreshVoiceMemoTranscriptContextForProvenance(imageURL: url)
+            }
+        }
+        return request
     }
 
     private func startVariableBatch(images: [ImageFile],
                                     retryRequests: [VariableMetadataWriteRequest] = [],
                                     retryAdmissions: [VariableAdmission] = [], retryFolder: URL? = nil,
                                     previewAction: VoiceMemoVariablePreviewAction,
-                                    voiceMemoPreviewConfirmed: Bool = false) {
+                                    voiceMemoPreviewConfirmed: Bool = false,
+                                    fieldAffixOverrides: [String: [VariableAffixRule]] = [:],
+                                    templateName: String? = nil) {
         guard variableRecoveryOwnerID == nil else {
             saveError = "Finish or cancel the variable conflict review before starting or retrying variable processing."
             return
@@ -5094,6 +5252,7 @@ final class MetadataViewModel {
         let admissions: [VariableAdmission]
         if isRetry { admissions = retryAdmissions }
         else {
+            let capturedProvenance = variableProvenance
             admissions = urls.enumerated().map { index, url in
                 VariableAdmission(id: UUID(), imageURL: url, folderURL: folder,
                     editorCheckpoint: selected == [url] ? .init(photoURL: url, folderURL: folder,
@@ -5103,7 +5262,10 @@ final class MetadataViewModel {
                     expectedRecord: selectedExpectedRecord, referenceSource: selectedSource,
                     hasEditorInput: hasEditorInput, batchInput: batchInput,
                     batchBaseline: selectedBatchBaselines[url], options: options, sequenceIndex: index + 1,
-                    previewAction: previewAction)
+                    previewAction: previewAction,
+                    editorProvenance: selected == [url] ? capturedProvenance : nil,
+                    fieldAffixOverrides: fieldAffixOverrides,
+                    templateName: templateName)
             }
             retainedVariableAdmissions.append(contentsOf: admissions)
         }
@@ -5295,6 +5457,8 @@ final class MetadataViewModel {
                             cleanupBaseline = (url, folder, record)
                             capturedCaptionWriteExpectation = nil
                             sidecarHistory = record.history
+                            variableProvenance = record.variableProvenance
+                            refreshVoiceMemoTranscriptContextForProvenance(imageURL: url)
                             hasChanges = record.pendingChanges
                             selectedHavePendingSidecars = record.pendingChanges
                             if result.physicalResult?.didWriteEmbedded == true { embeddedMetadata = displayed }
@@ -5597,7 +5761,8 @@ final class MetadataViewModel {
             let sidecar = MetadataSidecar(sourceFile: imageURL.lastPathComponent,
                 lastModified: now, pendingChanges: true, metadata: edited,
                 imageMetadataSnapshot: pendingDraftImageMetadataSnapshot,
-                history: buildHistory(previous: previous, edited: edited, timestamp: now, existing: sidecarHistory))
+                history: buildHistory(previous: previous, edited: edited, timestamp: now, existing: sidecarHistory),
+                variableProvenance: variableProvenance)
             isSaving = true
             saveError = nil
             let priorWrite = priorWriteForSingleSave(imageURL: imageURL, loadID: loadID)
@@ -5719,7 +5884,8 @@ final class MetadataViewModel {
             pendingChanges: true,
             metadata: editingMetadata,
             imageMetadataSnapshot: pendingDraftImageMetadataSnapshot,
-            history: history
+            history: history,
+            variableProvenance: variableProvenance
         )
 
         sidecarHistory = history
@@ -6591,7 +6757,8 @@ final class MetadataViewModel {
             pendingChanges: hasChanges,
             metadata: editingMetadata,
             imageMetadataSnapshot: pendingDraftImageMetadataSnapshot,
-            history: []
+            history: [],
+            variableProvenance: variableProvenance
         )
         // Queue behind any running write instead of cancelling it partway through.
         let priorWrite = writeTask
@@ -6838,9 +7005,11 @@ final class MetadataViewModel {
         var history = record.history
         history.append(contentsOf: MetadataHistoryEntry.changes(from: displayedRecord, to: restored, timestamp: timestamp))
         history.trimToHistoryLimit()
+        let restoredProvenance = record.variableProvenance?.reconciling(with: restored, timestamp: timestamp).reconciled.normalizedForPersistence
         let replacement = MetadataSidecar(sourceFile: imageURL.lastPathComponent,
             lastModified: timestamp, pendingChanges: true, metadata: restored,
-            imageMetadataSnapshot: record.imageMetadataSnapshot, history: history)
+            imageMetadataSnapshot: record.imageMetadataSnapshot, history: history,
+            variableProvenance: restoredProvenance)
         let restoreXMP: XMPSidecarWriteSnapshot
         do { restoreXMP = try editorXMPWriteEvidence(for: imageURL, in: folderURL).get() }
         catch { saveError = error.localizedDescription; return nil }
@@ -6873,6 +7042,8 @@ final class MetadataViewModel {
             if let installed = result.installedSidecar {
                 cleanupBaseline = (imageURL, folderURL, installed)
                 sidecarHistory = installed.history
+                variableProvenance = installed.variableProvenance
+                refreshVoiceMemoTranscriptContextForProvenance(imageURL: imageURL)
                 editingMetadata = installed.metadata
                 editingMetadata.cameraRaw = edited.cameraRaw
                 editingMetadata.exifOrientation = edited.exifOrientation
@@ -6907,6 +7078,448 @@ final class MetadataViewModel {
         return task
     }
 
+    // MARK: - Variable Provenance
+
+    /// True when the single loaded photo has any tracked variable provenance spans.
+    var hasTrackedVariableSpans: Bool {
+        selectedCount == 1 && (variableProvenance?.hasAnyLiveSpans == true)
+    }
+
+    /// True when the Process Variables action can do useful work (either raw `{variable}` tokens
+    /// exist OR tracked variable spans can be re-processed).
+    var hasProcessableVariables: Bool {
+        hasVariables || hasTrackedVariableSpans
+    }
+
+    /// Historical provenance snapshots preserved when an external app or template replaced a tracked field.
+    var variableProvenanceHistorySnapshots: [VariableProvenanceHistoryEntry] {
+        selectedCount == 1 ? (variableProvenance?.historySnapshots ?? []) : []
+    }
+
+    /// Returns live tracked spans for a field (`"description"` or `"extendedDescription"`), or empty.
+    func trackedProvenanceSpans(for fieldKey: String) -> [VariableProvenanceSpan] {
+        guard selectedCount == 1,
+              MetadataVariableProvenance.trackedFieldKeys.contains(fieldKey),
+              let fieldProv = variableProvenance?.fieldProvenance(for: fieldKey) else {
+            return []
+        }
+        let currentText = MetadataVariableProvenance.fieldText(for: fieldKey, in: editingMetadata)
+        guard let aligned = fieldProv.normalized(forAuthoritativeText: currentText) else { return [] }
+        return aligned.spans
+    }
+
+    /// Evaluates synchronous staleness for every live span of a tracked field, including
+    /// transitive staleness when a `{field:...}` span references another tracked field whose own
+    /// span is stale (e.g. `Description` referencing `{field:city}` while `City`'s `{gps:city}`
+    /// is stale after a GPS change).
+    func provenanceStalenessBySpanID(for fieldKey: String) -> [UUID: VariableSpanStaleness] {
+        provenanceStalenessBySpanID(for: fieldKey, visitedFields: [])
+    }
+
+    private func provenanceStalenessBySpanID(
+        for fieldKey: String,
+        visitedFields: Set<String>
+    ) -> [UUID: VariableSpanStaleness] {
+        let _ = variableAffixRulesVersion
+        guard !visitedFields.contains(fieldKey) else { return [:] }
+        let spans = trackedProvenanceSpans(for: fieldKey)
+        guard !spans.isEmpty else { return [:] }
+        let context = liveStalenessContext(for: fieldKey)
+        let resolver = VariableSpanResolver()
+        let nextVisited = visitedFields.union([fieldKey])
+        var result: [UUID: VariableSpanStaleness] = [:]
+        result.reserveCapacity(spans.count)
+        for span in spans {
+            var staleness = resolver.evaluateStaleness(for: span, context: context)
+            if !staleness.isStale,
+               let referencedKey = MetadataVariableProvenance.referencedTrackedFieldKey(for: span.variableToken),
+               !nextVisited.contains(referencedKey) {
+                let upstream = provenanceStalenessBySpanID(for: referencedKey, visitedFields: nextVisited)
+                if upstream.values.contains(where: \.isStale) {
+                    staleness = .staleNeedsAsyncLookup
+                }
+            }
+            result[span.id] = staleness
+        }
+        return result
+    }
+
+    /// True when any live tracked variable span on the loaded photo has newer underlying data.
+    var hasAnyStaleProvenanceSpans: Bool {
+        let _ = variableAffixRulesVersion
+        guard selectedCount == 1, let prov = variableProvenance, prov.hasAnyLiveSpans else {
+            return false
+        }
+        let resolver = VariableSpanResolver()
+        for fieldKey in MetadataVariableProvenance.trackedFieldKeys {
+            guard let fieldProv = prov.fieldProvenance(for: fieldKey) else { continue }
+            let currentText = MetadataVariableProvenance.fieldText(for: fieldKey, in: editingMetadata)
+            guard let aligned = fieldProv.normalized(forAuthoritativeText: currentText) else { continue }
+            let context = liveStalenessContext(for: fieldKey)
+            for span in aligned.spans {
+                if resolver.evaluateStaleness(for: span, context: context).isStale {
+                    return true
+                }
+            }
+        }
+        return false
+    }
+
+    private func liveStalenessContext(for fieldKey: String) -> VariableSpanResolutionContext {
+        let options = variableOptions()
+        let filename = selectedURLs.first?.lastPathComponent ?? ""
+        let applyAffixes = MetadataVariableProvenance.affixFieldKeys.contains(fieldKey)
+        return VariableSpanResolutionContext(
+            filename: filename,
+            existingMetadata: editingMetadata,
+            sequenceIndex: 1,
+            initials: options.initials,
+            voiceMemoTranscriptContext: loadedVoiceMemoTranscriptContext,
+            replaceMissingVoiceMemoTranscriptWithEmpty: true,
+            gpsPlace: nil,
+            sportsNumber: nil,
+            globalAffixes: applyAffixes ? options.globalAffixes : [],
+            fieldAffixOverrides: nil,
+            applyAffixes: applyAffixes
+        )
+    }
+
+    /// Updates tracked spans for an exact in-app `NSTextView` edit (`range` replaced by `replacement`).
+    func applyTrackedTextEdit(
+        fieldKey: String,
+        oldText: String,
+        range: NSRange,
+        replacement: String,
+        newText: String
+    ) {
+        guard selectedCount == 1,
+              MetadataVariableProvenance.trackedFieldKeys.contains(fieldKey),
+              var provenance = variableProvenance,
+              var fieldProv = provenance.fieldProvenance(for: fieldKey) else {
+            return
+        }
+        fieldProv.applyEdit(in: oldText, range: range, replacement: replacement, newText: newText)
+        provenance.setFieldProvenance(fieldProv, for: fieldKey)
+        variableProvenance = provenance.normalizedForPersistence
+    }
+
+    /// Fallback edit tracker when a tracked field changes outside `NSTextViewDelegate`
+    /// (for example via AI Description Assistant or dictation).
+    func applyTrackedTextChange(fieldKey: String, oldText: String, newText: String) {
+        guard selectedCount == 1,
+              oldText != newText,
+              MetadataVariableProvenance.trackedFieldKeys.contains(fieldKey),
+              var provenance = variableProvenance,
+              var fieldProv = provenance.fieldProvenance(for: fieldKey) else {
+            return
+        }
+        fieldProv.applyTextChange(from: oldText, to: newText)
+        provenance.setFieldProvenance(fieldProv, for: fieldKey)
+        variableProvenance = provenance.normalizedForPersistence
+    }
+
+    /// Updates provenance when a template replaces or appends a tracked prose field.
+    private func updateProvenanceForTemplateApplication(
+        fieldKey: String,
+        previousText: String,
+        newText: String,
+        append: Bool
+    ) {
+        guard var provenance = variableProvenance,
+              var fieldProv = provenance.fieldProvenance(for: fieldKey) else {
+            return
+        }
+        if append {
+            // Appending adds after existing text; existing span offsets stay valid.
+            if fieldProv.isValid(for: previousText) {
+                fieldProv.lastResolvedText = newText
+                provenance.setFieldProvenance(fieldProv, for: fieldKey)
+            } else {
+                provenance.archiveSnapshot(
+                    fieldKey: fieldKey,
+                    previousText: fieldProv.lastResolvedText,
+                    previousProvenance: fieldProv,
+                    reason: "Template appended"
+                )
+                provenance.setFieldProvenance(nil, for: fieldKey)
+            }
+        } else {
+            provenance.archiveSnapshot(
+                fieldKey: fieldKey,
+                previousText: fieldProv.lastResolvedText,
+                previousProvenance: fieldProv,
+                reason: "Template applied"
+            )
+            provenance.setFieldProvenance(nil, for: fieldKey)
+        }
+        variableProvenance = provenance.normalizedForPersistence
+    }
+
+    /// Detaches one tracked variable span (turning it into ordinary manual text) and persists
+    /// the sidecar provenance update without touching the image file.
+    func detachProvenanceSpan(id spanID: UUID, in fieldKey: String) {
+        guard selectedCount == 1,
+              var provenance = variableProvenance,
+              var fieldProv = provenance.fieldProvenance(for: fieldKey) else {
+            return
+        }
+        fieldProv.detachSpan(id: spanID)
+        provenance.setFieldProvenance(fieldProv, for: fieldKey)
+        let normalized = provenance.normalizedForPersistence
+        variableProvenance = normalized
+
+        guard let imageURL = selectedURLs.first, let folderURL = currentFolderURL else { return }
+        let fallbackMeta = editingMetadata
+        let service = sidecarService
+        Task {
+            let installed = try? await service.saveVariableProvenanceSerialized(
+                normalized,
+                fallbackMetadata: fallbackMeta,
+                for: imageURL,
+                in: folderURL
+            )
+            if let installed, self.selectedURLs == [imageURL], self.currentFolderURL == folderURL {
+                self.cleanupBaseline = (imageURL, folderURL, installed)
+            }
+        }
+    }
+
+    /// Re-evaluates and splices one tracked span in place (including async GPS reverse-geocode,
+    /// voice memo transcript, or sports number lookup if needed), then optionally commits.
+    func reprocessSingleProvenanceSpan(
+        id spanID: UUID,
+        in fieldKey: String,
+        commitsImmediately: Bool,
+        onComplete: (() -> Void)? = nil
+    ) {
+        guard selectedCount == 1,
+              let imageURL = selectedURLs.first,
+              let fieldProv = variableProvenance?.fieldProvenance(for: fieldKey),
+              let targetSpan = fieldProv.spans.first(where: { $0.id == spanID }) else {
+            return
+        }
+        let loadID = metadataLoadRequestID
+        let selection = selectedURLs
+        let folder = currentFolderURL
+        let snapshotMeta = editingMetadata
+        let options = variableOptions()
+        let currentText = MetadataVariableProvenance.fieldText(for: fieldKey, in: snapshotMeta)
+        guard fieldProv.normalized(forAuthoritativeText: currentText) != nil else { return }
+
+        // If this span is a {field:...} reference pointing to an upstream tracked field that is
+        // itself stale (e.g. City has a stale {gps:city}), check whether we also need GPS lookup.
+        let upstreamKey = MetadataVariableProvenance.referencedTrackedFieldKey(for: targetSpan.variableToken)
+        let upstreamProv = upstreamKey.flatMap { variableProvenance?.fieldProvenance(for: $0) }
+        let upstreamNeedsGPS = upstreamProv.map {
+            VariableSpanResolver.containsGPSPlaceToken(in: nil, provenance: $0)
+        } ?? false
+
+        Task {
+            var gpsPlace: (city: String, country: String)? = nil
+            let needsGPS = targetSpan.variableToken == "{gps:city}"
+                || targetSpan.variableToken == "{gps:country}"
+                || upstreamNeedsGPS
+            if needsGPS,
+               let lat = snapshotMeta.latitude, let lon = snapshotMeta.longitude {
+                if let location = try? await GeocodingService().reverseGeocode(latitude: lat, longitude: lon) {
+                    gpsPlace = (location.city ?? "", location.country ?? "")
+                }
+            }
+
+            var sportsNumber: String? = nil
+            if targetSpan.variableToken == "(number)" || targetSpan.variableToken == "{number}" {
+                let photoFolder = imageURL.deletingLastPathComponent()
+                let roster = await MatchRosterService.shared.load(for: photoFolder, requestID: UUID())
+                let faces = await FaceDataFolderLoadService.shared.loadDocument(folderURL: photoFolder)
+                if case .loaded(let rosterSnapshot) = roster, case .complete(let faceSnapshot) = faces {
+                    sportsNumber = SportsCaptionNumberResolver.value(
+                        for: imageURL,
+                        faceData: faceSnapshot.faceData,
+                        match: rosterSnapshot.roster
+                    )
+                } else {
+                    sportsNumber = ""
+                }
+            }
+
+            var transcriptContext = loadedVoiceMemoTranscriptContext
+            if targetSpan.variableToken == VoiceMemoTranscriptVariablePolicy.token {
+                transcriptContext = try? await voiceMemoTranscriptContextLoader(imageURL)
+            }
+
+            guard !Task.isCancelled,
+                  self.metadataLoadRequestID == loadID,
+                  self.selectedURLs == selection,
+                  self.currentFolderURL == folder,
+                  self.editingMetadata == snapshotMeta,
+                  var liveProv = self.variableProvenance,
+                  let liveFieldProv = liveProv.fieldProvenance(for: fieldKey)?.normalized(forAuthoritativeText: currentText) else {
+                return
+            }
+
+            let resolver = VariableSpanResolver()
+            var didChangeMetadata = false
+
+            // Refresh stale upstream field first (e.g. City's {gps:city}) before resolving {field:city}.
+            if let upstreamKey,
+               let liveUpstreamProv = liveProv.fieldProvenance(for: upstreamKey) {
+                let upstreamText = MetadataVariableProvenance.fieldText(for: upstreamKey, in: self.editingMetadata)
+                let upstreamApplyAffixes = MetadataVariableProvenance.affixFieldKeys.contains(upstreamKey)
+                let upstreamContext = VariableSpanResolutionContext(
+                    filename: imageURL.lastPathComponent,
+                    existingMetadata: self.editingMetadata,
+                    sequenceIndex: 1,
+                    initials: options.initials,
+                    voiceMemoTranscriptContext: transcriptContext,
+                    replaceMissingVoiceMemoTranscriptWithEmpty: true,
+                    gpsPlace: gpsPlace,
+                    sportsNumber: sportsNumber,
+                    globalAffixes: upstreamApplyAffixes ? options.globalAffixes : [],
+                    fieldAffixOverrides: nil,
+                    applyAffixes: upstreamApplyAffixes
+                )
+                let upstreamUpdated = resolver.reprocess(
+                    text: upstreamText,
+                    provenance: liveUpstreamProv,
+                    context: upstreamContext
+                )
+                if upstreamUpdated.text != upstreamText {
+                    MetadataVariableProvenance.setFieldText(upstreamUpdated.text, for: upstreamKey, in: &self.editingMetadata)
+                    didChangeMetadata = true
+                }
+                liveProv.setFieldProvenance(upstreamUpdated.provenance, for: upstreamKey)
+            }
+
+            let applyAffixes = MetadataVariableProvenance.affixFieldKeys.contains(fieldKey)
+            let context = VariableSpanResolutionContext(
+                filename: imageURL.lastPathComponent,
+                existingMetadata: self.editingMetadata,
+                sequenceIndex: 1,
+                initials: options.initials,
+                voiceMemoTranscriptContext: transcriptContext,
+                replaceMissingVoiceMemoTranscriptWithEmpty: true,
+                gpsPlace: gpsPlace,
+                sportsNumber: sportsNumber,
+                globalAffixes: applyAffixes ? options.globalAffixes : [],
+                fieldAffixOverrides: nil,
+                applyAffixes: applyAffixes
+            )
+            guard let updated = resolver.reprocessSingleSpan(
+                id: spanID,
+                in: currentText,
+                provenance: liveFieldProv,
+                context: context
+            ) else {
+                return
+            }
+
+            if updated.text != currentText {
+                MetadataVariableProvenance.setFieldText(updated.text, for: fieldKey, in: &self.editingMetadata)
+                didChangeMetadata = true
+            }
+            liveProv.setFieldProvenance(updated.provenance, for: fieldKey)
+            self.variableProvenance = liveProv.normalizedForPersistence
+            self.loadedVoiceMemoTranscriptContext = transcriptContext
+
+            if didChangeMetadata {
+                self.markChanged()
+                if commitsImmediately {
+                    let mode = self.editorWriteMode(knownC2PAURLs: self.selectedC2PAURLs)
+                    self.commitEdits(mode: mode, onComplete: onComplete)
+                } else {
+                    onComplete?()
+                }
+            } else {
+                // Only provenance metadata (e.g. coordinate snapshot) changed — persist cleanly.
+                if let folder {
+                    let normalizedProv = self.variableProvenance
+                    let fallbackMeta = self.editingMetadata
+                    let service = self.sidecarService
+                    Task {
+                        _ = try? await service.saveVariableProvenanceSerialized(
+                            normalizedProv,
+                            fallbackMetadata: fallbackMeta,
+                            for: imageURL,
+                            in: folder
+                        )
+                    }
+                }
+                onComplete?()
+            }
+        }
+    }
+
+    /// Restores a previous provenance history snapshot (both its text and its variable anchors)
+    /// into the live editor as a pending change.
+    func restoreProvenanceHistorySnapshot(_ snapshot: VariableProvenanceHistoryEntry) {
+        guard selectedCount == 1,
+              MetadataVariableProvenance.trackedFieldKeys.contains(snapshot.fieldKey) else {
+            return
+        }
+        let currentText = MetadataVariableProvenance.fieldText(for: snapshot.fieldKey, in: editingMetadata)
+        var provenance = variableProvenance ?? MetadataVariableProvenance()
+        if let existingLive = provenance.fieldProvenance(for: snapshot.fieldKey) {
+            provenance.archiveSnapshot(
+                fieldKey: snapshot.fieldKey,
+                previousText: currentText,
+                previousProvenance: existingLive,
+                reason: "Before restoring earlier variable state"
+            )
+        }
+        MetadataVariableProvenance.setFieldText(snapshot.previousText, for: snapshot.fieldKey, in: &editingMetadata)
+        provenance.setFieldProvenance(snapshot.previousProvenance, for: snapshot.fieldKey)
+        variableProvenance = provenance.normalizedForPersistence
+        markChanged()
+    }
+
+    private func installVariableProvenanceObservers() {
+        let affixTask = Task { @MainActor [weak self] in
+            for await _ in NotificationCenter.default.notifications(named: VariableAffixSettingsStore.rulesDidChangeNotification) {
+                guard let self else { break }
+                self.variableAffixRulesVersion &+= 1
+            }
+        }
+        let transcriptTask = Task { @MainActor [weak self] in
+            for await notification in NotificationCenter.default.notifications(named: MetadataSidecarService.voiceMemoTranscriptDidChange) {
+                guard let self else { break }
+                let changedURL = notification.object as? URL
+                guard self.selectedCount == 1, let activeURL = self.selectedURLs.first else { continue }
+                if let changedURL,
+                   changedURL.standardizedFileURL.resolvingSymlinksInPath().path
+                    != activeURL.standardizedFileURL.resolvingSymlinksInPath().path {
+                    continue
+                }
+                self.refreshVoiceMemoTranscriptContextForProvenance(imageURL: activeURL)
+            }
+        }
+        provenanceObserverTasks = [affixTask, transcriptTask]
+    }
+
+    private func refreshVoiceMemoTranscriptContextForProvenance(imageURL: URL) {
+        voiceMemoStalenessLoadTask?.cancel()
+        voiceMemoStalenessLoadTask = nil
+
+        let needsTranscript = MetadataVariableProvenance.trackedFieldKeys.contains { key in
+            VariableSpanResolver.containsVoiceMemoTranscriptToken(
+                in: nil,
+                provenance: variableProvenance?.fieldProvenance(for: key)
+            )
+        }
+        guard needsTranscript else {
+            loadedVoiceMemoTranscriptContext = nil
+            return
+        }
+        let loadID = metadataLoadRequestID
+        let loader = voiceMemoTranscriptContextLoader
+        voiceMemoStalenessLoadTask = Task { [weak self] in
+            let context = try? await loader(imageURL)
+            guard !Task.isCancelled, let self,
+                  self.metadataLoadRequestID == loadID,
+                  self.selectedURLs == [imageURL] else { return }
+            self.loadedVoiceMemoTranscriptContext = context
+        }
+    }
+
     func clear() {
         metadata = nil
         editingMetadata = IPTCMetadata()
@@ -6914,6 +7527,10 @@ final class MetadataViewModel {
         selectedURLs = []
         hasChanges = false
         sidecarHistory = []
+        variableProvenance = nil
+        loadedVoiceMemoTranscriptContext = nil
+        voiceMemoStalenessLoadTask?.cancel()
+        voiceMemoStalenessLoadTask = nil
         originalImageMetadata = nil
         previousEditingMetadata = nil
         metadataReferenceSource = .embedded

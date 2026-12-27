@@ -76,11 +76,43 @@ nonisolated struct TemplateField: Codable, Identifiable, Sendable, Hashable {
     var id: UUID
     var fieldKey: String
     var templateValue: String
+    /// Optional per-field overrides for conditional variable prefixes/suffixes (Description / Extended Description).
+    /// Omitted from JSON when nil/empty so standard template JSON stays unchanged.
+    var variableAffixes: [VariableAffixRule]?
 
-    init(id: UUID = UUID(), fieldKey: String, templateValue: String) {
+    init(
+        id: UUID = UUID(),
+        fieldKey: String,
+        templateValue: String,
+        variableAffixes: [VariableAffixRule]? = nil
+    ) {
         self.id = id
         self.fieldKey = fieldKey
         self.templateValue = templateValue
+        self.variableAffixes = (variableAffixes?.isEmpty == false) ? variableAffixes : nil
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, fieldKey, templateValue, variableAffixes
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(UUID.self, forKey: .id)
+        fieldKey = try container.decode(String.self, forKey: .fieldKey)
+        templateValue = try container.decode(String.self, forKey: .templateValue)
+        let decodedAffixes = try container.decodeIfPresent([VariableAffixRule].self, forKey: .variableAffixes)
+        variableAffixes = (decodedAffixes?.isEmpty == false) ? decodedAffixes : nil
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(id, forKey: .id)
+        try container.encode(fieldKey, forKey: .fieldKey)
+        try container.encode(templateValue, forKey: .templateValue)
+        if let variableAffixes, !variableAffixes.isEmpty {
+            try container.encode(variableAffixes, forKey: .variableAffixes)
+        }
     }
 
     static let availableFields: [(key: String, label: String)] = [

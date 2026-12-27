@@ -22,6 +22,7 @@
 		2295BF0BEAFF48D09B6EB3E6 /* PendingMetadataWriteCallerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B39C75CEAE5F40119B8DA811 /* PendingMetadataWriteCallerTests.swift */; };
 		29599D40E434A32BA684F191 /* Aagedal Photo Agent/Services/Automation/MCPMetadataSnapshotReader.swift in Sources */ = {isa = PBXBuildFile; fileRef = EF8DE4266A8985E6AF5A3D6F /* Aagedal Photo Agent/Services/Automation/MCPMetadataSnapshotReader.swift */; };
 		2C7398777E1B755B39AC0B58 /* Aagedal Photo Agent/Models/MetadataSidecar.swift in Sources */ = {isa = PBXBuildFile; fileRef = D9E0E29069BB020EC6997748 /* Aagedal Photo Agent/Models/MetadataSidecar.swift */; };
+		F4A200000000000000000002 /* Aagedal Photo Agent/Models/VariableProvenance.swift in Sources */ = {isa = PBXBuildFile; fileRef = F4A200000000000000000001 /* Aagedal Photo Agent/Models/VariableProvenance.swift */; };
 		31B9081D449A9F0EEE29CEC7 /* Aagedal Photo Agent/Models/EditorialJSONSchema.swift in Sources */ = {isa = PBXBuildFile; fileRef = D242B1B673325FF76F5319C3 /* Aagedal Photo Agent/Models/EditorialJSONSchema.swift */; };
 		336FE8FEED13D97CB310C181 /* Aagedal Photo Agent/Models/UserDefaultsKeys.swift in Sources */ = {isa = PBXBuildFile; fileRef = 69CE82C5D54008AFB2CEAAC0 /* Aagedal Photo Agent/Models/UserDefaultsKeys.swift */; };
 		3C01ADAD5FE443AEA4BB439A /* Aagedal Photo Agent/Models/ISO3166Country.swift in Sources */ = {isa = PBXBuildFile; fileRef = 494B37051D772365BB0908B9 /* Aagedal Photo Agent/Models/ISO3166Country.swift */; };
@@ -103,6 +104,7 @@
 		AB3000000000000000000002 /* C2PAValidationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB3000000000000000000001 /* C2PAValidationTests.swift */; };
 		AB3100000000000000000002 /* ImportViewModelTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB3100000000000000000001 /* ImportViewModelTests.swift */; };
 		AB3200000000000000000002 /* PresetVariableInterpolatorTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB3200000000000000000001 /* PresetVariableInterpolatorTests.swift */; };
+		F4A100000000000000000002 /* VariableProvenanceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F4A100000000000000000001 /* VariableProvenanceTests.swift */; };
 		AB3300000000000000000002 /* RejectMoveServiceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB3300000000000000000001 /* RejectMoveServiceTests.swift */; };
 		AB3400000000000000000002 /* RecentFoldersStoreTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB3400000000000000000001 /* RecentFoldersStoreTests.swift */; };
 		AB3500000000000000000002 /* SidebarExpansionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB3500000000000000000001 /* SidebarExpansionTests.swift */; };
@@ -436,6 +438,7 @@
 		AB3000000000000000000001 /* C2PAValidationTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = C2PAValidationTests.swift; sourceTree = "<group>"; };
 		AB3100000000000000000001 /* ImportViewModelTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ImportViewModelTests.swift; sourceTree = "<group>"; };
 		AB3200000000000000000001 /* PresetVariableInterpolatorTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = PresetVariableInterpolatorTests.swift; sourceTree = "<group>"; };
+		F4A100000000000000000001 /* VariableProvenanceTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = VariableProvenanceTests.swift; sourceTree = "<group>"; };
 		AB3300000000000000000001 /* RejectMoveServiceTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = RejectMoveServiceTests.swift; sourceTree = "<group>"; };
 		AB3400000000000000000001 /* RecentFoldersStoreTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = RecentFoldersStoreTests.swift; sourceTree = "<group>"; };
 		AB3500000000000000000001 /* SidebarExpansionTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SidebarExpansionTests.swift; sourceTree = "<group>"; };
@@ -598,6 +601,7 @@
 		D9100000000000000000001B /* Aagedal Photo Agent/Services/Automation/MCPExportService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Aagedal Photo Agent/Services/Automation/MCPExportService.swift"; sourceTree = SOURCE_ROOT; };
 		D9100000000000000000001C /* MCPExpandedCapabilitiesTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = MCPExpandedCapabilitiesTests.swift; sourceTree = "<group>"; };
 		D9E0E29069BB020EC6997748 /* Aagedal Photo Agent/Models/MetadataSidecar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Aagedal Photo Agent/Models/MetadataSidecar.swift"; sourceTree = SOURCE_ROOT; };
+		F4A200000000000000000001 /* Aagedal Photo Agent/Models/VariableProvenance.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Aagedal Photo Agent/Models/VariableProvenance.swift"; sourceTree = SOURCE_ROOT; };
 		DA7200000000000000000001 /* TemplateDeletionConflictTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = TemplateDeletionConflictTests.swift; sourceTree = "<group>"; };
 		DA7300000000000000000001 /* DevelopTemplateSchemaTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = DevelopTemplateSchemaTests.swift; sourceTree = "<group>"; };
 		DD0100000000000000000001 /* DurableDeletionTransactionTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = DurableDeletionTransactionTests.swift; sourceTree = "<group>"; };
@@ -823,6 +827,7 @@
 				AB3100000000000000000001 /* ImportViewModelTests.swift */,
 				F3A100000000000000000001 /* ImportMetadataScanServiceTests.swift */,
 				AB3200000000000000000001 /* PresetVariableInterpolatorTests.swift */,
+				F4A100000000000000000001 /* VariableProvenanceTests.swift */,
 				AB3300000000000000000001 /* RejectMoveServiceTests.swift */,
 				AB3400000000000000000001 /* RecentFoldersStoreTests.swift */,
 				AB3500000000000000000001 /* SidebarExpansionTests.swift */,
@@ -1018,6 +1023,7 @@
 				7CC1DE18EC165558A3A53DC5 /* Aagedal Photo Agent/Models/MetadataFieldKey.swift */,
 				ECAE1A87A0CB4E66967B1E62 /* Aagedal Photo Agent/Models/MetadataFieldID.swift */,
 				D9E0E29069BB020EC6997748 /* Aagedal Photo Agent/Models/MetadataSidecar.swift */,
+				F4A200000000000000000001 /* Aagedal Photo Agent/Models/VariableProvenance.swift */,
 				4DF5EB0AE90368F4D45DE3B7 /* Aagedal Photo Agent/Models/IPTCMetadata.swift */,
 				F71F3E691A602BC79FD197DF /* Aagedal Photo Agent/Services/SidecarReconciliation.swift */,
 				EA2F2D420DFF041C26EFC59B /* Aagedal Photo Agent/Services/IPTCMetadataParsing.swift */,
@@ -1355,6 +1361,7 @@
 				AB3100000000000000000002 /* ImportViewModelTests.swift in Sources */,
 				F3A100000000000000000002 /* ImportMetadataScanServiceTests.swift in Sources */,
 				AB3200000000000000000002 /* PresetVariableInterpolatorTests.swift in Sources */,
+				F4A100000000000000000002 /* VariableProvenanceTests.swift in Sources */,
 				AB3300000000000000000002 /* RejectMoveServiceTests.swift in Sources */,
 				AB3400000000000000000002 /* RecentFoldersStoreTests.swift in Sources */,
 				AB3500000000000000000002 /* SidebarExpansionTests.swift in Sources */,
@@ -1525,6 +1532,7 @@
 				DD5FDACD1A42E920D0219776 /* Aagedal Photo Agent/Models/MetadataFieldKey.swift in Sources */,
 				77EC73DD3CDDF758E2863489 /* Aagedal Photo Agent/Models/MetadataFieldID.swift in Sources */,
 				2C7398777E1B755B39AC0B58 /* Aagedal Photo Agent/Models/MetadataSidecar.swift in Sources */,
+				F4A200000000000000000002 /* Aagedal Photo Agent/Models/VariableProvenance.swift in Sources */,
 				4B7D57A22AB4E768534E9893 /* Aagedal Photo Agent/Models/IPTCMetadata.swift in Sources */,
 				9ABD0EF549177C39234F1AB4 /* Aagedal Photo Agent/Services/SidecarReconciliation.swift in Sources */,
 				A909807563B7ED07A0C78D51 /* Aagedal Photo Agent/Services/IPTCMetadataParsing.swift in Sources */,

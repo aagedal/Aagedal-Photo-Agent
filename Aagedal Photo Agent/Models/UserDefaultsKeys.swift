@@ -198,6 +198,8 @@ nonisolated enum UserDefaultsKeys {
     // MARK: - Variable Processing
     static let addJobIdToKeywords = "addJobIdToKeywords"
     static let creatorInitials = "creatorInitials"
+    static let variableAffixRules = "variableAffixRules"
+    static let showMetadataVariableProvenance = "showMetadataVariableProvenance"
 
     // MARK: - Caption Code Replacement
     /// Versioned non-secret `CodeReplacementConfiguration` JSON.
