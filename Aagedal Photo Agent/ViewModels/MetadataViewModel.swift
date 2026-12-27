@@ -7424,7 +7424,9 @@ final class MetadataViewModel {
                     sportsNumber: sportsNumber,
                     globalAffixes: upstreamApplyAffixes ? options.globalAffixes : [],
                     fieldAffixOverrides: nil,
-                    applyAffixes: upstreamApplyAffixes
+                    applyAffixes: upstreamApplyAffixes,
+                    personTitles: options.personTitles,
+                    listSeparators: options.listSeparators
                 )
                 let upstreamUpdated = resolver.reprocess(
                     text: upstreamText,
@@ -7450,7 +7452,9 @@ final class MetadataViewModel {
                 sportsNumber: sportsNumber,
                 globalAffixes: applyAffixes ? options.globalAffixes : [],
                 fieldAffixOverrides: nil,
-                applyAffixes: applyAffixes
+                applyAffixes: applyAffixes,
+                personTitles: options.personTitles,
+                listSeparators: options.listSeparators
             )
             guard let updated = resolver.reprocessSingleSpan(
                 id: spanID,
@@ -7533,6 +7537,12 @@ final class MetadataViewModel {
                 self.variableAffixRulesVersion &+= 1
             }
         }
+        let remotePrefsTask = Task { @MainActor [weak self] in
+            for await _ in NotificationCenter.default.notifications(named: PreferencesSyncService.didChangeRemotely) {
+                guard let self else { break }
+                self.variableAffixRulesVersion &+= 1
+            }
+        }
         let transcriptTask = Task { @MainActor [weak self] in
             for await notification in NotificationCenter.default.notifications(named: MetadataSidecarService.voiceMemoTranscriptDidChange) {
                 guard let self else { break }
@@ -7546,7 +7556,7 @@ final class MetadataViewModel {
                 self.refreshVoiceMemoTranscriptContextForProvenance(imageURL: activeURL)
             }
         }
-        provenanceObserverTasks = [affixTask, separatorTask, transcriptTask]
+        provenanceObserverTasks = [affixTask, separatorTask, remotePrefsTask, transcriptTask]
     }
 
     private func refreshVoiceMemoTranscriptContextForProvenance(imageURL: URL) {

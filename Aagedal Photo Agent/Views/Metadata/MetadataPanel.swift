@@ -1224,6 +1224,19 @@ struct MetadataPanel: View {
                     order += 1
                 }
                 var seenFolderKeywords = Set<String>()
+                for keyword in viewModel.editingMetadata.keywords {
+                    let key = InlineMentionService.normalized(keyword)
+                    if !key.isEmpty, seenFolderKeywords.insert(key).inserted {
+                        candidates.append(InlineMentionCandidate(
+                            kind: .keyword,
+                            canonicalValue: keyword,
+                            sourcePriority: 4,
+                            sourceLabel: "On photo",
+                            originalOrder: order
+                        ))
+                        order += 1
+                    }
+                }
                 for image in browserViewModel.images {
                     for keyword in image.keywords {
                         let key = InlineMentionService.normalized(keyword)
@@ -1286,12 +1299,18 @@ struct MetadataPanel: View {
                 _ = addStructuredPersonSideKeywords(for: sideActivation)
             }
         case .keyword:
+            let approved = settingsViewModel.approvedLists
+            let approvedActive = approved.isActive(for: .keywords)
+            let approvedStrict = approvedActive && approved.mode(for: .keywords) == .strict
+            let allowStructured = !approvedStrict || approved.allowStructuredBypass(.keywords)
+
             let values: [String]
             let source: KeywordSource
             if let expansionValues = match.expansionValues, !expansionValues.isEmpty {
                 values = expansionValues
                 source = .structuredTree
-            } else if let fallback = StructuredKeywordService.shared.activation(forName: match.canonicalValue) {
+            } else if allowStructured,
+                      let fallback = StructuredKeywordService.shared.activation(forName: match.canonicalValue) {
                 values = fallback.values
                 source = .structuredTree
             } else {

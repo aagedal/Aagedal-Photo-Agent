@@ -37,11 +37,22 @@ nonisolated struct StructuredKeyword: Identifiable, Hashable, Sendable {
         self.id = id
         self.name = name
         self.kind = kind
-        let trimmedTitle = title?.trimmingCharacters(in: .whitespacesAndNewlines)
-        self.title = (trimmedTitle?.isEmpty == false) ? trimmedTitle : nil
+        self.title = Self.sanitizedTitle(title)
         self.synonyms = synonyms
         self.relatedKeywords = relatedKeywords
         self.children = children
+    }
+
+    /// Normalizes an optional person title to a single trimmed line so embedded line breaks
+    /// cannot break the line-oriented PhotoMechanic structured-list format.
+    static func sanitizedTitle(_ raw: String?) -> String? {
+        guard let raw else { return nil }
+        let singleLine = raw
+            .components(separatedBy: .newlines)
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
+            .joined(separator: " ")
+        return singleLine.isEmpty ? nil : singleLine
     }
 
     var isContainer: Bool { kind == .container }

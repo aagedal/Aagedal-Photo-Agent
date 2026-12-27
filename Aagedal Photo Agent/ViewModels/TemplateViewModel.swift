@@ -351,6 +351,10 @@ final class TemplateViewModel {
         templates.first { $0.shortcutSlot == slot }
     }
 
+    private static let commaDelimitedListFieldKeys: Set<String> = [
+        "keywords", "personShown", "organisationShownName", "organisationShownCode", "sceneCode", "subjectCode"
+    ]
+
     /// Resolves a template's variables and returns field key-value pairs ready for application.
     func resolveTemplate(
         _ template: MetadataTemplate,
@@ -364,6 +368,9 @@ final class TemplateViewModel {
         for field in template.fields {
             // Structured supplier JSON is an atomic typed payload. Its object braces are not
             // variable delimiters and supplier member text is never interpolated implicitly.
+            let fieldListSeparators = Self.commaDelimitedListFieldKeys.contains(field.fieldKey)
+                ? .default
+                : listSeparators
             let resolved = field.fieldKey == "imageSupplier"
                 ? field.templateValue
                 : interpolator.resolve(
@@ -372,7 +379,7 @@ final class TemplateViewModel {
                     existingMetadata: existingMetadata,
                     voiceMemoTranscriptContext: voiceMemoTranscriptContext,
                     personTitles: personTitles,
-                    listSeparators: listSeparators
+                    listSeparators: fieldListSeparators
                 )
             result[field.fieldKey] = resolved
         }

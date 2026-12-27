@@ -227,4 +227,84 @@ struct InlineMentionServiceTests {
             #expect(matches[0].matchedByTitle)
         }
     }
+
+    @Test("Prefix memory boosts structured people inside categories (contextPath does not break person memoryKey)")
+    func prefixMemoryWorksForCategorizedPeople() {
+        let suiteName = "InlineMentionCategorizedPersonMemoryTests-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let memory = InlineMentionMemoryStore(store: defaults)
+        let candidates = [
+            InlineMentionCandidate(
+                kind: .person,
+                canonicalValue: "Jonas Gahr Støre",
+                sourcePriority: 0,
+                sourceLabel: "On photo",
+                originalOrder: 0
+            ),
+            InlineMentionCandidate(
+                kind: .person,
+                canonicalValue: "Jørgen Oksvold",
+                title: "innsatsleder",
+                contextPath: "Politiet",
+                sourcePriority: 2,
+                sourceLabel: "Structured",
+                originalOrder: 1
+            ),
+        ]
+
+        let initial = InlineMentionService.rank(kind: .person, query: "j", candidates: candidates)
+        #expect(initial.map(\.canonicalValue) == ["Jonas Gahr Støre", "Jørgen Oksvold"])
+        let jorgen = initial[1]
+        #expect(jorgen.contextPath == "Politiet")
+
+        memory.recordSelection(kind: .person, query: "jø", canonicalValue: jorgen.memoryKey)
+
+        let boosted = InlineMentionService.rank(
+            kind: .person,
+            query: "j",
+            candidates: candidates,
+            memoryScores: memory.scores(for: .person, query: "j")
+        )
+        #expect(boosted.map(\.canonicalValue) == ["Jørgen Oksvold", "Jonas Gahr Støre"])
+    }
+
+    @Test("Pathless Approved keyword arriving before multiple structured homonyms enriches every branch")
+    func pathlessApprovedEnrichesAllStructuredHomonyms() {
+        let candidates = [
+            // Approved arrives first (matching MetadataPanel order) with no tree path
+            InlineMentionCandidate(
+                kind: .keyword,
+                canonicalValue: "Brann",
+                sourcePriority: 0,
+                sourceLabel: "Approved",
+                originalOrder: 0
+            ),
+            InlineMentionCandidate(
+                kind: .keyword,
+                canonicalValue: "Brann",
+                contextPath: "sport › fotball",
+                expansionValues: ["sport", "fotball", "Brann"],
+                sourcePriority: 1,
+                sourceLabel: "My Keywords",
+                originalOrder: 1
+            ),
+            InlineMentionCandidate(
+                kind: .keyword,
+                canonicalValue: "brann",
+                contextPath: "ulykke",
+                expansionValues: ["ulykke", "brann"],
+                sourcePriority: 1,
+                sourceLabel: "My Keywords",
+                originalOrder: 2
+            ),
+        ]
+
+        let ranked = InlineMentionService.rank(kind: .keyword, query: "brann", candidates: candidates)
+        #expect(ranked.count == 2)
+        #expect(ranked.map(\.contextPath) == ["sport › fotball", "ulykke"])
+        #expect(ranked[0].sourceLabel == "Approved")
+        #expect(ranked[1].sourceLabel == "Approved")
+    }
 }

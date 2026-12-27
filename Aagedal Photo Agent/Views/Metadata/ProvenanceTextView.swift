@@ -95,6 +95,7 @@ struct ProvenanceTextView: NSViewRepresentable {
         // active IME composition or moving the caret unnecessarily.
         var didUpdateText = false
         if !textView.hasMarkedText(), textView.string != text {
+            context.coordinator.closeMentionPopover(clearDismissedAnchor: true)
             context.coordinator.isApplyingProgrammaticText = true
             let previousSelection = textView.selectedRange()
             textView.string = text
@@ -127,6 +128,10 @@ struct ProvenanceTextView: NSViewRepresentable {
         }
     }
 
+    static func dismantleNSView(_ scrollView: NSScrollView, coordinator: Coordinator) {
+        coordinator.tearDown()
+    }
+
     // MARK: - Coordinator
 
     @MainActor
@@ -144,6 +149,7 @@ struct ProvenanceTextView: NSViewRepresentable {
         private var isPointerInsidePopover = false
 
         private var mentionPopover: NSPopover?
+        nonisolated(unsafe) private var mentionPopoverWindowObserver: NSObjectProtocol?
         private let mentionState = InlineMentionPopoverState()
         private var activeMentionQuery: InlineMentionQuery?
         private var hasManuallyMovedMentionSelection = false
@@ -161,6 +167,9 @@ struct ProvenanceTextView: NSViewRepresentable {
         deinit {
             hoverTask?.cancel()
             closeTask?.cancel()
+            if let mentionPopoverWindowObserver {
+                NotificationCenter.default.removeObserver(mentionPopoverWindowObserver)
+            }
         }
 
         // MARK: NSTextViewDelegate
@@ -227,7 +236,10 @@ struct ProvenanceTextView: NSViewRepresentable {
         }
 
         func textDidEndEditing(_ notification: Notification) {
-            scheduleCloseMentionPopoverIfFocusLeft()
+            if mentionPopover?.isShown == true {
+                scheduleCloseMentionPopoverIfFocusLeft(notifyFocusLost: true)
+                return
+            }
             parent.onFocusLost()
             if parent.focusedField.wrappedValue == parent.focusKey {
                 parent.focusedField.wrappedValue = nil
@@ -309,7 +321,10 @@ struct ProvenanceTextView: NSViewRepresentable {
                     parent.focusedField.wrappedValue = parent.focusKey
                 }
             } else {
-                scheduleCloseMentionPopoverIfFocusLeft()
+                if mentionPopover?.isShown == true {
+                    scheduleCloseMentionPopoverIfFocusLeft(notifyFocusLost: true)
+                    return
+                }
                 parent.onFocusLost()
                 if parent.focusedField.wrappedValue == parent.focusKey {
                     parent.focusedField.wrappedValue = nil
@@ -317,7 +332,16 @@ struct ProvenanceTextView: NSViewRepresentable {
             }
         }
 
-        private func scheduleCloseMentionPopoverIfFocusLeft() {
+        func tearDown() {
+            hoverTask?.cancel()
+            hoverTask = nil
+            closeTask?.cancel()
+            closeTask = nil
+            closePopover()
+            closeMentionPopover(clearDismissedAnchor: true)
+        }
+
+        private func scheduleCloseMentionPopoverIfFocusLeft(notifyFocusLost: Bool = false) {
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
                 if let textView = self.textView,
@@ -330,6 +354,12 @@ struct ProvenanceTextView: NSViewRepresentable {
                     return
                 }
                 self.closeMentionPopover(clearDismissedAnchor: true)
+                if notifyFocusLost {
+                    self.parent.onFocusLost()
+                    if self.parent.focusedField.wrappedValue == self.parent.focusKey {
+                        self.parent.focusedField.wrappedValue = nil
+                    }
+                }
             }
         }
 
@@ -414,13 +444,32 @@ struct ProvenanceTextView: NSViewRepresentable {
             pop.contentViewController = hosting
             mentionPopover = pop
             pop.show(relativeTo: targetRect, of: textView, preferredEdge: .maxY)
+
+            if let popoverWindow = pop.contentViewController?.view.window {
+                if let existingObserver = mentionPopoverWindowObserver {
+                    NotificationCenter.default.removeObserver(existingObserver)
+                }
+                mentionPopoverWindowObserver = NotificationCenter.default.addObserver(
+                    forName: NSWindow.didResignKeyNotification,
+                    object: popoverWindow,
+                    queue: .main
+                ) { [weak self] _ in
+                    Task { @MainActor [weak self] in
+                        self?.scheduleCloseMentionPopoverIfFocusLeft(notifyFocusLost: true)
+                    }
+                }
+            }
         }
 
-        private func closeMentionPopover(clearDismissedAnchor: Bool) {
+        func closeMentionPopover(clearDismissedAnchor: Bool) {
             activeMentionQuery = nil
             hasManuallyMovedMentionSelection = false
             if clearDismissedAnchor {
                 dismissedMentionAnchor = nil
+            }
+            if let observer = mentionPopoverWindowObserver {
+                NotificationCenter.default.removeObserver(observer)
+                mentionPopoverWindowObserver = nil
             }
             if let pop = mentionPopover {
                 mentionPopover = nil

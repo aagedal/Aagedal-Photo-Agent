@@ -31,8 +31,7 @@ final class EditableStructuredKeyword: Identifiable {
         self.id = id
         self.name = name
         self.kind = kind
-        let trimmedTitle = title?.trimmingCharacters(in: .whitespacesAndNewlines)
-        self.title = (trimmedTitle?.isEmpty == false) ? trimmedTitle : nil
+        self.title = StructuredKeyword.sanitizedTitle(title)
         self.synonyms = synonyms
         self.relatedKeywords = relatedKeywords
         self.children = children
