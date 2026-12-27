@@ -38,8 +38,7 @@ struct SettingsView: View {
     @State private var variableListSeparators: VariableListSeparatorSettings = VariableListSeparatorSettingsStore.load()
     @State private var ftpViewModel = FTPViewModel()
     @AppStorage(UserDefaultsKeys.ftpAlwaysRenderRAW) private var ftpAlwaysRenderRAW = true
-    @AppStorage(UserDefaultsKeys.aiMaskEngine) private var aiMaskEngine: AIMaskEngine = .vision
-    @State private var samModels = SAM2ModelManager.shared
+    @State private var aiMaskModels = AIMaskModelManager.shared
     @AppStorage(UserDefaultsKeys.knownPeopleRetainUpgradeSources) private var retainKnownPeopleUpgradeSources = false
     @State private var templateViewModel: TemplateViewModel
     @State private var developTemplateViewModel: DevelopTemplateViewModel
@@ -819,58 +818,77 @@ struct SettingsView: View {
     }
 
     private var aiMaskEngineSection: some View {
-        Section("AI Mask Engine (Experimental)") {
-            Text("Compare Apple Vision with Meta's Segment Anything 2.1 for click-to-select AI masks. SAM can select any object under the click, including background objects. Saved masks are stored the same way whichever engine made them.")
+        Section("AI Mask Models") {
+            Text("Apple Vision is built in for Subject, Background, Person, and Object masks. Download these optional open-source Core ML models on demand for high-resolution hair edges, one-click Sky masking, and click/drag-box Object selection. Saved masks are engine-agnostic.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
 
-            Picker("Engine", selection: $aiMaskEngine) {
-                ForEach(AIMaskEngine.allCases, id: \.self) { engine in
-                    Text(engine.title).tag(engine)
-                }
-            }
-            .pickerStyle(.segmented)
-
-            switch samModels.state {
-            case .notInstalled:
-                LabeledContent("SAM 2.1 Small") {
-                    Button("Download (\(samModels.downloadSizeText))") { samModels.download() }
-                }
-            case .downloading(let fraction):
-                LabeledContent("SAM 2.1 Small") {
-                    HStack {
-                        ProgressView(value: fraction).frame(width: 140)
-                        Button("Cancel") { samModels.cancel() }
-                    }
-                }
-            case .installed:
-                LabeledContent("SAM 2.1 Small") {
-                    HStack {
-                        Label("Installed", systemImage: "checkmark.circle.fill")
-                            .foregroundStyle(.secondary)
-                        Button("Remove") {
-                            samModels.remove()
-                            aiMaskEngine = .vision
+            LabeledContent("Optional Models") {
+                HStack(spacing: 8) {
+                    if aiMaskModels.anyDownloading {
+                        Button("Cancel All") { aiMaskModels.cancelAll() }
+                    } else if !aiMaskModels.allInstalled {
+                        Button("Download All (\(aiMaskModels.missingDownloadSizeText))") {
+                            aiMaskModels.downloadAll()
                         }
                     }
+                    if aiMaskModels.anyInstalled && !aiMaskModels.anyDownloading {
+                        Button("Remove All") { aiMaskModels.removeAll() }
+                    }
                 }
-            case .failed(let message):
-                LabeledContent("SAM 2.1 Small") {
-                    Button("Try Again") { samModels.download() }
+            }
+
+            ForEach(AIMaskModelKind.allCases) { kind in
+                aiMaskModelRow(for: kind)
+            }
+
+            Text("Models are downloaded directly from Hugging Face and verified against pinned SHA-256 checksums. The first mask after download compiles for the Neural Engine and may take a few seconds.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    @ViewBuilder
+    private func aiMaskModelRow(for kind: AIMaskModelKind) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            LabeledContent {
+                switch aiMaskModels.state(for: kind) {
+                case .notInstalled:
+                    Button("Download (\(kind.downloadSizeText))") {
+                        aiMaskModels.download(kind)
+                    }
+                case .downloading(let fraction):
+                    HStack(spacing: 8) {
+                        ProgressView(value: fraction).frame(width: 120)
+                        Button("Cancel") { aiMaskModels.cancel(kind) }
+                    }
+                case .installed:
+                    HStack(spacing: 8) {
+                        Label("Installed", systemImage: "checkmark.circle.fill")
+                            .foregroundStyle(.secondary)
+                        Button("Remove") { aiMaskModels.remove(kind) }
+                    }
+                case .failed:
+                    Button("Try Again") { aiMaskModels.download(kind) }
                 }
+            } label: {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(kind.title)
+                    Text("\(kind.modelTitle) · \(kind.licenseName)")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+
+            Text(kind.detail)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+
+            if case .failed(let message) = aiMaskModels.state(for: kind) {
                 Text(message)
                     .font(.caption)
                     .foregroundStyle(.red)
             }
-
-            if aiMaskEngine == .sam21, !samModels.isInstalled {
-                Text("SAM 2.1 is selected but not downloaded, so AI mask selection will show an error until the download finishes.")
-                    .font(.caption)
-                    .foregroundStyle(.orange)
-            }
-            Text("Apple's Core ML conversion of SAM 2.1 Small (Apache-2.0), downloaded from Hugging Face and verified against pinned checksums. The first selection after launch loads the models and can take a few seconds.")
-                .font(.caption)
-                .foregroundStyle(.secondary)
         }
     }
 

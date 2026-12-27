@@ -7,7 +7,8 @@ enum AIMaskPointMode: Sendable {
     case add, subtract
 }
 
-/// Owns the transient lifecycle of click-to-select AI mask generation for one source image.
+/// Owns the transient lifecycle of AI mask generation (both one-click Subject/Sky/Background
+/// masks and interactive Object/Person click & drag-box selections) for one source image.
 /// The editor remains responsible for applying a generated raster to its layer model; this owner
 /// guarantees that cancellation, image changes, and late generator results cannot mutate it.
 @MainActor
@@ -16,13 +17,27 @@ final class AIMaskSelectionCoordinator {
     typealias Generator = @Sendable (
         CIImage,
         [AIMaskPromptPoint],
+        AIMaskPromptBox?,
         Int,
         AIMaskTarget,
         AIMaskSelectionSize
     ) async throws -> GeneratedAIMask
-    /// A live drag preview for the points, or nil when the current engine/target has none
-    /// (Vision and Face only select on release).
+    typealias LegacyGenerator = @Sendable (
+        CIImage,
+        [AIMaskPromptPoint],
+        Int,
+        AIMaskTarget,
+        AIMaskSelectionSize
+    ) async throws -> GeneratedAIMask
+    /// A live drag preview for the points/box, or nil when the active engine/target has none.
     typealias Previewer = @Sendable (
+        CIImage,
+        [AIMaskPromptPoint],
+        AIMaskPromptBox?,
+        AIMaskTarget,
+        AIMaskSelectionSize
+    ) async throws -> AIMaskPreview?
+    typealias LegacyPreviewer = @Sendable (
         CIImage,
         [AIMaskPromptPoint],
         AIMaskTarget,
@@ -39,13 +54,15 @@ final class AIMaskSelectionCoordinator {
     var refiningMaskID: UUID?
     var pointMode: AIMaskPointMode = .add
     var isRefining: Bool { refiningMaskID != nil }
-    var target: AIMaskTarget = .automatic
+    var target: AIMaskTarget = .object
     /// Which SAM proposal new and regenerated mattes use.
     var selectionSize: AIMaskSelectionSize = .automatic
     var errorMessage: String?
     /// The mask the current drag would produce. It stays up while the release generates the real
     /// matte, so the overlay does not flicker off before the layer appears.
     var preview: AIMaskPreview?
+    /// Live drag rectangle in pane coordinates while the user drags a box prompt.
+    var dragBoxPaneRect: CGRect?
 
     @ObservationIgnored private var activeImageURL: URL?
     @ObservationIgnored private var requestID = UUID()
@@ -55,16 +72,21 @@ final class AIMaskSelectionCoordinator {
     @ObservationIgnored private let prewarmer: Prewarmer
     @ObservationIgnored private var previewID = UUID()
     @ObservationIgnored private var previewTask: Task<Void, Never>?
-    @ObservationIgnored private var pendingPreview: (source: CIImage, points: [AIMaskPromptPoint])?
+    @ObservationIgnored private var pendingPreview: (
+        source: CIImage,
+        points: [AIMaskPromptPoint],
+        box: AIMaskPromptBox?
+    )?
     @ObservationIgnored private var prewarmTask: Task<Void, Never>?
 
     init(
-        generator: @escaping Generator = { image, points, orientation, target, size in
-            let engine = AIMaskEngine.current
+        generatorWithBox: @escaping Generator = { image, points, box, orientation, target, size in
+            let engine = AIMaskEngine.effective(for: target, hasPromptBox: box != nil)
             return try await Task.detached(priority: .userInitiated) {
                 try AIMaskGenerator.generate(
                     from: image,
                     points: points,
+                    box: box,
                     sourceOrientation: orientation,
                     target: target,
                     engine: engine,
@@ -72,25 +94,49 @@ final class AIMaskSelectionCoordinator {
                 )
             }.value
         },
-        previewer: @escaping Previewer = { image, points, target, size in
-            guard AIMaskEngine.current == .sam21, target != .face else { return nil }
+        previewerWithBox: @escaping Previewer = { image, points, box, target, size in
+            guard AIMaskEngine.effective(for: target, hasPromptBox: box != nil) == .sam21,
+                  !target.isOneClick, target != .face else { return nil }
             return try await Task.detached(priority: .userInitiated) {
-                try AIMaskGenerator.previewWithSAM(from: image, points: points, target: target, size: size)
+                try AIMaskGenerator.previewWithSAM(
+                    from: image,
+                    points: points,
+                    box: box,
+                    target: target,
+                    size: size
+                )
             }.value
         },
         prewarmer: @escaping Prewarmer = { image, target in
-            guard AIMaskEngine.current == .sam21 else { return }
+            guard AIMaskEngine.effective(for: target) == .sam21 else { return }
             await Task.detached(priority: .utility) {
                 AIMaskGenerator.prewarmSAM(for: image, target: target)
             }.value
         }
     ) {
-        self.generator = generator
-        self.previewer = previewer
+        self.generator = generatorWithBox
+        self.previewer = previewerWithBox
         self.prewarmer = prewarmer
     }
 
-    /// Starts a new image-scoped lifecycle and cancels any Vision request from the previous image.
+    /// Convenience initializer preserving the point-only closure signatures used by existing tests.
+    convenience init(
+        generator: @escaping LegacyGenerator,
+        previewer: @escaping LegacyPreviewer = { _, _, _, _ in nil },
+        prewarmer: @escaping Prewarmer = { _, _ in }
+    ) {
+        self.init(
+            generatorWithBox: { image, points, _, orientation, target, size in
+                try await generator(image, points, orientation, target, size)
+            },
+            previewerWithBox: { image, points, _, target, size in
+                try await previewer(image, points, target, size)
+            },
+            prewarmer: prewarmer
+        )
+    }
+
+    /// Starts a new image-scoped lifecycle and cancels any request from the previous image.
     func beginImageSession(_ imageURL: URL?) {
         cancelGenerationAndInvalidateRequest()
         activeImageURL = imageURL
@@ -105,20 +151,24 @@ final class AIMaskSelectionCoordinator {
     }
 
     @discardableResult
-    func beginSelection(replacing maskID: UUID?, resetsTarget: Bool) -> Bool {
+    func beginSelection(replacing maskID: UUID?, resetsTarget: Bool, target overrideTarget: AIMaskTarget? = nil) -> Bool {
         guard activeImageURL != nil, !isGenerating else { return false }
-        if resetsTarget {
-            target = .automatic
+        if let overrideTarget {
+            target = overrideTarget
+            selectionSize = .automatic
+        } else if resetsTarget {
+            target = .object
             selectionSize = .automatic
         }
         replacingMaskID = maskID
         refiningMaskID = nil
+        errorMessage = nil
         isSelecting = true
         return true
     }
 
     /// Enters Add/Subtract mode for an existing AI mask. Each click regenerates the mask from its
-    /// recorded points plus the new one; the mode stays active between clicks.
+    /// recorded recipe plus the new point; the mode stays active between clicks.
     @discardableResult
     func beginRefinement(of maskID: UUID, mode: AIMaskPointMode) -> Bool {
         guard activeImageURL != nil, !isGenerating else { return false }
@@ -157,8 +207,7 @@ final class AIMaskSelectionCoordinator {
         selectionSize = size
     }
 
-    /// Starts analysing `source` for the current target in the background. Repeated calls for the
-    /// same photo are cheap: the generator caches its analysis per image.
+    /// Starts analysing `source` for the current target in the background.
     func prewarm(_ source: CIImage, imageURL: URL) {
         guard activeImageURL == imageURL else { return }
         let target = target
@@ -169,19 +218,23 @@ final class AIMaskSelectionCoordinator {
         }
     }
 
-    /// Shows what the selection would be for `points` while the pointer is down. Only the latest
-    /// request matters: while one preview runs, newer positions replace each other and the last
-    /// one runs next, so a fast drag never queues stale work.
-    func updatePreview(from source: CIImage, points: [AIMaskPromptPoint], imageURL: URL) {
+    /// Shows what the selection would be for `points` and/or `box` while the pointer is down.
+    func updatePreview(
+        from source: CIImage,
+        points: [AIMaskPromptPoint],
+        box: AIMaskPromptBox? = nil,
+        imageURL: URL
+    ) {
         guard isSelecting, !isGenerating, activeImageURL == imageURL,
-              points.first?.isPositive == true else { return }
-        pendingPreview = (source, points)
+              box != nil || points.first?.isPositive == true else { return }
+        pendingPreview = (source, points, box)
         if previewTask == nil { runPendingPreview(imageURL: imageURL) }
     }
 
     func clearPreview() {
         stopPreviewWork()
         preview = nil
+        dragBoxPaneRect = nil
     }
 
     private func stopPreviewWork() {
@@ -202,13 +255,42 @@ final class AIMaskSelectionCoordinator {
         let size = selectionSize
         let previewer = previewer
         previewTask = Task { [weak self] in
-            // A failed preview (no model yet, nothing under the pointer) just shows nothing; the
-            // release reports the real error.
-            let result = try? await previewer(request.source, request.points, target, size)
+            let result = try? await previewer(request.source, request.points, request.box, target, size)
             guard let self, previewID == id, activeImageURL == imageURL else { return }
             preview = result
             runPendingPreview(imageURL: imageURL)
         }
+    }
+
+    /// Immediately generates a one-click photographic mask (`subject`, `sky`, `background`)
+    /// without entering interactive canvas pick mode.
+    @discardableResult
+    func generateOneClick(
+        target oneClickTarget: AIMaskTarget,
+        replacing maskID: UUID?,
+        from source: CIImage,
+        sourceOrientation: Int,
+        imageURL: URL,
+        onGenerated: @escaping @MainActor (GeneratedAIMask, UUID?) -> Void
+    ) -> Bool {
+        guard oneClickTarget.isOneClick, !isGenerating, activeImageURL == imageURL else { return false }
+        clearPreview()
+        isSelecting = false
+        refiningMaskID = nil
+        replacingMaskID = maskID
+        target = oneClickTarget
+        selectionSize = .automatic
+        errorMessage = nil
+        return startGeneration(
+            from: source,
+            points: [],
+            box: nil,
+            sourceOrientation: sourceOrientation,
+            imageURL: imageURL,
+            replacementID: maskID,
+            endsSelection: true,
+            onGenerated: onGenerated
+        )
     }
 
     @discardableResult
@@ -222,18 +304,19 @@ final class AIMaskSelectionCoordinator {
         generate(
             from: source,
             points: [AIMaskPromptPoint(x: sourcePoint.x, y: sourcePoint.y, isPositive: true)],
+            box: nil,
             sourceOrientation: sourceOrientation,
             imageURL: imageURL,
             onGenerated: onGenerated
         )
     }
 
-    /// Generates from an ordered point list (the first must be positive). `onGenerated` receives
-    /// the mask to replace: the Select Again or refined mask, or nil for a new layer.
+    /// Generates from an ordered point list and/or user-drawn prompt box.
     @discardableResult
     func generate(
         from source: CIImage,
         points: [AIMaskPromptPoint],
+        box: AIMaskPromptBox? = nil,
         sourceOrientation: Int,
         imageURL: URL,
         onGenerated: @escaping @MainActor (GeneratedAIMask, UUID?) -> Void
@@ -242,6 +325,7 @@ final class AIMaskSelectionCoordinator {
         return startGeneration(
             from: source,
             points: points,
+            box: box,
             sourceOrientation: sourceOrientation,
             imageURL: imageURL,
             replacementID: refiningMaskID ?? replacingMaskID,
@@ -250,13 +334,13 @@ final class AIMaskSelectionCoordinator {
         )
     }
 
-    /// Rebuilds an existing mask from its recorded points, e.g. after a Size change. It does not
-    /// enter or leave selection, so it also works between Add/Subtract clicks.
+    /// Rebuilds an existing mask from its recorded points and/or box, e.g. after a Size change.
     @discardableResult
     func regenerate(
         replacing maskID: UUID,
         from source: CIImage,
         points: [AIMaskPromptPoint],
+        box: AIMaskPromptBox? = nil,
         sourceOrientation: Int,
         imageURL: URL,
         onGenerated: @escaping @MainActor (GeneratedAIMask, UUID?) -> Void
@@ -266,6 +350,7 @@ final class AIMaskSelectionCoordinator {
         return startGeneration(
             from: source,
             points: points,
+            box: box,
             sourceOrientation: sourceOrientation,
             imageURL: imageURL,
             replacementID: maskID,
@@ -277,6 +362,7 @@ final class AIMaskSelectionCoordinator {
     private func startGeneration(
         from source: CIImage,
         points: [AIMaskPromptPoint],
+        box: AIMaskPromptBox?,
         sourceOrientation: Int,
         imageURL: URL,
         replacementID: UUID?,
@@ -284,6 +370,7 @@ final class AIMaskSelectionCoordinator {
         onGenerated: @escaping @MainActor (GeneratedAIMask, UUID?) -> Void
     ) -> Bool {
         stopPreviewWork()
+        dragBoxPaneRect = nil
         let requestedTarget = target
         let requestedSize = selectionSize
         let newRequestID = UUID()
@@ -296,6 +383,7 @@ final class AIMaskSelectionCoordinator {
                 let generated = try await generator(
                     source,
                     points,
+                    box,
                     sourceOrientation,
                     requestedTarget,
                     requestedSize
