@@ -6,6 +6,7 @@ struct TemplateEditorView: View {
 
     @State private var isShowingVariableReference = false
     @State private var activeFieldID: UUID?
+    @State private var affixPopoverFieldID: UUID?
     @State private var fieldSelections = MetadataFieldSelectionBox<UUID>()
     @FocusState private var focusedTemplateValueFieldID: UUID?
     @FocusState private var isTemplateNameFocused: Bool
@@ -153,6 +154,10 @@ struct TemplateEditorView: View {
                             templateValueField(for: $field, fieldID: fieldID)
 
                             variableMenu(for: $field)
+
+                            if MetadataVariableProvenance.affixFieldKeys.contains(field.fieldKey) {
+                                affixOverrideButton(for: $field)
+                            }
                         }
 
                         let fieldID = field.id
@@ -305,6 +310,47 @@ struct TemplateEditorView: View {
 
     private func isMultilineTemplateField(_ fieldKey: String) -> Bool {
         fieldKey == "description" || fieldKey == "extendedDescription"
+    }
+
+    @ViewBuilder
+    private func affixOverrideButton(for field: Binding<TemplateField>) -> some View {
+        let fieldID = field.wrappedValue.id
+        let hasOverrides = !(field.wrappedValue.variableAffixes?.isEmpty ?? true)
+        Button {
+            affixPopoverFieldID = affixPopoverFieldID == fieldID ? nil : fieldID
+        } label: {
+            Image(systemName: "slider.horizontal.3")
+                .font(.caption)
+                .foregroundStyle(hasOverrides ? Color.accentColor : Color.secondary)
+        }
+        .buttonStyle(.plain)
+        .frame(width: 22)
+        .help(hasOverrides
+              ? "Edit field-specific conditional variable prefixes/suffixes (\(field.wrappedValue.variableAffixes?.count ?? 0) active)"
+              : "Override global conditional variable prefixes/suffixes for this field")
+        .accessibilityLabel("Variable prefix and suffix overrides for \(TemplateField.label(for: field.wrappedValue.fieldKey))")
+        .popover(
+            isPresented: Binding(
+                get: { affixPopoverFieldID == fieldID },
+                set: { if !$0 && affixPopoverFieldID == fieldID { affixPopoverFieldID = nil } }
+            ),
+            arrowEdge: .trailing
+        ) {
+            VStack(alignment: .leading, spacing: 10) {
+                Text("\(TemplateField.label(for: field.wrappedValue.fieldKey)) — Prefix & Suffix Overrides")
+                    .font(.headline)
+                VariableAffixRulesEditor(
+                    rules: Binding(
+                        get: { field.wrappedValue.variableAffixes ?? [] },
+                        set: { field.wrappedValue.variableAffixes = $0.isEmpty ? nil : $0 }
+                    ),
+                    isOverrideMode: true,
+                    globalRules: VariableAffixSettingsStore.loadRules()
+                )
+            }
+            .padding()
+            .frame(width: 500)
+        }
     }
 
     @ViewBuilder

@@ -757,6 +757,38 @@ struct MetadataSidecarService: Sendable {
         return updatedSidecar
     }
 
+    /// Updates only `variableProvenance` in the photo's app sidecar without changing editorial
+    /// metadata or `pendingChanges`. Used when an empty variable anchor is placed in an already
+    /// empty field, or when external-edit reconciliation archives obsolete provenance.
+    @MetadataSidecarFilesystemActor
+    func saveVariableProvenanceSerialized(
+        _ provenance: MetadataVariableProvenance?,
+        fallbackMetadata: IPTCMetadata,
+        for imageURL: URL,
+        in folderURL: URL
+    ) async throws -> MetadataSidecar? {
+        try Task.checkCancellation()
+        return try await MetadataIOCoordinator.shared.withLock(MetadataIOKey.key(for: imageURL)) { @MetadataSidecarFilesystemActor in
+            let current = try self.loadOwnedSidecarForMutation(for: imageURL, in: folderURL)
+            let normalized = provenance?.normalizedForPersistence
+            if current == nil && normalized == nil { return nil }
+            var updated = current ?? MetadataSidecar(
+                sourceFile: imageURL.lastPathComponent,
+                pendingChanges: false,
+                metadata: fallbackMetadata,
+                imageMetadataSnapshot: fallbackMetadata
+            )
+            guard updated.variableProvenance != normalized else { return updated }
+            updated.variableProvenance = normalized
+            return try self.saveSidecar(
+                updated,
+                for: imageURL,
+                in: folderURL,
+                preserveModificationDate: current != nil
+            )
+        }
+    }
+
     /// Builds batch metadata and its history from the same revision under the photo lock.
     /// The fallback is used only when no current or legacy record exists.
     @MetadataSidecarFilesystemActor
@@ -947,6 +979,14 @@ struct MetadataSidecarService: Sendable {
                           current.orientationDraft == request.sidecar.orientationDraft else { throw Self.replayConflict() }
                     var pending = current
                     pending.pendingChanges = true
+                    if let incomingProvenance = request.sidecar.variableProvenance {
+                        pending.variableProvenance = MetadataVariableProvenance.merged(
+                            existing: current.variableProvenance,
+                            incoming: incomingProvenance,
+                            modifiedFieldKeys: [],
+                            resultingMetadata: pending.metadata
+                        )
+                    }
                     merged = pending
                 } else { merged = try Self.replaying(request, onto: current) }
 
@@ -1312,10 +1352,18 @@ struct MetadataSidecarService: Sendable {
         }
         var history = known + request.changes
         history.trimToHistoryLimit()
+        let modifiedKeys = Set(request.changes.compactMap { $0.fieldID?.rawValue })
+        let mergedProvenance = MetadataVariableProvenance.merged(
+            existing: current?.variableProvenance,
+            incoming: request.sidecar.variableProvenance,
+            modifiedFieldKeys: modifiedKeys,
+            resultingMetadata: metadata
+        )
         return MetadataSidecar(sourceFile: request.sidecar.sourceFile,
             lastModified: request.sidecar.lastModified, pendingChanges: true, metadata: metadata,
             imageMetadataSnapshot: current == nil ? request.sidecar.imageMetadataSnapshot : current?.imageMetadataSnapshot,
-            history: history, orientationDraft: current?.orientationDraft)
+            history: history, orientationDraft: current?.orientationDraft,
+            variableProvenance: mergedProvenance)
     }
 
     /// Compare-and-replace an explicitly restored editorial draft, then mirror that exact record
@@ -1843,13 +1891,22 @@ struct MetadataSidecarService: Sendable {
         var history = Self.stableHistoryOrder(current.history + newEntries)
         history.trimToHistoryLimit()
 
+        let modifiedKeys = Set(newEntries.compactMap { $0.fieldID?.rawValue })
+        let mergedProvenance = MetadataVariableProvenance.merged(
+            existing: current.variableProvenance,
+            incoming: incoming.variableProvenance,
+            modifiedFieldKeys: modifiedKeys,
+            resultingMetadata: metadata
+        )
+
         return MetadataSidecar(
             sourceFile: incoming.sourceFile,
             lastModified: max(current.lastModified, incoming.lastModified),
             pendingChanges: incoming.pendingChanges,
             metadata: metadata,
             imageMetadataSnapshot: incoming.imageMetadataSnapshot ?? current.imageMetadataSnapshot,
-            history: history, orientationDraft: current.orientationDraft
+            history: history, orientationDraft: current.orientationDraft,
+            variableProvenance: mergedProvenance
         )
     }
 

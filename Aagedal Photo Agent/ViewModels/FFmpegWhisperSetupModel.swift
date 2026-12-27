@@ -67,12 +67,22 @@ final class FFmpegWhisperSetupModel {
     }
 
     static let preferenceKey = "voiceMemo.transcriptionProvider"
+    static let appleSpeechLocaleKey = "voiceMemo.appleSpeech.localeIdentifier"
     static let executableBookmarkKey = "voiceMemo.whisper.executableBookmark"
     static let modelBookmarkKey = "voiceMemo.whisper.modelBookmark"
     static let languageKey = "voiceMemo.whisper.language"
     static let translateKey = "voiceMemo.whisper.translate"
     static let useGPUKey = "voiceMemo.whisper.useGPU"
     static let useVADKey = "voiceMemo.whisper.useVAD"
+    var appleSpeechLocaleIdentifier: String {
+        didSet {
+            let trimmed = appleSpeechLocaleIdentifier.trimmingCharacters(in: .whitespacesAndNewlines)
+            if trimmed != appleSpeechLocaleIdentifier { appleSpeechLocaleIdentifier = trimmed }
+            if !trimmed.isEmpty {
+                defaults.set(trimmed, forKey: Self.appleSpeechLocaleKey)
+            }
+        }
+    }
     var language: String {
         didSet {
             let normalized = String(language.prefix(16)).trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
@@ -131,6 +141,11 @@ final class FFmpegWhisperSetupModel {
         self.defaults = defaults
         self.admission = admission
         self.bookmarks = bookmarks
+        let savedAppleLocale = defaults.string(forKey: Self.appleSpeechLocaleKey)?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        appleSpeechLocaleIdentifier = (savedAppleLocale?.isEmpty == false)
+            ? savedAppleLocale!
+            : Locale.current.identifier
         let savedLanguage = defaults.string(forKey: Self.languageKey) ?? "auto"
         language = Self.isValidLanguage(savedLanguage) ? savedLanguage : "auto"
         translate = defaults.bool(forKey: Self.translateKey)

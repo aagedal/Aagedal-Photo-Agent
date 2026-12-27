@@ -34,6 +34,7 @@ struct SettingsView: View {
     @Environment(KnownPeopleInterchangeController.self) private var interchangeController
     @State private var settingsViewModel: SettingsViewModel
     @AppStorage(UserDefaultsKeys.creatorInitials) private var creatorInitials = ""
+    @State private var variableAffixRules: [VariableAffixRule] = VariableAffixSettingsStore.loadRules()
     @State private var ftpViewModel = FTPViewModel()
     @AppStorage(UserDefaultsKeys.ftpAlwaysRenderRAW) private var ftpAlwaysRenderRAW = true
     @AppStorage(UserDefaultsKeys.aiMaskEngine) private var aiMaskEngine: AIMaskEngine = .vision
@@ -94,12 +95,14 @@ struct SettingsView: View {
     enum MetadataSettingsSubtab: String, CaseIterable, Identifiable {
         case general
         case fields
+        case variables
 
         var id: String { rawValue }
         var title: String {
             switch self {
             case .general: "General"
             case .fields: "Metadata Fields"
+            case .variables: "Variables"
             }
         }
     }
@@ -254,11 +257,11 @@ struct SettingsView: View {
             switch self {
             case .general: ["External Editor", "Open in Editor", "Command+E", "Default Editor", "Browser", "File visibility", "Always show sub-folders in browser", "Sub-folders", "Preview", "Always show original thumbnails"]
             case .rawDecoding: ["Decode Profile", "Dynamic Range", "Render RAW images as HDR", "Apple RAW Decoder", "Decoder version"]
-            case .transcription: ["Transcription provider", "Voice memo", "Whisper model", "Download models", "Remove Downloaded Model", "Custom FFmpeg Whisper", "Transcription language", "Translate speech into English", "Request GPU acceleration"]
+            case .transcription: ["Transcription provider", "Apple Speech", "Speech language", "Voice memo", "Whisper model", "Download models", "Remove Downloaded Model", "Custom FFmpeg Whisper", "Transcription language", "Translate speech into English", "Request GPU acceleration"]
             case .descriptionAssistant: ["AI caption", "Local language model", "Description generation", "Description Model", "Provider", "Installed model", "Description Presets", "Preset name", "Model setup", "GPU acceleration"]
             case .descriptionModels: ["Download models", "Local language model", "GGUF", "MLX folder", "Models Already on This Mac", "Remove Downloaded Model"] + DescriptionAssistantDownloadModel.allCases.map(\.title)
             case .developControls: ["Develop Controls", "AI Mask Engine", "SAM 2.1", "Segment Anything", "Exposure", "White balance", "Crop", "Show All", "Reset Order"] + DevelopPanelSection.allCases.map(\.title) + DevelopSlider.allCases.map(\.displayName)
-            case .metadata: ["Multi-Select Behavior", "Visible and required fields", "Write Behavior", "Simple", "Professional", "Custom", "Standard Images", "RAW Images", "XMP sidecars", "C2PA-Protected Images", "Variable Processing", "Initials", "Reverse Geocoding", "Place-name language", "Work offline", "Metadata Fields", "Headline minimum length", "Description minimum length", "Reset Layout to Defaults"] + MetadataFieldID.userSelectable.map(\.displayName) + StructuredEditorialSection.allCases.map(\.displayName)
+            case .metadata: ["Multi-Select Behavior", "Visible and required fields", "Write Behavior", "Simple", "Professional", "Custom", "Standard Images", "RAW Images", "XMP sidecars", "C2PA-Protected Images", "Variable Processing", "Initials", "Conditional Prefixes", "Conditional Suffixes", "Prefix", "Suffix", "Reverse Geocoding", "Place-name language", "Work offline", "Metadata Fields", "Headline minimum length", "Description minimum length", "Reset Layout to Defaults"] + MetadataFieldID.userSelectable.map(\.displayName) + StructuredEditorialSection.allCases.map(\.displayName)
             case .keywordLists: Self.structuredKeywordsSubtabTerms + Self.approvedKeywordsSubtabTerms + Self.backupKeywordsSubtabTerms
             case .structuredPersonShown: ["Structured Person Shown", "Person Shown", "Add category names as keywords", "Alternate spellings", "Related keywords", "Import File", "Clear"]
             case .quickLists: ["Quick Lists", "Metadata autocomplete", "Import / Export"]
@@ -356,6 +359,16 @@ struct SettingsView: View {
             "Reset Layout to Defaults"
         ] + MetadataFieldID.userSelectable.map(\.displayName) + StructuredEditorialSection.allCases.map(\.displayName)
 
+        static let metadataVariablesSubtabTerms: [String] = [
+            "Variables",
+            "Variable Processing",
+            "Initials",
+            "Conditional Prefixes",
+            "Conditional Suffixes",
+            "Prefix",
+            "Suffix"
+        ]
+
         static let structuredKeywordsSubtabTerms: [String] = [
             "Structured Keywords",
             "Structured Keyword Lists",
@@ -383,6 +396,12 @@ struct SettingsView: View {
         static func recommendedMetadataSubtab(for query: String) -> MetadataSettingsSubtab {
             let tokens = normalizedQueryTokens(query, ignoring: ["metadata"])
             guard !tokens.isEmpty else { return .general }
+            let matchesVariables = tokens.allSatisfy { token in
+                metadataVariablesSubtabTerms.contains { $0.localizedStandardContains(token) }
+            }
+            if matchesVariables {
+                return .variables
+            }
             let matchesFields = tokens.allSatisfy { token in
                 metadataFieldsSubtabTerms.contains { $0.localizedStandardContains(token) }
             }
@@ -1717,7 +1736,7 @@ struct SettingsView: View {
                 }
                 .pickerStyle(.segmented)
                 .labelsHidden()
-                .frame(width: 280)
+                .frame(width: 400)
                 Spacer()
             }
             .padding(.horizontal, 16)
@@ -1734,6 +1753,8 @@ struct SettingsView: View {
                 }
                 .formStyle(.grouped)
                 .padding()
+            case .variables:
+                metadataVariablesForm
             }
         }
     }
@@ -1821,13 +1842,6 @@ struct SettingsView: View {
                     .foregroundStyle(.orange)
             }
 
-            Section("Variable Processing") {
-                TextField("Initials", text: $creatorInitials)
-                Text("Used by the {initials} variable in metadata fields and keywords (e.g. a keyword {initials}{date:yyMMdd}).")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-
             Section("Reverse Geocoding") {
                 Picker("Place-name language", selection: $settingsViewModel.reverseGeocodeLanguage) {
                     ForEach(ReverseGeocodeLanguage.allCases) { language in
@@ -1842,6 +1856,32 @@ struct SettingsView: View {
                      : "Fills City and Country from GPS using Apple's online geocoder, localizing both city and country to the chosen language (Roma, Frankrike). Requires a network connection.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
+            }
+        }
+        .formStyle(.grouped)
+        .padding()
+    }
+
+    @ViewBuilder
+    private var metadataVariablesForm: some View {
+        Form {
+            Section("Variable Processing") {
+                TextField("Initials", text: $creatorInitials)
+                Text("Used by the {initials} variable in metadata fields and keywords (e.g. a keyword {initials}{date:yyMMdd}).")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
+            Section("Conditional Prefixes & Suffixes") {
+                VariableAffixRulesEditor(
+                    rules: $variableAffixRules,
+                    onChanged: {
+                        VariableAffixSettingsStore.saveRules(variableAffixRules)
+                    }
+                )
+                .onAppear {
+                    variableAffixRules = VariableAffixSettingsStore.loadRules()
+                }
             }
         }
         .formStyle(.grouped)

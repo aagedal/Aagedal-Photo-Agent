@@ -109,6 +109,8 @@ struct SettingsSearchTests {
 
         #expect(Section.recommendedMetadataSubtab(for: "Creator Contact Information") == .fields)
         #expect(Section.recommendedMetadataSubtab(for: "minimum length") == .fields)
+        #expect(Section.recommendedMetadataSubtab(for: "Initials") == .variables)
+        #expect(Section.recommendedMetadataSubtab(for: "Conditional Prefixes") == .variables)
         #expect(Section.recommendedMetadataSubtab(for: "place-name language") == .general)
     }
 }

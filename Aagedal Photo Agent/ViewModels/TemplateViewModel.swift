@@ -27,7 +27,7 @@ final class TemplateViewModel {
     var selectedTemplate: MetadataTemplate?
     var isEditing = false
     var isEditingExistingTemplate = false
-    var editingTemplate = MetadataTemplate()
+    var editingTemplate = MetadataTemplate(processInstantly: true)
     var errorMessage: String?
     private(set) var saveError: TemplateSaveError?
     /// Templates sync is on but iCloud Drive is unreachable: the list shows the local fallback
@@ -242,7 +242,7 @@ final class TemplateViewModel {
         editingAuthority = template.flatMap { inventoryAuthorities[$0.id] }
         editingDirectoryURL = template == nil ? nil : inventoryDirectoryURL
         editingHasInventoryProvenance = hasInventoryProvenance && template.map { templates.contains($0) } == true
-        editingTemplate = template ?? MetadataTemplate()
+        editingTemplate = template ?? MetadataTemplate(processInstantly: true)
         isEditingExistingTemplate = template != nil
         saveError = nil
         isEditing = true
@@ -299,7 +299,7 @@ final class TemplateViewModel {
 
     /// Creates a template from the current metadata state.
     func createTemplateFromMetadata(_ metadata: IPTCMetadata, name: String) async {
-        var template = MetadataTemplate(name: name, templateType: .full)
+        var template = MetadataTemplate(name: name, templateType: .full, processInstantly: true)
         var fields: [TemplateField] = []
 
         if let v = metadata.title, !v.isEmpty { fields.append(TemplateField(fieldKey: "title", templateValue: v)) }

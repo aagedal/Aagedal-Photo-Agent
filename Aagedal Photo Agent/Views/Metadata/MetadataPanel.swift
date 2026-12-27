@@ -138,6 +138,15 @@ private struct MetadataProgrammaticFocusRequest: Equatable {
     let id: UUID
 }
 
+private struct MetadataVariableProvenanceBridge {
+    let showsOverlay: Bool
+    let spans: (String) -> [VariableProvenanceSpan]
+    let staleness: (String) -> [UUID: VariableSpanStaleness]
+    let onTextChanged: (String, String, String) -> Void
+    let onUpdateSpan: (String, UUID) -> Void
+    let onDetachSpan: (String, UUID) -> Void
+}
+
 private extension EnvironmentValues {
     @Entry var metadataEditorBuffers: MetadataEditorBufferRegistry? = nil
     /// The photos the editor holds; a chip editor's typed token never carries to another photo.
@@ -145,6 +154,7 @@ private extension EnvironmentValues {
     @Entry var metadataEditorBufferLoadID: UUID? = nil
     @Entry var metadataEditorCurrentLoadID: MetadataEditorCurrentLoadIDReader? = nil
     @Entry var metadataProgrammaticFocusRequest: MetadataProgrammaticFocusRequest? = nil
+    @Entry var metadataVariableProvenanceBridge: MetadataVariableProvenanceBridge? = nil
 }
 
 struct MetadataPanel: View {
@@ -172,6 +182,7 @@ struct MetadataPanel: View {
     var onTabTraversalRequested: ((MetadataFieldID, Bool) -> Void)?
 
     @State private var isShowingDescriptionVariables = false
+    @AppStorage(UserDefaultsKeys.showMetadataVariableProvenance) private var showVariableProvenance = false
     @State private var comparisonConflict: DescriptionConflict?
     @State private var personSuggestionMemo = SuggestionCandidateMemo()
     @State private var keywordSuggestionMemo = SuggestionCandidateMemo()
@@ -1478,6 +1489,27 @@ struct MetadataPanel: View {
         .accessibilityIdentifier("metadata.panel")
         .accessibilityValue(viewModel.variableProcessingStatus ?? "")
         .environment(\.metadataEditorBuffers, editorBuffers)
+        .environment(\.metadataVariableProvenanceBridge, viewModel.isBatchEdit ? nil : MetadataVariableProvenanceBridge(
+            showsOverlay: showVariableProvenance,
+            spans: { fieldKey in viewModel.trackedProvenanceSpans(for: fieldKey) },
+            staleness: { fieldKey in viewModel.provenanceStalenessBySpanID(for: fieldKey) },
+            onTextChanged: { fieldKey, oldText, newText in
+                viewModel.applyTrackedTextChange(fieldKey: fieldKey, oldText: oldText, newText: newText)
+            },
+            onUpdateSpan: { fieldKey, spanID in
+                flushBufferedFields()
+                viewModel.reprocessSingleProvenanceSpan(
+                    id: spanID,
+                    in: fieldKey,
+                    commitsImmediately: !commitsToHistorySidecarOnly && captionFlushCoordinator == nil
+                ) {
+                    notifyPendingStatusChanged(for: viewModel.selectedURLs)
+                }
+            },
+            onDetachSpan: { fieldKey, spanID in
+                viewModel.detachProvenanceSpan(id: spanID, in: fieldKey)
+            }
+        ))
         .environment(\.metadataEditorSelection, viewModel.selectedURLs)
         .environment(\.metadataEditorBufferLoadID, viewModel.editorBufferLoadID)
         .environment(\.metadataEditorCurrentLoadID, MetadataEditorCurrentLoadIDReader(viewModel: viewModel))
@@ -1791,6 +1823,22 @@ struct MetadataPanel: View {
         }
     }
 
+    private func variableProvenanceToggleHelp(hasSpans: Bool, hasStale: Bool) -> String {
+        if hasStale {
+            return showVariableProvenance
+                ? "Hide tracked variables overlay (updates available)"
+                : "Show tracked variables overlay (underlying data changed)"
+        }
+        if hasSpans {
+            return showVariableProvenance
+                ? "Hide tracked variables overlay"
+                : "Show tracked variables and empty anchors in Description"
+        }
+        return showVariableProvenance
+            ? "Hide tracked variables overlay (no tracked variables on this photo)"
+            : "Show tracked variables overlay (no tracked variables on this photo)"
+    }
+
     // MARK: - Priority Fields
 
     @ViewBuilder
@@ -1801,6 +1849,51 @@ struct MetadataPanel: View {
             HStack {
                 Text("Metadata")
                     .font(.headline)
+                if !viewModel.isBatchEdit, viewModel.selectedCount == 1 {
+                    let hasStale = viewModel.hasAnyStaleProvenanceSpans
+                    let hasSpans = viewModel.hasTrackedVariableSpans
+                    Button {
+                        showVariableProvenance.toggle()
+                    } label: {
+                        HStack(spacing: 3) {
+                            Image(systemName: "curlybraces")
+                            Text("Variables")
+                            if hasStale {
+                                Circle()
+                                    .fill(Color.orange)
+                                    .frame(width: 5, height: 5)
+                            }
+                        }
+                        .font(.caption2.weight(showVariableProvenance ? .semibold : .medium))
+                        .foregroundStyle(
+                            hasStale
+                                ? Color.orange
+                                : (showVariableProvenance ? Color.accentColor : (hasSpans ? Color.primary : Color.secondary))
+                        )
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(
+                            showVariableProvenance
+                                ? (hasStale ? Color.orange.opacity(0.18) : Color.accentColor.opacity(0.16))
+                                : Color.primary.opacity(0.06),
+                            in: Capsule()
+                        )
+                        .overlay(
+                            Capsule()
+                                .strokeBorder(
+                                    showVariableProvenance
+                                        ? (hasStale ? Color.orange.opacity(0.55) : Color.accentColor.opacity(0.5))
+                                        : Color.primary.opacity(0.12),
+                                    lineWidth: 0.75
+                                )
+                        )
+                    }
+                    .buttonStyle(.plain)
+                    .help(variableProvenanceToggleHelp(hasSpans: hasSpans, hasStale: hasStale))
+                    .accessibilityLabel("Toggle tracked metadata variables overlay")
+                    .accessibilityValue(showVariableProvenance ? "On" : "Off")
+                    .accessibilityIdentifier("metadata.variableProvenanceToggle")
+                }
                 if !viewModel.isBatchEdit, viewModel.hasEmbeddedCropNotLoaded {
                     Button {
                         viewModel.importEmbeddedCrop()
@@ -1845,8 +1938,8 @@ struct MetadataPanel: View {
                         .foregroundStyle(viewModel.sidecarHistory.isEmpty ? .secondary : .primary)
                 }
                 .buttonStyle(.plain)
-                .disabled(viewModel.sidecarHistory.isEmpty && !viewModel.canRestoreOriginalHistory)
-                .help(viewModel.sidecarHistory.isEmpty && !viewModel.canRestoreOriginalHistory
+                .disabled(viewModel.sidecarHistory.isEmpty && !viewModel.canRestoreOriginalHistory && viewModel.variableProvenanceHistorySnapshots.isEmpty)
+                .help(viewModel.sidecarHistory.isEmpty && !viewModel.canRestoreOriginalHistory && viewModel.variableProvenanceHistorySnapshots.isEmpty
                     ? "No editing history or saved original state" : "View editing history and original state")
                 .accessibilityLabel("Metadata editing history")
                 .popover(isPresented: $showingHistoryPopover) {
@@ -1863,7 +1956,12 @@ struct MetadataPanel: View {
                             viewModel.clearHistory()
                             showingHistoryPopover = false
                         },
-                        canRestoreOriginal: viewModel.canRestoreOriginalHistory
+                        canRestoreOriginal: viewModel.canRestoreOriginalHistory,
+                        provenanceSnapshots: viewModel.variableProvenanceHistorySnapshots,
+                        onRestoreProvenanceSnapshot: { snapshot in
+                            showingHistoryPopover = false
+                            viewModel.restoreProvenanceHistorySnapshot(snapshot)
+                        }
                     )
                 }
             }
@@ -1959,6 +2057,8 @@ struct MetadataPanel: View {
                                     editorLoadID: viewModel.editorBufferLoadID,
                                     description: viewModel.editingMetadata.description ?? "",
                                     metadata: DescriptionAssistantMetadata(viewModel.editingMetadata)) else { return false }
+                            let previousText = viewModel.editingMetadata.description ?? ""
+                            viewModel.applyTrackedTextChange(fieldKey: "description", oldText: previousText, newText: text)
                             viewModel.editingMetadata.description = text
                             viewModel.markChanged()
                             commitEdits()
@@ -1987,6 +2087,8 @@ struct MetadataPanel: View {
                                   viewModel.selectedURLs.first?.standardizedFileURL == source.imageURL.standardizedFileURL,
                                   viewModel.editorBufferLoadID == source.editorLoadID,
                                   (viewModel.editingMetadata.description ?? "") == source.originalDescription else { return false }
+                            let previousText = viewModel.editingMetadata.description ?? ""
+                            viewModel.applyTrackedTextChange(fieldKey: "description", oldText: previousText, newText: text)
                             viewModel.editingMetadata.description = text
                             viewModel.markChanged()
                             commitEdits()
@@ -2026,6 +2128,32 @@ struct MetadataPanel: View {
                     placeholder: viewModel.isBatchEdit ? viewModel.batchPlaceholder(for: "description") : "Enter description",
                     focusedField: $focusedField,
                     focusKey: "description",
+                    showsProvenanceOverlay: !viewModel.isBatchEdit && showVariableProvenance,
+                    provenanceSpans: viewModel.trackedProvenanceSpans(for: "description"),
+                    provenanceStalenessBySpanID: (!viewModel.isBatchEdit && showVariableProvenance)
+                        ? viewModel.provenanceStalenessBySpanID(for: "description") : [:],
+                    onTrackedEdit: viewModel.isBatchEdit ? nil : { oldText, range, replacement, newText in
+                        viewModel.applyTrackedTextEdit(
+                            fieldKey: "description",
+                            oldText: oldText,
+                            range: range,
+                            replacement: replacement,
+                            newText: newText
+                        )
+                    },
+                    onUpdateSpan: viewModel.isBatchEdit ? nil : { spanID in
+                        flushBufferedFields()
+                        viewModel.reprocessSingleProvenanceSpan(
+                            id: spanID,
+                            in: "description",
+                            commitsImmediately: !commitsToHistorySidecarOnly && captionFlushCoordinator == nil
+                        ) {
+                            notifyPendingStatusChanged(for: viewModel.selectedURLs)
+                        }
+                    },
+                    onDetachSpan: viewModel.isBatchEdit ? nil : { spanID in
+                        viewModel.detachProvenanceSpan(id: spanID, in: "description")
+                    },
                     onTextFinished: { newValue in
                         if newValue != viewModel.editingMetadata.description {
                             viewModel.editingMetadata.description = newValue
@@ -2075,6 +2203,32 @@ struct MetadataPanel: View {
                             : "Describe the visual content for accessibility",
                         focusedField: $focusedField,
                         focusKey: "extendedDescription",
+                        showsProvenanceOverlay: !viewModel.isBatchEdit && showVariableProvenance,
+                        provenanceSpans: viewModel.trackedProvenanceSpans(for: "extendedDescription"),
+                        provenanceStalenessBySpanID: (!viewModel.isBatchEdit && showVariableProvenance)
+                            ? viewModel.provenanceStalenessBySpanID(for: "extendedDescription") : [:],
+                        onTrackedEdit: viewModel.isBatchEdit ? nil : { oldText, range, replacement, newText in
+                            viewModel.applyTrackedTextEdit(
+                                fieldKey: "extendedDescription",
+                                oldText: oldText,
+                                range: range,
+                                replacement: replacement,
+                                newText: newText
+                            )
+                        },
+                        onUpdateSpan: viewModel.isBatchEdit ? nil : { spanID in
+                            flushBufferedFields()
+                            viewModel.reprocessSingleProvenanceSpan(
+                                id: spanID,
+                                in: "extendedDescription",
+                                commitsImmediately: !commitsToHistorySidecarOnly && captionFlushCoordinator == nil
+                            ) {
+                                notifyPendingStatusChanged(for: viewModel.selectedURLs)
+                            }
+                        },
+                        onDetachSpan: viewModel.isBatchEdit ? nil : { spanID in
+                            viewModel.detachProvenanceSpan(id: spanID, in: "extendedDescription")
+                        },
                         onTextFinished: { newValue in
                             if newValue != viewModel.editingMetadata.extendedDescription {
                                 viewModel.editingMetadata.extendedDescription = newValue
@@ -3128,6 +3282,7 @@ struct MetadataPanel: View {
                     .accessibilityLabel("Save metadata as template")
                 }
 
+                let hasStaleSpans = viewModel.hasAnyStaleProvenanceSpans
                 Button {
                     flushBufferedFields()
                     if !commitsToHistorySidecarOnly && captionFlushCoordinator == nil {
@@ -3143,10 +3298,23 @@ struct MetadataPanel: View {
                         viewModel.processVariables(filename: filename)
                     }
                 } label: {
-                    Image(systemName: "curlybraces")
+                    ZStack(alignment: .topTrailing) {
+                        Image(systemName: "curlybraces")
+                            .foregroundStyle(hasStaleSpans ? Color.orange : Color.primary)
+                        if hasStaleSpans {
+                            Circle()
+                                .fill(Color.orange)
+                                .frame(width: 5, height: 5)
+                                .offset(x: 2, y: -2)
+                        }
+                    }
                 }
-                .disabled(!viewModel.hasVariables || viewModel.isProcessingFolder || viewModel.isLoading || viewModel.isLoadingBatchMetadata)
-                .help("Process Variables")
+                .disabled(!viewModel.hasProcessableVariables || viewModel.isProcessingFolder || viewModel.isLoading || viewModel.isLoadingBatchMetadata)
+                .help(hasStaleSpans
+                      ? "Re-process Variables — underlying data changed for tracked variable(s)"
+                      : (viewModel.hasTrackedVariableSpans && !viewModel.hasVariables
+                         ? "Re-process Tracked Variables"
+                         : "Process Variables"))
                 .accessibilityLabel("Process metadata variables")
 
                 if captionFlushCoordinator != nil {
@@ -3481,78 +3649,40 @@ struct KeywordsEditorWithDiff: View {
             FlowLayout(spacing: 4) {
                 ForEach(keywords, id: \.self) { keyword in
                     let isFlagged = flaggedKeywords.contains(keyword)
-                    HStack(spacing: 2) {
-                        Text(keyword)
-                            .font(.caption)
-                            .lineLimit(1)
-                            .truncationMode(.tail)
-                            .foregroundStyle(isFlagged ? Color.orange : Color.primary)
-                        Button {
+                    MetadataKeywordChip(
+                        text: keyword,
+                        isFlagged: isFlagged,
+                        removeAccessibilityLabel: removeChipAccessibilityLabel(for: keyword),
+                        onRemove: {
                             keywords.removeAll { $0 == keyword }
                             onChange?()
                             onCommit?()
-                        } label: {
-                            Image(systemName: "xmark.circle.fill")
-                                .font(.caption2)
                         }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel(removeChipAccessibilityLabel(for: keyword))
-                    }
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2)
-                    .background(
-                        isFlagged ? AnyShapeStyle(.orange.opacity(0.12)) : AnyShapeStyle(.secondary.opacity(0.2)),
-                        in: Capsule()
                     )
-                    .overlay {
-                        if isFlagged {
-                            Capsule().strokeBorder(.orange.opacity(0.4), lineWidth: 0.5)
-                        }
-                    }
-                    .help(isFlagged ? "\(keyword) — Not in approved list" : keyword)
                 }
 
                 ForEach(partialKeywords, id: \.self) { keyword in
-                    Button {
-                        abandonTypedToken()
-                        promotingKeyword = keyword
-                    } label: {
-                        Text(keyword)
-                            .font(.caption)
-                            .lineLimit(1)
-                            .truncationMode(.tail)
-                            .foregroundStyle(.orange)
-                    }
-                    .buttonStyle(.plain)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2)
-                    .background(.orange.opacity(0.12), in: Capsule())
-                    .overlay(Capsule().strokeBorder(.orange.opacity(0.3), lineWidth: 0.5))
-                    .help("\(keyword) — Present in some images — click to add to all")
-                    .popover(isPresented: Binding(
-                        get: { promotingKeyword == keyword },
-                        set: { if !$0 { promotingKeyword = nil } }
-                    )) {
-                        VStack(spacing: 8) {
-                            Text("Add \"\(keyword)\" to all \(selectedCount) images?")
-                                .font(.caption)
-                                .fixedSize(horizontal: false, vertical: true)
-                            HStack(spacing: 8) {
-                                Button("Cancel") {
-                                    promotingKeyword = nil
-                                }
-                                Button("Add to All") {
-                                    onPromotePartial?(keyword)
-                                    promotingKeyword = nil
-                                    onChange?()
-                                    onCommit?()
-                                }
-                                .buttonStyle(.borderedProminent)
-                            }
+                    MetadataPartialKeywordChip(
+                        text: keyword,
+                        selectedCount: selectedCount,
+                        isPresented: Binding(
+                            get: { promotingKeyword == keyword },
+                            set: { if !$0 && promotingKeyword == keyword { promotingKeyword = nil } }
+                        ),
+                        onOpen: {
+                            abandonTypedToken()
+                            promotingKeyword = keyword
+                        },
+                        onPromote: {
+                            onPromotePartial?(keyword)
+                            promotingKeyword = nil
+                            onChange?()
+                            onCommit?()
+                        },
+                        onCancel: {
+                            promotingKeyword = nil
                         }
-                        .frame(maxWidth: 320)
-                        .padding(10)
-                    }
+                    )
                 }
             }
 
@@ -3877,6 +4007,161 @@ struct KeywordsEditorWithDiff: View {
 
 // MARK: - Typeahead Text Field (NSTextField wrapper for arrow-key support)
 
+private struct MetadataKeywordChip: View {
+    let text: String
+    let isFlagged: Bool
+    let removeAccessibilityLabel: String
+    let onRemove: () -> Void
+
+    @State private var isHovered = false
+    @State private var isShowingPopover = false
+
+    var body: some View {
+        HStack(spacing: 3) {
+            Button {
+                isShowingPopover.toggle()
+            } label: {
+                Text(text)
+                    .font(.caption)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .foregroundStyle(isFlagged ? Color.orange : Color.primary)
+            }
+            .buttonStyle(.plain)
+            .help(isFlagged ? "\(text) — Not in approved list — click to copy" : "\(text) — Click to copy")
+
+            Button(action: onRemove) {
+                Image(systemName: "xmark.circle.fill")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(removeAccessibilityLabel)
+            .help("Remove \(text)")
+        }
+        .padding(.horizontal, 6)
+        .padding(.vertical, 2)
+        .background(
+            isFlagged
+                ? AnyShapeStyle(.orange.opacity(isHovered ? 0.20 : 0.12))
+                : AnyShapeStyle(.secondary.opacity(isHovered ? 0.28 : 0.20)),
+            in: Capsule()
+        )
+        .overlay {
+            Capsule().strokeBorder(
+                isFlagged
+                    ? Color.orange.opacity(isHovered ? 0.80 : 0.40)
+                    : Color.primary.opacity(isHovered ? 0.45 : 0.14),
+                lineWidth: isHovered ? 1.0 : 0.5
+            )
+        }
+        .animation(.easeOut(duration: 0.12), value: isHovered)
+        .onHover { hovering in
+            isHovered = hovering
+        }
+        .popover(isPresented: $isShowingPopover, arrowEdge: .bottom) {
+            VStack(alignment: .leading, spacing: 8) {
+                Text(text)
+                    .font(.caption.weight(.medium))
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+                if isFlagged {
+                    Text("Not in approved list")
+                        .font(.caption2)
+                        .foregroundStyle(.orange)
+                }
+                HStack(spacing: 8) {
+                    Button {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(text, forType: .string)
+                        isShowingPopover = false
+                    } label: {
+                        Label("Copy", systemImage: "doc.on.doc")
+                            .font(.caption)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
+
+                    Button(role: .destructive) {
+                        isShowingPopover = false
+                        onRemove()
+                    } label: {
+                        Text("Remove")
+                            .font(.caption)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                }
+            }
+            .padding(10)
+            .frame(minWidth: 160, maxWidth: 320, alignment: .leading)
+        }
+    }
+}
+
+private struct MetadataPartialKeywordChip: View {
+    let text: String
+    let selectedCount: Int
+    @Binding var isPresented: Bool
+    let onOpen: () -> Void
+    let onPromote: () -> Void
+    let onCancel: () -> Void
+
+    @State private var isHovered = false
+
+    var body: some View {
+        Button(action: onOpen) {
+            Text(text)
+                .font(.caption)
+                .lineLimit(1)
+                .truncationMode(.tail)
+                .foregroundStyle(.orange)
+        }
+        .buttonStyle(.plain)
+        .padding(.horizontal, 6)
+        .padding(.vertical, 2)
+        .background(.orange.opacity(isHovered ? 0.20 : 0.12), in: Capsule())
+        .overlay(
+            Capsule().strokeBorder(
+                Color.orange.opacity(isHovered ? 0.80 : 0.30),
+                lineWidth: isHovered ? 1.0 : 0.5
+            )
+        )
+        .animation(.easeOut(duration: 0.12), value: isHovered)
+        .onHover { hovering in
+            isHovered = hovering
+        }
+        .help("\(text) — Present in some images — click to copy or add to all")
+        .popover(isPresented: $isPresented, arrowEdge: .bottom) {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Add \"\(text)\" to all \(selectedCount) images?")
+                    .font(.caption)
+                    .fixedSize(horizontal: false, vertical: true)
+                HStack(spacing: 8) {
+                    Button {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(text, forType: .string)
+                        onCancel()
+                    } label: {
+                        Image(systemName: "doc.on.doc")
+                    }
+                    .controlSize(.small)
+                    .help("Copy \"\(text)\"")
+                    .accessibilityLabel("Copy \(text)")
+
+                    Button("Cancel", action: onCancel)
+                        .controlSize(.small)
+                    Button("Add to All", action: onPromote)
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.small)
+                }
+            }
+            .frame(maxWidth: 320)
+            .padding(10)
+        }
+    }
+}
+
 struct TypeaheadTextField: NSViewRepresentable {
     @Environment(\.metadataProgrammaticFocusRequest) private var programmaticFocusRequest
     @Binding var text: String
@@ -4030,6 +4315,7 @@ struct EditableTextField: View {
     @Environment(\.metadataEditorBuffers) private var editorBuffers
     @Environment(\.metadataEditorBufferLoadID) private var bufferLoadID
     @Environment(\.metadataEditorCurrentLoadID) private var currentLoadID
+    @Environment(\.metadataVariableProvenanceBridge) private var provenanceBridge
     @State private var registeredLoadID: UUID?
     @State private var bufferOwner = UUID()
     let label: String
@@ -4049,8 +4335,12 @@ struct EditableTextField: View {
     @State private var localText: String = ""
     @State private var synchronizedModelText: String = ""
     @State private var quickListPopoverShown: Bool = false
+    @State private var provenancePopoverShown: Bool = false
 
     var body: some View {
+        let trackedSpans = (provenanceBridge?.showsOverlay == true ? focusKey.map { provenanceBridge?.spans($0) ?? [] } : nil) ?? []
+        let trackedStaleness = (!trackedSpans.isEmpty ? focusKey.map { provenanceBridge?.staleness($0) ?? [:] } : nil) ?? [:]
+        let hasStaleTrackedSpan = trackedStaleness.values.contains(where: \.isStale)
         VStack(alignment: .leading, spacing: 2) {
             HStack(spacing: 4) {
                 Text(label)
@@ -4059,6 +4349,77 @@ struct EditableTextField: View {
                 DifferenceIndicator(differs: showsDifference, fieldName: label)
                 if hasMultipleValues {
                     MultipleValuesIndicator()
+                }
+                if !trackedSpans.isEmpty, let focusKey {
+                    Button {
+                        provenancePopoverShown.toggle()
+                    } label: {
+                        HStack(spacing: 3) {
+                            Text(trackedSpans.map(\.variableToken).joined(separator: " "))
+                                .font(.system(.caption2, design: .monospaced))
+                                .lineLimit(1)
+                            if hasStaleTrackedSpan {
+                                Circle()
+                                    .fill(Color.orange)
+                                    .frame(width: 4, height: 4)
+                            }
+                        }
+                        .foregroundStyle(hasStaleTrackedSpan ? Color.orange : Color.accentColor)
+                        .padding(.horizontal, 4)
+                        .padding(.vertical, 1)
+                        .background(
+                            (hasStaleTrackedSpan ? Color.orange : Color.accentColor).opacity(0.14),
+                            in: Capsule()
+                        )
+                    }
+                    .buttonStyle(.plain)
+                    .help(hasStaleTrackedSpan
+                          ? "Tracked variable has newer data — click to update or detach"
+                          : "Tracked variable binding — click to inspect or detach")
+                    .popover(isPresented: $provenancePopoverShown, arrowEdge: .bottom) {
+                        VStack(alignment: .leading, spacing: 8) {
+                            ForEach(trackedSpans) { span in
+                                let staleness = trackedStaleness[span.id] ?? .fresh
+                                VStack(alignment: .leading, spacing: 4) {
+                                    HStack(spacing: 6) {
+                                        Text(span.variableToken)
+                                            .font(.system(.caption, design: .monospaced).weight(.semibold))
+                                        Text(staleness.isStale ? "Stale" : "Up to date")
+                                            .font(.caption2)
+                                            .foregroundStyle(staleness.isStale ? .orange : .secondary)
+                                    }
+                                    if case .stale(_, let newRendered) = staleness {
+                                        Text(newRendered.isEmpty ? "(will clear)" : newRendered)
+                                            .font(.caption)
+                                            .foregroundStyle(.primary)
+                                    } else if case .staleNeedsAsyncLookup = staleness {
+                                        Text("GPS coordinates changed — update to reverse-geocode.")
+                                            .font(.caption)
+                                            .foregroundStyle(.secondary)
+                                            .fixedSize(horizontal: false, vertical: true)
+                                    }
+                                    HStack(spacing: 6) {
+                                        if staleness.isStale {
+                                            Button("Update") {
+                                                provenancePopoverShown = false
+                                                provenanceBridge?.onUpdateSpan(focusKey, span.id)
+                                            }
+                                            .buttonStyle(.borderedProminent)
+                                            .controlSize(.small)
+                                        }
+                                        Button("Detach") {
+                                            provenancePopoverShown = false
+                                            provenanceBridge?.onDetachSpan(focusKey, span.id)
+                                        }
+                                        .buttonStyle(.bordered)
+                                        .controlSize(.small)
+                                    }
+                                }
+                            }
+                        }
+                        .padding(10)
+                        .frame(minWidth: 200, maxWidth: 280, alignment: .leading)
+                    }
                 }
                 Spacer()
                 if let onInsertVariable {
@@ -4094,6 +4455,10 @@ struct EditableTextField: View {
                             allowsMultiple: false,
                             compact: true,
                             onPick: { picked in
+                                let previous = text
+                                if let focusKey, previous != picked {
+                                    provenanceBridge?.onTextChanged(focusKey, previous, picked)
+                                }
                                 localText = picked
                                 synchronizedModelText = picked
                                 text = picked
@@ -4157,12 +4522,20 @@ struct EditableTextField: View {
             hasMarkedText: (NSApp.keyWindow?.firstResponder as? NSTextView)?.hasMarkedText() == true) else { return }
         // A model update (for example a Quick List choice) owns precedence until view sync.
         guard text == synchronizedModelText else { return }
-        if localText != text { text = localText }
+        if localText != text {
+            if let focusKey {
+                provenanceBridge?.onTextChanged(focusKey, text, localText)
+            }
+            text = localText
+        }
     }
 }
 
 /// Scrollable text editor that buffers keystrokes locally to prevent per-keystroke
 /// re-evaluation of the parent view. Syncs on focus loss or Return.
+/// Uses `ProvenanceTextView` when variable provenance tracking is wired (`onTrackedEdit != nil`)
+/// so `NSTextStorage` stays pure clean text while tracking exact edit ranges and optionally
+/// drawing display-only dashed underlines and empty-variable anchors.
 private struct BufferedTextEditor: View {
     @Environment(\.metadataEditorBuffers) private var editorBuffers
     @Environment(\.metadataEditorBufferLoadID) private var bufferLoadID
@@ -4174,6 +4547,12 @@ private struct BufferedTextEditor: View {
     let placeholder: String
     let focusedField: FocusState<String?>.Binding
     let focusKey: String
+    var showsProvenanceOverlay: Bool = false
+    var provenanceSpans: [VariableProvenanceSpan] = []
+    var provenanceStalenessBySpanID: [UUID: VariableSpanStaleness] = [:]
+    var onTrackedEdit: ((String, NSRange, String, String) -> Void)? = nil
+    var onUpdateSpan: ((UUID) -> Void)? = nil
+    var onDetachSpan: ((UUID) -> Void)? = nil
     var onTextFinished: (String?) -> Void
     var onCommit: () -> Void
     var onTabTraversalRequested: ((Bool) -> Void)?
@@ -4192,15 +4571,53 @@ private struct BufferedTextEditor: View {
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
             }
-            TextEditor(text: $localText)
-                .accessibilityLabel(placeholder)
-                .accessibilityIdentifier("metadata.input.\(focusKey)")
-                .scrollContentBackground(.hidden)
-                .focused(focusedField, equals: focusKey)
-                // NSTextView adds a 5 pt line-fragment inset horizontally but none vertically, so
-                // these put the caret and typed text exactly where the placeholder sits.
-                .padding(.horizontal, 3)
-                .padding(.vertical, 8)
+            if let onTrackedEdit {
+                ProvenanceTextView(
+                    text: $localText,
+                    placeholder: placeholder,
+                    accessibilityIdentifier: "metadata.input.\(focusKey)",
+                    focusedField: focusedField,
+                    focusKey: focusKey,
+                    showsProvenanceOverlay: showsProvenanceOverlay,
+                    spans: provenanceSpans,
+                    stalenessBySpanID: provenanceStalenessBySpanID,
+                    onTrackedEdit: onTrackedEdit,
+                    onUpdateSpan: onUpdateSpan,
+                    onDetachSpan: onDetachSpan,
+                    onCommit: onCommit,
+                    onFocusLost: { flush() },
+                    onTabTraversalRequested: onTabTraversalRequested
+                )
+            } else {
+                TextEditor(text: $localText)
+                    .accessibilityLabel(placeholder)
+                    .accessibilityIdentifier("metadata.input.\(focusKey)")
+                    .scrollContentBackground(.hidden)
+                    .focused(focusedField, equals: focusKey)
+                    // NSTextView adds a 5 pt line-fragment inset horizontally but none vertically, so
+                    // these put the caret and typed text exactly where the placeholder sits.
+                    .padding(.horizontal, 3)
+                    .padding(.vertical, 8)
+                    .onKeyPress(.return) {
+                        // Return confirms an input-method composition; never treat it as a commit.
+                        if (NSApp.keyWindow?.firstResponder as? NSTextView)?.hasMarkedText() == true {
+                            return .ignored
+                        }
+                        if NSEvent.modifierFlags.contains(.shift) {
+                            insertNewlineAtCursor()
+                            return .handled
+                        }
+                        flush()
+                        onCommit()
+                        return .handled
+                    }
+                    .onKeyPress(.tab) {
+                        handleTab(reverse: false)
+                    }
+                    .onKeyPress(keys: ["\u{19}"]) { _ in
+                        handleTab(reverse: true)
+                    }
+            }
         }
             .font(.body)
             .userResizableHeight(key: "metadata.\(focusKey)", defaultHeight: 120)
@@ -4223,25 +4640,6 @@ private struct BufferedTextEditor: View {
                 if !focused {
                     flush()
                 }
-            }
-            .onKeyPress(.return) {
-                // Return confirms an input-method composition; never treat it as a commit.
-                if (NSApp.keyWindow?.firstResponder as? NSTextView)?.hasMarkedText() == true {
-                    return .ignored
-                }
-                if NSEvent.modifierFlags.contains(.shift) {
-                    insertNewlineAtCursor()
-                    return .handled
-                }
-                flush()
-                onCommit()
-                return .handled
-            }
-            .onKeyPress(.tab) {
-                handleTab(reverse: false)
-            }
-            .onKeyPress(keys: ["\u{19}"]) { _ in
-                handleTab(reverse: true)
             }
     }
 

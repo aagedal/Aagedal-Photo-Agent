@@ -5,6 +5,10 @@ import UniformTypeIdentifiers
 struct TranscriptionSettingsView: View {
     @State private var whisperSetup = FFmpegWhisperSetupModel.shared
     @State private var managedWhisper = ManagedWhisperSetupModel.shared
+    @State private var appleSpeechAvailability: VoiceMemoTranscriptionAvailability?
+    @State private var isCheckingAppleSpeech = false
+    @State private var isDownloadingAppleSpeech = false
+    @State private var appleSpeechError: String?
     @State private var isSelectingWhisperExecutable = false
     @State private var isSelectingWhisperModel = false
     @State private var showModelRemovalConfirmation = false
@@ -26,9 +30,7 @@ struct TranscriptionSettingsView: View {
             } else if whisperSetup.choice == .customWhisper {
                 Section("Custom FFmpeg Whisper") { customWhisperPanel }
             } else {
-                Section {
-                    Text("Apple Speech uses on-device recognition. Select the speech language in Caption before transcribing a voice memo.")
-                }
+                Section("Apple Speech") { appleSpeechPanel }
             }
         }
         .disabled(whisperSetup.isTranscribing)
@@ -38,6 +40,9 @@ struct TranscriptionSettingsView: View {
         .task { await whisperSetup.restoreSelections() }
         .task(id: whisperSetup.choice.rawValue + ":" + managedWhisper.selectedModelID) {
             if whisperSetup.choice == .whisper { await managedWhisper.refresh() }
+        }
+        .task(id: whisperSetup.choice.rawValue + ":" + whisperSetup.appleSpeechLocaleIdentifier) {
+            if whisperSetup.choice == .appleSpeech { await refreshAppleSpeechAvailability() }
         }
         .fileImporter(isPresented: $isSelectingWhisperExecutable,
                       allowedContentTypes: [.item], allowsMultipleSelection: false) { result in
@@ -53,6 +58,100 @@ struct TranscriptionSettingsView: View {
             case .success(let urls):
                 if let url = urls.first { Task { await whisperSetup.select(url, executable: false) } }
             case .failure(let error): whisperSetup.reportPickerError(error)
+            }
+        }
+    }
+
+    private var appleSpeechPanel: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Apple Speech uses macOS on-device recognition with no third-party model download required.")
+                .foregroundStyle(.secondary)
+
+            if isCheckingAppleSpeech && appleSpeechAvailability == nil {
+                HStack(spacing: 6) {
+                    ProgressView().controlSize(.small)
+                    Text("Checking available speech languages…")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            } else if let availability = appleSpeechAvailability {
+                if !availability.supportedLocales.isEmpty {
+                    Picker("Speech language", selection: $whisperSetup.appleSpeechLocaleIdentifier) {
+                        ForEach(availability.supportedLocales, id: \.identifier) { locale in
+                            Text(Locale.current.localizedString(forIdentifier: locale.identifier) ?? locale.identifier)
+                                .tag(locale.identifier)
+                        }
+                    }
+                    .disabled(isDownloadingAppleSpeech)
+                    .accessibilityIdentifier("settings.transcription.appleSpeech.language")
+                }
+
+                switch availability.status {
+                case .installed:
+                    Label("Ready on this Mac", systemImage: "checkmark.circle")
+                        .foregroundStyle(.secondary)
+                case .needsDownload, .downloading:
+                    HStack(spacing: 8) {
+                        if isDownloadingAppleSpeech || availability.status == .downloading {
+                            ProgressView().controlSize(.small)
+                            Text("Downloading speech language…")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        } else {
+                            Button("Download Speech Language") {
+                                downloadAppleSpeechLanguage()
+                            }
+                        }
+                    }
+                case .reservationLimitReached:
+                    Text("macOS reached its on-device speech language limit. Remove an unused language in System Settings before downloading another.")
+                        .font(.caption)
+                        .foregroundStyle(.orange)
+                case .unsupported:
+                    Text("The selected language is not supported by on-device Apple Speech on this Mac.")
+                        .font(.caption)
+                        .foregroundStyle(.orange)
+                }
+            }
+
+            if let appleSpeechError {
+                Text(appleSpeechError)
+                    .font(.caption)
+                    .foregroundStyle(.red)
+            }
+        }
+    }
+
+    private func refreshAppleSpeechAvailability() async {
+        isCheckingAppleSpeech = true
+        appleSpeechError = nil
+        let requested = whisperSetup.appleSpeechLocaleIdentifier
+        let result = await VoiceMemoTranscriptionService().availability(
+            preferredLocale: Locale(identifier: requested)
+        )
+        guard whisperSetup.appleSpeechLocaleIdentifier == requested else { return }
+        appleSpeechAvailability = result
+        if let selected = result.selectedLocale, selected.identifier != requested {
+            whisperSetup.appleSpeechLocaleIdentifier = selected.identifier
+        }
+        isCheckingAppleSpeech = false
+    }
+
+    private func downloadAppleSpeechLanguage() {
+        guard !isDownloadingAppleSpeech else { return }
+        let requested = whisperSetup.appleSpeechLocaleIdentifier
+        isDownloadingAppleSpeech = true
+        appleSpeechError = nil
+        Task {
+            defer { isDownloadingAppleSpeech = false }
+            do {
+                let result = try await VoiceMemoTranscriptionService().downloadLanguage(Locale(identifier: requested))
+                if whisperSetup.appleSpeechLocaleIdentifier == requested {
+                    appleSpeechAvailability = result
+                }
+            } catch is CancellationError {
+            } catch {
+                appleSpeechError = error.localizedDescription
             }
         }
     }

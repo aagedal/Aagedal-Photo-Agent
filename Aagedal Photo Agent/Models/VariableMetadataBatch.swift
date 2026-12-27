@@ -10,6 +10,29 @@ struct VariableMetadataOptions: Sendable {
     let addJobIDToKeywords: Bool
     let approvedKeywords: [String: String]
     let strictKeywords: Bool
+    let globalAffixes: [VariableAffixRule]
+
+    init(
+        ordinaryMode: MetadataWriteMode,
+        credentialMode: MetadataWriteMode,
+        rawMode: MetadataWriteMode,
+        credentialRawMode: MetadataWriteMode,
+        initials: String,
+        addJobIDToKeywords: Bool,
+        approvedKeywords: [String: String],
+        strictKeywords: Bool,
+        globalAffixes: [VariableAffixRule] = []
+    ) {
+        self.ordinaryMode = ordinaryMode
+        self.credentialMode = credentialMode
+        self.rawMode = rawMode
+        self.credentialRawMode = credentialRawMode
+        self.initials = initials
+        self.addJobIDToKeywords = addJobIDToKeywords
+        self.approvedKeywords = approvedKeywords
+        self.strictKeywords = strictKeywords
+        self.globalAffixes = globalAffixes
+    }
 
     static func capture() -> Self {
         let lists = ApprovedListService.shared
@@ -21,7 +44,8 @@ struct VariableMetadataOptions: Sendable {
             initials: AppDefaults.store.string(forKey: UserDefaultsKeys.creatorInitials) ?? "",
             addJobIDToKeywords: AppDefaults.store.bool(forKey: UserDefaultsKeys.addJobIdToKeywords),
             approvedKeywords: keywordPolicy.isActive ? keywordPolicy.canonicalByNormalized : [:],
-            strictKeywords: keywordPolicy.isStrict)
+            strictKeywords: keywordPolicy.isStrict,
+            globalAffixes: VariableAffixSettingsStore.loadRules())
     }
 
     func mode(hasC2PA: Bool, imageURL: URL) -> MetadataWriteMode {
@@ -41,6 +65,14 @@ struct VariableMetadataResolutionInput: Sendable {
     let sequenceIndex: Int
     let options: VariableMetadataOptions
     var voiceMemoTranscriptContext: VoiceMemoTranscriptVariableContext? = nil
+    var existingProvenance: MetadataVariableProvenance? = nil
+    var fieldAffixOverridesByFieldKey: [String: [VariableAffixRule]] = [:]
+    var templateName: String? = nil
+}
+
+struct VariableMetadataResolutionOutput: Sendable {
+    let metadata: IPTCMetadata
+    let provenance: MetadataVariableProvenance?
 }
 
 enum VoiceMemoTranscriptVariablePolicy {
@@ -119,20 +151,153 @@ enum VariableMetadataResolver {
     ]
 
     static func resolve(_ input: VariableMetadataResolutionInput) async throws -> IPTCMetadata {
+        try await resolveWithProvenance(input).metadata
+    }
+
+    static func resolveWithProvenance(_ input: VariableMetadataResolutionInput) async throws -> VariableMetadataResolutionOutput {
         try Task.checkCancellation()
-        if requiresVoiceMemoTranscript(input.metadata) {
+        if requiresVoiceMemoTranscript(input.metadata, provenance: input.existingProvenance) {
             _ = try VoiceMemoTranscriptVariablePolicy.validateDestinations(in: input.metadata)
         }
         let interpolator = PresetVariableInterpolator()
-        let gps = await interpolator.resolvingGPSPlaceVariables(in: input.metadata)
+        let allTrackedKeys = MetadataVariableProvenance.trackedFieldKeys
+
+        // Resolve GPS place once if any tracked field, tracked span, or non-scalar field needs {gps:city}/{gps:country}.
+        let trackedNeedsGPSPlace = allTrackedKeys.contains { key in
+            let text = MetadataVariableProvenance.fieldText(for: key, in: input.metadata)
+            let prov = input.existingProvenance?.fieldProvenance(for: key)
+            return VariableSpanResolver.containsGPSPlaceToken(in: text, provenance: prov)
+        }
+        let listStrings = input.metadata.creators + input.metadata.keywords + input.metadata.personShown
+            + input.metadata.organisationsShownNames + input.metadata.organisationsShownCodes
+            + input.metadata.sceneCodes + input.metadata.subjectCodes
+            + (input.metadata.localizedTitles?.map(\.value) ?? [])
+        let needsGPSPlace = trackedNeedsGPSPlace || listStrings.contains {
+            $0.contains("{gps:city}") || $0.contains("{gps:country}")
+        }
+
+        var cachedGPSPlace: (city: String, country: String)? = nil
+        var didFetchGPSPlace = false
+        let sharedPlaceLookup: PresetVariableInterpolator.PlaceLookup = { lat, lon in
+            do {
+                let location = try await GeocodingService().reverseGeocode(latitude: lat, longitude: lon)
+                return (location.city ?? "", location.country ?? "")
+            } catch {
+                return nil
+            }
+        }
+        if needsGPSPlace, let lat = input.metadata.latitude, let lon = input.metadata.longitude {
+            cachedGPSPlace = await sharedPlaceLookup(lat, lon)
+            didFetchGPSPlace = true
+        }
         try Task.checkCancellation()
-        let needsNumber = (try? JSONEncoder().encode(input.metadata))
-            .flatMap { String(data: $0, encoding: .utf8) }
-            .map { $0.contains("{number}") || $0.contains("(number)") } ?? false
+
+        let trackedNeedsNumber = allTrackedKeys.contains { key in
+            let text = MetadataVariableProvenance.fieldText(for: key, in: input.metadata)
+            let prov = input.existingProvenance?.fieldProvenance(for: key)
+            return VariableSpanResolver.containsSportsNumberToken(in: text, provenance: prov)
+        }
+        let needsNumber = trackedNeedsNumber || listStrings.contains {
+            $0.contains("{number}") || $0.contains("(number)")
+        }
         let number = needsNumber ? await sportsNumber(for: input.imageURL) : ""
         try Task.checkCancellation()
-        let reference = interpolator.resolvingSportsNumberVariables(in: gps, number: number)
-        return resolveText(reference, input: input)
+
+        // First resolve list/localized/non-scalar fields via existing interpolator path.
+        let resolvedGPSPlace = cachedGPSPlace
+        let gpsBase = await interpolator.resolvingGPSPlaceVariables(
+            in: input.metadata,
+            placeLookup: didFetchGPSPlace
+                ? { _, _ in resolvedGPSPlace }
+                : sharedPlaceLookup
+        )
+        let referenceBase = interpolator.resolvingSportsNumberVariables(in: gpsBase, number: number)
+        var resolved = resolveText(referenceBase, input: input)
+
+        // Now resolve all tracked scalar fields through VariableSpanResolver so provenance spans
+        // are captured and re-processed cleanly in dependency order:
+        // 1) Non-prose scalar fields FIRST (City, Country, Sublocation, Headline, etc. — no conditional affixes)
+        // 2) Prose fields SECOND (Description, Extended Description — with conditional affixes, seeing
+        //    the freshly updated City / Country / Sublocation values!).
+        let spanResolver = VariableSpanResolver()
+        var updatedProvenance = input.existingProvenance ?? MetadataVariableProvenance()
+
+        // Restore original scalar text into a working reference so `{field:...}` lookups inside
+        // non-prose fields see consistent inputs, then update `workingReference` as each field resolves.
+        var workingReference = resolved
+        for key in MetadataVariableProvenance.nonProseTrackedFieldKeys {
+            let orig = MetadataVariableProvenance.fieldText(for: key, in: input.metadata)
+            MetadataVariableProvenance.setFieldText(orig, for: key, in: &workingReference)
+        }
+        workingReference.description = input.metadata.description
+        workingReference.extendedDescription = input.metadata.extendedDescription
+
+        for key in MetadataVariableProvenance.nonProseTrackedFieldKeys {
+            let inputText = MetadataVariableProvenance.fieldText(for: key, in: input.metadata)
+            let existingFieldProv = input.existingProvenance?.fieldProvenance(for: key)
+            guard !inputText.isEmpty || existingFieldProv != nil else { continue }
+            let context = VariableSpanResolutionContext(
+                filename: input.filename,
+                existingMetadata: workingReference,
+                sequenceIndex: input.sequenceIndex,
+                initials: input.options.initials,
+                voiceMemoTranscriptContext: input.voiceMemoTranscriptContext,
+                replaceMissingVoiceMemoTranscriptWithEmpty: true,
+                gpsPlace: cachedGPSPlace,
+                sportsNumber: number,
+                globalAffixes: [],
+                fieldAffixOverrides: nil,
+                applyAffixes: false,
+                templateName: input.templateName
+            )
+            let fieldResult = spanResolver.reprocess(
+                text: inputText,
+                provenance: existingFieldProv,
+                context: context
+            )
+            MetadataVariableProvenance.setFieldText(fieldResult.text, for: key, in: &resolved)
+            MetadataVariableProvenance.setFieldText(fieldResult.text, for: key, in: &workingReference)
+            updatedProvenance.setFieldProvenance(fieldResult.provenance, for: key)
+        }
+
+        // Re-apply addJobIDToKeywords in case jobId was updated via a tracked span.
+        if input.options.addJobIDToKeywords, let job = resolved.jobId, !job.isEmpty,
+           !resolved.keywords.contains(job) {
+            resolved.keywords.append(job)
+        }
+
+        for key in [MetadataFieldID.description.rawValue, MetadataFieldID.extendedDescription.rawValue] {
+            let inputText = MetadataVariableProvenance.fieldText(for: key, in: input.metadata)
+            let existingFieldProv = input.existingProvenance?.fieldProvenance(for: key)
+            guard !inputText.isEmpty || existingFieldProv != nil else { continue }
+            let context = VariableSpanResolutionContext(
+                filename: input.filename,
+                existingMetadata: workingReference,
+                sequenceIndex: input.sequenceIndex,
+                initials: input.options.initials,
+                voiceMemoTranscriptContext: input.voiceMemoTranscriptContext,
+                replaceMissingVoiceMemoTranscriptWithEmpty: true,
+                gpsPlace: cachedGPSPlace,
+                sportsNumber: number,
+                globalAffixes: input.options.globalAffixes,
+                fieldAffixOverrides: input.fieldAffixOverridesByFieldKey[key],
+                applyAffixes: true,
+                templateName: input.templateName
+            )
+            let fieldResult = spanResolver.reprocess(
+                text: inputText,
+                provenance: existingFieldProv,
+                context: context
+            )
+            MetadataVariableProvenance.setFieldText(fieldResult.text, for: key, in: &resolved)
+            MetadataVariableProvenance.setFieldText(fieldResult.text, for: key, in: &workingReference)
+            updatedProvenance.setFieldProvenance(fieldResult.provenance, for: key)
+        }
+
+        return VariableMetadataResolutionOutput(
+            metadata: resolved,
+            provenance: updatedProvenance.normalizedForPersistence
+        )
     }
 
     static func resolveText(_ reference: IPTCMetadata, input: VariableMetadataResolutionInput) -> IPTCMetadata {
@@ -204,7 +369,20 @@ enum VariableMetadataResolver {
         return result
     }
 
-    static func requiresVoiceMemoTranscript(_ metadata: IPTCMetadata) -> Bool {
+    static func requiresVoiceMemoTranscript(
+        _ metadata: IPTCMetadata,
+        provenance: MetadataVariableProvenance? = nil
+    ) -> Bool {
+        if let provenance {
+            for key in MetadataVariableProvenance.trackedFieldKeys {
+                if VariableSpanResolver.containsVoiceMemoTranscriptToken(
+                    in: nil,
+                    provenance: provenance.fieldProvenance(for: key)
+                ) {
+                    return true
+                }
+            }
+        }
         guard let data = try? JSONEncoder().encode(metadata),
               let document = String(data: data, encoding: .utf8) else { return false }
         return document.contains("{voiceMemoTranscript}")

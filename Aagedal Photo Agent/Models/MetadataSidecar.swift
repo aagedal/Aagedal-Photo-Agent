@@ -384,6 +384,7 @@ nonisolated struct MetadataSidecar: Codable, Sendable {
     var imageMetadataSnapshot: IPTCMetadata?
     var history: [MetadataHistoryEntry]
     var orientationDraft: MetadataOrientationDraft?
+    var variableProvenance: MetadataVariableProvenance?
 
     init(
         sourceFile: String,
@@ -392,7 +393,8 @@ nonisolated struct MetadataSidecar: Codable, Sendable {
         metadata: IPTCMetadata = IPTCMetadata(),
         imageMetadataSnapshot: IPTCMetadata? = nil,
         history: [MetadataHistoryEntry] = [],
-        orientationDraft: MetadataOrientationDraft? = nil
+        orientationDraft: MetadataOrientationDraft? = nil,
+        variableProvenance: MetadataVariableProvenance? = nil
     ) {
         self.schemaVersion = Self.currentSchemaVersion
         self.sourceFile = sourceFile
@@ -402,11 +404,12 @@ nonisolated struct MetadataSidecar: Codable, Sendable {
         self.imageMetadataSnapshot = imageMetadataSnapshot
         self.history = history
         self.orientationDraft = orientationDraft
+        self.variableProvenance = variableProvenance?.normalizedForPersistence
     }
 
     enum CodingKeys: String, CodingKey, CaseIterable {
         case schemaVersion, version
-        case sourceFile, lastModified, pendingChanges, metadata, imageMetadataSnapshot, history, orientationDraft
+        case sourceFile, lastModified, pendingChanges, metadata, imageMetadataSnapshot, history, orientationDraft, variableProvenance
     }
 
     static let persistedJSONFieldNames = Set(CodingKeys.allCases.map(\.rawValue))
@@ -446,6 +449,7 @@ nonisolated struct MetadataSidecar: Codable, Sendable {
         history = try container.decodeIfPresent([MetadataHistoryEntry].self, forKey: .history) ?? []
         history.trimToHistoryLimit()
         orientationDraft = try container.decodeIfPresent(MetadataOrientationDraft.self, forKey: .orientationDraft)
+        variableProvenance = try container.decodeIfPresent(MetadataVariableProvenance.self, forKey: .variableProvenance)?.normalizedForPersistence
         pendingChanges = pendingChanges || orientationDraft != nil
     }
 
@@ -462,6 +466,7 @@ nonisolated struct MetadataSidecar: Codable, Sendable {
         try container.encodeIfPresent(imageMetadataSnapshot, forKey: .imageMetadataSnapshot)
         try container.encode(history, forKey: .history)
         try container.encodeIfPresent(orientationDraft, forKey: .orientationDraft)
+        try container.encodeIfPresent(variableProvenance?.normalizedForPersistence, forKey: .variableProvenance)
     }
 }
 

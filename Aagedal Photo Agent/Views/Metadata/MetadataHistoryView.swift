@@ -6,6 +6,8 @@ struct MetadataHistoryView: View {
     var onRestoreOriginal: (() -> Void)?
     var onClearHistory: (() -> Void)?
     var canRestoreOriginal: Bool = true
+    var provenanceSnapshots: [VariableProvenanceHistoryEntry] = []
+    var onRestoreProvenanceSnapshot: ((VariableProvenanceHistoryEntry) -> Void)? = nil
     @State private var showClearHistoryConfirmation = false
 
     var body: some View {
@@ -56,7 +58,7 @@ struct MetadataHistoryView: View {
                 .padding(.bottom, 4)
             }
 
-            if history.isEmpty {
+            if history.isEmpty && provenanceSnapshots.isEmpty {
                 Text("No changes recorded")
                     .foregroundStyle(.secondary)
                     .frame(maxHeight: .infinity)
@@ -100,6 +102,51 @@ struct MetadataHistoryView: View {
                             .help(canRestoreThroughEntry
                                 ? "Restore to this point"
                                 : "Later changes include summarized or hidden metadata and cannot be reversed safely")
+                        }
+
+                        if !provenanceSnapshots.isEmpty {
+                            if !history.isEmpty {
+                                Divider()
+                                    .padding(.vertical, 2)
+                            }
+                            Text("Saved Variable Anchors")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.secondary)
+
+                            ForEach(provenanceSnapshots.reversed()) { snapshot in
+                                Button {
+                                    onRestoreProvenanceSnapshot?(snapshot)
+                                } label: {
+                                    VStack(alignment: .leading, spacing: 3) {
+                                        HStack {
+                                            Text(MetadataFieldID(rawValue: snapshot.fieldKey)?.displayName ?? snapshot.fieldKey)
+                                                .fontWeight(.medium)
+                                            Spacer()
+                                            Text(snapshot.timestamp, style: .relative)
+                                                .font(.caption)
+                                                .foregroundStyle(.secondary)
+                                        }
+                                        Text(snapshot.reason)
+                                            .font(.caption2)
+                                            .foregroundStyle(.orange)
+                                        Text(snapshot.previousText.isEmpty ? "(empty with \(snapshot.previousProvenance.spans.count) variable anchor(s))" : snapshot.previousText)
+                                            .font(.caption)
+                                            .foregroundStyle(.secondary)
+                                            .lineLimit(2)
+                                        Text(snapshot.previousProvenance.spans.map(\.variableToken).joined(separator: "  "))
+                                            .font(.system(.caption2, design: .monospaced))
+                                            .foregroundStyle(.tertiary)
+                                            .lineLimit(1)
+                                    }
+                                    .padding(6)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 6))
+                                    .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                                .disabled(onRestoreProvenanceSnapshot == nil)
+                                .help("Restore this previous text along with its tracked variable anchors")
+                            }
                         }
                     }
                 }

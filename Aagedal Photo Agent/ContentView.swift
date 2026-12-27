@@ -4575,15 +4575,25 @@ struct ContentView: View {
         // Apply raw template values — variables like {date} and {persons}
         // stay as-is until the user clicks "Process Variables"
         var raw: [String: String] = [:]
+        var fieldAffixOverrides: [String: [VariableAffixRule]] = [:]
         for field in template.fields {
             raw[field.fieldKey] = field.templateValue
+            if let affixes = field.variableAffixes, !affixes.isEmpty {
+                fieldAffixOverrides[field.fieldKey] = affixes
+            }
         }
         if template.processInstantly {
             // Snapshot the images the template is being applied to right now.
             // The user may change the selection while the async variable
             // resolution runs, so the resolved values must be written back to
             // exactly these images, not whatever is selected later.
-            metadataViewModel.applyTemplateFieldsAndProcessVariables(raw, to: appliedImages, mode: mode)
+            metadataViewModel.applyTemplateFieldsAndProcessVariables(
+                raw,
+                to: appliedImages,
+                mode: mode,
+                fieldAffixOverrides: fieldAffixOverrides,
+                templateName: template.name
+            )
         } else {
             let applied = metadataViewModel.applyTemplateFields(raw, mode: mode)
             // In Organize view, static templates without unresolved variables commit
@@ -6066,9 +6076,29 @@ struct ContentViewModifiers: ViewModifier {
                 }
             }
             .onChange(of: metadataViewModel.variableBatchOutcome?.requestID) { _, requestID in
-                guard let attention = metadataViewModel.variableBatchOutcome?.attention,
+                guard let outcome = metadataViewModel.variableBatchOutcome,
+                      let attention = outcome.attention,
                       attention.id == requestID else { return }
-                OperationIssueDetailsPresenter.present(title: attention.title, message: attention.message)
+                let failedURLs = outcome.results.filter { !$0.completed }.map(\.imageURL)
+                if metadataViewModel.hasRetainedVariableWrites {
+                    OperationIssueDetailsPresenter.present(
+                        title: attention.title,
+                        message: attention.message,
+                        primaryAction: .init(title: "Retry Variable Writes") {
+                            metadataViewModel.retryVariableWrites()
+                        },
+                        secondaryActions: [
+                            .init(title: "Discard Retained", isDestructive: true) {
+                                metadataViewModel.discardRetainedVariableWrites(
+                                    for: failedURLs.isEmpty ? nil : failedURLs
+                                )
+                                browserViewModel.refreshPendingStatus()
+                            }
+                        ]
+                    )
+                } else {
+                    OperationIssueDetailsPresenter.present(title: attention.title, message: attention.message)
+                }
             }
             .onChange(of: metadataViewModel.pendingWriteBatchOutcome?.requestID) { _, requestID in
                 guard let attention = metadataViewModel.pendingWriteBatchOutcome?.attention,

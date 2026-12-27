@@ -8,7 +8,7 @@ nonisolated enum TemplateJSONPreservation {
         "schemaVersion", "id", "name", "templateType", "presetType", "fields",
         "shortcutSlot", "processInstantly"
     ]
-    private static let fieldKeys: Set<String> = ["id", "fieldKey", "templateValue"]
+    private static let fieldKeys: Set<String> = ["id", "fieldKey", "templateValue", "variableAffixes"]
     private static let developKeys: Set<String> = [
         "schemaVersion", "id", "name", "settings", "shortcutSlot", "includesCrop"
     ]

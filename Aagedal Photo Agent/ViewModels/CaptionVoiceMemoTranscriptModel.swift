@@ -26,7 +26,9 @@ final class CaptionVoiceMemoTranscriptModel {
         jobs: FFmpegWhisperSetupModel? = nil
     ) {
         self.service = service
-        self.jobs = jobs ?? .shared
+        let resolvedJobs = jobs ?? .shared
+        self.jobs = resolvedJobs
+        self.selectedLocaleIdentifier = resolvedJobs.appleSpeechLocaleIdentifier
     }
 
     func load(_ imageURL: URL?) async {
@@ -94,6 +96,7 @@ final class CaptionVoiceMemoTranscriptModel {
 
     func selectLocale(identifier: String) async {
         selectedLocaleIdentifier = identifier
+        jobs.appleSpeechLocaleIdentifier = identifier
         guard let imageURL else { return }
         await load(imageURL)
     }
