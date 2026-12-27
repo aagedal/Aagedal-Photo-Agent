@@ -11,6 +11,32 @@
         <!-- New release items are inserted here by scripts/release.sh. -->
 
         <item>
+            <title>Version 3.0.0-rc.1</title>
+            <sparkle:channel>beta</sparkle:channel>
+            <pubDate>Sun, 27 Dec 2026 12:36:55 +0100</pubDate>
+            <sparkle:version>753</sparkle:version>
+            <sparkle:shortVersionString>3.0.0-rc.1</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
+            <sparkle:minimumAutoupdateVersion>740</sparkle:minimumAutoupdateVersion>
+            <description><![CDATA[
+                <ul>
+                    <li>Tracked metadata variable provenance with instant variable processing, conditional non-empty prefixes and suffixes, a Metadata Variables settings tab, display-only provenance highlights with hover Update and Detach popovers, and Retry/Discard controls in the Needs Attention sheet.</li>
+                    <li>Organize metadata editing now auto-writes changes immediately with an animated save confirmation indicator, an orange force-embed confirmation popover for C2PA-protected photos, clickable Copy popovers on keyword and person chips, and quick provider, model, and language controls for Description transcription and Apple Speech.</li>
+                    <li>Planning timeline lets you hold Space while dragging out a new clip to reposition it cleanly, and Organize adds a horizontally scrollable tab strip, full-cell grid scroll reveal above the bottom bar, matched trailing justified rows, and reliable Full Screen exit selection restore.</li>
+                    <li>Updated SwiftMediaMetadata to 3.1.5, fixing WebP EXIF and GPS writing on files with framed EXIF headers alongside faster MXF parsing, broader MXF codec and ProRes 4444 alpha detection, Matroska attachment metadata, and full fragmented MP4/MOV durations.</li>
+                    <li>Broad stability, safety, and performance fixes across Metal rendering, C2PA signing, XMP/IPTC description conflict normalization, multi-creator integrity, and memory safety.</li>
+                </ul>
+            ]]></description>
+            <enclosure
+                url="https://github.com/aagedal/Aagedal-Photo-Agent/releases/download/3.0.0-rc.1/Aagedal-Photo-Agent-3.0.0-rc.1.dmg"
+                sparkle:version="753"
+                sparkle:shortVersionString="3.0.0-rc.1"
+                sparkle:edSignature="0uapBNG97lXXY98TPl+3dxn0NxGMVOobXmN3TWZ172Fpf9DTxET6Rv/bICERNYTnebxMIzKWNarhXpmw+KouBw=="
+                length="273441811"
+                type="application/octet-stream" />
+        </item>
+
+        <item>
             <title>Version 3.0.0-beta.13</title>
             <sparkle:channel>beta</sparkle:channel>
             <pubDate>Sat, 26 Dec 2026 00:02:18 +0100</pubDate>
