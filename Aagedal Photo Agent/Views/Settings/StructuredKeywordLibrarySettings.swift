@@ -400,7 +400,7 @@ struct StructuredKeywordLibrarySettings: View {
                 isEmbedded: true,
                 reloadTrigger: editorReloadTrigger,
                 onUnsavedChangesChanged: { editorHasUnsavedChanges = $0 },
-                navigationRequest: (pendingListID == nil && pendingListSwitchID == nil) ? navigationRequest : nil,
+                navigationRequest: ((pendingListID == nil || pendingListID == selectedListID) && pendingListSwitchID == nil) ? navigationRequest : nil,
                 onConsumeNavigationRequest: onConsumeNavigationRequest
             )
             .id(customList.id)
@@ -411,7 +411,7 @@ struct StructuredKeywordLibrarySettings: View {
                 isEmbedded: true,
                 reloadTrigger: editorReloadTrigger,
                 onUnsavedChangesChanged: { editorHasUnsavedChanges = $0 },
-                navigationRequest: (pendingListID == nil && pendingListSwitchID == nil) ? navigationRequest : nil,
+                navigationRequest: ((pendingListID == nil || pendingListID == selectedListID) && pendingListSwitchID == nil) ? navigationRequest : nil,
                 onConsumeNavigationRequest: onConsumeNavigationRequest
             )
             .id(StructuredKeywordLibraryDocument.legacyID)

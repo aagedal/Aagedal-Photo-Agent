@@ -111,7 +111,11 @@ struct StructuredKeywordEditor: View {
             load()
             feedback = initialTree == nil ? service.loadError : nil
             isLoading = false
-            applyPendingNavigationRequestIfReady()
+        }
+        .onChange(of: isLoading) { _, loading in
+            if !loading {
+                applyPendingNavigationRequestIfReady()
+            }
         }
         .onChange(of: navigationRequest?.id) { _, _ in
             applyPendingNavigationRequestIfReady()
@@ -183,12 +187,15 @@ struct StructuredKeywordEditor: View {
                 }
             }
             .onChange(of: scrollRequestID) { _, _ in
-                if let targetID = focusedID {
-                    DispatchQueue.main.async {
-                        withAnimation(.linear(duration: 0.15)) {
-                            proxy.scrollTo(targetID, anchor: .center)
-                        }
-                    }
+                guard let targetID = focusedID else { return }
+                // Newly expanded ancestor rows are inserted asynchronously by AppKit's List;
+                // scroll once after layout and once more after table row insertion settles.
+                Task { @MainActor in
+                    await Task.yield()
+                    proxy.scrollTo(targetID, anchor: .center)
+                    try? await Task.sleep(for: .milliseconds(80))
+                    guard focusedID == targetID else { return }
+                    proxy.scrollTo(targetID, anchor: .center)
                 }
             }
             .onKeyPress(.upArrow) { moveFocus(by: -1) }
@@ -879,13 +886,20 @@ struct StructuredKeywordEditor: View {
     // MARK: - Load / Save / Import / Export
 
     private func load() {
+        let previousFocusedName = focusedID.flatMap { findNode(id: $0, in: root)?.name }
         let parsed = initialTree ?? service.roots
         root = EditableStructuredKeyword.root(from: parsed)
         // Expand the first level by default so the user immediately sees structure.
         for child in root.children where child.hasChildren {
             expandedIDs.insert(child.id)
         }
-        focusedID = root.children.first?.id
+        if let previousFocusedName,
+           let preserved = findNode(matchingNameOrSynonym: previousFocusedName, in: root) {
+            expandAncestors(of: preserved)
+            focusedID = preserved.id
+        } else {
+            focusedID = root.children.first?.id
+        }
         savedText = currentText
         hasUnsavedChanges = false
         baselineText = initialTree == nil ? service.loadedText : nil
