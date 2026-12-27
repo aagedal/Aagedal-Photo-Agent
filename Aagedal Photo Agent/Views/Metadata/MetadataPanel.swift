@@ -1148,6 +1148,10 @@ struct MetadataPanel: View {
                     canonicalValue: node.name,
                     title: node.title,
                     synonyms: node.synonyms,
+                    contextPath: node.treePath,
+                    expansionValues: node.expansionValues,
+                    relatedKeywords: node.relatedKeywords,
+                    categoryKeywords: node.categoryKeywords,
                     sourcePriority: 2,
                     sourceLabel: "Structured",
                     originalOrder: order
@@ -1199,8 +1203,10 @@ struct MetadataPanel: View {
                         kind: .keyword,
                         canonicalValue: node.name,
                         synonyms: node.synonyms,
-                        sourcePriority: 1,
-                        sourceLabel: "Structured",
+                        contextPath: node.treePath,
+                        expansionValues: node.expansionValues,
+                        sourcePriority: node.isIPTC ? 2 : 1,
+                        sourceLabel: node.isIPTC ? "IPTC" : (node.listLabel ?? "Structured"),
                         originalOrder: order
                     ))
                     order += 1
@@ -1211,7 +1217,7 @@ struct MetadataPanel: View {
                     candidates.append(InlineMentionCandidate(
                         kind: .keyword,
                         canonicalValue: entry,
-                        sourcePriority: 2,
+                        sourcePriority: 3,
                         sourceLabel: "Quick list",
                         originalOrder: order
                     ))
@@ -1225,7 +1231,7 @@ struct MetadataPanel: View {
                             candidates.append(InlineMentionCandidate(
                                 kind: .keyword,
                                 canonicalValue: keyword,
-                                sourcePriority: 3,
+                                sourcePriority: 4,
                                 sourceLabel: "Folder",
                                 originalOrder: order
                             ))
@@ -1254,23 +1260,44 @@ struct MetadataPanel: View {
             InlineMentionMemoryStore.shared.recordSelection(
                 kind: match.kind,
                 query: typedQuery,
-                canonicalValue: match.canonicalValue
+                canonicalValue: match.memoryKey
             )
         }
         guard match.addsToMetadata(for: action) else { return }
 
         switch match.kind {
         case .person:
-            let activation = StructuredKeywordService.personShown.activation(forName: match.canonicalValue)
-            let values = activation?.values ?? [match.canonicalValue]
+            let values: [String]
+            let sideActivation: StructuredKeywordActivation?
+            if let expansionValues = match.expansionValues, !expansionValues.isEmpty {
+                values = expansionValues
+                sideActivation = StructuredKeywordActivation(
+                    values: expansionValues,
+                    relatedKeywords: match.relatedKeywords,
+                    categoryKeywords: match.categoryKeywords
+                )
+            } else {
+                let fallback = StructuredKeywordService.personShown.activation(forName: match.canonicalValue)
+                values = fallback?.values ?? [match.canonicalValue]
+                sideActivation = fallback
+            }
             _ = viewModel.appendPersonShown(values)
-            if let activation {
-                _ = addStructuredPersonSideKeywords(for: activation)
+            if let sideActivation {
+                _ = addStructuredPersonSideKeywords(for: sideActivation)
             }
         case .keyword:
-            let activation = StructuredKeywordService.shared.activation(forName: match.canonicalValue)
-            let values = activation?.values ?? [match.canonicalValue]
-            let source: KeywordSource = activation != nil ? .structuredTree : .user
+            let values: [String]
+            let source: KeywordSource
+            if let expansionValues = match.expansionValues, !expansionValues.isEmpty {
+                values = expansionValues
+                source = .structuredTree
+            } else if let fallback = StructuredKeywordService.shared.activation(forName: match.canonicalValue) {
+                values = fallback.values
+                source = .structuredTree
+            } else {
+                values = [match.canonicalValue]
+                source = .user
+            }
             let validated = ApprovedListService.shared.validateBulk(values, in: .keywords, source: source)
             if !validated.rejected.isEmpty {
                 let count = validated.rejected.count

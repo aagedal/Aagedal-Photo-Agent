@@ -53,6 +53,7 @@ final class InlineMentionMemoryStore {
 
     /// Records a user pick for the typed query prefix (and its leading 1–4 character sub-prefixes
     /// so typing `@j` learns from picks made after `@j` or `@jo`).
+    /// Pass `match.memoryKey` as `canonicalValue` when distinguishing homonyms across tree paths.
     func recordSelection(
         kind: InlineMentionTriggerKind,
         query: String,
@@ -60,7 +61,9 @@ final class InlineMentionMemoryStore {
         now: Date = Date()
     ) {
         let normalizedQuery = InlineMentionService.normalized(query)
-        let normalizedValue = InlineMentionService.normalized(canonicalValue)
+        let normalizedValue = canonicalValue.contains("|")
+            ? canonicalValue
+            : InlineMentionService.normalized(canonicalValue)
         guard !normalizedQuery.isEmpty, !normalizedValue.isEmpty else { return }
 
         var prefixes: [String] = []

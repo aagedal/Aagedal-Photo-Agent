@@ -36,7 +36,7 @@ struct InlineMentionPopoverView: View {
                 .padding(.horizontal, 8)
                 .padding(.vertical, 5)
         }
-        .frame(width: 310)
+        .frame(width: 330)
     }
 
     private func row(_ match: InlineMentionMatch, index: Int) -> some View {
@@ -44,35 +44,46 @@ struct InlineMentionPopoverView: View {
         return Button {
             onSelect(match, .enter)
         } label: {
-            HStack(spacing: 6) {
-                Image(systemName: match.kind == .person ? "person.fill" : "number")
-                    .font(.caption2)
-                    .foregroundStyle(isHighlighted ? Color.accentColor : .secondary)
-                    .frame(width: 12)
-
-                Text(match.canonicalValue)
-                    .font(.callout)
-                    .foregroundStyle(.primary)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-
-                if let title = match.title, !title.isEmpty {
-                    Text(title)
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 6) {
+                    Image(systemName: match.kind == .person ? "person.fill" : "number")
                         .font(.caption2)
-                        .foregroundStyle(Color.accentColor)
-                        .padding(.horizontal, 5)
-                        .padding(.vertical, 1)
-                        .background(Color.accentColor.opacity(0.12), in: Capsule())
+                        .foregroundStyle(isHighlighted ? Color.accentColor : .secondary)
+                        .frame(width: 12)
+
+                    Text(match.canonicalValue)
+                        .font(.callout)
+                        .foregroundStyle(.primary)
                         .lineLimit(1)
                         .truncationMode(.tail)
+
+                    if let title = match.title, !title.isEmpty {
+                        Text(title)
+                            .font(.caption2)
+                            .foregroundStyle(Color.accentColor)
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 1)
+                            .background(Color.accentColor.opacity(0.12), in: Capsule())
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                    }
+
+                    Spacer(minLength: 4)
+
+                    Text(match.sourceLabel)
+                        .font(.caption2)
+                        .foregroundStyle(.tertiary)
+                        .lineLimit(1)
                 }
 
-                Spacer(minLength: 4)
-
-                Text(match.sourceLabel)
-                    .font(.caption2)
-                    .foregroundStyle(.tertiary)
-                    .lineLimit(1)
+                if let contextPath = match.contextPath, !contextPath.isEmpty {
+                    Text(contextPath)
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.head)
+                        .padding(.leading, 18)
+                }
             }
             .padding(.horizontal, 6)
             .padding(.vertical, 4)

@@ -122,4 +122,109 @@ struct InlineMentionServiceTests {
         #expect(keyword.insertionText(for: .tab) == "pressekonferanse")
         #expect(!keyword.addsToMetadata(for: .tab))
     }
+
+    @Test("Homonymous keywords in different structured branches stay distinct with tree paths and branch-specific memory")
+    func homonymKeywordBranchesStayDistinct() {
+        let suiteName = "InlineMentionHomonymTests-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let memory = InlineMentionMemoryStore(store: defaults)
+        let candidates = [
+            InlineMentionCandidate(
+                kind: .keyword,
+                canonicalValue: "Brann",
+                contextPath: "sport › fotball",
+                expansionValues: ["sport", "fotball", "Brann"],
+                sourcePriority: 1,
+                sourceLabel: "My Keywords",
+                originalOrder: 0
+            ),
+            InlineMentionCandidate(
+                kind: .keyword,
+                canonicalValue: "brann",
+                contextPath: "ulykke",
+                expansionValues: ["ulykke", "brann"],
+                sourcePriority: 1,
+                sourceLabel: "My Keywords",
+                originalOrder: 1
+            ),
+            // Pathless duplicate from Folder shouldn't create a third bare "brann" row.
+            InlineMentionCandidate(
+                kind: .keyword,
+                canonicalValue: "brann",
+                sourcePriority: 4,
+                sourceLabel: "Folder",
+                originalOrder: 2
+            ),
+        ]
+
+        let initial = InlineMentionService.rank(kind: .keyword, query: "brann", candidates: candidates)
+        #expect(initial.count == 2)
+        #expect(initial[0].contextPath == "sport › fotball")
+        #expect(initial[0].expansionValues == ["sport", "fotball", "Brann"])
+        #expect(initial[1].contextPath == "ulykke")
+        #expect(initial[1].expansionValues == ["ulykke", "brann"])
+
+        // Learning a pick on "brann" (ulykke) boosts only the fire branch, not the football club.
+        memory.recordSelection(kind: .keyword, query: "br", canonicalValue: initial[1].memoryKey)
+        let boosted = InlineMentionService.rank(
+            kind: .keyword,
+            query: "br",
+            candidates: candidates,
+            memoryScores: memory.scores(for: .keyword, query: "br")
+        )
+        #expect(boosted.count == 2)
+        #expect(boosted[0].contextPath == "ulykke")
+        #expect(boosted[1].contextPath == "sport › fotball")
+    }
+
+    @MainActor
+    @Test("End-to-end StructuredKeywordService person titles feed @title inline mentions")
+    func endToEndStructuredPersonTitleMentions() async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("inline-mention-e2e-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        try await KeywordListsStoreStorageOverride.$current.withValue(root) {
+            let service = StructuredKeywordService(key: .structuredPersonShown, includesAncestors: false)
+            try await service.saveTree([
+                StructuredKeyword(name: "Regjeringen", kind: .container, children: [
+                    StructuredKeyword(
+                        name: "Jonas Gahr Støre",
+                        kind: .keyword,
+                        title: "statsminister",
+                        relatedKeywords: ["politikk"]
+                    ),
+                ]),
+            ])
+
+            let nodes = service.allMentionNodes()
+            #expect(nodes.count == 1)
+            #expect(nodes[0].title == "statsminister")
+            #expect(nodes[0].treePath == "Regjeringen")
+
+            let candidates = nodes.enumerated().map { idx, node in
+                InlineMentionCandidate(
+                    kind: .person,
+                    canonicalValue: node.name,
+                    title: node.title,
+                    synonyms: node.synonyms,
+                    contextPath: node.treePath,
+                    expansionValues: node.expansionValues,
+                    relatedKeywords: node.relatedKeywords,
+                    categoryKeywords: node.categoryKeywords,
+                    sourcePriority: 2,
+                    sourceLabel: "Structured",
+                    originalOrder: idx
+                )
+            }
+            let matches = InlineMentionService.rank(kind: .person, query: "statsmin", candidates: candidates)
+            #expect(matches.count == 1)
+            #expect(matches[0].canonicalValue == "Jonas Gahr Støre")
+            #expect(matches[0].title == "statsminister")
+            #expect(matches[0].contextPath == "Regjeringen")
+            #expect(matches[0].matchedByTitle)
+        }
+    }
 }

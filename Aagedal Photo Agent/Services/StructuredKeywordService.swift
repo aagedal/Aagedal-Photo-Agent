@@ -114,6 +114,8 @@ final class StructuredKeywordService {
         var firstCategoryEntryByName: [String: Int] = [:]
         /// Cached deduplicated descendant keyword/person count per container node ID.
         var descendantCountByNodeID: [UUID: Int] = [:]
+        /// Cached mention summaries for inline `@person` / `#keyword` suggestions.
+        var mentionNodes: [MentionNodeSummary] = []
     }
 
     /// Surfaced to Settings if the loaded file failed to parse. nil = no error.
@@ -531,18 +533,18 @@ final class StructuredKeywordService {
         let name: String
         let title: String?
         let synonyms: [String]
+        let treePath: String?
+        let listLabel: String?
+        let isIPTC: Bool
+        let expansionValues: [String]
+        let relatedKeywords: [String]
+        let categoryKeywords: [String]
     }
 
-    /// Snapshot of all keyword/person leaf nodes with their optional title and synonyms
-    /// for inline `@person` / `#keyword` mention matching.
+    /// Snapshot of all keyword/person leaf nodes with their optional title, tree path,
+    /// synonyms, and exact activation payload for inline `@person` / `#keyword` suggestions.
     func allMentionNodes() -> [MentionNodeSummary] {
-        lookupIndex().entries.map {
-            MentionNodeSummary(
-                name: $0.path.node.name,
-                title: $0.path.node.title,
-                synonyms: $0.path.node.synonyms
-            )
-        }
+        lookupIndex().mentionNodes
     }
 
     /// All keyword-node names (excluding container categories and synonyms),
@@ -661,10 +663,31 @@ final class StructuredKeywordService {
                 let trimmedTitle = node.title?.trimmingCharacters(in: .whitespacesAndNewlines)
                 let resolvedTitle = (trimmedTitle?.isEmpty == false) ? trimmedTitle : nil
                 let position = index.entries.count
-                index.entries.append(.init(path: .init(ancestors: ancestors, node: node),
+                let entryPath = StructuredKeywordPath(ancestors: ancestors, node: node)
+                index.entries.append(.init(path: entryPath,
                                            normalizedNames: normalized,
                                            normalizedTitle: resolvedTitle?.lowercased()))
                 isIPTCEntry.append(isIPTC)
+
+                let visibleAncestors = rootsAreGroups ? Array(ancestors.dropFirst()) : ancestors
+                let breadcrumb = visibleAncestors
+                    .map(\.name)
+                    .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                    .filter { !$0.isEmpty }
+                    .joined(separator: " › ")
+                let listLabel = rootsAreGroups ? ancestors.first?.name : nil
+                let act = self.activation(entryPath)
+                index.mentionNodes.append(MentionNodeSummary(
+                    name: node.name,
+                    title: resolvedTitle,
+                    synonyms: node.synonyms,
+                    treePath: breadcrumb.isEmpty ? nil : breadcrumb,
+                    listLabel: listLabel,
+                    isIPTC: isIPTC,
+                    expansionValues: act.values,
+                    relatedKeywords: act.relatedKeywords,
+                    categoryKeywords: act.categoryKeywords
+                ))
                 for (rawName, name) in zip(names, normalized) {
                     if let existing = index.firstEntryByName[name] {
                         if isIPTCEntry[existing], !isIPTC { index.firstEntryByName[name] = position }
