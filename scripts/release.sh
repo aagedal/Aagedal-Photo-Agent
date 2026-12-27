@@ -307,7 +307,7 @@ BUNDLE_VERSION="$(get MARKETING_VERSION)"
 VERSION="$(get AAGEDAL_RELEASE_VERSION)"
 VERSION="${VERSION:-$BUNDLE_VERSION}"
 CHANNEL_ITEM=""
-if [[ "$VERSION" == *-beta.* ]]; then
+if [[ "$VERSION" == *-beta.* || "$VERSION" == *-rc.* ]]; then
   CHANNEL_ITEM="            <sparkle:channel>beta</sparkle:channel>"
 fi
 BUILD="$(get CURRENT_PROJECT_VERSION)"

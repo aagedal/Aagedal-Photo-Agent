@@ -375,11 +375,12 @@ The app uses [Sparkle](https://sparkle-project.org) for in-app auto-updates. Rel
 
 1. Bump `MARKETING_VERSION` and `CURRENT_PROJECT_VERSION` in the Xcode project.
    Keep the bundle version numeric (for example `3.0.0`). Set `AAGEDAL_RELEASE_VERSION`
-   to `3.0.0-beta.2` for a beta, or to the numeric version for a stable release.
-   Every beta and subsequent stable release must have a strictly increasing build.
-   Beta DMGs and archives use the full beta identity; generated appcast items carry
-   `sparkle:channel=beta`. Only beta installations opt into that channel; the eventual
-   stable release remains available to them through the default channel.
+   to `3.0.0-beta.2` for a beta, `3.0.0-rc.1` for a release candidate, or to the numeric
+   version for a stable release. Every prerelease and subsequent stable release must have a
+   strictly increasing build. Prerelease DMGs and archives use the full prerelease identity;
+   generated appcast items carry `sparkle:channel=beta`. Only beta and release-candidate
+   installations opt into that channel; the eventual stable release remains available to them
+   through the default channel.
 2. Add the release notes to `CHANGELOG.md`, including a concise `### Highlights` list for the Sparkle appcast.
    For 3.0.0, run `scripts/finalize_changelog.py --version 3.0.0 --date YYYY-MM-DD --draft docs/release/3.0.0-release-notes-draft.md`;
    it adds the dated section and rejects Highlights the appcast would show truncated or as raw markdown.
@@ -446,6 +447,6 @@ manifest against every present artifact; the required FFmpeg and c2patool binari
 
 The application's own source is published under GPL-3.0. SwiftMediaMetadata is resolved from its
 GPL-3.0 upstream repository at the version pinned in `Package.resolved` (currently
-[3.0.1](https://github.com/aagedal/SwiftMediaMetadata/tree/3.0.1)); the shipped license text, public
+[3.1.5](https://github.com/aagedal/SwiftMediaMetadata/tree/3.1.5)); the shipped license text, public
 table, and in-app label consistently identify GPL-3.0. See the
 [documentation-readiness validation](docs/documentation-readiness-validation-2026-08-25.md).

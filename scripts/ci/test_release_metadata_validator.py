@@ -94,6 +94,21 @@ sparkle:edSignature="{signature}" length="123" type="application/octet-stream" /
         self.assertEqual(settings.release_version, "3.0.0-beta.1")
         self.assertEqual(settings.version, "3.0.0")
 
+    def test_rc_metadata_and_published_channel_pass(self) -> None:
+        self.configure_beta("3.0.0-rc.1")
+        self.write_appcast(version="3.0.0-rc.1", build="738")
+        path = self.root / "appcast.xml"
+        path.write_text(path.read_text().replace("<item>", "<item><sparkle:channel>beta</sparkle:channel>"))
+        settings, _ = validator.validate(self.root)
+        self.assertEqual(settings.release_version, "3.0.0-rc.1")
+        self.assertEqual(settings.version, "3.0.0")
+
+    def test_rc_cannot_be_published_to_stable_channel(self) -> None:
+        self.configure_beta("3.0.0-rc.1")
+        self.write_appcast(version="3.0.0-rc.1", build="738")
+        with self.assertRaisesRegex(ValueError, "incorrect release channel"):
+            validator.validate(self.root)
+
     def test_stable_release_must_advance_published_beta_build(self) -> None:
         self.write_appcast(version="3.0.0-beta.1", build="738")
         path = self.root / "appcast.xml"
@@ -128,7 +143,15 @@ sparkle:edSignature="{signature}" length="123" type="application/octet-stream" /
             validator.validate(self.root)
 
     def test_malformed_beta_version_is_rejected(self) -> None:
-        for version in ("3.0.0-beta.0", "3.0.0-beta.01", "3.0.0-beta", "3.0.0-rc.1"):
+        for version in (
+            "3.0.0-beta.0",
+            "3.0.0-beta.01",
+            "3.0.0-beta",
+            "3.0.0-rc.0",
+            "3.0.0-rc.01",
+            "3.0.0-rc",
+            "3.0.0-alpha.1",
+        ):
             with self.subTest(version=version):
                 self.write_project(version="3.0.0", build="738")
                 self.configure_beta(version)

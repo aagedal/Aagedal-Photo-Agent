@@ -276,3 +276,14 @@ struct PreferencesSyncReEnablingTests {
         #expect(cloud.synchronizeCount == afterFirstPush)
     }
 }
+
+@Suite("Sparkle update channels")
+struct SparkleUpdateChannelTests {
+    @Test("beta and release-candidate builds opt into the beta channel; stable builds use default")
+    func allowedChannelsByReleaseVersion() {
+        #expect(SparkleUpdaterService.allowedChannels(forReleaseVersion: "3.0.0-beta.13") == ["beta"])
+        #expect(SparkleUpdaterService.allowedChannels(forReleaseVersion: "3.0.0-rc.1") == ["beta"])
+        #expect(SparkleUpdaterService.allowedChannels(forReleaseVersion: "3.0.0") == [])
+        #expect(SparkleUpdaterService.allowedChannels(forReleaseVersion: "") == [])
+    }
+}

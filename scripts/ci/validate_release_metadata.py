@@ -17,7 +17,7 @@ from urllib.parse import urlparse
 
 SPARKLE_NAMESPACE = "http://www.andymatuschak.org/xml-namespaces/sparkle"
 VERSION_PATTERN = re.compile(r"[0-9]+(?:\.[0-9]+){2}")
-RELEASE_VERSION_PATTERN = re.compile(r"[0-9]+(?:\.[0-9]+){2}(?:-beta\.[1-9][0-9]*)?")
+RELEASE_VERSION_PATTERN = re.compile(r"[0-9]+(?:\.[0-9]+){2}(?:-(?:beta|rc)\.[1-9][0-9]*)?")
 SOURCE_REVISION_PATTERN = re.compile(r"[0-9a-f]{40}")
 DEVELOPMENT_AURAFACE_PUBLIC_KEY = base64.b64decode(
     "1A0bQ1ZA4sVlGfHc3/jnRz9On108K+v/0xjnqMGGDDs=", validate=True
@@ -183,7 +183,8 @@ def validate_appcast(root: Path, settings: ReleaseSettings) -> int:
         require(build_text.isdigit() and int(build_text) > 0,
                 f"appcast item {short_version} has invalid build: {build_text}")
         channel = child_text(item, "channel")
-        require(channel == ("beta" if "-beta." in short_version else ""),
+        is_prerelease = "-beta." in short_version or "-rc." in short_version
+        require(channel == ("beta" if is_prerelease else ""),
                 f"appcast item {short_version} has incorrect release channel")
         build = int(build_text)
         require(short_version not in versions, f"appcast has duplicate version {short_version}")
@@ -236,7 +237,7 @@ def validate(root: Path, *, require_production_model_key: bool = False) -> tuple
     if settings.release_version != settings.version:
         info = plistlib.loads((root / "Aagedal Photo Agent/Info.plist").read_bytes())
         require(info.get("AagedalReleaseVersion") == "$(AAGEDAL_RELEASE_VERSION)",
-                "beta Info.plist must derive AagedalReleaseVersion from AAGEDAL_RELEASE_VERSION")
+                "prerelease Info.plist must derive AagedalReleaseVersion from AAGEDAL_RELEASE_VERSION")
     validate_changelog(root, settings)
     validate_security_policy(root, settings)
     item_count = validate_appcast(root, settings)

@@ -1734,8 +1734,8 @@
 				CODE_SIGN_ENTITLEMENTS = "Aagedal Photo Agent/Aagedal Photo Agent.entitlements";
 				CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
-				AAGEDAL_RELEASE_VERSION = "3.0.0-beta.13";
-				CURRENT_PROJECT_VERSION = 752;
+				AAGEDAL_RELEASE_VERSION = "3.0.0-rc.1";
+				CURRENT_PROJECT_VERSION = 753;
 				DEVELOPMENT_TEAM = 3R5QGG9DW6;
 				ENABLE_APP_SANDBOX = NO;
 				ENABLE_HARDENED_RUNTIME = YES;
@@ -1772,8 +1772,8 @@
 				CODE_SIGN_ENTITLEMENTS = "Aagedal Photo Agent/Aagedal Photo Agent.entitlements";
 				CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
-				AAGEDAL_RELEASE_VERSION = "3.0.0-beta.13";
-				CURRENT_PROJECT_VERSION = 752;
+				AAGEDAL_RELEASE_VERSION = "3.0.0-rc.1";
+				CURRENT_PROJECT_VERSION = 753;
 				DEVELOPMENT_TEAM = 3R5QGG9DW6;
 				ENABLE_APP_SANDBOX = NO;
 				ENABLE_HARDENED_RUNTIME = YES;
@@ -1957,7 +1957,7 @@
 			repositoryURL = "https://github.com/aagedal/SwiftMediaMetadata.git";
 			requirement = {
 				kind = upToNextMajorVersion;
-				minimumVersion = 3.0.1;
+				minimumVersion = 3.1.5;
 			};
 		};
 		8ED36A022F8CF03000FB9A33 /* XCRemoteSwiftPackageReference "Sparkle" */ = {

@@ -14,11 +14,11 @@ private final class SparkleFeedFallbackDelegate: NSObject, SPUUpdaterDelegate {
         self.backupFeedURL = backupFeedURL
     }
 
-    // Beta downloads opt in to subsequent betas and the eventual stable release.
-    // Stable installations continue to receive only the default channel.
+    // Beta and release-candidate downloads opt in to subsequent prereleases and the
+    // eventual stable release. Stable installations continue to receive only the default channel.
     func allowedChannels(for updater: SPUUpdater) -> Set<String> {
         let version = Bundle.main.object(forInfoDictionaryKey: "AagedalReleaseVersion") as? String ?? ""
-        return version.contains("-beta.") ? ["beta"] : []
+        return SparkleUpdaterService.allowedChannels(forReleaseVersion: version)
     }
 
     func feedURLString(for updater: SPUUpdater) -> String? {
@@ -103,6 +103,10 @@ final class SparkleUpdaterService: NSObject, ObservableObject {
 
     static var shouldStartUpdater: Bool {
         !isHomebrewInstall && hasValidPublicKey
+    }
+
+    nonisolated static func allowedChannels(forReleaseVersion version: String) -> Set<String> {
+        (version.contains("-beta.") || version.contains("-rc.")) ? ["beta"] : []
     }
 
     override init() {
