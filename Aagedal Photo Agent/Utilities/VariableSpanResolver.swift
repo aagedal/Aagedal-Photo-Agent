@@ -20,6 +20,10 @@ nonisolated struct VariableSpanResolutionContext: Sendable {
     var fieldAffixOverrides: [VariableAffixRule]? = nil
     /// Whether conditional prefixes/suffixes apply to this field (`true` for Description & Extended Description).
     var applyAffixes: Bool = true
+    /// Snapshot of normalized person name / synonym → title from Structured Person Shown.
+    var personTitles: [String: String] = [:]
+    /// List variable separator preferences from Settings.
+    var listSeparators: VariableListSeparatorSettings = .default
     /// Optional template name recorded on newly resolved spans for tooltip context.
     var templateName: String? = nil
     /// Reference timestamp for `{date}` and `span.resolvedAt`.
@@ -37,7 +41,7 @@ nonisolated struct VariableSpanResolver: Sendable {
 
     /// Matches every supported variable token in one pass.
     private static func makeTokenPattern() -> Regex<(Substring, Substring?)> {
-        /(?:\{(date|date:[^}]+|dateCreated|dateCreated:[^}]+|dateCaptured|dateCaptured:[^}]+|filename|initials|persons|keywords|voiceMemoTranscript|number|gps|gps:city|gps:country|latitude|longitude|field:[^}]+|seq|seq:\d+)\}|\(number\))/
+        /(?:\{(date|date:[^}]+|dateCreated|dateCreated:[^}]+|dateCaptured|dateCaptured:[^}]+|filename|initials|persons:titleFirst|persons:titleAfter|persons:title|persons|keywords|voiceMemoTranscript|number|gps|gps:city|gps:country|latitude|longitude|field:[^}]+|seq|seq:\d+)\}|\(number\))/
     }
 
     private let interpolator = PresetVariableInterpolator()
@@ -445,7 +449,9 @@ nonisolated struct VariableSpanResolver: Sendable {
             sequenceIndex: context.sequenceIndex,
             initials: context.initials,
             voiceMemoTranscriptContext: context.voiceMemoTranscriptContext,
-            replaceMissingVoiceMemoTranscriptWithEmpty: context.replaceMissingVoiceMemoTranscriptWithEmpty
+            replaceMissingVoiceMemoTranscriptWithEmpty: context.replaceMissingVoiceMemoTranscriptWithEmpty,
+            personTitles: context.personTitles,
+            listSeparators: context.listSeparators
         )
         return TokenResolution(value: value, keepLiteral: false, sourceCoordinate: nil)
     }

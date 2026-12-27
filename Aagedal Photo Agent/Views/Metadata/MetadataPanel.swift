@@ -375,6 +375,39 @@ struct MetadataPanel: View {
             },
             onEditQuickList: {
                 editingQuickList = .keywords
+            },
+            chipStructuredActionProvider: { keyword in
+                let _ = StructuredKeywordLibrary.shared.version
+                let _ = StructuredKeywordService.legacy.version
+                if let listID = StructuredKeywordLibrary.shared.editableListID(containingKeyword: keyword) {
+                    return MetadataChipStructuredAction(
+                        mode: .showInList,
+                        titleBadge: nil,
+                        helpText: "Show in Structured Keywords",
+                        accessibilityLabel: "Show \(keyword) in Structured Keywords",
+                        perform: {
+                            settingsViewModel.requestedDestination = .structuredKeywords(
+                                listID: listID,
+                                request: StructuredEditorNavigationRequest(action: .show(name: keyword))
+                            )
+                            openSettings()
+                        }
+                    )
+                } else {
+                    return MetadataChipStructuredAction(
+                        mode: .addToList,
+                        titleBadge: nil,
+                        helpText: "Add to Structured Keywords",
+                        accessibilityLabel: "Add \(keyword) to Structured Keywords",
+                        perform: {
+                            settingsViewModel.requestedDestination = .structuredKeywords(
+                                listID: StructuredKeywordLibraryDocument.legacyID,
+                                request: StructuredEditorNavigationRequest(action: .add(name: keyword))
+                            )
+                            openSettings()
+                        }
+                    )
+                }
             }
         )
         .sheet(isPresented: $showingStructuredKeywords) {
@@ -558,7 +591,38 @@ struct MetadataPanel: View {
                 onShowStructuredKeywords: {
                     showingStructuredPersonShown = true
                 },
-                structuredPickerHelp: "Open Structured Person Shown picker"
+                structuredPickerHelp: "Open Structured Person Shown picker",
+                chipStructuredActionProvider: { person in
+                    let service = StructuredKeywordService.personShown
+                    let _ = service.version
+                    if service.containsNameOrSynonym(person) {
+                        return MetadataChipStructuredAction(
+                            mode: .showInList,
+                            titleBadge: service.title(forName: person),
+                            helpText: "Show in Structured Person Shown",
+                            accessibilityLabel: "Show \(person) in Structured Person Shown",
+                            perform: {
+                                settingsViewModel.requestedDestination = .structuredPersonShown(
+                                    StructuredEditorNavigationRequest(action: .show(name: person))
+                                )
+                                openSettings()
+                            }
+                        )
+                    } else {
+                        return MetadataChipStructuredAction(
+                            mode: .addToList,
+                            titleBadge: nil,
+                            helpText: "Add to Structured Person Shown",
+                            accessibilityLabel: "Add \(person) to Structured Person Shown",
+                            perform: {
+                                settingsViewModel.requestedDestination = .structuredPersonShown(
+                                    StructuredEditorNavigationRequest(action: .add(name: person))
+                                )
+                                openSettings()
+                            }
+                        )
+                    }
+                }
             )
         }
         .sheet(isPresented: $showingStructuredPersonShown) {
@@ -574,7 +638,8 @@ struct MetadataPanel: View {
                 },
                 service: .personShown,
                 supportsRelatedKeywords: true,
-                searchPrompt: "Search names or alternate spellings…",
+                supportsTitles: true,
+                searchPrompt: "Search names, titles, or alternate spellings…",
                 emptyTitle: "No structured Person Shown file loaded",
                 emptySubtitle: "Build or import a name tree in Settings → Structured Person Shown."
             )
@@ -3513,6 +3578,19 @@ private struct MetadataRatingAndLabelRow: View {
     }
 }
 
+struct MetadataChipStructuredAction {
+    enum Mode {
+        case showInList
+        case addToList
+    }
+
+    let mode: Mode
+    let titleBadge: String?
+    let helpText: String
+    let accessibilityLabel: String
+    let perform: () -> Void
+}
+
 struct KeywordsEditorWithDiff: View {
     let label: String
     @Binding var keywords: [String]
@@ -3564,6 +3642,8 @@ struct KeywordsEditorWithDiff: View {
     /// When set, the overflow menu inside the quick-list popover gains an
     /// "Edit Quick List…" item. Caller is expected to present `KeywordListEditor`.
     var onEditQuickList: (() -> Void)? = nil
+    /// Optional structured-list lookup for each chip's popover (Show in List / Add to List + person title).
+    var chipStructuredActionProvider: ((String) -> MetadataChipStructuredAction?)? = nil
 
     @Environment(\.metadataEditorBuffers) private var editorBuffers
     @Environment(\.metadataEditorSelection) private var editorSelection
@@ -3652,6 +3732,7 @@ struct KeywordsEditorWithDiff: View {
                     MetadataKeywordChip(
                         text: keyword,
                         isFlagged: isFlagged,
+                        structuredAction: chipStructuredActionProvider?(keyword),
                         removeAccessibilityLabel: removeChipAccessibilityLabel(for: keyword),
                         onRemove: {
                             keywords.removeAll { $0 == keyword }
@@ -4010,11 +4091,22 @@ struct KeywordsEditorWithDiff: View {
 private struct MetadataKeywordChip: View {
     let text: String
     let isFlagged: Bool
+    var structuredAction: MetadataChipStructuredAction? = nil
     let removeAccessibilityLabel: String
     let onRemove: () -> Void
 
     @State private var isHovered = false
     @State private var isShowingPopover = false
+
+    private var chipHelpText: String {
+        let base: String
+        if let title = structuredAction?.titleBadge, !title.isEmpty {
+            base = "\(text), \(title)"
+        } else {
+            base = text
+        }
+        return isFlagged ? "\(base) — Not in approved list — click for options" : "\(base) — Click for options"
+    }
 
     var body: some View {
         HStack(spacing: 3) {
@@ -4028,7 +4120,7 @@ private struct MetadataKeywordChip: View {
                     .foregroundStyle(isFlagged ? Color.orange : Color.primary)
             }
             .buttonStyle(.plain)
-            .help(isFlagged ? "\(text) — Not in approved list — click to copy" : "\(text) — Click to copy")
+            .help(chipHelpText)
 
             Button(action: onRemove) {
                 Image(systemName: "xmark.circle.fill")
@@ -4061,40 +4153,70 @@ private struct MetadataKeywordChip: View {
         }
         .popover(isPresented: $isShowingPopover, arrowEdge: .bottom) {
             VStack(alignment: .leading, spacing: 8) {
-                Text(text)
-                    .font(.caption.weight(.medium))
-                    .textSelection(.enabled)
-                    .fixedSize(horizontal: false, vertical: true)
-                if isFlagged {
-                    Text("Not in approved list")
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(text)
+                        .font(.caption.weight(.medium))
+                        .textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if let title = structuredAction?.titleBadge, !title.isEmpty {
+                        HStack(spacing: 4) {
+                            Image(systemName: "person.text.rectangle")
+                                .font(.system(size: 9))
+                            Text(title)
+                                .textSelection(.enabled)
+                        }
                         .font(.caption2)
-                        .foregroundStyle(.orange)
+                        .foregroundStyle(Color.accentColor)
+                    }
+                    if isFlagged {
+                        Text("Not in approved list")
+                            .font(.caption2)
+                            .foregroundStyle(.orange)
+                    }
                 }
-                HStack(spacing: 8) {
+                HStack(spacing: 6) {
                     Button {
                         NSPasteboard.general.clearContents()
                         NSPasteboard.general.setString(text, forType: .string)
                         isShowingPopover = false
                     } label: {
-                        Label("Copy", systemImage: "doc.on.doc")
+                        Image(systemName: "doc.on.doc")
                             .font(.caption)
                     }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(.bordered)
                     .controlSize(.small)
+                    .help("Copy")
+                    .accessibilityLabel("Copy \(text)")
+
+                    if let structuredAction {
+                        Button {
+                            isShowingPopover = false
+                            structuredAction.perform()
+                        } label: {
+                            Image(systemName: structuredAction.mode == .showInList ? "list.bullet.indent" : "text.badge.plus")
+                                .font(.caption)
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                        .help(structuredAction.helpText)
+                        .accessibilityLabel(structuredAction.accessibilityLabel)
+                    }
 
                     Button(role: .destructive) {
                         isShowingPopover = false
                         onRemove()
                     } label: {
-                        Text("Remove")
+                        Image(systemName: "trash")
                             .font(.caption)
                     }
                     .buttonStyle(.bordered)
                     .controlSize(.small)
+                    .help("Remove")
+                    .accessibilityLabel(removeAccessibilityLabel)
                 }
             }
             .padding(10)
-            .frame(minWidth: 160, maxWidth: 320, alignment: .leading)
+            .frame(minWidth: 140, maxWidth: 320, alignment: .leading)
         }
     }
 }

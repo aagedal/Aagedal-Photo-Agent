@@ -4313,7 +4313,7 @@ final class MetadataViewModel {
         )
     }
 
-    private static let variablePattern = /(?:\{(date|date:[^}]+|dateCreated|dateCreated:[^}]+|dateCaptured|dateCaptured:[^}]+|filename|initials|persons|keywords|voiceMemoTranscript|number|gps|gps:city|gps:country|latitude|longitude|field:[^}]+|seq|seq:\d+)\}|\(number\))/
+    private static let variablePattern = /(?:\{(date|date:[^}]+|dateCreated|dateCreated:[^}]+|dateCaptured|dateCaptured:[^}]+|filename|initials|persons:titleFirst|persons:titleAfter|persons:title|persons|keywords|voiceMemoTranscript|number|gps|gps:city|gps:country|latitude|longitude|field:[^}]+|seq|seq:\d+)\}|\(number\))/
 
     /// Checks whether any text field, keyword, or person in editingMetadata contains variable placeholders.
     var hasVariables: Bool {
@@ -7165,6 +7165,7 @@ final class MetadataViewModel {
         visitedFields: Set<String>
     ) -> [UUID: VariableSpanStaleness] {
         let _ = variableAffixRulesVersion
+        let _ = StructuredKeywordService.personShown.version
         guard !visitedFields.contains(fieldKey) else { return [:] }
         let spans = trackedProvenanceSpans(for: fieldKey)
         guard !spans.isEmpty else { return [:] }
@@ -7191,6 +7192,7 @@ final class MetadataViewModel {
     /// True when any live tracked variable span on the loaded photo has newer underlying data.
     var hasAnyStaleProvenanceSpans: Bool {
         let _ = variableAffixRulesVersion
+        let _ = StructuredKeywordService.personShown.version
         guard selectedCount == 1, let prov = variableProvenance, prov.hasAnyLiveSpans else {
             return false
         }
@@ -7224,7 +7226,9 @@ final class MetadataViewModel {
             sportsNumber: nil,
             globalAffixes: applyAffixes ? options.globalAffixes : [],
             fieldAffixOverrides: nil,
-            applyAffixes: applyAffixes
+            applyAffixes: applyAffixes,
+            personTitles: options.personTitles,
+            listSeparators: options.listSeparators
         )
     }
 
@@ -7523,6 +7527,12 @@ final class MetadataViewModel {
                 self.variableAffixRulesVersion &+= 1
             }
         }
+        let separatorTask = Task { @MainActor [weak self] in
+            for await _ in NotificationCenter.default.notifications(named: VariableListSeparatorSettingsStore.settingsDidChangeNotification) {
+                guard let self else { break }
+                self.variableAffixRulesVersion &+= 1
+            }
+        }
         let transcriptTask = Task { @MainActor [weak self] in
             for await notification in NotificationCenter.default.notifications(named: MetadataSidecarService.voiceMemoTranscriptDidChange) {
                 guard let self else { break }
@@ -7536,7 +7546,7 @@ final class MetadataViewModel {
                 self.refreshVoiceMemoTranscriptContextForProvenance(imageURL: activeURL)
             }
         }
-        provenanceObserverTasks = [affixTask, transcriptTask]
+        provenanceObserverTasks = [affixTask, separatorTask, transcriptTask]
     }
 
     private func refreshVoiceMemoTranscriptContextForProvenance(imageURL: URL) {

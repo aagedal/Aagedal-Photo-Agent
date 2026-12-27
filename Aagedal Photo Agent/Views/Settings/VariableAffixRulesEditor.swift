@@ -242,6 +242,9 @@ struct VariableAffixRulesEditor: View {
     private static func sampleValue(for token: String) -> String {
         switch VariableAffixRule.canonicalToken(token) {
         case "{persons}": return "Ada Nilsen"
+        case "{persons:title}": return "statsminister"
+        case "{persons:titleFirst}": return "statsminister Jonas Gahr Støre"
+        case "{persons:titleAfter}": return "Jonas Gahr Støre, statsminister"
         case "{field:city}", "{gps:city}": return "Oslo"
         case "{field:country}", "{gps:country}": return "Norway"
         case "{field:event}": return "Press Conference"

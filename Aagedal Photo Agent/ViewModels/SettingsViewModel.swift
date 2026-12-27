@@ -264,12 +264,29 @@ nonisolated enum DevelopSlider: String, CaseIterable, Identifiable, Sendable {
 }
 
 
+nonisolated struct StructuredEditorNavigationRequest: Equatable, Sendable {
+    enum Action: Equatable, Sendable {
+        case show(name: String)
+        case add(name: String)
+    }
+
+    let id: UUID
+    let action: Action
+
+    init(id: UUID = UUID(), action: Action) {
+        self.id = id
+        self.action = action
+    }
+}
+
 nonisolated enum SettingsDestination: Equatable, Sendable {
     case general
     case metadata
     case metadataFields
     case metadataTemplates
     case developTemplates
+    case structuredPersonShown(StructuredEditorNavigationRequest?)
+    case structuredKeywords(listID: String?, request: StructuredEditorNavigationRequest?)
     case transcription
     case descriptionAssistant
     case descriptionModels
@@ -428,6 +445,10 @@ final class SettingsViewModel {
     @ObservationIgnored nonisolated(unsafe) private var preferencesSyncObserver: NSObjectProtocol?
     /// Ephemeral navigation request consumed by the app's Settings scene.
     var requestedDestination: SettingsDestination? = nil
+    /// Pending deep-link actions delivered to embedded structured list editors after load.
+    var pendingStructuredPersonShownRequest: StructuredEditorNavigationRequest? = nil
+    var pendingStructuredKeywordsListID: String? = nil
+    var pendingStructuredKeywordsRequest: StructuredEditorNavigationRequest? = nil
     var rawRenderAsHDR: Bool {
         didSet { persist(rawRenderAsHDR, forKey: UserDefaultsKeys.rawRenderAsHDR) }
     }

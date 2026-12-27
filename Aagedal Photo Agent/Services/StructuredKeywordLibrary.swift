@@ -154,6 +154,45 @@ final class StructuredKeywordLibrary {
         return groups
     }
 
+    /// Returns the ID of the first editable structured keyword list ("My Keywords" or a custom
+    /// list) containing a keyword node or synonym matching `name` case-insensitively.
+    /// Read-only reference lists such as IPTC Media Topics are intentionally excluded.
+    func editableListID(containingKeyword name: String) -> String? {
+        let needle = name.trimmingCharacters(in: .whitespacesAndNewlines)
+            .precomposedStringWithCanonicalMapping
+            .lowercased()
+        guard !needle.isEmpty else { return nil }
+        if StructuredKeywordService.legacy.containsNameOrSynonym(name) {
+            return StructuredKeywordLibraryDocument.legacyID
+        }
+        func treeContains(_ nodes: [StructuredKeyword]) -> Bool {
+            for node in nodes {
+                if node.isKeyword {
+                    if node.name.trimmingCharacters(in: .whitespacesAndNewlines)
+                        .precomposedStringWithCanonicalMapping
+                        .lowercased() == needle {
+                        return true
+                    }
+                    if node.synonyms.contains(where: {
+                        $0.trimmingCharacters(in: .whitespacesAndNewlines)
+                            .precomposedStringWithCanonicalMapping
+                            .lowercased() == needle
+                    }) {
+                        return true
+                    }
+                }
+                if treeContains(node.children) { return true }
+            }
+            return false
+        }
+        for list in document.lists {
+            if let roots = customRoots[list.id], treeContains(roots) {
+                return list.id
+            }
+        }
+        return nil
+    }
+
     /// Group container ID of the IPTC Media Topics tree in `roots(including:)`.
     nonisolated static let iptcGroupID = UUID(uuidString: "00000000-0000-0000-0000-000000000001")!
 

@@ -32,12 +32,18 @@ struct StructuredKeywordEditor: View {
     var exportFilename: String = "Structured Keywords.txt"
     /// Enables `#keyword` side payload editing for Person Shown trees.
     var supportsRelatedKeywords: Bool = false
+    /// Enables `@title` role/title editing for Person Shown trees.
+    var supportsTitles: Bool = false
     /// When true, renders directly inside a Settings pane (no modal sheet sizing or dismiss on Save/Cancel).
     var isEmbedded: Bool = false
     /// Bumped by an embedded host when the underlying list is externally imported or cleared.
     var reloadTrigger: Int = 0
     /// Notifies an embedded host whenever the dirty state changes.
     var onUnsavedChangesChanged: ((Bool) -> Void)? = nil
+    /// Optional deep-link request to reveal or add an entry once the tree is loaded.
+    var navigationRequest: StructuredEditorNavigationRequest? = nil
+    /// Called once `navigationRequest` has been handled so it is not replayed on reload.
+    var onConsumeNavigationRequest: (() -> Void)? = nil
 
     private var leafNounLower: String { leafNoun.lowercased() }
 
@@ -46,8 +52,10 @@ struct StructuredKeywordEditor: View {
     @State private var expandedIDs: Set<UUID> = []
     @State private var focusedID: UUID?
     @State private var renamingID: UUID?
+    @State private var titlePopoverFor: UUID?
     @State private var synonymPopoverFor: UUID?
     @State private var relatedKeywordsPopoverFor: UUID?
+    @State private var scrollRequestID: Int = 0
     @State private var feedback: String?
     @State private var saveTask: Task<Void, Never>?
     @State private var isSaving = false
@@ -103,6 +111,10 @@ struct StructuredKeywordEditor: View {
             load()
             feedback = initialTree == nil ? service.loadError : nil
             isLoading = false
+            applyPendingNavigationRequestIfReady()
+        }
+        .onChange(of: navigationRequest?.id) { _, _ in
+            applyPendingNavigationRequestIfReady()
         }
         .onChange(of: hasUnsavedChanges) { _, dirty in
             onUnsavedChangesChanged?(dirty)
@@ -168,6 +180,15 @@ struct StructuredKeywordEditor: View {
             .onChange(of: focusedID) { _, newValue in
                 if let newValue {
                     withAnimation(.linear(duration: 0.1)) { proxy.scrollTo(newValue, anchor: .center) }
+                }
+            }
+            .onChange(of: scrollRequestID) { _, _ in
+                if let targetID = focusedID {
+                    DispatchQueue.main.async {
+                        withAnimation(.linear(duration: 0.15)) {
+                            proxy.scrollTo(targetID, anchor: .center)
+                        }
+                    }
                 }
             }
             .onKeyPress(.upArrow) { moveFocus(by: -1) }
@@ -341,6 +362,45 @@ struct StructuredKeywordEditor: View {
                     .onTapGesture(count: 2) { startRename(node) }
             }
 
+            // Title badge (Person Shown)
+            if supportsTitles, !node.isContainer {
+                if let personTitle = node.title, !personTitle.isEmpty {
+                    Button {
+                        titlePopoverFor = node.id
+                    } label: {
+                        HStack(spacing: 3) {
+                            Image(systemName: "person.text.rectangle")
+                                .font(.system(size: 9))
+                            Text(personTitle)
+                                .lineLimit(1)
+                                .truncationMode(.tail)
+                        }
+                        .font(.caption2)
+                        .foregroundStyle(Color.accentColor)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 1)
+                        .background(Color.accentColor.opacity(0.12), in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .help("Title: \(personTitle) — click to edit")
+                    .accessibilityLabel("Edit title \(personTitle) for \(node.name)")
+                } else if isFocused && !isRenaming {
+                    Button {
+                        titlePopoverFor = node.id
+                    } label: {
+                        Text("+ title")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 1)
+                            .background(.secondary.opacity(0.12), in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .help("Add an optional title for \(node.name)")
+                    .accessibilityLabel("Add title for \(node.name)")
+                }
+            }
+
             // Synonym summary
             if !node.synonyms.isEmpty {
                 Button {
@@ -381,6 +441,12 @@ struct StructuredKeywordEditor: View {
             focusedID = node.id
         }
         .popover(isPresented: Binding(
+            get: { titlePopoverFor == node.id },
+            set: { if !$0 { titlePopoverFor = nil } }
+        )) {
+            TitleEditorPopover(node: node, onMutated: markMutated)
+        }
+        .popover(isPresented: Binding(
             get: { synonymPopoverFor == node.id },
             set: { if !$0 { synonymPopoverFor = nil } }
         )) {
@@ -415,6 +481,11 @@ struct StructuredKeywordEditor: View {
     @ViewBuilder
     private func rowMenu(for node: EditableStructuredKeyword) -> some View {
         Button("Rename") { startRename(node) }
+        if supportsTitles, !node.isContainer {
+            Button(node.title == nil ? "Set Title…" : "Edit Title…") {
+                titlePopoverFor = node.id
+            }
+        }
         Button("Add Synonym…") { synonymPopoverFor = node.id }
         if supportsRelatedKeywords {
             Button("Add Related Keyword…") { relatedKeywordsPopoverFor = node.id }
@@ -736,6 +807,75 @@ struct StructuredKeywordEditor: View {
         return nil
     }
 
+    private func findNode(matchingNameOrSynonym name: String, in node: EditableStructuredKeyword) -> EditableStructuredKeyword? {
+        let needle = name.trimmingCharacters(in: .whitespacesAndNewlines)
+            .precomposedStringWithCanonicalMapping
+            .lowercased()
+        guard !needle.isEmpty else { return nil }
+        func walk(_ current: EditableStructuredKeyword) -> EditableStructuredKeyword? {
+            if current !== root, current.isKeyword {
+                let canonicalName = current.name.trimmingCharacters(in: .whitespacesAndNewlines)
+                    .precomposedStringWithCanonicalMapping
+                    .lowercased()
+                if canonicalName == needle { return current }
+                if current.synonyms.contains(where: {
+                    $0.trimmingCharacters(in: .whitespacesAndNewlines)
+                        .precomposedStringWithCanonicalMapping
+                        .lowercased() == needle
+                }) {
+                    return current
+                }
+            }
+            for child in current.children {
+                if let hit = walk(child) { return hit }
+            }
+            return nil
+        }
+        return walk(node)
+    }
+
+    private func expandAncestors(of node: EditableStructuredKeyword) {
+        var current = node.parent
+        while let ancestor = current, ancestor !== root {
+            expandedIDs.insert(ancestor.id)
+            current = ancestor.parent
+        }
+    }
+
+    private func applyPendingNavigationRequestIfReady() {
+        guard !isLoading, let request = navigationRequest else { return }
+        onConsumeNavigationRequest?()
+        switch request.action {
+        case .show(let name):
+            if let match = findNode(matchingNameOrSynonym: name, in: root) {
+                expandAncestors(of: match)
+                renamingID = nil
+                focusedID = match.id
+                scrollRequestID &+= 1
+            } else {
+                feedback = "\"\(name)\" was not found in this list."
+            }
+        case .add(let name):
+            let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { return }
+            if let existing = findNode(matchingNameOrSynonym: trimmed, in: root) {
+                expandAncestors(of: existing)
+                renamingID = nil
+                focusedID = existing.id
+                scrollRequestID &+= 1
+                feedback = "\"\(trimmed)\" is already in this list."
+            } else {
+                let added = EditableStructuredKeyword(name: trimmed, kind: .keyword, parent: root)
+                root.children.append(added)
+                renamingID = nil
+                focusedID = added.id
+                scrollRequestID &+= 1
+                markMutated()
+                feedback = "Added \"\(trimmed)\" — review and Save to commit."
+            }
+        }
+    }
+
     // MARK: - Load / Save / Import / Export
 
     private func load() {
@@ -789,10 +929,12 @@ struct StructuredKeywordEditor: View {
         let name = node.name.trimmingCharacters(in: .whitespacesAndNewlines)
         let cleanedChildren = node.children.compactMap { strip($0) }
         if name.isEmpty && cleanedChildren.isEmpty { return nil }
+        let trimmedTitle = node.title?.trimmingCharacters(in: .whitespacesAndNewlines)
         return StructuredKeyword(
             id: node.id,
             name: name,
             kind: node.kind,
+            title: (trimmedTitle?.isEmpty == false) ? trimmedTitle : nil,
             synonyms: node.synonyms.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty },
             relatedKeywords: node.relatedKeywords.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty },
             children: cleanedChildren
@@ -877,6 +1019,60 @@ struct StructuredKeywordEditor: View {
                 feedback = "Export failed: \(error.localizedDescription)"
             }
         }
+    }
+}
+
+// MARK: - Title editor popover
+
+private struct TitleEditorPopover: View {
+    @Environment(\.dismiss) private var dismiss
+    let node: EditableStructuredKeyword
+    var onMutated: () -> Void = {}
+    @State private var draftTitle: String = ""
+    @FocusState private var fieldFocused: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Title for \"\(node.name.isEmpty ? "(unnamed)" : node.name)\"")
+                .font(.headline)
+            Text("Optional role or job title used by {persons:title}, {persons:titleFirst}, and {persons:titleAfter}.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            TextField("e.g. statsminister", text: $draftTitle)
+                .textFieldStyle(.roundedBorder)
+                .focused($fieldFocused)
+                .onSubmit { commit() }
+            HStack {
+                if node.title != nil || !draftTitle.isEmpty {
+                    Button("Clear", role: .destructive) {
+                        draftTitle = ""
+                        commit()
+                    }
+                    .controlSize(.small)
+                }
+                Spacer()
+                Button("Done") { commit() }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
+            }
+        }
+        .padding(12)
+        .frame(width: 280)
+        .onAppear {
+            draftTitle = node.title ?? ""
+            fieldFocused = true
+        }
+    }
+
+    private func commit() {
+        let trimmed = draftTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        let normalized: String? = trimmed.isEmpty ? nil : trimmed
+        if node.title != normalized {
+            node.title = normalized
+            onMutated()
+        }
+        dismiss()
     }
 }
 

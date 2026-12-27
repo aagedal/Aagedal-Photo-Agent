@@ -156,7 +156,8 @@ struct MissionEditorPanelView: View {
                 },
                 service: .personShown,
                 supportsRelatedKeywords: false,
-                searchPrompt: "Search people, categories, or alternate spellings…",
+                supportsTitles: true,
+                searchPrompt: "Search people, titles, categories, or alternate spellings…",
                 emptyTitle: "No structured Person Shown file loaded",
                 emptySubtitle: "Build or import a name tree in Settings → Structured Person Shown."
             )

@@ -199,6 +199,7 @@ nonisolated enum UserDefaultsKeys {
     static let addJobIdToKeywords = "addJobIdToKeywords"
     static let creatorInitials = "creatorInitials"
     static let variableAffixRules = "variableAffixRules"
+    static let variableListSeparators = "variableListSeparators"
     static let showMetadataVariableProvenance = "showMetadataVariableProvenance"
 
     // MARK: - Caption Code Replacement

@@ -4,6 +4,20 @@ nonisolated struct PresetVariableInterpolator: Sendable {
     /// Resolves city and country for a coordinate; nil leaves the place tokens unresolved.
     typealias PlaceLookup = @Sendable (Double, Double) async -> (city: String, country: String)?
 
+    /// Optional snapshot of normalized person name (or synonym) → title from Structured Person Shown.
+    var personTitles: [String: String]
+    /// Separator rules for list variables (`{persons}`, `{persons:title}`, `{persons:titleFirst}`,
+    /// `{persons:titleAfter}`, `{keywords}`).
+    var listSeparators: VariableListSeparatorSettings
+
+    init(
+        personTitles: [String: String] = [:],
+        listSeparators: VariableListSeparatorSettings = .default
+    ) {
+        self.personTitles = personTitles
+        self.listSeparators = listSeparators
+    }
+
     private static let gpsCityToken = "{gps:city}"
     private static let gpsCountryToken = "{gps:country}"
 
@@ -132,8 +146,11 @@ nonisolated struct PresetVariableInterpolator: Sendable {
     ///   Friendly aliases are also supported: `YYYYMMDD`, `DDMMYYYY`, `YYYY-MM-DD`, `DD-MM-YYYY`.
     /// - `{filename}` — filename of the target image (without extension)
     /// - `{initials}` — the user's initials from Settings (empty if unset)
-    /// - `{persons}` — comma-separated list of Person Shown names
-    /// - `{keywords}` — comma-separated list of keywords
+    /// - `{persons}` — formatted list of Person Shown names
+    /// - `{persons:title}` — formatted list of titles from Structured Person Shown (untitled people skipped)
+    /// - `{persons:titleFirst}` — formatted list with title before each name (e.g., "statsminister Jonas Gahr Støre")
+    /// - `{persons:titleAfter}` — formatted list with title after each name (e.g., "Jonas Gahr Støre, statsminister")
+    /// - `{keywords}` — formatted list of keywords
     /// - `{gps}` — latitude and longitude in decimal degrees (six decimal places)
     /// - `{latitude}` / `{longitude}` — individual decimal-degree GPS coordinates
     /// - `{gps:city}` / `{gps:country}` — reverse-geocoded place names
@@ -149,7 +166,9 @@ nonisolated struct PresetVariableInterpolator: Sendable {
         sequenceIndex: Int = 1,
         initials: String = "",
         voiceMemoTranscriptContext: VoiceMemoTranscriptVariableContext? = nil,
-        replaceMissingVoiceMemoTranscriptWithEmpty: Bool = false
+        replaceMissingVoiceMemoTranscriptWithEmpty: Bool = false,
+        personTitles: [String: String]? = nil,
+        listSeparators: VariableListSeparatorSettings? = nil
     ) -> String {
         resolve(
             template,
@@ -159,6 +178,8 @@ nonisolated struct PresetVariableInterpolator: Sendable {
             initials: initials,
             voiceMemoTranscriptContext: voiceMemoTranscriptContext,
             replaceMissingVoiceMemoTranscriptWithEmpty: replaceMissingVoiceMemoTranscriptWithEmpty,
+            personTitles: personTitles ?? self.personTitles,
+            listSeparators: listSeparators ?? self.listSeparators,
             visitedFields: [],
             fieldBudget: FieldExpansionBudget()
         )
@@ -191,6 +212,8 @@ nonisolated struct PresetVariableInterpolator: Sendable {
         initials: String,
         voiceMemoTranscriptContext: VoiceMemoTranscriptVariableContext?,
         replaceMissingVoiceMemoTranscriptWithEmpty: Bool,
+        personTitles: [String: String],
+        listSeparators: VariableListSeparatorSettings,
         visitedFields: Set<String>,
         fieldBudget: FieldExpansionBudget
     ) -> String {
@@ -213,19 +236,34 @@ nonisolated struct PresetVariableInterpolator: Sendable {
         // {seq} and {seq:N}
         result = resolveSequence(in: result, index: sequenceIndex)
 
-        // {persons} shorthand
+        // {persons}, {persons:title}, {persons:titleFirst}, {persons:titleAfter}, {keywords}
         if let metadata = existingMetadata {
             result = result.replacingOccurrences(
+                of: "{persons:titleFirst}",
+                with: listSeparators.formatPersonsTitleFirst(metadata.personShown, titlesByNormalizedName: personTitles)
+            )
+            result = result.replacingOccurrences(
+                of: "{persons:titleAfter}",
+                with: listSeparators.formatPersonsTitleAfter(metadata.personShown, titlesByNormalizedName: personTitles)
+            )
+            result = result.replacingOccurrences(
+                of: "{persons:title}",
+                with: listSeparators.formatPersonTitles(metadata.personShown, titlesByNormalizedName: personTitles)
+            )
+            result = result.replacingOccurrences(
                 of: "{persons}",
-                with: metadata.personShown.joined(separator: ", ")
+                with: listSeparators.formatPersons(metadata.personShown)
             )
             // {keywords} shorthand
             result = result.replacingOccurrences(
                 of: "{keywords}",
-                with: metadata.keywords.joined(separator: ", ")
+                with: listSeparators.formatKeywords(metadata.keywords)
             )
             result = resolveGPS(in: result, metadata: metadata)
         } else {
+            result = result.replacingOccurrences(of: "{persons:titleFirst}", with: "")
+            result = result.replacingOccurrences(of: "{persons:titleAfter}", with: "")
+            result = result.replacingOccurrences(of: "{persons:title}", with: "")
             result = result.replacingOccurrences(of: "{persons}", with: "")
             result = result.replacingOccurrences(of: "{keywords}", with: "")
             result = result.replacingOccurrences(of: "{gps}", with: "")
@@ -242,6 +280,8 @@ nonisolated struct PresetVariableInterpolator: Sendable {
             initials: initials,
             voiceMemoTranscriptContext: voiceMemoTranscriptContext,
             replaceMissingVoiceMemoTranscriptWithEmpty: replaceMissingVoiceMemoTranscriptWithEmpty,
+            personTitles: personTitles,
+            listSeparators: listSeparators,
             visitedFields: visitedFields,
             fieldBudget: fieldBudget
         )
@@ -380,6 +420,8 @@ nonisolated struct PresetVariableInterpolator: Sendable {
         initials: String,
         voiceMemoTranscriptContext: VoiceMemoTranscriptVariableContext?,
         replaceMissingVoiceMemoTranscriptWithEmpty: Bool,
+        personTitles: [String: String],
+        listSeparators: VariableListSeparatorSettings,
         visitedFields: Set<String>,
         fieldBudget: FieldExpansionBudget
     ) -> String {
@@ -392,7 +434,7 @@ nonisolated struct PresetVariableInterpolator: Sendable {
             // Every occurrence of a token is replaced at once; a repeat has nothing left to do.
             guard handledTokens.insert(token).inserted else { continue }
             let fieldName = String(match.1)
-            let rawValue = fieldValue(for: fieldName, from: metadata)
+            let rawValue = fieldValue(for: fieldName, from: metadata, listSeparators: listSeparators)
             var value = rawValue
             // A referenced field may itself contain variables (e.g. event =
             // "{date}", or another {field:…}). Resolve them recursively, keyed
@@ -408,6 +450,8 @@ nonisolated struct PresetVariableInterpolator: Sendable {
                     initials: initials,
                     voiceMemoTranscriptContext: voiceMemoTranscriptContext,
                     replaceMissingVoiceMemoTranscriptWithEmpty: replaceMissingVoiceMemoTranscriptWithEmpty,
+                    personTitles: personTitles,
+                    listSeparators: listSeparators,
                     visitedFields: visitedFields.union([key]),
                     fieldBudget: fieldBudget
                 )
@@ -431,7 +475,11 @@ nonisolated struct PresetVariableInterpolator: Sendable {
     }
 
     /// Matches field by key or display label, case-insensitive.
-    private func fieldValue(for name: String, from metadata: IPTCMetadata?) -> String {
+    private func fieldValue(
+        for name: String,
+        from metadata: IPTCMetadata?,
+        listSeparators: VariableListSeparatorSettings
+    ) -> String {
         guard let metadata else { return "" }
 
         // Build a lookup that accepts both keys and labels
@@ -441,8 +489,8 @@ nonisolated struct PresetVariableInterpolator: Sendable {
         case "title": return metadata.title ?? ""
         case "description": return metadata.description ?? ""
         case "extendeddescription": return metadata.extendedDescription ?? ""
-        case "keywords": return metadata.keywords.joined(separator: ", ")
-        case "personshown", "persons": return metadata.personShown.joined(separator: ", ")
+        case "keywords": return listSeparators.formatKeywords(metadata.keywords)
+        case "personshown", "persons": return listSeparators.formatPersons(metadata.personShown)
         case "organisationshownname", "organisationsshownnames":
             return metadata.organisationsShownNames.joined(separator: ", ")
         case "organisationshowncode", "organisationsshowncodes":

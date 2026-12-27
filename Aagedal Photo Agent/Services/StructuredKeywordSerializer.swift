@@ -27,6 +27,9 @@ enum StructuredKeywordSerializer {
         lines.append(indent + header)
 
         let childIndent = String(repeating: "\t", count: depth + 1)
+        if let title = node.title?.trimmingCharacters(in: .whitespacesAndNewlines), !title.isEmpty {
+            lines.append(childIndent + "@\(title)")
+        }
         for synonym in node.synonyms {
             lines.append(childIndent + "{\(synonym)}")
         }
@@ -39,8 +42,8 @@ enum StructuredKeywordSerializer {
     }
 
     /// A keyword whose name starts with a line marker (`#` related keyword, `{` synonym,
-    /// `[` container) or the escape itself is written with a leading backslash, so a node
-    /// such as `#MeToo` reloads as a keyword instead of becoming its parent's related keyword.
+    /// `[` container, `@` title) or the escape itself is written with a leading backslash,
+    /// so a node such as `#MeToo` or `@handle` reloads as a keyword.
     static func escapedKeywordName(_ name: String) -> String {
         guard let first = name.first, StructuredKeywordParser.escapableLeadingCharacters.contains(first) else {
             return name

@@ -132,13 +132,31 @@ enum VariableCatalog {
     VariableDefinition(
         variable: "{persons}",
         category: "Shortcuts",
-        description: "Comma-separated list of all Person Shown names. Reads from the current editing state, so names entered before applying the preset are included.",
-        example: "John Doe, Jane Smith"
+        description: "Formatted list of all Person Shown names using your list separator settings. Reads from the current editing state.",
+        example: "Jonas Gahr Støre, Jørgen Oksvold"
+    ),
+    VariableDefinition(
+        variable: "{persons:title}",
+        category: "Shortcuts",
+        description: "Titles only from Structured Person Shown (without person names). People without a title are skipped.",
+        example: "statsminister, innsatsleder"
+    ),
+    VariableDefinition(
+        variable: "{persons:titleFirst}",
+        category: "Shortcuts",
+        description: "Person Shown names with each person's optional title from Structured Person Shown placed before the name.",
+        example: "statsminister Jonas Gahr Støre, innsatsleder Jørgen Oksvold"
+    ),
+    VariableDefinition(
+        variable: "{persons:titleAfter}",
+        category: "Shortcuts",
+        description: "Person Shown names with each person's optional title placed after the name (semicolon-separated by default; customizable in Settings → Metadata → Variables).",
+        example: "Jonas Gahr Støre, statsminister; Jørgen Oksvold, innsatsleder"
     ),
     VariableDefinition(
         variable: "{keywords}",
         category: "Shortcuts",
-        description: "Comma-separated list of all keywords from the current editing state.",
+        description: "Formatted list of all keywords from the current editing state using your list separator settings.",
         example: "landscape, sunset, mountains"
     ),
     VariableDefinition(

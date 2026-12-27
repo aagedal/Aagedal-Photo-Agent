@@ -1213,7 +1213,10 @@ struct FTPUploadView: View {
     }
 
     private func processVariables(for files: [URL]) async -> [SidecarOnlyVariableWriteOutcome] {
-        let interpolator = PresetVariableInterpolator()
+        let interpolator = PresetVariableInterpolator(
+            personTitles: StructuredKeywordService.personShown.allTitlesByNormalizedName(),
+            listSeparators: VariableListSeparatorSettingsStore.load()
+        )
         let writeModes = ImportMetadataWriteModes.current
         let boundary = DescriptiveMetadataWriteBoundary(writeEngine: writeEngine)
         let initials = AppDefaults.store.string(forKey: UserDefaultsKeys.creatorInitials) ?? ""

@@ -358,6 +358,8 @@ final class TemplateViewModel {
         existingMetadata: IPTCMetadata? = nil,
         voiceMemoTranscriptContext: VoiceMemoTranscriptVariableContext? = nil
     ) -> [String: String] {
+        let personTitles = StructuredKeywordService.personShown.allTitlesByNormalizedName()
+        let listSeparators = VariableListSeparatorSettingsStore.load()
         var result: [String: String] = [:]
         for field in template.fields {
             // Structured supplier JSON is an atomic typed payload. Its object braces are not
@@ -368,7 +370,9 @@ final class TemplateViewModel {
                     field.templateValue,
                     filename: filename,
                     existingMetadata: existingMetadata,
-                    voiceMemoTranscriptContext: voiceMemoTranscriptContext
+                    voiceMemoTranscriptContext: voiceMemoTranscriptContext,
+                    personTitles: personTitles,
+                    listSeparators: listSeparators
                 )
             result[field.fieldKey] = resolved
         }

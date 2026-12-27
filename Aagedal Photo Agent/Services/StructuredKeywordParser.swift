@@ -95,6 +95,13 @@ enum StructuredKeywordParser {
                 return
             }
 
+            if let title = extractTitle(trimmed) {
+                if depth >= 1, depth < stack.count {
+                    stack[depth].title = title
+                }
+                return
+            }
+
             // Trim the stack so its top is the parent for this node. For a node at
             // file-depth D, parent is the entry at stack[D] (file-depth D - 1).
             while stack.count > depth + 1 {
@@ -162,10 +169,16 @@ enum StructuredKeywordParser {
 
     /// Leading characters that mark a non-keyword line; a keyword starting with one is escaped
     /// with a backslash by `StructuredKeywordSerializer`.
-    static let escapableLeadingCharacters: Set<Character> = ["#", "{", "[", "\\"]
+    static let escapableLeadingCharacters: Set<Character> = ["#", "{", "[", "@", "\\"]
 
     private static func extractRelatedKeyword(_ s: String) -> String? {
         guard s.hasPrefix("#"), s.count >= 2 else { return nil }
+        let inner = s.dropFirst().trimmingCharacters(in: .whitespacesAndNewlines)
+        return inner.isEmpty ? nil : inner
+    }
+
+    private static func extractTitle(_ s: String) -> String? {
+        guard s.hasPrefix("@"), s.count >= 2 else { return nil }
         let inner = s.dropFirst().trimmingCharacters(in: .whitespacesAndNewlines)
         return inner.isEmpty ? nil : inner
     }
@@ -179,6 +192,7 @@ enum StructuredKeywordParser {
     private final class Builder {
         let name: String
         let kind: StructuredKeyword.Kind
+        var title: String?
         var synonyms: [String] = []
         var relatedKeywords: [String] = []
         var children: [Builder] = []
@@ -192,6 +206,7 @@ enum StructuredKeywordParser {
             StructuredKeyword(
                 name: name,
                 kind: kind,
+                title: title,
                 synonyms: synonyms,
                 relatedKeywords: relatedKeywords,
                 children: children.map { $0.freeze() }
