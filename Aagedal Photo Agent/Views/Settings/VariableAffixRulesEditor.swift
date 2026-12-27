@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// Reusable editor for per-variable conditional non-empty prefixes and suffixes.
-/// Used both in Settings → Metadata → Variable Processing (global defaults) and
+/// Used both in Settings → Metadata → Variables (global defaults) and
 /// optionally per-field inside TemplateEditorView (Description / Extended Description overrides).
 struct VariableAffixRulesEditor: View {
     @Binding var rules: [VariableAffixRule]
@@ -16,45 +16,88 @@ struct VariableAffixRulesEditor: View {
         }
     }
 
+    private var additionalCatalogGroups: [(category: String, tokens: [String])] {
+        let existing = Set(rules.map(\.canonicalToken))
+        let suggested = Set(VariableAffixSettingsStore.suggestedTokens.map(VariableAffixRule.canonicalToken))
+        return VariableCatalog.grouped.compactMap { group in
+            let tokens = group.items
+                .map(\.variable)
+                .filter { token in
+                    let canonical = VariableAffixRule.canonicalToken(token)
+                    return !existing.contains(canonical) && !suggested.contains(canonical)
+                }
+            return tokens.isEmpty ? nil : (group.category, tokens)
+        }
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 10) {
             Text(
                 isOverrideMode
-                    ? "Override global conditional prefixes/suffixes for this template field. Disable a rule here to suppress a global rule."
+                    ? "Override global conditional prefixes/suffixes for this template field. Uncheck a rule to suppress the global rule here."
                     : "Added around a variable in Description and Extended Description only when the variable resolves to a non-empty value."
             )
             .font(.caption)
             .foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
 
             if rules.isEmpty {
                 Text(
                     isOverrideMode
-                        ? "No field-specific overrides. Global Variable Processing rules apply."
+                        ? "No field-specific overrides. Global Variable rules apply."
                         : "No conditional prefixes or suffixes configured."
                 )
                 .font(.caption)
                 .foregroundStyle(.tertiary)
                 .padding(.vertical, 2)
             } else {
-                VStack(alignment: .leading, spacing: 6) {
+                VStack(alignment: .leading, spacing: 8) {
+                    // Column headers aligned cleanly with the row controls below.
+                    HStack(spacing: 8) {
+                        Spacer()
+                            .frame(width: 18)
+                        Text("Variable")
+                            .frame(width: 136, alignment: .leading)
+                        Text("Prefix")
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        Text("Suffix")
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        Spacer()
+                            .frame(width: 18)
+                    }
+                    .font(.caption2.weight(.medium))
+                    .foregroundStyle(.secondary)
+
                     ForEach($rules) { $rule in
                         ruleRow($rule)
                     }
                 }
             }
 
-            HStack(spacing: 8) {
+            HStack(spacing: 10) {
                 Menu {
-                    ForEach(availableSuggestedTokens, id: \.self) { token in
-                        Button(token) {
-                            addRule(token: token)
+                    if !availableSuggestedTokens.isEmpty {
+                        Section("Common Variables") {
+                            ForEach(availableSuggestedTokens, id: \.self) { token in
+                                Button(token) {
+                                    addRule(token: token)
+                                }
+                            }
                         }
                     }
-                    if !availableSuggestedTokens.isEmpty {
+                    if !additionalCatalogGroups.isEmpty {
                         Divider()
-                    }
-                    Button("Custom variable…") {
-                        addRule(token: "{persons}")
+                        Menu("More Variables") {
+                            ForEach(additionalCatalogGroups, id: \.category) { group in
+                                Menu(group.category) {
+                                    ForEach(group.tokens, id: \.self) { token in
+                                        Button(token) {
+                                            addRule(token: token)
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
                 } label: {
                     Label(isOverrideMode ? "Add Override" : "Add Variable Rule", systemImage: "plus")
@@ -62,6 +105,7 @@ struct VariableAffixRulesEditor: View {
                 }
                 .menuStyle(.borderlessButton)
                 .fixedSize()
+                .disabled(availableSuggestedTokens.isEmpty && additionalCatalogGroups.isEmpty)
 
                 if isOverrideMode, !globalRules.isEmpty {
                     Menu("Suppress Global Rule") {
@@ -95,33 +139,44 @@ struct VariableAffixRulesEditor: View {
 
     @ViewBuilder
     private func ruleRow(_ rule: Binding<VariableAffixRule>) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
-            HStack(spacing: 6) {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(alignment: .center, spacing: 8) {
                 Toggle("", isOn: rule.isEnabled)
                     .labelsHidden()
                     .toggleStyle(.checkbox)
-                    .help(rule.wrappedValue.isEnabled ? "Rule enabled" : "Rule disabled (suppresses global rule in override mode)")
+                    .frame(width: 18)
+                    .help(rule.wrappedValue.isEnabled
+                          ? "Rule enabled"
+                          : (isOverrideMode ? "Rule disabled (suppresses global rule)" : "Rule disabled"))
                     .onChange(of: rule.wrappedValue.isEnabled) { _, _ in onChanged?() }
 
-                TextField("{persons}", text: rule.variableToken)
-                    .textFieldStyle(.roundedBorder)
+                Text(rule.wrappedValue.variableToken)
                     .font(.system(.caption, design: .monospaced))
-                    .frame(width: 135)
-                    .help("Variable token (e.g. {persons}, {field:city}, {field:country})")
-                    .onChange(of: rule.wrappedValue.variableToken) { _, _ in onChanged?() }
+                    .foregroundStyle(rule.wrappedValue.isEnabled ? .primary : .secondary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 3)
+                    .frame(width: 136, alignment: .leading)
+                    .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 5))
+                    .help(rule.wrappedValue.variableToken)
 
-                TextField("Prefix", text: rule.prefix)
+                TextField("", text: rule.prefix, prompt: Text("Prefix"))
+                    .labelsHidden()
+                    .multilineTextAlignment(.leading)
                     .textFieldStyle(.roundedBorder)
-                    .font(.caption)
-                    .frame(minWidth: 90)
+                    .font(.callout)
+                    .frame(maxWidth: .infinity)
                     .disabled(!rule.wrappedValue.isEnabled)
                     .help("Inserted before the variable value when non-empty (spaces preserved)")
                     .onChange(of: rule.wrappedValue.prefix) { _, _ in onChanged?() }
 
-                TextField("Suffix", text: rule.suffix)
+                TextField("", text: rule.suffix, prompt: Text("Suffix"))
+                    .labelsHidden()
+                    .multilineTextAlignment(.leading)
                     .textFieldStyle(.roundedBorder)
-                    .font(.caption)
-                    .frame(minWidth: 65)
+                    .font(.callout)
+                    .frame(maxWidth: .infinity)
                     .disabled(!rule.wrappedValue.isEnabled)
                     .help("Inserted after the variable value when non-empty (spaces preserved)")
                     .onChange(of: rule.wrappedValue.suffix) { _, _ in onChanged?() }
@@ -135,6 +190,7 @@ struct VariableAffixRulesEditor: View {
                         .foregroundStyle(.red)
                 }
                 .buttonStyle(.plain)
+                .frame(width: 18)
                 .help("Remove rule")
                 .accessibilityLabel("Remove affix rule for \(rule.wrappedValue.variableToken)")
             }
@@ -146,17 +202,17 @@ struct VariableAffixRulesEditor: View {
                         .foregroundStyle(.tertiary)
                     Text("\(rule.wrappedValue.prefix)\(sample)\(rule.wrappedValue.suffix)")
                         .foregroundStyle(.secondary)
-                        .padding(.horizontal, 4)
+                        .padding(.horizontal, 5)
                         .padding(.vertical, 1)
                         .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 3))
                 }
                 .font(.caption2)
-                .padding(.leading, 22)
+                .padding(.leading, 26)
             } else if isOverrideMode && !rule.wrappedValue.isEnabled {
                 Text("Global prefix/suffix suppressed for \(rule.wrappedValue.variableToken) in this field.")
                     .font(.caption2)
                     .foregroundStyle(.secondary)
-                    .padding(.leading, 22)
+                    .padding(.leading, 26)
             }
         }
     }

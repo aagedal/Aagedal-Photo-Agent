@@ -349,7 +349,7 @@ struct TemplateEditorView: View {
                 )
             }
             .padding()
-            .frame(width: 440)
+            .frame(width: 500)
         }
     }
 
