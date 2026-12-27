@@ -61,6 +61,7 @@ final class PreferencesSyncService {
         UserDefaultsKeys.multiSelectPersonShownMode,
         UserDefaultsKeys.addJobIdToKeywords,
         UserDefaultsKeys.variableListSeparators,
+        UserDefaultsKeys.variableAffixRules,
         UserDefaultsKeys.structuredPersonShownCategoriesAsKeywords,
         UserDefaultsKeys.hiddenIPTCMetadataFields,
         UserDefaultsKeys.hiddenStructuredEditorialSections,
@@ -253,7 +254,7 @@ final class PreferencesSyncService {
     private func remoteStoreChanged(changedKeys: [String]?) {
         let keys = changedKeys.map { $0.filter(Set(Self.syncedKeys).contains) } ?? Self.syncedKeys
         guard !keys.isEmpty else { return }
-        applyRemoteToLocal(keys: keys)
+        applyRemoteToLocal(keys: keys, removeWhenAbsent: changedKeys != nil)
     }
 
     private func localDefaultsChanged() {
@@ -315,11 +316,13 @@ final class PreferencesSyncService {
         return changed
     }
 
-    private func applyRemoteToLocal(keys: [String]) {
+    private func applyRemoteToLocal(keys: [String], removeWhenAbsent: Bool = false) {
         withoutObservingLocalDefaults {
             for key in keys {
                 if let value = kvs.object(forKey: key) {
                     defaults.set(value, forKey: key)
+                } else if removeWhenAbsent {
+                    defaults.removeObject(forKey: key)
                 }
             }
             NotificationCenter.default.post(name: Self.didChangeRemotely, object: nil)

@@ -415,4 +415,233 @@ struct VariableProvenanceTests {
         vm.startEditing(nil)
         #expect(vm.editingTemplate.processInstantly == true)
     }
+
+    @Test("MetadataVariableProvenance.merged clears modified tracked field spans when incoming is nil")
+    func mergedClearsModifiedFieldsWhenIncomingIsNil() {
+        let descSpan = VariableProvenanceSpan(
+            location: 0,
+            length: 4,
+            variableToken: "{field:city}",
+            resolvedValue: "Oslo",
+            renderedText: "Oslo"
+        )
+        let extSpan = VariableProvenanceSpan(
+            location: 0,
+            length: 6,
+            variableToken: "{field:country}",
+            resolvedValue: "Norway",
+            renderedText: "Norway"
+        )
+        let existing = MetadataVariableProvenance(
+            fields: [
+                "description": FieldVariableProvenance(lastResolvedText: "Oslo", spans: [descSpan]),
+                "extendedDescription": FieldVariableProvenance(lastResolvedText: "Norway", spans: [extSpan]),
+            ]
+        )
+
+        let mergedPartial = MetadataVariableProvenance.merged(
+            existing: existing,
+            incoming: nil,
+            modifiedFieldKeys: ["description"]
+        )
+        #expect(mergedPartial?.fieldProvenance(for: "description") == nil)
+        #expect(mergedPartial?.fieldProvenance(for: "extendedDescription")?.spans == [extSpan])
+
+        let mergedAll = MetadataVariableProvenance.merged(
+            existing: existing,
+            incoming: nil,
+            modifiedFieldKeys: ["description", "extendedDescription"]
+        )
+        #expect(mergedAll == nil)
+    }
+
+    @Test("Trailing whitespace trimmed at EXIF/XMP field boundary does not trigger an infinite stale loop")
+    func boundaryWhitespaceTrimDoesNotFalseStale() {
+        let resolver = VariableSpanResolver()
+        var meta = IPTCMetadata()
+        meta.city = "Oslo"
+        let cityRule = VariableAffixRule(variableToken: "{field:city}", prefix: "", suffix: ", ")
+        let context = VariableSpanResolutionContext(
+            existingMetadata: meta,
+            globalAffixes: [cityRule],
+            applyAffixes: true
+        )
+
+        let resolved = resolver.resolveTemplate("{field:city}{persons}", context: context)
+        #expect(resolved.text == "Oslo, ")
+        // EXIF/XMP trims the trailing space at the end of the field on write/reload.
+        let reloaded = resolved.provenance.normalized(forAuthoritativeText: "Oslo,")
+        #expect(reloaded != nil)
+        let citySpan = reloaded!.spans[0]
+        #expect(citySpan.renderedText == "Oslo,")
+        #expect(citySpan.suffix == ", ")
+
+        // Same city + same affix rule => must remain fresh despite boundary whitespace trim.
+        #expect(resolver.evaluateStaleness(for: citySpan, context: context) == .fresh)
+
+        // Changing the underlying city MUST still report stale.
+        var changedCity = meta
+        changedCity.city = "Bergen"
+        let changedCityContext = VariableSpanResolutionContext(
+            existingMetadata: changedCity,
+            globalAffixes: [cityRule],
+            applyAffixes: true
+        )
+        #expect(resolver.evaluateStaleness(for: citySpan, context: changedCityContext).isStale)
+
+        // Changing the affix rule itself MUST still report stale.
+        let changedAffixContext = VariableSpanResolutionContext(
+            existingMetadata: meta,
+            globalAffixes: [VariableAffixRule(variableToken: "{field:city}", prefix: "", suffix: " - ")],
+            applyAffixes: true
+        )
+        #expect(resolver.evaluateStaleness(for: citySpan, context: changedAffixContext).isStale)
+    }
+
+    @Test("Headline referencing {field:city} resolves after City's {gps:city} without leaking raw tokens")
+    func headlineResolvesAfterLocationFields() async throws {
+        var meta = IPTCMetadata()
+        meta.latitude = 59.9139
+        meta.longitude = 10.7522
+        meta.city = "{gps:city}"
+        meta.title = "{field:city} match"
+
+        let options = VariableMetadataOptions(
+            ordinaryMode: .writeToXMPSidecar,
+            credentialMode: .writeToXMPSidecar,
+            rawMode: .writeToXMPSidecar,
+            credentialRawMode: .writeToXMPSidecar,
+            initials: "",
+            addJobIDToKeywords: false,
+            approvedKeywords: [:],
+            strictKeywords: false
+        )
+        let input = VariableMetadataResolutionInput(
+            metadata: meta,
+            imageURL: URL(fileURLWithPath: "/tmp/test.jpg"),
+            filename: "test.jpg",
+            sequenceIndex: 1,
+            options: options
+        )
+        let first = try await VariableMetadataResolver.resolveWithProvenance(
+            input,
+            placeLookup: { _, _ in (city: "Oslo", country: "Norway") }
+        )
+        #expect(first.metadata.city == "Oslo")
+        #expect(first.metadata.title == "Oslo match")
+
+        // Moving GPS to Bergen and re-processing updates City first, then Headline in a single pass.
+        var moved = first.metadata
+        moved.latitude = 60.3913
+        moved.longitude = 5.3221
+        let second = try await VariableMetadataResolver.resolveWithProvenance(
+            VariableMetadataResolutionInput(
+                metadata: moved,
+                imageURL: URL(fileURLWithPath: "/tmp/test.jpg"),
+                filename: "test.jpg",
+                sequenceIndex: 1,
+                options: options,
+                existingProvenance: first.provenance
+            ),
+            placeLookup: { _, _ in (city: "Bergen", country: "Norway") }
+        )
+        #expect(second.metadata.city == "Bergen")
+        #expect(second.metadata.title == "Bergen match")
+    }
+
+    @Test("Sidecar metadata updates and Develop writes preserve variable provenance")
+    func sidecarMutationAndDevelopPreserveVariableProvenance() async throws {
+        let folder = FileManager.default.temporaryDirectory
+            .appendingPathComponent("provenance-preserve-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+
+        let imageURL = folder.appendingPathComponent("IMG_0001.JPG")
+        try Data([0xFF, 0xD8, 0xFF, 0xD9]).write(to: imageURL)
+
+        let span = VariableProvenanceSpan(
+            location: 0,
+            length: 12,
+            variableToken: "{persons}",
+            resolvedValue: "Ola Nordmann",
+            renderedText: "Ola Nordmann"
+        )
+        let initialProvenance = MetadataVariableProvenance(
+            fields: ["description": FieldVariableProvenance(lastResolvedText: "Ola Nordmann", spans: [span])]
+        )
+        var initialMeta = IPTCMetadata()
+        initialMeta.description = "Ola Nordmann"
+        initialMeta.personShown = ["Ola Nordmann"]
+
+        let service = MetadataSidecarService()
+        let savedInitial = try service.saveSidecar(
+            MetadataSidecar(
+                sourceFile: imageURL.lastPathComponent,
+                pendingChanges: true,
+                metadata: initialMeta,
+                imageMetadataSnapshot: initialMeta,
+                variableProvenance: initialProvenance
+            ),
+            for: imageURL,
+            in: folder
+        )
+
+        // Unrelated field mutation via updateMetadataSerialized (e.g. rating / batch edit) keeps provenance.
+        let afterRating = try await service.updateMetadataSerialized(
+            for: imageURL,
+            in: folder,
+            fallback: initialMeta,
+            pendingChanges: true
+        ) { meta in
+            meta.rating = 4
+        }
+        #expect(afterRating.variableProvenance?.fieldProvenance(for: "description")?.spans == [span])
+
+        // PrimaryDevelopWriteRequestBuilder preserves expectedRecord's provenance across Develop saves.
+        let capture = PrimaryDevelopWriteCapture(
+            imageURL: imageURL,
+            folderURL: folder,
+            loadID: UUID(),
+            mode: .writeToXMPSidecar,
+            edited: afterRating.metadata,
+            previous: savedInitial.metadata,
+            original: initialMeta,
+            xmpBaseline: initialMeta,
+            embeddedBaseline: initialMeta,
+            expectedRecord: afterRating,
+            expectedXMP: nil,
+            sourceRevision: nil,
+            captureFailure: nil,
+            history: afterRating.history,
+            timestamp: Date(),
+            predecessor: nil,
+            watermarkDependencies: []
+        )
+        let request = PrimaryDevelopWriteRequestBuilder.build(capture)
+        #expect(request.sidecar.variableProvenance?.fieldProvenance(for: "description")?.spans == [span])
+    }
+
+    @Test("TemplateViewModel.resolveTemplate honors per-field conditional affix overrides")
+    @MainActor
+    func templateViewModelResolveTemplateAppliesAffixOverrides() {
+        let vm = TemplateViewModel()
+        var meta = IPTCMetadata()
+        meta.city = "Oslo"
+        meta.personShown = ["Ola Nordmann"]
+
+        let template = MetadataTemplate(
+            name: "Press",
+            fields: [
+                TemplateField(
+                    fieldKey: "description",
+                    templateValue: "{field:city}{persons}",
+                    variableAffixes: [
+                        VariableAffixRule(variableToken: "{field:city}", prefix: "", suffix: " — ")
+                    ]
+                )
+            ]
+        )
+        let resolved = vm.resolveTemplate(template, existingMetadata: meta)
+        #expect(resolved["description"] == "Oslo — Ola Nordmann")
+    }
 }

@@ -399,8 +399,16 @@ nonisolated struct MetadataVariableProvenance: Codable, Equatable, Sendable {
 
     /// Non-prose tracked fields resolved BEFORE Description / Extended Description so
     /// `{field:city}`, `{field:country}`, `{field:sublocation}`, etc. always see freshly updated values.
+    /// Source fields (date, location, event, jobId) are ordered before `headline` so a Headline
+    /// referencing `{field:city}` or `{field:event}` sees their freshly resolved values too.
     static let nonProseTrackedFieldKeys: [String] = [
-        MetadataFieldID.headline.rawValue,
+        MetadataFieldID.dateCreated.rawValue,
+        MetadataFieldID.city.rawValue,
+        MetadataFieldID.sublocation.rawValue,
+        MetadataFieldID.provinceState.rawValue,
+        MetadataFieldID.country.rawValue,
+        MetadataFieldID.event.rawValue,
+        MetadataFieldID.jobId.rawValue,
         MetadataFieldID.creatorJobTitle.rawValue,
         MetadataFieldID.descriptionWriter.rawValue,
         MetadataFieldID.credit.rawValue,
@@ -409,15 +417,9 @@ nonisolated struct MetadataVariableProvenance: Codable, Equatable, Sendable {
         MetadataFieldID.webStatementOfRights.rawValue,
         MetadataFieldID.digitalImageGUID.rawValue,
         MetadataFieldID.imageSupplierImageID.rawValue,
-        MetadataFieldID.jobId.rawValue,
-        MetadataFieldID.dateCreated.rawValue,
-        MetadataFieldID.city.rawValue,
-        MetadataFieldID.sublocation.rawValue,
-        MetadataFieldID.provinceState.rawValue,
-        MetadataFieldID.country.rawValue,
-        MetadataFieldID.event.rawValue,
         MetadataFieldID.instructions.rawValue,
         MetadataFieldID.source.rawValue,
+        MetadataFieldID.headline.rawValue,
     ]
 
     var schemaVersion: Int
@@ -637,6 +639,13 @@ nonisolated struct MetadataVariableProvenance: Codable, Equatable, Sendable {
             result.historySnapshots.sort { $0.timestamp < $1.timestamp }
             if result.historySnapshots.count > historySnapshotLimit {
                 result.historySnapshots.removeFirst(result.historySnapshots.count - historySnapshotLimit)
+            }
+        } else if !modifiedFieldKeys.isEmpty {
+            // Incoming has no provenance (e.g. all spans were detached or edited outside a
+            // provenance-aware editor). Clear live spans on every modified tracked field so
+            // stale anchors don't survive and trigger a false "External edit detected" on reload.
+            for key in trackedFieldKeys where modifiedFieldKeys.contains(key) {
+                result.setFieldProvenance(nil, for: key)
             }
         }
         return result.normalizedForPersistence

@@ -275,6 +275,50 @@ struct PreferencesSyncReEnablingTests {
         try await Task.sleep(for: .milliseconds(700))
         #expect(cloud.synchronizeCount == afterFirstPush)
     }
+
+    @Test("variableAffixRules is synced and remote removals clear local overrides")
+    func remoteRemovalClearsSyncedVariableDefaults() throws {
+        #expect(PreferencesSyncService.syncedKeys.contains(UserDefaultsKeys.variableAffixRules))
+        #expect(PreferencesSyncService.syncedKeys.contains(UserDefaultsKeys.variableListSeparators))
+
+        let suiteName = "PreferencesSyncReEnablingTests.RemoteRemoval.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let cloud = InMemoryCloudKeyValueStore()
+
+        let customSeparators = VariableListSeparatorSettings(
+            personSeparator: " / ",
+            personFinalSeparator: " & ",
+            keywordSeparator: "; "
+        )
+        VariableListSeparatorSettingsStore.save(customSeparators, to: defaults)
+        let customRules = [VariableAffixRule(variableToken: "{field:city}", prefix: "", suffix: ", ")]
+        VariableAffixSettingsStore.saveRules(customRules, to: defaults)
+
+        let service = PreferencesSyncService(kvs: cloud, defaults: defaults)
+        service.setEnabled(true)
+        defer { service.setEnabled(false) }
+
+        #expect(cloud.values[UserDefaultsKeys.variableListSeparators] != nil)
+        #expect(cloud.values[UserDefaultsKeys.variableAffixRules] != nil)
+
+        // Simulate another Mac resetting both settings back to defaults (removing them from KVS).
+        cloud.removeObject(forKey: UserDefaultsKeys.variableListSeparators)
+        cloud.removeObject(forKey: UserDefaultsKeys.variableAffixRules)
+        NotificationCenter.default.post(
+            name: NSUbiquitousKeyValueStore.didChangeExternallyNotification,
+            object: cloud,
+            userInfo: [
+                NSUbiquitousKeyValueStoreChangedKeysKey: [
+                    UserDefaultsKeys.variableListSeparators,
+                    UserDefaultsKeys.variableAffixRules,
+                ]
+            ]
+        )
+
+        #expect(VariableListSeparatorSettingsStore.load(from: defaults) == .default)
+        #expect(VariableAffixSettingsStore.loadRules(from: defaults).isEmpty)
+    }
 }
 
 @Suite("Sparkle update channels")

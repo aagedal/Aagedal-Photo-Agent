@@ -207,7 +207,7 @@ nonisolated struct VariableSpanResolver: Sendable {
                 }
                 // Same coordinates: check if conditional affixes changed for a non-empty value.
                 let newRendered = span.resolvedValue.isEmpty ? "" : "\(affix.prefix)\(span.resolvedValue)\(affix.suffix)"
-                if newRendered != span.renderedText {
+                if !renderedMatchesExistingSpan(newRawValue: span.resolvedValue, newRendered: newRendered, span: span, affix: affix) {
                     return .stale(newRawValue: span.resolvedValue, newRenderedText: newRendered)
                 }
                 return .fresh
@@ -224,13 +224,13 @@ nonisolated struct VariableSpanResolver: Sendable {
         if token == "(number)" || token == "{number}" {
             guard let sportsNumber = context.sportsNumber else {
                 let newRendered = span.resolvedValue.isEmpty ? "" : "\(affix.prefix)\(span.resolvedValue)\(affix.suffix)"
-                if newRendered != span.renderedText {
+                if !renderedMatchesExistingSpan(newRawValue: span.resolvedValue, newRendered: newRendered, span: span, affix: affix) {
                     return .stale(newRawValue: span.resolvedValue, newRenderedText: newRendered)
                 }
                 return .fresh
             }
             let newRendered = sportsNumber.isEmpty ? "" : "\(affix.prefix)\(sportsNumber)\(affix.suffix)"
-            return newRendered == span.renderedText
+            return renderedMatchesExistingSpan(newRawValue: sportsNumber, newRendered: newRendered, span: span, affix: affix)
                 ? .fresh
                 : .stale(newRawValue: sportsNumber, newRenderedText: newRendered)
         }
@@ -241,10 +241,31 @@ nonisolated struct VariableSpanResolver: Sendable {
         guard !resolved.keepLiteral else { return .fresh }
 
         let newRendered = resolved.value.isEmpty ? "" : "\(affix.prefix)\(resolved.value)\(affix.suffix)"
-        if newRendered == span.renderedText {
+        if renderedMatchesExistingSpan(newRawValue: resolved.value, newRendered: newRendered, span: span, affix: affix) {
             return .fresh
         }
         return .stale(newRawValue: resolved.value, newRenderedText: newRendered)
+    }
+
+    /// Compares a freshly evaluated rendered span against a persisted span, tolerating outer
+    /// whitespace trimmed at a field boundary by EXIF/XMP serializers (e.g. trailing `", "`
+    /// trimmed to `","`) when the underlying raw value and effective affixes are unchanged.
+    private func renderedMatchesExistingSpan(
+        newRawValue: String,
+        newRendered: String,
+        span: VariableProvenanceSpan,
+        affix: (prefix: String, suffix: String, isCustom: Bool)
+    ) -> Bool {
+        if newRendered == span.renderedText {
+            return true
+        }
+        guard newRawValue == span.resolvedValue,
+              affix.prefix == span.prefix,
+              affix.suffix == span.suffix else {
+            return false
+        }
+        return newRendered.trimmingCharacters(in: .whitespaces)
+            == span.renderedText.trimmingCharacters(in: .whitespaces)
     }
 
     static func isPointInTimeToken(_ token: String) -> Bool {

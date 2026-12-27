@@ -364,6 +364,9 @@ final class TemplateViewModel {
     ) -> [String: String] {
         let personTitles = StructuredKeywordService.personShown.allTitlesByNormalizedName()
         let listSeparators = VariableListSeparatorSettingsStore.load()
+        let globalAffixes = VariableAffixSettingsStore.loadRules()
+        let initials = AppDefaults.store.string(forKey: UserDefaultsKeys.creatorInitials) ?? ""
+        let spanResolver = VariableSpanResolver()
         var result: [String: String] = [:]
         for field in template.fields {
             // Structured supplier JSON is an atomic typed payload. Its object braces are not
@@ -371,16 +374,37 @@ final class TemplateViewModel {
             let fieldListSeparators = Self.commaDelimitedListFieldKeys.contains(field.fieldKey)
                 ? .default
                 : listSeparators
-            let resolved = field.fieldKey == "imageSupplier"
-                ? field.templateValue
-                : interpolator.resolve(
+            let resolved: String
+            if field.fieldKey == "imageSupplier" {
+                resolved = field.templateValue
+            } else if MetadataVariableProvenance.affixFieldKeys.contains(field.fieldKey) {
+                let context = VariableSpanResolutionContext(
+                    filename: filename,
+                    existingMetadata: existingMetadata,
+                    sequenceIndex: 1,
+                    initials: initials,
+                    voiceMemoTranscriptContext: voiceMemoTranscriptContext,
+                    replaceMissingVoiceMemoTranscriptWithEmpty: false,
+                    globalAffixes: globalAffixes,
+                    fieldAffixOverrides: field.variableAffixes,
+                    applyAffixes: true,
+                    personTitles: personTitles,
+                    listSeparators: fieldListSeparators,
+                    templateName: template.name
+                )
+                resolved = spanResolver.resolveTemplate(field.templateValue, context: context).text
+            } else {
+                resolved = interpolator.resolve(
                     field.templateValue,
                     filename: filename,
                     existingMetadata: existingMetadata,
+                    sequenceIndex: 1,
+                    initials: initials,
                     voiceMemoTranscriptContext: voiceMemoTranscriptContext,
                     personTitles: personTitles,
                     listSeparators: fieldListSeparators
                 )
+            }
             result[field.fieldKey] = resolved
         }
         return result
