@@ -16,13 +16,22 @@ enum StructuredKeywordSerializer {
     }
 
     private static func emit(_ node: StructuredKeyword, depth: Int, into lines: inout [String]) {
+        let trimmedName = node.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedName.isEmpty else {
+            // Never emit a bare `[]` (which parses back as a literal keyword named "[]")
+            // or a blank line (which silently reparents children under the previous sibling).
+            for child in node.children {
+                emit(child, depth: depth, into: &lines)
+            }
+            return
+        }
         let indent = String(repeating: "\t", count: depth)
         let header: String
         switch node.kind {
         case .keyword:
-            header = escapedKeywordName(node.name)
+            header = escapedKeywordName(trimmedName)
         case .container:
-            header = "[\(node.name)]"
+            header = "[\(trimmedName)]"
         }
         lines.append(indent + header)
 

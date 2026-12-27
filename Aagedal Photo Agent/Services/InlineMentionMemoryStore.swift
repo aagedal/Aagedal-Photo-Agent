@@ -63,7 +63,7 @@ final class InlineMentionMemoryStore {
         let normalizedQuery = InlineMentionService.normalized(query)
         let normalizedValue = canonicalValue
             .split(separator: "|", omittingEmptySubsequences: false)
-            .map { InlineMentionService.normalized(String($0)) }
+            .map { InlineMentionService.canonicalKey(String($0)) }
             .joined(separator: "|")
         guard !normalizedQuery.isEmpty, !normalizedValue.isEmpty else { return }
 

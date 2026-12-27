@@ -804,7 +804,7 @@ final class StructuredKeywordService {
                 let ancestors = rootsAreGroups ? Array(path.ancestors.dropFirst()) : path.ancestors
                 var parts = ancestors.map(\.name)
                 // A synonym match names its node too, since the node is what gets applied.
-                if path.node.name.lowercased() != key { parts.append(path.node.name) }
+                if Self.canonicalKey(path.node.name) != key { parts.append(path.node.name) }
                 let group = rootsAreGroups ? path.ancestors.first?.name : nil
                 if includeGroup || parts.isEmpty, let group { parts.insert(group, at: 0) }
                 return parts.joined(separator: " > ")
@@ -825,17 +825,17 @@ final class StructuredKeywordService {
             for name in [path.node.name] + path.node.synonyms {
                 let display = name.trimmingCharacters(in: .whitespacesAndNewlines)
                 guard !display.isEmpty else { continue }
-                let key = name.lowercased()
+                let key = Self.canonicalKey(display)
                 let positions = entriesByName[key] ?? [position]
                 guard positions.count > 1, let context = labels(for: key, positions: positions)[position],
                       !context.isEmpty else {
-                    if seen.insert(display.lowercased()).inserted {
+                    if seen.insert(key).inserted {
                         index.disambiguatedSearchableNames.append(display)
                     }
                     continue
                 }
                 let label = display + Self.disambiguationSeparator + context
-                let normalizedLabel = label.lowercased()
+                let normalizedLabel = Self.canonicalKey(label)
                 guard index.entryByLabel[normalizedLabel] == nil else { continue }
                 index.entryByLabel[normalizedLabel] = position
                 if seen.insert(normalizedLabel).inserted {

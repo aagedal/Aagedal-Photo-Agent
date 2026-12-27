@@ -381,7 +381,7 @@ struct MetadataPanel: View {
                 let _ = library.version
                 let _ = StructuredKeywordService.legacy.version
                 let _ = StructuredKeywordService.shared.version
-                let needle = InlineMentionService.normalized(keyword)
+                let needle = InlineMentionService.canonicalKey(keyword)
 
                 var sources: [String] = []
                 let editableListID = library.editableListID(containingKeyword: keyword)
@@ -400,7 +400,7 @@ struct MetadataPanel: View {
                    settingsViewModel.approvedLists.contains(keyword, in: .keywords) {
                     sources.append("Approved")
                 }
-                if settingsViewModel.loadKeywordsList().contains(where: { InlineMentionService.normalized($0) == needle }) {
+                if settingsViewModel.loadKeywordsList().contains(where: { InlineMentionService.canonicalKey($0) == needle }) {
                     sources.append("Quick list")
                 }
                 let sourceSummary = sources.isEmpty ? "Not in lists" : sources.joined(separator: " · ")
@@ -623,7 +623,7 @@ struct MetadataPanel: View {
                 chipStructuredActionProvider: { person in
                     let service = StructuredKeywordService.personShown
                     let _ = service.version
-                    let needle = InlineMentionService.normalized(person)
+                    let needle = InlineMentionService.canonicalKey(person)
                     let inStructured = service.containsNameOrSynonym(person)
 
                     var sources: [String] = []
@@ -631,14 +631,14 @@ struct MetadataPanel: View {
                         sources.append("Structured")
                     }
                     if let missionEntry = browserViewModel.prioritizedFolderPeople.first(where: {
-                        InlineMentionService.normalized($0.person.name) == needle
+                        InlineMentionService.canonicalKey($0.person.name) == needle
                     }) {
                         sources.append(missionEntry.badge)
                     }
-                    if settingsViewModel.loadPersonShownList().contains(where: { InlineMentionService.normalized($0) == needle }) {
+                    if settingsViewModel.loadPersonShownList().contains(where: { InlineMentionService.canonicalKey($0) == needle }) {
                         sources.append("Quick list")
                     }
-                    if KnownPeopleNameSuggestions.shared.currentNames.contains(where: { InlineMentionService.normalized($0) == needle }) {
+                    if KnownPeopleNameSuggestions.shared.currentNames.contains(where: { InlineMentionService.canonicalKey($0) == needle }) {
                         sources.append("Known People")
                     }
                     let sourceSummary = sources.isEmpty ? "Not in lists" : sources.joined(separator: " · ")
@@ -1225,7 +1225,7 @@ struct MetadataPanel: View {
                 }
                 var seenFolderKeywords = Set<String>()
                 for keyword in viewModel.editingMetadata.keywords {
-                    let key = InlineMentionService.normalized(keyword)
+                    let key = InlineMentionService.canonicalKey(keyword)
                     if !key.isEmpty, seenFolderKeywords.insert(key).inserted {
                         candidates.append(InlineMentionCandidate(
                             kind: .keyword,
@@ -1239,7 +1239,7 @@ struct MetadataPanel: View {
                 }
                 for image in browserViewModel.images {
                     for keyword in image.keywords {
-                        let key = InlineMentionService.normalized(keyword)
+                        let key = InlineMentionService.canonicalKey(keyword)
                         if !key.isEmpty, seenFolderKeywords.insert(key).inserted {
                             candidates.append(InlineMentionCandidate(
                                 kind: .keyword,
@@ -2464,9 +2464,12 @@ struct MetadataPanel: View {
                     focusedField: $focusedField,
                     focusKey: "description",
                     showsProvenanceOverlay: !viewModel.isBatchEdit && showVariableProvenance,
-                    provenanceSpans: viewModel.trackedProvenanceSpans(for: "description"),
-                    provenanceStalenessBySpanID: (!viewModel.isBatchEdit && showVariableProvenance)
-                        ? viewModel.provenanceStalenessBySpanID(for: "description") : [:],
+                    provenanceSpansProvider: { liveText in
+                        viewModel.trackedProvenanceSpans(for: "description", currentText: liveText)
+                    },
+                    provenanceStalenessProvider: (!viewModel.isBatchEdit && showVariableProvenance)
+                        ? { liveText in viewModel.provenanceStalenessBySpanID(for: "description", currentText: liveText) }
+                        : nil,
                     onTrackedEdit: viewModel.isBatchEdit ? nil : { oldText, range, replacement, newText in
                         viewModel.applyTrackedTextEdit(
                             fieldKey: "description",
@@ -2545,9 +2548,12 @@ struct MetadataPanel: View {
                         focusedField: $focusedField,
                         focusKey: "extendedDescription",
                         showsProvenanceOverlay: !viewModel.isBatchEdit && showVariableProvenance,
-                        provenanceSpans: viewModel.trackedProvenanceSpans(for: "extendedDescription"),
-                        provenanceStalenessBySpanID: (!viewModel.isBatchEdit && showVariableProvenance)
-                            ? viewModel.provenanceStalenessBySpanID(for: "extendedDescription") : [:],
+                        provenanceSpansProvider: { liveText in
+                            viewModel.trackedProvenanceSpans(for: "extendedDescription", currentText: liveText)
+                        },
+                        provenanceStalenessProvider: (!viewModel.isBatchEdit && showVariableProvenance)
+                            ? { liveText in viewModel.provenanceStalenessBySpanID(for: "extendedDescription", currentText: liveText) }
+                            : nil,
                         onTrackedEdit: viewModel.isBatchEdit ? nil : { oldText, range, replacement, newText in
                             viewModel.applyTrackedTextEdit(
                                 fieldKey: "extendedDescription",
@@ -4960,6 +4966,8 @@ private struct BufferedTextEditor: View {
     var showsProvenanceOverlay: Bool = false
     var provenanceSpans: [VariableProvenanceSpan] = []
     var provenanceStalenessBySpanID: [UUID: VariableSpanStaleness] = [:]
+    var provenanceSpansProvider: ((String) -> [VariableProvenanceSpan])? = nil
+    var provenanceStalenessProvider: ((String) -> [UUID: VariableSpanStaleness])? = nil
     var onTrackedEdit: ((String, NSRange, String, String) -> Void)? = nil
     var onUpdateSpan: ((UUID) -> Void)? = nil
     var onDetachSpan: ((UUID) -> Void)? = nil
@@ -4984,6 +4992,8 @@ private struct BufferedTextEditor: View {
                     .accessibilityHidden(true)
             }
             if onTrackedEdit != nil || inlineMentionProvider != nil {
+                let resolvedSpans = provenanceSpansProvider?(localText) ?? provenanceSpans
+                let resolvedStaleness = provenanceStalenessProvider?(localText) ?? provenanceStalenessBySpanID
                 ProvenanceTextView(
                     text: $localText,
                     placeholder: placeholder,
@@ -4991,8 +5001,8 @@ private struct BufferedTextEditor: View {
                     focusedField: focusedField,
                     focusKey: focusKey,
                     showsProvenanceOverlay: showsProvenanceOverlay,
-                    spans: provenanceSpans,
-                    stalenessBySpanID: provenanceStalenessBySpanID,
+                    spans: resolvedSpans,
+                    stalenessBySpanID: resolvedStaleness,
                     onTrackedEdit: onTrackedEdit,
                     onUpdateSpan: onUpdateSpan,
                     onDetachSpan: onDetachSpan,
