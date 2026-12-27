@@ -60,7 +60,6 @@ struct VariableListSeparatorsEditor: View {
                 )
                 .controlSize(.small)
                 .font(.caption)
-                .onChange(of: settings.personTitleAfterFallbackToPersonSeparator) { _, _ in onChanged?() }
 
                 previewBox(lines: [
                     settings.formatPersonsTitleAfter(
@@ -98,11 +97,13 @@ struct VariableListSeparatorsEditor: View {
                     Spacer()
                     Button("Reset Separators to Defaults") {
                         settings = .default
-                        onChanged?()
                     }
                     .controlSize(.small)
                 }
             }
+        }
+        .onChange(of: settings) { _, _ in
+            onChanged?()
         }
     }
 
@@ -123,7 +124,6 @@ struct VariableListSeparatorsEditor: View {
                     .font(.callout)
                     .frame(width: 110)
                     .help("Inserted between items (spaces preserved)")
-                    .onChange(of: separator.wrappedValue) { _, _ in onChanged?() }
             }
 
             VStack(alignment: .leading, spacing: 3) {
@@ -136,7 +136,6 @@ struct VariableListSeparatorsEditor: View {
                     .font(.callout)
                     .frame(maxWidth: .infinity)
                     .help("Optional separator between the second-to-last and last item, such as \" og \" or \" and \" (spaces preserved)")
-                    .onChange(of: finalSeparator.wrappedValue) { _, _ in onChanged?() }
             }
         }
     }

@@ -1885,10 +1885,15 @@ struct SettingsView: View {
                 VariableListSeparatorsEditor(
                     settings: $variableListSeparators,
                     onChanged: {
-                        VariableListSeparatorSettingsStore.save(variableListSeparators)
+                        if variableListSeparators != VariableListSeparatorSettingsStore.load() {
+                            VariableListSeparatorSettingsStore.save(variableListSeparators)
+                        }
                     }
                 )
                 .onAppear {
+                    variableListSeparators = VariableListSeparatorSettingsStore.load()
+                }
+                .onReceive(NotificationCenter.default.publisher(for: PreferencesSyncService.didChangeRemotely)) { _ in
                     variableListSeparators = VariableListSeparatorSettingsStore.load()
                 }
             }

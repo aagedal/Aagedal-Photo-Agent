@@ -330,10 +330,10 @@ struct StructuredKeywordEditor: View {
                     proxy.scrollTo(targetID, anchor: .center)
                 }
             }
-            .onKeyPress(.upArrow) { moveFocus(by: -1) }
-            .onKeyPress(.downArrow) { moveFocus(by: +1) }
-            .onKeyPress(.rightArrow) { expandOrDescend() }
-            .onKeyPress(.leftArrow) { collapseOrAscend() }
+            .onKeyPress(.upArrow) { searchFieldFocused ? .ignored : moveFocus(by: -1) }
+            .onKeyPress(.downArrow) { searchFieldFocused ? .ignored : moveFocus(by: +1) }
+            .onKeyPress(.rightArrow) { searchFieldFocused ? .ignored : expandOrDescend() }
+            .onKeyPress(.leftArrow) { searchFieldFocused ? .ignored : collapseOrAscend() }
             .onKeyPress(.return) { searchFieldFocused ? .ignored : addSiblingViaShortcut() }
             .onKeyPress(.tab) { searchFieldFocused ? .ignored : indentFocused() }
             .onKeyPress(keys: ["\u{19}"]) { _ in searchFieldFocused ? .ignored : shiftTabOutdent() } // Shift-Tab
@@ -687,7 +687,11 @@ struct StructuredKeywordEditor: View {
             .disabled(!canMoveDown(node))
         Divider()
         Button(node.isContainer ? "Convert to \(leafNoun)" : "Convert to Category") {
-            node.kind = node.isKeyword ? .container : .keyword
+            let becomingContainer = node.isKeyword
+            node.kind = becomingContainer ? .container : .keyword
+            if becomingContainer {
+                node.title = nil
+            }
             markMutated()
         }
         Divider()
@@ -1150,13 +1154,13 @@ struct StructuredKeywordEditor: View {
         return nil
     }
 
-    private func findNode(matchingNameOrSynonym name: String, in node: EditableStructuredKeyword) -> EditableStructuredKeyword? {
+    private func findNode(matchingNameOrSynonym name: String, in node: EditableStructuredKeyword, includeContainers: Bool = false) -> EditableStructuredKeyword? {
         let needle = name.trimmingCharacters(in: .whitespacesAndNewlines)
             .precomposedStringWithCanonicalMapping
             .lowercased()
         guard !needle.isEmpty else { return nil }
         func walk(_ current: EditableStructuredKeyword) -> EditableStructuredKeyword? {
-            if current !== root, current.isKeyword {
+            if current !== root, (includeContainers || current.isKeyword) {
                 let canonicalName = current.name.trimmingCharacters(in: .whitespacesAndNewlines)
                     .precomposedStringWithCanonicalMapping
                     .lowercased()
@@ -1224,15 +1228,19 @@ struct StructuredKeywordEditor: View {
     // MARK: - Load / Save / Import / Export
 
     private func load() {
-        let previousFocusedName = focusedID.flatMap { findNode(id: $0, in: root)?.name }
+        let previousFocused = focusedID.flatMap { findNode(id: $0, in: root) }
+        let previousFocusedName = previousFocused?.name
+        let previousWasContainer = previousFocused?.isContainer ?? false
         let parsed = initialTree ?? service.roots
         root = EditableStructuredKeyword.root(from: parsed)
         // Expand the first level by default so the user immediately sees structure.
-        for child in root.children where child.hasChildren {
-            expandedIDs.insert(child.id)
-        }
+        expandedIDs = Set(root.children.filter(\.hasChildren).map(\.id))
         if let previousFocusedName,
-           let preserved = findNode(matchingNameOrSynonym: previousFocusedName, in: root) {
+           let preserved = findNode(
+            matchingNameOrSynonym: previousFocusedName,
+            in: root,
+            includeContainers: previousWasContainer
+           ) {
             expandAncestors(of: preserved)
             focusedID = preserved.id
         } else {
@@ -1282,12 +1290,11 @@ struct StructuredKeywordEditor: View {
         let name = node.name.trimmingCharacters(in: .whitespacesAndNewlines)
         let cleanedChildren = node.children.compactMap { strip($0) }
         if name.isEmpty && cleanedChildren.isEmpty { return nil }
-        let trimmedTitle = node.title?.trimmingCharacters(in: .whitespacesAndNewlines)
         return StructuredKeyword(
             id: node.id,
             name: name,
             kind: node.kind,
-            title: (trimmedTitle?.isEmpty == false) ? trimmedTitle : nil,
+            title: node.isKeyword ? StructuredKeyword.sanitizedTitle(node.title) : nil,
             synonyms: node.synonyms.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty },
             relatedKeywords: node.relatedKeywords.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty },
             children: cleanedChildren
@@ -1455,8 +1462,7 @@ private struct TitleEditorPopover: View {
     }
 
     private func applyDraft() {
-        let trimmed = draftTitle.trimmingCharacters(in: .whitespacesAndNewlines)
-        let normalized: String? = trimmed.isEmpty ? nil : trimmed
+        let normalized = StructuredKeyword.sanitizedTitle(draftTitle)
         if node.title != normalized {
             node.title = normalized
             onMutated()

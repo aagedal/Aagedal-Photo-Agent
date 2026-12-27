@@ -3709,7 +3709,8 @@ final class ImportViewModel {
                 filename: filename,
                 existingMetadata: ref,
                 sequenceIndex: sequenceIndex,
-                initials: initials
+                initials: initials,
+                listSeparators: .default
             )
             if keepsLiteralTokens, expanded == value { return [value] }
             return expanded

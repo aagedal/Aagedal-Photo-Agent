@@ -27,7 +27,7 @@ enum StructuredKeywordSerializer {
         lines.append(indent + header)
 
         let childIndent = String(repeating: "\t", count: depth + 1)
-        if let title = node.title?.trimmingCharacters(in: .whitespacesAndNewlines), !title.isEmpty {
+        if node.isKeyword, let title = StructuredKeyword.sanitizedTitle(node.title) {
             lines.append(childIndent + "@\(title)")
         }
         for synonym in node.synonyms {

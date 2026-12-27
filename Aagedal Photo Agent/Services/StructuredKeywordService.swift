@@ -370,7 +370,7 @@ final class StructuredKeywordService {
     /// Returns the activation payload for the keyword node whose canonical name
     /// or synonym matches `name` case-insensitively.
     func activation(forName name: String) -> StructuredKeywordActivation? {
-        let needle = name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let needle = Self.canonicalKey(name)
         guard !needle.isEmpty else { return nil }
         let index = lookupIndex()
         guard let entry = index.entryByLabel[needle] ?? index.firstEntryByName[needle] else { return nil }
@@ -381,7 +381,7 @@ final class StructuredKeywordService {
     /// Useful for fields that need one resolved display value rather than the
     /// full `expand(_:)` payload.
     func canonicalName(forNameOrSynonym name: String) -> String? {
-        let needle = name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let needle = Self.canonicalKey(name)
         guard !needle.isEmpty else { return nil }
         let index = lookupIndex()
         guard let entry = index.firstEntryByName[needle] else { return nil }
@@ -415,7 +415,7 @@ final class StructuredKeywordService {
         limit: Int = 200,
         includeContainers: Bool = false
     ) -> [StructuredKeywordPath] {
-        let needle = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let needle = Self.canonicalKey(query)
         guard !needle.isEmpty, limit > 0 else { return [] }
         let index = lookupIndex()
         var results: [StructuredKeywordPath] = []
@@ -659,14 +659,14 @@ final class StructuredKeywordService {
                 }
                 guard node.isKeyword else { return true }
                 let names = [node.name] + node.synonyms
-                let normalized = names.map { $0.lowercased() }
+                let normalized = names.map { Self.canonicalKey($0) }
                 let trimmedTitle = node.title?.trimmingCharacters(in: .whitespacesAndNewlines)
                 let resolvedTitle = (trimmedTitle?.isEmpty == false) ? trimmedTitle : nil
                 let position = index.entries.count
                 let entryPath = StructuredKeywordPath(ancestors: ancestors, node: node)
                 index.entries.append(.init(path: entryPath,
                                            normalizedNames: normalized,
-                                           normalizedTitle: resolvedTitle?.lowercased()))
+                                           normalizedTitle: resolvedTitle.map(Self.canonicalKey)))
                 isIPTCEntry.append(isIPTC)
 
                 let visibleAncestors = rootsAreGroups ? Array(ancestors.dropFirst()) : ancestors
@@ -688,20 +688,17 @@ final class StructuredKeywordService {
                     relatedKeywords: act.relatedKeywords,
                     categoryKeywords: act.categoryKeywords
                 ))
-                for (rawName, name) in zip(names, normalized) {
-                    if let existing = index.firstEntryByName[name] {
-                        if isIPTCEntry[existing], !isIPTC { index.firstEntryByName[name] = position }
+                for canonical in normalized where !canonical.isEmpty {
+                    if let existing = index.firstEntryByName[canonical] {
+                        if isIPTCEntry[existing], !isIPTC { index.firstEntryByName[canonical] = position }
                     } else {
-                        index.firstEntryByName[name] = position
+                        index.firstEntryByName[canonical] = position
                     }
-                    if let resolvedTitle {
-                        let canonical = Self.canonicalKey(rawName)
-                        if !canonical.isEmpty, index.titleByNormalizedName[canonical] == nil {
-                            index.titleByNormalizedName[canonical] = resolvedTitle
-                        }
+                    if let resolvedTitle, index.titleByNormalizedName[canonical] == nil {
+                        index.titleByNormalizedName[canonical] = resolvedTitle
                     }
-                    if entriesByName[name]?.last != position {
-                        entriesByName[name, default: []].append(position)
+                    if entriesByName[canonical]?.last != position {
+                        entriesByName[canonical, default: []].append(position)
                     }
                 }
                 if !node.name.isEmpty, seenNodes.insert(node.name.lowercased()).inserted {

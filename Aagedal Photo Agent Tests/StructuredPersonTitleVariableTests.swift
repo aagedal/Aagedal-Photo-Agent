@@ -290,4 +290,140 @@ struct StructuredPersonTitleVariableTests {
             #expect(MetadataViewModel.containsVariables(meta))
         }
     }
+
+    @Test("Multiline titles are sanitized to single lines and container titles are not serialized")
+    func multilineTitleSanitizationAndContainerSafety() {
+        let person = StructuredKeyword(name: "Jonas Gahr Støre", kind: .keyword, title: "statsminister\nArbeiderpartiet")
+        #expect(person.title == "statsminister Arbeiderpartiet")
+
+        let container = StructuredKeyword(name: "Regjeringen", kind: .container, title: "should not emit", children: [person])
+        let serialized = StructuredKeywordSerializer.serialize([container])
+        #expect(serialized == "[Regjeringen]\n\tJonas Gahr Støre\n\t\t@statsminister Arbeiderpartiet\n")
+
+        let reparsed = StructuredKeywordParser.parseString(serialized)
+        #expect(reparsed.count == 1)
+        #expect(reparsed[0].children.count == 1)
+        #expect(reparsed[0].children[0].title == "statsminister Arbeiderpartiet")
+    }
+
+    @MainActor
+    @Test("StructuredKeywordService matches NFD and NFC names consistently across contains, title, and search")
+    func serviceNFDNFCConsistency() async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("structured-nfd-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        try await KeywordListsStoreStorageOverride.$current.withValue(root) {
+            let service = StructuredKeywordService(key: .structuredPersonShown, includesAncestors: false)
+            try await service.saveTree([
+                StructuredKeyword(name: "Ren\u{00E9} Hansen", kind: .keyword, title: "fotograf"),
+            ])
+
+            let nfdName = "Rene\u{0301} Hansen"
+            #expect(service.containsNameOrSynonym(nfdName))
+            #expect(service.canonicalName(forNameOrSynonym: nfdName) == "Ren\u{00E9} Hansen")
+            #expect(service.title(forName: nfdName) == "fotograf")
+            #expect(service.search("Rene\u{0301}").map(\.node.name) == ["Ren\u{00E9} Hansen"])
+        }
+    }
+
+    @Test("FTPUploadView.resolveVariables keeps comma-delimited list splitting when custom prose separators are configured")
+    func ftpListFieldsIgnoreCustomProseFinalSeparators() async {
+        let separators = VariableListSeparatorSettings(
+            personSeparator: ", ",
+            personFinalSeparator: " og ",
+            keywordSeparator: "; ",
+            keywordFinalSeparator: " & "
+        )
+        let interpolator = PresetVariableInterpolator(listSeparators: separators)
+
+        var meta = IPTCMetadata()
+        meta.personShown = ["Jonas Gahr Støre", "Jørgen Oksvold"]
+        meta.description = "På bildet: {persons}"
+        meta.keywords = ["{persons}"]
+
+        let result = await FTPUploadView.resolveVariables(
+            in: meta,
+            filename: "IMG_0001.JPG",
+            interpolator: interpolator
+        )
+        #expect(result.resolved.description == "På bildet: Jonas Gahr Støre og Jørgen Oksvold")
+        #expect(result.resolved.keywords == ["Jonas Gahr Støre", "Jørgen Oksvold"])
+    }
+
+    @MainActor
+    @Test("MetadataViewModel.reprocessSingleProvenanceSpan preserves person titles and custom list separators")
+    func reprocessSingleSpanPreservesTitlesAndSeparators() async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("single-span-titles-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+
+        let imageURL = root.appendingPathComponent("photo.jpg")
+        try Data().write(to: imageURL)
+
+        let previousSeparators = VariableListSeparatorSettingsStore.load()
+        defer { VariableListSeparatorSettingsStore.save(previousSeparators) }
+
+        try await KeywordListsStoreStorageOverride.$current.withValue(root) {
+            try await StructuredKeywordService.personShown.saveTree([
+                StructuredKeyword(name: "Jonas Gahr Støre", kind: .keyword, title: "statsminister"),
+                StructuredKeyword(name: "Jørgen Oksvold", kind: .keyword, title: "innsatsleder"),
+            ])
+
+            let customSeparators = VariableListSeparatorSettings(
+                personTitleAfterSeparator: "; ",
+                personTitleAfterFinalSeparator: " og "
+            )
+            VariableListSeparatorSettingsStore.save(customSeparators)
+
+            let resolver = VariableSpanResolver()
+            var meta = IPTCMetadata()
+            meta.personShown = ["Jonas Gahr Støre", "Jørgen Oksvold"]
+            let initial = resolver.resolveTemplate(
+                "Caption: {persons:titleAfter}",
+                context: VariableSpanResolutionContext(
+                    existingMetadata: meta,
+                    applyAffixes: true,
+                    personTitles: StructuredKeywordService.personShown.allTitlesByNormalizedName(),
+                    listSeparators: .default
+                )
+            )
+            meta.description = initial.text
+
+            let vm = MetadataViewModel(
+                readService: SwiftExifReadService(),
+                writeEngine: SwiftExifWriteEngine()
+            )
+            vm.currentFolderURL = root
+            vm.selectedURLs = [imageURL]
+            vm.selectedCount = 1
+            vm.editingMetadata = meta
+            var prov = MetadataVariableProvenance()
+            prov.setFieldProvenance(initial.provenance, for: MetadataFieldID.description.rawValue)
+            vm.variableProvenance = prov
+
+            // Now update Jonas's title so the span is stale under both title and custom final separator.
+            try await StructuredKeywordService.personShown.saveTree([
+                StructuredKeyword(name: "Jonas Gahr Støre", kind: .keyword, title: "partileder"),
+                StructuredKeyword(name: "Jørgen Oksvold", kind: .keyword, title: "innsatsleder"),
+            ])
+
+            let spanID = try #require(initial.provenance.spans.first?.id)
+            await withCheckedContinuation { continuation in
+                vm.reprocessSingleProvenanceSpan(
+                    id: spanID,
+                    in: MetadataFieldID.description.rawValue,
+                    commitsImmediately: false,
+                    onComplete: { continuation.resume() }
+                )
+            }
+
+            #expect(
+                vm.editingMetadata.description
+                    == "Caption: Jonas Gahr Støre, partileder og Jørgen Oksvold, innsatsleder"
+            )
+        }
+        await StructuredKeywordService.personShown.reload()
+    }
 }
