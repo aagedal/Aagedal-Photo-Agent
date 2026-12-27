@@ -814,6 +814,10 @@ struct MetadataSidecarService: Sendable {
                     from: previous, to: metadata, timestamp: timestamp
                 ))
                 history.trimToHistoryLimit()
+                let reconciledProvenance = current?.variableProvenance?
+                    .reconciling(with: metadata, timestamp: timestamp)
+                    .reconciled
+                    .normalizedForPersistence
                 let sidecar = MetadataSidecar(
                     sourceFile: imageURL.lastPathComponent,
                     lastModified: timestamp,
@@ -821,7 +825,8 @@ struct MetadataSidecarService: Sendable {
                     metadata: metadata,
                     imageMetadataSnapshot: pendingChanges
                         ? (current == nil ? fallback : current?.imageMetadataSnapshot) : metadata,
-                    history: history
+                    history: history,
+                    variableProvenance: reconciledProvenance
                 )
                 beforeRevisionCheck(attempt)
                 await Task.yield()

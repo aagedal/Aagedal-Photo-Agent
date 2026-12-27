@@ -69,6 +69,7 @@ struct ProvenanceTextView: NSViewRepresentable {
         textView.setAccessibilityLabel(placeholder)
         textView.setAccessibilityIdentifier(accessibilityIdentifier)
         textView.string = text
+        context.coordinator.lastCommittedText = text
         textView.updateOverlay(
             showsOverlay: showsProvenanceOverlay,
             spans: spans,
@@ -98,7 +99,10 @@ struct ProvenanceTextView: NSViewRepresentable {
             context.coordinator.closeMentionPopover(clearDismissedAnchor: true)
             context.coordinator.isApplyingProgrammaticText = true
             let previousSelection = textView.selectedRange()
+            textView.breakUndoCoalescing()
+            textView.undoManager?.removeAllActions()
             textView.string = text
+            context.coordinator.lastCommittedText = text
             let maxLen = (text as NSString).length
             let clampedLoc = min(previousSelection.location, maxLen)
             let clampedLen = min(previousSelection.length, maxLen - clampedLoc)
@@ -139,6 +143,7 @@ struct ProvenanceTextView: NSViewRepresentable {
         var parent: ProvenanceTextView
         weak var textView: ProvenanceDrawingNSTextView?
         var isApplyingProgrammaticText = false
+        var lastCommittedText: String
 
         private var pendingEdit: (oldText: String, range: NSRange, replacement: String)?
         private var hoverTask: Task<Void, Never>?
@@ -150,6 +155,7 @@ struct ProvenanceTextView: NSViewRepresentable {
 
         private var mentionPopover: NSPopover?
         nonisolated(unsafe) private var mentionPopoverWindowObserver: NSObjectProtocol?
+        nonisolated(unsafe) private var mentionHostWindowObserver: NSObjectProtocol?
         private let mentionState = InlineMentionPopoverState()
         private var activeMentionQuery: InlineMentionQuery?
         private var hasManuallyMovedMentionSelection = false
@@ -162,6 +168,7 @@ struct ProvenanceTextView: NSViewRepresentable {
 
         init(parent: ProvenanceTextView) {
             self.parent = parent
+            self.lastCommittedText = parent.text
         }
 
         deinit {
@@ -169,6 +176,9 @@ struct ProvenanceTextView: NSViewRepresentable {
             closeTask?.cancel()
             if let mentionPopoverWindowObserver {
                 NotificationCenter.default.removeObserver(mentionPopoverWindowObserver)
+            }
+            if let mentionHostWindowObserver {
+                NotificationCenter.default.removeObserver(mentionHostWindowObserver)
             }
         }
 
@@ -213,13 +223,42 @@ struct ProvenanceTextView: NSViewRepresentable {
             if parent.text != newText {
                 parent.text = newText
             }
-            if let edit, !textView.hasMarkedText() {
-                parent.onTrackedEdit?(edit.oldText, edit.range, edit.replacement, newText)
+            if !textView.hasMarkedText() {
+                if let edit {
+                    parent.onTrackedEdit?(edit.oldText, edit.range, edit.replacement, newText)
+                } else if newText != lastCommittedText {
+                    let diff = Self.minimalUTF16Edit(from: lastCommittedText, to: newText)
+                    parent.onTrackedEdit?(lastCommittedText, diff.range, diff.replacement, newText)
+                }
+                lastCommittedText = newText
             }
             textView.needsDisplay = true
             if !isConfirmingMention {
                 refreshInlineMentionPopover(in: textView)
             }
+        }
+
+        private static func minimalUTF16Edit(from oldText: String, to newText: String) -> (range: NSRange, replacement: String) {
+            let oldNS = oldText as NSString
+            let newNS = newText as NSString
+            let oldLen = oldNS.length
+            let newLen = newNS.length
+
+            var prefix = 0
+            let minLen = min(oldLen, newLen)
+            while prefix < minLen && oldNS.character(at: prefix) == newNS.character(at: prefix) {
+                prefix += 1
+            }
+
+            var suffix = 0
+            let maxSuffix = min(oldLen - prefix, newLen - prefix)
+            while suffix < maxSuffix && oldNS.character(at: oldLen - 1 - suffix) == newNS.character(at: newLen - 1 - suffix) {
+                suffix += 1
+            }
+
+            let range = NSRange(location: prefix, length: oldLen - prefix - suffix)
+            let replacement = newNS.substring(with: NSRange(location: prefix, length: newLen - prefix - suffix))
+            return (range, replacement)
         }
 
         func textViewDidChangeSelection(_ notification: Notification) {
@@ -459,6 +498,21 @@ struct ProvenanceTextView: NSViewRepresentable {
                     }
                 }
             }
+
+            if let hostWindow = textView.window {
+                if let existingObserver = mentionHostWindowObserver {
+                    NotificationCenter.default.removeObserver(existingObserver)
+                }
+                mentionHostWindowObserver = NotificationCenter.default.addObserver(
+                    forName: NSWindow.didResignKeyNotification,
+                    object: hostWindow,
+                    queue: .main
+                ) { [weak self] _ in
+                    Task { @MainActor [weak self] in
+                        self?.scheduleCloseMentionPopoverIfFocusLeft(notifyFocusLost: false)
+                    }
+                }
+            }
         }
 
         func closeMentionPopover(clearDismissedAnchor: Bool) {
@@ -471,8 +525,13 @@ struct ProvenanceTextView: NSViewRepresentable {
                 NotificationCenter.default.removeObserver(observer)
                 mentionPopoverWindowObserver = nil
             }
+            if let observer = mentionHostWindowObserver {
+                NotificationCenter.default.removeObserver(observer)
+                mentionHostWindowObserver = nil
+            }
             if let pop = mentionPopover {
                 mentionPopover = nil
+                pop.delegate = nil
                 pop.performClose(nil)
             }
         }
@@ -626,15 +685,24 @@ struct ProvenanceTextView: NSViewRepresentable {
         }
 
         func popoverDidClose(_ notification: Notification) {
-            if let closing = notification.object as? NSPopover, closing === mentionPopover {
+            guard let closing = notification.object as? NSPopover else { return }
+            if closing === mentionPopover {
+                if let observer = mentionPopoverWindowObserver {
+                    NotificationCenter.default.removeObserver(observer)
+                    mentionPopoverWindowObserver = nil
+                }
+                if let observer = mentionHostWindowObserver {
+                    NotificationCenter.default.removeObserver(observer)
+                    mentionHostWindowObserver = nil
+                }
                 mentionPopover = nil
                 activeMentionQuery = nil
                 hasManuallyMovedMentionSelection = false
-                return
+            } else if closing === popover {
+                popover = nil
+                popoverSpanID = nil
+                isPointerInsidePopover = false
             }
-            popover = nil
-            popoverSpanID = nil
-            isPointerInsidePopover = false
         }
     }
 }
@@ -924,18 +992,37 @@ final class ProvenanceDrawingNSTextView: NSTextView {
             )
         }
 
-        if offset < textLength {
-            let glyphIndex = layoutManager.glyphIndexForCharacter(at: offset)
-            let lineRect = layoutManager.lineFragmentRect(forGlyphAt: glyphIndex, effectiveRange: nil)
-            let glyphLoc = layoutManager.location(forGlyphAt: glyphIndex)
+        let glyphCount = layoutManager.numberOfGlyphs
+        guard glyphCount > 0 else {
+            let extra = layoutManager.extraLineFragmentRect
+            if extra.height > 0 {
+                return AnchorMetrics(
+                    x: origin.x + extra.minX + padding + 3.0,
+                    topY: origin.y + extra.minY,
+                    bottomY: origin.y + extra.maxY
+                )
+            }
             return AnchorMetrics(
-                x: origin.x + lineRect.minX + glyphLoc.x,
-                topY: origin.y + lineRect.minY,
-                bottomY: origin.y + lineRect.maxY
+                x: origin.x + padding + 3.0,
+                topY: origin.y,
+                bottomY: origin.y + defaultLineHeight
             )
         }
 
-        // Offset is at end of text.
+        if offset < textLength {
+            let glyphIndex = layoutManager.glyphIndexForCharacter(at: offset)
+            if glyphIndex < glyphCount {
+                let lineRect = layoutManager.lineFragmentRect(forGlyphAt: glyphIndex, effectiveRange: nil)
+                let glyphLoc = layoutManager.location(forGlyphAt: glyphIndex)
+                return AnchorMetrics(
+                    x: origin.x + lineRect.minX + glyphLoc.x,
+                    topY: origin.y + lineRect.minY,
+                    bottomY: origin.y + lineRect.maxY
+                )
+            }
+        }
+
+        // Offset is at end of text (or past the last drawable glyph).
         let ns = string as NSString
         if ns.character(at: textLength - 1) == 0x0A { // '\n'
             let extra = layoutManager.extraLineFragmentRect
@@ -949,6 +1036,13 @@ final class ProvenanceDrawingNSTextView: NSTextView {
         }
 
         let lastGlyphIndex = layoutManager.glyphIndexForCharacter(at: textLength - 1)
+        guard lastGlyphIndex < glyphCount else {
+            return AnchorMetrics(
+                x: origin.x + padding + 3.0,
+                topY: origin.y,
+                bottomY: origin.y + defaultLineHeight
+            )
+        }
         let lineRect = layoutManager.lineFragmentRect(forGlyphAt: lastGlyphIndex, effectiveRange: nil)
         let glyphRect = layoutManager.boundingRect(
             forGlyphRange: NSRange(location: lastGlyphIndex, length: 1),

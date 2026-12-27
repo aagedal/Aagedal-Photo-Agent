@@ -98,7 +98,7 @@ nonisolated struct VariableMetadataWriteRequest: Sendable {
         let sidecar = MetadataSidecar(sourceFile: imageURL.lastPathComponent, pendingChanges: true,
             metadata: resolved, imageMetadataSnapshot: baselineSidecar == nil ? original : baselineSidecar?.imageMetadataSnapshot,
             history: history, orientationDraft: baselineSidecar?.orientationDraft,
-            variableProvenance: variableProvenance ?? baselineSidecar?.variableProvenance)
+            variableProvenance: variableProvenance)
         let replay = MetadataSidecarReplayRequest(sidecar: sidecar, baselineMetadata: baseline,
             baselineHistory: baselineSidecar?.history ?? [], baselineRecordExisted: baselineSidecar != nil,
             changes: changes, imageURL: imageURL, folderURL: folderURL, creationEvidence: creationEvidence)

@@ -193,32 +193,32 @@
       "artifactPath": "Vendor/llama.cpp",
       "artifactFiles": {
         "LICENSE": "94f29bbed6a22c35b992c5c6ebf0e7c92f13b836b90f36f461c9cf2f0f1d010d",
-        "libggml-base.0.dylib": "eb23d7c5d4a91305103cbe476cd1f9b73c531c74c5ddb073e95eae2b9d899fe5",
-        "libggml-blas.0.dylib": "0ebd85672738258463cd43b0473d9894ee6bb2f4745160b4bdbe1bf770d4232e",
-        "libggml-cpu.0.dylib": "eb87e110c68ba8d82814409b61e009b4c1d2583aad551ac059d583d332a10c19",
-        "libggml-metal.0.dylib": "90744987bb2bb423c94b6f4beedead43c9f13c364a1504ccbdba25e9e7f86981",
-        "libggml-rpc.0.dylib": "6959ae504d43d69b08e9a4801f8368d04a27dc85b0e79a4ed61c14672698215a",
-        "libggml.0.dylib": "8b369b1dcc974e4a233c45e7259b37250556d25586e266c96546f17ce00ab1d9",
-        "libllama-common.0.dylib": "2d82bac5d3d8aafcddcd061c04fa6eab7fb6924ac0224af2942037b586ce3e3e",
-        "libllama-completion-impl.dylib": "daaf5b422b1a7e293d4153afd2301c1a0f47cbbae514f377fe048f827b4e1b5c",
-        "libllama.0.dylib": "8054a3792616d2aabb5cea69de9529efaadf3f056f28889553224290c2e3882f",
-        "llama-completion": "fa1e729425b5b8cf23377d4ade0baa5f9152ccf53dace5dec9900aecdebea494",
-        "runtime.json": "4effa75f57d74e84c588b4c218bd21e849c66a359c7bc904c0d0b07e9621dbd9"
+        "libggml-base.1.dylib": "83f4803a914cb89bc091c78cc0ae68947061d3451fbbe6eec4a0dcf8329fdbbc",
+        "libggml-blas.1.dylib": "9efcc513016dfb65996c12e273a3b1b601b1de63d9bfe42f882c24a605efbeca",
+        "libggml-cpu.1.dylib": "d47f960dcf52635e2c2b6a91143f9d46cbcae0c99777056c56ee7eb46e1de5e6",
+        "libggml-metal.1.dylib": "42fcf8d0f3c82bf5e674cb5a53facc1367e62720d39df7c472012bdacbda2cd2",
+        "libggml-rpc.1.dylib": "36e2ea47816ee35d75dd6c0b0833f9cfac814a4570c9876ff4bef3140a744a0e",
+        "libggml.1.dylib": "d6761ed15d56591962c45b2f09e62d6dc0dad1529d9f7edbc634ab5665279c21",
+        "libllama-common.1.dylib": "5543652a5d31a2995dc23cd7f28d3371adbdfbed86ff910c6e1897df21524b4a",
+        "libllama-completion-impl.dylib": "40ed1a62dd55ee1d4be654c34ca3bc89018cd9ac1276c9bb44b0edd40edda6a1",
+        "libllama.1.dylib": "fda5a7f238d727459e8ae34d991b07d1dc11f8642f819c9236e68107fa41543f",
+        "llama-completion": "929f0038292c156ef823e9d8df2e5d43e46d018b819cb0ae4c0bfe411e5f201c",
+        "runtime.json": "ab6efda43575501326cb56f73315f8728f7739306d5890b76c7ef2b016016b87"
       },
       "required": true,
-      "version": "b11377",
+      "version": "b13735",
       "upstream": {
         "url": "https://github.com/ggml-org/llama.cpp",
-        "revision": "9bf55f4a3",
-        "releaseTag": "b11377",
-        "archiveURL": "https://github.com/ggml-org/llama.cpp/releases/download/b11377/llama-b11377-bin-macos-arm64.tar.gz",
-        "archiveSHA256": "f06daae194a06948c6c534960d8d211219c46168b84b7951ab7d651d25d71c69"
+        "revision": "fd36a77cf",
+        "releaseTag": "b13735",
+        "archiveURL": "https://github.com/ggml-org/llama.cpp/releases/download/b13735/llama-b13735-bin-macos-arm64.tar.gz",
+        "archiveSHA256": "2a8e235b089ba4153fda75624be15b431543e180b1824c9f8c4ea7cc7567d578"
       },
       "license": "MIT",
       "licensePath": "Aagedal Photo Agent/Resources/Licenses/License-llama.cpp.txt",
       "buildRecipe": {
         "repositoryPath": "scripts/llama/prepare_runtime.py",
-        "revision": "sha256:b09f308dbe377c293e9d7697f8313fdc2ae83f12cd9e8108b7fda125ea42ee77",
+        "revision": "sha256:c9d1ecd545d5d1941b6269a9e27b366c4a7dd00874b3ecd6d5abf34105aef01d",
         "supportingFiles": {
           "scripts/llama/bundle_runtime.py": "sha256:06f5041210cbe84771bd3874186cf40d99227bfa59e3a41c618f9a59401d7d05"
         }
@@ -227,7 +227,7 @@
         "arm64"
       ],
       "runtimeCapabilities": [
-        "Local GGUF text completion for Gemma 4, Qwen3.5 and Ministral 3 with Metal acceleration; no listening server"
+        "Local GGUF text completion for Gemma 4, Qwen3.5, Inkling-2-Mini and Muse Glimmer 1.5 with Metal acceleration; no listening server"
       ],
       "additionalLicensePaths": []
     },
@@ -258,11 +258,11 @@
       ],
       "buildRecipe": {
         "repositoryPath": "scripts/web_downloads/prepare_runtime.py",
-        "revision": "sha256:c940dd808547d2cbe1245cab6588879994cfe8c1365fdbe0a6dd8b1d716ae960",
+        "revision": "sha256:aebc1ce38f78e63e7edd8682d4d94ef5031b7d84eb61c0e6d1a69cf08b3f991f",
         "supportingFiles": {
           "scripts/web_downloads/bundle_runtime.py": "sha256:81dd6f164df6591ba7c30db92ca8fc9afebc617cce8a4fa38a42db4e924bf848",
           "scripts/web_downloads/packages.lock.json": "sha256:3c81f274479a84e85628e5c7877e9d4ba5a0779b7b34444311b023e2bbd60fb0",
-          "Aagedal Photo Agent/Resources/WebDownloads/web_download_bridge.py": "sha256:fd4494f6bc2cbf228b2f671c84c8515aa5afe6eaf23d4b2deba44df6be335ff3",
+          "Aagedal Photo Agent/Resources/WebDownloads/web_download_bridge.py": "sha256:49705e514a1de88a104b29af7195e0ac63f75cb1f266eac0c7eae51904d1d1f5",
           "scripts/web_downloads/fetch_python.py": "sha256:9b8a8c0a0594288f9bc9fc2b0b11d111387cffc4221e534c9d0d8c3cb76a9496"
         }
       },

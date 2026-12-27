@@ -160,9 +160,15 @@ nonisolated enum PrimaryDevelopWriteRequestBuilder {
         var history = predecessor?.sidecar.history ?? capture.history
         history.append(contentsOf: changes)
         history.trimToHistoryLimit()
+        let baseProvenance = predecessor?.sidecar.variableProvenance ?? capture.expectedRecord?.variableProvenance
+        let reconciledProvenance = baseProvenance?
+            .reconciling(with: edited, timestamp: capture.timestamp)
+            .reconciled
+            .normalizedForPersistence
         let sidecar = MetadataSidecar(sourceFile: capture.imageURL.lastPathComponent,
             lastModified: capture.timestamp, pendingChanges: false,
-            metadata: edited, imageMetadataSnapshot: edited, history: history)
+            metadata: edited, imageMetadataSnapshot: edited, history: history,
+            variableProvenance: reconciledProvenance)
         let writesEmbedded = DescriptiveMetadataWriteTargetResolver().resolve(
             sourceURL: capture.imageURL, requestedMode: capture.mode).writesEmbedded
         let xmpBaseline = predecessor?.edited ?? capture.xmpBaseline

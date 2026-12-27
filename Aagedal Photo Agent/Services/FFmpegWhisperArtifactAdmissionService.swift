@@ -1,12 +1,14 @@
 import CryptoKit
 import Darwin
 import Foundation
+import os
 import Security
 
 /// Session-only admission of exact files. Custom admission records identity, not trust;
 /// bundled admission additionally requires independently supplied executable and model pins.
 /// Callers retain access to the artifacts and obtain any required execution consent.
 actor FFmpegWhisperArtifactAdmissionService {
+    private nonisolated static let logger = Logger(subsystem: "com.aagedal.photo-agent", category: "WhisperAdmission")
     nonisolated static let maximumReceipts = 16
     nonisolated let filesystemQueue = DispatchSerialQueue(
         label: "com.aagedal.photo-agent.whisper-artifact-admission", qos: .utility
@@ -129,11 +131,18 @@ actor FFmpegWhisperArtifactAdmissionService {
             vadSpec = nil
         }
         var staticCode: SecStaticCode?
-        guard SecStaticCodeCreateWithPath(bundle.bundleURL as CFURL, [], &staticCode) == errSecSuccess,
-              let staticCode,
-              SecStaticCodeCheckValidity(staticCode,
-                SecCSFlags(rawValue: kSecCSCheckAllArchitectures | kSecCSCheckNestedCode | kSecCSStrictValidate),
-                nil) == errSecSuccess else { throw AdmissionError.pinMismatch }
+        let createStatus = SecStaticCodeCreateWithPath(bundle.bundleURL as CFURL, [], &staticCode)
+        guard createStatus == errSecSuccess, let staticCode else {
+            Self.logger.error("Whisper admission failed: SecStaticCodeCreateWithPath returned \(createStatus, privacy: .private)")
+            throw AdmissionError.pinMismatch
+        }
+        let validityStatus = SecStaticCodeCheckValidity(staticCode,
+            SecCSFlags(rawValue: kSecCSCheckAllArchitectures | kSecCSCheckNestedCode | kSecCSStrictValidate),
+            nil)
+        guard validityStatus == errSecSuccess else {
+            Self.logger.error("Whisper admission failed: app bundle code signature check returned \(validityStatus, privacy: .private)")
+            throw AdmissionError.pinMismatch
+        }
         // Validate the same manifest identity after the signature check, so an intervening
         // resource replacement cannot substitute pins not covered by that successful check.
         let checkedManifest = try Self.capture(manifestURL, executable: false, maximumBytes: 16 * 1024)
@@ -191,6 +200,10 @@ actor FFmpegWhisperArtifactAdmissionService {
         guard executable.0.sha256 == expectedExecutableSHA256,
               model.0.sha256 == expectedModelSHA256, model.0.byteCount == expectedModelByteCount,
               executable.1.device != model.1.device || executable.1.inode != model.1.inode else {
+            let execMatch = executable.0.sha256 == expectedExecutableSHA256
+            let modelMatch = model.0.sha256 == expectedModelSHA256
+            let sizeMatch = model.0.byteCount == expectedModelByteCount
+            Self.logger.error("Whisper admission failed: artifact pin mismatch (execMatch=\(execMatch, privacy: .private), modelMatch=\(modelMatch, privacy: .private), sizeMatch=\(sizeMatch, privacy: .private))")
             throw AdmissionError.pinMismatch
         }
         let vadModel: (FFmpegWhisperJobInput, Identity)?

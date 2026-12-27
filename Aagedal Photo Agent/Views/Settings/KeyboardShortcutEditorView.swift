@@ -17,6 +17,8 @@ struct KeyboardShortcutEditorView: View {
     @State private var selectedKeyID: VirtualKey.ID?
     @State private var selectedCommandID: KeyboardShortcutCommand.ID? = KeyboardShortcutCommand.renderSelected.id
     @State private var search = ""
+    @State private var gestureSearch = ""
+    @State private var activePane: EditorPane = .commands
     @State private var category: KeyboardShortcutCategory?
     @State private var filter = AssignmentFilter.all
     @State private var status: Status?
@@ -49,7 +51,24 @@ struct KeyboardShortcutEditorView: View {
             .frame(maxWidth: .infinity)
             legend
             HStack(alignment: .top, spacing: 14) {
-                commandList
+                VStack(alignment: .leading, spacing: 10) {
+                    Picker("Shortcuts section", selection: $activePane) {
+                        ForEach(EditorPane.allCases) { pane in
+                            Text(pane.title).tag(pane)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .frame(width: 280)
+                    .accessibilityIdentifier("settings.shortcuts.sectionPicker")
+
+                    switch activePane {
+                    case .commands:
+                        commandList
+                    case .captionAndGestures:
+                        captionAndGesturesPane
+                    }
+                }
                 KeyDetailView(
                     key: selectedKey, commands: commands, layer: layer, selectedCommand: selectedCommand,
                     reservedTitle: reservedTitle, reservedDetail: reservedDetail,
@@ -293,7 +312,7 @@ struct KeyboardShortcutEditorView: View {
 
     private func reservedDetail(_ chord: KeyboardShortcutChord) -> String? {
         if let caption = CaptionAdvanceShortcutCommand.allCases.first(where: { captionRegistry.chord(for: $0) == chord }) {
-            return "Caption Workspace: \(caption.displayName) (change in Settings › Shortcuts)"
+            return "Caption Workspace: \(caption.displayName) (change in Caption & Gestures)"
         }
         if profile.hasDevelopForwardDeleteFallback(for: chord) {
             return "Develop: Remove or Reset Selected Edit Layer (assigning this key overrides it)"
@@ -345,6 +364,166 @@ struct KeyboardShortcutEditorView: View {
     }
 
     // MARK: Commands
+
+    private enum EditorPane: String, CaseIterable, Identifiable {
+        case commands
+        case captionAndGestures
+
+        var id: String { rawValue }
+        var title: String {
+            switch self {
+            case .commands: "Commands"
+            case .captionAndGestures: "Caption & Gestures"
+            }
+        }
+    }
+
+    private static let workspaceGestureSections: [(category: String, shortcuts: [(keys: String, description: String)])] = [
+        ("Browser gestures", [
+            ("← → ↑ ↓", "Navigate Selection"),
+            ("⇧+Arrow", "Extend Selection"),
+            ("Space / ⌘F", "Toggle Full Screen"),
+            ("⌘A", "Select All"),
+            ("⌥M", "Switch Embedded / XMP Reference"),
+            ("⌘W", "Close Tab (when the browser has tabs or splits)"),
+        ]),
+        ("Develop gestures", [
+            ("Escape", "Exit Edit Workspace"),
+            ("Space (hold)", "Pan Image"),
+            ("M (hold)", "Before / After Preview"),
+            ("⌘D (hold)", "Mute Selected Mask / Global"),
+            ("D (hold)", "Disable Develop Adjustments"),
+            ("← →", "Previous / Next Image"),
+            ("⌘C", "Copy Develop Settings"),
+            ("⌘V", "Paste Develop Settings"),
+            ("⌥V", "Paste with Crop"),
+            ("⌘⇧V", "Paste with Crop"),
+            ("⌘Z / ⌘⇧Z", "Undo / Redo"),
+            ("C", "Toggle Crop Controls"),
+            ("J", "Add Radial Mask"),
+            ("B", "Toggle Brush Tool"),
+            ("Z", "Toggle Zoom Fit / 100%"),
+        ]),
+        ("Full Screen gestures", [
+            ("Escape / Space", "Dismiss Full Screen"),
+            ("C", "Open Comparison"),
+            ("Z", "Toggle Zoom at Cursor"),
+            ("H", "Toggle UI Visibility"),
+            ("⌥S", "Toggle Scaling Filter"),
+            ("F", "Toggle Face Rectangles"),
+            ("E", "Toggle Edit Rendering"),
+            ("M (hold)", "Before / Original (Uncropped)"),
+            ("D (hold)", "Mute Develop Adjustments (Keep Crop)"),
+            ("Arrow Keys", "Navigate Images"),
+            ("Scroll Wheel", "Zoom at Cursor"),
+        ]),
+        ("List editor gestures", [
+            ("⌘N", "Add Keyword (Keyword Editor)"),
+        ]),
+        ("Comparison gestures", [
+            ("Escape", "Close Comparison"),
+            ("Tab", "Focus Other Image"),
+            ("← →", "Replace Focused Image"),
+            ("Delete", "Move Focused Image to Trash"),
+        ]),
+    ]
+
+    private var filteredWorkspaceGestures: [(category: String, shortcuts: [(keys: String, description: String)])] {
+        let query = gestureSearch.lowercased()
+        return Self.workspaceGestureSections.compactMap { section in
+            let matches = section.shortcuts.filter {
+                if $0.keys == "⌘D (hold)",
+                   let owner = profile.command(for: .init(key: "d", modifiers: .command)),
+                   owner != .duplicateSelected { return false }
+                if $0.keys == "⌥V",
+                   let owner = profile.command(for: .init(key: "v", modifiers: .option)),
+                   owner != .showVariableReference { return false }
+                return gestureSearch.isEmpty ||
+                    $0.description.lowercased().contains(query) ||
+                    $0.keys.lowercased().contains(query) ||
+                    section.category.lowercased().contains(query)
+            }
+            guard !matches.isEmpty else { return nil }
+            return (section.category, matches)
+        }
+    }
+
+    private var captionAndGesturesPane: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Caption Workspace").font(.headline)
+                    ForEach(CaptionAdvanceShortcutCommand.allCases, id: \.self) { command in
+                        HStack {
+                            Text(command.displayName)
+                            Spacer()
+                            Picker("Shortcut for \(command.displayName)", selection: Binding(
+                                get: { captionRegistry.chord(for: command) },
+                                set: { chord in
+                                    if let chord {
+                                        captionRegistry.assign(chord, to: command)
+                                    } else {
+                                        captionRegistry.unassign(command)
+                                    }
+                                }
+                            )) {
+                                Text("Unassigned").tag(nil as KeyboardShortcutChord?)
+                                ForEach(CaptionAdvanceShortcutRegistry.editableChordChoices, id: \.self) { chord in
+                                    Text(chord.displayName).tag(Optional(chord))
+                                }
+                            }
+                            .labelsHidden()
+                            .frame(width: 120)
+                            .accessibilityLabel("Shortcut for \(command.displayName)")
+                            .accessibilityValue(
+                                captionRegistry.chord(for: command)?.displayName
+                                    ?? "Unassigned"
+                            )
+                        }
+                    }
+                    Text("Assigning a chord already used here moves it to the selected command, so Save & Next and Write & Next cannot be ambiguous.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                .padding(12)
+                .background(RoundedRectangle(cornerRadius: 8).fill(Color.secondary.opacity(0.07)))
+
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack {
+                        Text("Workspace Gestures").font(.headline)
+                        Spacer()
+                        TextField("Filter gestures", text: $gestureSearch)
+                            .textFieldStyle(.roundedBorder)
+                            .frame(width: 200)
+                    }
+                    Text("These keys are fixed and shown as reserved on the keyboard above. Bare culling keys stay inactive while you type; dialogs keep their own controls.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    ForEach(filteredWorkspaceGestures, id: \.category) { section in
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text(section.category).font(.subheadline.weight(.semibold))
+                            ForEach(section.shortcuts, id: \.keys) { shortcut in
+                                HStack {
+                                    Text(shortcut.description)
+                                    Spacer()
+                                    Text(shortcut.keys)
+                                        .foregroundStyle(.secondary)
+                                        .font(.system(.body, design: .rounded))
+                                }
+                            }
+                        }
+                    }
+                    if filteredWorkspaceGestures.isEmpty {
+                        Text("No matching gestures").foregroundStyle(.secondary)
+                    }
+                }
+                .padding(12)
+                .background(RoundedRectangle(cornerRadius: 8).fill(Color.secondary.opacity(0.07)))
+            }
+            .padding(.trailing, 4)
+        }
+        .frame(minHeight: 260, maxHeight: .infinity, alignment: .top)
+    }
 
     private enum AssignmentFilter: String, CaseIterable, Identifiable {
         case all = "All", assigned = "Assigned", unassigned = "Unassigned", changed = "Changed"
@@ -872,4 +1051,9 @@ private struct KeyDetailView: View {
         .padding(.vertical, 3)
         .background(RoundedRectangle(cornerRadius: 4).fill(inLayer ? Color.accentColor.opacity(0.12) : .clear))
     }
+}
+
+/// The scene identity of the keyboard shortcut editor window.
+enum KeyboardShortcutEditorWindow {
+    static let id = "keyboardShortcuts"
 }

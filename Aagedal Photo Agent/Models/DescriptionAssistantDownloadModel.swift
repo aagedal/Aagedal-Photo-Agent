@@ -5,8 +5,8 @@ nonisolated enum DescriptionAssistantDownloadModel: String, CaseIterable, Identi
     case gemma4_12B = "gemma-4-12b-it-q4-k-m"
     case gemma4_E4B = "gemma-4-e4b-it-q4-k-m"
     case qwen35_9B = "qwen-3-5-9b-q4-k-m"
-    case ministral3_14B = "ministral-3-14b-instruct-q4-k-m"
-    case gemma4_26B = "gemma-4-26b-a4b-it-q4-k-m"
+    case inkling2Mini = "inkling-2-mini-ud-q4-k-m"
+    case museGlimmer15_30B = "muse-glimmer-1-5-30b-ud-q4-k-xl"
     static let recommended: Self = .gemma4_12B
     static let maximumDownloadByteCount: Int64 = 20_000_000_000
     var id: String { rawValue }
@@ -16,8 +16,8 @@ nonisolated enum DescriptionAssistantDownloadModel: String, CaseIterable, Identi
         case .gemma4_12B: "Gemma 4 12B — Recommended"
         case .gemma4_E4B: "Gemma 4 E4B — Lightweight"
         case .qwen35_9B: "Qwen3.5 9B"
-        case .ministral3_14B: "Ministral 3 14B Instruct"
-        case .gemma4_26B: "Gemma 4 26B A4B — High quality"
+        case .inkling2Mini: "Inkling-2-Mini — Fast MoE"
+        case .museGlimmer15_30B: "Muse Glimmer 1.5 30B — High quality"
         }
     }
     var purpose: String {
@@ -25,8 +25,8 @@ nonisolated enum DescriptionAssistantDownloadModel: String, CaseIterable, Identi
         case .gemma4_12B: "Recommended balance of multilingual writing quality and memory use."
         case .gemma4_E4B: "Lighter Gemma 4 option for Macs with less memory. Writing quality may be lower than 12B."
         case .qwen35_9B: "A smaller multilingual alternative for grammar and wording assistance."
-        case .ministral3_14B: "Multilingual instruction model for direct writing assistance."
-        case .gemma4_26B: "Higher-quality option with substantially higher RAM use. Only 4B parameters are active per token, but all 26B weights need memory."
+        case .inkling2Mini: "Fast 26.4B mixture-of-experts model (3.4B active parameters per token). Needs 32 GB RAM to hold all weights."
+        case .museGlimmer15_30B: "High-quality 30B dense model for polished writing and reasoning. Needs substantially more RAM."
         }
     }
 
@@ -35,8 +35,8 @@ nonisolated enum DescriptionAssistantDownloadModel: String, CaseIterable, Identi
     var recommendedMemoryGB: Int {
         switch self {
         case .gemma4_E4B, .qwen35_9B: 16
-        case .gemma4_12B, .ministral3_14B: 24
-        case .gemma4_26B: 32
+        case .gemma4_12B: 24
+        case .inkling2Mini, .museGlimmer15_30B: 32
         }
     }
     var memoryGuidance: String {
@@ -63,14 +63,14 @@ nonisolated enum DescriptionAssistantDownloadModel: String, CaseIterable, Identi
             ("unsloth/Qwen3.5-9B-GGUF", "3885219b6810b007914f3a7950a8d1b469d598a5",
              "Qwen3.5-9B-Q4_K_M.gguf", 5_680_522_464,
              "03b74727a860a56338e042c4420bb3f04b2fec5734175f4cb9fa853daf52b7e8")
-        case .ministral3_14B:
-            ("mistralai/Ministral-3-14B-Instruct-2512-GGUF", "74fac473c43357d7fb2671713608183cc72496d0",
-             "Ministral-3-14B-Instruct-2512-Q4_K_M.gguf", 8_239_593_024,
-             "824e0f3373e69b84f2cae46fdcb9bd1ebc6ab3bfc7acc125d818b7b8178cc613")
-        case .gemma4_26B:
-            ("bartowski/google_gemma-4-26B-A4B-it-GGUF", "10f3b41bcf8d3047f4e136e7197ffc2dd1654c9d",
-             "google_gemma-4-26B-A4B-it-Q4_K_M.gguf", 17_035_039_872,
-             "a07f72221e8e3f77455ab0d7f7652d01a9f63c262b954aa6932a53275a0e895a")
+        case .inkling2Mini:
+            ("unsloth/Inkling-2-Mini-GGUF", "8078d149286eec7193795413b9e0643da6d11fa1",
+             "Inkling-2-Mini-UD-Q4_K_M.gguf", 16_610_544_608,
+             "78fcedcf93c5d1bfe83e225513b71392bb52259be0eaa5f8899c856a2e5834ae")
+        case .museGlimmer15_30B:
+            ("unsloth/Muse-Glimmer-1.5-30B-GGUF", "3fd47b689ebdc2e160b537717cae869a85e1811a",
+             "Muse-Glimmer-1.5-30B-UD-Q4_K_XL.gguf", 15_686_273_120,
+             "638bff03d01a73b9a6efb869f8044e629f42664e947d1fc41956cdc192d584fa")
         }
     }
     var sourceURL: URL { URL(string: "https://huggingface.co/\(pin.repo)")! }

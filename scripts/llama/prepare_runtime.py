@@ -10,9 +10,9 @@ import tarfile
 import tempfile
 import urllib.request
 
-TAG = 'b11377'
+TAG = 'b13735'
 URL = f'https://github.com/ggml-org/llama.cpp/releases/download/{TAG}/llama-{TAG}-bin-macos-arm64.tar.gz'
-SHA256 = 'f06daae194a06948c6c534960d8d211219c46168b84b7951ab7d651d25d71c69'
+SHA256 = '2a8e235b089ba4153fda75624be15b431543e180b1824c9f8c4ea7cc7567d578'
 ROOT = Path(__file__).resolve().parents[2]
 
 def prepare(archive):

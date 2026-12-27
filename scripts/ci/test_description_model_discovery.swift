@@ -61,6 +61,12 @@ struct DiscoveryChecks {
         precondition(configured[0].url.path == root.appendingPathComponent("custom-hf/hub").path)
         precondition(configured[2].url.path == root.appendingPathComponent("custom-llama").path)
         precondition(configured[4].url.path == root.appendingPathComponent("custom-ollama").path)
+        let sources = Set(configured.map(\.source))
+        precondition(sources.contains("Aagedal Agent Superviser"))
+        precondition(sources.contains("Aagedal Media Converter"))
+        precondition(sources.contains("Handy"))
+        precondition(sources.contains("Unsloth Studio"))
+        precondition(sources.contains("LM Studio"))
         // Removing cached weights invalidates discovery rather than selecting a dangling snapshot.
         try fm.removeItem(at: blob)
         precondition(!DescriptionModelDiscovery.discover(locations: locations).contains { $0.url.resolvingSymlinksInPath().path == ggufURL.resolvingSymlinksInPath().path })

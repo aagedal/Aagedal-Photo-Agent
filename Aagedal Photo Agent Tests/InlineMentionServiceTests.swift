@@ -307,4 +307,73 @@ struct InlineMentionServiceTests {
         #expect(ranked[0].sourceLabel == "Approved")
         #expect(ranked[1].sourceLabel == "Approved")
     }
+
+    @Test("Diacritic-distinct words and names stay separate during deduplication while still matching folded queries")
+    func diacriticDistinctCandidatesDoNotMerge() {
+        let people = [
+            InlineMentionCandidate(kind: .person, canonicalValue: "Pål Hansen", sourcePriority: 2, sourceLabel: "Structured", originalOrder: 0),
+            InlineMentionCandidate(kind: .person, canonicalValue: "Pal Hansen", sourcePriority: 3, sourceLabel: "Quick list", originalOrder: 1),
+        ]
+        let peopleMatches = InlineMentionService.rank(kind: .person, query: "pal", candidates: people)
+        #expect(peopleMatches.map(\.canonicalValue) == ["Pål Hansen", "Pal Hansen"])
+
+        let keywords = [
+            InlineMentionCandidate(kind: .keyword, canonicalValue: "mål", sourcePriority: 2, sourceLabel: "Quick list", originalOrder: 0),
+            InlineMentionCandidate(kind: .keyword, canonicalValue: "mal", sourcePriority: 3, sourceLabel: "Folder", originalOrder: 1),
+        ]
+        let keywordMatches = InlineMentionService.rank(kind: .keyword, query: "mal", candidates: keywords)
+        #expect(keywordMatches.map(\.canonicalValue) == ["mål", "mal"])
+    }
+
+    @Test("Top-level structured keyword stays independent from a homonymous nested branch")
+    func topLevelStructuredKeywordNotSwallowedByNestedHomonym() {
+        let candidates = [
+            InlineMentionCandidate(
+                kind: .keyword,
+                canonicalValue: "Brann",
+                synonyms: ["SK Brann"],
+                contextPath: nil,
+                expansionValues: ["Brann", "SK Brann"],
+                sourcePriority: 1,
+                sourceLabel: "My Keywords",
+                originalOrder: 0
+            ),
+            InlineMentionCandidate(
+                kind: .keyword,
+                canonicalValue: "brann",
+                contextPath: "ulykke",
+                expansionValues: ["ulykke", "brann"],
+                sourcePriority: 1,
+                sourceLabel: "My Keywords",
+                originalOrder: 1
+            ),
+        ]
+
+        let allMatches = InlineMentionService.rank(kind: .keyword, query: "brann", candidates: candidates)
+        #expect(allMatches.count == 2)
+        #expect(allMatches[0].contextPath == nil)
+        #expect(allMatches[0].expansionValues == ["Brann", "SK Brann"])
+        #expect(allMatches[1].contextPath == "ulykke")
+        #expect(allMatches[1].expansionValues == ["ulykke", "brann"])
+
+        // Synonym from top-level keyword must match ONLY the top-level entry, not leak into "ulykke › brann".
+        let synonymMatches = InlineMentionService.rank(kind: .keyword, query: "SK", candidates: candidates)
+        #expect(synonymMatches.count == 1)
+        #expect(synonymMatches[0].contextPath == nil)
+        #expect(synonymMatches[0].expansionValues == ["Brann", "SK Brann"])
+    }
+
+    @Test("activeQuery ignores mid-token carets before word characters while allowing trailing punctuation or whitespace")
+    func activeQueryRejectsMidTokenCaret() {
+        // Caret inside "@jo|nas" must not trigger a partial replacement.
+        #expect(InlineMentionService.activeQuery(in: "@jonas", caretUTF16: 3) == nil)
+        #expect(InlineMentionService.activeQuery(in: "Se #poli|tikk", caretUTF16: 8) == nil)
+
+        // Trailing space or punctuation after the caret is allowed.
+        let beforeSpace = InlineMentionService.activeQuery(in: "@jo next", caretUTF16: 3)
+        #expect(beforeSpace == InlineMentionQuery(kind: .person, triggerRange: NSRange(location: 0, length: 3), query: "jo"))
+
+        let beforePeriod = InlineMentionService.activeQuery(in: "Vi møtte @jo.", caretUTF16: 12)
+        #expect(beforePeriod == InlineMentionQuery(kind: .person, triggerRange: NSRange(location: 9, length: 3), query: "jo"))
+    }
 }

@@ -181,15 +181,22 @@ struct TranscriptionSettingsView: View {
             }
             .disabled(managedWhisper.isDownloading || managedWhisper.isRefreshing)
             .accessibilityIdentifier("settings.transcription.whisper.model")
-            Text("\(managedWhisper.downloadedModels.count) downloaded · \(managedWhisper.downloadableModels.count) available to download")
+            Text("\(managedWhisper.downloadedModels.count) on this Mac · \(managedWhisper.downloadableModels.count) available to download")
                 .font(.caption).foregroundStyle(.secondary)
                 .accessibilityIdentifier("settings.transcription.whisper.inventory")
-            Label(managedWhisper.localModelIDs.contains(managedWhisper.selectedModelID)
-                  ? "Downloaded on this Mac" : "Available to Download",
-                  systemImage: managedWhisper.localModelIDs.contains(managedWhisper.selectedModelID) ? "internaldrive" : "arrow.down.circle")
-                .accessibilityIdentifier("settings.transcription.whisper.modelAvailability")
-            Text("Downloaded models are verified when selected. To get another model, choose it under Available to Download, then click Download Model.")
-                .font(.caption).foregroundStyle(.secondary)
+            if let sharedSource = managedWhisper.selectedSharedModelSource ?? managedWhisper.sharedSource(for: managedWhisper.selectedModelID) {
+                Label("Shared from \(sharedSource)", systemImage: "folder")
+                    .accessibilityIdentifier("settings.transcription.whisper.modelAvailability")
+                Text("Photo Agent verifies and reads this model in place without copying, modifying, or removing \(sharedSource)'s files.")
+                    .font(.caption).foregroundStyle(.secondary)
+            } else {
+                Label(managedWhisper.localModelIDs.contains(managedWhisper.selectedModelID)
+                      ? "Downloaded on this Mac" : "Available to Download",
+                      systemImage: managedWhisper.localModelIDs.contains(managedWhisper.selectedModelID) ? "internaldrive" : "arrow.down.circle")
+                    .accessibilityIdentifier("settings.transcription.whisper.modelAvailability")
+                Text("Downloaded models are verified when selected. To get another model, choose it under Available to Download, then click Download Model.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
             Text("Smaller models are faster. For Norwegian, choose an NbAiLab model and select Norwegian below.")
                 .font(.caption).foregroundStyle(.secondary)
             if managedWhisper.selectedModelID.hasPrefix("nb-") {
@@ -269,8 +276,13 @@ struct TranscriptionSettingsView: View {
     }
 
     private func modelOption(_ model: WhisperDownloadableModel) -> some View {
-        Text("\(model.title) (\(ByteCountFormatter.string(fromByteCount: model.byteCount, countStyle: .file)))")
-            .tag(model.id)
+        let sizeText = ByteCountFormatter.string(fromByteCount: model.byteCount, countStyle: .file)
+        let label = if let sharedSource = managedWhisper.sharedSource(for: model.id) {
+            "\(model.title) (\(sizeText) · \(sharedSource))"
+        } else {
+            "\(model.title) (\(sizeText))"
+        }
+        return Text(label).tag(model.id)
     }
 
     private var whisperOptions: some View {

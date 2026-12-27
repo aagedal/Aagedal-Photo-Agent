@@ -816,6 +816,11 @@ struct ContentView: View {
             .toolbar { toolbarContent }
             .toolbar(removing: .title)
             .navigationTitle(browserViewModel.currentFolderName ?? "Aagedal Photo Agent")
+            .background(
+                MainWindowTitleSynchronizer(
+                    title: browserViewModel.currentFolderName ?? "Aagedal Photo Agent"
+                )
+            )
             .modifier(ContentViewModifiers(
                 panes: panes,
                 browserViewModel: browserViewModel,
@@ -2460,18 +2465,21 @@ struct ContentView: View {
             defer { voiceMemoBatchPreparationTask = nil }
             await setup.restoreSelections()
             let provider: AutomationVoiceTranscriptionBatchService.Provider?
+            let providerReadyForAssociation: Bool
             let languageTitle: String
             let selectedLanguage: String
             let languages: [WhisperTranscriptionLanguage.Option]
             switch setup.choice {
             case .appleSpeech:
-                let requestedLocale = languageIdentifier.map { Locale(identifier: $0) } ?? .current
+                let requestedLocale = languageIdentifier.map { Locale(identifier: $0) }
+                    ?? Locale(identifier: setup.appleSpeechLocaleIdentifier)
                 let availability = await VoiceMemoTranscriptionService().availability(preferredLocale: requestedLocale)
                 let locale = availability.selectedLocale ?? requestedLocale
                 selectedLanguage = locale.identifier
                 languages = availability.supportedLocales.map { .init(id: $0.identifier,
                     title: Locale.current.localizedString(forIdentifier: $0.identifier) ?? $0.identifier) }.sorted { $0.title < $1.title }
-                provider = availability.status == .installed ? .apple(locale) : nil
+                provider = .apple(locale)
+                providerReadyForAssociation = availability.status == .installed
                 languageTitle = Locale.current.localizedString(forIdentifier: locale.identifier) ?? locale.identifier
             case .whisper:
                 selectedLanguage = languageIdentifier ?? setup.language
@@ -2479,14 +2487,16 @@ struct ContentView: View {
                 await ManagedWhisperSetupModel.shared.refresh()
                 provider = WhisperTranscriptionLanguage.isValid(selectedLanguage) ? ManagedWhisperSetupModel.shared.provider(language: selectedLanguage,
                     useGPU: setup.useGPU, translate: setup.translate, useVAD: setup.useVAD).map { .whisper($0) } : nil
+                providerReadyForAssociation = provider != nil
                 languageTitle = WhisperTranscriptionLanguage.title(for: selectedLanguage) + (setup.translate ? " · Translate into English" : " · Original language")
             case .customWhisper:
                 selectedLanguage = languageIdentifier ?? setup.language
                 languages = WhisperTranscriptionLanguage.options
                 provider = WhisperTranscriptionLanguage.isValid(selectedLanguage) ? setup.provider(language: selectedLanguage).map { .whisper($0) } : nil
+                providerReadyForAssociation = provider != nil
                 languageTitle = WhisperTranscriptionLanguage.title(for: selectedLanguage) + (setup.translate ? " · Translate into English" : " · Original language")
             }
-            if !reviewBusy, !providerBusy, provider != nil,
+            if !reviewBusy, !providerBusy, providerReadyForAssociation,
                (1...AutomationVoiceTranscriptionBatchService.maximumPhotos).contains(urls.count) {
                 let associations = CaptionVoiceMemoAssociationService()
                 for url in urls {
@@ -4595,7 +4605,12 @@ struct ContentView: View {
                 templateName: template.name
             )
         } else {
-            let applied = metadataViewModel.applyTemplateFields(raw, mode: mode)
+            let applied = metadataViewModel.applyTemplateFields(
+                raw,
+                mode: mode,
+                fieldAffixOverrides: fieldAffixOverrides,
+                templateName: template.name
+            )
             // In Organize view, static templates without unresolved variables commit
             // automatically to file/XMP, matching Photo Mechanic's Stationery Pad.
             if applied,
@@ -6679,6 +6694,56 @@ private struct SidebarTechnicalInspectorSection: View {
                     break
                 }
             }
+        }
+    }
+}
+
+/// Keeps `NSWindow.title` populated for the macOS Window menu, Dock menu, and Mission Control
+/// even when `.toolbar(removing: .title)` removes the title from the toolbar.
+private struct MainWindowTitleSynchronizer: NSViewRepresentable {
+    let title: String
+
+    func makeNSView(context: Context) -> TitleSyncNSView {
+        let view = TitleSyncNSView()
+        view.desiredTitle = title
+        return view
+    }
+
+    func updateNSView(_ nsView: TitleSyncNSView, context: Context) {
+        nsView.desiredTitle = title
+        nsView.syncTitleIfNeeded()
+    }
+
+    final class TitleSyncNSView: NSView {
+        var desiredTitle: String = "Aagedal Photo Agent"
+        private var titleObservation: NSKeyValueObservation?
+        private var isUpdating = false
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            titleObservation?.invalidate()
+            titleObservation = nil
+            guard let window else { return }
+            syncTitleIfNeeded()
+            titleObservation = window.observe(\.title, options: [.new]) { [weak self] _, _ in
+                Task { @MainActor [weak self] in
+                    self?.syncTitleIfNeeded()
+                }
+            }
+        }
+
+        func syncTitleIfNeeded() {
+            guard !isUpdating, let window else { return }
+            let target = desiredTitle.isEmpty ? "Aagedal Photo Agent" : desiredTitle
+            guard window.title != target || window.titleVisibility != .hidden else { return }
+            isUpdating = true
+            defer { isUpdating = false }
+            window.titleVisibility = .hidden
+            window.title = target
+        }
+
+        deinit {
+            titleObservation?.invalidate()
         }
     }
 }

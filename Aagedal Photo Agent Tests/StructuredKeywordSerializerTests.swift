@@ -103,4 +103,24 @@ struct StructuredKeywordMarkerNameTests {
         #expect(samfunn.children[0].synonyms == ["metoo"])
         #expect(StructuredKeywordSerializer.serialize(parsed) == text)
     }
+
+    @Test("Empty-named parent nodes lift their children instead of emitting literal [] or reparenting under siblings")
+    func emptyNamedParentLiftsChildrenCleanly() {
+        let tree = [
+            StructuredKeyword(name: "first", kind: .keyword),
+            StructuredKeyword(name: "   ", kind: .container, children: [
+                StructuredKeyword(name: "Oslo", kind: .keyword),
+            ]),
+            StructuredKeyword(name: "", kind: .keyword, children: [
+                StructuredKeyword(name: "Bergen", kind: .keyword),
+            ]),
+        ]
+        let serialized = StructuredKeywordSerializer.serialize(tree)
+        #expect(!serialized.contains("[]"))
+        #expect(serialized == "first\nOslo\nBergen\n")
+
+        let parsed = StructuredKeywordParser.parseString(serialized)
+        #expect(parsed.map(\.name) == ["first", "Oslo", "Bergen"])
+        #expect(parsed[0].children.isEmpty)
+    }
 }

@@ -354,6 +354,10 @@ final class MetadataViewModel {
     var variableAffixRulesVersion: Int = 0
     /// Cached reviewed voice-memo transcript for the loaded photo (populated when a `{voiceMemoTranscript}` span is present).
     var loadedVoiceMemoTranscriptContext: VoiceMemoTranscriptVariableContext?
+    /// Per-field conditional affix overrides and template name captured when a non-instant template
+    /// is applied to the editor, consumed when the user subsequently runs Process Variables.
+    @ObservationIgnored private var pendingTemplateFieldAffixOverrides: [String: [VariableAffixRule]] = [:]
+    @ObservationIgnored private var pendingTemplateName: String?
     @ObservationIgnored private var voiceMemoStalenessLoadTask: Task<Void, Never>?
     @ObservationIgnored private var provenanceObserverTasks: [Task<Void, Never>] = []
     var currentFolderURL: URL?
@@ -900,6 +904,8 @@ final class MetadataViewModel {
             sidecarHistory = []
             variableProvenance = nil
             loadedVoiceMemoTranscriptContext = nil
+            pendingTemplateFieldAffixOverrides = [:]
+            pendingTemplateName = nil
             voiceMemoStalenessLoadTask?.cancel()
             voiceMemoStalenessLoadTask = nil
         }
@@ -1108,12 +1114,18 @@ final class MetadataViewModel {
                                     let fallbackMeta = newEditingMetadata
                                     let service = self.sidecarService
                                     Task {
-                                        _ = try? await service.saveVariableProvenanceSerialized(
+                                        let installed = try? await service.saveVariableProvenanceSerialized(
                                             persistedProvenance,
                                             fallbackMetadata: fallbackMeta,
                                             for: imageURL,
                                             in: folder
                                         )
+                                        if let installed,
+                                           self.metadataLoadRequestID == requestID,
+                                           self.selectedURLs == [imageURL],
+                                           self.currentFolderURL == folder {
+                                            self.cleanupBaseline = (imageURL, folder, installed)
+                                        }
                                     }
                                 }
                             } else {
@@ -2714,6 +2726,8 @@ final class MetadataViewModel {
     /// changes (pending drafts on disk are untouched) so the transition can go ahead.
     func discardUnsavedEditorChanges() {
         if let previous = previousEditingMetadata { editingMetadata = previous }
+        pendingTemplateFieldAffixOverrides = [:]
+        pendingTemplateName = nil
         if isBatchEdit {
             batchFieldMutations = [:]
             batchLocationsShownMutation = .untouched
@@ -2721,6 +2735,11 @@ final class MetadataViewModel {
             hasChanges = false
         } else {
             hasChanges = selectedHavePendingSidecars
+            if let sidecarProv = cleanupBaseline?.record?.variableProvenance {
+                variableProvenance = sidecarProv.reconciling(with: editingMetadata).reconciled.normalizedForPersistence
+            } else {
+                variableProvenance = nil
+            }
         }
         saveError = nil
     }
@@ -3818,9 +3837,19 @@ final class MetadataViewModel {
 
     /// Returns false when the template was refused and nothing changed.
     @discardableResult
-    func applyTemplateFields(_ template: [String: String], mode: TemplateApplyMode = .replace) -> Bool {
+    func applyTemplateFields(
+        _ template: [String: String],
+        mode: TemplateApplyMode = .replace,
+        fieldAffixOverrides: [String: [VariableAffixRule]] = [:],
+        templateName: String? = nil
+    ) -> Bool {
         if mode == .fillEmpty {
-            return applyTemplateFillingEmptyFields(template)
+            let applied = applyTemplateFillingEmptyFields(template)
+            if applied {
+                pendingTemplateFieldAffixOverrides = fieldAffixOverrides
+                pendingTemplateName = templateName
+            }
+            return applied
         }
         let append = mode == .append
         if append, selectedCount > 1 {
@@ -4037,6 +4066,8 @@ final class MetadataViewModel {
             recordBatchTextTemplateIntents(template, append: append, before: editorBeforeTemplate)
         }
         hasChanges = true
+        pendingTemplateFieldAffixOverrides = fieldAffixOverrides
+        pendingTemplateName = templateName
         return true
     }
 
@@ -4372,6 +4403,10 @@ final class MetadataViewModel {
         let folder = currentFolderURL
         let loadID = metadataLoadRequestID
         let options = variableOptions()
+        let capturedAffixOverrides = pendingTemplateFieldAffixOverrides
+        let capturedTemplateName = pendingTemplateName
+        pendingTemplateFieldAffixOverrides = [:]
+        pendingTemplateName = nil
         let generation = batchProcessGeneration + 1
         batchProcessTask?.cancel()
         batchProcessTask = Task {
@@ -4393,7 +4428,9 @@ final class MetadataViewModel {
                     sequenceIndex: sequenceIndex,
                     options: options,
                     voiceMemoTranscriptContext: transcriptContext,
-                    existingProvenance: originalProvenance
+                    existingProvenance: originalProvenance,
+                    fieldAffixOverridesByFieldKey: capturedAffixOverrides,
+                    templateName: capturedTemplateName
                 )
                 let output: VariableMetadataResolutionOutput
                 if let customVariableResolver {
@@ -4419,7 +4456,14 @@ final class MetadataViewModel {
     /// Capture live template/editor inputs once. Multi-photo literals are folded into each
     /// immutable local input and durably prepared together with the resolved substitutions.
     func processVariablesForImages(_ images: [ImageFile]) {
-        startVariableBatch(images: images, previewAction: .processExisting)
+        let overrides = pendingTemplateFieldAffixOverrides
+        let templateName = pendingTemplateName
+        startVariableBatch(
+            images: images,
+            previewAction: .processExisting,
+            fieldAffixOverrides: overrides,
+            templateName: templateName
+        )
     }
 
     func processVariablesInFolder(images: [ImageFile]) {
@@ -5140,11 +5184,36 @@ final class MetadataViewModel {
             if isCapturedSelection {
                 return admission.editorProvenance
             }
-            if let sidecarProv = input.baselineSidecar?.variableProvenance {
-                let (reconciled, _) = sidecarProv.reconciling(with: local)
-                return reconciled.normalizedForPersistence
+            guard let sidecarProv = input.baselineSidecar?.variableProvenance else { return nil }
+            var (reconciled, _) = sidecarProv.reconciling(with: original)
+            if selected.contains(url), admission.batchInput != nil {
+                for key in MetadataVariableProvenance.trackedFieldKeys {
+                    let beforeText = MetadataVariableProvenance.fieldText(for: key, in: original)
+                    let afterText = MetadataVariableProvenance.fieldText(for: key, in: local)
+                    guard beforeText != afterText,
+                          var fieldProv = reconciled.fieldProvenance(for: key) else { continue }
+                    if afterText.hasPrefix(beforeText) {
+                        let appended = String(afterText.dropFirst(beforeText.count))
+                        let oldLen = (beforeText as NSString).length
+                        fieldProv.applyEdit(
+                            in: beforeText,
+                            range: NSRange(location: oldLen, length: 0),
+                            replacement: appended,
+                            newText: afterText
+                        )
+                        reconciled.setFieldProvenance(fieldProv, for: key)
+                    } else {
+                        reconciled.archiveSnapshot(
+                            fieldKey: key,
+                            previousText: beforeText,
+                            previousProvenance: fieldProv,
+                            reason: "Replaced by batch edit"
+                        )
+                        reconciled.setFieldProvenance(nil, for: key)
+                    }
+                }
             }
-            return nil
+            return reconciled.normalizedForPersistence
         }()
         let transcriptDestinations: [MetadataFieldID]
         let transcriptContext: VoiceMemoTranscriptVariableContext?
@@ -5266,6 +5335,8 @@ final class MetadataViewModel {
             return
         }
         let options = variableOptions()
+        pendingTemplateFieldAffixOverrides = [:]
+        pendingTemplateName = nil
         let selected = selectedURLs
         let edited = editingMetadata
         let previous = previousEditingMetadata
@@ -6785,6 +6856,10 @@ final class MetadataViewModel {
             hasChanges = false
             selectedHavePendingSidecars = false
             sidecarHistory = []
+            variableProvenance = nil
+            loadedVoiceMemoTranscriptContext = nil
+            pendingTemplateFieldAffixOverrides = [:]
+            pendingTemplateName = nil
         }
         return discardTask
     }
@@ -7141,14 +7216,14 @@ final class MetadataViewModel {
     }
 
     /// Returns live tracked spans for a field (`"description"` or `"extendedDescription"`), or empty.
-    func trackedProvenanceSpans(for fieldKey: String) -> [VariableProvenanceSpan] {
+    func trackedProvenanceSpans(for fieldKey: String, currentText: String? = nil) -> [VariableProvenanceSpan] {
         guard selectedCount == 1,
               MetadataVariableProvenance.trackedFieldKeys.contains(fieldKey),
               let fieldProv = variableProvenance?.fieldProvenance(for: fieldKey) else {
             return []
         }
-        let currentText = MetadataVariableProvenance.fieldText(for: fieldKey, in: editingMetadata)
-        guard let aligned = fieldProv.normalized(forAuthoritativeText: currentText) else { return [] }
+        let authoritativeText = currentText ?? MetadataVariableProvenance.fieldText(for: fieldKey, in: editingMetadata)
+        guard let aligned = fieldProv.normalized(forAuthoritativeText: authoritativeText) else { return [] }
         return aligned.spans
     }
 
@@ -7156,18 +7231,19 @@ final class MetadataViewModel {
     /// transitive staleness when a `{field:...}` span references another tracked field whose own
     /// span is stale (e.g. `Description` referencing `{field:city}` while `City`'s `{gps:city}`
     /// is stale after a GPS change).
-    func provenanceStalenessBySpanID(for fieldKey: String) -> [UUID: VariableSpanStaleness] {
-        provenanceStalenessBySpanID(for: fieldKey, visitedFields: [])
+    func provenanceStalenessBySpanID(for fieldKey: String, currentText: String? = nil) -> [UUID: VariableSpanStaleness] {
+        provenanceStalenessBySpanID(for: fieldKey, currentText: currentText, visitedFields: [])
     }
 
     private func provenanceStalenessBySpanID(
         for fieldKey: String,
+        currentText: String?,
         visitedFields: Set<String>
     ) -> [UUID: VariableSpanStaleness] {
         let _ = variableAffixRulesVersion
         let _ = StructuredKeywordService.personShown.version
         guard !visitedFields.contains(fieldKey) else { return [:] }
-        let spans = trackedProvenanceSpans(for: fieldKey)
+        let spans = trackedProvenanceSpans(for: fieldKey, currentText: currentText)
         guard !spans.isEmpty else { return [:] }
         let context = liveStalenessContext(for: fieldKey)
         let resolver = VariableSpanResolver()
@@ -7179,7 +7255,7 @@ final class MetadataViewModel {
             if !staleness.isStale,
                let referencedKey = MetadataVariableProvenance.referencedTrackedFieldKey(for: span.variableToken),
                !nextVisited.contains(referencedKey) {
-                let upstream = provenanceStalenessBySpanID(for: referencedKey, visitedFields: nextVisited)
+                let upstream = provenanceStalenessBySpanID(for: referencedKey, currentText: nil, visitedFields: nextVisited)
                 if upstream.values.contains(where: \.isStale) {
                     staleness = .staleNeedsAsyncLookup
                 }
@@ -7488,12 +7564,18 @@ final class MetadataViewModel {
                     let fallbackMeta = self.editingMetadata
                     let service = self.sidecarService
                     Task {
-                        _ = try? await service.saveVariableProvenanceSerialized(
+                        let installed = try? await service.saveVariableProvenanceSerialized(
                             normalizedProv,
                             fallbackMetadata: fallbackMeta,
                             for: imageURL,
                             in: folder
                         )
+                        if let installed,
+                           self.metadataLoadRequestID == loadID,
+                           self.selectedURLs == selection,
+                           self.currentFolderURL == folder {
+                            self.cleanupBaseline = (imageURL, folder, installed)
+                        }
                     }
                 }
                 onComplete?()
@@ -7593,6 +7675,8 @@ final class MetadataViewModel {
         sidecarHistory = []
         variableProvenance = nil
         loadedVoiceMemoTranscriptContext = nil
+        pendingTemplateFieldAffixOverrides = [:]
+        pendingTemplateName = nil
         voiceMemoStalenessLoadTask?.cancel()
         voiceMemoStalenessLoadTask = nil
         originalImageMetadata = nil

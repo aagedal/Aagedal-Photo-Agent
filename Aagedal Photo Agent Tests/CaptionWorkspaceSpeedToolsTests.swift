@@ -2693,10 +2693,10 @@ struct DescriptionAssistantGGUFTemplateTests {
 
     @Test("Memory guidance warns below the recommendation without rejecting selection")
     func memoryGuidance() {
-        let model = DescriptionAssistantDownloadModel.gemma4_26B
+        let model = DescriptionAssistantDownloadModel.inkling2Mini
         #expect(model.hasMemoryWarning(physicalMemory: 24 * 1_073_741_824))
         #expect(!model.hasMemoryWarning(physicalMemory: 32 * 1_073_741_824))
-        #expect(model.artifact.byteCount > 17_000_000_000)
+        #expect(model.artifact.byteCount > 16_000_000_000)
     }
 
     @Test("Completion uses one noninteractive templated turn and preserves escaped source data")

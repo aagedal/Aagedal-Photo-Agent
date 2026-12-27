@@ -162,7 +162,10 @@ enum VariableMetadataResolver {
         try await resolveWithProvenance(input).metadata
     }
 
-    static func resolveWithProvenance(_ input: VariableMetadataResolutionInput) async throws -> VariableMetadataResolutionOutput {
+    static func resolveWithProvenance(
+        _ input: VariableMetadataResolutionInput,
+        placeLookup: PresetVariableInterpolator.PlaceLookup? = nil
+    ) async throws -> VariableMetadataResolutionOutput {
         try Task.checkCancellation()
         if requiresVoiceMemoTranscript(input.metadata, provenance: input.existingProvenance) {
             _ = try VoiceMemoTranscriptVariablePolicy.validateDestinations(in: input.metadata)
@@ -186,7 +189,7 @@ enum VariableMetadataResolver {
 
         var cachedGPSPlace: (city: String, country: String)? = nil
         var didFetchGPSPlace = false
-        let sharedPlaceLookup: PresetVariableInterpolator.PlaceLookup = { lat, lon in
+        let sharedPlaceLookup: PresetVariableInterpolator.PlaceLookup = placeLookup ?? { lat, lon in
             do {
                 let location = try await GeocodingService().reverseGeocode(latitude: lat, longitude: lon)
                 return (location.city ?? "", location.country ?? "")
@@ -230,15 +233,16 @@ enum VariableMetadataResolver {
         let spanResolver = VariableSpanResolver()
         var updatedProvenance = input.existingProvenance ?? MetadataVariableProvenance()
 
-        // Restore original scalar text into a working reference so `{field:...}` lookups inside
-        // non-prose fields see consistent inputs, then update `workingReference` as each field resolves.
+        // Seed tracked fields in `workingReference` from `referenceBase` (where `{gps:*}` and
+        // `{number}` are already expanded) so cross-field `{field:...}` references never leak
+        // unresolved GPS/number placeholders, then update `workingReference` as each field resolves.
         var workingReference = resolved
         for key in MetadataVariableProvenance.nonProseTrackedFieldKeys {
-            let orig = MetadataVariableProvenance.fieldText(for: key, in: input.metadata)
-            MetadataVariableProvenance.setFieldText(orig, for: key, in: &workingReference)
+            let base = MetadataVariableProvenance.fieldText(for: key, in: referenceBase)
+            MetadataVariableProvenance.setFieldText(base, for: key, in: &workingReference)
         }
-        workingReference.description = input.metadata.description
-        workingReference.extendedDescription = input.metadata.extendedDescription
+        workingReference.description = referenceBase.description
+        workingReference.extendedDescription = referenceBase.extendedDescription
 
         for key in MetadataVariableProvenance.nonProseTrackedFieldKeys {
             let inputText = MetadataVariableProvenance.fieldText(for: key, in: input.metadata)

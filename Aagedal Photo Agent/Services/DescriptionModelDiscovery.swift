@@ -58,12 +58,20 @@ nonisolated enum DescriptionModelDiscovery {
         }
         let cache = path("XDG_CACHE_HOME", fallback: home.appendingPathComponent(".cache"))
         let hf = path("HF_HOME", fallback: cache.appendingPathComponent("huggingface"))
+        let appSupport = home.appendingPathComponent("Library/Application Support")
         return [
             Location(url: path("HF_HUB_CACHE", fallback: hf.appendingPathComponent("hub")), source: "Hugging Face"),
             Location(url: home.appendingPathComponent(".cache/huggingface/hub"), source: "Hugging Face"),
             Location(url: path("LLAMA_CACHE", fallback: home.appendingPathComponent("Library/Caches/llama.cpp")), source: "llama.cpp"),
             Location(url: cache.appendingPathComponent("llama.cpp"), source: "llama.cpp"),
-            Location(url: path("OLLAMA_MODELS", fallback: home.appendingPathComponent(".ollama/models")), source: "Ollama", ollama: true)
+            Location(url: path("OLLAMA_MODELS", fallback: home.appendingPathComponent(".ollama/models")), source: "Ollama", ollama: true),
+            Location(url: appSupport.appendingPathComponent("me.aagedal.AgentSuperviser/models"), source: "Aagedal Agent Superviser"),
+            Location(url: appSupport.appendingPathComponent("me.aagedal.AgentSuperviser/judge"), source: "Aagedal Agent Superviser"),
+            Location(url: appSupport.appendingPathComponent("AagedalMediaConverter/models"), source: "Aagedal Media Converter"),
+            Location(url: appSupport.appendingPathComponent("com.pais.handy/models"), source: "Handy"),
+            Location(url: home.appendingPathComponent(".unsloth/studio/models"), source: "Unsloth Studio"),
+            Location(url: cache.appendingPathComponent("unsloth"), source: "Unsloth Studio"),
+            Location(url: home.appendingPathComponent(".lmstudio/models"), source: "LM Studio")
         ]
     }
 

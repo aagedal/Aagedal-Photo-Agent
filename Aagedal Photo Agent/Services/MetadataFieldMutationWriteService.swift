@@ -395,16 +395,21 @@ nonisolated struct MetadataFieldMutationWriteService: Sendable {
             let previous = current?.metadata ?? source
             var metadata = previous
             request.mutation.apply(to: &metadata)
+            let mutationTimestamp = Date()
             var history = current?.history ?? []
-            history += MetadataHistoryEntry.changes(from: previous, to: metadata, timestamp: Date())
+            history += MetadataHistoryEntry.changes(from: previous, to: metadata, timestamp: mutationTimestamp)
             if case .orientation(let expected, let new) = request.mutation, expected != new {
-                history.append(MetadataHistoryEntry(timestamp: Date(), fieldName: "Orientation",
+                history.append(MetadataHistoryEntry(timestamp: mutationTimestamp, fieldName: "Orientation",
                     oldValue: String(expected), newValue: String(new)))
             }
             history.trimToHistoryLimit()
+            let reconciledProvenance = current?.variableProvenance?
+                .reconciling(with: metadata, timestamp: mutationTimestamp)
+                .reconciled
+                .normalizedForPersistence
             let sidecar = MetadataSidecar(sourceFile: request.imageURL.lastPathComponent, pendingChanges: true,
                 metadata: metadata, imageMetadataSnapshot: current == nil ? source : current?.imageMetadataSnapshot,
-                history: history, orientationDraft: orientationDraft)
+                history: history, orientationDraft: orientationDraft, variableProvenance: reconciledProvenance)
             guard try service.fieldMutationTokens(for: request.imageURL, in: request.folderURL) == originalTokens,
                   try xmp.fieldMutationData(for: request.imageURL) == xmpData else { throw MetadataFieldMutationConflict() }
             let saved = try service.saveSidecar(sidecar, for: request.imageURL, in: request.folderURL,

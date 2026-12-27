@@ -202,8 +202,10 @@ struct AccessibilityKeyboardAuditTests {
         #expect(source.contains("TableColumn(\"Alternate\")"))
         #expect(source.contains("registry.reassign(pending.chord, to: pending.command, slot: pending.slot)"))
         #expect(source.contains("registry.remove(chord)"))
-        let settings = try self.source("Aagedal Photo Agent/Views/Settings/KeyboardShortcutsSettingsView.swift")
-        #expect(settings.contains("openWindow(id: KeyboardShortcutEditorWindow.id)"))
+        #expect(source.contains("Caption Workspace"))
+        #expect(source.contains("Workspace Gestures"))
+        let appSource = try self.source("Aagedal Photo Agent/Aagedal_Photo_AgentApp.swift")
+        #expect(appSource.contains("openWindow(id: KeyboardShortcutEditorWindow.id)"))
 
         let reservedMenuChords: [KeyboardShortcutChord] = [
             .init(key: "w", modifiers: .command),

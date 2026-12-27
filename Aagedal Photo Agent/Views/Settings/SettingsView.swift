@@ -218,7 +218,6 @@ struct SettingsView: View {
         case updates
         case webDownloads
         case automation
-        case shortcuts
         case licenses
 
         var id: String { rawValue }
@@ -248,7 +247,6 @@ struct SettingsView: View {
             case .webDownloads: return "Web Downloads"
             case .updates: return "Updates"
             case .automation: return "Automation"
-            case .shortcuts: return "Shortcuts"
             case .licenses: return "Licenses"
             }
         }
@@ -286,7 +284,6 @@ struct SettingsView: View {
             case .updates: ["Current Version", "Automatic Updates", "Automatically check for updates", "Check frequency"]
             case .webDownloads: ["Web Download Tools", "gallery-dl", "yt-dlp", "Instagram and X post import", "Check for Updates", "Update Packages", "Restore Bundled Versions"]
             case .automation: ["Local MCP Server", "Allow team creation", "Authorized Folders", "Client Setup", "Proofreading Plan Review", "Transcription Intent Review", "Operation History", "Develop Template Review", "Prepare Develop Review", "Develop Capture History", "Review Cancelled Capture Cleanup", "Retire Cancelled Captures", "Develop Batch Recovery", "Face Scan Receipts", "Interrupted XMP Publication", "Privacy and activity", "Codex"]
-            case .shortcuts: ["Keyboard shortcuts", "Culling shortcut profile", "Rating & Label", "Caption Workspace", "Key bindings"]
             case .licenses: ["Third-party licenses", "Open source", "Acknowledgments"]
             }
         }
@@ -347,7 +344,6 @@ struct SettingsView: View {
             case .webDownloads: return "arrow.down.circle"
             case .updates: return "arrow.triangle.2.circlepath"
             case .automation: return "terminal"
-            case .shortcuts: return "keyboard"
             case .licenses: return "doc.text"
             }
         }
@@ -367,7 +363,11 @@ struct SettingsView: View {
             "Conditional Prefixes",
             "Conditional Suffixes",
             "Prefix",
-            "Suffix"
+            "Suffix",
+            "List Variable Separators",
+            "Separator",
+            "Before last item",
+            "Title After"
         ]
 
         static let structuredKeywordsSubtabTerms: [String] = [
@@ -458,7 +458,7 @@ struct SettingsView: View {
         ("Library & Metadata", [.metadata, .keywordLists, .structuredPersonShown, .quickLists, .templates, .watermarks]),
         ("People and Groups", [.faceRecognition, .knownPeople, .teams]),
         ("Export & Publishing", [.locations, .format, .ftp, .webDownloads, .signing]),
-        ("Application", [.sync, .updates, .automation, .shortcuts, .licenses])
+        ("Application", [.sync, .updates, .automation, .licenses])
     ]
 
     private var sidebarSelection: Binding<SettingsSection?> {
@@ -696,7 +696,6 @@ struct SettingsView: View {
         case .sync: syncTab
         case .updates: updatesTab
         case .automation: AutomationSettingsView()
-        case .shortcuts: KeyboardShortcutsSettingsView()
         case .licenses: LicensesSettingsView()
         }
     }
@@ -1902,10 +1901,15 @@ struct SettingsView: View {
                 VariableAffixRulesEditor(
                     rules: $variableAffixRules,
                     onChanged: {
-                        VariableAffixSettingsStore.saveRules(variableAffixRules)
+                        if variableAffixRules != VariableAffixSettingsStore.loadRules() {
+                            VariableAffixSettingsStore.saveRules(variableAffixRules)
+                        }
                     }
                 )
                 .onAppear {
+                    variableAffixRules = VariableAffixSettingsStore.loadRules()
+                }
+                .onReceive(NotificationCenter.default.publisher(for: PreferencesSyncService.didChangeRemotely)) { _ in
                     variableAffixRules = VariableAffixSettingsStore.loadRules()
                 }
             }

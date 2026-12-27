@@ -114,9 +114,14 @@ nonisolated struct InlineMentionMatch: Identifiable, Hashable, Sendable {
     /// (e.g. "Brann" under sport vs "brann" under ulykke) are learned independently, while
     /// people (which deduplicate by normalized name across sources) match their rank key.
     var memoryKey: String {
-        let base = InlineMentionService.normalized(canonicalValue)
-        if kind == .keyword, let contextPath, !contextPath.isEmpty {
-            return "\(base)|\(InlineMentionService.normalized(contextPath))"
+        let base = InlineMentionService.canonicalKey(canonicalValue)
+        if kind == .keyword {
+            if let contextPath, !contextPath.isEmpty {
+                return "\(base)|\(InlineMentionService.canonicalKey(contextPath))"
+            }
+            if expansionValues != nil {
+                return "\(base)|<root>"
+            }
         }
         return base
     }
@@ -158,13 +163,26 @@ nonisolated enum InlineMentionService {
     private static let allowedPrecedingPunctuation: Set<Character> = [
         "(", "[", "{", "\"", "'", "“", "‘", "«", "-", "—", "–", "/", ":"
     ]
+    private static let allowedFollowingPunctuation: Set<Character> = [
+        ".", ",", "!", "?", ";", ":", ")", "]", "}", "\"", "'", "”", "’", "»", "-", "—", "–", "/"
+    ]
 
     /// Detects an active single-word `@query` or `#query` immediately before `caretUTF16`.
     /// Returns `nil` when the caret is after whitespace, inside an email/word (like `a@b.com`
-    /// or `C#`), or out of bounds.
+    /// or `C#`), mid-token before trailing word characters, or out of bounds.
     static func activeQuery(in text: String, caretUTF16: Int) -> InlineMentionQuery? {
         let nsText = text as NSString
         guard caretUTF16 > 0, caretUTF16 <= nsText.length else { return nil }
+
+        if caretUTF16 < nsText.length {
+            let suffix = nsText.substring(from: caretUTF16)
+            if let nextChar = suffix.first {
+                let validFollowing = nextChar.isWhitespace
+                    || nextChar.isNewline
+                    || allowedFollowingPunctuation.contains(nextChar)
+                guard validFollowing else { return nil }
+            }
+        }
 
         let prefixString = nsText.substring(with: NSRange(location: 0, length: caretUTF16))
         guard !prefixString.isEmpty else { return nil }
@@ -220,6 +238,16 @@ nonisolated enum InlineMentionService {
         return InlineMentionQuery(kind: kind, triggerRange: triggerRange, query: query)
     }
 
+    /// Diacritic-preserving canonical identity key (matching `StructuredKeywordService.canonicalKey`)
+    /// so distinct words like `"mål"` / `"mal"` or `"Pål"` / `"Pal"` never merge during deduplication.
+    static func canonicalKey(_ value: String) -> String {
+        value.trimmingCharacters(in: .whitespacesAndNewlines)
+            .precomposedStringWithCanonicalMapping
+            .lowercased()
+    }
+
+    /// Diacritic-insensitive search key used when matching typed queries against names, titles,
+    /// and synonyms (e.g. typing `@store` still matches `"Jonas Gahr Støre"`).
     static func normalized(_ value: String) -> String {
         value.trimmingCharacters(in: .whitespacesAndNewlines)
             .precomposedStringWithCanonicalMapping
@@ -245,7 +273,8 @@ nonisolated enum InlineMentionService {
         // merge into existing entries for the same normalized name instead of duplicating them.
         struct Merged {
             let dedupKey: String
-            let normalizedName: String
+            let canonicalNameKey: String
+            let searchNameKey: String
             var canonicalValue: String
             var title: String?
             var synonyms: [String]
@@ -260,8 +289,8 @@ nonisolated enum InlineMentionService {
         }
 
         var mergedByKey: [String: Merged] = [:]
-        var keysByNormalizedName: [String: [String]] = [:]
-        var pathlessKeywordCandidatesByName: [String: [(InlineMentionCandidate, String)]] = [:]
+        var structuredKeysByName: [String: [String]] = [:]
+        var nonStructuredKeywordCandidatesByName: [String: [(InlineMentionCandidate, String)]] = [:]
         var keysInOrder: [String] = []
 
         func mergeCandidate(_ candidate: InlineMentionCandidate, display: String, into existing: inout Merged) {
@@ -297,6 +326,7 @@ nonisolated enum InlineMentionService {
         func makeMerged(
             dedupKey: String,
             nameKey: String,
+            searchKey: String,
             display: String,
             candidate: InlineMentionCandidate,
             index: Int
@@ -311,7 +341,8 @@ nonisolated enum InlineMentionService {
             }
             return Merged(
                 dedupKey: dedupKey,
-                normalizedName: nameKey,
+                canonicalNameKey: nameKey,
+                searchNameKey: searchKey,
                 canonicalValue: display,
                 title: candidate.title,
                 synonyms: uniqueSynonyms,
@@ -329,47 +360,57 @@ nonisolated enum InlineMentionService {
         for (index, candidate) in candidates.enumerated() where candidate.kind == kind {
             let display = candidate.canonicalValue.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !display.isEmpty else { continue }
-            let nameKey = normalized(display)
-            guard !nameKey.isEmpty else { continue }
+            let nameKey = canonicalKey(display)
+            let searchKey = normalized(display)
+            guard !nameKey.isEmpty, !searchKey.isEmpty else { continue }
 
-            let normalizedPath = candidate.contextPath.map(normalized)
-            let hasPath = (normalizedPath?.isEmpty == false)
+            let canonicalPath = candidate.contextPath.map(canonicalKey)
+            let hasPath = (canonicalPath?.isEmpty == false)
+            let isStructuredKeyword = (kind == .keyword) && (hasPath || candidate.expansionValues != nil)
             let desiredKey: String
-            if kind == .keyword, let normalizedPath, !normalizedPath.isEmpty {
-                desiredKey = "\(nameKey)|\(normalizedPath)"
+            if isStructuredKeyword {
+                if let canonicalPath, !canonicalPath.isEmpty {
+                    desiredKey = "\(nameKey)|\(canonicalPath)"
+                } else {
+                    desiredKey = "\(nameKey)|<root>"
+                }
             } else {
                 desiredKey = nameKey
             }
 
-            if kind == .keyword, !hasPath {
-                pathlessKeywordCandidatesByName[nameKey, default: []].append((candidate, display))
+            if kind == .keyword, !isStructuredKeyword {
+                nonStructuredKeywordCandidatesByName[nameKey, default: []].append((candidate, display))
             }
 
             if var existing = mergedByKey[desiredKey] {
                 mergeCandidate(candidate, display: display, into: &existing)
                 mergedByKey[desiredKey] = existing
-            } else if kind == .keyword, !hasPath, let existingKeys = keysByNormalizedName[nameKey], !existingKeys.isEmpty {
-                // Non-structured keyword candidate (e.g. Folder or Approved) matching one or more
-                // structured entries: enrich existing structured entries rather than adding a pathless duplicate.
+            } else if kind == .keyword, !isStructuredKeyword,
+                      let existingKeys = structuredKeysByName[nameKey], !existingKeys.isEmpty {
+                // Non-structured keyword candidate (e.g. Folder, Quick list, or Approved) matching
+                // one or more structured entries: enrich existing structured entries rather than
+                // adding a duplicate flat row.
                 for key in existingKeys {
                     if var existing = mergedByKey[key] {
                         mergeCandidate(candidate, display: display, into: &existing)
                         mergedByKey[key] = existing
                     }
                 }
-            } else if kind == .keyword, hasPath {
-                // Create this pathed structured entry and enrich it with every earlier pathless
-                // candidate (e.g. Approved) so all homonymous branches inherit pathless metadata equally.
+            } else if isStructuredKeyword {
+                // Create this structured entry (either nested or top-level) and enrich it with
+                // every earlier non-structured candidate (e.g. Approved) so all homonymous branches
+                // — including top-level structured keywords — stay independent and inherit flat metadata.
                 var entry = makeMerged(
                     dedupKey: desiredKey,
                     nameKey: nameKey,
+                    searchKey: searchKey,
                     display: display,
                     candidate: candidate,
                     index: index
                 )
-                if let earlierPathless = pathlessKeywordCandidatesByName[nameKey] {
-                    for (pathlessCandidate, pathlessDisplay) in earlierPathless {
-                        mergeCandidate(pathlessCandidate, display: pathlessDisplay, into: &entry)
+                if let earlierFlat = nonStructuredKeywordCandidatesByName[nameKey] {
+                    for (flatCandidate, flatDisplay) in earlierFlat {
+                        mergeCandidate(flatCandidate, display: flatDisplay, into: &entry)
                     }
                 }
                 mergedByKey[desiredKey] = entry
@@ -379,21 +420,20 @@ nonisolated enum InlineMentionService {
                     } else {
                         keysInOrder.append(desiredKey)
                     }
-                    keysByNormalizedName[nameKey] = [desiredKey]
                 } else {
                     keysInOrder.append(desiredKey)
-                    keysByNormalizedName[nameKey, default: []].append(desiredKey)
                 }
+                structuredKeysByName[nameKey, default: []].append(desiredKey)
             } else {
                 mergedByKey[desiredKey] = makeMerged(
                     dedupKey: desiredKey,
                     nameKey: nameKey,
+                    searchKey: searchKey,
                     display: display,
                     candidate: candidate,
                     index: index
                 )
                 keysInOrder.append(desiredKey)
-                keysByNormalizedName[nameKey, default: []].append(desiredKey)
             }
         }
 
@@ -415,10 +455,16 @@ nonisolated enum InlineMentionService {
 
         for dedupKey in keysInOrder {
             guard let item = mergedByKey[dedupKey] else { continue }
-            let key = item.normalizedName
+            let key = item.searchNameKey
             let memory: InlineMentionMemoryScore? = {
                 guard !needle.isEmpty else { return nil }
-                return memoryScores[dedupKey] ?? memoryScores[key]
+                if let exact = memoryScores[dedupKey] { return exact }
+                if let contextPath = item.contextPath, !contextPath.isEmpty,
+                   let legacyPathed = memoryScores["\(item.searchNameKey)|\(normalized(contextPath))"] {
+                    return legacyPathed
+                }
+                if let canonical = memoryScores[item.canonicalNameKey] { return canonical }
+                return memoryScores[item.searchNameKey]
             }()
 
             if needle.isEmpty {

@@ -168,7 +168,8 @@ def update(destination, requested, locked_artifacts=None):
             raise ValueError("Invalid package version")
     with tempfile.TemporaryDirectory() as temporary:
         # Resolve compatible, pure Python wheels only. No source builds or install hooks.
-        command = [sys.executable, "-I", "-m", "pip", "--isolated", "download", "--disable-pip-version-check",
+        # Always pass -B so pip never writes __pycache__/*.pyc into the signed app bundle.
+        command = [sys.executable, "-I", "-B", "-m", "pip", "--isolated", "download", "--disable-pip-version-check",
                    "--no-cache-dir", "--only-binary=:all:", "--platform", "any", "--dest", temporary,
                    "--index-url", "https://pypi.org/simple"]
         if locked_artifacts is not None:

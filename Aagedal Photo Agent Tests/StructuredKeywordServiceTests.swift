@@ -1008,4 +1008,34 @@ struct StructuredKeywordTypeaheadResolutionTests {
             }
         }
     }
+
+    @Test("Disambiguated lookup handles decomposed (NFD) Unicode keyword and ancestor names")
+    func disambiguationHandlesDecomposedUnicode() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("typeahead-nfd-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: root) }
+        try await KeywordListsStoreStorageOverride.$current.withValue(root) {
+            let service = StructuredKeywordService()
+            let nfdMaal = "ma\u{030A}l" // decomposed "mål"
+            let nfdFotball = "sport"
+            let nfdKafe = "kafe\u{0301}" // decomposed "kafé"
+            _ = try await service.saveTree([
+                StructuredKeyword(name: nfdFotball, kind: .container, children: [
+                    StructuredKeyword(name: nfdMaal, kind: .keyword),
+                ]),
+                StructuredKeyword(name: nfdKafe, kind: .container, children: [
+                    StructuredKeyword(name: "mål", kind: .keyword),
+                ]),
+            ])
+
+            let labels = service.allDisambiguatedSearchableNames()
+            #expect(labels.count == 2)
+            for label in labels {
+                // Precomposed lookup of every disambiguated label must resolve cleanly.
+                let precomposedLabel = label.precomposedStringWithCanonicalMapping
+                #expect(service.activation(forName: precomposedLabel) != nil)
+            }
+            #expect(service.activation(forName: "mål — sport")?.values == [nfdMaal])
+            #expect(service.activation(forName: "mål — kafé")?.values == ["mål"])
+        }
+    }
 }

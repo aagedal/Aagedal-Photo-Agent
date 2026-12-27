@@ -13,6 +13,8 @@ final class ManagedWhisperSetupModel {
         var remove: @Sendable (WhisperDownloadableModel) async throws -> Void
         var admit: @Sendable (URL, WhisperDownloadableModel) async throws -> FFmpegWhisperArtifactAdmissionService.Receipt
         var localModelIDs: @Sendable () async throws -> Set<String> = { [] }
+        var sharedModelSources: @Sendable () async -> [String: String] = { [:] }
+        var sharedModel: @Sendable (WhisperDownloadableModel) async throws -> DiscoveredWhisperModel? = { _ in nil }
     }
 
     static let shared = ManagedWhisperSetupModel()
@@ -22,14 +24,22 @@ final class ManagedWhisperSetupModel {
         models.first { $0.id == selectedModelID } ?? models[0]
     }
     private(set) var isInstalled = false
+    /// Non-nil when the currently selected model is reused read-only from another app's cache.
+    private(set) var selectedSharedModelSource: String?
     // Failed size/hash verification proves regular local weights exist, but grants
     // only recovery controls. It must never enable Retry Setup or a provider.
-    var canRemoveModel: Bool { isInstalled || hasCorruptModel }
+    // Never offer to delete a model owned by another application.
+    var canRemoveModel: Bool { (isInstalled && selectedSharedModelSource == nil) || hasCorruptModel }
     var needsModelReplacement: Bool { hasCorruptModel }
     private(set) var localModelIDs = Set<String>()
+    private(set) var sharedModelSources: [String: String] = [:]
     private(set) var catalogErrorMessage: String?
-    var downloadedModels: [WhisperDownloadableModel] { models.filter { localModelIDs.contains($0.id) } }
-    var downloadableModels: [WhisperDownloadableModel] { models.filter { !localModelIDs.contains($0.id) } }
+    var availableLocallyModelIDs: Set<String> { localModelIDs.union(sharedModelSources.keys) }
+    var downloadedModels: [WhisperDownloadableModel] { models.filter { availableLocallyModelIDs.contains($0.id) } }
+    var downloadableModels: [WhisperDownloadableModel] { models.filter { !availableLocallyModelIDs.contains($0.id) } }
+    func sharedSource(for modelID: String) -> String? {
+        localModelIDs.contains(modelID) ? nil : sharedModelSources[modelID]
+    }
     private(set) var isReady = false
     private(set) var isRefreshing = false
     private(set) var isDownloading = false
@@ -54,13 +64,28 @@ final class ManagedWhisperSetupModel {
         let defaults = defaults ?? FFmpegWhisperSetupModel.sessionDefaults
         self.defaults = defaults
         models = signedDistribution?.models ?? WhisperDownloadableModel.catalog
-        let downloads = downloads ?? WhisperModelDownloadService(directory: Self.uiTestModelDirectory())
+        let uiTestDir = Self.uiTestModelDirectory()
+        let allowSharedDiscovery = (downloads == nil && uiTestDir == nil)
+        let resolvedDownloads = downloads ?? WhisperModelDownloadService(directory: uiTestDir)
+        let catalogModels = models
         self.operations = operations ?? signedDistribution?.operations(admission: admission) ?? Operations(
-            installed: { try await downloads.installedURL(for: $0) },
-            download: { try await downloads.download($0, progress: $1) },
-            remove: { try await downloads.remove($0) },
+            installed: { try await resolvedDownloads.installedURL(for: $0) },
+            download: { try await resolvedDownloads.download($0, progress: $1) },
+            remove: { try await resolvedDownloads.remove($0) },
             admit: { try await admission.admitBundled(modelURL: $0, model: $1) },
-            localModelIDs: { try await downloads.localModelIDs() })
+            localModelIDs: { try await resolvedDownloads.localModelIDs() },
+            sharedModelSources: {
+                guard allowSharedDiscovery else { return [:] }
+                return await Task.detached(priority: .utility) {
+                    WhisperModelDiscovery.discoverCandidateSources(models: catalogModels)
+                }.value
+            },
+            sharedModel: { model in
+                guard allowSharedDiscovery else { return nil }
+                return try await Task.detached(priority: .utility) {
+                    try WhisperModelDiscovery.existingModel(for: model)
+                }.value
+            })
         self.admission = admission
         let saved = defaults.string(forKey: Self.modelPreferenceKey)
         selectedModelID = models.first { $0.id == saved }?.id
@@ -101,12 +126,20 @@ final class ManagedWhisperSetupModel {
         var inspected = false
         defer { if request == generation { isRefreshing = false } }
         do {
-            let url = try await operations.installed(selected)
+            var resolvedURL = try await operations.installed(selected)
+            var sharedSource: String?
+            if resolvedURL == nil {
+                if let shared = try await operations.sharedModel(selected) {
+                    resolvedURL = shared.url
+                    sharedSource = shared.source
+                }
+            }
             guard request == generation, !Task.isCancelled else { return }
             inspected = true
-            isInstalled = url != nil
+            isInstalled = resolvedURL != nil
+            selectedSharedModelSource = sharedSource
             hasCorruptModel = false
-            guard let url else { revokeReceipt(); return }
+            guard let url = resolvedURL else { revokeReceipt(); return }
             let admitted = try await operations.admit(url, selected)
             guard request == generation, !Task.isCancelled else {
                 await admission.revoke(admitted)
@@ -119,7 +152,10 @@ final class ManagedWhisperSetupModel {
             guard request == generation, !Task.isCancelled else { return }
             revokeReceipt()
             guard !(error is CancellationError) else { return }
-            if !inspected { isInstalled = false }
+            if !inspected {
+                isInstalled = false
+                selectedSharedModelSource = nil
+            }
             hasCorruptModel = Self.isCorruptModelError(error)
             errorMessage = error.localizedDescription
         }
@@ -127,14 +163,18 @@ final class ManagedWhisperSetupModel {
 
     func refreshCatalog() async {
         let request = UUID(); catalogGeneration = request
+        let validIDs = Set(models.map(\.id))
+        let discoveredShared = await operations.sharedModelSources()
         do {
             let found = try await operations.localModelIDs()
             guard request == catalogGeneration, !Task.isCancelled else { return }
-            localModelIDs = found.intersection(Set(models.map(\.id)))
+            localModelIDs = found.intersection(validIDs)
+            sharedModelSources = discoveredShared.filter { validIDs.contains($0.key) }
             catalogErrorMessage = nil
         } catch {
             guard request == catalogGeneration, !Task.isCancelled else { return }
             localModelIDs = []
+            sharedModelSources = discoveredShared.filter { validIDs.contains($0.key) }
             catalogErrorMessage = error.localizedDescription
         }
     }
@@ -161,22 +201,35 @@ final class ManagedWhisperSetupModel {
                 }
             }
             do {
-                let url = try await operations.download(selected) { [weak self] fraction in
-                    Task { @MainActor in
-                        guard let self, self.generation == request, self.isDownloading,
-                              self.downloadTask?.isCancelled == false else { return }
-                        guard self.downloadPhase == .downloading, fraction.isFinite else { return }
-                        self.progress = max(self.progress, min(max(fraction, 0), 1))
+                let url: URL
+                let reusedSharedSource: String?
+                if let shared = try await operations.sharedModel(selected) {
+                    url = shared.url
+                    reusedSharedSource = shared.source
+                } else {
+                    url = try await operations.download(selected) { [weak self] fraction in
+                        Task { @MainActor in
+                            guard let self, self.generation == request, self.isDownloading,
+                                  self.downloadTask?.isCancelled == false else { return }
+                            guard self.downloadPhase == .downloading, fraction.isFinite else { return }
+                            self.progress = max(self.progress, min(max(fraction, 0), 1))
+                        }
                     }
+                    reusedSharedSource = nil
                 }
                 guard let self, self.generation == request else { return }
                 // A successful transfer has already verified and published the file.
                 // Cancellation can race that publication; retain local recovery
                 // controls before refusing further artifact admission.
                 self.isInstalled = true
+                self.selectedSharedModelSource = reusedSharedSource
                 self.hasCorruptModel = false
                 self.catalogGeneration = UUID()
-                self.localModelIDs.insert(selected.id)
+                if let reusedSharedSource {
+                    self.sharedModelSources[selected.id] = reusedSharedSource
+                } else {
+                    self.localModelIDs.insert(selected.id)
+                }
                 try Task.checkCancellation()
                 self.downloadPhase = .preparing
                 let admitted = try await operations.admit(url, selected)
@@ -269,6 +322,7 @@ final class ManagedWhisperSetupModel {
         isDownloading = false
         downloadPhase = nil
         isInstalled = false
+        selectedSharedModelSource = nil
         hasCorruptModel = false
         progress = 0
         errorMessage = nil

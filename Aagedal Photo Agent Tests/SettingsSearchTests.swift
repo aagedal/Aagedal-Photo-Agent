@@ -111,6 +111,10 @@ struct SettingsSearchTests {
         #expect(Section.recommendedMetadataSubtab(for: "minimum length") == .fields)
         #expect(Section.recommendedMetadataSubtab(for: "Initials") == .variables)
         #expect(Section.recommendedMetadataSubtab(for: "Conditional Prefixes") == .variables)
+        #expect(Section.recommendedMetadataSubtab(for: "List Variable Separators") == .variables)
+        #expect(Section.recommendedMetadataSubtab(for: "Separator") == .variables)
+        #expect(Section.recommendedMetadataSubtab(for: "Before last item") == .variables)
+        #expect(Section.recommendedMetadataSubtab(for: "Title After") == .variables)
         #expect(Section.recommendedMetadataSubtab(for: "place-name language") == .general)
     }
 }

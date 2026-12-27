@@ -92,7 +92,7 @@ enum OperationIssueDetailsPresenter {
 
             var handlers: [NSApplication.ModalResponse: @MainActor () -> Void] = [:]
             var buttonIndex = 0
-            func addAlertButton(_ title: String, isDestructive: Bool = false, keyEquivalent: String? = nil, handler: (@MainActor () -> Void)? = nil) {
+            @MainActor func addAlertButton(_ title: String, isDestructive: Bool = false, keyEquivalent: String? = nil, handler: (@MainActor () -> Void)? = nil) {
                 let button = alert.addButton(withTitle: title)
                 if isDestructive {
                     button.hasDestructiveAction = true

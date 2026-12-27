@@ -330,13 +330,13 @@ struct StructuredKeywordEditor: View {
                     proxy.scrollTo(targetID, anchor: .center)
                 }
             }
-            .onKeyPress(.upArrow) { searchFieldFocused ? .ignored : moveFocus(by: -1) }
-            .onKeyPress(.downArrow) { searchFieldFocused ? .ignored : moveFocus(by: +1) }
-            .onKeyPress(.rightArrow) { searchFieldFocused ? .ignored : expandOrDescend() }
-            .onKeyPress(.leftArrow) { searchFieldFocused ? .ignored : collapseOrAscend() }
-            .onKeyPress(.return) { searchFieldFocused ? .ignored : addSiblingViaShortcut() }
-            .onKeyPress(.tab) { searchFieldFocused ? .ignored : indentFocused() }
-            .onKeyPress(keys: ["\u{19}"]) { _ in searchFieldFocused ? .ignored : shiftTabOutdent() } // Shift-Tab
+            .onKeyPress(.upArrow) { (searchFieldFocused || renamingID != nil || renameFieldFocused) ? .ignored : moveFocus(by: -1) }
+            .onKeyPress(.downArrow) { (searchFieldFocused || renamingID != nil || renameFieldFocused) ? .ignored : moveFocus(by: +1) }
+            .onKeyPress(.rightArrow) { (searchFieldFocused || renamingID != nil || renameFieldFocused) ? .ignored : expandOrDescend() }
+            .onKeyPress(.leftArrow) { (searchFieldFocused || renamingID != nil || renameFieldFocused) ? .ignored : collapseOrAscend() }
+            .onKeyPress(.return) { (searchFieldFocused || renamingID != nil || renameFieldFocused) ? .ignored : addSiblingViaShortcut() }
+            .onKeyPress(.tab) { (searchFieldFocused || renamingID != nil || renameFieldFocused) ? .ignored : indentFocused() }
+            .onKeyPress(keys: ["\u{19}"]) { _ in (searchFieldFocused || renamingID != nil || renameFieldFocused) ? .ignored : shiftTabOutdent() } // Shift-Tab
             .onKeyPress(.delete) { searchFieldFocused ? .ignored : deleteFocusedIfRenameEmpty() }
         }
         .overlay {
@@ -492,6 +492,9 @@ struct StructuredKeywordEditor: View {
             // Kind icon (also a button to toggle keyword <-> category)
             Button {
                 node.kind = node.isKeyword ? .container : .keyword
+                if node.isContainer {
+                    node.title = nil
+                }
                 markMutated()
             } label: {
                 Image(systemName: node.isContainer ? "folder" : "tag")
@@ -776,7 +779,7 @@ struct StructuredKeywordEditor: View {
 
     private func nodeMatchesSearch(_ node: EditableStructuredKeyword, needle: String) -> Bool {
         if Self.normalizedSearch(node.name).contains(needle) { return true }
-        if supportsTitles, let title = node.title, Self.normalizedSearch(title).contains(needle) { return true }
+        if supportsTitles, !node.isContainer, let title = node.title, Self.normalizedSearch(title).contains(needle) { return true }
         if node.synonyms.contains(where: { Self.normalizedSearch($0).contains(needle) }) { return true }
         if supportsRelatedKeywords,
            node.relatedKeywords.contains(where: { Self.normalizedSearch($0).contains(needle) }) {
@@ -1014,6 +1017,13 @@ struct StructuredKeywordEditor: View {
             let parent = node.parent,
             let idx = parent.children.firstIndex(where: { $0 === node })
         else { return }
+        if let activeRenameID = renamingID, findNode(id: activeRenameID, in: node) != nil {
+            renamingID = nil
+            renameFieldFocused = false
+        }
+        if let popoverNodeID = activePopover?.nodeID, findNode(id: popoverNodeID, in: node) != nil {
+            activePopover = nil
+        }
         parent.children.remove(at: idx)
         if focusedID == node.id {
             focusedID = parent.children[safe: idx]?.id
@@ -1069,7 +1079,7 @@ struct StructuredKeywordEditor: View {
     }
 
     private var currentText: String {
-        StructuredKeywordSerializer.serialize(root.snapshotChildren().compactMap { strip($0) })
+        StructuredKeywordSerializer.serialize(root.snapshotChildren().flatMap { strip($0) })
     }
 
     // MARK: - Keyboard helpers
@@ -1231,6 +1241,9 @@ struct StructuredKeywordEditor: View {
         let previousFocused = focusedID.flatMap { findNode(id: $0, in: root) }
         let previousFocusedName = previousFocused?.name
         let previousWasContainer = previousFocused?.isContainer ?? false
+        renamingID = nil
+        renameFieldFocused = false
+        activePopover = nil
         let parsed = initialTree ?? service.roots
         root = EditableStructuredKeyword.root(from: parsed)
         // Expand the first level by default so the user immediately sees structure.
@@ -1253,9 +1266,9 @@ struct StructuredKeywordEditor: View {
     }
 
     private func save(overwriting: Bool = false) {
-        // Drop empty-name nodes before serialising. This is forgiving — the user
-        // can't accidentally lose a real node, only blanks they left behind.
-        let cleaned = root.snapshotChildren().compactMap { strip($0) }
+        // Drop empty-name nodes before serialising (lifting any valid children). This is
+        // forgiving — the user can't accidentally lose real nodes or produce literal "[]".
+        let cleaned = root.snapshotChildren().flatMap { strip($0) }
         guard !isSaving else { return }
         isSaving = true
         let expectedText = overwriting ? nil : baselineText
@@ -1286,11 +1299,11 @@ struct StructuredKeywordEditor: View {
         }
     }
 
-    private func strip(_ node: StructuredKeyword) -> StructuredKeyword? {
+    private func strip(_ node: StructuredKeyword) -> [StructuredKeyword] {
         let name = node.name.trimmingCharacters(in: .whitespacesAndNewlines)
-        let cleanedChildren = node.children.compactMap { strip($0) }
-        if name.isEmpty && cleanedChildren.isEmpty { return nil }
-        return StructuredKeyword(
+        let cleanedChildren = node.children.flatMap { strip($0) }
+        if name.isEmpty { return cleanedChildren }
+        return [StructuredKeyword(
             id: node.id,
             name: name,
             kind: node.kind,
@@ -1298,7 +1311,7 @@ struct StructuredKeywordEditor: View {
             synonyms: node.synonyms.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty },
             relatedKeywords: node.relatedKeywords.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty },
             children: cleanedChildren
-        )
+        )]
     }
 
     private func importFromFile() {
@@ -1327,6 +1340,9 @@ struct StructuredKeywordEditor: View {
                 switch result {
                 case .loaded(let snapshot):
                     let parsed = StructuredKeywordParser.parseString(snapshot.text)
+                    renamingID = nil
+                    renameFieldFocused = false
+                    activePopover = nil
                     root = EditableStructuredKeyword.root(from: parsed)
                     expandedIDs = Set(root.children.filter(\.hasChildren).map(\.id))
                     focusedID = root.children.first?.id
@@ -1351,7 +1367,7 @@ struct StructuredKeywordEditor: View {
         panel.nameFieldStringValue = exportFilename
         panel.message = "Export the structured tree"
         guard panel.runModal() == .OK, let url = panel.url else { return }
-        let snapshot = root.snapshotChildren().compactMap { strip($0) }
+        let snapshot = root.snapshotChildren().flatMap { strip($0) }
         let text = StructuredKeywordSerializer.serialize(snapshot)
         exportTask?.cancel()
         let requestID = UUID()

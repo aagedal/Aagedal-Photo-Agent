@@ -171,7 +171,7 @@ struct WhisperModelDownloadServiceTests {
         let root = try fixture()
         defer { try? FileManager.default.removeItem(at: root) }
         let whisper = WhisperModelDownloadService(directory: root)
-        let largeModel = DescriptionAssistantDownloadModel.gemma4_26B.artifact
+        let largeModel = DescriptionAssistantDownloadModel.inkling2Mini.artifact
         do {
             _ = try await whisper.installedURL(for: largeModel)
             Issue.record("Whisper must retain its 4 GB limit")
@@ -185,6 +185,64 @@ struct WhisperModelDownloadServiceTests {
             _ = try await description.installedURL(for: oversized)
             Issue.record("Description downloads must retain a bounded size limit")
         } catch { #expect(error as? WhisperModelDownloadService.DownloadError == .invalidModel) }
+    }
+
+    @Test("WhisperModelDiscovery finds and SHA-256 verifies models shared by sibling apps and Hugging Face symlinks")
+    func whisperSharedAppDiscovery() throws {
+        let root = try fixture()
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let standardData = Data("standard-whisper-weights-0001".utf8)
+        let norwegianData = Data("norwegian-whisper-weight-0002".utf8)
+        #expect(standardData.count == norwegianData.count)
+        let standardModel = WhisperDownloadableModel(
+            id: "large-v3",
+            title: "Large v3",
+            byteCount: Int64(standardData.count),
+            sha256: SHA256.hash(data: standardData).map { String(format: "%02x", $0) }.joined(),
+            url: URL(string: "https://example.com/ggml-large-v3.bin")!
+        )
+        let norwegianModel = WhisperDownloadableModel(
+            id: "nb-large",
+            title: "Norwegian Large",
+            byteCount: Int64(norwegianData.count),
+            sha256: SHA256.hash(data: norwegianData).map { String(format: "%02x", $0) }.joined(),
+            url: URL(string: "https://example.com/nb-large.bin")!
+        )
+
+        let mediaConverterDir = root.appendingPathComponent("Library/Application Support/AagedalMediaConverter/whisper-models", isDirectory: true)
+        try FileManager.default.createDirectory(at: mediaConverterDir, withIntermediateDirectories: true)
+        let mcFile = mediaConverterDir.appendingPathComponent("ggml-large-v3.bin")
+        try standardData.write(to: mcFile)
+
+        // Hugging Face cache with symlink snapshot -> blob for the same-sized Norwegian model.
+        let hfBlobDir = root.appendingPathComponent(".cache/huggingface/hub/models--NbAiLab--nb-whisper-large/blobs", isDirectory: true)
+        let hfSnapDir = root.appendingPathComponent(".cache/huggingface/hub/models--NbAiLab--nb-whisper-large/snapshots/rev1", isDirectory: true)
+        try FileManager.default.createDirectory(at: hfBlobDir, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: hfSnapDir, withIntermediateDirectories: true)
+        let hfBlob = hfBlobDir.appendingPathComponent("blob123")
+        try norwegianData.write(to: hfBlob)
+        let hfLink = hfSnapDir.appendingPathComponent("ggml-model.bin")
+        try FileManager.default.createSymbolicLink(at: hfLink, withDestinationURL: hfBlob)
+
+        let locations = WhisperModelDiscovery.locations(home: root, environment: [:])
+        let sources = WhisperModelDiscovery.discoverCandidateSources(
+            models: [standardModel, norwegianModel],
+            locations: locations
+        )
+        #expect(sources["large-v3"] == "Aagedal Media Converter")
+        #expect(sources["nb-large"] == "Hugging Face")
+
+        let foundStandard = try WhisperModelDiscovery.existingModel(for: standardModel, locations: locations)
+        #expect(foundStandard?.source == "Aagedal Media Converter")
+        #expect(foundStandard?.url.lastPathComponent == "ggml-large-v3.bin")
+
+        let foundNorwegian = try WhisperModelDiscovery.existingModel(for: norwegianModel, locations: locations)
+        #expect(foundNorwegian?.source == "Hugging Face")
+        // Must resolve symlink to physical realpath (/private/var/...) for O_NOFOLLOW admission compatibility.
+        let expectedPhysicalBlob = try #require(realpath(hfBlob.path, nil))
+        defer { free(expectedPhysicalBlob) }
+        #expect(foundNorwegian?.url.path == String(cString: expectedPhysicalBlob))
     }
 
     @Test("Corrupt and truncated downloads never publish and partial files are removed", arguments: [false, true])
