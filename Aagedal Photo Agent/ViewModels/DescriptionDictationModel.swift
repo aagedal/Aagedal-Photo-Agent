@@ -12,7 +12,14 @@ final class DescriptionDictationModel {
     private(set) var transcript = ""
     private(set) var errorMessage: String?
     private(set) var availability: VoiceMemoTranscriptionAvailability?
-    var localeIdentifier = Locale.current.identifier
+    var localeIdentifier: String {
+        didSet {
+            let trimmed = localeIdentifier.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty, FFmpegWhisperSetupModel.shared.appleSpeechLocaleIdentifier != trimmed {
+                FFmpegWhisperSetupModel.shared.appleSpeechLocaleIdentifier = trimmed
+            }
+        }
+    }
     @ObservationIgnored private var recorder: AVAudioRecorder?
     @ObservationIgnored private var folder: URL?
     @ObservationIgnored private var task: Task<Void, Never>?
@@ -31,6 +38,7 @@ final class DescriptionDictationModel {
         self.installLanguage = installLanguage
         self.storage = storage
         self.requestMicrophoneAccess = requestMicrophoneAccess
+        self.localeIdentifier = FFmpegWhisperSetupModel.shared.appleSpeechLocaleIdentifier
     }
 
     isolated deinit {
