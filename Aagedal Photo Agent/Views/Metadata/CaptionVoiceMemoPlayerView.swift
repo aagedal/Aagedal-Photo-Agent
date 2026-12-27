@@ -201,6 +201,14 @@ struct CaptionVoiceMemoPlayerView: View {
         .task(id: whisperSetup.choice) {
             if whisperSetup.choice == .whisper { await managedWhisper.refresh() }
         }
+        .onChange(of: whisperSetup.appleSpeechLocaleIdentifier) { _, newValue in
+            Task { await transcriptModel.syncLocaleFromSettingsIfIdle(newValue) }
+        }
+        .onChange(of: transcriptModel.isTranscribing) { _, isTranscribing in
+            if !isTranscribing, transcriptModel.selectedLocaleIdentifier != whisperSetup.appleSpeechLocaleIdentifier {
+                Task { await transcriptModel.syncLocaleFromSettingsIfIdle(whisperSetup.appleSpeechLocaleIdentifier) }
+            }
+        }
         .task(id: isPlaying) { await model.pollWhilePlaying() }
         .onReceive(NotificationCenter.default.publisher(for: MetadataSidecarService.voiceMemoTranscriptDidChange)
             .receive(on: DispatchQueue.main)) { notification in

@@ -2498,7 +2498,7 @@ final class ImportViewModel {
         importRequestID = requestID
         activeImportFolder = nil
 
-        importTask = Task.detached(priority: .userInitiated) { [readService, interpolator, importLog, pathContainmentService, weak self] in
+        importTask = Task.detached(priority: .userInitiated) { [readService, importLog, pathContainmentService, weak self] in
             guard let self else { return }
             _ = readService
 

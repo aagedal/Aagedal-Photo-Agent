@@ -33,8 +33,12 @@ struct EditSliderRow: View {
 
     var body: some View {
         let _ = {
-            clickAwayBox.handler = { [self] event in
-                handleClickAway(event)
+            if typedText != nil {
+                clickAwayBox.handler = { [self] event in
+                    handleClickAway(event)
+                }
+            } else {
+                clickAwayBox.handler = nil
             }
         }()
         VStack(alignment: .leading, spacing: 0) {
@@ -112,6 +116,7 @@ struct EditSliderRow: View {
             )
             .frame(height: 16)
         }
+        .onDisappear(perform: removeClickAwayMonitor)
     }
 
     private var shouldShowReset: Bool {
@@ -130,6 +135,7 @@ struct EditSliderRow: View {
     private func endTyping() {
         typedText = nil
         isTyping = false
+        removeClickAwayMonitor()
     }
 
     /// SwiftUI text fields keep keyboard focus when the user clicks the photo or another

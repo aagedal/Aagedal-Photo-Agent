@@ -4799,6 +4799,7 @@ struct FullScreenPresenter: ViewModifier {
         window.isFloatingPanel = false
         window.hidesOnDeactivate = false
         window.isReleasedWhenClosed = false
+        window.isExcludedFromWindowsMenu = true
         window.onDismiss = { [weak viewModel] in
             // Hide the panel and restore the browser window on the exact same event tick
             // instead of waiting for SwiftUI observation + hosting-view teardown.

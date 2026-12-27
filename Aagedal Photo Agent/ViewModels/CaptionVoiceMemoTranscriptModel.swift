@@ -101,6 +101,14 @@ final class CaptionVoiceMemoTranscriptModel {
         await load(imageURL)
     }
 
+    func syncLocaleFromSettingsIfIdle(_ identifier: String) async {
+        guard selectedLocaleIdentifier != identifier,
+              !isChecking, !isTranscribing, !isDownloading, !isSavingTranscript else { return }
+        selectedLocaleIdentifier = identifier
+        guard let imageURL else { return }
+        await load(imageURL)
+    }
+
     /// Batch completion can arrive after navigation or a local edit. Refresh only an
     /// empty, idle review for the same photo, without cancelling any current work.
     func refreshPersistedDraftIfEmpty(for requestedURL: URL) async {

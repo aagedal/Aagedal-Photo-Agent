@@ -73,6 +73,7 @@ struct CleanFeedPresenter: ViewModifier {
         window.collectionBehavior = [.fullScreenPrimary, .ignoresCycle, .stationary]
         window.hasShadow = false
         window.ignoresMouseEvents = true  // passive output — no interaction
+        window.isExcludedFromWindowsMenu = true
 
         let hostingView = NSHostingView(
             rootView: CleanFeedContentView(controller: controller, panes: panes)
