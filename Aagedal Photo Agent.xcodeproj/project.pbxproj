@@ -65,6 +65,7 @@
 		AB0300000000000000000002 /* StructuredKeywordParserTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB0300000000000000000001 /* StructuredKeywordParserTests.swift */; };
 		AB0400000000000000000002 /* StructuredKeywordSerializerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB0400000000000000000001 /* StructuredKeywordSerializerTests.swift */; };
 		AB9900000000000000000002 /* StructuredPersonTitleVariableTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB9900000000000000000001 /* StructuredPersonTitleVariableTests.swift */; };
+		AB9900000000000000000004 /* InlineMentionServiceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB9900000000000000000003 /* InlineMentionServiceTests.swift */; };
 		AB0500000000000000000002 /* KeywordListsArchiveTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB0500000000000000000001 /* KeywordListsArchiveTests.swift */; };
 		AB5600000000000000000002 /* GuardedZipExtractionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB5600000000000000000001 /* GuardedZipExtractionTests.swift */; };
 		AB0600000000000000000002 /* MetadataEngineConcurrencyTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB0600000000000000000001 /* MetadataEngineConcurrencyTests.swift */; };
@@ -400,6 +401,7 @@
 		AB0300000000000000000001 /* StructuredKeywordParserTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = StructuredKeywordParserTests.swift; sourceTree = "<group>"; };
 		AB0400000000000000000001 /* StructuredKeywordSerializerTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = StructuredKeywordSerializerTests.swift; sourceTree = "<group>"; };
 		AB9900000000000000000001 /* StructuredPersonTitleVariableTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = StructuredPersonTitleVariableTests.swift; sourceTree = "<group>"; };
+		AB9900000000000000000003 /* InlineMentionServiceTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = InlineMentionServiceTests.swift; sourceTree = "<group>"; };
 		AB0500000000000000000001 /* KeywordListsArchiveTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = KeywordListsArchiveTests.swift; sourceTree = "<group>"; };
 		AB5600000000000000000001 /* GuardedZipExtractionTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = GuardedZipExtractionTests.swift; sourceTree = "<group>"; };
 		AB0600000000000000000001 /* MetadataEngineConcurrencyTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = MetadataEngineConcurrencyTests.swift; sourceTree = "<group>"; };
@@ -786,6 +788,7 @@
 				AB0300000000000000000001 /* StructuredKeywordParserTests.swift */,
 				AB0400000000000000000001 /* StructuredKeywordSerializerTests.swift */,
 				AB9900000000000000000001 /* StructuredPersonTitleVariableTests.swift */,
+				AB9900000000000000000003 /* InlineMentionServiceTests.swift */,
 				AF5200000000000000000001 /* ImportFilesystemExecutorTests.swift */,
 				AF5300000000000000000001 /* TextAndCloudExecutorTests.swift */,
 				AF5400000000000000000001 /* RenderExecutorTests.swift */,
@@ -1322,6 +1325,7 @@
 				AB0300000000000000000002 /* StructuredKeywordParserTests.swift in Sources */,
 				AB0400000000000000000002 /* StructuredKeywordSerializerTests.swift in Sources */,
 				AB9900000000000000000002 /* StructuredPersonTitleVariableTests.swift in Sources */,
+				AB9900000000000000000004 /* InlineMentionServiceTests.swift in Sources */,
 				AF5200000000000000000002 /* ImportFilesystemExecutorTests.swift in Sources */,
 				AF5300000000000000000002 /* TextAndCloudExecutorTests.swift in Sources */,
 				AF5400000000000000000002 /* RenderExecutorTests.swift in Sources */,

@@ -1,0 +1,125 @@
+import Foundation
+import Testing
+@testable import Aagedal_Photo_Agent
+
+@Suite("Inline Mention Suggestions & Prefix Memory")
+struct InlineMentionServiceTests {
+
+    @Test("activeQuery detects @ and # at valid boundaries and ignores emails or mid-word symbols")
+    func activeQueryBoundaries() {
+        // Start of string
+        let q1 = InlineMentionService.activeQuery(in: "@jonas", caretUTF16: 6)
+        #expect(q1 == InlineMentionQuery(kind: .person, triggerRange: NSRange(location: 0, length: 6), query: "jonas"))
+
+        // Bare trigger after space
+        let q2 = InlineMentionService.activeQuery(in: "Her ser vi @", caretUTF16: 12)
+        #expect(q2 == InlineMentionQuery(kind: .person, triggerRange: NSRange(location: 11, length: 1), query: ""))
+
+        // Keyword after opening paren
+        let q3 = InlineMentionService.activeQuery(in: "Tema (#pol", caretUTF16: 10)
+        #expect(q3 == InlineMentionQuery(kind: .keyword, triggerRange: NSRange(location: 6, length: 4), query: "pol"))
+
+        // Emoji (surrogate pair = 2 UTF-16 code units) before trigger
+        let emojiText = "👋 @støre"
+        let q4 = InlineMentionService.activeQuery(in: emojiText, caretUTF16: (emojiText as NSString).length)
+        #expect(q4 == InlineMentionQuery(kind: .person, triggerRange: NSRange(location: 3, length: 6), query: "støre"))
+
+        // Rejects email address and mid-word hash
+        #expect(InlineMentionService.activeQuery(in: "user@example", caretUTF16: 12) == nil)
+        #expect(InlineMentionService.activeQuery(in: "C#sharp", caretUTF16: 7) == nil)
+        // Stops once a space is typed (single-word query)
+        #expect(InlineMentionService.activeQuery(in: "@jonas ", caretUTF16: 7) == nil)
+    }
+
+    @Test("Ranking puts name matches before title-only matches and merges titles across sources")
+    func rankingNamesBeforeTitlesAndMerging() {
+        let candidates = [
+            // Already on photo (no title attached on this source)
+            InlineMentionCandidate(kind: .person, canonicalValue: "Jonas Gahr Støre", sourcePriority: 0, sourceLabel: "On photo", originalOrder: 0),
+            // Structured people carries title & synonym for Jonas, plus another person whose title starts with "st"
+            InlineMentionCandidate(kind: .person, canonicalValue: "Jonas Gahr Støre", title: "statsminister", synonyms: ["Store"], sourcePriority: 2, sourceLabel: "Structured", originalOrder: 1),
+            InlineMentionCandidate(kind: .person, canonicalValue: "Ola Nordmann", title: "statssekretær", sourcePriority: 2, sourceLabel: "Structured", originalOrder: 2),
+            InlineMentionCandidate(kind: .person, canonicalValue: "Stian Hansen", sourcePriority: 3, sourceLabel: "Quick list", originalOrder: 3),
+        ]
+
+        // Query "st": full-name prefix ("Stian Hansen") and word-prefix ("Jonas Gahr Støre") MUST come before title-only ("Ola Nordmann").
+        let stResults = InlineMentionService.rank(kind: .person, query: "st", candidates: candidates)
+        #expect(stResults.map(\.canonicalValue) == ["Stian Hansen", "Jonas Gahr Støre", "Ola Nordmann"])
+        #expect(stResults[1].sourceLabel == "On photo")
+        #expect(stResults[1].title == "statsminister")
+        #expect(!stResults[1].matchedByTitle)
+        #expect(stResults[2].matchedByTitle)
+
+        // Query "statsm": matches Jonas via title only
+        let titleResults = InlineMentionService.rank(kind: .person, query: "statsm", candidates: candidates)
+        #expect(titleResults.map(\.canonicalValue) == ["Jonas Gahr Støre"])
+        #expect(titleResults[0].matchedByTitle)
+    }
+
+    @Test("Prefix memory boosts frequently picked candidates for typed first letters")
+    func prefixMemoryBoostsPreferredPick() {
+        let suiteName = "InlineMentionMemoryStoreTests-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let memory = InlineMentionMemoryStore(store: defaults)
+        let candidates = [
+            InlineMentionCandidate(kind: .person, canonicalValue: "Jonas Gahr Støre", title: "statsminister", sourcePriority: 0, sourceLabel: "On photo", originalOrder: 0),
+            InlineMentionCandidate(kind: .person, canonicalValue: "Jørgen Oksvold", title: "innsatsleder", sourcePriority: 2, sourceLabel: "Structured", originalOrder: 1),
+        ]
+
+        // Before memory: Jonas wins via sourcePriority ("On photo" < "Structured")
+        let before = InlineMentionService.rank(kind: .person, query: "j", candidates: candidates, memoryScores: memory.scores(for: .person, query: "j"))
+        #expect(before.map(\.canonicalValue) == ["Jonas Gahr Støre", "Jørgen Oksvold"])
+
+        // User types "@jø" and picks Jørgen Oksvold -> records prefixes "j" and "jø" (diacritic-folded: "j", "jo")
+        memory.recordSelection(kind: .person, query: "jø", canonicalValue: "Jørgen Oksvold")
+
+        let afterJ = InlineMentionService.rank(kind: .person, query: "j", candidates: candidates, memoryScores: memory.scores(for: .person, query: "j"))
+        #expect(afterJ.map(\.canonicalValue) == ["Jørgen Oksvold", "Jonas Gahr Støre"])
+    }
+
+    @Test("Confirmation actions produce expected inline text and metadata tagging semantics")
+    func confirmActionSemantics() {
+        let titledPerson = InlineMentionMatch(
+            id: "person:jonas gahr store",
+            kind: .person,
+            canonicalValue: "Jonas Gahr Støre",
+            title: "statsminister",
+            sourceLabel: "Structured",
+            matchedByTitle: false
+        )
+        #expect(titledPerson.insertionText(for: .space) == "Jonas Gahr Støre ")
+        #expect(!titledPerson.addsToMetadata(for: .space))
+        #expect(titledPerson.insertionText(for: .enter) == "statsminister Jonas Gahr Støre")
+        #expect(titledPerson.addsToMetadata(for: .enter))
+        #expect(titledPerson.insertionText(for: .tab) == "statsminister")
+        #expect(!titledPerson.addsToMetadata(for: .tab))
+
+        let untitledPerson = InlineMentionMatch(
+            id: "person:ola nordmann",
+            kind: .person,
+            canonicalValue: "Ola Nordmann",
+            title: nil,
+            sourceLabel: "Quick list",
+            matchedByTitle: false
+        )
+        #expect(untitledPerson.insertionText(for: .enter) == "Ola Nordmann")
+        #expect(untitledPerson.insertionText(for: .tab) == "Ola Nordmann")
+
+        let keyword = InlineMentionMatch(
+            id: "keyword:pressekonferanse",
+            kind: .keyword,
+            canonicalValue: "pressekonferanse",
+            title: nil,
+            sourceLabel: "Approved",
+            matchedByTitle: false
+        )
+        #expect(keyword.insertionText(for: .space) == "pressekonferanse ")
+        #expect(!keyword.addsToMetadata(for: .space))
+        #expect(keyword.insertionText(for: .enter) == "pressekonferanse")
+        #expect(keyword.addsToMetadata(for: .enter))
+        #expect(keyword.insertionText(for: .tab) == "pressekonferanse")
+        #expect(!keyword.addsToMetadata(for: .tab))
+    }
+}

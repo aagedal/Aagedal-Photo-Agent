@@ -200,6 +200,7 @@ nonisolated enum UserDefaultsKeys {
     static let creatorInitials = "creatorInitials"
     static let variableAffixRules = "variableAffixRules"
     static let variableListSeparators = "variableListSeparators"
+    static let inlineMentionMemory = "inlineMentionMemory"
     static let showMetadataVariableProvenance = "showMetadataVariableProvenance"
 
     // MARK: - Caption Code Replacement

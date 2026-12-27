@@ -527,6 +527,24 @@ final class StructuredKeywordService {
         )
     }
 
+    struct MentionNodeSummary: Hashable, Sendable {
+        let name: String
+        let title: String?
+        let synonyms: [String]
+    }
+
+    /// Snapshot of all keyword/person leaf nodes with their optional title and synonyms
+    /// for inline `@person` / `#keyword` mention matching.
+    func allMentionNodes() -> [MentionNodeSummary] {
+        lookupIndex().entries.map {
+            MentionNodeSummary(
+                name: $0.path.node.name,
+                title: $0.path.node.title,
+                synonyms: $0.path.node.synonyms
+            )
+        }
+    }
+
     /// All keyword-node names (excluding container categories and synonyms),
     /// de-duplicated case-insensitively, in tree order. Used to populate name
     /// pickers / autocomplete where only the canonical names are wanted.

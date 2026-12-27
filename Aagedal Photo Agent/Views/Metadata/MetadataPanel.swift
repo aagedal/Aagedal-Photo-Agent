@@ -1063,6 +1063,180 @@ struct MetadataPanel: View {
         }
     }
 
+    private func inlineMentionSuggestions(
+        kind: InlineMentionTriggerKind,
+        query: String
+    ) -> [InlineMentionMatch] {
+        var candidates: [InlineMentionCandidate] = []
+        var order = 0
+
+        switch kind {
+        case .person:
+            for name in viewModel.editingMetadata.personShown {
+                candidates.append(InlineMentionCandidate(
+                    kind: .person,
+                    canonicalValue: name,
+                    sourcePriority: 0,
+                    sourceLabel: "On photo",
+                    originalOrder: order
+                ))
+                order += 1
+            }
+            for entry in browserViewModel.prioritizedFolderPeople {
+                candidates.append(InlineMentionCandidate(
+                    kind: .person,
+                    canonicalValue: entry.person.name,
+                    sourcePriority: 1,
+                    sourceLabel: entry.badge.isEmpty ? "Mission" : entry.badge,
+                    originalOrder: order
+                ))
+                order += 1
+            }
+            for node in StructuredKeywordService.personShown.allMentionNodes() {
+                candidates.append(InlineMentionCandidate(
+                    kind: .person,
+                    canonicalValue: node.name,
+                    title: node.title,
+                    synonyms: node.synonyms,
+                    sourcePriority: 2,
+                    sourceLabel: "Structured",
+                    originalOrder: order
+                ))
+                order += 1
+            }
+            for name in settingsViewModel.loadPersonShownList() {
+                candidates.append(InlineMentionCandidate(
+                    kind: .person,
+                    canonicalValue: name,
+                    sourcePriority: 3,
+                    sourceLabel: "Quick list",
+                    originalOrder: order
+                ))
+                order += 1
+            }
+            for name in KnownPeopleNameSuggestions.shared.currentNames {
+                candidates.append(InlineMentionCandidate(
+                    kind: .person,
+                    canonicalValue: name,
+                    sourcePriority: 4,
+                    sourceLabel: "Known People",
+                    originalOrder: order
+                ))
+                order += 1
+            }
+
+        case .keyword:
+            let approved = settingsViewModel.approvedLists
+            let approvedActive = approved.isActive(for: .keywords)
+            let approvedStrict = approvedActive && approved.mode(for: .keywords) == .strict
+            let allowStructuredBypass = approved.allowStructuredBypass(.keywords)
+
+            if approvedActive {
+                for entry in approved.allEntries(for: .keywords) {
+                    candidates.append(InlineMentionCandidate(
+                        kind: .keyword,
+                        canonicalValue: entry,
+                        sourcePriority: 0,
+                        sourceLabel: "Approved",
+                        originalOrder: order
+                    ))
+                    order += 1
+                }
+            }
+            if !approvedStrict || allowStructuredBypass {
+                for node in StructuredKeywordService.shared.allMentionNodes() {
+                    candidates.append(InlineMentionCandidate(
+                        kind: .keyword,
+                        canonicalValue: node.name,
+                        synonyms: node.synonyms,
+                        sourcePriority: 1,
+                        sourceLabel: "Structured",
+                        originalOrder: order
+                    ))
+                    order += 1
+                }
+            }
+            if !approvedStrict {
+                for entry in settingsViewModel.loadKeywordsList() {
+                    candidates.append(InlineMentionCandidate(
+                        kind: .keyword,
+                        canonicalValue: entry,
+                        sourcePriority: 2,
+                        sourceLabel: "Quick list",
+                        originalOrder: order
+                    ))
+                    order += 1
+                }
+                var seenFolderKeywords = Set<String>()
+                for image in browserViewModel.images {
+                    for keyword in image.keywords {
+                        let key = InlineMentionService.normalized(keyword)
+                        if !key.isEmpty, seenFolderKeywords.insert(key).inserted {
+                            candidates.append(InlineMentionCandidate(
+                                kind: .keyword,
+                                canonicalValue: keyword,
+                                sourcePriority: 3,
+                                sourceLabel: "Folder",
+                                originalOrder: order
+                            ))
+                            order += 1
+                        }
+                    }
+                }
+            }
+        }
+
+        let memoryScores = InlineMentionMemoryStore.shared.scores(for: kind, query: query)
+        return InlineMentionService.rank(
+            kind: kind,
+            query: query,
+            candidates: candidates,
+            memoryScores: memoryScores
+        )
+    }
+
+    private func handleInlineMentionAccepted(
+        _ match: InlineMentionMatch,
+        action: InlineMentionConfirmAction,
+        typedQuery: String
+    ) {
+        if !typedQuery.isEmpty {
+            InlineMentionMemoryStore.shared.recordSelection(
+                kind: match.kind,
+                query: typedQuery,
+                canonicalValue: match.canonicalValue
+            )
+        }
+        guard match.addsToMetadata(for: action) else { return }
+
+        switch match.kind {
+        case .person:
+            let activation = StructuredKeywordService.personShown.activation(forName: match.canonicalValue)
+            let values = activation?.values ?? [match.canonicalValue]
+            _ = viewModel.appendPersonShown(values)
+            if let activation {
+                _ = addStructuredPersonSideKeywords(for: activation)
+            }
+        case .keyword:
+            let activation = StructuredKeywordService.shared.activation(forName: match.canonicalValue)
+            let values = activation?.values ?? [match.canonicalValue]
+            let source: KeywordSource = activation != nil ? .structuredTree : .user
+            let validated = ApprovedListService.shared.validateBulk(values, in: .keywords, source: source)
+            if !validated.rejected.isEmpty {
+                let count = validated.rejected.count
+                let word = count == 1 ? "keyword" : "keywords"
+                viewModel.notice = MetadataPanelNotice(
+                    title: "\(count) \(word) not added — Not in approved list",
+                    detail: validated.rejected,
+                    severity: .warning
+                )
+            }
+            if !validated.accepted.isEmpty {
+                _ = viewModel.appendKeywords(validated.accepted)
+            }
+        }
+    }
+
     private func addStructuredKeywords(_ expanded: [String]) {
         // Routes through approved-list validation with `.structuredTree` source
         // so the "Always allow keywords from structured list" toggle can short-
@@ -2226,7 +2400,13 @@ struct MetadataPanel: View {
                         }
                     },
                     onCommit: { commitEdits() },
-                    onTabTraversalRequested: tabTraversal(from: .description)
+                    onTabTraversalRequested: tabTraversal(from: .description),
+                    inlineMentionProvider: { kind, query in
+                        inlineMentionSuggestions(kind: kind, query: query)
+                    },
+                    onInlineMentionAccepted: { match, action, typedQuery in
+                        handleInlineMentionAccepted(match, action: action, typedQuery: typedQuery)
+                    }
                 )
             }
             .metadataField(.description)
@@ -2301,7 +2481,13 @@ struct MetadataPanel: View {
                             }
                         },
                         onCommit: { commitEdits() },
-                        onTabTraversalRequested: tabTraversal(from: .extendedDescription)
+                        onTabTraversalRequested: tabTraversal(from: .extendedDescription),
+                        inlineMentionProvider: { kind, query in
+                            inlineMentionSuggestions(kind: kind, query: query)
+                        },
+                        onInlineMentionAccepted: { match, action, typedQuery in
+                            handleInlineMentionAccepted(match, action: action, typedQuery: typedQuery)
+                        }
                     )
                 }
                 .padding(.top, 2)
@@ -4678,6 +4864,8 @@ private struct BufferedTextEditor: View {
     var onTextFinished: (String?) -> Void
     var onCommit: () -> Void
     var onTabTraversalRequested: ((Bool) -> Void)?
+    var inlineMentionProvider: ((InlineMentionTriggerKind, String) -> [InlineMentionMatch])? = nil
+    var onInlineMentionAccepted: ((InlineMentionMatch, InlineMentionConfirmAction, String) -> Void)? = nil
 
     @State private var localText = ""
     @State private var synchronizedModelText = ""
@@ -4693,7 +4881,7 @@ private struct BufferedTextEditor: View {
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
             }
-            if let onTrackedEdit {
+            if onTrackedEdit != nil || inlineMentionProvider != nil {
                 ProvenanceTextView(
                     text: $localText,
                     placeholder: placeholder,
@@ -4708,7 +4896,9 @@ private struct BufferedTextEditor: View {
                     onDetachSpan: onDetachSpan,
                     onCommit: onCommit,
                     onFocusLost: { flush() },
-                    onTabTraversalRequested: onTabTraversalRequested
+                    onTabTraversalRequested: onTabTraversalRequested,
+                    inlineMentionProvider: inlineMentionProvider,
+                    onInlineMentionAccepted: onInlineMentionAccepted
                 )
             } else {
                 TextEditor(text: $localText)

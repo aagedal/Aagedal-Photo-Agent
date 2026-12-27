@@ -23,6 +23,10 @@ struct ProvenanceTextView: NSViewRepresentable {
     var onCommit: () -> Void
     var onFocusLost: () -> Void
     var onTabTraversalRequested: ((Bool) -> Void)?
+    /// Optional provider for inline `@person` and `#keyword` suggestions in Description / Extended Description.
+    var inlineMentionProvider: ((InlineMentionTriggerKind, String) -> [InlineMentionMatch])? = nil
+    /// Called after an inline mention suggestion is confirmed (e.g. to record prefix memory and tag metadata on Enter).
+    var onInlineMentionAccepted: ((InlineMentionMatch, InlineMentionConfirmAction, String) -> Void)? = nil
 
     func makeCoordinator() -> Coordinator {
         Coordinator(parent: self)
@@ -139,6 +143,17 @@ struct ProvenanceTextView: NSViewRepresentable {
         private var popoverSpanID: UUID?
         private var isPointerInsidePopover = false
 
+        private var mentionPopover: NSPopover?
+        private let mentionState = InlineMentionPopoverState()
+        private var activeMentionQuery: InlineMentionQuery?
+        private var hasManuallyMovedMentionSelection = false
+        private var dismissedMentionAnchor: (location: Int, kind: InlineMentionTriggerKind)?
+        private var isConfirmingMention = false
+
+        private var isMentionPopoverActive: Bool {
+            mentionPopover?.isShown == true && activeMentionQuery != nil && !mentionState.matches.isEmpty
+        }
+
         init(parent: ProvenanceTextView) {
             self.parent = parent
         }
@@ -155,6 +170,19 @@ struct ProvenanceTextView: NSViewRepresentable {
             shouldChangeTextIn affectedCharRange: NSRange,
             replacementString: String?
         ) -> Bool {
+            if !isApplyingProgrammaticText,
+               !isConfirmingMention,
+               !textView.hasMarkedText(),
+               replacementString == " ",
+               affectedCharRange.length == 0,
+               isMentionPopoverActive,
+               let active = activeMentionQuery,
+               let match = mentionState.highlightedMatch,
+               (!active.query.isEmpty || hasManuallyMovedMentionSelection),
+               let drawingView = textView as? ProvenanceDrawingNSTextView {
+                confirmMention(match, action: .space, in: drawingView)
+                return false
+            }
             if !isApplyingProgrammaticText, !textView.hasMarkedText(), let replacementString {
                 pendingEdit = (textView.string, affectedCharRange, replacementString)
             } else {
@@ -180,6 +208,16 @@ struct ProvenanceTextView: NSViewRepresentable {
                 parent.onTrackedEdit?(edit.oldText, edit.range, edit.replacement, newText)
             }
             textView.needsDisplay = true
+            if !isConfirmingMention {
+                refreshInlineMentionPopover(in: textView)
+            }
+        }
+
+        func textViewDidChangeSelection(_ notification: Notification) {
+            guard !isApplyingProgrammaticText,
+                  !isConfirmingMention,
+                  let textView = notification.object as? ProvenanceDrawingNSTextView else { return }
+            refreshInlineMentionPopover(in: textView)
         }
 
         func textDidBeginEditing(_ notification: Notification) {
@@ -189,6 +227,7 @@ struct ProvenanceTextView: NSViewRepresentable {
         }
 
         func textDidEndEditing(_ notification: Notification) {
+            scheduleCloseMentionPopoverIfFocusLeft()
             parent.onFocusLost()
             if parent.focusedField.wrappedValue == parent.focusKey {
                 parent.focusedField.wrappedValue = nil
@@ -198,6 +237,43 @@ struct ProvenanceTextView: NSViewRepresentable {
         func textView(_ textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
             if textView.hasMarkedText() {
                 return false
+            }
+            if isMentionPopoverActive,
+               let drawingView = textView as? ProvenanceDrawingNSTextView {
+                if commandSelector == #selector(NSResponder.moveUp(_:)) {
+                    let count = mentionState.matches.count
+                    if count > 0 {
+                        mentionState.highlightedIndex = (mentionState.highlightedIndex - 1 + count) % count
+                        hasManuallyMovedMentionSelection = true
+                    }
+                    return true
+                }
+                if commandSelector == #selector(NSResponder.moveDown(_:)) {
+                    let count = mentionState.matches.count
+                    if count > 0 {
+                        mentionState.highlightedIndex = (mentionState.highlightedIndex + 1) % count
+                        hasManuallyMovedMentionSelection = true
+                    }
+                    return true
+                }
+                if commandSelector == #selector(NSResponder.moveRight(_:))
+                    || commandSelector == #selector(NSResponder.cancelOperation(_:)) {
+                    if let active = activeMentionQuery {
+                        dismissedMentionAnchor = (active.triggerRange.location, active.kind)
+                    }
+                    closeMentionPopover(clearDismissedAnchor: false)
+                    return true
+                }
+                if commandSelector == #selector(NSResponder.insertNewline(_:)),
+                   let match = mentionState.highlightedMatch {
+                    confirmMention(match, action: .enter, in: drawingView)
+                    return true
+                }
+                if commandSelector == #selector(NSResponder.insertTab(_:)),
+                   let match = mentionState.highlightedMatch {
+                    confirmMention(match, action: .tab, in: drawingView)
+                    return true
+                }
             }
             if commandSelector == #selector(NSResponder.insertNewline(_:)) {
                 if NSEvent.modifierFlags.contains(.shift) {
@@ -233,11 +309,155 @@ struct ProvenanceTextView: NSViewRepresentable {
                     parent.focusedField.wrappedValue = parent.focusKey
                 }
             } else {
+                scheduleCloseMentionPopoverIfFocusLeft()
                 parent.onFocusLost()
                 if parent.focusedField.wrappedValue == parent.focusKey {
                     parent.focusedField.wrappedValue = nil
                 }
             }
+        }
+
+        private func scheduleCloseMentionPopoverIfFocusLeft() {
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                if let textView = self.textView,
+                   let window = textView.window,
+                   window.firstResponder === textView {
+                    return
+                }
+                if let popoverWindow = self.mentionPopover?.contentViewController?.view.window,
+                   NSApp.keyWindow === popoverWindow {
+                    return
+                }
+                self.closeMentionPopover(clearDismissedAnchor: true)
+            }
+        }
+
+        // MARK: Inline Mention Popover
+
+        private func refreshInlineMentionPopover(in textView: ProvenanceDrawingNSTextView) {
+            guard let provider = parent.inlineMentionProvider,
+                  textView.window != nil,
+                  textView.window?.firstResponder === textView,
+                  !textView.hasMarkedText() else {
+                closeMentionPopover(clearDismissedAnchor: true)
+                return
+            }
+
+            let selection = textView.selectedRange()
+            guard selection.length == 0,
+                  let query = InlineMentionService.activeQuery(in: textView.string, caretUTF16: selection.location) else {
+                closeMentionPopover(clearDismissedAnchor: true)
+                return
+            }
+
+            if let dismissed = dismissedMentionAnchor,
+               dismissed.location == query.triggerRange.location,
+               dismissed.kind == query.kind {
+                closeMentionPopover(clearDismissedAnchor: false)
+                return
+            } else if dismissedMentionAnchor != nil {
+                dismissedMentionAnchor = nil
+            }
+
+            let matches = provider(query.kind, query.query)
+            guard !matches.isEmpty else {
+                closeMentionPopover(clearDismissedAnchor: false)
+                return
+            }
+
+            let previousSelectedID = mentionState.highlightedMatch?.id
+            let anchorChanged = activeMentionQuery?.triggerRange.location != query.triggerRange.location
+                || activeMentionQuery?.kind != query.kind
+
+            activeMentionQuery = query
+            mentionState.kind = query.kind
+            mentionState.query = query.query
+            mentionState.matches = matches
+
+            if anchorChanged {
+                mentionState.highlightedIndex = 0
+                hasManuallyMovedMentionSelection = false
+            } else if let previousSelectedID,
+                      let preserved = matches.firstIndex(where: { $0.id == previousSelectedID }) {
+                mentionState.highlightedIndex = preserved
+            } else {
+                mentionState.highlightedIndex = 0
+                hasManuallyMovedMentionSelection = false
+            }
+
+            closePopover()
+            showMentionPopover(atUTF16Location: query.triggerRange.location, in: textView)
+        }
+
+        private func showMentionPopover(atUTF16Location location: Int, in textView: ProvenanceDrawingNSTextView) {
+            let anchorRect = textView.characterBoundingRect(atUTF16Location: location)
+            let clamped = anchorRect.intersection(textView.visibleRect)
+            let targetRect = clamped.isNull ? anchorRect : clamped
+
+            if let existing = mentionPopover, existing.isShown {
+                existing.positioningRect = targetRect
+                return
+            }
+
+            let view = InlineMentionPopoverView(state: mentionState) { [weak self, weak textView] match, action in
+                guard let self, let textView else { return }
+                self.confirmMention(match, action: action, in: textView)
+            }
+            let hosting = NSHostingController(rootView: view)
+            hosting.sizingOptions = [.preferredContentSize]
+
+            let pop = NSPopover()
+            pop.behavior = .applicationDefined
+            pop.animates = false
+            pop.delegate = self
+            pop.contentViewController = hosting
+            mentionPopover = pop
+            pop.show(relativeTo: targetRect, of: textView, preferredEdge: .maxY)
+        }
+
+        private func closeMentionPopover(clearDismissedAnchor: Bool) {
+            activeMentionQuery = nil
+            hasManuallyMovedMentionSelection = false
+            if clearDismissedAnchor {
+                dismissedMentionAnchor = nil
+            }
+            if let pop = mentionPopover {
+                mentionPopover = nil
+                pop.performClose(nil)
+            }
+        }
+
+        private func confirmMention(
+            _ match: InlineMentionMatch,
+            action: InlineMentionConfirmAction,
+            in textView: ProvenanceDrawingNSTextView
+        ) {
+            guard let active = activeMentionQuery else { return }
+            let range = active.triggerRange
+            let typedQuery = active.query
+            let replacement = match.insertionText(for: action)
+
+            closeMentionPopover(clearDismissedAnchor: true)
+
+            let nsLen = (textView.string as NSString).length
+            guard range.location >= 0, range.location + range.length <= nsLen else { return }
+
+            isConfirmingMention = true
+            defer { isConfirmingMention = false }
+
+            if textView.shouldChangeText(in: range, replacementString: replacement) {
+                textView.replaceCharacters(in: range, with: replacement)
+                let newCaret = range.location + (replacement as NSString).length
+                textView.setSelectedRange(NSRange(location: newCaret, length: 0))
+                textView.didChangeText()
+            }
+
+            if let window = textView.window, window.firstResponder !== textView {
+                window.makeFirstResponder(textView)
+            }
+
+            parent.onInlineMentionAccepted?(match, action, typedQuery)
         }
 
         // MARK: Hover Popover Management
@@ -357,6 +577,12 @@ struct ProvenanceTextView: NSViewRepresentable {
         }
 
         func popoverDidClose(_ notification: Notification) {
+            if let closing = notification.object as? NSPopover, closing === mentionPopover {
+                mentionPopover = nil
+                activeMentionQuery = nil
+                hasManuallyMovedMentionSelection = false
+                return
+            }
             popover = nil
             popoverSpanID = nil
             isPointerInsidePopover = false
@@ -409,6 +635,29 @@ final class ProvenanceDrawingNSTextView: NSTextView {
         guard hoveredSpanID != id else { return }
         hoveredSpanID = id
         needsDisplay = true
+    }
+
+    func characterBoundingRect(atUTF16Location location: Int) -> NSRect {
+        guard let layoutManager, let textContainer else {
+            return NSRect(x: textContainerOrigin.x, y: textContainerOrigin.y, width: 1, height: 16)
+        }
+        layoutManager.ensureLayout(for: textContainer)
+        let origin = textContainerOrigin
+        let length = (string as NSString).length
+        let clampedLocation = min(max(0, location), max(0, length - 1))
+        guard length > 0 else {
+            return NSRect(x: origin.x, y: origin.y, width: 1, height: 16)
+        }
+        let glyphRange = layoutManager.glyphRange(
+            forCharacterRange: NSRange(location: clampedLocation, length: 1),
+            actualCharacterRange: nil
+        )
+        var rect = layoutManager.boundingRect(forGlyphRange: glyphRange, in: textContainer)
+        rect.origin.x += origin.x
+        rect.origin.y += origin.y
+        if rect.height <= 0 { rect.size.height = 16 }
+        if rect.width <= 0 { rect.size.width = 1 }
+        return rect
     }
 
     override func becomeFirstResponder() -> Bool {
