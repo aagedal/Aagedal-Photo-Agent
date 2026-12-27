@@ -34,6 +34,8 @@ struct StructuredKeywordsPicker: View {
     var service: StructuredKeywordService = .shared
     /// Shows and applies `#keyword` side payloads. Used by the Person Shown tree.
     var supportsRelatedKeywords: Bool = false
+    /// Shows optional `@title` badges next to names. Used by the Person Shown tree.
+    var supportsTitles: Bool = false
 
     /// Placeholder shown in the search field.
     var searchPrompt: String = "Search keywords or synonyms…"
@@ -244,6 +246,16 @@ struct StructuredKeywordsPicker: View {
                 focusedIndex = index
                 activate(row.node, ancestors: row.ancestors)
             }
+            if supportsTitles, !row.node.isContainer, let personTitle = row.node.title, !personTitle.isEmpty {
+                Text(personTitle)
+                    .font(.caption2)
+                    .foregroundStyle(Color.accentColor)
+                    .padding(.horizontal, 5)
+                    .padding(.vertical, 1)
+                    .background(Color.accentColor.opacity(0.12), in: Capsule())
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+            }
             if !row.node.synonyms.isEmpty, !row.node.isContainer {
                 Text(row.node.synonyms.joined(separator: ", "))
                     .font(.caption)
@@ -388,6 +400,16 @@ struct StructuredKeywordsPicker: View {
                     .buttonStyle(.borderless)
                 } else {
                     Text(hit.node.name)
+                    if supportsTitles, let personTitle = hit.node.title, !personTitle.isEmpty {
+                        Text(personTitle)
+                            .font(.caption2)
+                            .foregroundStyle(Color.accentColor)
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 1)
+                            .background(Color.accentColor.opacity(0.12), in: Capsule())
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                    }
                     Spacer()
                     if !hit.node.synonyms.isEmpty {
                         Text(hit.node.synonyms.joined(separator: ", "))

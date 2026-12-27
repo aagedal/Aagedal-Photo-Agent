@@ -11,6 +11,8 @@ struct VariableMetadataOptions: Sendable {
     let approvedKeywords: [String: String]
     let strictKeywords: Bool
     let globalAffixes: [VariableAffixRule]
+    let personTitles: [String: String]
+    let listSeparators: VariableListSeparatorSettings
 
     init(
         ordinaryMode: MetadataWriteMode,
@@ -21,7 +23,9 @@ struct VariableMetadataOptions: Sendable {
         addJobIDToKeywords: Bool,
         approvedKeywords: [String: String],
         strictKeywords: Bool,
-        globalAffixes: [VariableAffixRule] = []
+        globalAffixes: [VariableAffixRule] = [],
+        personTitles: [String: String] = [:],
+        listSeparators: VariableListSeparatorSettings = .default
     ) {
         self.ordinaryMode = ordinaryMode
         self.credentialMode = credentialMode
@@ -32,6 +36,8 @@ struct VariableMetadataOptions: Sendable {
         self.approvedKeywords = approvedKeywords
         self.strictKeywords = strictKeywords
         self.globalAffixes = globalAffixes
+        self.personTitles = personTitles
+        self.listSeparators = listSeparators
     }
 
     static func capture() -> Self {
@@ -45,7 +51,9 @@ struct VariableMetadataOptions: Sendable {
             addJobIDToKeywords: AppDefaults.store.bool(forKey: UserDefaultsKeys.addJobIdToKeywords),
             approvedKeywords: keywordPolicy.isActive ? keywordPolicy.canonicalByNormalized : [:],
             strictKeywords: keywordPolicy.isStrict,
-            globalAffixes: VariableAffixSettingsStore.loadRules())
+            globalAffixes: VariableAffixSettingsStore.loadRules(),
+            personTitles: StructuredKeywordService.personShown.allTitlesByNormalizedName(),
+            listSeparators: VariableListSeparatorSettingsStore.load())
     }
 
     func mode(hasC2PA: Bool, imageURL: URL) -> MetadataWriteMode {
@@ -248,6 +256,8 @@ enum VariableMetadataResolver {
                 globalAffixes: [],
                 fieldAffixOverrides: nil,
                 applyAffixes: false,
+                personTitles: input.options.personTitles,
+                listSeparators: input.options.listSeparators,
                 templateName: input.templateName
             )
             let fieldResult = spanResolver.reprocess(
@@ -282,6 +292,8 @@ enum VariableMetadataResolver {
                 globalAffixes: input.options.globalAffixes,
                 fieldAffixOverrides: input.fieldAffixOverridesByFieldKey[key],
                 applyAffixes: true,
+                personTitles: input.options.personTitles,
+                listSeparators: input.options.listSeparators,
                 templateName: input.templateName
             )
             let fieldResult = spanResolver.reprocess(
@@ -301,8 +313,15 @@ enum VariableMetadataResolver {
     }
 
     static func resolveText(_ reference: IPTCMetadata, input: VariableMetadataResolutionInput) -> IPTCMetadata {
-        let interpolator = PresetVariableInterpolator()
-        func scalar(_ value: String?) -> String? {
+        let scalarInterpolator = PresetVariableInterpolator(
+            personTitles: input.options.personTitles,
+            listSeparators: input.options.listSeparators
+        )
+        let listInterpolator = PresetVariableInterpolator(
+            personTitles: input.options.personTitles,
+            listSeparators: .default
+        )
+        func scalar(_ value: String?, using interpolator: PresetVariableInterpolator = scalarInterpolator) -> String? {
             // GPS and sports-number expansion can already have cleared a token before
             // this pass. Use the same absent-value representation as history replay.
             guard let value, !value.isEmpty else { return nil }
@@ -317,7 +336,7 @@ enum VariableMetadataResolver {
             var result: [String] = []
             var seen = Set<String>()
             for value in values {
-                let expanded = scalar(value) ?? ""
+                let expanded = scalar(value, using: listInterpolator) ?? ""
                 // A literal comma belongs to its original token. Only an actual expansion may
                 // introduce multiple values; unrelated list content remains byte-for-byte intact.
                 if expanded == value {
@@ -346,7 +365,7 @@ enum VariableMetadataResolver {
             result.localizedTitles = localizedTitles.map { title in
                 LocalizedMetadataText(
                     languageTag: title.languageTag,
-                    value: interpolator.resolve(title.value, filename: input.filename,
+                    value: scalarInterpolator.resolve(title.value, filename: input.filename,
                         existingMetadata: reference, sequenceIndex: input.sequenceIndex,
                         initials: input.options.initials,
                         voiceMemoTranscriptContext: input.voiceMemoTranscriptContext,
@@ -354,7 +373,7 @@ enum VariableMetadataResolver {
                 )
             }
         }
-        let creators = reference.creators.compactMap(scalar)
+        let creators = reference.creators.compactMap { scalar($0) }
         result.creators = creators == reference.creators ? reference.creators : IPTCMetadata.normalizedCreators(creators)
         result.keywords = list(reference.keywords, keywords: true)
         result.personShown = list(reference.personShown)

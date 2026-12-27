@@ -2265,6 +2265,10 @@ final class ImportViewModel {
         let processVariables = configuration.processVariables
         let creatorInitials = AppDefaults.store.string(forKey: UserDefaultsKeys.creatorInitials) ?? ""
         let addJobIDToKeywords = AppDefaults.store.bool(forKey: UserDefaultsKeys.addJobIdToKeywords)
+        let importInterpolator = PresetVariableInterpolator(
+            personTitles: StructuredKeywordService.personShown.allTitlesByNormalizedName(),
+            listSeparators: VariableListSeparatorSettingsStore.load()
+        )
         let autoDraftMode = configuration.autoDraftMode
         let autoFaceScanAfterImport = configuration.autoFaceScanAfterImport
         let sortByDate = self.sortByDate
@@ -2800,7 +2804,7 @@ final class ImportViewModel {
                                     processVariables: processVariables,
                                     creatorInitials: creatorInitials,
                                     addJobIDToKeywords: addJobIDToKeywords,
-                                    interpolator: interpolator,
+                                    interpolator: importInterpolator,
                                     placeLookup: placeLookup
                                 )
                                 unfinished.remove(jobID: item.result.id)

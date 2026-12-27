@@ -375,6 +375,67 @@ struct MetadataPanel: View {
             },
             onEditQuickList: {
                 editingQuickList = .keywords
+            },
+            chipStructuredActionProvider: { keyword in
+                let library = StructuredKeywordLibrary.shared
+                let _ = library.version
+                let _ = StructuredKeywordService.legacy.version
+                let _ = StructuredKeywordService.shared.version
+                let needle = InlineMentionService.normalized(keyword)
+
+                var sources: [String] = []
+                let editableListID = library.editableListID(containingKeyword: keyword)
+                if let editableListID {
+                    if editableListID == StructuredKeywordLibraryDocument.legacyID {
+                        sources.append("My Keywords")
+                    } else if let list = library.document.lists.first(where: { $0.id == editableListID }) {
+                        sources.append(list.name)
+                    } else {
+                        sources.append("Structured")
+                    }
+                } else if StructuredKeywordService.shared.containsNameOrSynonym(keyword) {
+                    sources.append("IPTC Media Topics")
+                }
+                if settingsViewModel.approvedLists.isActive(for: .keywords),
+                   settingsViewModel.approvedLists.contains(keyword, in: .keywords) {
+                    sources.append("Approved")
+                }
+                if settingsViewModel.loadKeywordsList().contains(where: { InlineMentionService.normalized($0) == needle }) {
+                    sources.append("Quick list")
+                }
+                let sourceSummary = sources.isEmpty ? "Not in lists" : sources.joined(separator: " · ")
+
+                if let listID = editableListID {
+                    return MetadataChipStructuredAction(
+                        mode: .showInList,
+                        titleBadge: nil,
+                        sourceSummary: sourceSummary,
+                        helpText: "Show in Structured Keywords",
+                        accessibilityLabel: "Show \(keyword) in Structured Keywords",
+                        perform: {
+                            settingsViewModel.requestedDestination = .structuredKeywords(
+                                listID: listID,
+                                request: StructuredEditorNavigationRequest(action: .show(name: keyword))
+                            )
+                            openSettings()
+                        }
+                    )
+                } else {
+                    return MetadataChipStructuredAction(
+                        mode: .addToList,
+                        titleBadge: nil,
+                        sourceSummary: sourceSummary,
+                        helpText: "Add to Structured Keywords",
+                        accessibilityLabel: "Add \(keyword) to Structured Keywords",
+                        perform: {
+                            settingsViewModel.requestedDestination = .structuredKeywords(
+                                listID: StructuredKeywordLibraryDocument.legacyID,
+                                request: StructuredEditorNavigationRequest(action: .add(name: keyword))
+                            )
+                            openSettings()
+                        }
+                    )
+                }
             }
         )
         .sheet(isPresented: $showingStructuredKeywords) {
@@ -558,7 +619,60 @@ struct MetadataPanel: View {
                 onShowStructuredKeywords: {
                     showingStructuredPersonShown = true
                 },
-                structuredPickerHelp: "Open Structured Person Shown picker"
+                structuredPickerHelp: "Open Structured Person Shown picker",
+                chipStructuredActionProvider: { person in
+                    let service = StructuredKeywordService.personShown
+                    let _ = service.version
+                    let needle = InlineMentionService.normalized(person)
+                    let inStructured = service.containsNameOrSynonym(person)
+
+                    var sources: [String] = []
+                    if inStructured {
+                        sources.append("Structured")
+                    }
+                    if let missionEntry = browserViewModel.prioritizedFolderPeople.first(where: {
+                        InlineMentionService.normalized($0.person.name) == needle
+                    }) {
+                        sources.append(missionEntry.badge)
+                    }
+                    if settingsViewModel.loadPersonShownList().contains(where: { InlineMentionService.normalized($0) == needle }) {
+                        sources.append("Quick list")
+                    }
+                    if KnownPeopleNameSuggestions.shared.currentNames.contains(where: { InlineMentionService.normalized($0) == needle }) {
+                        sources.append("Known People")
+                    }
+                    let sourceSummary = sources.isEmpty ? "Not in lists" : sources.joined(separator: " · ")
+
+                    if inStructured {
+                        return MetadataChipStructuredAction(
+                            mode: .showInList,
+                            titleBadge: service.title(forName: person),
+                            sourceSummary: sourceSummary,
+                            helpText: "Show in Structured Person Shown",
+                            accessibilityLabel: "Show \(person) in Structured Person Shown",
+                            perform: {
+                                settingsViewModel.requestedDestination = .structuredPersonShown(
+                                    StructuredEditorNavigationRequest(action: .show(name: person))
+                                )
+                                openSettings()
+                            }
+                        )
+                    } else {
+                        return MetadataChipStructuredAction(
+                            mode: .addToList,
+                            titleBadge: nil,
+                            sourceSummary: sourceSummary,
+                            helpText: "Add to Structured Person Shown",
+                            accessibilityLabel: "Add \(person) to Structured Person Shown",
+                            perform: {
+                                settingsViewModel.requestedDestination = .structuredPersonShown(
+                                    StructuredEditorNavigationRequest(action: .add(name: person))
+                                )
+                                openSettings()
+                            }
+                        )
+                    }
+                }
             )
         }
         .sheet(isPresented: $showingStructuredPersonShown) {
@@ -574,7 +688,8 @@ struct MetadataPanel: View {
                 },
                 service: .personShown,
                 supportsRelatedKeywords: true,
-                searchPrompt: "Search names or alternate spellings…",
+                supportsTitles: true,
+                searchPrompt: "Search names, titles, or alternate spellings…",
                 emptyTitle: "No structured Person Shown file loaded",
                 emptySubtitle: "Build or import a name tree in Settings → Structured Person Shown."
             )
@@ -995,6 +1110,207 @@ struct MetadataPanel: View {
         case .country: return .country
         case .event: return .event
         default: return nil
+        }
+    }
+
+    private func inlineMentionSuggestions(
+        kind: InlineMentionTriggerKind,
+        query: String
+    ) -> [InlineMentionMatch] {
+        var candidates: [InlineMentionCandidate] = []
+        var order = 0
+
+        switch kind {
+        case .person:
+            for name in viewModel.editingMetadata.personShown {
+                candidates.append(InlineMentionCandidate(
+                    kind: .person,
+                    canonicalValue: name,
+                    sourcePriority: 0,
+                    sourceLabel: "On photo",
+                    originalOrder: order
+                ))
+                order += 1
+            }
+            for entry in browserViewModel.prioritizedFolderPeople {
+                candidates.append(InlineMentionCandidate(
+                    kind: .person,
+                    canonicalValue: entry.person.name,
+                    sourcePriority: 1,
+                    sourceLabel: entry.badge.isEmpty ? "Mission" : entry.badge,
+                    originalOrder: order
+                ))
+                order += 1
+            }
+            for node in StructuredKeywordService.personShown.allMentionNodes() {
+                candidates.append(InlineMentionCandidate(
+                    kind: .person,
+                    canonicalValue: node.name,
+                    title: node.title,
+                    synonyms: node.synonyms,
+                    contextPath: node.treePath,
+                    expansionValues: node.expansionValues,
+                    relatedKeywords: node.relatedKeywords,
+                    categoryKeywords: node.categoryKeywords,
+                    sourcePriority: 2,
+                    sourceLabel: "Structured",
+                    originalOrder: order
+                ))
+                order += 1
+            }
+            for name in settingsViewModel.loadPersonShownList() {
+                candidates.append(InlineMentionCandidate(
+                    kind: .person,
+                    canonicalValue: name,
+                    sourcePriority: 3,
+                    sourceLabel: "Quick list",
+                    originalOrder: order
+                ))
+                order += 1
+            }
+            for name in KnownPeopleNameSuggestions.shared.currentNames {
+                candidates.append(InlineMentionCandidate(
+                    kind: .person,
+                    canonicalValue: name,
+                    sourcePriority: 4,
+                    sourceLabel: "Known People",
+                    originalOrder: order
+                ))
+                order += 1
+            }
+
+        case .keyword:
+            let approved = settingsViewModel.approvedLists
+            let approvedActive = approved.isActive(for: .keywords)
+            let approvedStrict = approvedActive && approved.mode(for: .keywords) == .strict
+            let allowStructuredBypass = approved.allowStructuredBypass(.keywords)
+
+            if approvedActive {
+                for entry in approved.allEntries(for: .keywords) {
+                    candidates.append(InlineMentionCandidate(
+                        kind: .keyword,
+                        canonicalValue: entry,
+                        sourcePriority: 0,
+                        sourceLabel: "Approved",
+                        originalOrder: order
+                    ))
+                    order += 1
+                }
+            }
+            if !approvedStrict || allowStructuredBypass {
+                for node in StructuredKeywordService.shared.allMentionNodes() {
+                    candidates.append(InlineMentionCandidate(
+                        kind: .keyword,
+                        canonicalValue: node.name,
+                        synonyms: node.synonyms,
+                        contextPath: node.treePath,
+                        expansionValues: node.expansionValues,
+                        sourcePriority: node.isIPTC ? 2 : 1,
+                        sourceLabel: node.isIPTC ? "IPTC" : (node.listLabel ?? "Structured"),
+                        originalOrder: order
+                    ))
+                    order += 1
+                }
+            }
+            if !approvedStrict {
+                for entry in settingsViewModel.loadKeywordsList() {
+                    candidates.append(InlineMentionCandidate(
+                        kind: .keyword,
+                        canonicalValue: entry,
+                        sourcePriority: 3,
+                        sourceLabel: "Quick list",
+                        originalOrder: order
+                    ))
+                    order += 1
+                }
+                var seenFolderKeywords = Set<String>()
+                for image in browserViewModel.images {
+                    for keyword in image.keywords {
+                        let key = InlineMentionService.normalized(keyword)
+                        if !key.isEmpty, seenFolderKeywords.insert(key).inserted {
+                            candidates.append(InlineMentionCandidate(
+                                kind: .keyword,
+                                canonicalValue: keyword,
+                                sourcePriority: 4,
+                                sourceLabel: "Folder",
+                                originalOrder: order
+                            ))
+                            order += 1
+                        }
+                    }
+                }
+            }
+        }
+
+        let memoryScores = InlineMentionMemoryStore.shared.scores(for: kind, query: query)
+        return InlineMentionService.rank(
+            kind: kind,
+            query: query,
+            candidates: candidates,
+            memoryScores: memoryScores
+        )
+    }
+
+    private func handleInlineMentionAccepted(
+        _ match: InlineMentionMatch,
+        action: InlineMentionConfirmAction,
+        typedQuery: String
+    ) {
+        if !typedQuery.isEmpty {
+            InlineMentionMemoryStore.shared.recordSelection(
+                kind: match.kind,
+                query: typedQuery,
+                canonicalValue: match.memoryKey
+            )
+        }
+        guard match.addsToMetadata(for: action) else { return }
+
+        switch match.kind {
+        case .person:
+            let values: [String]
+            let sideActivation: StructuredKeywordActivation?
+            if let expansionValues = match.expansionValues, !expansionValues.isEmpty {
+                values = expansionValues
+                sideActivation = StructuredKeywordActivation(
+                    values: expansionValues,
+                    relatedKeywords: match.relatedKeywords,
+                    categoryKeywords: match.categoryKeywords
+                )
+            } else {
+                let fallback = StructuredKeywordService.personShown.activation(forName: match.canonicalValue)
+                values = fallback?.values ?? [match.canonicalValue]
+                sideActivation = fallback
+            }
+            _ = viewModel.appendPersonShown(values)
+            if let sideActivation {
+                _ = addStructuredPersonSideKeywords(for: sideActivation)
+            }
+        case .keyword:
+            let values: [String]
+            let source: KeywordSource
+            if let expansionValues = match.expansionValues, !expansionValues.isEmpty {
+                values = expansionValues
+                source = .structuredTree
+            } else if let fallback = StructuredKeywordService.shared.activation(forName: match.canonicalValue) {
+                values = fallback.values
+                source = .structuredTree
+            } else {
+                values = [match.canonicalValue]
+                source = .user
+            }
+            let validated = ApprovedListService.shared.validateBulk(values, in: .keywords, source: source)
+            if !validated.rejected.isEmpty {
+                let count = validated.rejected.count
+                let word = count == 1 ? "keyword" : "keywords"
+                viewModel.notice = MetadataPanelNotice(
+                    title: "\(count) \(word) not added — Not in approved list",
+                    detail: validated.rejected,
+                    severity: .warning
+                )
+            }
+            if !validated.accepted.isEmpty {
+                _ = viewModel.appendKeywords(validated.accepted)
+            }
         }
     }
 
@@ -2161,7 +2477,13 @@ struct MetadataPanel: View {
                         }
                     },
                     onCommit: { commitEdits() },
-                    onTabTraversalRequested: tabTraversal(from: .description)
+                    onTabTraversalRequested: tabTraversal(from: .description),
+                    inlineMentionProvider: { kind, query in
+                        inlineMentionSuggestions(kind: kind, query: query)
+                    },
+                    onInlineMentionAccepted: { match, action, typedQuery in
+                        handleInlineMentionAccepted(match, action: action, typedQuery: typedQuery)
+                    }
                 )
             }
             .metadataField(.description)
@@ -2236,7 +2558,13 @@ struct MetadataPanel: View {
                             }
                         },
                         onCommit: { commitEdits() },
-                        onTabTraversalRequested: tabTraversal(from: .extendedDescription)
+                        onTabTraversalRequested: tabTraversal(from: .extendedDescription),
+                        inlineMentionProvider: { kind, query in
+                            inlineMentionSuggestions(kind: kind, query: query)
+                        },
+                        onInlineMentionAccepted: { match, action, typedQuery in
+                            handleInlineMentionAccepted(match, action: action, typedQuery: typedQuery)
+                        }
                     )
                 }
                 .padding(.top, 2)
@@ -3513,6 +3841,20 @@ private struct MetadataRatingAndLabelRow: View {
     }
 }
 
+struct MetadataChipStructuredAction {
+    enum Mode {
+        case showInList
+        case addToList
+    }
+
+    let mode: Mode
+    let titleBadge: String?
+    let sourceSummary: String?
+    let helpText: String
+    let accessibilityLabel: String
+    let perform: () -> Void
+}
+
 struct KeywordsEditorWithDiff: View {
     let label: String
     @Binding var keywords: [String]
@@ -3564,6 +3906,8 @@ struct KeywordsEditorWithDiff: View {
     /// When set, the overflow menu inside the quick-list popover gains an
     /// "Edit Quick List…" item. Caller is expected to present `KeywordListEditor`.
     var onEditQuickList: (() -> Void)? = nil
+    /// Optional structured-list lookup for each chip's popover (Show in List / Add to List + person title).
+    var chipStructuredActionProvider: ((String) -> MetadataChipStructuredAction?)? = nil
 
     @Environment(\.metadataEditorBuffers) private var editorBuffers
     @Environment(\.metadataEditorSelection) private var editorSelection
@@ -3652,6 +3996,7 @@ struct KeywordsEditorWithDiff: View {
                     MetadataKeywordChip(
                         text: keyword,
                         isFlagged: isFlagged,
+                        structuredAction: chipStructuredActionProvider?(keyword),
                         removeAccessibilityLabel: removeChipAccessibilityLabel(for: keyword),
                         onRemove: {
                             keywords.removeAll { $0 == keyword }
@@ -4010,11 +4355,22 @@ struct KeywordsEditorWithDiff: View {
 private struct MetadataKeywordChip: View {
     let text: String
     let isFlagged: Bool
+    var structuredAction: MetadataChipStructuredAction? = nil
     let removeAccessibilityLabel: String
     let onRemove: () -> Void
 
     @State private var isHovered = false
     @State private var isShowingPopover = false
+
+    private var chipHelpText: String {
+        let base: String
+        if let title = structuredAction?.titleBadge, !title.isEmpty {
+            base = "\(text), \(title)"
+        } else {
+            base = text
+        }
+        return isFlagged ? "\(base) — Not in approved list — click for options" : "\(base) — Click for options"
+    }
 
     var body: some View {
         HStack(spacing: 3) {
@@ -4028,7 +4384,7 @@ private struct MetadataKeywordChip: View {
                     .foregroundStyle(isFlagged ? Color.orange : Color.primary)
             }
             .buttonStyle(.plain)
-            .help(isFlagged ? "\(text) — Not in approved list — click to copy" : "\(text) — Click to copy")
+            .help(chipHelpText)
 
             Button(action: onRemove) {
                 Image(systemName: "xmark.circle.fill")
@@ -4061,40 +4417,75 @@ private struct MetadataKeywordChip: View {
         }
         .popover(isPresented: $isShowingPopover, arrowEdge: .bottom) {
             VStack(alignment: .leading, spacing: 8) {
-                Text(text)
-                    .font(.caption.weight(.medium))
-                    .textSelection(.enabled)
-                    .fixedSize(horizontal: false, vertical: true)
-                if isFlagged {
-                    Text("Not in approved list")
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(text)
+                        .font(.caption.weight(.medium))
+                        .textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if let title = structuredAction?.titleBadge, !title.isEmpty {
+                        HStack(spacing: 4) {
+                            Image(systemName: "person.text.rectangle")
+                                .font(.system(size: 9))
+                            Text(title)
+                                .textSelection(.enabled)
+                        }
                         .font(.caption2)
-                        .foregroundStyle(.orange)
+                        .foregroundStyle(Color.accentColor)
+                    }
+                    if let sourceSummary = structuredAction?.sourceSummary, !sourceSummary.isEmpty {
+                        Text(sourceSummary)
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
+                    if isFlagged {
+                        Text("Not in approved list")
+                            .font(.caption2)
+                            .foregroundStyle(.orange)
+                    }
                 }
-                HStack(spacing: 8) {
+                HStack(spacing: 6) {
                     Button {
                         NSPasteboard.general.clearContents()
                         NSPasteboard.general.setString(text, forType: .string)
                         isShowingPopover = false
                     } label: {
-                        Label("Copy", systemImage: "doc.on.doc")
+                        Image(systemName: "doc.on.doc")
                             .font(.caption)
                     }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(.bordered)
                     .controlSize(.small)
+                    .help("Copy")
+                    .accessibilityLabel("Copy \(text)")
+
+                    if let structuredAction {
+                        Button {
+                            isShowingPopover = false
+                            structuredAction.perform()
+                        } label: {
+                            Image(systemName: structuredAction.mode == .showInList ? "list.bullet.indent" : "text.badge.plus")
+                                .font(.caption)
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                        .help(structuredAction.helpText)
+                        .accessibilityLabel(structuredAction.accessibilityLabel)
+                    }
 
                     Button(role: .destructive) {
                         isShowingPopover = false
                         onRemove()
                     } label: {
-                        Text("Remove")
+                        Image(systemName: "trash")
                             .font(.caption)
                     }
                     .buttonStyle(.bordered)
                     .controlSize(.small)
+                    .help("Remove")
+                    .accessibilityLabel(removeAccessibilityLabel)
                 }
             }
             .padding(10)
-            .frame(minWidth: 160, maxWidth: 320, alignment: .leading)
+            .frame(minWidth: 140, maxWidth: 320, alignment: .leading)
         }
     }
 }
@@ -4556,6 +4947,8 @@ private struct BufferedTextEditor: View {
     var onTextFinished: (String?) -> Void
     var onCommit: () -> Void
     var onTabTraversalRequested: ((Bool) -> Void)?
+    var inlineMentionProvider: ((InlineMentionTriggerKind, String) -> [InlineMentionMatch])? = nil
+    var onInlineMentionAccepted: ((InlineMentionMatch, InlineMentionConfirmAction, String) -> Void)? = nil
 
     @State private var localText = ""
     @State private var synchronizedModelText = ""
@@ -4571,7 +4964,7 @@ private struct BufferedTextEditor: View {
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
             }
-            if let onTrackedEdit {
+            if onTrackedEdit != nil || inlineMentionProvider != nil {
                 ProvenanceTextView(
                     text: $localText,
                     placeholder: placeholder,
@@ -4586,7 +4979,9 @@ private struct BufferedTextEditor: View {
                     onDetachSpan: onDetachSpan,
                     onCommit: onCommit,
                     onFocusLost: { flush() },
-                    onTabTraversalRequested: onTabTraversalRequested
+                    onTabTraversalRequested: onTabTraversalRequested,
+                    inlineMentionProvider: inlineMentionProvider,
+                    onInlineMentionAccepted: onInlineMentionAccepted
                 )
             } else {
                 TextEditor(text: $localText)

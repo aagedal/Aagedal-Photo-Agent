@@ -84,6 +84,7 @@ final class StructuredKeywordService {
     private struct LookupEntry {
         let path: StructuredKeywordPath
         let normalizedNames: [String]
+        let normalizedTitle: String?
     }
     private struct CategoryLookupEntry {
         let path: StructuredKeywordPath
@@ -96,6 +97,8 @@ final class StructuredKeywordService {
         let libraryVersion: Int?
         var entries: [LookupEntry] = []
         var firstEntryByName: [String: Int] = [:]
+        /// Normalized person name / synonym → optional title attached to that node.
+        var titleByNormalizedName: [String: String] = [:]
         var nodeNames: [String] = []
         var searchableNames: [String] = []
         var keywordNames: [String] = []
@@ -111,6 +114,8 @@ final class StructuredKeywordService {
         var firstCategoryEntryByName: [String: Int] = [:]
         /// Cached deduplicated descendant keyword/person count per container node ID.
         var descendantCountByNodeID: [UUID: Int] = [:]
+        /// Cached mention summaries for inline `@person` / `#keyword` suggestions.
+        var mentionNodes: [MentionNodeSummary] = []
     }
 
     /// Surfaced to Settings if the loaded file failed to parse. nil = no error.
@@ -383,6 +388,25 @@ final class StructuredKeywordService {
         return index.entries[entry].path.node.name
     }
 
+    /// Whether a keyword/person node or synonym matches `name` case-insensitively.
+    func containsNameOrSynonym(_ name: String) -> Bool {
+        canonicalName(forNameOrSynonym: name) != nil
+    }
+
+    /// Returns the optional title attached to the node whose canonical name or
+    /// synonym matches `name` case-insensitively.
+    func title(forName name: String) -> String? {
+        let needle = Self.canonicalKey(name)
+        guard !needle.isEmpty else { return nil }
+        return lookupIndex().titleByNormalizedName[needle]
+    }
+
+    /// Snapshot of all normalized person names (and synonyms) mapped to their
+    /// non-empty titles. Safe to pass into nonisolated variable resolution.
+    func allTitlesByNormalizedName() -> [String: String] {
+        lookupIndex().titleByNormalizedName
+    }
+
     /// Case-insensitive substring search returning up to `limit` matching nodes along with
     /// their ancestor paths. Set `includeContainers: true` to also include non-empty category
     /// nodes ahead of individual leaves (used by Planning so entire groups of people can be added).
@@ -402,7 +426,9 @@ final class StructuredKeywordService {
             }
         }
         for entry in index.entries {
-            if entry.normalizedNames.contains(where: { $0.contains(needle) }) {
+            let nameMatch = entry.normalizedNames.contains(where: { $0.contains(needle) })
+            let titleMatch = entry.normalizedTitle?.contains(needle) == true
+            if nameMatch || titleMatch {
                 results.append(entry.path)
                 if results.count >= limit { break }
             }
@@ -501,6 +527,24 @@ final class StructuredKeywordService {
             entries: entry.entries,
             relatedKeywords: entry.path.node.relatedKeywords
         )
+    }
+
+    struct MentionNodeSummary: Hashable, Sendable {
+        let name: String
+        let title: String?
+        let synonyms: [String]
+        let treePath: String?
+        let listLabel: String?
+        let isIPTC: Bool
+        let expansionValues: [String]
+        let relatedKeywords: [String]
+        let categoryKeywords: [String]
+    }
+
+    /// Snapshot of all keyword/person leaf nodes with their optional title, tree path,
+    /// synonyms, and exact activation payload for inline `@person` / `#keyword` suggestions.
+    func allMentionNodes() -> [MentionNodeSummary] {
+        lookupIndex().mentionNodes
     }
 
     /// All keyword-node names (excluding container categories and synonyms),
@@ -616,15 +660,45 @@ final class StructuredKeywordService {
                 guard node.isKeyword else { return true }
                 let names = [node.name] + node.synonyms
                 let normalized = names.map { $0.lowercased() }
+                let trimmedTitle = node.title?.trimmingCharacters(in: .whitespacesAndNewlines)
+                let resolvedTitle = (trimmedTitle?.isEmpty == false) ? trimmedTitle : nil
                 let position = index.entries.count
-                index.entries.append(.init(path: .init(ancestors: ancestors, node: node),
-                                           normalizedNames: normalized))
+                let entryPath = StructuredKeywordPath(ancestors: ancestors, node: node)
+                index.entries.append(.init(path: entryPath,
+                                           normalizedNames: normalized,
+                                           normalizedTitle: resolvedTitle?.lowercased()))
                 isIPTCEntry.append(isIPTC)
-                for name in normalized {
+
+                let visibleAncestors = rootsAreGroups ? Array(ancestors.dropFirst()) : ancestors
+                let breadcrumb = visibleAncestors
+                    .map(\.name)
+                    .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                    .filter { !$0.isEmpty }
+                    .joined(separator: " › ")
+                let listLabel = rootsAreGroups ? ancestors.first?.name : nil
+                let act = self.activation(entryPath)
+                index.mentionNodes.append(MentionNodeSummary(
+                    name: node.name,
+                    title: resolvedTitle,
+                    synonyms: node.synonyms,
+                    treePath: breadcrumb.isEmpty ? nil : breadcrumb,
+                    listLabel: listLabel,
+                    isIPTC: isIPTC,
+                    expansionValues: act.values,
+                    relatedKeywords: act.relatedKeywords,
+                    categoryKeywords: act.categoryKeywords
+                ))
+                for (rawName, name) in zip(names, normalized) {
                     if let existing = index.firstEntryByName[name] {
                         if isIPTCEntry[existing], !isIPTC { index.firstEntryByName[name] = position }
                     } else {
                         index.firstEntryByName[name] = position
+                    }
+                    if let resolvedTitle {
+                        let canonical = Self.canonicalKey(rawName)
+                        if !canonical.isEmpty, index.titleByNormalizedName[canonical] == nil {
+                            index.titleByNormalizedName[canonical] = resolvedTitle
+                        }
                     }
                     if entriesByName[name]?.last != position {
                         entriesByName[name, default: []].append(position)

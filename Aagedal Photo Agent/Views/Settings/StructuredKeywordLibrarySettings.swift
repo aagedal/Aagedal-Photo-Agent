@@ -5,6 +5,11 @@ import UniformTypeIdentifiers
 /// Inline workspace for managing and directly editing Structured Keyword lists
 /// (My Keywords, custom PhotoMechanic-style trees, and IPTC Media Topics).
 struct StructuredKeywordLibrarySettings: View {
+    var pendingListID: String? = nil
+    var navigationRequest: StructuredEditorNavigationRequest? = nil
+    var onConsumeListSelection: (() -> Void)? = nil
+    var onConsumeNavigationRequest: (() -> Void)? = nil
+
     @State private var library = StructuredKeywordLibrary.shared
     @State private var selectedListID: String = StructuredKeywordLibraryDocument.legacyID
     @State private var editorHasUnsavedChanges = false
@@ -47,6 +52,12 @@ struct StructuredKeywordLibrarySettings: View {
             if !editorHasUnsavedChanges {
                 editorReloadTrigger &+= 1
             }
+        }
+        .onAppear {
+            applyPendingListSelection()
+        }
+        .onChange(of: pendingListID) { _, _ in
+            applyPendingListSelection()
         }
         .onDisappear {
             importTask?.cancel()
@@ -98,6 +109,11 @@ struct StructuredKeywordLibrarySettings: View {
             }
         } message: { _ in
             Text("Save or revert your changes before switching to another structured keyword list, or discard them now.")
+        }
+        .onChange(of: pendingListSwitchID) { oldValue, newValue in
+            if oldValue != nil && newValue == nil && selectedListID != oldValue {
+                onConsumeNavigationRequest?()
+            }
         }
         .sheet(item: $renamingList) { list in
             VStack(alignment: .leading, spacing: 12) {
@@ -383,7 +399,9 @@ struct StructuredKeywordLibrarySettings: View {
                 exportFilename: "\(customList.name).txt",
                 isEmbedded: true,
                 reloadTrigger: editorReloadTrigger,
-                onUnsavedChangesChanged: { editorHasUnsavedChanges = $0 }
+                onUnsavedChangesChanged: { editorHasUnsavedChanges = $0 },
+                navigationRequest: ((pendingListID == nil || pendingListID == selectedListID) && pendingListSwitchID == nil) ? navigationRequest : nil,
+                onConsumeNavigationRequest: onConsumeNavigationRequest
             )
             .id(customList.id)
         } else {
@@ -392,13 +410,28 @@ struct StructuredKeywordLibrarySettings: View {
                 title: "My Keywords",
                 isEmbedded: true,
                 reloadTrigger: editorReloadTrigger,
-                onUnsavedChangesChanged: { editorHasUnsavedChanges = $0 }
+                onUnsavedChangesChanged: { editorHasUnsavedChanges = $0 },
+                navigationRequest: ((pendingListID == nil || pendingListID == selectedListID) && pendingListSwitchID == nil) ? navigationRequest : nil,
+                onConsumeNavigationRequest: onConsumeNavigationRequest
             )
             .id(StructuredKeywordLibraryDocument.legacyID)
         }
     }
 
     // MARK: - Helpers
+
+    private func applyPendingListSelection() {
+        guard let targetID = pendingListID else { return }
+        onConsumeListSelection?()
+        let resolvedID: String
+        if targetID == StructuredKeywordLibraryDocument.legacyID
+            || library.document.lists.contains(where: { $0.id == targetID }) {
+            resolvedID = targetID
+        } else {
+            resolvedID = StructuredKeywordLibraryDocument.legacyID
+        }
+        requestSelectList(resolvedID)
+    }
 
     private func requestSelectList(_ targetID: String) {
         guard targetID != selectedListID else { return }

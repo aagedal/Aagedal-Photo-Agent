@@ -9,6 +9,7 @@ final class EditableStructuredKeyword: Identifiable {
     let id: UUID
     var name: String
     var kind: StructuredKeyword.Kind
+    var title: String?
     var synonyms: [String]
     var relatedKeywords: [String]
     var children: [EditableStructuredKeyword]
@@ -21,6 +22,7 @@ final class EditableStructuredKeyword: Identifiable {
         id: UUID = UUID(),
         name: String,
         kind: StructuredKeyword.Kind,
+        title: String? = nil,
         synonyms: [String] = [],
         relatedKeywords: [String] = [],
         children: [EditableStructuredKeyword] = [],
@@ -29,6 +31,8 @@ final class EditableStructuredKeyword: Identifiable {
         self.id = id
         self.name = name
         self.kind = kind
+        let trimmedTitle = title?.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.title = (trimmedTitle?.isEmpty == false) ? trimmedTitle : nil
         self.synonyms = synonyms
         self.relatedKeywords = relatedKeywords
         self.children = children
@@ -51,6 +55,7 @@ final class EditableStructuredKeyword: Identifiable {
             id: node.id,
             name: node.name,
             kind: node.kind,
+            title: node.title,
             synonyms: node.synonyms,
             relatedKeywords: node.relatedKeywords,
             parent: parent
@@ -71,6 +76,7 @@ final class EditableStructuredKeyword: Identifiable {
             id: id,
             name: name,
             kind: kind,
+            title: title,
             synonyms: synonyms,
             relatedKeywords: relatedKeywords,
             children: children.map { $0.snapshot() }

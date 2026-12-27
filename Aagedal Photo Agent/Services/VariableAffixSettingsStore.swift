@@ -7,6 +7,9 @@ nonisolated enum VariableAffixSettingsStore {
     /// Common variables offered in quick pickers when adding a new affix rule.
     static let suggestedTokens: [String] = [
         "{persons}",
+        "{persons:title}",
+        "{persons:titleFirst}",
+        "{persons:titleAfter}",
         "{field:city}",
         "{field:country}",
         "{field:sublocation}",

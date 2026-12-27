@@ -35,6 +35,7 @@ struct SettingsView: View {
     @State private var settingsViewModel: SettingsViewModel
     @AppStorage(UserDefaultsKeys.creatorInitials) private var creatorInitials = ""
     @State private var variableAffixRules: [VariableAffixRule] = VariableAffixSettingsStore.loadRules()
+    @State private var variableListSeparators: VariableListSeparatorSettings = VariableListSeparatorSettingsStore.load()
     @State private var ftpViewModel = FTPViewModel()
     @AppStorage(UserDefaultsKeys.ftpAlwaysRenderRAW) private var ftpAlwaysRenderRAW = true
     @AppStorage(UserDefaultsKeys.aiMaskEngine) private var aiMaskEngine: AIMaskEngine = .vision
@@ -261,9 +262,9 @@ struct SettingsView: View {
             case .descriptionAssistant: ["AI caption", "Local language model", "Description generation", "Description Model", "Provider", "Installed model", "Description Presets", "Preset name", "Model setup", "GPU acceleration"]
             case .descriptionModels: ["Download models", "Local language model", "GGUF", "MLX folder", "Models Already on This Mac", "Remove Downloaded Model"] + DescriptionAssistantDownloadModel.allCases.map(\.title)
             case .developControls: ["Develop Controls", "AI Mask Engine", "SAM 2.1", "Segment Anything", "Exposure", "White balance", "Crop", "Show All", "Reset Order"] + DevelopPanelSection.allCases.map(\.title) + DevelopSlider.allCases.map(\.displayName)
-            case .metadata: ["Multi-Select Behavior", "Visible and required fields", "Write Behavior", "Simple", "Professional", "Custom", "Standard Images", "RAW Images", "XMP sidecars", "C2PA-Protected Images", "Variable Processing", "Initials", "Conditional Prefixes", "Conditional Suffixes", "Prefix", "Suffix", "Reverse Geocoding", "Place-name language", "Work offline", "Metadata Fields", "Headline minimum length", "Description minimum length", "Reset Layout to Defaults"] + MetadataFieldID.userSelectable.map(\.displayName) + StructuredEditorialSection.allCases.map(\.displayName)
+            case .metadata: ["Multi-Select Behavior", "Visible and required fields", "Write Behavior", "Simple", "Professional", "Custom", "Standard Images", "RAW Images", "XMP sidecars", "C2PA-Protected Images", "Variable Processing", "Initials", "List Variable Separators", "Separator", "Before last item", "Title After", "Conditional Prefixes", "Conditional Suffixes", "Prefix", "Suffix", "Reverse Geocoding", "Place-name language", "Work offline", "Metadata Fields", "Headline minimum length", "Description minimum length", "Reset Layout to Defaults"] + MetadataFieldID.userSelectable.map(\.displayName) + StructuredEditorialSection.allCases.map(\.displayName)
             case .keywordLists: Self.structuredKeywordsSubtabTerms + Self.approvedKeywordsSubtabTerms + Self.backupKeywordsSubtabTerms
-            case .structuredPersonShown: ["Structured Person Shown", "Person Shown", "Add category names as keywords", "Alternate spellings", "Related keywords", "Import File", "Clear"]
+            case .structuredPersonShown: ["Structured Person Shown", "Person Shown", "Title", "Add category names as keywords", "Alternate spellings", "Related keywords", "Import File", "Clear"]
             case .quickLists: ["Quick Lists", "Metadata autocomplete", "Import / Export"]
             case .faceRecognition:
                 (AuraFaceComponentManager.shared.source == .bundled
@@ -614,6 +615,14 @@ struct SettingsView: View {
         case .developTemplates:
             selectedTemplateKind = .develop
             showDestination(.templates)
+        case .structuredPersonShown(let request):
+            settingsViewModel.pendingStructuredPersonShownRequest = request
+            showDestination(.structuredPersonShown)
+        case .structuredKeywords(let listID, let request):
+            keywordsSubtab = .structured
+            settingsViewModel.pendingStructuredKeywordsListID = listID
+            settingsViewModel.pendingStructuredKeywordsRequest = request
+            showDestination(.keywordLists)
         case .transcription: showDestination(.transcription)
         case .descriptionAssistant: showDestination(.descriptionAssistant)
         case .descriptionModels: showDestination(.descriptionModels)
@@ -1872,6 +1881,18 @@ struct SettingsView: View {
                     .foregroundStyle(.secondary)
             }
 
+            Section("List Variable Separators") {
+                VariableListSeparatorsEditor(
+                    settings: $variableListSeparators,
+                    onChanged: {
+                        VariableListSeparatorSettingsStore.save(variableListSeparators)
+                    }
+                )
+                .onAppear {
+                    variableListSeparators = VariableListSeparatorSettingsStore.load()
+                }
+            }
+
             Section("Conditional Prefixes & Suffixes") {
                 VariableAffixRulesEditor(
                     rules: $variableAffixRules,
@@ -2065,7 +2086,12 @@ struct SettingsView: View {
     // MARK: - Structured Keywords Section
 
     private var structuredKeywordsSection: some View {
-        StructuredKeywordLibrarySettings()
+        StructuredKeywordLibrarySettings(
+            pendingListID: settingsViewModel.pendingStructuredKeywordsListID,
+            navigationRequest: settingsViewModel.pendingStructuredKeywordsRequest,
+            onConsumeListSelection: { settingsViewModel.pendingStructuredKeywordsListID = nil },
+            onConsumeNavigationRequest: { settingsViewModel.pendingStructuredKeywordsRequest = nil }
+        )
     }
 
     // MARK: - Structured Person Shown Tab
@@ -2102,7 +2128,7 @@ struct SettingsView: View {
                     }
                 }
 
-                Text("Group names under [Categories], add {Synonyms} for alternate spellings, and attach #keywords that should be applied alongside a person.")
+                Text("Group names under [Categories], add @titles for caption variables, {Synonyms} for alternate spellings, and attach #keywords that should be applied alongside a person.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
 
@@ -2134,9 +2160,12 @@ struct SettingsView: View {
                 leafNoun: "Name",
                 exportFilename: "Structured Person Shown.txt",
                 supportsRelatedKeywords: true,
+                supportsTitles: true,
                 isEmbedded: true,
                 reloadTrigger: structuredPersonShownReloadTrigger,
-                onUnsavedChangesChanged: { structuredPersonShownHasUnsavedChanges = $0 }
+                onUnsavedChangesChanged: { structuredPersonShownHasUnsavedChanges = $0 },
+                navigationRequest: settingsViewModel.pendingStructuredPersonShownRequest,
+                onConsumeNavigationRequest: { settingsViewModel.pendingStructuredPersonShownRequest = nil }
             )
         }
         .alert(

@@ -60,6 +60,7 @@ final class PreferencesSyncService {
         UserDefaultsKeys.multiSelectKeywordsMode,
         UserDefaultsKeys.multiSelectPersonShownMode,
         UserDefaultsKeys.addJobIdToKeywords,
+        UserDefaultsKeys.variableListSeparators,
         UserDefaultsKeys.structuredPersonShownCategoriesAsKeywords,
         UserDefaultsKeys.hiddenIPTCMetadataFields,
         UserDefaultsKeys.hiddenStructuredEditorialSections,
