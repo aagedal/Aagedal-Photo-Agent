@@ -16,7 +16,7 @@ nonisolated enum CaptionAutocompleteProvenance: Hashable, Sendable {
         case .plannedMission: return "Planned mission"
         case .approvedList: return "Approved list"
         case .structuredKeywords: return "Structured keywords"
-        case .structuredPersonShown: return "Structured people"
+        case .structuredPersonShown: return "Person Names"
         case .knownPeople: return "Known People"
         case .currentFolder: return "Current folder"
         case let .utf8TextList(name): return name

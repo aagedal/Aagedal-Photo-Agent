@@ -158,8 +158,8 @@ struct MissionEditorPanelView: View {
                 supportsRelatedKeywords: false,
                 supportsTitles: true,
                 searchPrompt: "Search people, titles, categories, or alternate spellings…",
-                emptyTitle: "No structured Person Shown file loaded",
-                emptySubtitle: "Build or import a name tree in Settings → Structured Person Shown."
+                emptyTitle: "No Person Names file loaded",
+                emptySubtitle: "Build or import a name tree in Settings → Person Names."
             )
         }
         .sheet(isPresented: $showingPersonShownQuickListEditor) {
@@ -1265,8 +1265,8 @@ struct MissionEditorPanelView: View {
                         .font(.caption)
                 }
                 .buttonStyle(.borderless)
-                .help("Open Structured Person Shown picker")
-                .accessibilityLabel("Choose prioritized people from Structured Person Shown")
+                .help("Open Person Names picker")
+                .accessibilityLabel("Choose prioritized people from Person Names")
 
                 Button("Import List…") {
                     importPeopleDraft = ""

@@ -52,7 +52,7 @@ nonisolated enum KeywordListKey: Hashable, CustomStringConvertible, Sendable {
         case .structuredLibrary:
             return "Structured Keyword Lists and Selection"
         case .structuredPersonShown:
-            return "Structured Person Shown"
+            return "Person Names"
         }
     }
 }

@@ -424,7 +424,7 @@ struct KeywordListEditor: View {
         case .structured:
             return "Structured Keywords.txt"
         case .structuredPersonShown:
-            return "Structured Person Shown.txt"
+            return "Person Names.txt"
         }
     }
 }

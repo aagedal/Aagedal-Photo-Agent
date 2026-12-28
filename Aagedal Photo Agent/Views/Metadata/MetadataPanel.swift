@@ -619,7 +619,7 @@ struct MetadataPanel: View {
                 onShowStructuredKeywords: {
                     showingStructuredPersonShown = true
                 },
-                structuredPickerHelp: "Open Structured Person Shown picker",
+                structuredPickerHelp: "Open Person Names picker",
                 chipStructuredActionProvider: { person in
                     let service = StructuredKeywordService.personShown
                     let _ = service.version
@@ -628,7 +628,7 @@ struct MetadataPanel: View {
 
                     var sources: [String] = []
                     if inStructured {
-                        sources.append("Structured")
+                        sources.append("Person Names")
                     }
                     if let missionEntry = browserViewModel.prioritizedFolderPeople.first(where: {
                         InlineMentionService.canonicalKey($0.person.name) == needle
@@ -648,8 +648,8 @@ struct MetadataPanel: View {
                             mode: .showInList,
                             titleBadge: service.title(forName: person),
                             sourceSummary: sourceSummary,
-                            helpText: "Show in Structured Person Shown",
-                            accessibilityLabel: "Show \(person) in Structured Person Shown",
+                            helpText: "Show in Person Names",
+                            accessibilityLabel: "Show \(person) in Person Names",
                             perform: {
                                 settingsViewModel.requestedDestination = .structuredPersonShown(
                                     StructuredEditorNavigationRequest(action: .show(name: person))
@@ -662,8 +662,8 @@ struct MetadataPanel: View {
                             mode: .addToList,
                             titleBadge: nil,
                             sourceSummary: sourceSummary,
-                            helpText: "Add to Structured Person Shown",
-                            accessibilityLabel: "Add \(person) to Structured Person Shown",
+                            helpText: "Add to Person Names",
+                            accessibilityLabel: "Add \(person) to Person Names",
                             perform: {
                                 settingsViewModel.requestedDestination = .structuredPersonShown(
                                     StructuredEditorNavigationRequest(action: .add(name: person))
@@ -690,8 +690,8 @@ struct MetadataPanel: View {
                 supportsRelatedKeywords: true,
                 supportsTitles: true,
                 searchPrompt: "Search names, titles, or alternate spellings…",
-                emptyTitle: "No structured Person Shown file loaded",
-                emptySubtitle: "Build or import a name tree in Settings → Structured Person Shown."
+                emptyTitle: "No Person Names file loaded",
+                emptySubtitle: "Build or import a name tree in Settings → Person Names."
             )
         }
     }

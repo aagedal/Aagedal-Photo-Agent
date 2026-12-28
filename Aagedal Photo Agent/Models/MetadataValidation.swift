@@ -434,7 +434,7 @@ nonisolated struct MetadataValidationEngine: Sendable {
 
 nonisolated enum MetadataTemplatePlaceholderDetector {
     private static let expression = try! NSRegularExpression(
-        pattern: #"\{(?:date(?::[^{}]+)?|dateCreated(?::[^{}]+)?|dateCaptured(?::[^{}]+)?|filename|initials|persons|keywords|gps(?::(?:city|country))?|latitude|longitude|seq(?::\d+)?|field:[^{}]+)\}"#
+        pattern: #"\{(?:date(?::[^{}]+)?|dateCreated(?::[^{}]+)?|dateCaptured(?::[^{}]+)?|filename|initials|persons(?::(?:titleFirst|titleAfter|title))?|keywords|gps(?::(?:city|country))?|latitude|longitude|seq(?::\d+)?|field:[^{}]+)\}"#
     )
 
     static func containsPlaceholder(_ value: String) -> Bool {

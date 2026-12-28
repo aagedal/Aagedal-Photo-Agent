@@ -127,6 +127,7 @@
 		AB4800000000000000000002 /* ComparisonCoordinatorTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB4800000000000000000001 /* ComparisonCoordinatorTests.swift */; };
 		AB4900000000000000000002 /* DevelopVersionCatalogTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB4900000000000000000001 /* DevelopVersionCatalogTests.swift */; };
 		AB5000000000000000000002 /* MetadataTemplatePersistenceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB5000000000000000000001 /* MetadataTemplatePersistenceTests.swift */; };
+		AB5099000000000000000002 /* TemplatePreviewEvaluatorTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB5099000000000000000001 /* TemplatePreviewEvaluatorTests.swift */; };
 		AB5100000000000000000002 /* AnalysisSolarPositionCalculatorTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB5100000000000000000001 /* AnalysisSolarPositionCalculatorTests.swift */; };
 		AB5200000000000000000002 /* MetadataValidationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB5200000000000000000001 /* MetadataValidationTests.swift */; };
 		AB96DD502657CA81F3D05475 /* Aagedal Photo Agent/Models/IPTCMetadataVerification.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2A9B81B5CFF1529FFA8FC2C1 /* Aagedal Photo Agent/Models/IPTCMetadataVerification.swift */; };
@@ -463,6 +464,7 @@
 		AB4800000000000000000001 /* ComparisonCoordinatorTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ComparisonCoordinatorTests.swift; sourceTree = "<group>"; };
 		AB4900000000000000000001 /* DevelopVersionCatalogTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = DevelopVersionCatalogTests.swift; sourceTree = "<group>"; };
 		AB5000000000000000000001 /* MetadataTemplatePersistenceTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = MetadataTemplatePersistenceTests.swift; sourceTree = "<group>"; };
+		AB5099000000000000000001 /* TemplatePreviewEvaluatorTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = TemplatePreviewEvaluatorTests.swift; sourceTree = "<group>"; };
 		AB5100000000000000000001 /* AnalysisSolarPositionCalculatorTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = AnalysisSolarPositionCalculatorTests.swift; sourceTree = "<group>"; };
 		AB5200000000000000000001 /* MetadataValidationTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = MetadataValidationTests.swift; sourceTree = "<group>"; };
 		AE3A10000000000000000001 /* AnalysisExportFileServiceTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = AnalysisExportFileServiceTests.swift; sourceTree = "<group>"; };
@@ -876,6 +878,7 @@
 				D3C009000000000000000001 /* DevelopSourceDecodeServiceTests.swift */,
 				D3C00A000000000000000001 /* CleanFeedBrowseRenderServiceTests.swift */,
 				AB5000000000000000000001 /* MetadataTemplatePersistenceTests.swift */,
+				AB5099000000000000000001 /* TemplatePreviewEvaluatorTests.swift */,
 				DA7300000000000000000001 /* DevelopTemplateSchemaTests.swift */,
 				EE73F0000000000000000001 /* TemplateJSONPreservationTests.swift */,
 				EE73F0000000000000000011 /* TemplateFileAuthorityTests.swift */,
@@ -1412,6 +1415,7 @@
 				D3C009000000000000000002 /* DevelopSourceDecodeServiceTests.swift in Sources */,
 				D3C00A000000000000000002 /* CleanFeedBrowseRenderServiceTests.swift in Sources */,
 				AB5000000000000000000002 /* MetadataTemplatePersistenceTests.swift in Sources */,
+				AB5099000000000000000002 /* TemplatePreviewEvaluatorTests.swift in Sources */,
 				DA7300000000000000000002 /* DevelopTemplateSchemaTests.swift in Sources */,
 				EE73F0000000000000000002 /* TemplateJSONPreservationTests.swift in Sources */,
 				EE73F0000000000000000012 /* TemplateFileAuthorityTests.swift in Sources */,

@@ -138,13 +138,13 @@ enum VariableCatalog {
     VariableDefinition(
         variable: "{persons:title}",
         category: "Shortcuts",
-        description: "Titles only from Structured Person Shown (without person names). People without a title are skipped.",
+        description: "Titles only from Person Names (without person names). People without a title are skipped.",
         example: "statsminister, innsatsleder"
     ),
     VariableDefinition(
         variable: "{persons:titleFirst}",
         category: "Shortcuts",
-        description: "Person Shown names with each person's optional title from Structured Person Shown placed before the name.",
+        description: "Person Shown names with each person's optional title from Person Names placed before the name.",
         example: "statsminister Jonas Gahr Støre, innsatsleder Jørgen Oksvold"
     ),
     VariableDefinition(

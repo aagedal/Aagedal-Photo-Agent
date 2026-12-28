@@ -81,13 +81,9 @@ struct SettingsView: View {
     @State private var showClearApprovedKeywordsConfirmation = false
     @State private var pendingApprovedKeywordsImportURL: URL?
 
-    // Structured Person Shown state
+    // Person Names state
     @State private var structuredPersonShownErrorMessage: String?
-    @State private var structuredPersonShownImportTask: Task<Void, Never>?
-    @State private var structuredPersonShownImportRequestID: UUID?
     @State private var structuredPersonShownReloadTrigger = 0
-    @State private var structuredPersonShownHasUnsavedChanges = false
-    @State private var pendingStructuredPersonShownImportURL: URL?
     @State private var showClearStructuredPersonShownConfirmation = false
     @AppStorage(UserDefaultsKeys.browserAlwaysShowSubfolders) private var browserAlwaysShowSubfolders = false
     @AppStorage(UserDefaultsKeys.structuredPersonShownCategoriesAsKeywords) private var structuredPersonShownCategoriesAsKeywords = false
@@ -137,6 +133,7 @@ struct SettingsView: View {
 
     @State private var developSubtab: DevelopSettingsSubtab = .sliders
     @State private var draggingDevelopSection: DevelopPanelSection?
+    @State private var developDragOffsetY: CGFloat = 0
     @State private var developDropInsertionIndex: Int?
     @State private var developRowFrames: [DevelopPanelSection: CGRect] = [:]
     @State private var expandedDevelopSections: Set<DevelopPanelSection> = []
@@ -249,7 +246,7 @@ struct SettingsView: View {
             case .developControls: return "Develop"
             case .metadata: return "Metadata"
             case .keywordLists: return "Keywords"
-            case .structuredPersonShown: return "Structured Person Shown"
+            case .structuredPersonShown: return "Person Names"
             case .quickLists: return "Quick Lists"
             case .faceRecognition: return "Face Recognition"
             case .knownPeople: return "Known People"
@@ -280,7 +277,7 @@ struct SettingsView: View {
                 Self.developSlidersSubtabTerms + (AIMaskEngine.samExperimentEnabled ? Self.developMaskingModelsSubtabTerms : [])
             case .metadata: ["Multi-Select Behavior", "Visible and required fields", "Write Behavior", "Simple", "Professional", "Custom", "Standard Images", "RAW Images", "XMP sidecars", "C2PA-Protected Images", "Variable Processing", "Initials", "List Variable Separators", "Separator", "Before last item", "Title After", "Conditional Prefixes", "Conditional Suffixes", "Prefix", "Suffix", "Reverse Geocoding", "Place-name language", "Work offline", "Metadata Fields", "Headline minimum length", "Description minimum length", "Reset Layout to Defaults"] + MetadataFieldID.userSelectable.map(\.displayName) + StructuredEditorialSection.allCases.map(\.displayName)
             case .keywordLists: Self.structuredKeywordsSubtabTerms + Self.approvedKeywordsSubtabTerms + Self.backupKeywordsSubtabTerms
-            case .structuredPersonShown: ["Structured Person Shown", "Person Shown", "Title", "Add category names as keywords", "Alternate spellings", "Related keywords", "Import File", "Clear"]
+            case .structuredPersonShown: ["Person Names", "Person Shown", "Title", "Add category names as keywords", "Alternate spellings", "Related keywords", "Import from File", "Export to File", "Clear"]
             case .quickLists: ["Quick Lists", "Metadata autocomplete", "Import / Export"]
             case .faceRecognition:
                 (AuraFaceComponentManager.shared.source == .bundled
@@ -609,7 +606,6 @@ struct SettingsView: View {
         }
         .onDisappear {
             cancelApprovedKeywordsImport()
-            cancelStructuredPersonShownImport()
         }
         .onChange(of: settingsViewModel.requestedDestination) { _, _ in
             applyRequestedDestination()
@@ -887,15 +883,9 @@ struct SettingsView: View {
         }
         .formStyle(.grouped)
         .padding()
-        .onContinuousHover { phase in
-            if case .active = phase, NSEvent.pressedMouseButtons == 0,
-               draggingDevelopSection != nil || developDropInsertionIndex != nil {
-                draggingDevelopSection = nil
-                developDropInsertionIndex = nil
-            }
-        }
         .onDisappear {
             draggingDevelopSection = nil
+            developDragOffsetY = 0
             developDropInsertionIndex = nil
         }
     }
@@ -992,13 +982,23 @@ struct SettingsView: View {
     ) -> some View {
         VStack(spacing: 0) {
             ForEach(Array(orderedSections.enumerated()), id: \.element) { index, section in
-                developControlsRow(section, at: index, totalCount: orderedSections.count)
-                    .opacity(draggingDevelopSection == section ? 0.45 : 1)
+                let isDragging = draggingDevelopSection == section
+                developControlsRow(section, at: index, totalCount: orderedSections.count, orderedSections: orderedSections)
                     .onGeometryChange(for: CGRect.self) { proxy in
                         proxy.frame(in: .named(Self.developReorderCoordinateSpace))
                     } action: { newFrame in
-                        developRowFrames[section] = newFrame
+                        if draggingDevelopSection == nil {
+                            developRowFrames[section] = newFrame
+                        }
                     }
+                    .background(
+                        RoundedRectangle(cornerRadius: 6)
+                            .fill(isDragging ? Color(nsColor: .controlBackgroundColor).opacity(0.95) : Color.clear)
+                            .shadow(color: isDragging ? .black.opacity(0.18) : .clear, radius: 6, y: 2)
+                    )
+                    .opacity(isDragging ? 0.92 : 1)
+                    .offset(y: isDragging ? developDragOffsetY : 0)
+                    .zIndex(isDragging ? 10 : 0)
 
                 if index < orderedSections.count - 1 {
                     Divider()
@@ -1020,38 +1020,65 @@ struct SettingsView: View {
                 DevelopSectionInsertionIndicator()
             }
         }
-        .contentShape(Rectangle())
         .coordinateSpace(name: Self.developReorderCoordinateSpace)
-        .onDrop(
-            of: [.plainText],
-            delegate: DevelopSectionListDropDelegate(
-                orderedSections: orderedSections,
-                rowFrames: developRowFrames,
-                draggingSection: $draggingDevelopSection,
-                dropInsertionIndex: $developDropInsertionIndex,
-                onCommitMove: { source, insertionIndex in
-                    settingsViewModel.moveDevelopSection(source, toInsertionIndex: insertionIndex)
+    }
+
+    private func developRowDragGesture(
+        for section: DevelopPanelSection,
+        orderedSections: [DevelopPanelSection]
+    ) -> some Gesture {
+        DragGesture(minimumDistance: 3, coordinateSpace: .named(Self.developReorderCoordinateSpace))
+            .onChanged { value in
+                if draggingDevelopSection != section {
+                    draggingDevelopSection = section
                 }
-            )
-        )
+                developDragOffsetY = value.translation.height
+                developDropInsertionIndex = SettingsViewModel.developSectionDropInsertionIndex(
+                    forY: value.location.y,
+                    rowFrames: developRowFrames,
+                    orderedSections: orderedSections,
+                    draggingSection: section
+                )
+            }
+            .onEnded { value in
+                let targetSlot = SettingsViewModel.developSectionDropInsertionIndex(
+                    forY: value.location.y,
+                    rowFrames: developRowFrames,
+                    orderedSections: orderedSections,
+                    draggingSection: section
+                ) ?? developDropInsertionIndex
+                withAnimation(.easeInOut(duration: 0.16)) {
+                    if let targetSlot {
+                        settingsViewModel.moveDevelopSection(section, toInsertionIndex: targetSlot)
+                    }
+                    draggingDevelopSection = nil
+                    developDragOffsetY = 0
+                    developDropInsertionIndex = nil
+                }
+            }
     }
 
     @ViewBuilder
     private func developControlsRow(
         _ section: DevelopPanelSection,
         at index: Int,
-        totalCount: Int
+        totalCount: Int,
+        orderedSections: [DevelopPanelSection]
     ) -> some View {
         let isExpandable = section.optionalSliders.count > 1 || !section.alwaysVisibleControlNames.isEmpty
         let isExpanded = isExpandable && expandedDevelopSections.contains(section)
         let topPadding: CGFloat = index == 0 ? 6 : 8
         let bottomPadding: CGFloat = index == totalCount - 1 ? 6 : 8
+        let dragGesture = developRowDragGesture(for: section, orderedSections: orderedSections)
 
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 8) {
                 Image(systemName: "line.3.horizontal")
-                    .foregroundStyle(.tertiary)
+                    .foregroundStyle(draggingDevelopSection == section ? .primary : .secondary)
+                    .frame(width: 24, height: 24)
+                    .contentShape(Rectangle())
                     .accessibilityHidden(true)
+                    .gesture(dragGesture)
 
                 if isExpandable {
                     Button {
@@ -1077,30 +1104,43 @@ struct SettingsView: View {
 
                 if section.alwaysVisibleControlNames.isEmpty {
                     Toggle(
-                        section.title,
+                        "",
                         isOn: developPanelSectionVisibilityBinding(section)
                     )
+                    .labelsHidden()
                     .toggleStyle(.checkbox)
+                    .accessibilityLabel(section.title)
                     .help(
                         isExpandable
                             ? "Show or hide every control in \(section.title)"
                             : "Show or hide \(section.title)"
                     )
+
+                    HStack(spacing: 0) {
+                        Text(section.title)
+                            .lineLimit(1)
+                        Spacer(minLength: 8)
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 24, alignment: .leading)
+                    .contentShape(Rectangle())
+                    .gesture(dragGesture)
                 } else {
-                    Label(section.title, systemImage: "lock.fill")
-                        .help("\(section.title) contains controls that are always shown")
+                    HStack(spacing: 6) {
+                        Label(section.title, systemImage: "lock.fill")
+                            .help("\(section.title) contains controls that are always shown")
+                        Spacer(minLength: 8)
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 24, alignment: .leading)
+                    .contentShape(Rectangle())
+                    .gesture(dragGesture)
                 }
 
-                Spacer()
                 developSectionOrderButtons(section, at: index)
             }
             .padding(.top, topPadding)
             .padding(.bottom, isExpanded ? 6 : bottomPadding)
             .contentShape(Rectangle())
-            .onDrag {
-                draggingDevelopSection = section
-                return NSItemProvider(object: section.rawValue as NSString)
-            }
+            .gesture(dragGesture)
 
             if isExpanded {
                 VStack(alignment: .leading, spacing: 6) {
@@ -2318,11 +2358,6 @@ struct SettingsView: View {
 
                     Spacer(minLength: 8)
 
-                    Button("Import File…") {
-                        chooseStructuredPersonShownFile()
-                    }
-                    .controlSize(.small)
-
                     if isLoaded {
                         Button(role: .destructive) {
                             showClearStructuredPersonShownConfirmation = true
@@ -2330,8 +2365,8 @@ struct SettingsView: View {
                             Label("Clear", systemImage: "trash")
                         }
                         .controlSize(.small)
-                        .help("Clear structured Person Shown")
-                        .accessibilityLabel("Clear structured Person Shown")
+                        .help("Clear Person Names")
+                        .accessibilityLabel("Clear Person Names")
                     }
                 }
 
@@ -2363,36 +2398,18 @@ struct SettingsView: View {
 
             StructuredKeywordEditor(
                 service: .personShown,
-                title: "Structured Person Shown",
+                title: "Person Names",
                 leafNoun: "Name",
-                exportFilename: "Structured Person Shown.txt",
+                exportFilename: "Person Names.txt",
                 supportsRelatedKeywords: true,
                 supportsTitles: true,
                 isEmbedded: true,
                 reloadTrigger: structuredPersonShownReloadTrigger,
-                onUnsavedChangesChanged: { structuredPersonShownHasUnsavedChanges = $0 },
                 navigationRequest: settingsViewModel.pendingStructuredPersonShownRequest,
                 onConsumeNavigationRequest: { settingsViewModel.pendingStructuredPersonShownRequest = nil }
             )
         }
-        .alert(
-            "Replace Structured Person Shown?",
-            isPresented: Binding(
-                get: { pendingStructuredPersonShownImportURL != nil },
-                set: { if !$0 { pendingStructuredPersonShownImportURL = nil } }
-            ),
-            presenting: pendingStructuredPersonShownImportURL
-        ) { url in
-            Button("Cancel", role: .cancel) {}
-            Button("Replace", role: .destructive) {
-                performStructuredPersonShownImport(from: url)
-            }
-        } message: { url in
-            Text(structuredPersonShownHasUnsavedChanges
-                 ? "Importing \u{201C}\(url.lastPathComponent)\u{201D} will replace your current tree and discard unsaved edits in the editor."
-                 : "Importing \u{201C}\(url.lastPathComponent)\u{201D} will replace your current structured Person Shown tree (\(nameCount.formatted()) names).")
-        }
-        .alert("Clear Structured Person Shown?", isPresented: $showClearStructuredPersonShownConfirmation) {
+        .alert("Clear Person Names?", isPresented: $showClearStructuredPersonShownConfirmation) {
             Button("Cancel", role: .cancel) {}
             Button("Clear", role: .destructive) {
                 Task {
@@ -2407,54 +2424,9 @@ struct SettingsView: View {
             }
         } message: {
             Text(nameCount > 0
-                 ? "The structured Person Shown tree (\(nameCount.formatted()) names) will be removed. Export it first if you may need it again."
-                 : "The structured Person Shown tree will be removed.")
+                 ? "All Person Names (\(nameCount.formatted()) names) will be removed. Export first if you may need them again."
+                 : "All Person Names will be removed.")
         }
-    }
-
-    private func chooseStructuredPersonShownFile() {
-        let panel = NSOpenPanel()
-        panel.canChooseFiles = true
-        panel.canChooseDirectories = false
-        panel.allowsMultipleSelection = false
-        panel.allowedContentTypes = [.plainText]
-        panel.message = "Choose a structured Person Shown file (.txt)"
-        guard panel.runModal() == .OK, let url = panel.url else { return }
-        if structuredPersonShownHasUnsavedChanges || settingsViewModel.structuredPersonShown.isLoaded {
-            pendingStructuredPersonShownImportURL = url
-        } else {
-            performStructuredPersonShownImport(from: url)
-        }
-    }
-
-    private func performStructuredPersonShownImport(from url: URL) {
-        cancelStructuredPersonShownImport()
-        let requestID = UUID()
-        structuredPersonShownImportRequestID = requestID
-        structuredPersonShownErrorMessage = nil
-        structuredPersonShownImportTask = Task { @MainActor in
-            do {
-                try await settingsViewModel.structuredPersonShown.importListURL(url)
-                guard structuredPersonShownImportRequestID == requestID else { return }
-                structuredPersonShownErrorMessage = nil
-                structuredPersonShownHasUnsavedChanges = false
-                structuredPersonShownReloadTrigger &+= 1
-            } catch {
-                guard structuredPersonShownImportRequestID == requestID else { return }
-                let description = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
-                structuredPersonShownErrorMessage = description
-            }
-            guard structuredPersonShownImportRequestID == requestID else { return }
-            structuredPersonShownImportRequestID = nil
-            structuredPersonShownImportTask = nil
-        }
-    }
-
-    private func cancelStructuredPersonShownImport() {
-        structuredPersonShownImportRequestID = nil
-        structuredPersonShownImportTask?.cancel()
-        structuredPersonShownImportTask = nil
-        settingsViewModel.structuredPersonShown.cancelImport()
     }
 
     // MARK: - Keywords Tab
@@ -3783,65 +3755,5 @@ private struct DevelopSectionInsertionIndicator: View {
         }
         .allowsHitTesting(false)
         .accessibilityHidden(true)
-    }
-}
-
-private struct DevelopSectionListDropDelegate: DropDelegate {
-    let orderedSections: [DevelopPanelSection]
-    let rowFrames: [DevelopPanelSection: CGRect]
-    @Binding var draggingSection: DevelopPanelSection?
-    @Binding var dropInsertionIndex: Int?
-    let onCommitMove: @MainActor @Sendable (DevelopPanelSection, Int) -> Void
-
-    func dropEntered(info: DropInfo) {
-        dropInsertionIndex = resolvedInsertionIndex(for: info)
-    }
-
-    func dropUpdated(info: DropInfo) -> DropProposal? {
-        guard draggingSection != nil,
-              let insertionIndex = resolvedInsertionIndex(for: info) else {
-            dropInsertionIndex = nil
-            return DropProposal(operation: .cancel)
-        }
-        dropInsertionIndex = insertionIndex
-        return DropProposal(operation: .move)
-    }
-
-    func dropExited(info: DropInfo) {
-        dropInsertionIndex = nil
-    }
-
-    func performDrop(info: DropInfo) -> Bool {
-        let insertionIndex = resolvedInsertionIndex(for: info) ?? dropInsertionIndex
-        let source = draggingSection
-        defer {
-            draggingSection = nil
-            dropInsertionIndex = nil
-        }
-        if let source {
-            guard let insertionIndex else { return false }
-            onCommitMove(source, insertionIndex)
-            return true
-        }
-        guard let insertionIndex,
-              let provider = info.itemProviders(for: [.plainText]).first else { return false }
-        let commit = onCommitMove
-        provider.loadObject(ofClass: NSString.self) { object, _ in
-            guard let raw = object as? String,
-                  let decodedSource = DevelopPanelSection(rawValue: raw) else { return }
-            Task { @MainActor in
-                commit(decodedSource, insertionIndex)
-            }
-        }
-        return true
-    }
-
-    private func resolvedInsertionIndex(for info: DropInfo) -> Int? {
-        SettingsViewModel.developSectionDropInsertionIndex(
-            forY: info.location.y,
-            rowFrames: rowFrames,
-            orderedSections: orderedSections,
-            draggingSection: draggingSection
-        )
     }
 }

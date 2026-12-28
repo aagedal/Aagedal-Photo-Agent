@@ -5,9 +5,20 @@ struct TemplateEditorView: View {
     @Bindable var viewModel: TemplateViewModel
 
     @State private var isShowingVariableReference = false
+    @State private var isShowingPreview = true
     @State private var activeFieldID: UUID?
     @State private var affixPopoverFieldID: UUID?
     @State private var fieldSelections = MetadataFieldSelectionBox<UUID>()
+    @State private var previewGlobalAffixes: [VariableAffixRule] = VariableAffixSettingsStore.loadRules()
+    @State private var previewPersonTitles: [String: String] = StructuredKeywordService.personShown.allTitlesByNormalizedName()
+    @State private var previewListSeparators: VariableListSeparatorSettings = VariableListSeparatorSettingsStore.load()
+    @State private var previewDefaultInitials: String = AppDefaults.store.string(forKey: UserDefaultsKeys.creatorInitials) ?? ""
+    @State private var autocompleteFieldID: UUID?
+    @State private var autocompleteContext: TemplateVariableAutocompleteContext?
+    @State private var autocompleteSuggestions: [VariableDefinition] = []
+    @State private var autocompleteHighlightedIndex = 0
+    @State private var dismissedAutocompleteTrigger: (fieldID: UUID, triggerLocation: Int)?
+    @State private var keyMonitor = LocalEventMonitorBox()
     @FocusState private var focusedTemplateValueFieldID: UUID?
     @FocusState private var isTemplateNameFocused: Bool
     @AccessibilityFocusState private var isSaveErrorFocused: Bool
@@ -38,26 +49,165 @@ struct TemplateEditorView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text(viewModel.isEditingExistingTemplate ? "Edit Template" : "New Template")
-                .font(.headline)
+        let _ = (keyMonitor.handler = { event in
+            handleAutocompleteKeyDown(event)
+        })
+        VStack(spacing: 0) {
+            HStack(alignment: .center) {
+                Text(viewModel.isEditingExistingTemplate ? "Edit Template" : "New Template")
+                    .font(.headline)
+                Spacer()
+                Button {
+                    withAnimation(.easeInOut(duration: 0.15)) {
+                        isShowingPreview.toggle()
+                    }
+                } label: {
+                    Label(isShowingPreview ? "Hide Preview" : "Show Preview", systemImage: "sidebar.right")
+                        .font(.caption)
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .help(isShowingPreview ? "Hide the live example preview column" : "Show a live preview column with an example photo")
+                .accessibilityIdentifier("templateEditor.togglePreview")
+            }
+            .padding(.horizontal)
+            .padding(.vertical, 12)
 
+            Divider()
+
+            HStack(alignment: .top, spacing: 0) {
+                editorColumn
+                    .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                    .layoutPriority(1)
+
+                if isShowingPreview {
+                    Divider()
+
+                    TemplateEditorPreviewColumn(
+                        template: viewModel.editingTemplate,
+                        activeFieldID: activeFieldID,
+                        globalAffixes: previewGlobalAffixes,
+                        personTitles: previewPersonTitles,
+                        listSeparators: previewListSeparators,
+                        defaultInitials: previewDefaultInitials
+                    )
+                    .frame(width: 410)
+                    .frame(maxHeight: .infinity)
+                }
+            }
+            .clipped()
+
+            Divider()
+
+            HStack {
+                Spacer()
+                Button("Cancel") {
+                    AccessibilityAnnouncementCenter.post(.cancellation(.templateEditing))
+                    viewModel.cancelEditing()
+                }
+                .keyboardShortcut(.cancelAction)
+                Button("Save") {
+                    saveTemplate(isRecovery: false)
+                }
+                .buttonStyle(.borderedProminent)
+                .keyboardShortcut(viewModel.saveError == nil ? .defaultAction : nil)
+                .disabled(viewModel.editingTemplate.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+            .padding(.horizontal)
+            .padding(.vertical, 12)
+        }
+        .frame(
+            minWidth: isShowingPreview ? 980 : 540,
+            idealWidth: isShowingPreview ? 1020 : 560,
+            minHeight: 620,
+            idealHeight: 680
+        )
+        .sheet(isPresented: $isShowingVariableReference) {
+            VariableReferenceView(isPresented: $isShowingVariableReference)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSTextView.didChangeSelectionNotification)) { notification in
+            guard let activeFieldID,
+                  focusedTemplateValueFieldID == activeFieldID,
+                  let editor = notification.object as? NSTextView,
+                  editor.window === NSApp.keyWindow else {
+                return
+            }
+            let selection = editor.selectedRange()
+            fieldSelections[activeFieldID] = selection
+            updateVariableAutocomplete(
+                for: activeFieldID,
+                explicitText: editor.string,
+                explicitSelection: selection
+            )
+        }
+        .onReceive(NotificationCenter.default.publisher(for: VariableAffixSettingsStore.rulesDidChangeNotification)) { _ in
+            previewGlobalAffixes = VariableAffixSettingsStore.loadRules()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: VariableListSeparatorSettingsStore.settingsDidChangeNotification)) { _ in
+            previewListSeparators = VariableListSeparatorSettingsStore.load()
+        }
+        .onChange(of: focusedTemplateValueFieldID) { _, newValue in
+            guard let newValue else {
+                clearVariableAutocomplete(keepDismissed: false)
+                return
+            }
+            activeFieldID = newValue
+            clearVariableAutocomplete(keepDismissed: false)
+            if let editor = NSApp.keyWindow?.firstResponder as? NSTextView {
+                let selection = editor.selectedRange()
+                fieldSelections[newValue] = selection
+                updateVariableAutocomplete(
+                    for: newValue,
+                    explicitText: editor.string,
+                    explicitSelection: selection
+                )
+            }
+        }
+        .onAppear {
+            isTemplateNameFocused = true
+            refreshPreviewSettings()
+            keyMonitor.installIfNeeded(matching: .keyDown)
+        }
+        .onDisappear {
+            keyMonitor.remove()
+            clearVariableAutocomplete(keepDismissed: false)
+        }
+        .onChange(of: viewModel.saveError) { _, newError in
+            guard newError != nil else { return }
+            DispatchQueue.main.async {
+                isSaveErrorFocused = true
+            }
+        }
+    }
+
+    private func refreshPreviewSettings() {
+        previewGlobalAffixes = VariableAffixSettingsStore.loadRules()
+        previewPersonTitles = StructuredKeywordService.personShown.allTitlesByNormalizedName()
+        previewListSeparators = VariableListSeparatorSettingsStore.load()
+        previewDefaultInitials = AppDefaults.store.string(forKey: UserDefaultsKeys.creatorInitials) ?? ""
+    }
+
+    private var editorColumn: some View {
+        VStack(alignment: .leading, spacing: 12) {
             TextField("Template Name", text: $viewModel.editingTemplate.name)
                 .textFieldStyle(.roundedBorder)
                 .accessibilityLabel("Template Name")
                 .focused($isTemplateNameFocused)
 
-            HStack(spacing: 20) {
+            HStack(spacing: 16) {
                 Picker("Keyboard Shortcut", selection: $viewModel.editingTemplate.shortcutSlot) {
                     Text("None").tag(nil as Int?)
                     ForEach(1...9, id: \.self) { slot in
                         Text(KeyboardShortcutProfileRegistry.shared.templateShortcutDisplayName(slot: slot)).tag(slot as Int?)
                     }
                 }
-                .frame(width: 240)
+                .fixedSize()
+
+                Spacer(minLength: 8)
 
                 Toggle("Process variables instantly", isOn: $viewModel.editingTemplate.processInstantly)
                     .toggleStyle(.switch)
+                    .fixedSize()
                     .help("After this template is applied, immediately resolve metadata variables (like {date}, {seq}, {filename}) for the images it was applied to, instead of waiting for a separate Process Variables pass.")
             }
 
@@ -108,150 +258,111 @@ struct TemplateEditorView: View {
                 .foregroundStyle(.secondary)
             }
 
-            ForEach($viewModel.editingTemplate.fields) { $field in
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack {
-                        Picker("Metadata Field", selection: $field.fieldKey) {
-                            ForEach(availableFieldsForPicker(currentKey: field.fieldKey), id: \.key) { f in
-                                Text(f.label).tag(f.key)
-                            }
-                        }
-                        .labelsHidden()
-                        .frame(width: 120)
-
-                        if field.fieldKey == "digitalSourceType" {
-                            // Digital Source Type is an enum — offer its cases as a
-                            // dropdown rather than free text. The template stores the
-                            // short raw value for compatibility with existing template JSON.
-                            Picker("Digital Source Type", selection: Binding(
-                                get: { DigitalSourceType(metadataValue: $field.templateValue.wrappedValue) },
-                                set: { $field.templateValue.wrappedValue = $0?.rawValue ?? "" }
-                            )) {
-                                Text("None").tag(nil as DigitalSourceType?)
-                                ForEach(DigitalSourceType.allCases, id: \.self) { type in
-                                    Text(type.displayName).tag(type as DigitalSourceType?)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 8) {
+                    ForEach($viewModel.editingTemplate.fields) { $field in
+                        VStack(alignment: .leading, spacing: 4) {
+                            HStack {
+                                Picker("Metadata Field", selection: $field.fieldKey) {
+                                    ForEach(availableFieldsForPicker(currentKey: field.fieldKey), id: \.key) { f in
+                                        Text(f.label).tag(f.key)
+                                    }
                                 }
-                            }
-                            .pickerStyle(.menu)
-                            .labelsHidden()
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                        } else if field.fieldKey == "urgency" {
-                            Picker("Urgency", selection: Binding(
-                                get: { Int($field.templateValue.wrappedValue) },
-                                set: { $field.templateValue.wrappedValue = $0.map(String.init) ?? "" }
-                            )) {
-                                Text("None").tag(nil as Int?)
-                                ForEach(1...8, id: \.self) { urgency in
-                                    Text(urgency == 1 ? "1 — Most urgent" : urgency == 8 ? "8 — Least urgent" : String(urgency))
-                                        .tag(urgency as Int?)
+                                .labelsHidden()
+                                .frame(width: 120)
+
+                                if field.fieldKey == "digitalSourceType" {
+                                    // Digital Source Type is an enum — offer its cases as a
+                                    // dropdown rather than free text. The template stores the
+                                    // short raw value for compatibility with existing template JSON.
+                                    Picker("Digital Source Type", selection: Binding(
+                                        get: { DigitalSourceType(metadataValue: $field.templateValue.wrappedValue) },
+                                        set: { $field.templateValue.wrappedValue = $0?.rawValue ?? "" }
+                                    )) {
+                                        Text("None").tag(nil as DigitalSourceType?)
+                                        ForEach(DigitalSourceType.allCases, id: \.self) { type in
+                                            Text(type.displayName).tag(type as DigitalSourceType?)
+                                        }
+                                    }
+                                    .pickerStyle(.menu)
+                                    .labelsHidden()
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                } else if field.fieldKey == "urgency" {
+                                    Picker("Urgency", selection: Binding(
+                                        get: { Int($field.templateValue.wrappedValue) },
+                                        set: { $field.templateValue.wrappedValue = $0.map(String.init) ?? "" }
+                                    )) {
+                                        Text("None").tag(nil as Int?)
+                                        ForEach(1...8, id: \.self) { urgency in
+                                            Text(urgency == 1 ? "1 — Most urgent" : urgency == 8 ? "8 — Least urgent" : String(urgency))
+                                                .tag(urgency as Int?)
+                                        }
+                                    }
+                                    .pickerStyle(.menu)
+                                    .labelsHidden()
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                } else {
+                                    let fieldID = field.id
+                                    templateValueField(for: $field, fieldID: fieldID)
+
+                                    variableMenu(for: $field)
+
+                                    if MetadataVariableProvenance.affixFieldKeys.contains(field.fieldKey) {
+                                        affixOverrideButton(for: $field)
+                                    }
                                 }
+
+                                let fieldID = field.id
+                                Button {
+                                    viewModel.editingTemplate.fields.removeAll { $0.id == fieldID }
+                                } label: {
+                                    Image(systemName: "minus.circle")
+                                        .foregroundStyle(.red)
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel("Remove \(TemplateField.label(for: field.fieldKey)) field")
+                                .help("Remove this field from the template")
                             }
-                            .pickerStyle(.menu)
-                            .labelsHidden()
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                        } else {
-                            let fieldID = field.id
-                            templateValueField(for: $field, fieldID: fieldID)
-
-                            variableMenu(for: $field)
-
-                            if MetadataVariableProvenance.affixFieldKeys.contains(field.fieldKey) {
-                                affixOverrideButton(for: $field)
+                            .accessibilityElement(children: .contain)
+                            if field.templateValue.contains(VoiceMemoTranscriptVariablePolicy.token),
+                               !VoiceMemoTranscriptVariablePolicy.isCompatible(templateFieldKey: field.fieldKey) {
+                                Label("Choose a free-text field before using the voice-memo transcript.",
+                                      systemImage: "exclamationmark.triangle.fill")
+                                    .font(.caption)
+                                    .foregroundStyle(.red)
+                                    .padding(.leading, 128)
+                            }
+                            let unknownTokens = Self.unrecognizedVariableTokens(in: field.templateValue)
+                            if !unknownTokens.isEmpty {
+                                Label(
+                                    "Not a known variable, so it will be written as text: \(unknownTokens.joined(separator: ", "))",
+                                    systemImage: "exclamationmark.triangle"
+                                )
+                                .font(.caption)
+                                .foregroundStyle(.orange)
+                                .padding(.leading, 128)
                             }
                         }
+                    }
 
-                        let fieldID = field.id
-                        Button {
-                            viewModel.editingTemplate.fields.removeAll { $0.id == fieldID }
-                        } label: {
-                            Image(systemName: "minus.circle")
-                                .foregroundStyle(.red)
+                    Button {
+                        if let firstUnused = unusedFields.first {
+                            let newField = TemplateField(fieldKey: firstUnused.key, templateValue: "")
+                            viewModel.editingTemplate.fields.append(newField)
+                            activeFieldID = newField.id
                         }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("Remove \(TemplateField.label(for: field.fieldKey)) field")
-                        .help("Remove this field from the template")
+                    } label: {
+                        Label("Add Field", systemImage: "plus")
                     }
-                    .accessibilityElement(children: .contain)
-                    if field.templateValue.contains(VoiceMemoTranscriptVariablePolicy.token),
-                       !VoiceMemoTranscriptVariablePolicy.isCompatible(templateFieldKey: field.fieldKey) {
-                        Label("Choose a free-text field before using the voice-memo transcript.",
-                              systemImage: "exclamationmark.triangle.fill")
-                            .font(.caption)
-                            .foregroundStyle(.red)
-                            .padding(.leading, 128)
-                    }
-                    let unknownTokens = Self.unrecognizedVariableTokens(in: field.templateValue)
-                    if !unknownTokens.isEmpty {
-                        Label(
-                            "Not a known variable, so it will be written as text: \(unknownTokens.joined(separator: ", "))",
-                            systemImage: "exclamationmark.triangle"
-                        )
-                        .font(.caption)
-                        .foregroundStyle(.orange)
-                        .padding(.leading, 128)
-                    }
+                    .buttonStyle(.plain)
+                    .disabled(unusedFields.isEmpty)
+                    .padding(.top, 4)
                 }
+                .padding(.trailing, 4)
             }
-
-            Button {
-                if let firstUnused = unusedFields.first {
-                    viewModel.editingTemplate.fields.append(
-                        TemplateField(fieldKey: firstUnused.key, templateValue: "")
-                    )
-                }
-            } label: {
-                Label("Add Field", systemImage: "plus")
-            }
-            .buttonStyle(.plain)
-            .disabled(unusedFields.isEmpty)
-
-            Divider()
-
-            HStack {
-                Spacer()
-                Button("Cancel") {
-                    AccessibilityAnnouncementCenter.post(.cancellation(.templateEditing))
-                    viewModel.cancelEditing()
-                }
-                .keyboardShortcut(.cancelAction)
-                Button("Save") {
-                    saveTemplate(isRecovery: false)
-                }
-                .buttonStyle(.borderedProminent)
-                .keyboardShortcut(viewModel.saveError == nil ? .defaultAction : nil)
-                .disabled(viewModel.editingTemplate.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .padding()
-        .frame(minWidth: 450)
-        .sheet(isPresented: $isShowingVariableReference) {
-            VariableReferenceView(isPresented: $isShowingVariableReference)
-        }
-        .onReceive(NotificationCenter.default.publisher(for: NSTextView.didChangeSelectionNotification)) { notification in
-            guard let activeFieldID,
-                  focusedTemplateValueFieldID == activeFieldID,
-                  let editor = notification.object as? NSTextView,
-                  editor.window === NSApp.keyWindow else {
-                return
-            }
-            fieldSelections[activeFieldID] = editor.selectedRange()
-        }
-        .onChange(of: focusedTemplateValueFieldID) { _, newValue in
-            guard let newValue else { return }
-            activeFieldID = newValue
-            if let editor = NSApp.keyWindow?.firstResponder as? NSTextView {
-                fieldSelections[newValue] = editor.selectedRange()
-            }
-        }
-        .onAppear {
-            isTemplateNameFocused = true
-        }
-        .onChange(of: viewModel.saveError) { _, newError in
-            guard newError != nil else { return }
-            DispatchQueue.main.async {
-                isSaveErrorFocused = true
-            }
-        }
     }
 
     private func saveTemplate(isRecovery: Bool) {
@@ -282,29 +393,197 @@ struct TemplateEditorView: View {
 
     @ViewBuilder
     private func templateValueField(for field: Binding<TemplateField>, fieldID: UUID) -> some View {
-        if isMultilineTemplateField(field.wrappedValue.fieldKey) {
-            TextField("Template value", text: field.templateValue, axis: .vertical)
-                .lineLimit(3...8)
-                .textFieldStyle(.roundedBorder)
-                .accessibilityLabel("\(TemplateField.label(for: field.wrappedValue.fieldKey)) template value")
-                .focused($focusedTemplateValueFieldID, equals: fieldID)
-                .onTapGesture {
-                    activeFieldID = fieldID
+        let isPopoverPresented = Binding<Bool>(
+            get: {
+                autocompleteFieldID == fieldID
+                    && focusedTemplateValueFieldID == fieldID
+                    && !autocompleteSuggestions.isEmpty
+            },
+            set: { isPresented in
+                if !isPresented && autocompleteFieldID == fieldID {
+                    if let ctx = autocompleteContext {
+                        dismissedAutocompleteTrigger = (fieldID: fieldID, triggerLocation: ctx.triggerLocation)
+                    }
+                    clearVariableAutocomplete(keepDismissed: true)
                 }
-                .onSubmit {
-                    activeFieldID = fieldID
+            }
+        )
+
+        Group {
+            if isMultilineTemplateField(field.wrappedValue.fieldKey) {
+                TextField("Template value", text: field.templateValue, axis: .vertical)
+                    .lineLimit(3...8)
+                    .textFieldStyle(.roundedBorder)
+                    .accessibilityLabel("\(TemplateField.label(for: field.wrappedValue.fieldKey)) template value")
+                    .focused($focusedTemplateValueFieldID, equals: fieldID)
+                    .onTapGesture {
+                        activeFieldID = fieldID
+                    }
+                    .onSubmit {
+                        activeFieldID = fieldID
+                    }
+            } else {
+                TextField("Template value", text: field.templateValue)
+                    .textFieldStyle(.roundedBorder)
+                    .accessibilityLabel("\(TemplateField.label(for: field.wrappedValue.fieldKey)) template value")
+                    .focused($focusedTemplateValueFieldID, equals: fieldID)
+                    .onTapGesture {
+                        activeFieldID = fieldID
+                    }
+                    .onSubmit {
+                        activeFieldID = fieldID
+                    }
+            }
+        }
+        .onChange(of: field.wrappedValue.templateValue) { _, newValue in
+            guard focusedTemplateValueFieldID == fieldID else { return }
+            updateVariableAutocomplete(for: fieldID, explicitText: newValue)
+        }
+        .instantPopover(isPresented: isPopoverPresented, arrowEdge: .bottom) {
+            TemplateVariableSuggestionsPopover(
+                suggestions: autocompleteSuggestions,
+                highlightedIndex: $autocompleteHighlightedIndex,
+                onSelect: { suggestion in
+                    acceptAutocompleteSuggestion(suggestion, for: fieldID)
                 }
+            )
+        }
+    }
+
+    private func updateVariableAutocomplete(
+        for fieldID: UUID,
+        explicitText: String? = nil,
+        explicitSelection: NSRange? = nil
+    ) {
+        guard focusedTemplateValueFieldID == fieldID,
+              let field = viewModel.editingTemplate.fields.first(where: { $0.id == fieldID }) else {
+            if autocompleteFieldID == fieldID {
+                clearVariableAutocomplete(keepDismissed: false)
+            }
+            return
+        }
+
+        let text = explicitText ?? field.templateValue
+        let selection: NSRange = {
+            if let explicitSelection {
+                return explicitSelection
+            }
+            if let editor = NSApp.keyWindow?.firstResponder as? NSTextView,
+               editor.string == text {
+                let range = editor.selectedRange()
+                fieldSelections[fieldID] = range
+                return range
+            }
+            return fieldSelections[fieldID] ?? NSRange(location: (text as NSString).length, length: 0)
+        }()
+
+        guard let context = TemplateVariableAutocomplete.context(in: text, selection: selection) else {
+            clearVariableAutocomplete(keepDismissed: false)
+            return
+        }
+
+        if let dismissed = dismissedAutocompleteTrigger,
+           dismissed.fieldID == fieldID,
+           dismissed.triggerLocation == context.triggerLocation {
+            clearVariableAutocomplete(keepDismissed: true)
+            return
+        }
+
+        let matches = TemplateVariableAutocomplete.suggestions(for: context.query, fieldKey: field.fieldKey)
+        guard !matches.isEmpty else {
+            clearVariableAutocomplete(keepDismissed: false)
+            return
+        }
+
+        let previouslyHighlightedVariable: String? = {
+            guard autocompleteFieldID == fieldID,
+                  autocompleteSuggestions.indices.contains(autocompleteHighlightedIndex) else {
+                return nil
+            }
+            return autocompleteSuggestions[autocompleteHighlightedIndex].variable
+        }()
+
+        autocompleteFieldID = fieldID
+        autocompleteContext = context
+        autocompleteSuggestions = matches
+        if let prev = previouslyHighlightedVariable,
+           let preservedIndex = matches.firstIndex(where: { $0.variable == prev }) {
+            autocompleteHighlightedIndex = preservedIndex
         } else {
-            TextField("Template value", text: field.templateValue)
-                .textFieldStyle(.roundedBorder)
-                .accessibilityLabel("\(TemplateField.label(for: field.wrappedValue.fieldKey)) template value")
-                .focused($focusedTemplateValueFieldID, equals: fieldID)
-                .onTapGesture {
-                    activeFieldID = fieldID
-                }
-                .onSubmit {
-                    activeFieldID = fieldID
-                }
+            autocompleteHighlightedIndex = 0
+        }
+    }
+
+    private func clearVariableAutocomplete(keepDismissed: Bool) {
+        autocompleteFieldID = nil
+        autocompleteContext = nil
+        autocompleteSuggestions = []
+        autocompleteHighlightedIndex = 0
+        if !keepDismissed {
+            dismissedAutocompleteTrigger = nil
+        }
+    }
+
+    private func moveAutocompleteHighlight(by delta: Int) {
+        guard !autocompleteSuggestions.isEmpty else { return }
+        let count = autocompleteSuggestions.count
+        autocompleteHighlightedIndex = (autocompleteHighlightedIndex + delta + count) % count
+    }
+
+    private func acceptAutocompleteSuggestion(_ suggestion: VariableDefinition, for fieldID: UUID) {
+        guard let context = autocompleteContext,
+              let index = viewModel.editingTemplate.fields.firstIndex(where: { $0.id == fieldID }) else {
+            clearVariableAutocomplete(keepDismissed: false)
+            return
+        }
+
+        let currentText = viewModel.editingTemplate.fields[index].templateValue
+        let (updated, newSelection) = TemplateVariableAutocomplete.applying(
+            suggestion.variable,
+            to: currentText,
+            context: context
+        )
+        clearVariableAutocomplete(keepDismissed: false)
+        viewModel.editingTemplate.fields[index].templateValue = updated
+        fieldSelections[fieldID] = newSelection
+
+        DispatchQueue.main.async {
+            guard focusedTemplateValueFieldID == fieldID,
+                  let editor = NSApp.keyWindow?.firstResponder as? NSTextView,
+                  editor.string == updated else {
+                return
+            }
+            editor.selectedRange = newSelection
+        }
+    }
+
+    private func handleAutocompleteKeyDown(_ event: NSEvent) -> NSEvent? {
+        guard let fieldID = autocompleteFieldID,
+              focusedTemplateValueFieldID == fieldID,
+              !autocompleteSuggestions.isEmpty,
+              event.modifierFlags.intersection([.command, .control, .option]).isEmpty else {
+            return event
+        }
+
+        switch event.keyCode {
+        case 125: // Down arrow
+            moveAutocompleteHighlight(by: 1)
+            return nil
+        case 126: // Up arrow
+            moveAutocompleteHighlight(by: -1)
+            return nil
+        case 36, 76, 48: // Return, Keypad Enter, Tab
+            let index = min(max(0, autocompleteHighlightedIndex), autocompleteSuggestions.count - 1)
+            acceptAutocompleteSuggestion(autocompleteSuggestions[index], for: fieldID)
+            return nil
+        case 53: // Escape
+            if let ctx = autocompleteContext {
+                dismissedAutocompleteTrigger = (fieldID: fieldID, triggerLocation: ctx.triggerLocation)
+            }
+            clearVariableAutocomplete(keepDismissed: true)
+            return nil
+        default:
+            return event
         }
     }
 
