@@ -840,6 +840,8 @@ nonisolated private func makeMaskAdjustment(corr: [String: Any], name: String, a
             .flatMap { $0.isFinite ? min(max($0, 0), 0.02) : nil }
         let promptPoints = (aaphotoMaskField(corr, "AIMaskPrompts") as? String)
             .flatMap(AIMaskPromptPoint.decode)
+        let promptBox = (aaphotoMaskField(corr, "AIMaskBox") as? String)
+            .flatMap(AIMaskPromptBox.decode)
         let selectionSize = (aaphotoMaskField(corr, "AIMaskSize") as? String)
             .flatMap(AIMaskSelectionSize.init(rawValue:))
         return AIMaskGeometry(
@@ -853,6 +855,7 @@ nonisolated private func makeMaskAdjustment(corr: [String: Any], name: String, a
             whitePoint: whitePoint,
             blurRadius: blurRadius,
             promptPoints: promptPoints,
+            promptBox: promptBox,
             selectionSize: selectionSize
         )
     }()
@@ -1211,6 +1214,9 @@ nonisolated private func encodeMaskAppPrivateFields(_ mask: MaskAdjustment) -> [
         }
         if let points = aiMask.promptPoints, !points.isEmpty {
             appPrivateFields.append(("AIMaskPrompts", AIMaskPromptPoint.encode(points)))
+        }
+        if let box = aiMask.promptBox {
+            appPrivateFields.append(("AIMaskBox", box.encoded()))
         }
         if let size = aiMask.selectionSize, size != .automatic {
             appPrivateFields.append(("AIMaskSize", size.rawValue))

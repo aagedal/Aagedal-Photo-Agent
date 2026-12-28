@@ -13,6 +13,9 @@ nonisolated enum AIMaskGeneratorError: LocalizedError {
     case couldNotGenerateMask
     case couldNotEncodeMask
     case samModelUnavailable
+    case subjectModelUnavailable
+    case skyModelUnavailable
+    case noSkyFound
 
     var errorDescription: String? {
         switch self {
@@ -33,7 +36,13 @@ nonisolated enum AIMaskGeneratorError: LocalizedError {
         case .couldNotEncodeMask:
             return "Photo Agent could not store the generated mask."
         case .samModelUnavailable:
-            return "The SAM 2.1 models aren't downloaded. Download them in Settings › Develop Sliders, or switch the AI mask engine back to Vision."
+            return "The Object Selection model (SAM 2.1 Large) isn't downloaded. Download it in Settings › Develop › Masking Models."
+        case .subjectModelUnavailable:
+            return "The Subject & Background model (BiRefNet Lite) isn't downloaded. Download it in Settings › Develop › Masking Models."
+        case .skyModelUnavailable:
+            return "The Sky model isn't downloaded. Download it in Settings › Develop › Masking Models to use one-click Sky masking."
+        case .noSkyFound:
+            return "No sky was detected in this image."
         }
     }
 }
@@ -50,22 +59,139 @@ nonisolated enum AIMaskGenerator {
     private static let maximumMaskDimension = 1024
     nonisolated static let ciContext = CIContext(options: [.cacheIntermediates: false])
 
-    /// Regenerates a matte from an ordered list of clicks in the image's (display) frame. The first
-    /// point must be positive. One point is ordinary click-to-select; SAM takes every point in one
-    /// prompt, while Vision and Face combine the region under each point in click order (add =
-    /// union, subtract = removal), since their models cannot be steered by extra points.
+    /// One-click photo-editor mask generation (`subject`, `background`, `sky`) that requires no
+    /// canvas click. Uses downloaded Core ML models when available and falls back to Apple Vision
+    /// for Subject/Background when BiRefNet Lite is not installed.
+    static func generateOneClick(
+        from image: CIImage,
+        sourceOrientation: Int,
+        target: AIMaskTarget
+    ) throws -> GeneratedAIMask {
+        let extent = image.extent
+        guard extent.width > 0, extent.height > 0, extent.width.isFinite, extent.height.isFinite else {
+            throw AIMaskGeneratorError.couldNotGenerateMask
+        }
+        let scale = min(1, CGFloat(maximumMaskDimension) / max(extent.width, extent.height))
+        let width = max(1, Int((extent.width * scale).rounded()))
+        let height = max(1, Int((extent.height * scale).rounded()))
+        let orientation = min(max(sourceOrientation, 1), 8)
+
+        let bytes: [UInt8]
+        switch target {
+        case .subject, .background:
+            let invert = target == .background
+            if AIMaskModelStore.isInstalled(.subject) {
+                let alpha = try BiRefNetSegmenter.shared.predictSubjectAlpha(for: image)
+                let resampled = AIMaskImageTensor.resampleBilinear(
+                    plane: alpha,
+                    side: BiRefNetSegmenter.inputSide,
+                    width: width,
+                    height: height
+                )
+                bytes = resampled.map { value in
+                    let coverage = invert ? (1 - value) : value
+                    return UInt8((min(max(coverage, 0), 1) * 255).rounded())
+                }
+            } else {
+                bytes = try visionSubjectBytes(from: image, width: width, height: height, invert: invert)
+            }
+        case .sky:
+            let skyProb = try SkySegmenter.shared.predictSkyProbability(for: image)
+            let upsampled = AIMaskImageTensor.resampleBilinear(
+                plane: skyProb,
+                side: SkySegmenter.inputSide,
+                width: width,
+                height: height
+            )
+            let radius = max(6, min(14, max(width, height) / 76))
+            let refined = AIMaskGuidedFilter.refine(
+                mask: upsampled,
+                guideImage: image,
+                width: width,
+                height: height,
+                radius: radius,
+                epsilon: 1.5e-4
+            )
+            bytes = refined.map { UInt8((min(max($0, 0), 1) * 255).rounded()) }
+        default:
+            throw AIMaskGeneratorError.couldNotGenerateMask
+        }
+
+        guard bytes.contains(where: { $0 >= 128 }) else {
+            throw target == .sky ? AIMaskGeneratorError.noSkyFound : AIMaskGeneratorError.noForegroundInstances
+        }
+        if isEffectivelyFullFrameMask(bytes) {
+            throw AIMaskGeneratorError.selectionCoversEntireImage
+        }
+        guard let pngData = encodeGrayscalePNG(bytes: bytes, width: width, height: height),
+              pngData.count <= 2_000_000
+        else { throw AIMaskGeneratorError.couldNotEncodeMask }
+
+        return GeneratedAIMask(raster: AIMaskGeometry(
+            width: width,
+            height: height,
+            pngData: pngData,
+            sourceOrientation: orientation,
+            displayOrientation: orientation,
+            target: target
+        ))
+    }
+
+    /// Zero-download Vision fallback for one-click Subject and Background masks.
+    private static func visionSubjectBytes(
+        from image: CIImage,
+        width: Int,
+        height: Int,
+        invert: Bool
+    ) throws -> [UInt8] {
+        let handler = VNImageRequestHandler(ciImage: image, orientation: .up)
+        let request = VNGenerateForegroundInstanceMaskRequest()
+        try handler.perform([request])
+        guard let observation = request.results?.first else {
+            throw AIMaskGeneratorError.noForegroundInstances
+        }
+        var foregroundInstances = observation.allInstances
+        foregroundInstances.remove(0)
+        guard !foregroundInstances.isEmpty else {
+            throw AIMaskGeneratorError.noForegroundInstances
+        }
+        let mask = try observation.generateScaledMaskForImage(
+            forInstances: foregroundInstances,
+            from: handler
+        )
+        guard var bytes = rasterBytes(of: mask, width: width, height: height) else {
+            throw AIMaskGeneratorError.couldNotGenerateMask
+        }
+        if isEffectivelyFullFrameMask(bytes) {
+            throw AIMaskGeneratorError.selectionCoversEntireImage
+        }
+        if invert {
+            for index in bytes.indices {
+                bytes[index] = 255 - bytes[index]
+            }
+        }
+        return bytes
+    }
+
+    /// Regenerates a matte from an ordered list of clicks and/or a user-drawn prompt box in the
+    /// image's (display) frame. SAM 2.1 Large takes points and/or boxes in one prompt and snaps
+    /// edges with an Oklab Guided Filter; Vision combines the region under each click in order.
     static func generate(
         from image: CIImage,
         points: [AIMaskPromptPoint],
+        box: AIMaskPromptBox? = nil,
         sourceOrientation: Int,
         target: AIMaskTarget = .automatic,
         engine: AIMaskEngine = .vision,
         size: AIMaskSelectionSize = .automatic
     ) throws -> GeneratedAIMask {
+        if target.isOneClick {
+            return try generateOneClick(from: image, sourceOrientation: sourceOrientation, target: target)
+        }
         let points = points.prefix(AIMaskPromptPoint.maximumCount).map {
             AIMaskPromptPoint(x: min(max($0.x, 0), 1), y: min(max($0.y, 0), 1), isPositive: $0.isPositive)
         }
-        guard let first = points.first, first.isPositive else {
+        guard box != nil || points.first?.isPositive == true else {
             throw AIMaskGeneratorError.couldNotGenerateMask
         }
 
@@ -74,11 +200,12 @@ nonisolated enum AIMaskGenerator {
             generated = try generateWithSAM(
                 from: image,
                 points: points,
+                box: box,
                 sourceOrientation: sourceOrientation,
                 target: target,
                 size: size
             )
-        } else if points.count == 1 {
+        } else if let first = points.first, points.count == 1 {
             generated = try generate(
                 from: image,
                 displayPoint: CGPoint(x: first.x, y: first.y),
@@ -86,15 +213,27 @@ nonisolated enum AIMaskGenerator {
                 target: target,
                 engine: .vision
             )
-        } else {
+        } else if !points.isEmpty {
             generated = try generateCombined(
                 from: image,
                 points: points,
                 sourceOrientation: sourceOrientation,
                 target: target
             )
+        } else if let box {
+            // Vision cannot take a box prompt directly; sample the box centre as a fallback click.
+            generated = try generate(
+                from: image,
+                displayPoint: CGPoint(x: box.rect.midX, y: box.rect.midY),
+                sourceOrientation: sourceOrientation,
+                target: target,
+                engine: .vision
+            )
+        } else {
+            throw AIMaskGeneratorError.couldNotGenerateMask
         }
-        generated.raster.promptPoints = points
+        generated.raster.promptPoints = points.isEmpty ? nil : points
+        generated.raster.promptBox = box
         return generated
     }
 
@@ -125,6 +264,7 @@ nonisolated enum AIMaskGenerator {
             return try generateWithSAM(
                 from: image,
                 points: [AIMaskPromptPoint(x: point.x, y: point.y, isPositive: true)],
+                box: nil,
                 sourceOrientation: sourceOrientation,
                 target: target,
                 size: .automatic
@@ -185,14 +325,12 @@ nonisolated enum AIMaskGenerator {
         throw AIMaskGeneratorError.noForegroundInstances
     }
 
-    /// SAM 2.1 click-to-select. SAM segments whatever is under the click (background objects,
-    /// sky, a single garment), which also makes a lone click ambiguous between part and whole: a
-    /// click on a skirt scores the skirt above the person. When a Vision instance (person first,
-    /// then generic foreground) contains the click, its bounds become a box prompt, so SAM returns
-    /// the whole subject with its own edges. Anything Vision does not see uses the bare point.
+    /// SAM 2.1 Large click or drag-box selection, refined with an Oklab color Guided Filter so
+    /// the 256×256 decoder output snaps cleanly onto the photo's real edges without halos.
     private static func generateWithSAM(
         from image: CIImage,
         points: [AIMaskPromptPoint],
+        box: AIMaskPromptBox?,
         sourceOrientation: Int,
         target: AIMaskTarget,
         size: AIMaskSelectionSize
@@ -201,17 +339,33 @@ nonisolated enum AIMaskGenerator {
         guard extent.width > 0, extent.height > 0 else {
             throw AIMaskGeneratorError.couldNotGenerateMask
         }
-        let logits = try accumulatedSAMLogits(for: image, points: points, target: target, size: size)
+        let logits = try accumulatedSAMLogits(
+            for: image,
+            points: points,
+            box: box,
+            target: target,
+            size: size
+        )
 
         let scale = min(1, CGFloat(maximumMaskDimension) / max(extent.width, extent.height))
         let width = max(1, Int((extent.width * scale).rounded()))
         let height = max(1, Int((extent.height * scale).rounded()))
-        let bytes = upsampledSAMMatte(
+        let coarse = upsampledSAMMatteFloat(
             logits: logits,
             side: SAM2LowResolutionMask.side,
             width: width,
             height: height
         )
+        let radius = max(4, min(10, max(width, height) / 110))
+        let refined = AIMaskGuidedFilter.refine(
+            mask: coarse,
+            guideImage: image,
+            width: width,
+            height: height,
+            radius: radius,
+            epsilon: 2e-4
+        )
+        let bytes = refined.map { UInt8((min(max($0, 0), 1) * 255).rounded()) }
         guard bytes.contains(where: { $0 >= 128 }) else {
             throw AIMaskGeneratorError.noInstanceAtPoint
         }
@@ -230,35 +384,40 @@ nonisolated enum AIMaskGenerator {
             sourceOrientation: orientation,
             displayOrientation: orientation,
             target: target,
+            promptPoints: points.isEmpty ? nil : points,
+            promptBox: box,
             selectionSize: size == .automatic ? nil : size
         ))
     }
 
-    /// The box prompt that steers SAM toward whole subjects: one box per positive click (exclusions
-    /// never widen it) from the Vision instance under it, person first, then generic foreground.
-    /// The prompt box is their union, so added clicks on other parts of the subject — or on
-    /// another subject — are not cut off by the first click's box. A click Vision does not see
-    /// drops the box entirely. Vision runs once per image and model (`VisionInstanceIndexCache`).
+    /// Resolves the box prompt for SAM: an explicit user-drawn box always wins; Object mode uses
+    /// bare points so SAM can freely segment any clicked object or part without Vision forcing a
+    /// whole-subject box; Person/Auto only assist with Vision's box on Auto-sized point clicks.
     private static func samPromptBox(
         for image: CIImage,
         points: [AIMaskPromptPoint],
-        target: AIMaskTarget
+        userBox: AIMaskPromptBox?,
+        target: AIMaskTarget,
+        size: AIMaskSelectionSize
     ) throws -> CGRect? {
+        if let userBox { return userBox.rect }
+        // In Object mode or when the user explicitly chose Small/Medium/Large, let SAM's own
+        // multi-scale proposals answer the point prompt instead of overriding with a Vision box.
+        guard target != .object, size == .automatic else { return nil }
+
         let positives = points.filter(\.isPositive).map { CGPoint(x: $0.x, y: $0.y) }
+        guard !positives.isEmpty else { return nil }
         var boxes = [CGRect?](repeating: nil, count: positives.count)
-        if target != .object {
-            do {
-                let people = try VisionInstanceIndexCache.shared.index(for: image, model: .person)
-                boxes = positives.map(people.promptBox(at:))
-            } catch {
-                if target == .person { throw error }
-            }
-            if target == .person, boxes.contains(where: { $0 == nil }) {
-                throw AIMaskGeneratorError.noInstanceAtPoint
-            }
+        do {
+            let people = try VisionInstanceIndexCache.shared.index(for: image, model: .person)
+            boxes = positives.map(people.promptBox(at:))
+        } catch {
+            if target == .person { throw error }
+        }
+        if target == .person, boxes.contains(where: { $0 == nil }) {
+            throw AIMaskGeneratorError.noInstanceAtPoint
         }
         if target != .person, boxes.contains(where: { $0 == nil }),
-           // Best effort only: a failed or full-frame foreground pass just means bare points.
            let foreground = try? VisionInstanceIndexCache.shared.index(for: image, model: .foreground) {
             for index in boxes.indices where boxes[index] == nil {
                 boxes[index] = foreground.promptBox(at: positives[index])
@@ -268,36 +427,69 @@ nonisolated enum AIMaskGenerator {
     }
 
     /// SAM's answer to a growing point list is not monotonic: re-predicting from all points can
-    /// drop areas an earlier click had. Like Photoshop's add/subtract selection, each click is
-    /// therefore combined with the result before it: SAM's (cleaned) answer for the points so far
-    /// is unioned in for an Add click and intersected for a Subtract click, so adding never
-    /// shrinks the selection and subtracting never grows it. Results per prefix are cached, so a
-    /// new click or a drag update costs one decoder run.
+    /// drop areas an earlier click had. Each click is combined with the result before it (union
+    /// for Add, intersection for Subtract). When prompted by a box alone, SAM runs once for the
+    /// box and subsequent points refine from that base.
     private static func accumulatedSAMLogits(
         for image: CIImage,
         points: [AIMaskPromptPoint],
+        box: AIMaskPromptBox?,
         target: AIMaskTarget,
         size: AIMaskSelectionSize
     ) throws -> [Float] {
         var accumulated: [Float]?
-        for count in 1...points.count {
-            let prefix = Array(points.prefix(count))
-            if let cached = SAMAccumulationCache.shared.logits(for: image, points: prefix, target: target, size: size) {
+
+        if let box {
+            if let cached = SAMAccumulationCache.shared.logits(
+                for: image, points: [], box: box, target: target, size: size
+            ) {
                 accumulated = cached
-                continue
+            } else {
+                let base = SAM2MatteCleanup.cleaned(
+                    try SAM2Segmenter.shared
+                        .segment(image: image, points: [], box: box.rect)
+                        .candidate(for: size)
+                        .logits,
+                    points: [],
+                    box: box.rect
+                )
+                SAMAccumulationCache.shared.store(
+                    base, for: image, points: [], box: box, target: target, size: size
+                )
+                accumulated = base
             }
-            let promptBox = try samPromptBox(for: image, points: prefix, target: target)
-            let step = SAM2MatteCleanup.cleaned(
-                try SAM2Segmenter.shared
-                    .segment(image: image, points: prefix, box: promptBox)
-                    .candidate(for: size)
-                    .logits,
-                points: prefix
-            )
-            let combined = accumulated.map { combineSAMStep($0, step, isPositive: prefix[count - 1].isPositive) } ?? step
-            SAMAccumulationCache.shared.store(combined, for: image, points: prefix, target: target, size: size)
-            accumulated = combined
         }
+
+        if !points.isEmpty {
+            for count in 1...points.count {
+                let prefix = Array(points.prefix(count))
+                if let cached = SAMAccumulationCache.shared.logits(
+                    for: image, points: prefix, box: box, target: target, size: size
+                ) {
+                    accumulated = cached
+                    continue
+                }
+                let promptBox = try samPromptBox(
+                    for: image, points: prefix, userBox: box, target: target, size: size
+                )
+                let step = SAM2MatteCleanup.cleaned(
+                    try SAM2Segmenter.shared
+                        .segment(image: image, points: prefix, box: promptBox)
+                        .candidate(for: size)
+                        .logits,
+                    points: prefix,
+                    box: promptBox
+                )
+                let combined = accumulated.map {
+                    combineSAMStep($0, step, isPositive: prefix[count - 1].isPositive)
+                } ?? step
+                SAMAccumulationCache.shared.store(
+                    combined, for: image, points: prefix, box: box, target: target, size: size
+                )
+                accumulated = combined
+            }
+        }
+
         guard let accumulated else { throw AIMaskGeneratorError.couldNotGenerateMask }
         return accumulated
     }
@@ -308,34 +500,36 @@ nonisolated enum AIMaskGenerator {
         return isPositive ? zip(previous, step).map(max) : zip(previous, step).map(min)
     }
 
-    /// Loads SAM and analyses `image` (encoder plus the Vision passes that steer it) in advance, so
-    /// the first click and a live drag preview only pay for SAM's fast decoder. Errors are left
-    /// for the real generation to report.
+    /// Loads SAM and encodes `image` in advance, so the first click or box drag only pays for
+    /// SAM's fast decoder. Errors are left for the real generation to report.
     static func prewarmSAM(for image: CIImage, target: AIMaskTarget) {
-        guard target != .face else { return }
+        guard !target.isOneClick, target != .face, SAM2ModelStore.isInstalled else { return }
         try? SAM2Segmenter.shared.prewarm(image: image)
-        if target != .object {
+        if target == .person || target == .automatic {
             _ = try? VisionInstanceIndexCache.shared.index(for: image, model: .person)
         }
-        if target != .person {
+        if target == .automatic {
             _ = try? VisionInstanceIndexCache.shared.index(for: image, model: .foreground)
         }
     }
 
-    /// A translucent overlay of the mask SAM would produce for `points`, for live feedback while
-    /// the user drags a click around. It skips the full-resolution raster and PNG encode, and
-    /// assumes `prewarmSAM` (or an earlier click) already paid for the encoder and Vision.
+    /// A translucent overlay of the mask SAM would produce for `points` / `box`, for live feedback
+    /// while the user drags a click or box. Skips the Guided Filter and PNG encode to stay fast.
     static func previewWithSAM(
         from image: CIImage,
         points: [AIMaskPromptPoint],
+        box: AIMaskPromptBox? = nil,
         target: AIMaskTarget,
         size: AIMaskSelectionSize
     ) throws -> AIMaskPreview {
         let extent = image.extent
-        guard extent.width > 0, extent.height > 0, points.first?.isPositive == true else {
+        guard extent.width > 0, extent.height > 0,
+              box != nil || points.first?.isPositive == true else {
             throw AIMaskGeneratorError.couldNotGenerateMask
         }
-        let logits = try accumulatedSAMLogits(for: image, points: points, target: target, size: size)
+        let logits = try accumulatedSAMLogits(
+            for: image, points: points, box: box, target: target, size: size
+        )
         let scale = CGFloat(AIMaskPreview.longEdge) / max(extent.width, extent.height)
         let width = max(1, Int((extent.width * scale).rounded()))
         let height = max(1, Int((extent.height * scale).rounded()))
@@ -514,12 +708,9 @@ nonisolated enum AIMaskGenerator {
         return union
     }
 
-    /// Bilinearly resamples SAM's square logit grid (which spans the whole, stretched image) to the
-    /// mask raster, then thresholds at logit 0 like SAM itself, with a narrow linear band across
-    /// [-1, 1] so edges stay anti-aliased. (A plain sigmoid turns SAM's low-confidence regions
-    /// into a wide grey haze.) Pixel centres are aligned as in SAM's `align_corners=False`
-    /// upsampling. Rows are top to bottom on both sides. Internal for focused coordinate tests.
-    static func upsampledSAMMatte(logits: [Float], side: Int, width: Int, height: Int) -> [UInt8] {
+    /// Bilinearly resamples SAM's square logit grid (which spans the whole, stretched image) to
+    /// `[0, 1]` coverage values, thresholding at logit 0 across a narrow `[-1, 1]` anti-alias band.
+    static func upsampledSAMMatteFloat(logits: [Float], side: Int, width: Int, height: Int) -> [Float] {
         guard side > 0, logits.count >= side * side, width > 0, height > 0 else { return [] }
 
         func taps(_ count: Int) -> [(Int, Int, Float)] {
@@ -534,7 +725,7 @@ nonisolated enum AIMaskGenerator {
         let columns = taps(width)
         let rows = taps(height)
 
-        var bytes = [UInt8](repeating: 0, count: width * height)
+        var values = [Float](repeating: 0, count: width * height)
         for y in 0..<height {
             let (top, bottom, fy) = rows[y]
             let topRow = top * side
@@ -544,11 +735,16 @@ nonisolated enum AIMaskGenerator {
                 let upper = logits[topRow + left] * (1 - fx) + logits[topRow + right] * fx
                 let lower = logits[bottomRow + left] * (1 - fx) + logits[bottomRow + right] * fx
                 let logit = upper * (1 - fy) + lower * fy
-                let coverage = min(max((logit + 1) * 0.5, 0), 1)
-                bytes[y * width + x] = UInt8((coverage * 255).rounded())
+                values[y * width + x] = min(max((logit + 1) * 0.5, 0), 1)
             }
         }
-        return bytes
+        return values
+    }
+
+    /// Bilinearly resamples SAM's square logit grid to 8-bit grayscale coverage.
+    static func upsampledSAMMatte(logits: [Float], side: Int, width: Int, height: Int) -> [UInt8] {
+        upsampledSAMMatteFloat(logits: logits, side: side, width: width, height: height)
+            .map { UInt8(($0 * 255).rounded()) }
     }
 
     /// Top-left normalized bounds of a Vision matte's covered pixels (coverage ≥ 0.5).

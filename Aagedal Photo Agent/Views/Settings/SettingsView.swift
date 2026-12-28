@@ -38,8 +38,7 @@ struct SettingsView: View {
     @State private var variableListSeparators: VariableListSeparatorSettings = VariableListSeparatorSettingsStore.load()
     @State private var ftpViewModel = FTPViewModel()
     @AppStorage(UserDefaultsKeys.ftpAlwaysRenderRAW) private var ftpAlwaysRenderRAW = true
-    @AppStorage(UserDefaultsKeys.aiMaskEngine) private var aiMaskEngine: AIMaskEngine = .vision
-    @State private var samModels = SAM2ModelManager.shared
+    @State private var aiMaskModels = AIMaskModelManager.shared
     @AppStorage(UserDefaultsKeys.knownPeopleRetainUpgradeSources) private var retainKnownPeopleUpgradeSources = false
     @State private var templateViewModel: TemplateViewModel
     @State private var developTemplateViewModel: DevelopTemplateViewModel
@@ -123,6 +122,23 @@ struct SettingsView: View {
         }
     }
 
+    enum DevelopSettingsSubtab: String, CaseIterable, Identifiable {
+        case sliders
+        case maskingModels
+
+        var id: String { rawValue }
+        var title: String {
+            switch self {
+            case .sliders: "Sliders"
+            case .maskingModels: "Masking Models"
+            }
+        }
+    }
+
+    @State private var developSubtab: DevelopSettingsSubtab = .sliders
+    @State private var draggingDevelopSection: DevelopPanelSection?
+    @State private var developDropInsertion: DevelopSectionDropInsertion?
+    @State private var developRowHeights: [DevelopPanelSection: CGFloat] = [:]
     @State private var metadataSubtab: MetadataSettingsSubtab = .general
     @State private var keywordsSubtab: KeywordsSettingsSubtab = .structured
 
@@ -229,7 +245,7 @@ struct SettingsView: View {
             case .descriptionAssistant: return "Description Assistant"
             case .descriptionModels: return "Description Models"
             case .rawDecoding: return "RAW Decoding"
-            case .developControls: return "Develop Sliders"
+            case .developControls: return "Develop"
             case .metadata: return "Metadata"
             case .keywordLists: return "Keywords"
             case .structuredPersonShown: return "Structured Person Shown"
@@ -259,7 +275,8 @@ struct SettingsView: View {
             case .transcription: ["Transcription provider", "Apple Speech", "Speech language", "Voice memo", "Whisper model", "Download models", "Remove Downloaded Model", "Custom FFmpeg Whisper", "Transcription language", "Translate speech into English", "Request GPU acceleration"]
             case .descriptionAssistant: ["AI caption", "Local language model", "Description generation", "Description Model", "Provider", "Installed model", "Description Presets", "Preset name", "Model setup", "GPU acceleration"]
             case .descriptionModels: ["Download models", "Local language model", "GGUF", "MLX folder", "Models Already on This Mac", "Remove Downloaded Model"] + DescriptionAssistantDownloadModel.allCases.map(\.title)
-            case .developControls: ["Develop Controls", "AI Mask Engine", "SAM 2.1", "Segment Anything", "Exposure", "White balance", "Crop", "Show All", "Reset Order"] + DevelopPanelSection.allCases.map(\.title) + DevelopSlider.allCases.map(\.displayName)
+            case .developControls:
+                Self.developSlidersSubtabTerms + (AIMaskEngine.samExperimentEnabled ? Self.developMaskingModelsSubtabTerms : [])
             case .metadata: ["Multi-Select Behavior", "Visible and required fields", "Write Behavior", "Simple", "Professional", "Custom", "Standard Images", "RAW Images", "XMP sidecars", "C2PA-Protected Images", "Variable Processing", "Initials", "List Variable Separators", "Separator", "Before last item", "Title After", "Conditional Prefixes", "Conditional Suffixes", "Prefix", "Suffix", "Reverse Geocoding", "Place-name language", "Work offline", "Metadata Fields", "Headline minimum length", "Description minimum length", "Reset Layout to Defaults"] + MetadataFieldID.userSelectable.map(\.displayName) + StructuredEditorialSection.allCases.map(\.displayName)
             case .keywordLists: Self.structuredKeywordsSubtabTerms + Self.approvedKeywordsSubtabTerms + Self.backupKeywordsSubtabTerms
             case .structuredPersonShown: ["Structured Person Shown", "Person Shown", "Title", "Add category names as keywords", "Alternate spellings", "Related keywords", "Import File", "Clear"]
@@ -393,6 +410,36 @@ struct SettingsView: View {
             "Restore from Backup",
             "Backup"
         ]
+
+        private static let developSlidersSubtabTerms: [String] = [
+            "Sliders", "Develop Controls", "Develop Sliders", "Exposure", "White balance", "Crop",
+            "Show All", "Reset Order",
+        ] + DevelopPanelSection.allCases.map(\.title) + DevelopSlider.allCases.map(\.displayName)
+
+        private static let developMaskingModelsSubtabTerms: [String] = [
+            "Masking Models", "AI Mask Models", "AI Mask Engine", "SAM 2.1", "SAM 2.1 Large",
+            "Segment Anything", "BiRefNet", "BiRefNet Lite", "SkySeg", "Subject & Background",
+            "Sky", "Object Selection", "Download All", "Remove All",
+        ]
+
+        static func recommendedDevelopSubtab(for query: String) -> DevelopSettingsSubtab {
+            guard AIMaskEngine.samExperimentEnabled else { return .sliders }
+            let tokens = normalizedQueryTokens(query, ignoring: ["develop"])
+            guard !tokens.isEmpty else { return .sliders }
+            let maskingScore = tokens.filter { token in
+                developMaskingModelsSubtabTerms.contains { $0.localizedStandardContains(token) }
+            }.count
+            let slidersScore = tokens.filter { token in
+                developSlidersSubtabTerms.contains { $0.localizedStandardContains(token) }
+            }.count
+            if maskingScore == tokens.count && maskingScore > slidersScore {
+                return .maskingModels
+            }
+            if maskingScore > slidersScore {
+                return .maskingModels
+            }
+            return .sliders
+        }
 
         static func recommendedMetadataSubtab(for query: String) -> MetadataSettingsSubtab {
             let tokens = normalizedQueryTokens(query, ignoring: ["metadata"])
@@ -777,21 +824,97 @@ struct SettingsView: View {
         .padding()
     }
 
-    // MARK: - Develop Sliders Tab
+    // MARK: - Develop Tab
 
     @ViewBuilder
     private var developControlsTab: some View {
+        VStack(spacing: 0) {
+            if AIMaskEngine.samExperimentEnabled {
+                HStack {
+                    Spacer()
+                    Picker("Develop Settings", selection: $developSubtab) {
+                        ForEach(DevelopSettingsSubtab.allCases) { subtab in
+                            Text(subtab.title).tag(subtab)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .frame(width: 300)
+                    Spacer()
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 10)
+
+                Divider()
+            }
+
+            switch AIMaskEngine.samExperimentEnabled ? developSubtab : .sliders {
+            case .sliders:
+                developSlidersForm
+            case .maskingModels:
+                developMaskingModelsForm
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var developSlidersForm: some View {
         Form {
             Section("Develop Controls") {
-                Text("Arrange the Global Develop sections and choose which optional controls they contain. Expand a section to edit individual controls. Exposure, white balance, and Crop always remain available.")
+                Text("Arrange the Global Develop sections and choose which optional controls they contain. Drag rows or use the move buttons to reorder, and expand a section to edit individual controls. Exposure, white balance, and Crop always remain available.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
 
+                let orderedSections = settingsViewModel.developSectionOrder
                 ForEach(
-                    Array(settingsViewModel.developSectionOrder.enumerated()),
+                    Array(orderedSections.enumerated()),
                     id: \.element
                 ) { index, section in
                     developControlsRow(section, at: index)
+                        .opacity(draggingDevelopSection == section ? 0.45 : 1)
+                        .background(
+                            GeometryReader { geo in
+                                Color.clear
+                                    .onAppear { developRowHeights[section] = geo.size.height }
+                                    .onChange(of: geo.size.height) { _, newHeight in
+                                        developRowHeights[section] = newHeight
+                                    }
+                            }
+                        )
+                        .overlay(alignment: .top) {
+                            if developDropInsertion == DevelopSectionDropInsertion(target: section, edge: .above) {
+                                DevelopSectionInsertionIndicator()
+                                    .offset(y: -4)
+                            }
+                        }
+                        .overlay(alignment: .bottom) {
+                            if developDropInsertion == DevelopSectionDropInsertion(target: section, edge: .below) {
+                                DevelopSectionInsertionIndicator()
+                                    .offset(y: 4)
+                            }
+                        }
+                        .onDrag {
+                            draggingDevelopSection = section
+                            return NSItemProvider(object: section.rawValue as NSString)
+                        }
+                        .onDrop(
+                            of: [.plainText],
+                            delegate: DevelopSectionDropDelegate(
+                                targetSection: section,
+                                rowHeight: developRowHeights[section] ?? 28,
+                                orderedSections: orderedSections,
+                                draggingSection: $draggingDevelopSection,
+                                dropInsertion: $developDropInsertion,
+                                onCommitMove: { source, insertion in
+                                    switch insertion.edge {
+                                    case .above:
+                                        settingsViewModel.moveDevelopSection(source, before: insertion.target)
+                                    case .below:
+                                        settingsViewModel.moveDevelopSection(source, after: insertion.target)
+                                    }
+                                }
+                            )
+                        )
                 }
 
                 HStack {
@@ -809,68 +932,103 @@ struct SettingsView: View {
                     )
                 }
             }
-
-            if AIMaskEngine.samExperimentEnabled {
-                aiMaskEngineSection
+        }
+        .formStyle(.grouped)
+        .padding()
+        .onContinuousHover { phase in
+            if case .active = phase, NSEvent.pressedMouseButtons == 0,
+               draggingDevelopSection != nil || developDropInsertion != nil {
+                draggingDevelopSection = nil
+                developDropInsertion = nil
             }
+        }
+        .onDisappear {
+            draggingDevelopSection = nil
+            developDropInsertion = nil
+        }
+    }
+
+    @ViewBuilder
+    private var developMaskingModelsForm: some View {
+        Form {
+            aiMaskEngineSection
         }
         .formStyle(.grouped)
         .padding()
     }
 
     private var aiMaskEngineSection: some View {
-        Section("AI Mask Engine (Experimental)") {
-            Text("Compare Apple Vision with Meta's Segment Anything 2.1 for click-to-select AI masks. SAM can select any object under the click, including background objects. Saved masks are stored the same way whichever engine made them.")
+        Section("AI Mask Models") {
+            Text("Apple Vision is built in for Subject, Background, Person, and Object masks. Download these optional open-source Core ML models on demand for high-resolution hair edges, one-click Sky masking, and click/drag-box Object selection. Saved masks are engine-agnostic.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
 
-            Picker("Engine", selection: $aiMaskEngine) {
-                ForEach(AIMaskEngine.allCases, id: \.self) { engine in
-                    Text(engine.title).tag(engine)
-                }
-            }
-            .pickerStyle(.segmented)
-
-            switch samModels.state {
-            case .notInstalled:
-                LabeledContent("SAM 2.1 Small") {
-                    Button("Download (\(samModels.downloadSizeText))") { samModels.download() }
-                }
-            case .downloading(let fraction):
-                LabeledContent("SAM 2.1 Small") {
-                    HStack {
-                        ProgressView(value: fraction).frame(width: 140)
-                        Button("Cancel") { samModels.cancel() }
-                    }
-                }
-            case .installed:
-                LabeledContent("SAM 2.1 Small") {
-                    HStack {
-                        Label("Installed", systemImage: "checkmark.circle.fill")
-                            .foregroundStyle(.secondary)
-                        Button("Remove") {
-                            samModels.remove()
-                            aiMaskEngine = .vision
+            LabeledContent("Optional Models") {
+                HStack(spacing: 8) {
+                    if aiMaskModels.anyDownloading {
+                        Button("Cancel All") { aiMaskModels.cancelAll() }
+                    } else if !aiMaskModels.allInstalled {
+                        Button("Download All (\(aiMaskModels.missingDownloadSizeText))") {
+                            aiMaskModels.downloadAll()
                         }
                     }
+                    if aiMaskModels.anyInstalled && !aiMaskModels.anyDownloading {
+                        Button("Remove All") { aiMaskModels.removeAll() }
+                    }
                 }
-            case .failed(let message):
-                LabeledContent("SAM 2.1 Small") {
-                    Button("Try Again") { samModels.download() }
+            }
+
+            ForEach(AIMaskModelKind.allCases) { kind in
+                aiMaskModelRow(for: kind)
+            }
+
+            Text("Models are downloaded directly from Hugging Face and verified against pinned SHA-256 checksums. The first mask after download compiles for the Neural Engine and may take a few seconds.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    @ViewBuilder
+    private func aiMaskModelRow(for kind: AIMaskModelKind) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            LabeledContent {
+                switch aiMaskModels.state(for: kind) {
+                case .notInstalled:
+                    Button("Download (\(kind.downloadSizeText))") {
+                        aiMaskModels.download(kind)
+                    }
+                case .downloading(let fraction):
+                    HStack(spacing: 8) {
+                        ProgressView(value: fraction).frame(width: 120)
+                        Button("Cancel") { aiMaskModels.cancel(kind) }
+                    }
+                case .installed:
+                    HStack(spacing: 8) {
+                        Label("Installed", systemImage: "checkmark.circle.fill")
+                            .foregroundStyle(.secondary)
+                        Button("Remove") { aiMaskModels.remove(kind) }
+                    }
+                case .failed:
+                    Button("Try Again") { aiMaskModels.download(kind) }
                 }
+            } label: {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(kind.title)
+                    Text("\(kind.modelTitle) · \(kind.licenseName)")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+
+            Text(kind.detail)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+
+            if case .failed(let message) = aiMaskModels.state(for: kind) {
                 Text(message)
                     .font(.caption)
                     .foregroundStyle(.red)
             }
-
-            if aiMaskEngine == .sam21, !samModels.isInstalled {
-                Text("SAM 2.1 is selected but not downloaded, so AI mask selection will show an error until the download finishes.")
-                    .font(.caption)
-                    .foregroundStyle(.orange)
-            }
-            Text("Apple's Core ML conversion of SAM 2.1 Small (Apache-2.0), downloaded from Hugging Face and verified against pinned checksums. The first selection after launch loads the models and can take a few seconds.")
-                .font(.caption)
-                .foregroundStyle(.secondary)
         }
     }
 
@@ -904,7 +1062,11 @@ struct SettingsView: View {
                     .toggleStyle(.checkbox)
                 }
             } label: {
-                HStack {
+                HStack(spacing: 8) {
+                    Image(systemName: "line.3.horizontal")
+                        .foregroundStyle(.tertiary)
+                        .accessibilityHidden(true)
+
                     if section.alwaysVisibleControlNames.isEmpty {
                         Toggle(
                             section.title,
@@ -920,9 +1082,14 @@ struct SettingsView: View {
                     Spacer()
                     developSectionOrderButtons(section, at: index)
                 }
+                .contentShape(Rectangle())
             }
         } else {
-            HStack {
+            HStack(spacing: 8) {
+                Image(systemName: "line.3.horizontal")
+                    .foregroundStyle(.tertiary)
+                    .accessibilityHidden(true)
+
                 Toggle(
                     section.title,
                     isOn: developPanelSectionVisibilityBinding(section)
@@ -933,6 +1100,7 @@ struct SettingsView: View {
                 Spacer()
                 developSectionOrderButtons(section, at: index)
             }
+            .contentShape(Rectangle())
         }
     }
 
@@ -2350,6 +2518,8 @@ struct SettingsView: View {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, let section else { return }
         switch section {
+        case .developControls:
+            developSubtab = SettingsSection.recommendedDevelopSubtab(for: trimmed)
         case .metadata:
             metadataSubtab = SettingsSection.recommendedMetadataSubtab(for: trimmed)
         case .keywordLists:
@@ -3568,5 +3738,95 @@ private struct SettingsWindowResizabilityEnabler: NSViewRepresentable {
                 SettingsWindowResizability.configure(window)
             }
         }
+    }
+}
+
+private enum DevelopSectionDropEdge: Equatable, Sendable {
+    case above
+    case below
+}
+
+private struct DevelopSectionDropInsertion: Equatable, Sendable {
+    let target: DevelopPanelSection
+    let edge: DevelopSectionDropEdge
+}
+
+private struct DevelopSectionInsertionIndicator: View {
+    var body: some View {
+        HStack(spacing: 0) {
+            Circle()
+                .fill(Color.accentColor)
+                .frame(width: 6, height: 6)
+            Rectangle()
+                .fill(Color.accentColor)
+                .frame(height: 2)
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+}
+
+private struct DevelopSectionDropDelegate: DropDelegate {
+    let targetSection: DevelopPanelSection
+    let rowHeight: CGFloat
+    let orderedSections: [DevelopPanelSection]
+    @Binding var draggingSection: DevelopPanelSection?
+    @Binding var dropInsertion: DevelopSectionDropInsertion?
+    let onCommitMove: @MainActor @Sendable (DevelopPanelSection, DevelopSectionDropInsertion) -> Void
+
+    func dropEntered(info: DropInfo) {
+        dropInsertion = resolvedInsertion(for: info)
+    }
+
+    func dropUpdated(info: DropInfo) -> DropProposal? {
+        guard draggingSection != nil, let insertion = resolvedInsertion(for: info) else {
+            dropInsertion = nil
+            return DropProposal(operation: .cancel)
+        }
+        dropInsertion = insertion
+        return DropProposal(operation: .move)
+    }
+
+    func dropExited(info: DropInfo) {
+        if dropInsertion?.target == targetSection {
+            dropInsertion = nil
+        }
+    }
+
+    func performDrop(info: DropInfo) -> Bool {
+        let insertion = resolvedInsertion(for: info)
+        defer {
+            draggingSection = nil
+            dropInsertion = nil
+        }
+        if let source = draggingSection {
+            guard let insertion else { return false }
+            onCommitMove(source, insertion)
+            return true
+        }
+        guard let insertion,
+              let provider = info.itemProviders(for: [.plainText]).first else { return false }
+        let commit = onCommitMove
+        provider.loadObject(ofClass: NSString.self) { object, _ in
+            guard let raw = object as? String,
+                  let source = DevelopPanelSection(rawValue: raw) else { return }
+            Task { @MainActor in
+                commit(source, insertion)
+            }
+        }
+        return true
+    }
+
+    private func resolvedInsertion(for info: DropInfo) -> DevelopSectionDropInsertion? {
+        let edge: DevelopSectionDropEdge = info.location.y < max(1, rowHeight) * 0.5 ? .above : .below
+        if let source = draggingSection {
+            if source == targetSection { return nil }
+            if let sourceIndex = orderedSections.firstIndex(of: source),
+               let targetIndex = orderedSections.firstIndex(of: targetSection) {
+                if edge == .above && targetIndex == sourceIndex + 1 { return nil }
+                if edge == .below && targetIndex == sourceIndex - 1 { return nil }
+            }
+        }
+        return DevelopSectionDropInsertion(target: targetSection, edge: edge)
     }
 }

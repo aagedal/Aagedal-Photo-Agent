@@ -662,6 +662,52 @@ final class SettingsViewModel {
         developSectionOrder = reordered
     }
 
+    static func developSectionOrder(
+        _ order: [DevelopPanelSection],
+        moving section: DevelopPanelSection,
+        before target: DevelopPanelSection
+    ) -> [DevelopPanelSection] {
+        guard section != target,
+              let source = order.firstIndex(of: section),
+              order.contains(target) else { return order }
+        var result = order
+        result.remove(at: source)
+        guard let destination = result.firstIndex(of: target) else { return order }
+        result.insert(section, at: destination)
+        return result
+    }
+
+    func moveDevelopSection(_ section: DevelopPanelSection, before target: DevelopPanelSection) {
+        developSectionOrder = Self.developSectionOrder(
+            developSectionOrder,
+            moving: section,
+            before: target
+        )
+    }
+
+    static func developSectionOrder(
+        _ order: [DevelopPanelSection],
+        moving section: DevelopPanelSection,
+        after target: DevelopPanelSection
+    ) -> [DevelopPanelSection] {
+        guard section != target,
+              let source = order.firstIndex(of: section),
+              order.contains(target) else { return order }
+        var result = order
+        result.remove(at: source)
+        guard let destination = result.firstIndex(of: target) else { return order }
+        result.insert(section, at: destination + 1)
+        return result
+    }
+
+    func moveDevelopSection(_ section: DevelopPanelSection, after target: DevelopPanelSection) {
+        developSectionOrder = Self.developSectionOrder(
+            developSectionOrder,
+            moving: section,
+            after: target
+        )
+    }
+
     func resetDevelopSectionOrder() {
         developSectionOrder = DevelopPanelSection.defaultOrder
     }

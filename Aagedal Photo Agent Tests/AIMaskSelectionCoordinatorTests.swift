@@ -217,6 +217,194 @@ struct AIMaskSelectionCoordinatorTests {
         #expect(coordinator.selectionSize == .automatic)
     }
 
+    @Test("one-click Subject/Sky/Background generation runs without entering pick mode")
+    func oneClickGenerationFlow() async throws {
+        let imageURL = URL(fileURLWithPath: "/tmp/ai-mask-oneclick.raw")
+        let recorder = AIMaskGeneratorRecorder(output: generatedMask(target: .sky))
+        let coordinator = AIMaskSelectionCoordinator(
+            generatorWithBox: { image, points, _, orientation, target, size in
+                await recorder.generate(image, points, orientation, target, size)
+            }
+        )
+        coordinator.beginImageSession(imageURL)
+        var generatedTarget: AIMaskTarget?
+
+        #expect(coordinator.generateOneClick(
+            target: .sky,
+            replacing: nil,
+            from: sourceImage,
+            sourceOrientation: 1,
+            imageURL: imageURL
+        ) { mask, _ in
+            generatedTarget = mask.raster.target
+        })
+
+        try await eventually { generatedTarget != nil }
+        #expect(generatedTarget == .sky)
+        #expect(await recorder.lastRequest?.target == .sky)
+        #expect(await recorder.lastRequest?.points.isEmpty == true)
+        #expect(!coordinator.isSelecting)
+        #expect(!coordinator.isGenerating)
+    }
+
+    @Test("box-prompted selection forwards promptBox and survives XMP encode/decode")
+    func promptBoxRoundTripAndGeneration() async throws {
+        let box = try #require(AIMaskPromptBox(rect: CGRect(x: 0.15, y: 0.25, width: 0.4, height: 0.5)))
+        let decoded = try #require(AIMaskPromptBox.decode(box.encoded()))
+        #expect(abs(decoded.x - box.x) < 1e-5)
+        #expect(abs(decoded.y - box.y) < 1e-5)
+        #expect(abs(decoded.width - box.width) < 1e-5)
+        #expect(abs(decoded.height - box.height) < 1e-5)
+
+        let imageURL = URL(fileURLWithPath: "/tmp/ai-mask-box.raw")
+        let boxRecorder = AIMaskBoxRecorder(output: generatedMask(target: .object))
+        let coordinator = AIMaskSelectionCoordinator(
+            generatorWithBox: { _, points, promptBox, _, target, _ in
+                await boxRecorder.record(points: points, box: promptBox, target: target)
+            }
+        )
+        coordinator.beginImageSession(imageURL)
+        #expect(coordinator.beginSelection(replacing: nil, resetsTarget: true))
+        var completed = false
+
+        #expect(coordinator.generate(
+            from: sourceImage,
+            points: [],
+            box: box,
+            sourceOrientation: 1,
+            imageURL: imageURL
+        ) { _, _ in completed = true })
+
+        try await eventually { completed }
+        #expect(await boxRecorder.lastBox == box)
+        #expect(await boxRecorder.lastPoints.isEmpty)
+    }
+
+    @Test("Oklab Guided Filter snaps a blurry mask onto a sharp RGB guide edge")
+    func oklabGuidedFilterSnapsToEdge() {
+        let width = 48
+        let height = 24
+        var guideRGBA = [UInt8](repeating: 0, count: width * height * 4)
+        var coarseMask = [Float](repeating: 0, count: width * height)
+
+        // Sharp guide boundary at x = 24: bright blue sky on left, dark green trees on right.
+        for y in 0..<height {
+            for x in 0..<width {
+                let idx = y * width + x
+                let base = idx * 4
+                if x < 24 {
+                    guideRGBA[base] = 120
+                    guideRGBA[base + 1] = 185
+                    guideRGBA[base + 2] = 245
+                    guideRGBA[base + 3] = 255
+                } else {
+                    guideRGBA[base] = 24
+                    guideRGBA[base + 1] = 52
+                    guideRGBA[base + 2] = 28
+                    guideRGBA[base + 3] = 255
+                }
+                // Blurry coarse mask ramps lazily across x = 18...30.
+                let t = Float(30 - x) / 12.0
+                coarseMask[idx] = min(max(t, 0), 1)
+            }
+        }
+
+        let refined = AIMaskGuidedFilter.refine(
+            mask: coarseMask,
+            guideRGBA: guideRGBA,
+            width: width,
+            height: height,
+            radius: 6,
+            epsilon: 1e-4
+        )
+        let row = 12 * width
+        // Right before the edge (x = 22) tightens toward 1; right after (x = 26) toward 0;
+        // and the 1-pixel step across the true guide boundary (x = 23 → 24) sharpens dramatically.
+        #expect(refined[row + 22] > coarseMask[row + 22] + 0.1)
+        #expect(refined[row + 26] < coarseMask[row + 26] - 0.1)
+        #expect(refined[row + 23] - refined[row + 24] > (coarseMask[row + 23] - coarseMask[row + 24]) * 4)
+        #expect(refined[row + 22] - refined[row + 26] > 0.55)
+    }
+
+    @Test("Fast subsampled Oklab Guided Filter sharpens full-resolution edges above 128px")
+    func fastSubsampledGuidedFilterSnapsToEdge() {
+        let width = 160
+        let height = 96
+        var guideRGBA = [UInt8](repeating: 0, count: width * height * 4)
+        var coarseMask = [Float](repeating: 0, count: width * height)
+        for y in 0..<height {
+            for x in 0..<width {
+                let idx = y * width + x
+                let base = idx * 4
+                if x < 80 {
+                    guideRGBA[base] = 110; guideRGBA[base + 1] = 180; guideRGBA[base + 2] = 245; guideRGBA[base + 3] = 255
+                } else {
+                    guideRGBA[base] = 30; guideRGBA[base + 1] = 45; guideRGBA[base + 2] = 25; guideRGBA[base + 3] = 255
+                }
+                coarseMask[idx] = min(max(Float(92 - x) / 24.0, 0), 1)
+            }
+        }
+        let refined = AIMaskGuidedFilter.refine(
+            mask: coarseMask,
+            guideRGBA: guideRGBA,
+            width: width,
+            height: height,
+            radius: 8,
+            epsilon: 1.5e-4
+        )
+        let row = 48 * width
+        #expect(refined[row + 79] - refined[row + 80] > (coarseMask[row + 79] - coarseMask[row + 80]) * 6)
+        #expect(refined[row + 76] > coarseMask[row + 76] + 0.08)
+        #expect(refined[row + 84] < coarseMask[row + 84] - 0.07)
+    }
+
+    @Test("SkySeg score normalization rejects sky-free scenes and preserves sky contrast")
+    func skyScoreNormalization() throws {
+        let noSky = [Float](repeating: 0.08, count: 16)
+        #expect(throws: AIMaskGeneratorError.noSkyFound) {
+            _ = try SkySegmenter.normalizeScoreMap(noSky, side: 4)
+        }
+
+        var withSky = [Float](repeating: 0.02, count: 16)
+        for i in 0..<8 { withSky[i] = 0.85 }
+        let normalized = try SkySegmenter.normalizeScoreMap(withSky, side: 4)
+        #expect(normalized[0] > 0.99)
+        #expect(normalized[15] < 0.01)
+    }
+
+    @Test("SAM cleanup with box-only prompt drops stray islands outside the box")
+    func samCleanupBoxOnlyDropsOutsideIslands() {
+        let side = SAM2LowResolutionMask.side
+        var logits = [Float](repeating: -8, count: side * side)
+        for row in 40..<120 { for col in 40..<120 { logits[row * side + col] = 8 } }
+        for row in 200..<220 { for col in 200..<220 { logits[row * side + col] = 8 } }
+        let box = CGRect(x: 35.0 / Double(side), y: 35.0 / Double(side), width: 90.0 / Double(side), height: 90.0 / Double(side))
+
+        let cleaned = SAM2MatteCleanup.cleaned(logits, points: [], box: box)
+        #expect(cleaned[80 * side + 80] > 0)
+        #expect(cleaned[210 * side + 210] < 0)
+    }
+
+    @Test("BiRefNet Lite, SkySeg, and SAM 2.1 Large pins pass verified downloader checks")
+    func aiMaskModelCatalogPins() {
+        let allArtifacts = AIMaskModelStore.BiRefNet.artifacts
+            + AIMaskModelStore.SkySeg.artifacts
+            + SAM2ModelStore.files.map(\.artifact)
+        let ids = allArtifacts.map(\.id)
+        #expect(Set(ids).count == ids.count)
+        #expect(AIMaskModelStore.BiRefNet.files.count == 5)
+        #expect(AIMaskModelStore.SkySeg.files.count == 3)
+        #expect(SAM2ModelStore.repository == "apple/coreml-sam2.1-large")
+        #expect(SAM2ModelStore.files.count == 9)
+
+        for artifact in allArtifacts {
+            #expect(artifact.id.utf8.allSatisfy { (97...122).contains($0) || (48...57).contains($0) || $0 == 45 })
+            #expect(artifact.sha256.count == 64)
+            #expect(artifact.byteCount > 0)
+            #expect(artifact.url.scheme == "https")
+        }
+    }
+
     private func previewImage() throws -> CGImage {
         try #require(AIMaskPreview.tintedImage(coverage: [255], width: 1, height: 1))
     }
@@ -296,6 +484,24 @@ private actor AIMaskPreviewRecorder {
         requests.append(Request(points: points, size: size))
         try? await Task.sleep(for: delay)
         return AIMaskPreview(image: image, points: points)
+    }
+}
+
+private actor AIMaskBoxRecorder {
+    private let output: GeneratedAIMask
+    private(set) var lastPoints: [AIMaskPromptPoint] = []
+    private(set) var lastBox: AIMaskPromptBox?
+    private(set) var lastTarget: AIMaskTarget?
+
+    init(output: GeneratedAIMask) {
+        self.output = output
+    }
+
+    func record(points: [AIMaskPromptPoint], box: AIMaskPromptBox?, target: AIMaskTarget) -> GeneratedAIMask {
+        lastPoints = points
+        lastBox = box
+        lastTarget = target
+        return output
     }
 }
 

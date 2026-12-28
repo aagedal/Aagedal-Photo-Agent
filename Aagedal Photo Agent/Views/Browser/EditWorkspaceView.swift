@@ -313,8 +313,7 @@ struct EditWorkspaceView: View {
     /// Event interpretation remains at the view boundary.
     @State private var workspaceInput = DevelopWorkspaceInputCoordinator()
     @State private var filmstripActions = EditFilmstripActions()
-    /// Experimental Vision-vs-SAM comparison; the picker appears once the SAM models are installed.
-    @AppStorage(UserDefaultsKeys.aiMaskEngine) private var aiMaskEngine: AIMaskEngine = .vision
+    @State private var aiMaskModels = AIMaskModelManager.shared
     /// Remembers whether the mask inspector's Luminance Range section is expanded.
     @AppStorage(UserDefaultsKeys.luminanceRangeExpanded, store: AppDefaults.store) private var luminanceRangeExpanded = true
     @State private var keyboardWindow = DevelopKeyboardWindowReference()
@@ -2370,7 +2369,7 @@ struct EditWorkspaceView: View {
                             linkedMaskBanner(maskID: id, sourceMask: sourceMask)
                         }
 
-                        if isSelectingAIMask {
+                        if isSelectingAIMask || isGeneratingAIMask {
                             aiMaskToolbar(id: replacingAIMaskID ?? aiMaskSelection.refiningMaskID)
                         } else if selectedMaskIsAI, let id = selectedMaskID {
                             aiMaskToolbar(id: id)
@@ -7295,16 +7294,63 @@ struct EditWorkspaceView: View {
                 Button(aiMaskSelection.isRefining ? "Done" : isSelectingAIMask ? "Cancel" : "Select Again") {
                     if isSelectingAIMask {
                         cancelAIMaskSelection()
+                    } else if aiMaskTarget.isOneClick {
+                        performOneClickAIMask(target: aiMaskTarget, replacing: shapeID)
                     } else {
                         startAIMaskSelection(replacing: shapeID)
                     }
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.small)
+                .disabled(isGeneratingAIMask)
+            }
+
+            HStack(spacing: 4) {
+                ForEach(AIMaskTarget.oneClickCases, id: \.self) { oneClick in
+                    let isActive = resolvedShape?.aiMask?.resolvedTarget == oneClick
+                        && !isSelectingAIMask
+                    Button {
+                        performOneClickAIMask(target: oneClick, replacing: shapeID)
+                    } label: {
+                        Text(oneClick.title)
+                            .font(.system(size: 11, weight: .medium))
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.bordered)
+                    .tint(isActive ? .accentColor : nil)
+                    .controlSize(.small)
+                    .disabled(isGeneratingAIMask)
+                    .help(oneClickAIMaskHelp(for: oneClick))
+                }
+            }
+
+            HStack(spacing: 4) {
+                ForEach(AIMaskTarget.interactiveCases, id: \.self) { interactive in
+                    let isActive = (isSelectingAIMask && !aiMaskSelection.isRefining && aiMaskTarget == interactive)
+                        || (!isSelectingAIMask && resolvedShape?.aiMask?.resolvedTarget == interactive)
+                    Button {
+                        startAIMaskSelection(replacing: shapeID, target: interactive)
+                    } label: {
+                        Text(interactive.title)
+                            .font(.system(size: 11, weight: .medium))
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.bordered)
+                    .tint(isActive ? .accentColor : nil)
+                    .controlSize(.small)
+                    .disabled(isGeneratingAIMask)
+                    .help(interactive == .object
+                          ? (aiMaskModels.isInstalled(.object)
+                             ? "Click or drag a box around any object (SAM 2.1 Large)"
+                             : "Click a foreground object (Apple Vision)")
+                          : "Click a person to mask them")
+                }
             }
 
             if let shapeID, !isSelectingAIMask || aiMaskSelection.isRefining {
-                aiMaskPointModeButtons(id: shapeID)
+                if resolvedShape?.aiMask?.resolvedTarget.isOneClick != true {
+                    aiMaskPointModeButtons(id: shapeID)
+                }
                 let hasBrushEdits = resolvedShape?.brush?.strokes.isEmpty == false
                 HStack(spacing: 6) {
                     Button {
@@ -7335,27 +7381,11 @@ struct EditWorkspaceView: View {
                 }
             }
 
-            Picker("Target", selection: aiMaskTargetBinding(replacing: shapeID)) {
-                ForEach(AIMaskTarget.selectableCases, id: \.self) { target in
-                    Text(target.title).tag(target)
-                }
-            }
-            .pickerStyle(.segmented)
-            .disabled(isGeneratingAIMask)
-
-            if AIMaskEngine.samExperimentEnabled,
-               SAM2ModelManager.shared.isInstalled || aiMaskEngine == .sam21 {
-                Picker("Engine", selection: $aiMaskEngine) {
-                    ForEach(AIMaskEngine.allCases, id: \.self) { engine in
-                        Text(engine.title).tag(engine)
-                    }
-                }
-                .pickerStyle(.segmented)
-                .disabled(isGeneratingAIMask)
-                .help("Experimental: compare Apple Vision with SAM 2.1. Use Select Again to regenerate this mask with the other engine.")
-            }
-
-            if aiMaskEngine == .sam21, aiMaskTarget != .face {
+            let usesSAMForActiveMask = AIMaskEngine.effective(
+                for: aiMaskTarget,
+                hasPromptBox: resolvedShape?.aiMask?.promptBox != nil
+            ) == .sam21
+            if usesSAMForActiveMask, !aiMaskTarget.isOneClick, aiMaskTarget != .face {
                 Picker("Size", selection: Binding(
                     get: { aiMaskSelection.selectionSize },
                     set: { applyAIMaskSelectionSize($0, to: shapeID) }
@@ -7365,6 +7395,7 @@ struct EditWorkspaceView: View {
                     }
                 }
                 .pickerStyle(.segmented)
+                .labelsHidden()
                 .disabled(isGeneratingAIMask)
                 .help("SAM proposes a part, a larger part and the whole of what you click. Auto keeps its best guess; Small, Medium and Large pick by area.")
             }
@@ -7416,18 +7447,52 @@ struct EditWorkspaceView: View {
                 )
             }
 
-            Text(aiMaskTarget == .automatic
-                 ? "Auto tries the person model first, then the foreground-object model."
-                 : aiMaskTarget == .face
-                    ? "Face uses Vision face detection to isolate the clicked face."
-                    : aiMaskTarget == .person
-                        ? "Person uses Vision's dedicated person-instance model."
-                        : "Object uses Vision's general foreground-instance model.")
+            Text(aiMaskModelStatusCaption)
                 .font(.system(size: 9))
                 .foregroundStyle(.secondary)
         }
         .padding(8)
         .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 8))
+    }
+
+    private func oneClickAIMaskHelp(for target: AIMaskTarget) -> String {
+        switch target {
+        case .subject:
+            return aiMaskModels.isInstalled(.subject)
+                ? "Select the main subject in one click (BiRefNet Lite 1024)"
+                : "Select the main subject in one click (Apple Vision)"
+        case .background:
+            return aiMaskModels.isInstalled(.subject)
+                ? "Select the background in one click (BiRefNet Lite 1024)"
+                : "Select the background in one click (Apple Vision)"
+        case .sky:
+            return aiMaskModels.isInstalled(.sky)
+                ? "Select the sky in one click (SkySeg + Guided Filter)"
+                : "Requires the Sky model (download in Settings › Develop › Masking Models)"
+        default:
+            return target.title
+        }
+    }
+
+    private var aiMaskModelStatusCaption: String {
+        switch aiMaskTarget {
+        case .subject, .background:
+            return aiMaskModels.isInstalled(.subject)
+                ? "Using BiRefNet Lite 1024 for high-resolution subject and hair edges."
+                : "Using Apple Vision. Download BiRefNet Lite in Settings › Develop › Masking Models for finer hair and edges."
+        case .sky:
+            return aiMaskModels.isInstalled(.sky)
+                ? "Using SkySeg with Oklab color-guided edge refinement."
+                : "Download the Sky model in Settings › Develop › Masking Models to enable one-click Sky masking."
+        case .object, .automatic:
+            return aiMaskModels.isInstalled(.object)
+                ? "Using SAM 2.1 Large with color-guided edges. Click or drag a box around any object."
+                : "Using Apple Vision. Download SAM 2.1 Large in Settings › Develop › Masking Models for click/box object selection."
+        case .person:
+            return "Using Apple Vision's dedicated person-instance model."
+        case .face:
+            return "Using Vision face detection to isolate the clicked face."
+        }
     }
 
     /// Add/Subtract extend an AI mask with more clicks. Masks made before clicks were recorded
@@ -7469,20 +7534,6 @@ struct EditWorkspaceView: View {
                     .foregroundStyle(.secondary)
             }
         }
-    }
-
-    /// Changing the target on an existing matte immediately enters Select Again mode, because
-    /// the model choice only has meaning when Vision is given a new click to regenerate pixels.
-    private func aiMaskTargetBinding(replacing id: UUID?) -> Binding<AIMaskTarget> {
-        Binding(
-            get: { aiMaskTarget },
-            set: { target in
-                aiMaskTarget = target
-                if !isSelectingAIMask {
-                    startAIMaskSelection(replacing: id)
-                }
-            }
-        )
     }
 
     private func aiMaskBlackPointBinding(_ index: Int) -> Binding<Double> {
@@ -9591,18 +9642,45 @@ struct EditWorkspaceView: View {
 
     // MARK: - AI subject/object mask
 
-    private func startAIMaskSelection(replacing maskID: UUID? = nil) {
+    private static let aiMaskBoxDragThreshold: CGFloat = 10
+
+    private func startAIMaskSelection(replacing maskID: UUID? = nil, target overrideTarget: AIMaskTarget? = nil) {
         guard canEditSingleImage, sourceCIImage != nil, !isGeneratingAIMask else { return }
         if maskID == nil { guard ensureCanAddMaskLayer() else { return } }
         clearMaskMattePreview()
         maskInteraction.beginExclusiveSelection()
         whiteBalanceSession.deactivatePicker()
+        let nextTarget: AIMaskTarget? = overrideTarget ?? (aiMaskTarget.isOneClick ? .object : nil)
         guard aiMaskSelection.beginSelection(
             replacing: maskID,
-            resetsTarget: maskID == nil
+            resetsTarget: maskID == nil && nextTarget == nil,
+            target: nextTarget
         ) else { return }
-        prewarmAIMaskSelection()
+        let delay: Duration = (maskID == nil && overrideTarget == nil) ? .milliseconds(250) : .zero
+        prewarmAIMaskSelection(delay: delay)
         syncMaskOverlayTarget()
+    }
+
+    private func performOneClickAIMask(target: AIMaskTarget, replacing maskID: UUID? = nil) {
+        guard target.isOneClick, canEditSingleImage,
+              let source = sourceCIImage,
+              let imageURL = selectedImageURL,
+              !isGeneratingAIMask else { return }
+        if maskID == nil { guard ensureCanAddMaskLayer() else { return } }
+        clearMaskMattePreview()
+        maskInteraction.beginExclusiveSelection()
+        whiteBalanceSession.deactivatePicker()
+        syncMaskOverlayTarget()
+        let actionName = "Select \(target.title) Mask"
+        aiMaskSelection.generateOneClick(
+            target: target,
+            replacing: maskID,
+            from: source,
+            sourceOrientation: selectedImageOrientation,
+            imageURL: imageURL
+        ) { generated, replacementID in
+            installGeneratedAIMask(generated, replacing: replacementID, actionName: actionName)
+        }
     }
 
     private func startAIMaskRefinement(of maskID: UUID, mode: AIMaskPointMode) {
@@ -9611,13 +9689,13 @@ struct EditWorkspaceView: View {
         maskInteraction.beginExclusiveSelection()
         whiteBalanceSession.deactivatePicker()
         guard aiMaskSelection.beginRefinement(of: maskID, mode: mode) else { return }
-        prewarmAIMaskSelection()
+        prewarmAIMaskSelection(delay: .zero)
         syncMaskOverlayTarget()
     }
 
-    private func prewarmAIMaskSelection() {
+    private func prewarmAIMaskSelection(delay: Duration = .zero) {
         guard let source = sourceCIImage, let imageURL = selectedImageURL else { return }
-        aiMaskSelection.prewarm(source, imageURL: imageURL)
+        aiMaskSelection.prewarm(source, imageURL: imageURL, delay: delay)
     }
 
     private func cancelAIMaskSelection() {
@@ -9634,26 +9712,77 @@ struct EditWorkspaceView: View {
         return aiMaskSelection.pointMode == .add
     }
 
-    /// The prompt a pick at `panePoint` would send: a new selection's single click, or a refined
-    /// mask's recorded points plus this one. Nil when the point is off the image or the mask has
-    /// no recipe to extend.
-    private func aiMaskPrompt(
-        panePoint: CGPoint,
+    private func aiMaskSourcePoint(
+        forPanePoint panePoint: CGPoint,
         paneSize: CGSize,
         viewportOrigin: SIMD2<Float>,
         viewportSize: SIMD2<Float>
-    ) -> (points: [AIMaskPromptPoint], isPositive: Bool)? {
+    ) -> CGPoint? {
         guard let displayedUV = layerGeometryInteraction.displayUV(
             forPanePoint: panePoint,
             paneSize: paneSize,
             viewport: DevelopPreviewViewport(origin: viewportOrigin, size: viewportSize)
         ) else { return nil }
-        let sourcePoint = layerGeometryInteraction.sourcePointForAIMask(
+        return layerGeometryInteraction.sourcePointForAIMask(
             fromDisplayedUV: displayedUV,
             projection: layerGeometryProjection
         )
+    }
+
+    private func aiMaskPromptBox(
+        from startPane: CGPoint,
+        to endPane: CGPoint,
+        paneSize: CGSize,
+        viewportOrigin: SIMD2<Float>,
+        viewportSize: SIMD2<Float>
+    ) -> AIMaskPromptBox? {
+        guard paneSize.width > 0, paneSize.height > 0,
+              viewportSize.x > 0, viewportSize.y > 0 else { return nil }
+        func clampedSourcePoint(_ panePoint: CGPoint) -> CGPoint {
+            let uvX = Double(viewportOrigin.x)
+                + Double(panePoint.x / paneSize.width) * Double(viewportSize.x)
+            let uvY = Double(viewportOrigin.y)
+                + Double(panePoint.y / paneSize.height) * Double(viewportSize.y)
+            let clampedUV = CGPoint(x: min(max(uvX, 0), 1), y: min(max(uvY, 0), 1))
+            return layerGeometryInteraction.sourcePointForAIMask(
+                fromDisplayedUV: clampedUV,
+                projection: layerGeometryProjection
+            )
+        }
+        let p1 = clampedSourcePoint(startPane)
+        let p2 = clampedSourcePoint(endPane)
+        let rect = CGRect(
+            x: min(p1.x, p2.x),
+            y: min(p1.y, p2.y),
+            width: abs(p2.x - p1.x),
+            height: abs(p2.y - p1.y)
+        )
+        return AIMaskPromptBox(rect: rect)
+    }
+
+    private func isBoxDrag(start: CGPoint, current: CGPoint) -> Bool {
+        guard !aiMaskSelection.isRefining,
+              AIMaskEngine.effective(for: aiMaskTarget, hasPromptBox: true) == .sam21,
+              aiMaskTarget != .person, aiMaskTarget != .face else { return false }
+        return hypot(current.x - start.x, current.y - start.y) >= Self.aiMaskBoxDragThreshold
+    }
+
+    /// The prompt a pick at `panePoint` would send: a new selection's single click, or a refined
+    /// mask's recorded recipe (points and optional box) plus this click.
+    private func aiMaskPrompt(
+        panePoint: CGPoint,
+        paneSize: CGSize,
+        viewportOrigin: SIMD2<Float>,
+        viewportSize: SIMD2<Float>
+    ) -> (points: [AIMaskPromptPoint], box: AIMaskPromptBox?, isPositive: Bool)? {
+        guard let sourcePoint = aiMaskSourcePoint(
+            forPanePoint: panePoint,
+            paneSize: paneSize,
+            viewportOrigin: viewportOrigin,
+            viewportSize: viewportSize
+        ) else { return nil }
         guard let refiningID = aiMaskSelection.refiningMaskID else {
-            return ([AIMaskPromptPoint(x: sourcePoint.x, y: sourcePoint.y, isPositive: true)], true)
+            return ([AIMaskPromptPoint(x: sourcePoint.x, y: sourcePoint.y, isPositive: true)], nil, true)
         }
         guard let existing = metadataViewModel.editingMetadata.cameraRaw?.localAdjustments?
             .first(where: { $0.id == refiningID })?.aiMask,
@@ -9661,35 +9790,63 @@ struct EditWorkspaceView: View {
         let isPositive = aiMaskClickIsPositive()
         let points = existing.promptPoints(inDisplayOrientation: selectedImageOrientation)
             + [AIMaskPromptPoint(x: sourcePoint.x, y: sourcePoint.y, isPositive: isPositive)]
-        return (points, isPositive)
+        let box = existing.promptBox(inDisplayOrientation: selectedImageOrientation)
+        return (points, box, isPositive)
     }
 
-    /// While the pointer is down, shows the selection the release would make (SAM only).
-    private func previewAIMaskPick(
-        panePoint: CGPoint,
+    /// While the pointer is down, previews either a drag-box prompt or a point prompt (SAM only).
+    private func previewAIMaskDrag(
+        start: CGPoint,
+        current: CGPoint,
         paneSize: CGSize,
         viewportOrigin: SIMD2<Float>,
         viewportSize: SIMD2<Float>
     ) {
         guard isSelectingAIMask, !isGeneratingAIMask,
               let source = sourceCIImage,
-              let imageURL = selectedImageURL,
-              let prompt = aiMaskPrompt(
-                  panePoint: panePoint,
-                  paneSize: paneSize,
-                  viewportOrigin: viewportOrigin,
-                  viewportSize: viewportSize
-              ),
+              let imageURL = selectedImageURL else {
+            aiMaskSelection.clearPreview()
+            return
+        }
+        if isBoxDrag(start: start, current: current) {
+            let paneRect = CGRect(
+                x: min(start.x, current.x),
+                y: min(start.y, current.y),
+                width: abs(current.x - start.x),
+                height: abs(current.y - start.y)
+            )
+            aiMaskSelection.dragBoxPaneRect = paneRect
+            if let promptBox = aiMaskPromptBox(
+                from: start, to: current, paneSize: paneSize,
+                viewportOrigin: viewportOrigin, viewportSize: viewportSize
+            ) {
+                aiMaskSelection.updatePreview(from: source, points: [], box: promptBox, imageURL: imageURL)
+            }
+            return
+        }
+        aiMaskSelection.dragBoxPaneRect = nil
+        guard let prompt = aiMaskPrompt(
+            panePoint: current,
+            paneSize: paneSize,
+            viewportOrigin: viewportOrigin,
+            viewportSize: viewportSize
+        ),
               prompt.points.count <= AIMaskPromptPoint.maximumCount
         else {
             aiMaskSelection.clearPreview()
             return
         }
-        aiMaskSelection.updatePreview(from: source, points: prompt.points, imageURL: imageURL)
+        aiMaskSelection.updatePreview(
+            from: source,
+            points: prompt.points,
+            box: prompt.box,
+            imageURL: imageURL
+        )
     }
 
-    private func performAIMaskPick(
-        panePoint: CGPoint,
+    private func performAIMaskDragEnd(
+        start: CGPoint,
+        end: CGPoint,
         paneSize: CGSize,
         viewportOrigin: SIMD2<Float>,
         viewportSize: SIMD2<Float>
@@ -9698,14 +9855,32 @@ struct EditWorkspaceView: View {
               let source = sourceCIImage,
               let imageURL = selectedImageURL
         else { return }
+        aiMaskSelection.dragBoxPaneRect = nil
+
+        if isBoxDrag(start: start, current: end),
+           let promptBox = aiMaskPromptBox(
+               from: start, to: end, paneSize: paneSize,
+               viewportOrigin: viewportOrigin, viewportSize: viewportSize
+           ) {
+            aiMaskSelection.generate(
+                from: source,
+                points: [],
+                box: promptBox,
+                sourceOrientation: selectedImageOrientation,
+                imageURL: imageURL
+            ) { generated, replacementID in
+                installGeneratedAIMask(generated, replacing: replacementID)
+            }
+            return
+        }
+
         guard let prompt = aiMaskPrompt(
-            panePoint: panePoint,
+            panePoint: end,
             paneSize: paneSize,
             viewportOrigin: viewportOrigin,
             viewportSize: viewportSize
         ) else {
             aiMaskSelection.clearPreview()
-            // A refined mask without a recipe cannot be extended; off-image releases do nothing.
             if aiMaskSelection.isRefining { cancelAIMaskSelection() }
             return
         }
@@ -9720,6 +9895,7 @@ struct EditWorkspaceView: View {
         aiMaskSelection.generate(
             from: source,
             points: prompt.points,
+            box: prompt.box,
             sourceOrientation: selectedImageOrientation,
             imageURL: imageURL
         ) { generated, replacementID in
@@ -9735,8 +9911,8 @@ struct EditWorkspaceView: View {
         }
     }
 
-    /// Size changes rebuild the selected mask from its recorded points; a mask without points
-    /// keeps the choice for its next Select Again.
+    /// Size changes rebuild the selected mask from its recorded points/box; a mask without a
+    /// recipe keeps the choice for its next Select Again.
     private func applyAIMaskSelectionSize(_ size: AIMaskSelectionSize, to maskID: UUID?) {
         aiMaskSelection.adoptSelectionSize(size)
         guard let maskID,
@@ -9751,10 +9927,23 @@ struct EditWorkspaceView: View {
             replacing: maskID,
             from: source,
             points: existing.promptPoints(inDisplayOrientation: selectedImageOrientation),
+            box: existing.promptBox(inDisplayOrientation: selectedImageOrientation),
             sourceOrientation: selectedImageOrientation,
             imageURL: imageURL
         ) { generated, replacementID in
             installGeneratedAIMask(generated, replacing: replacementID, actionName: "Change AI Mask Size")
+        }
+    }
+
+    private func defaultMaskName(for target: AIMaskTarget) -> String {
+        switch target {
+        case .subject: return "Subject Mask"
+        case .background: return "Background Mask"
+        case .sky: return "Sky Mask"
+        case .person: return "Person Mask"
+        case .object: return "Object Mask"
+        case .face: return "Face Mask"
+        case .automatic: return "AI Mask"
         }
     }
 
@@ -9776,16 +9965,21 @@ struct EditWorkspaceView: View {
                 replacement.whitePoint = previousRefinements?.whitePoint
                 replacement.blurRadius = previousRefinements?.blurRadius
                 // Preserve brush refinements on Add/Subtract/Size tweaks; clear them only on a
-                // full Select Again replacement.
-                if actionName == "Add AI Mask" {
+                // full replacement.
+                let isInPlaceRefinement = actionName == "Add to AI Mask"
+                    || actionName == "Subtract from AI Mask"
+                    || actionName == "Change AI Mask Size"
+                    || actionName == "Remove AI Mask Point"
+                if !isInPlaceRefinement {
                     cameraRaw.localAdjustments?[index].brush = nil
                 }
                 cameraRaw.localAdjustments?[index].aiMask = replacement
             }
             targetID = replacementID
         } else {
-            let newMask = MaskAdjustment(name: nextUniqueMaskName(base: "AI Mask"), aiMask: generated.raster)
-            updateCameraRaw(actionName: "Add AI Mask") { cameraRaw in
+            let baseName = defaultMaskName(for: generated.raster.resolvedTarget)
+            let newMask = MaskAdjustment(name: nextUniqueMaskName(base: baseName), aiMask: generated.raster)
+            updateCameraRaw(actionName: actionName) { cameraRaw in
                 if cameraRaw.localAdjustments == nil { cameraRaw.localAdjustments = [] }
                 cameraRaw.localAdjustments?.append(newMask)
                 if cameraRaw.layerOrder != nil {
@@ -10128,17 +10322,19 @@ struct EditWorkspaceView: View {
         if isSelectingAIMask, !isShowingBefore, canEditSingleImage {
             AIMaskPickOverlay(
                 isEnabled: !isGeneratingAIMask,
-                onDrag: { panePoint in
-                    previewAIMaskPick(
-                        panePoint: panePoint,
+                onDrag: { start, current in
+                    previewAIMaskDrag(
+                        start: start,
+                        current: current,
                         paneSize: viewSize,
                         viewportOrigin: viewportOrigin,
                         viewportSize: viewportSize
                     )
                 },
-                onPick: { panePoint in
-                    performAIMaskPick(
-                        panePoint: panePoint,
+                onPick: { start, end in
+                    performAIMaskDragEnd(
+                        start: start,
+                        end: end,
                         paneSize: viewSize,
                         viewportOrigin: viewportOrigin,
                         viewportSize: viewportSize
@@ -10153,6 +10349,19 @@ struct EditWorkspaceView: View {
                     viewSize: viewSize
                 )
                 .allowsHitTesting(false)
+            }
+            .overlay {
+                if let boxRect = aiMaskSelection.dragBoxPaneRect {
+                    ZStack {
+                        Rectangle()
+                            .stroke(.black.opacity(0.6), lineWidth: 2.5)
+                        Rectangle()
+                            .stroke(.white, style: StrokeStyle(lineWidth: 1.5, dash: [5, 4]))
+                    }
+                    .frame(width: max(boxRect.width, 1), height: max(boxRect.height, 1))
+                    .position(x: boxRect.midX, y: boxRect.midY)
+                    .allowsHitTesting(false)
+                }
             }
             .overlay {
                 aiMaskPointMarkers(
@@ -10174,13 +10383,34 @@ struct EditWorkspaceView: View {
                 .padding(.top, 12)
                 .allowsHitTesting(false)
             }
+        } else if isGeneratingAIMask, !isShowingBefore, canEditSingleImage {
+            Color.clear
+                .frame(width: viewSize.width, height: viewSize.height)
+                .allowsHitTesting(false)
+                .overlay(alignment: .top) {
+                    Label(
+                        "Generating \(aiMaskTarget.title.lowercased()) mask…",
+                        systemImage: "sparkles"
+                    )
+                    .font(.system(size: 11, weight: .medium))
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .background(.ultraThinMaterial, in: Capsule())
+                    .padding(.top, 12)
+                }
         }
     }
 
     private var aiMaskSelectionPrompt: String {
-        let drags = aiMaskEngine == .sam21 && aiMaskTarget != .face
+        let supportsBox = AIMaskEngine.effective(for: aiMaskTarget, hasPromptBox: true) == .sam21
+            && aiMaskTarget != .person && aiMaskTarget != .face
         guard aiMaskSelection.isRefining else {
-            return drags ? "Click or drag over a person or object" : "Click a face, person, or object"
+            if aiMaskTarget == .person {
+                return "Click a person to select"
+            }
+            return supportsBox
+                ? "Click or drag a box around an object"
+                : "Click a person or object"
         }
         return aiMaskSelection.pointMode == .add
             ? "Click to add to the mask · Option-click to subtract"
@@ -10248,18 +10478,19 @@ struct EditWorkspaceView: View {
         viewportOrigin: SIMD2<Float>, viewportSize: SIMD2<Float>, viewSize: CGSize
     ) -> some View {
         let refiningID = aiMaskSelection.refiningMaskID
-        let points: [AIMaskPromptPoint]? = aiMaskSelection.preview?.points ?? refiningID
-            .flatMap { id in
-                metadataViewModel.editingMetadata.cameraRaw?.localAdjustments?
-                    .first(where: { $0.id == id })?.aiMask
-            }
-            .map { $0.promptPoints(inDisplayOrientation: selectedImageOrientation) }
+        let refiningMask = refiningID.flatMap { id in
+            metadataViewModel.editingMetadata.cameraRaw?.localAdjustments?
+                .first(where: { $0.id == id })?.aiMask
+        }
+        let points: [AIMaskPromptPoint]? = aiMaskSelection.preview?.points
+            ?? refiningMask.map { $0.promptPoints(inDisplayOrientation: selectedImageOrientation) }
+        let hasBox = refiningMask?.promptBox != nil
         if let points, viewportSize.x > 0, viewportSize.y > 0 {
             let canRemove = refiningID != nil && aiMaskSelection.preview == nil && !isGeneratingAIMask
             ZStack {
                 ForEach(Array(points.enumerated()), id: \.offset) { idx, point in
                     let remainingAfterRemoval = points.enumerated().compactMap { $0.offset == idx ? nil : $0.element }
-                    let removable = canRemove && remainingAfterRemoval.contains(where: \.isPositive)
+                    let removable = canRemove && (hasBox || remainingAfterRemoval.contains(where: \.isPositive))
                     Image(systemName: point.isPositive ? "plus.circle.fill" : "minus.circle.fill")
                         .font(.system(size: 14, weight: .semibold))
                         .foregroundStyle(.white, point.isPositive ? Color.green : Color.red)
@@ -10292,13 +10523,15 @@ struct EditWorkspaceView: View {
               let existing = metadataViewModel.editingMetadata.cameraRaw?.localAdjustments?
                 .first(where: { $0.id == maskID })?.aiMask else { return }
         var points = existing.promptPoints(inDisplayOrientation: selectedImageOrientation)
+        let box = existing.promptBox(inDisplayOrientation: selectedImageOrientation)
         guard points.indices.contains(index) else { return }
         points.remove(at: index)
-        guard points.contains(where: \.isPositive) else { return }
+        guard box != nil || points.contains(where: \.isPositive) else { return }
         aiMaskSelection.regenerate(
             replacing: maskID,
             from: source,
             points: points,
+            box: box,
             sourceOrientation: selectedImageOrientation,
             imageURL: imageURL
         ) { generated, replacementID in
@@ -12350,14 +12583,14 @@ private struct WhiteBalancePickOverlay: View {
     }
 }
 
-/// Transparent one-click surface for Vision person/object selection. The shared cursor view
+/// Transparent surface for AI click and drag-box selection. The shared cursor view
 /// wins cursor arbitration against the underlying Metal/AppKit preview.
 private struct AIMaskPickOverlay: View {
     let isEnabled: Bool
-    /// Pointer down or moved while down: a live preview at that point.
-    let onDrag: (CGPoint) -> Void
-    /// Pointer released: select at the release point.
-    let onPick: (CGPoint) -> Void
+    /// Pointer down or moved while down: passes start and current pane points.
+    let onDrag: (CGPoint, CGPoint) -> Void
+    /// Pointer released: passes start and release pane points.
+    let onPick: (CGPoint, CGPoint) -> Void
 
     var body: some View {
         Color.clear
@@ -12366,11 +12599,11 @@ private struct AIMaskPickOverlay: View {
                 DragGesture(minimumDistance: 0)
                     .onChanged { value in
                         guard isEnabled else { return }
-                        onDrag(value.location)
+                        onDrag(value.startLocation, value.location)
                     }
                     .onEnded { value in
                         guard isEnabled else { return }
-                        onPick(value.location)
+                        onPick(value.startLocation, value.location)
                     }
             )
             .overlay {
