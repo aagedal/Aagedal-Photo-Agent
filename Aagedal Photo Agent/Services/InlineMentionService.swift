@@ -152,6 +152,21 @@ nonisolated struct InlineMentionMatch: Identifiable, Hashable, Sendable {
     }
 }
 
+nonisolated enum InlineMentionMissingListKind: Equatable, Hashable, Sendable {
+    /// No person names / autocomplete sources exist for `@` mentions.
+    case personNames
+    /// No keyword lists / autocomplete sources exist for `#` mentions.
+    case keywords
+    /// Approved Keywords is active in strict mode without structured bypass, and the list is empty.
+    case approvedKeywords
+}
+
+nonisolated enum InlineMentionLookupResult: Equatable, Sendable {
+    case matches([InlineMentionMatch])
+    case noMatches
+    case missingList(InlineMentionMissingListKind)
+}
+
 nonisolated struct InlineMentionMemoryScore: Codable, Equatable, Hashable, Sendable {
     var count: Int
     var lastUsed: Date
@@ -261,6 +276,32 @@ nonisolated enum InlineMentionService {
             .replacingOccurrences(of: "đ", with: "d")
             .replacingOccurrences(of: "ð", with: "d")
             .replacingOccurrences(of: "ł", with: "l")
+    }
+
+    /// Evaluates inline mention candidates for `query`, distinguishing between matching suggestions,
+    /// a non-matching query against an existing list, and an empty/missing list source.
+    static func lookup(
+        kind: InlineMentionTriggerKind,
+        query: String,
+        candidates: [InlineMentionCandidate],
+        memoryScores: [String: InlineMentionMemoryScore] = [:],
+        limit: Int = 8,
+        missingListKindIfEmpty: InlineMentionMissingListKind? = nil
+    ) -> InlineMentionLookupResult {
+        guard !candidates.isEmpty else {
+            if let missingListKindIfEmpty {
+                return .missingList(missingListKindIfEmpty)
+            }
+            return .noMatches
+        }
+        let ranked = rank(
+            kind: kind,
+            query: query,
+            candidates: candidates,
+            memoryScores: memoryScores,
+            limit: limit
+        )
+        return ranked.isEmpty ? .noMatches : .matches(ranked)
     }
 
     /// Merges candidates across sources, filters by `query` (names/keywords always ahead of

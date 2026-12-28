@@ -70,6 +70,12 @@ final class StructuredKeywordService {
     @ObservationIgnored private let sourceID = UUID()
     @ObservationIgnored private var loadRequestID: UUID?
     @ObservationIgnored private var loadTask: Task<Void, Never>?
+    private var isLoadingOwnStore = false
+
+    /// True while this service's own managed list or backing library is still loading from disk.
+    var isLoading: Bool {
+        isLoadingOwnStore || (library?.isLoading ?? false)
+    }
 
 
     /// Bumped on any state change so SwiftUI views re-render.
@@ -854,6 +860,7 @@ final class StructuredKeywordService {
         loadTask?.cancel()
         loadTask = nil
         loadRequestID = nil
+        isLoadingOwnStore = false
     }
 
     private func clearSnapshot() {
@@ -882,9 +889,15 @@ final class StructuredKeywordService {
         invalidateLoad()
         let requestID = UUID()
         loadRequestID = requestID
+        isLoadingOwnStore = true
         let persistence = persistenceService
         loadTask = Task { [weak self] in
             guard let self else { return }
+            defer {
+                if self.loadRequestID == requestID {
+                    self.isLoadingOwnStore = false
+                }
+            }
             let source: URL
             do {
                 source = try await self.resolveStorageURL(self.key)

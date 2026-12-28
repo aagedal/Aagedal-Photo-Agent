@@ -287,6 +287,7 @@ nonisolated enum SettingsDestination: Equatable, Sendable {
     case developTemplates
     case structuredPersonShown(StructuredEditorNavigationRequest?)
     case structuredKeywords(listID: String?, request: StructuredEditorNavigationRequest?)
+    case approvedKeywords
     case transcription
     case descriptionAssistant
     case descriptionModels

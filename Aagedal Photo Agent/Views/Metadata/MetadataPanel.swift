@@ -1126,9 +1126,10 @@ struct MetadataPanel: View {
     private func inlineMentionSuggestions(
         kind: InlineMentionTriggerKind,
         query: String
-    ) -> [InlineMentionMatch] {
+    ) -> InlineMentionLookupResult {
         var candidates: [InlineMentionCandidate] = []
         var order = 0
+        let missingListKindIfEmpty: InlineMentionMissingListKind?
 
         switch kind {
         case .person:
@@ -1152,7 +1153,8 @@ struct MetadataPanel: View {
                 ))
                 order += 1
             }
-            for node in StructuredKeywordService.personShown.allMentionNodes() {
+            let personService = StructuredKeywordService.personShown
+            for node in personService.allMentionNodes() {
                 candidates.append(InlineMentionCandidate(
                     kind: .person,
                     canonicalValue: node.name,
@@ -1188,12 +1190,14 @@ struct MetadataPanel: View {
                 ))
                 order += 1
             }
+            missingListKindIfEmpty = personService.isLoading ? nil : .personNames
 
         case .keyword:
             let approved = settingsViewModel.approvedLists
             let approvedActive = approved.isActive(for: .keywords)
             let approvedStrict = approvedActive && approved.mode(for: .keywords) == .strict
             let allowStructuredBypass = approved.allowStructuredBypass(.keywords)
+            let keywordService = StructuredKeywordService.shared
 
             if approvedActive {
                 for entry in approved.allEntries(for: .keywords) {
@@ -1208,7 +1212,7 @@ struct MetadataPanel: View {
                 }
             }
             if !approvedStrict || allowStructuredBypass {
-                for node in StructuredKeywordService.shared.allMentionNodes() {
+                for node in keywordService.allMentionNodes() {
                     candidates.append(InlineMentionCandidate(
                         kind: .keyword,
                         canonicalValue: node.name,
@@ -1263,15 +1267,33 @@ struct MetadataPanel: View {
                     }
                 }
             }
+            if approvedStrict && !allowStructuredBypass {
+                missingListKindIfEmpty = .approvedKeywords
+            } else {
+                missingListKindIfEmpty = keywordService.isLoading ? nil : .keywords
+            }
         }
 
         let memoryScores = InlineMentionMemoryStore.shared.scores(for: kind, query: query)
-        return InlineMentionService.rank(
+        return InlineMentionService.lookup(
             kind: kind,
             query: query,
             candidates: candidates,
-            memoryScores: memoryScores
+            memoryScores: memoryScores,
+            missingListKindIfEmpty: missingListKindIfEmpty
         )
+    }
+
+    private func openSettingsForMissingInlineMentionList(_ missingKind: InlineMentionMissingListKind) {
+        switch missingKind {
+        case .personNames:
+            settingsViewModel.requestedDestination = .structuredPersonShown(nil)
+        case .keywords:
+            settingsViewModel.requestedDestination = .structuredKeywords(listID: nil, request: nil)
+        case .approvedKeywords:
+            settingsViewModel.requestedDestination = .approvedKeywords
+        }
+        openSettings()
     }
 
     private func handleInlineMentionAccepted(
@@ -2543,6 +2565,9 @@ struct MetadataPanel: View {
                     },
                     onInlineMentionAccepted: { match, action, typedQuery in
                         handleInlineMentionAccepted(match, action: action, typedQuery: typedQuery)
+                    },
+                    onOpenMissingMentionListSettings: { missingKind in
+                        openSettingsForMissingInlineMentionList(missingKind)
                     }
                 )
             }
@@ -2628,6 +2653,9 @@ struct MetadataPanel: View {
                         },
                         onInlineMentionAccepted: { match, action, typedQuery in
                             handleInlineMentionAccepted(match, action: action, typedQuery: typedQuery)
+                        },
+                        onOpenMissingMentionListSettings: { missingKind in
+                            openSettingsForMissingInlineMentionList(missingKind)
                         }
                     )
                 }
@@ -5022,8 +5050,9 @@ private struct BufferedTextEditor: View {
     var onTextFinished: (String?) -> Void
     var onCommit: () -> Void
     var onTabTraversalRequested: ((Bool) -> Void)?
-    var inlineMentionProvider: ((InlineMentionTriggerKind, String) -> [InlineMentionMatch])? = nil
+    var inlineMentionProvider: ((InlineMentionTriggerKind, String) -> InlineMentionLookupResult)? = nil
     var onInlineMentionAccepted: ((InlineMentionMatch, InlineMentionConfirmAction, String) -> Void)? = nil
+    var onOpenMissingMentionListSettings: ((InlineMentionMissingListKind) -> Void)? = nil
 
     @State private var localText = ""
     @State private var synchronizedModelText = ""
@@ -5058,7 +5087,8 @@ private struct BufferedTextEditor: View {
                     onFocusLost: { flush() },
                     onTabTraversalRequested: onTabTraversalRequested,
                     inlineMentionProvider: inlineMentionProvider,
-                    onInlineMentionAccepted: onInlineMentionAccepted
+                    onInlineMentionAccepted: onInlineMentionAccepted,
+                    onOpenMissingMentionListSettings: onOpenMissingMentionListSettings
                 )
             } else {
                 TextEditor(text: $localText)

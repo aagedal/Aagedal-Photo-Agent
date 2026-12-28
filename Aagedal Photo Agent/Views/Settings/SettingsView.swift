@@ -669,6 +669,9 @@ struct SettingsView: View {
             settingsViewModel.pendingStructuredKeywordsListID = listID
             settingsViewModel.pendingStructuredKeywordsRequest = request
             showDestination(.keywordLists)
+        case .approvedKeywords:
+            keywordsSubtab = .approved
+            showDestination(.keywordLists)
         case .transcription: showDestination(.transcription)
         case .descriptionAssistant: showDestination(.descriptionAssistant)
         case .descriptionModels: showDestination(.descriptionModels)
