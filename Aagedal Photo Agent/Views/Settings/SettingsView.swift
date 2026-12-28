@@ -137,8 +137,9 @@ struct SettingsView: View {
 
     @State private var developSubtab: DevelopSettingsSubtab = .sliders
     @State private var draggingDevelopSection: DevelopPanelSection?
-    @State private var developDropInsertion: DevelopSectionDropInsertion?
-    @State private var developRowHeights: [DevelopPanelSection: CGFloat] = [:]
+    @State private var developDropInsertionIndex: Int?
+    @State private var developRowFrames: [DevelopPanelSection: CGRect] = [:]
+    @State private var expandedDevelopSections: Set<DevelopPanelSection> = []
     @State private var metadataSubtab: MetadataSettingsSubtab = .general
     @State private var keywordsSubtab: KeywordsSettingsSubtab = .structured
 
@@ -866,56 +867,7 @@ struct SettingsView: View {
                     .foregroundStyle(.secondary)
 
                 let orderedSections = settingsViewModel.developSectionOrder
-                ForEach(
-                    Array(orderedSections.enumerated()),
-                    id: \.element
-                ) { index, section in
-                    developControlsRow(section, at: index)
-                        .opacity(draggingDevelopSection == section ? 0.45 : 1)
-                        .background(
-                            GeometryReader { geo in
-                                Color.clear
-                                    .onAppear { developRowHeights[section] = geo.size.height }
-                                    .onChange(of: geo.size.height) { _, newHeight in
-                                        developRowHeights[section] = newHeight
-                                    }
-                            }
-                        )
-                        .overlay(alignment: .top) {
-                            if developDropInsertion == DevelopSectionDropInsertion(target: section, edge: .above) {
-                                DevelopSectionInsertionIndicator()
-                                    .offset(y: -4)
-                            }
-                        }
-                        .overlay(alignment: .bottom) {
-                            if developDropInsertion == DevelopSectionDropInsertion(target: section, edge: .below) {
-                                DevelopSectionInsertionIndicator()
-                                    .offset(y: 4)
-                            }
-                        }
-                        .onDrag {
-                            draggingDevelopSection = section
-                            return NSItemProvider(object: section.rawValue as NSString)
-                        }
-                        .onDrop(
-                            of: [.plainText],
-                            delegate: DevelopSectionDropDelegate(
-                                targetSection: section,
-                                rowHeight: developRowHeights[section] ?? 28,
-                                orderedSections: orderedSections,
-                                draggingSection: $draggingDevelopSection,
-                                dropInsertion: $developDropInsertion,
-                                onCommitMove: { source, insertion in
-                                    switch insertion.edge {
-                                    case .above:
-                                        settingsViewModel.moveDevelopSection(source, before: insertion.target)
-                                    case .below:
-                                        settingsViewModel.moveDevelopSection(source, after: insertion.target)
-                                    }
-                                }
-                            )
-                        )
-                }
+                developSectionReorderList(orderedSections: orderedSections)
 
                 HStack {
                     Spacer()
@@ -937,14 +889,14 @@ struct SettingsView: View {
         .padding()
         .onContinuousHover { phase in
             if case .active = phase, NSEvent.pressedMouseButtons == 0,
-               draggingDevelopSection != nil || developDropInsertion != nil {
+               draggingDevelopSection != nil || developDropInsertionIndex != nil {
                 draggingDevelopSection = nil
-                developDropInsertion = nil
+                developDropInsertionIndex = nil
             }
         }
         .onDisappear {
             draggingDevelopSection = nil
-            developDropInsertion = nil
+            developDropInsertionIndex = nil
         }
     }
 
@@ -1032,75 +984,153 @@ struct SettingsView: View {
         }
     }
 
+    private static let developReorderCoordinateSpace = "developControlsReorderList"
+
+    @ViewBuilder
+    private func developSectionReorderList(
+        orderedSections: [DevelopPanelSection]
+    ) -> some View {
+        VStack(spacing: 0) {
+            ForEach(Array(orderedSections.enumerated()), id: \.element) { index, section in
+                developControlsRow(section, at: index, totalCount: orderedSections.count)
+                    .opacity(draggingDevelopSection == section ? 0.45 : 1)
+                    .onGeometryChange(for: CGRect.self) { proxy in
+                        proxy.frame(in: .named(Self.developReorderCoordinateSpace))
+                    } action: { newFrame in
+                        developRowFrames[section] = newFrame
+                    }
+
+                if index < orderedSections.count - 1 {
+                    Divider()
+                        .overlay {
+                            if developDropInsertionIndex == index + 1 {
+                                DevelopSectionInsertionIndicator()
+                            }
+                        }
+                }
+            }
+        }
+        .overlay(alignment: .top) {
+            if developDropInsertionIndex == 0 {
+                DevelopSectionInsertionIndicator()
+            }
+        }
+        .overlay(alignment: .bottom) {
+            if developDropInsertionIndex == orderedSections.count {
+                DevelopSectionInsertionIndicator()
+            }
+        }
+        .contentShape(Rectangle())
+        .coordinateSpace(name: Self.developReorderCoordinateSpace)
+        .onDrop(
+            of: [.plainText],
+            delegate: DevelopSectionListDropDelegate(
+                orderedSections: orderedSections,
+                rowFrames: developRowFrames,
+                draggingSection: $draggingDevelopSection,
+                dropInsertionIndex: $developDropInsertionIndex,
+                onCommitMove: { source, insertionIndex in
+                    settingsViewModel.moveDevelopSection(source, toInsertionIndex: insertionIndex)
+                }
+            )
+        )
+    }
+
     @ViewBuilder
     private func developControlsRow(
         _ section: DevelopPanelSection,
-        at index: Int
+        at index: Int,
+        totalCount: Int
     ) -> some View {
-        if section.optionalSliders.count > 1 || !section.alwaysVisibleControlNames.isEmpty {
-            DisclosureGroup {
-                if !section.alwaysVisibleControlNames.isEmpty {
-                    Label {
-                        HStack {
-                            Text(section.alwaysVisibleControlNames.joined(separator: ", "))
-                            Spacer()
-                            Text("Always shown")
-                                .foregroundStyle(.secondary)
-                        }
-                    } icon: {
-                        Image(systemName: "lock.fill")
-                            .foregroundStyle(.secondary)
-                    }
-                    .font(.caption)
-                }
+        let isExpandable = section.optionalSliders.count > 1 || !section.alwaysVisibleControlNames.isEmpty
+        let isExpanded = isExpandable && expandedDevelopSections.contains(section)
+        let topPadding: CGFloat = index == 0 ? 6 : 8
+        let bottomPadding: CGFloat = index == totalCount - 1 ? 6 : 8
 
-                ForEach(section.optionalSliders) { slider in
-                    Toggle(
-                        slider.displayName,
-                        isOn: developSliderVisibilityBinding(slider)
-                    )
-                    .toggleStyle(.checkbox)
-                }
-            } label: {
-                HStack(spacing: 8) {
-                    Image(systemName: "line.3.horizontal")
-                        .foregroundStyle(.tertiary)
-                        .accessibilityHidden(true)
-
-                    if section.alwaysVisibleControlNames.isEmpty {
-                        Toggle(
-                            section.title,
-                            isOn: developPanelSectionVisibilityBinding(section)
-                        )
-                        .toggleStyle(.checkbox)
-                        .help("Show or hide every control in \(section.title)")
-                    } else {
-                        Label(section.title, systemImage: "lock.fill")
-                            .help("\(section.title) contains controls that are always shown")
-                    }
-
-                    Spacer()
-                    developSectionOrderButtons(section, at: index)
-                }
-                .contentShape(Rectangle())
-            }
-        } else {
+        VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 8) {
                 Image(systemName: "line.3.horizontal")
                     .foregroundStyle(.tertiary)
                     .accessibilityHidden(true)
 
-                Toggle(
-                    section.title,
-                    isOn: developPanelSectionVisibilityBinding(section)
-                )
-                .toggleStyle(.checkbox)
-                .help("Show or hide \(section.title)")
+                if isExpandable {
+                    Button {
+                        if isExpanded {
+                            expandedDevelopSections.remove(section)
+                        } else {
+                            expandedDevelopSections.insert(section)
+                        }
+                    } label: {
+                        Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                            .frame(width: 14, height: 14)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(isExpanded ? "Collapse \(section.title)" : "Expand \(section.title)")
+                } else {
+                    Color.clear
+                        .frame(width: 14, height: 14)
+                        .accessibilityHidden(true)
+                }
+
+                if section.alwaysVisibleControlNames.isEmpty {
+                    Toggle(
+                        section.title,
+                        isOn: developPanelSectionVisibilityBinding(section)
+                    )
+                    .toggleStyle(.checkbox)
+                    .help(
+                        isExpandable
+                            ? "Show or hide every control in \(section.title)"
+                            : "Show or hide \(section.title)"
+                    )
+                } else {
+                    Label(section.title, systemImage: "lock.fill")
+                        .help("\(section.title) contains controls that are always shown")
+                }
 
                 Spacer()
                 developSectionOrderButtons(section, at: index)
             }
+            .padding(.top, topPadding)
+            .padding(.bottom, isExpanded ? 6 : bottomPadding)
             .contentShape(Rectangle())
+            .onDrag {
+                draggingDevelopSection = section
+                return NSItemProvider(object: section.rawValue as NSString)
+            }
+
+            if isExpanded {
+                VStack(alignment: .leading, spacing: 6) {
+                    if !section.alwaysVisibleControlNames.isEmpty {
+                        Label {
+                            HStack {
+                                Text(section.alwaysVisibleControlNames.joined(separator: ", "))
+                                Spacer()
+                                Text("Always shown")
+                                    .foregroundStyle(.secondary)
+                            }
+                        } icon: {
+                            Image(systemName: "lock.fill")
+                                .foregroundStyle(.secondary)
+                        }
+                        .font(.caption)
+                    }
+
+                    ForEach(section.optionalSliders) { slider in
+                        Toggle(
+                            slider.displayName,
+                            isOn: developSliderVisibilityBinding(slider)
+                        )
+                        .toggleStyle(.checkbox)
+                    }
+                }
+                .padding(.leading, 44)
+                .padding(.top, 2)
+                .padding(.bottom, bottomPadding)
+            }
         }
     }
 
@@ -3741,16 +3771,6 @@ private struct SettingsWindowResizabilityEnabler: NSViewRepresentable {
     }
 }
 
-private enum DevelopSectionDropEdge: Equatable, Sendable {
-    case above
-    case below
-}
-
-private struct DevelopSectionDropInsertion: Equatable, Sendable {
-    let target: DevelopPanelSection
-    let edge: DevelopSectionDropEdge
-}
-
 private struct DevelopSectionInsertionIndicator: View {
     var body: some View {
         HStack(spacing: 0) {
@@ -3766,67 +3786,62 @@ private struct DevelopSectionInsertionIndicator: View {
     }
 }
 
-private struct DevelopSectionDropDelegate: DropDelegate {
-    let targetSection: DevelopPanelSection
-    let rowHeight: CGFloat
+private struct DevelopSectionListDropDelegate: DropDelegate {
     let orderedSections: [DevelopPanelSection]
+    let rowFrames: [DevelopPanelSection: CGRect]
     @Binding var draggingSection: DevelopPanelSection?
-    @Binding var dropInsertion: DevelopSectionDropInsertion?
-    let onCommitMove: @MainActor @Sendable (DevelopPanelSection, DevelopSectionDropInsertion) -> Void
+    @Binding var dropInsertionIndex: Int?
+    let onCommitMove: @MainActor @Sendable (DevelopPanelSection, Int) -> Void
 
     func dropEntered(info: DropInfo) {
-        dropInsertion = resolvedInsertion(for: info)
+        dropInsertionIndex = resolvedInsertionIndex(for: info)
     }
 
     func dropUpdated(info: DropInfo) -> DropProposal? {
-        guard draggingSection != nil, let insertion = resolvedInsertion(for: info) else {
-            dropInsertion = nil
+        guard draggingSection != nil,
+              let insertionIndex = resolvedInsertionIndex(for: info) else {
+            dropInsertionIndex = nil
             return DropProposal(operation: .cancel)
         }
-        dropInsertion = insertion
+        dropInsertionIndex = insertionIndex
         return DropProposal(operation: .move)
     }
 
     func dropExited(info: DropInfo) {
-        if dropInsertion?.target == targetSection {
-            dropInsertion = nil
-        }
+        dropInsertionIndex = nil
     }
 
     func performDrop(info: DropInfo) -> Bool {
-        let insertion = resolvedInsertion(for: info)
+        let insertionIndex = resolvedInsertionIndex(for: info) ?? dropInsertionIndex
+        let source = draggingSection
         defer {
             draggingSection = nil
-            dropInsertion = nil
+            dropInsertionIndex = nil
         }
-        if let source = draggingSection {
-            guard let insertion else { return false }
-            onCommitMove(source, insertion)
+        if let source {
+            guard let insertionIndex else { return false }
+            onCommitMove(source, insertionIndex)
             return true
         }
-        guard let insertion,
+        guard let insertionIndex,
               let provider = info.itemProviders(for: [.plainText]).first else { return false }
         let commit = onCommitMove
         provider.loadObject(ofClass: NSString.self) { object, _ in
             guard let raw = object as? String,
-                  let source = DevelopPanelSection(rawValue: raw) else { return }
+                  let decodedSource = DevelopPanelSection(rawValue: raw) else { return }
             Task { @MainActor in
-                commit(source, insertion)
+                commit(decodedSource, insertionIndex)
             }
         }
         return true
     }
 
-    private func resolvedInsertion(for info: DropInfo) -> DevelopSectionDropInsertion? {
-        let edge: DevelopSectionDropEdge = info.location.y < max(1, rowHeight) * 0.5 ? .above : .below
-        if let source = draggingSection {
-            if source == targetSection { return nil }
-            if let sourceIndex = orderedSections.firstIndex(of: source),
-               let targetIndex = orderedSections.firstIndex(of: targetSection) {
-                if edge == .above && targetIndex == sourceIndex + 1 { return nil }
-                if edge == .below && targetIndex == sourceIndex - 1 { return nil }
-            }
-        }
-        return DevelopSectionDropInsertion(target: targetSection, edge: edge)
+    private func resolvedInsertionIndex(for info: DropInfo) -> Int? {
+        SettingsViewModel.developSectionDropInsertionIndex(
+            forY: info.location.y,
+            rowFrames: rowFrames,
+            orderedSections: orderedSections,
+            draggingSection: draggingSection
+        )
     }
 }

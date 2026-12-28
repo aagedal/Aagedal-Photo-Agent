@@ -1,3 +1,4 @@
+import CoreGraphics
 import Testing
 @testable import Aagedal_Photo_Agent
 
@@ -145,6 +146,128 @@ struct SettingsSearchTests {
         // Moving onto self is a no-op.
         #expect(
             SettingsViewModel.developSectionOrder(initial, moving: .detail, before: .detail) == initial
+        )
+
+        // Insertion-index moves map divider slots directly to the reordered array.
+        #expect(
+            SettingsViewModel.developSectionOrder(initial, moving: .color, toInsertionIndex: 3)
+                == [.exposure, .detail, .color, .toneCurve, .filmEmulation]
+        )
+        #expect(
+            SettingsViewModel.developSectionOrder(initial, moving: .filmEmulation, toInsertionIndex: 1)
+                == [.color, .filmEmulation, .exposure, .detail, .toneCurve]
+        )
+        #expect(
+            SettingsViewModel.developSectionOrder(initial, moving: .filmEmulation, toInsertionIndex: 0)
+                == [.filmEmulation, .color, .exposure, .detail, .toneCurve]
+        )
+        #expect(
+            SettingsViewModel.developSectionOrder(initial, moving: .color, toInsertionIndex: initial.count)
+                == [.exposure, .detail, .toneCurve, .filmEmulation, .color]
+        )
+        // Slots directly above or below the dragged section are no-ops.
+        #expect(
+            SettingsViewModel.developSectionOrder(initial, moving: .detail, toInsertionIndex: 2) == initial
+        )
+        #expect(
+            SettingsViewModel.developSectionOrder(initial, moving: .detail, toInsertionIndex: 3) == initial
+        )
+    }
+
+    @Test("Develop section drop resolver centers each slot on the divider between rows with no dead zones")
+    func developSectionDropResolverDividerTargeting() {
+        let sections: [DevelopPanelSection] = [.color, .exposure, .detail, .toneCurve]
+        // Simulate 4 rows of height 34 with 1pt dividers at y=34.5, 69.5, 104.5.
+        let frames: [DevelopPanelSection: CGRect] = [
+            .color: CGRect(x: 0, y: 0, width: 400, height: 34),      // midY = 17
+            .exposure: CGRect(x: 0, y: 35, width: 400, height: 34),  // midY = 52
+            .detail: CGRect(x: 0, y: 70, width: 400, height: 34),    // midY = 87
+            .toneCurve: CGRect(x: 0, y: 105, width: 400, height: 34) // midY = 122
+        ]
+
+        // Dragging Tone Curve upward onto the divider between Color and Exposure (y=34.5),
+        // as well as the bottom half of Color (y=20) and top half of Exposure (y=48), all resolve to slot 1.
+        for y in [20.0, 34.0, 34.5, 35.0, 48.0] {
+            #expect(
+                SettingsViewModel.developSectionDropInsertionIndex(
+                    forY: y,
+                    rowFrames: frames,
+                    orderedSections: sections,
+                    draggingSection: .toneCurve
+                ) == 1
+            )
+        }
+
+        // Top half of first row targets slot 0.
+        #expect(
+            SettingsViewModel.developSectionDropInsertionIndex(
+                forY: 10,
+                rowFrames: frames,
+                orderedSections: sections,
+                draggingSection: .toneCurve
+            ) == 0
+        )
+
+        // Dragging Color downward onto the divider between Exposure and Detail (y=69.5) targets slot 2.
+        #expect(
+            SettingsViewModel.developSectionDropInsertionIndex(
+                forY: 69.5,
+                rowFrames: frames,
+                orderedSections: sections,
+                draggingSection: .color
+            ) == 2
+        )
+
+        // Bottom half of last row targets slot 4 (end of list).
+        #expect(
+            SettingsViewModel.developSectionDropInsertionIndex(
+                forY: 130,
+                rowFrames: frames,
+                orderedSections: sections,
+                draggingSection: .color
+            ) == 4
+        )
+
+        // Adjacent no-op slots (above/below dragged section) return nil.
+        #expect(
+            SettingsViewModel.developSectionDropInsertionIndex(
+                forY: 34.5,
+                rowFrames: frames,
+                orderedSections: sections,
+                draggingSection: .color
+            ) == nil
+        )
+        #expect(
+            SettingsViewModel.developSectionDropInsertionIndex(
+                forY: 104.5,
+                rowFrames: frames,
+                orderedSections: sections,
+                draggingSection: .toneCurve
+            ) == nil
+        )
+
+        // Expanded tall row still targets dividers cleanly above and below it.
+        let expandedFrames: [DevelopPanelSection: CGRect] = [
+            .color: CGRect(x: 0, y: 0, width: 400, height: 34),       // midY = 17
+            .exposure: CGRect(x: 0, y: 35, width: 400, height: 160),  // midY = 115
+            .detail: CGRect(x: 0, y: 196, width: 400, height: 34),    // midY = 213
+            .toneCurve: CGRect(x: 0, y: 231, width: 400, height: 34)  // midY = 248
+        ]
+        #expect(
+            SettingsViewModel.developSectionDropInsertionIndex(
+                forY: 34.5,
+                rowFrames: expandedFrames,
+                orderedSections: sections,
+                draggingSection: .toneCurve
+            ) == 1
+        )
+        #expect(
+            SettingsViewModel.developSectionDropInsertionIndex(
+                forY: 195.5,
+                rowFrames: expandedFrames,
+                orderedSections: sections,
+                draggingSection: .toneCurve
+            ) == 2
         )
     }
 }

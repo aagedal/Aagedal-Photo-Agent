@@ -708,6 +708,65 @@ final class SettingsViewModel {
         )
     }
 
+    static func developSectionOrder(
+        _ order: [DevelopPanelSection],
+        moving section: DevelopPanelSection,
+        toInsertionIndex insertionIndex: Int
+    ) -> [DevelopPanelSection] {
+        guard let source = order.firstIndex(of: section) else { return order }
+        let clampedInsertion = min(max(insertionIndex, 0), order.count)
+        if clampedInsertion == source || clampedInsertion == source + 1 {
+            return order
+        }
+        var result = order
+        result.remove(at: source)
+        let destination = source < clampedInsertion ? clampedInsertion - 1 : clampedInsertion
+        result.insert(section, at: destination)
+        return result
+    }
+
+    func moveDevelopSection(_ section: DevelopPanelSection, toInsertionIndex insertionIndex: Int) {
+        developSectionOrder = Self.developSectionOrder(
+            developSectionOrder,
+            moving: section,
+            toInsertionIndex: insertionIndex
+        )
+    }
+
+    /// Maps a cursor Y coordinate in the continuous reorder list to the target insertion slot
+    /// (`0...orderedSections.count`), centered on each divider between rows so aiming at the line
+    /// between two sections lands squarely in the middle of that slot's drop zone.
+    /// Returns `nil` for no-op slots directly adjacent to the dragged section's current position.
+    static func developSectionDropInsertionIndex(
+        forY y: CGFloat,
+        rowFrames: [DevelopPanelSection: CGRect],
+        orderedSections: [DevelopPanelSection],
+        draggingSection: DevelopPanelSection?
+    ) -> Int? {
+        guard !orderedSections.isEmpty else { return nil }
+        let measured = orderedSections.enumerated().compactMap { index, section -> (Int, CGRect)? in
+            guard let frame = rowFrames[section], frame.height > 0 else { return nil }
+            return (index, frame)
+        }
+        guard !measured.isEmpty else { return nil }
+
+        var slot = orderedSections.count
+        for (index, frame) in measured {
+            if y < frame.midY {
+                slot = index
+                break
+            }
+        }
+
+        if let draggingSection,
+           let sourceIndex = orderedSections.firstIndex(of: draggingSection),
+           slot == sourceIndex || slot == sourceIndex + 1 {
+            return nil
+        }
+
+        return slot
+    }
+
     func resetDevelopSectionOrder() {
         developSectionOrder = DevelopPanelSection.defaultOrder
     }
