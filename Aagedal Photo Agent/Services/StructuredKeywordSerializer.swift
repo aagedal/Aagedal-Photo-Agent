@@ -15,8 +15,15 @@ enum StructuredKeywordSerializer {
         return lines.isEmpty ? "" : lines.joined(separator: "\n") + "\n"
     }
 
+    private static func sanitizedSingleLine(_ value: String) -> String {
+        value.components(separatedBy: .newlines)
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
+            .joined(separator: " ")
+    }
+
     private static func emit(_ node: StructuredKeyword, depth: Int, into lines: inout [String]) {
-        let trimmedName = node.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedName = sanitizedSingleLine(node.name)
         guard !trimmedName.isEmpty else {
             // Never emit a bare `[]` (which parses back as a literal keyword named "[]")
             // or a blank line (which silently reparents children under the previous sibling).
@@ -40,10 +47,14 @@ enum StructuredKeywordSerializer {
             lines.append(childIndent + "@\(title)")
         }
         for synonym in node.synonyms {
-            lines.append(childIndent + "{\(synonym)}")
+            let clean = sanitizedSingleLine(synonym)
+            guard !clean.isEmpty else { continue }
+            lines.append(childIndent + "{\(clean)}")
         }
         for relatedKeyword in node.relatedKeywords {
-            lines.append(childIndent + "#\(relatedKeyword)")
+            let clean = sanitizedSingleLine(relatedKeyword)
+            guard !clean.isEmpty else { continue }
+            lines.append(childIndent + "#\(clean)")
         }
         for child in node.children {
             emit(child, depth: depth + 1, into: &lines)

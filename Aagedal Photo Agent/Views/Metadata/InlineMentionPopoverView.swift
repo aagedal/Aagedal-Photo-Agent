@@ -8,6 +8,7 @@ final class InlineMentionPopoverState {
     var query: String = ""
     var matches: [InlineMentionMatch] = []
     var highlightedIndex: Int = 0
+    var hasManuallyMovedSelection: Bool = false
 
     var highlightedMatch: InlineMentionMatch? {
         guard matches.indices.contains(highlightedIndex) else { return nil }
@@ -97,7 +98,10 @@ struct InlineMentionPopoverView: View {
         .buttonStyle(.plain)
         .onHover { hovering in
             if hovering {
-                state.highlightedIndex = index
+                if state.highlightedIndex != index {
+                    state.highlightedIndex = index
+                }
+                state.hasManuallyMovedSelection = true
             }
         }
     }

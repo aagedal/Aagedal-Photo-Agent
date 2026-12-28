@@ -111,7 +111,8 @@ nonisolated enum AIMaskGenerator {
                 )
                 bytes = resampled.map { value in
                     let coverage = invert ? (1 - value) : value
-                    return UInt8((min(max(coverage, 0), 1) * 255).rounded())
+                    let clamped: Float = coverage.isFinite ? min(max(coverage, 0), 1) : 0
+                    return UInt8((clamped * 255).rounded())
                 }
             } else {
                 bytes = try visionSubjectBytes(from: image, width: width, height: height, invert: invert)
@@ -133,7 +134,10 @@ nonisolated enum AIMaskGenerator {
                 radius: radius,
                 epsilon: 1.5e-4
             )
-            bytes = refined.map { UInt8((min(max($0, 0), 1) * 255).rounded()) }
+            bytes = refined.map { value in
+                let clamped: Float = value.isFinite ? min(max(value, 0), 1) : 0
+                return UInt8((clamped * 255).rounded())
+            }
         default:
             throw AIMaskGeneratorError.couldNotGenerateMask
         }
@@ -386,7 +390,10 @@ nonisolated enum AIMaskGenerator {
             radius: radius,
             epsilon: 2e-4
         )
-        let bytes = refined.map { UInt8((min(max($0, 0), 1) * 255).rounded()) }
+        let bytes = refined.map { value in
+            let clamped: Float = value.isFinite ? min(max(value, 0), 1) : 0
+            return UInt8((clamped * 255).rounded())
+        }
         guard bytes.contains(where: { $0 >= 128 }) else {
             throw AIMaskGeneratorError.noInstanceAtPoint
         }
@@ -756,7 +763,8 @@ nonisolated enum AIMaskGenerator {
                 let upper = logits[topRow + left] * (1 - fx) + logits[topRow + right] * fx
                 let lower = logits[bottomRow + left] * (1 - fx) + logits[bottomRow + right] * fx
                 let logit = upper * (1 - fy) + lower * fy
-                values[y * width + x] = min(max((logit + 1) * 0.5, 0), 1)
+                let scaled = (logit + 1) * 0.5
+                values[y * width + x] = scaled.isFinite ? min(max(scaled, 0), 1) : 0
             }
         }
         return values
@@ -765,7 +773,10 @@ nonisolated enum AIMaskGenerator {
     /// Bilinearly resamples SAM's square logit grid to 8-bit grayscale coverage.
     static func upsampledSAMMatte(logits: [Float], side: Int, width: Int, height: Int) -> [UInt8] {
         upsampledSAMMatteFloat(logits: logits, side: side, width: width, height: height)
-            .map { UInt8(($0 * 255).rounded()) }
+            .map { value in
+                let clamped: Float = value.isFinite ? min(max(value, 0), 1) : 0
+                return UInt8((clamped * 255).rounded())
+            }
     }
 
     /// Top-left normalized bounds of a Vision matte's covered pixels (coverage ≥ 0.5).
@@ -1021,7 +1032,8 @@ nonisolated enum AIMaskGenerator {
         let row = address
             .advanced(by: y * CVPixelBufferGetBytesPerRow(mask))
             .assumingMemoryBound(to: Float.self)
-        return min(max(row[x], 0), 1)
+        let raw = row[x]
+        return raw.isFinite ? min(max(raw, 0), 1) : 0
     }
 
     /// True only for an essentially uniform selected frame. Requiring every pixel to retain at

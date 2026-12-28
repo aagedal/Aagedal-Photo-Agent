@@ -891,7 +891,8 @@ final class StructuredKeywordService {
             } catch {
                 guard !Task.isCancelled, self.loadRequestID == requestID else { return }
                 self.clearSnapshot()
-                self.loadError = "Could not resolve structured keywords storage."
+                let listTitle = self.key == .structuredPersonShown ? "Person Names" : "structured keywords"
+                self.loadError = "Could not resolve \(listTitle) storage."
                 self.hasReadFailure = true
                 self.loadedText = nil
                 return
@@ -916,7 +917,8 @@ final class StructuredKeywordService {
                     return
                 }
                 self.clearSnapshot()
-                self.loadError = "Could not read structured keywords file."
+                let listTitle = self.key == .structuredPersonShown ? "Person Names" : "structured keywords"
+                self.loadError = "Could not read \(listTitle) file."
                 self.hasReadFailure = true
                 self.loadedText = nil
             }

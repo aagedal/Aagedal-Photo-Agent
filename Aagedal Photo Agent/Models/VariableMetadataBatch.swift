@@ -244,6 +244,7 @@ enum VariableMetadataResolver {
         workingReference.description = referenceBase.description
         workingReference.extendedDescription = referenceBase.extendedDescription
 
+        var nonProseTrackedFieldChanged = false
         for key in MetadataVariableProvenance.nonProseTrackedFieldKeys {
             let inputText = MetadataVariableProvenance.fieldText(for: key, in: input.metadata)
             let existingFieldProv = input.existingProvenance?.fieldProvenance(for: key)
@@ -269,9 +270,38 @@ enum VariableMetadataResolver {
                 provenance: existingFieldProv,
                 context: context
             )
+            if MetadataVariableProvenance.fieldText(for: key, in: workingReference) != fieldResult.text {
+                nonProseTrackedFieldChanged = true
+            }
             MetadataVariableProvenance.setFieldText(fieldResult.text, for: key, in: &resolved)
             MetadataVariableProvenance.setFieldText(fieldResult.text, for: key, in: &workingReference)
             updatedProvenance.setFieldProvenance(fieldResult.provenance, for: key)
+        }
+
+        // If re-processing a tracked scalar span changed a field (e.g. City updated via a stale
+        // {gps:city} span), re-expand list fields against the refreshed scalar values so list
+        // items like `{field:city}` don't see stale pre-reprocess text.
+        if nonProseTrackedFieldChanged {
+            var refreshedListBase = referenceBase
+            for key in MetadataVariableProvenance.nonProseTrackedFieldKeys {
+                let updatedText = MetadataVariableProvenance.fieldText(for: key, in: workingReference)
+                MetadataVariableProvenance.setFieldText(updatedText, for: key, in: &refreshedListBase)
+            }
+            let refreshedLists = resolveText(refreshedListBase, input: input)
+            resolved.keywords = refreshedLists.keywords
+            resolved.personShown = refreshedLists.personShown
+            resolved.organisationsShownNames = refreshedLists.organisationsShownNames
+            resolved.organisationsShownCodes = refreshedLists.organisationsShownCodes
+            resolved.sceneCodes = refreshedLists.sceneCodes
+            resolved.subjectCodes = refreshedLists.subjectCodes
+            resolved.creators = refreshedLists.creators
+            workingReference.keywords = refreshedLists.keywords
+            workingReference.personShown = refreshedLists.personShown
+            workingReference.organisationsShownNames = refreshedLists.organisationsShownNames
+            workingReference.organisationsShownCodes = refreshedLists.organisationsShownCodes
+            workingReference.sceneCodes = refreshedLists.sceneCodes
+            workingReference.subjectCodes = refreshedLists.subjectCodes
+            workingReference.creators = refreshedLists.creators
         }
 
         // Re-apply addJobIDToKeywords in case jobId was updated via a tracked span.

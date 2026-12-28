@@ -2629,7 +2629,7 @@ struct LlamaCPPDescriptionBackendTests {
         #expect(executable.deletingLastPathComponent().lastPathComponent == "llama-runtime")
         #expect(executable.deletingLastPathComponent().deletingLastPathComponent().lastPathComponent == "Resources")
         let version = try await Process.run(executableURL: executable, arguments: ["--version"])
-        #expect((version.stdout + version.stderr).contains("11377"))
+        #expect((version.stdout + version.stderr).contains("13735"))
     }
 
     @Test("Source text cannot inject a Gemma chat boundary")

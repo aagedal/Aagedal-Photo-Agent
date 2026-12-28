@@ -82,7 +82,9 @@ nonisolated struct VisionInstanceIndex: Sendable {
             let source = address.advanced(by: y * bytesPerRow).assumingMemoryBound(to: Float.self)
             for column in 0..<side {
                 let x = min((column * width + width / 2) / side, width - 1)
-                grid[row * side + column] = UInt8((min(max(source[x], 0), 1) * 255).rounded())
+                let raw = source[x]
+                let clamped: Float = raw.isFinite ? min(max(raw, 0), 1) : 0
+                grid[row * side + column] = UInt8((clamped * 255).rounded())
             }
         }
         return grid
@@ -115,6 +117,14 @@ nonisolated final class VisionInstanceIndexCache: @unchecked Sendable {
         lock.withLock {
             indexedImage = nil
             indexes.removeAll()
+        }
+    }
+
+    func evictIfImageDeallocated() {
+        lock.withLock {
+            if indexedImage == nil {
+                indexes.removeAll()
+            }
         }
     }
 

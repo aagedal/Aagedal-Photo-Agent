@@ -123,4 +123,23 @@ struct StructuredKeywordMarkerNameTests {
         #expect(parsed.map(\.name) == ["first", "Oslo", "Bergen"])
         #expect(parsed[0].children.isEmpty)
     }
+
+    @Test("Embedded newlines in names, synonyms, and related keywords are sanitized to single lines")
+    func embeddedNewlinesSanitizedOnSerialize() {
+        let tree = [
+            StructuredKeyword(
+                name: "Jonas\nGahr Støre",
+                kind: .keyword,
+                synonyms: ["PM\nNorway"],
+                relatedKeywords: ["politics\noslo"]
+            ),
+        ]
+        let serialized = StructuredKeywordSerializer.serialize(tree)
+        #expect(serialized == "Jonas Gahr Støre\n\t{PM Norway}\n\t#politics oslo\n")
+        let reparsed = StructuredKeywordParser.parseString(serialized)
+        #expect(reparsed.count == 1)
+        #expect(reparsed[0].name == "Jonas Gahr Støre")
+        #expect(reparsed[0].synonyms == ["PM Norway"])
+        #expect(reparsed[0].relatedKeywords == ["politics oslo"])
+    }
 }

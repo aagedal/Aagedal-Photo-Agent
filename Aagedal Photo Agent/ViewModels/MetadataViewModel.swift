@@ -1113,7 +1113,9 @@ final class MetadataViewModel {
                                     let persistedProvenance = reconciled.normalizedForPersistence
                                     let fallbackMeta = newEditingMetadata
                                     let service = self.sidecarService
-                                    Task {
+                                    let priorWrite = self.writeTask
+                                    self.writeTask = Task {
+                                        await priorWrite?.value
                                         let installed = try? await service.saveVariableProvenanceSerialized(
                                             persistedProvenance,
                                             fallbackMetadata: fallbackMeta,
@@ -1914,10 +1916,12 @@ final class MetadataViewModel {
     /// is literally what one of the containers still holds.
     func resolveDescriptionConflict(keepXMP: Bool) {
         guard let conflict = descriptionConflict else { return }
+        let previousDescription = editingMetadata.description ?? ""
         let chosen = keepXMP ? conflict.xmpDescription : conflict.iptcCaptionAbstract
         let losing = keepXMP ? conflict.iptcCaptionAbstract : conflict.xmpDescription
         let chosenValue: String? = chosen.isEmpty ? nil : chosen
         editingMetadata.description = chosenValue
+        applyTrackedTextChange(fieldKey: "description", oldText: previousDescription, newText: chosen)
         descriptionConflict = nil
         if selectedCount == 1, previousEditingMetadata?.description == chosenValue {
             previousEditingMetadata?.description = losing.isEmpty ? nil : losing
@@ -4344,7 +4348,7 @@ final class MetadataViewModel {
         )
     }
 
-    private static let variablePattern = /(?:\{(date|date:[^}]+|dateCreated|dateCreated:[^}]+|dateCaptured|dateCaptured:[^}]+|filename|initials|persons:titleFirst|persons:titleAfter|persons:title|persons|keywords|voiceMemoTranscript|number|gps|gps:city|gps:country|latitude|longitude|field:[^}]+|seq|seq:\d+)\}|\(number\))/
+    private static let variablePattern = /(?:\{(date|date:[^{}]+|dateCreated|dateCreated:[^{}]+|dateCaptured|dateCaptured:[^{}]+|filename|initials|persons:titleFirst|persons:titleAfter|persons:title|persons|keywords|voiceMemoTranscript|number|gps|gps:city|gps:country|latitude|longitude|field:[^{}]+|seq|seq:\d+)\}|\(number\))/
 
     /// Checks whether any text field, keyword, or person in editingMetadata contains variable placeholders.
     var hasVariables: Bool {
@@ -7256,8 +7260,10 @@ final class MetadataViewModel {
                let referencedKey = MetadataVariableProvenance.referencedTrackedFieldKey(for: span.variableToken),
                !nextVisited.contains(referencedKey) {
                 let upstream = provenanceStalenessBySpanID(for: referencedKey, currentText: nil, visitedFields: nextVisited)
-                if upstream.values.contains(where: \.isStale) {
+                if upstream.values.contains(where: { $0 == .staleNeedsAsyncLookup }) {
                     staleness = .staleNeedsAsyncLookup
+                } else if upstream.values.contains(where: \.isStale) {
+                    staleness = .staleUpstreamField
                 }
             }
             result[span.id] = staleness
@@ -7276,7 +7282,11 @@ final class MetadataViewModel {
         for fieldKey in MetadataVariableProvenance.trackedFieldKeys {
             guard let fieldProv = prov.fieldProvenance(for: fieldKey) else { continue }
             let currentText = MetadataVariableProvenance.fieldText(for: fieldKey, in: editingMetadata)
-            guard let aligned = fieldProv.normalized(forAuthoritativeText: currentText) else { continue }
+            let aligned = fieldProv.normalized(forAuthoritativeText: currentText)
+                ?? (MetadataVariableProvenance.affixFieldKeys.contains(fieldKey)
+                    ? fieldProv.normalized(forAuthoritativeText: fieldProv.lastResolvedText)
+                    : nil)
+            guard let aligned else { continue }
             let context = liveStalenessContext(for: fieldKey)
             for span in aligned.spans {
                 if resolver.evaluateStaleness(for: span, context: context).isStale {
@@ -7349,11 +7359,12 @@ final class MetadataViewModel {
         newText: String,
         append: Bool
     ) {
-        guard var provenance = variableProvenance,
+        guard previousText != newText,
+              var provenance = variableProvenance,
               var fieldProv = provenance.fieldProvenance(for: fieldKey) else {
             return
         }
-        if append {
+        if append, newText.hasPrefix(previousText) {
             // Appending adds after existing text; existing span offsets stay valid.
             if fieldProv.isValid(for: previousText) {
                 fieldProv.lastResolvedText = newText
@@ -7393,16 +7404,22 @@ final class MetadataViewModel {
         variableProvenance = normalized
 
         guard let imageURL = selectedURLs.first, let folderURL = currentFolderURL else { return }
+        let loadID = metadataLoadRequestID
         let fallbackMeta = editingMetadata
         let service = sidecarService
-        Task {
+        let priorWrite = writeTask
+        writeTask = Task {
+            await priorWrite?.value
             let installed = try? await service.saveVariableProvenanceSerialized(
                 normalized,
                 fallbackMetadata: fallbackMeta,
                 for: imageURL,
                 in: folderURL
             )
-            if let installed, self.selectedURLs == [imageURL], self.currentFolderURL == folderURL {
+            if let installed,
+               self.metadataLoadRequestID == loadID,
+               self.selectedURLs == [imageURL],
+               self.currentFolderURL == folderURL {
                 self.cleanupBaseline = (imageURL, folderURL, installed)
             }
         }
@@ -7437,6 +7454,12 @@ final class MetadataViewModel {
         let upstreamNeedsGPS = upstreamProv.map {
             VariableSpanResolver.containsGPSPlaceToken(in: nil, provenance: $0)
         } ?? false
+        let upstreamNeedsNumber = upstreamProv.map {
+            VariableSpanResolver.containsSportsNumberToken(in: nil, provenance: $0)
+        } ?? false
+        let upstreamNeedsVoiceMemo = upstreamProv.map {
+            VariableSpanResolver.containsVoiceMemoTranscriptToken(in: nil, provenance: $0)
+        } ?? false
 
         Task {
             var gpsPlace: (city: String, country: String)? = nil
@@ -7451,7 +7474,8 @@ final class MetadataViewModel {
             }
 
             var sportsNumber: String? = nil
-            if targetSpan.variableToken == "(number)" || targetSpan.variableToken == "{number}" {
+            if targetSpan.variableToken == "(number)" || targetSpan.variableToken == "{number}"
+                || upstreamNeedsNumber {
                 let photoFolder = imageURL.deletingLastPathComponent()
                 let roster = await MatchRosterService.shared.load(for: photoFolder, requestID: UUID())
                 let faces = await FaceDataFolderLoadService.shared.loadDocument(folderURL: photoFolder)
@@ -7467,7 +7491,7 @@ final class MetadataViewModel {
             }
 
             var transcriptContext = loadedVoiceMemoTranscriptContext
-            if targetSpan.variableToken == VoiceMemoTranscriptVariablePolicy.token {
+            if targetSpan.variableToken == VoiceMemoTranscriptVariablePolicy.token || upstreamNeedsVoiceMemo {
                 transcriptContext = try? await voiceMemoTranscriptContextLoader(imageURL)
             }
 
@@ -7563,7 +7587,9 @@ final class MetadataViewModel {
                     let normalizedProv = self.variableProvenance
                     let fallbackMeta = self.editingMetadata
                     let service = self.sidecarService
-                    Task {
+                    let priorWrite = self.writeTask
+                    self.writeTask = Task {
+                        await priorWrite?.value
                         let installed = try? await service.saveVariableProvenanceSerialized(
                             normalizedProv,
                             fallbackMetadata: fallbackMeta,

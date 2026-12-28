@@ -19,7 +19,7 @@ enum TemplateVariableAutocomplete {
     static func context(in text: String, selection: NSRange) -> TemplateVariableAutocompleteContext? {
         guard selection.length == 0 else { return nil }
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmed.hasPrefix("[") || trimmed.hasPrefix("{\"") {
+        if trimmed.hasPrefix("[{") || trimmed.hasPrefix("{\"") {
             return nil
         }
 
@@ -44,8 +44,23 @@ enum TemplateVariableAutocomplete {
                 let queryRange = NSRange(location: scan + 1, length: selection.location - (scan + 1))
                 let query = nsText.substring(with: queryRange)
                 var replaceEnd = selection.location
-                if replaceEnd < length && nsText.character(at: replaceEnd) == closeBrace {
-                    replaceEnd += 1
+                // If the caret sits inside an already-closed `{variable}`, scan forward to its
+                // closing `}` (stopping before whitespace or another `{`) so accepting replaces
+                // the full token cleanly instead of leaving trailing characters behind.
+                var forward = selection.location
+                while forward < length {
+                    let fch = nsText.character(at: forward)
+                    if fch == closeBrace {
+                        replaceEnd = forward + 1
+                        break
+                    }
+                    if fch == openBrace {
+                        break
+                    }
+                    if let scalar = UnicodeScalar(fch), CharacterSet.whitespacesAndNewlines.contains(scalar) {
+                        break
+                    }
+                    forward += 1
                 }
                 return TemplateVariableAutocompleteContext(
                     replacementRange: NSRange(location: scan, length: replaceEnd - scan),

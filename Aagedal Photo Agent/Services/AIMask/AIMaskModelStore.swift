@@ -364,15 +364,19 @@ nonisolated enum AIMaskModelStore {
             try manager.moveItem(at: assembledBundle, to: finalModelDestination)
         } else {
             let compiled = try await MLModel.compileModel(at: assembledBundle)
+            try Task.checkCancellation()
             try manager.moveItem(at: compiled, to: finalModelDestination)
         }
+        try Task.checkCancellation()
         try Data(revision.utf8).write(to: stagedCompiled.appendingPathComponent("revision.txt"))
 
+        try Task.checkCancellation()
         unload()
         if manager.fileExists(atPath: compiledDirectory.path) {
-            try manager.removeItem(at: compiledDirectory)
+            _ = try manager.replaceItemAt(compiledDirectory, withItemAt: stagedCompiled)
+        } else {
+            try manager.moveItem(at: stagedCompiled, to: compiledDirectory)
         }
-        try manager.moveItem(at: stagedCompiled, to: compiledDirectory)
 
         for (_, artifact, _) in downloaded {
             try? await service.remove(artifact)
@@ -380,9 +384,11 @@ nonisolated enum AIMaskModelStore {
 
         // Warm up macOS's Neural Engine compilation cache right after install so the first mask
         // in Develop doesn't pause on first-time ANE compilation.
+        try Task.checkCancellation()
         let config = MLModelConfiguration()
         config.computeUnits = isPrecompiled ? .cpuAndNeuralEngine : .all
         _ = try? MLModel(contentsOf: compiledDirectory.appendingPathComponent(compiledDirectoryName, isDirectory: true), configuration: config)
+        try Task.checkCancellation()
         progress(1)
     }
 }
@@ -513,7 +519,10 @@ final class AIMaskModelManager {
     }
 
     var anyDownloading: Bool {
-        !tasks.isEmpty
+        states.values.contains {
+            if case .downloading = $0 { return true }
+            return false
+        }
     }
 
     var missingDownloadSizeText: String {

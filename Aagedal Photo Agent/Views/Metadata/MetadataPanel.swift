@@ -1019,7 +1019,17 @@ struct MetadataPanel: View {
             compositionState: composition
         ) {
         case let .applied(updated):
+            let previousMetadata = viewModel.editingMetadata
             viewModel.editingMetadata = updated
+            if !viewModel.isBatchEdit {
+                for key in MetadataVariableProvenance.trackedFieldKeys {
+                    let oldText = MetadataVariableProvenance.fieldText(for: key, in: previousMetadata)
+                    let newText = MetadataVariableProvenance.fieldText(for: key, in: updated)
+                    if oldText != newText {
+                        viewModel.applyTrackedTextChange(fieldKey: key, oldText: oldText, newText: newText)
+                    }
+                }
+            }
             viewModel.markChanged()
             commitEdits()
             closeCaptionAutocomplete()
@@ -1153,7 +1163,7 @@ struct MetadataPanel: View {
                     relatedKeywords: node.relatedKeywords,
                     categoryKeywords: node.categoryKeywords,
                     sourcePriority: 2,
-                    sourceLabel: "Structured",
+                    sourceLabel: "Person Names",
                     originalOrder: order
                 ))
                 order += 1
@@ -1546,18 +1556,33 @@ struct MetadataPanel: View {
     }
 
     private func applyInsertion(_ insertion: String, to target: VariableInsertTarget) {
+        flushBufferedFields()
         let current = fieldValue(for: target)
         if focusedField == target.focusKey,
-           let editor = NSApp.keyWindow?.firstResponder as? NSTextView {
+           let editor = NSApp.keyWindow?.firstResponder as? NSTextView,
+           editor.string == current {
             fieldSelections[target.focusKey] = editor.selectedRange()
         }
         let selection = selectionForTarget(target, text: current)
         let (updated, newSelection) = insertText(insertion, into: current, selection: selection)
         setFieldValue(updated, for: target)
+        if !viewModel.isBatchEdit {
+            viewModel.applyTrackedTextEdit(
+                fieldKey: target.focusKey,
+                oldText: current,
+                range: selection,
+                replacement: insertion,
+                newText: updated
+            )
+        }
         fieldSelections[target.focusKey] = newSelection
-        if focusedField == target.focusKey,
-           let editor = NSApp.keyWindow?.firstResponder as? NSTextView {
-            editor.selectedRange = newSelection
+        let targetKey = target.focusKey
+        DispatchQueue.main.async {
+            guard focusedField == targetKey,
+                  let editor = NSApp.keyWindow?.firstResponder as? NSTextView,
+                  editor.string == updated else { return }
+            let maxLen = (editor.string as NSString).length
+            editor.selectedRange = clampedSelection(newSelection, maxLength: maxLen)
         }
         viewModel.markChanged()
     }
@@ -1646,11 +1671,23 @@ struct MetadataPanel: View {
         // workspace and quit boundaries (field focus loss commits it in the chip editor itself).
         // Ordinary saves leave it alone, so a rejected token does not re-flash on every save.
         if includingPendingTokens, !marked { editorBuffers.commitPendingInputs() }
-        var updated = viewModel.editingMetadata
+        let previousMetadata = viewModel.editingMetadata
+        var updated = previousMetadata
         let result = editorBuffers.capture(key: focusedField, loadID: viewModel.editorBufferLoadID,
             hasMarkedText: marked, metadata: &updated)
         if result == .changed {
             viewModel.editingMetadata = updated
+            if !viewModel.isBatchEdit {
+                for key in MetadataVariableProvenance.trackedFieldKeys {
+                    let oldText = MetadataVariableProvenance.fieldText(for: key, in: previousMetadata)
+                    let newText = MetadataVariableProvenance.fieldText(for: key, in: updated)
+                    if oldText != newText,
+                       let fieldProv = viewModel.variableProvenance?.fieldProvenance(for: key),
+                       fieldProv.lastResolvedText != newText {
+                        viewModel.applyTrackedTextChange(fieldKey: key, oldText: oldText, newText: newText)
+                    }
+                }
+            }
             viewModel.markChanged()
         }
         return result != .unavailable
@@ -2490,6 +2527,7 @@ struct MetadataPanel: View {
                         }
                     },
                     onDetachSpan: viewModel.isBatchEdit ? nil : { spanID in
+                        flushBufferedFields()
                         viewModel.detachProvenanceSpan(id: spanID, in: "description")
                     },
                     onTextFinished: { newValue in
@@ -2574,6 +2612,7 @@ struct MetadataPanel: View {
                             }
                         },
                         onDetachSpan: viewModel.isBatchEdit ? nil : { spanID in
+                            flushBufferedFields()
                             viewModel.detachProvenanceSpan(id: spanID, in: "extendedDescription")
                         },
                         onTextFinished: { newValue in
@@ -2837,8 +2876,12 @@ struct MetadataPanel: View {
             EditorialDateCreatedEditor(
                 lexicalValue: Binding(
                     get: { viewModel.editingMetadata.dateCreated ?? "" },
-                    set: {
-                        viewModel.editingMetadata.dateCreated = $0.isEmpty ? nil : $0
+                    set: { newValue in
+                        let oldValue = viewModel.editingMetadata.dateCreated ?? ""
+                        viewModel.editingMetadata.dateCreated = newValue.isEmpty ? nil : newValue
+                        if !viewModel.isBatchEdit {
+                            viewModel.applyTrackedTextChange(fieldKey: "dateCreated", oldText: oldValue, newText: newValue)
+                        }
                         viewModel.markChanged()
                     }
                 ),
@@ -4011,7 +4054,7 @@ struct KeywordsEditorWithDiff: View {
                     }
                     .buttonStyle(.borderless)
                     .help(structuredPickerHelp)
-                    .accessibilityLabel("Choose \(label) from structured keywords")
+                    .accessibilityLabel(structuredPickerHelp)
                 }
             }
 
@@ -4810,6 +4853,11 @@ struct EditableTextField: View {
                                             .foregroundStyle(.primary)
                                     } else if case .staleNeedsAsyncLookup = staleness {
                                         Text("GPS coordinates changed — update to reverse-geocode.")
+                                            .font(.caption)
+                                            .foregroundStyle(.secondary)
+                                            .fixedSize(horizontal: false, vertical: true)
+                                    } else if case .staleUpstreamField = staleness {
+                                        Text("A referenced field has stale variables — update to refresh both.")
                                             .font(.caption)
                                             .foregroundStyle(.secondary)
                                             .fixedSize(horizontal: false, vertical: true)

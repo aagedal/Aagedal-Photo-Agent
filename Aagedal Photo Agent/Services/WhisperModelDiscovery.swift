@@ -22,7 +22,9 @@ nonisolated enum WhisperModelDiscovery {
     ) -> [Location] {
         func path(_ key: String, fallback: URL) -> URL {
             guard let value = environment[key], !value.isEmpty else { return fallback }
-            return URL(fileURLWithPath: (value as NSString).expandingTildeInPath)
+            let expanded = (value as NSString).expandingTildeInPath
+            guard expanded.hasPrefix("/") else { return fallback }
+            return URL(fileURLWithPath: expanded)
         }
         let cache = path("XDG_CACHE_HOME", fallback: home.appendingPathComponent(".cache"))
         let hf = path("HF_HOME", fallback: cache.appendingPathComponent("huggingface"))
@@ -168,7 +170,16 @@ nonisolated enum WhisperModelDiscovery {
     }
 
     private static func verifySHA256(at url: URL, expectedByteCount: Int64, expectedSHA256: String) throws -> Bool {
-        guard let handle = try? FileHandle(forReadingFrom: url) else { return false }
+        let fd = open(url.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+        guard fd >= 0 else { return false }
+        var info = stat()
+        guard fstat(fd, &info) == 0,
+              (info.st_mode & S_IFMT) == S_IFREG,
+              Int64(info.st_size) == expectedByteCount else {
+            close(fd)
+            return false
+        }
+        let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
         defer { try? handle.close() }
         do {
             var hash = SHA256()

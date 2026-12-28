@@ -20,6 +20,7 @@ final class CaptionVoiceMemoTranscriptModel {
     @ObservationIgnored private let jobs: FFmpegWhisperSetupModel
     @ObservationIgnored private var detachedJob: (generation: UInt64, id: UUID)?
     @ObservationIgnored private var detachedFailure: String?
+    @ObservationIgnored private var pendingSettingsLocaleIdentifier: String?
 
     init(
         service: VoiceMemoTranscriptionService = VoiceMemoTranscriptionService(),
@@ -95,18 +96,31 @@ final class CaptionVoiceMemoTranscriptModel {
     }
 
     func selectLocale(identifier: String) async {
+        pendingSettingsLocaleIdentifier = nil
         selectedLocaleIdentifier = identifier
         jobs.appleSpeechLocaleIdentifier = identifier
         guard let imageURL else { return }
         await load(imageURL)
     }
 
-    func syncLocaleFromSettingsIfIdle(_ identifier: String) async {
-        guard selectedLocaleIdentifier != identifier,
-              !isChecking, !isTranscribing, !isDownloading, !isSavingTranscript else { return }
+    func syncLocaleFromSettingsIfIdle(_ identifier: String, for expectedImageURL: URL? = nil) async {
+        if isChecking || isTranscribing || isDownloading || isSavingTranscript {
+            pendingSettingsLocaleIdentifier = identifier
+            return
+        }
+        pendingSettingsLocaleIdentifier = nil
+        guard selectedLocaleIdentifier != identifier else { return }
         selectedLocaleIdentifier = identifier
         guard let imageURL else { return }
+        if let expectedImageURL, expectedImageURL.standardizedFileURL != imageURL {
+            return
+        }
         await load(imageURL)
+    }
+
+    func applyPendingSettingsLocaleIfIdle(for expectedImageURL: URL? = nil) async {
+        guard let pending = pendingSettingsLocaleIdentifier else { return }
+        await syncLocaleFromSettingsIfIdle(pending, for: expectedImageURL)
     }
 
     /// Batch completion can arrive after navigation or a local edit. Refresh only an
@@ -182,8 +196,11 @@ final class CaptionVoiceMemoTranscriptModel {
         await work.value
     }
 
-    func transcribe(provider: FFmpegWhisperTranscriptionProvider? = nil) async {
+    func transcribe(for expectedImageURL: URL? = nil, provider: FFmpegWhisperTranscriptionProvider? = nil) async {
         guard let imageURL, !isDownloading, !isTranscribing, !isSavingTranscript else { return }
+        if let expectedImageURL, expectedImageURL.standardizedFileURL != imageURL {
+            return
+        }
         startOperation()
         let requested = generation
         isTranscribing = true
@@ -244,6 +261,7 @@ final class CaptionVoiceMemoTranscriptModel {
         isSavingTranscript = false
         errorMessage = nil
         if resetDraft {
+            imageURL = nil
             availability = nil
             draft = nil
         }

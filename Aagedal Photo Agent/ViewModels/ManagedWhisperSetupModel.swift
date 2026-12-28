@@ -113,11 +113,19 @@ final class ManagedWhisperSetupModel {
 
     func refresh() async {
         let request = generation
+        let shouldShowRefreshing = !isReady && !isDownloading && !isRefreshing && !isRemoving
+        if shouldShowRefreshing {
+            isRefreshing = true
+        }
         await refreshCatalog()
         // A retained provider may be using this receipt. Its authorizer revalidates
         // exact bytes at execution; reopening Settings must not revoke it.
         guard request == generation, !Task.isCancelled,
-              !isReady, !isDownloading, !isRefreshing, !isRemoving else { return }
+              !isReady, !isDownloading, !isRemoving,
+              (shouldShowRefreshing || !isRefreshing) else {
+            if shouldShowRefreshing, request == generation { isRefreshing = false }
+            return
+        }
         let selected = selectedModel
         isRefreshing = true
         errorMessage = nil
@@ -204,6 +212,11 @@ final class ManagedWhisperSetupModel {
                 let url: URL
                 let reusedSharedSource: String?
                 if let shared = try await operations.sharedModel(selected) {
+                    if wasCorrupt {
+                        // Clean up the corrupt local file so future launches don't hit it before
+                        // falling back to the verified shared copy.
+                        try? await operations.remove(selected)
+                    }
                     url = shared.url
                     reusedSharedSource = shared.source
                 } else {
@@ -227,6 +240,9 @@ final class ManagedWhisperSetupModel {
                 self.catalogGeneration = UUID()
                 if let reusedSharedSource {
                     self.sharedModelSources[selected.id] = reusedSharedSource
+                    if wasCorrupt {
+                        self.localModelIDs.remove(selected.id)
+                    }
                 } else {
                     self.localModelIDs.insert(selected.id)
                 }
@@ -270,6 +286,19 @@ final class ManagedWhisperSetupModel {
             try await operations.remove(selected)
             catalogGeneration = UUID()
             localModelIDs.remove(selected.id)
+            if request == generation, let shared = try? await operations.sharedModel(selected) {
+                let admitted = try await operations.admit(shared.url, selected)
+                guard request == generation, !Task.isCancelled else {
+                    await admission.revoke(admitted)
+                    return
+                }
+                isInstalled = true
+                selectedSharedModelSource = shared.source
+                sharedModelSources[selected.id] = shared.source
+                hasCorruptModel = false
+                receipt = admitted
+                isReady = true
+            }
         }
         catch {
             guard request == generation else { return }

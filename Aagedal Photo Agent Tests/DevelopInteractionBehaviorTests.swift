@@ -2856,6 +2856,34 @@ struct DevelopLayerSessionCoordinatorTests {
                 in: &settings
             ) == .unchanged
         )
+
+        // Left-to-right adjacent move and move to final slot both take target's slot.
+        #expect(
+            coordinator.reorder(
+                .watermark(watermark.id),
+                onto: .mask(first.id),
+                in: &settings
+            ) == .commit
+        )
+        #expect(settings.layerOrder == [
+            .global,
+            .mask(first.id),
+            .watermark(watermark.id),
+            .mask(second.id),
+        ])
+        #expect(
+            coordinator.reorder(
+                .mask(first.id),
+                onto: .mask(second.id),
+                in: &settings
+            ) == .commit
+        )
+        #expect(settings.layerOrder == [
+            .global,
+            .watermark(watermark.id),
+            .mask(second.id),
+            .mask(first.id),
+        ])
     }
 
     @Test("deleting a selected layer removes its order entry and selects its successor")

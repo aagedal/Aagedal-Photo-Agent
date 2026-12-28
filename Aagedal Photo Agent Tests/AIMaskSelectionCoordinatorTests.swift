@@ -520,6 +520,83 @@ struct AIMaskSelectionCoordinatorTests {
         #expect(manager.downloadOverlayBanner == nil)
     }
 
+    @Test("SAM2MatteCleanup retains boxed object alongside disconnected positive refinement clicks")
+    func sam2CleanupRetainsBoxedObjectWithPositiveClick() {
+        let side = SAM2LowResolutionMask.side
+        var logits = [Float](repeating: -2, count: side * side)
+        // Object A inside prompt box (top-left quadrant)
+        for y in 20..<60 {
+            for x in 20..<60 {
+                logits[y * side + x] = 3.0
+            }
+        }
+        // Disconnected Object B under positive click (bottom-right quadrant)
+        for y in 180..<220 {
+            for x in 180..<220 {
+                logits[y * side + x] = 3.0
+            }
+        }
+        let box = CGRect(x: 0.05, y: 0.05, width: 0.25, height: 0.25)
+        let points = [
+            AIMaskPromptPoint(x: 200.0 / Double(side), y: 200.0 / Double(side), isPositive: true),
+            AIMaskPromptPoint(x: 30.0 / Double(side), y: 30.0 / Double(side), isPositive: false),
+        ]
+        let cleaned = SAM2MatteCleanup.cleaned(logits, points: points, box: box)
+        #expect(cleaned[40 * side + 40] > 0)
+        #expect(cleaned[200 * side + 200] > 0)
+    }
+
+    @Test("SkySegmenter and Guided Filter sanitize FP16 NaN inputs without crashing")
+    func aiMaskMathSanitizesNaN() throws {
+        var rawScores = [Float](repeating: 0.6, count: 16)
+        rawScores[3] = .nan
+        let normalized = try SkySegmenter.normalizeScoreMap(rawScores, side: 4)
+        #expect(normalized.allSatisfy { $0.isFinite && $0 >= 0 && $0 <= 1 })
+        #expect(normalized[3] == 0)
+
+        let guideRGBA = [UInt8](repeating: 128, count: 16 * 4)
+        var maskWithNaN = [Float](repeating: 0.5, count: 16)
+        maskWithNaN[5] = .nan
+        let refined = AIMaskGuidedFilter.refine(
+            mask: maskWithNaN,
+            guideRGBA: guideRGBA,
+            width: 4,
+            height: 4,
+            radius: 1,
+            epsilon: 1e-3
+        )
+        #expect(refined.allSatisfy { $0.isFinite && $0 >= 0 && $0 <= 1 })
+    }
+
+    @Test("Failed one-click AI mask replacement restores previous target and clears replacingMaskID")
+    func failedOneClickRestoresPreviousTarget() async throws {
+        let imageURL = URL(fileURLWithPath: "/tmp/ai-mask-oneclick-fail.jpg")
+        let existingMaskID = UUID()
+        let coordinator = AIMaskSelectionCoordinator(
+            generator: { _, _, _, _, _ in
+                throw AIMaskGeneratorError.noSkyFound
+            }
+        )
+        coordinator.beginImageSession(imageURL)
+        coordinator.adoptTarget(.object)
+        coordinator.adoptSelectionSize(.large)
+
+        let started = coordinator.generateOneClick(
+            target: .sky,
+            replacing: existingMaskID,
+            from: sourceImage,
+            sourceOrientation: 1,
+            imageURL: imageURL
+        ) { _, _ in }
+        #expect(started)
+
+        try await eventually { !coordinator.isGenerating }
+        #expect(coordinator.target == .object)
+        #expect(coordinator.selectionSize == .large)
+        #expect(coordinator.replacingMaskID == nil)
+        #expect(coordinator.errorMessage != nil)
+    }
+
     private var sourceImage: CIImage {
         CIImage(color: .red).cropped(to: CGRect(x: 0, y: 0, width: 2, height: 2))
     }

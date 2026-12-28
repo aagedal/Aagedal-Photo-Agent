@@ -367,7 +367,7 @@ struct Aagedal_Photo_AgentApp: App {
                 .keyboardShortcut(keyboardProfile.menuShortcut(for: .showRawMetadata))
 
                 Button("Structured Keywords") {
-                    commandRouter.send(.showStructuredKeywords)
+                    openWindow(id: "structuredKeywords")
                 }
                 .keyboardShortcut(keyboardProfile.menuShortcut(for: .showStructuredKeywords))
 

@@ -179,8 +179,8 @@ struct StructuredKeywordEditor: View {
             onUnsavedChangesChanged?(dirty)
         }
         .onDisappear {
-            saveTask?.cancel()
-            saveTask = nil
+            // Do not cancel an already-initiated saveTask: switching Settings tabs or closing
+            // the Settings window right after clicking Save must allow the disk write to finish.
             importRequestID = nil
             importTask?.cancel()
             importTask = nil
@@ -408,6 +408,7 @@ struct StructuredKeywordEditor: View {
                             || isSaving
                             || (initialTree == nil && service.hasReadFailure)
                     )
+                    .keyboardShortcut("s", modifiers: .command)
                     .buttonStyle(.borderedProminent)
             } else {
                 Button("Cancel") { requestCancel() }
@@ -620,6 +621,14 @@ struct StructuredKeywordEditor: View {
             }
         }
         .onTapGesture {
+            if let activeRenameID = renamingID, activeRenameID != item.id {
+                if let renamedNode = findNode(id: activeRenameID, in: root) {
+                    cancelRename(renamedNode)
+                } else {
+                    renamingID = nil
+                }
+                renameFieldFocused = false
+            }
             focusedID = item.id
         }
         .modifier(ConditionalNodeDraggable(
@@ -792,6 +801,13 @@ struct StructuredKeywordEditor: View {
         raw.trimmingCharacters(in: .whitespacesAndNewlines)
             .precomposedStringWithCanonicalMapping
             .folding(options: [.caseInsensitive, .diacriticInsensitive], locale: Locale(identifier: "en_US_POSIX"))
+            .replacingOccurrences(of: "ø", with: "o")
+            .replacingOccurrences(of: "æ", with: "ae")
+            .replacingOccurrences(of: "œ", with: "oe")
+            .replacingOccurrences(of: "ß", with: "ss")
+            .replacingOccurrences(of: "đ", with: "d")
+            .replacingOccurrences(of: "ð", with: "d")
+            .replacingOccurrences(of: "ł", with: "l")
     }
 
     private func handleSearchSubmit() {
@@ -1299,8 +1315,15 @@ struct StructuredKeywordEditor: View {
         }
     }
 
+    private static func sanitizedSingleLine(_ value: String) -> String {
+        value.components(separatedBy: .newlines)
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
+            .joined(separator: " ")
+    }
+
     private func strip(_ node: StructuredKeyword) -> [StructuredKeyword] {
-        let name = node.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let name = Self.sanitizedSingleLine(node.name)
         let cleanedChildren = node.children.flatMap { strip($0) }
         if name.isEmpty { return cleanedChildren }
         return [StructuredKeyword(
@@ -1308,8 +1331,8 @@ struct StructuredKeywordEditor: View {
             name: name,
             kind: node.kind,
             title: node.isKeyword ? StructuredKeyword.sanitizedTitle(node.title) : nil,
-            synonyms: node.synonyms.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty },
-            relatedKeywords: node.relatedKeywords.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty },
+            synonyms: node.synonyms.map(Self.sanitizedSingleLine).filter { !$0.isEmpty },
+            relatedKeywords: node.relatedKeywords.map(Self.sanitizedSingleLine).filter { !$0.isEmpty },
             children: cleanedChildren
         )]
     }
@@ -1367,7 +1390,7 @@ struct StructuredKeywordEditor: View {
         let panel = NSSavePanel()
         panel.allowedContentTypes = [.plainText]
         panel.nameFieldStringValue = exportFilename
-        panel.message = "Export the structured tree"
+        panel.message = supportsTitles ? "Export Person Names" : "Export the structured tree"
         guard panel.runModal() == .OK, let url = panel.url else { return }
         let snapshot = root.snapshotChildren().flatMap { strip($0) }
         let text = StructuredKeywordSerializer.serialize(snapshot)

@@ -318,12 +318,15 @@ struct StructuredKeywordServiceTests {
 
         let librarySource = try String(contentsOf: workspace.appendingPathComponent(
             "Aagedal Photo Agent/Views/Settings/StructuredKeywordLibrarySettings.swift"), encoding: .utf8)
+        let editorSource = try String(contentsOf: workspace.appendingPathComponent(
+            "Aagedal Photo Agent/Views/Settings/StructuredKeywordEditor.swift"), encoding: .utf8)
         #expect(librarySource.contains("try await TextFileImportService.shared.loadText"))
         #expect(librarySource.contains("importTask?.cancel()"))
         #expect(librarySource.contains("guard !Task.isCancelled"))
-        #expect(source.contains("try await settingsViewModel.structuredPersonShown.importListURL(url)"))
-        #expect(source.contains("structuredPersonShownImportTask?.cancel()"))
-        #expect(source.contains("settingsViewModel.structuredPersonShown.cancelImport()"))
+        #expect(source.contains("service: .personShown"))
+        #expect(editorSource.contains("try await TextFileImportService.shared.loadText"))
+        #expect(editorSource.contains("importTask?.cancel()"))
+        #expect(editorSource.contains("guard importRequestID == requestID"))
     }
 }
 

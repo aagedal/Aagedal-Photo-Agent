@@ -125,7 +125,9 @@ final class PreferencesSyncService {
         guard isEnabled else { return }
         installObservers()
         kvs.synchronize()
-        applyRemoteToLocal(keys: Self.syncedKeys)
+        let lastWriter = (kvs.object(forKey: Self.lastWriterKey) as? [String: Any])?["device"] as? String
+        let removeWhenAbsent = lastWriter != nil && lastWriter != deviceID
+        applyRemoteToLocal(keys: Self.syncedKeys, removeWhenAbsent: removeWhenAbsent)
     }
 
     /// Cloud key naming the device that last pushed preferences, and when.
@@ -224,7 +226,7 @@ final class PreferencesSyncService {
         })
         observerTokens.append(center.addObserver(
             forName: UserDefaults.didChangeNotification,
-            object: nil,
+            object: defaults,
             queue: nil
         ) { [weak self] _ in
             Self.deliverNotification { [weak self] in self?.localDefaultsChanged() }

@@ -376,4 +376,17 @@ struct InlineMentionServiceTests {
         let beforePeriod = InlineMentionService.activeQuery(in: "Vi møtte @jo.", caretUTF16: 12)
         #expect(beforePeriod == InlineMentionQuery(kind: .person, triggerRange: NSRange(location: 9, length: 3), query: "jo"))
     }
+
+    @Test("Nordic letters ø and æ fold to ASCII equivalents for search queries")
+    func nordicFoldingMatchesAsciiQueries() {
+        let candidates = [
+            InlineMentionCandidate(kind: .person, canonicalValue: "Jonas Gahr Støre", sourcePriority: 2, sourceLabel: "Person Names", originalOrder: 0),
+            InlineMentionCandidate(kind: .person, canonicalValue: "Jørgen Oksvold", sourcePriority: 2, sourceLabel: "Person Names", originalOrder: 1),
+            InlineMentionCandidate(kind: .person, canonicalValue: "Ægir Solberg", sourcePriority: 2, sourceLabel: "Person Names", originalOrder: 2),
+        ]
+
+        #expect(InlineMentionService.rank(kind: .person, query: "store", candidates: candidates).first?.canonicalValue == "Jonas Gahr Støre")
+        #expect(InlineMentionService.rank(kind: .person, query: "jorgen", candidates: candidates).first?.canonicalValue == "Jørgen Oksvold")
+        #expect(InlineMentionService.rank(kind: .person, query: "aegir", candidates: candidates).first?.canonicalValue == "Ægir Solberg")
+    }
 }

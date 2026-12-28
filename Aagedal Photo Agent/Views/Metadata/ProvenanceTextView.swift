@@ -103,10 +103,23 @@ struct ProvenanceTextView: NSViewRepresentable {
             textView.undoManager?.removeAllActions()
             textView.string = text
             context.coordinator.lastCommittedText = text
-            let maxLen = (text as NSString).length
-            let clampedLoc = min(previousSelection.location, maxLen)
-            let clampedLen = min(previousSelection.length, maxLen - clampedLoc)
-            textView.setSelectedRange(NSRange(location: clampedLoc, length: clampedLen))
+            let nsText = text as NSString
+            let maxLen = nsText.length
+            var clampedLoc = min(previousSelection.location, maxLen)
+            if clampedLoc > 0, clampedLoc < maxLen {
+                let composed = nsText.rangeOfComposedCharacterSequence(at: clampedLoc)
+                if composed.location < clampedLoc {
+                    clampedLoc = composed.location
+                }
+            }
+            var clampedEnd = min(previousSelection.location + previousSelection.length, maxLen)
+            if clampedEnd > clampedLoc, clampedEnd < maxLen {
+                let composed = nsText.rangeOfComposedCharacterSequence(at: clampedEnd)
+                if composed.location < clampedEnd {
+                    clampedEnd = composed.location + composed.length
+                }
+            }
+            textView.setSelectedRange(NSRange(location: clampedLoc, length: max(0, clampedEnd - clampedLoc)))
             context.coordinator.isApplyingProgrammaticText = false
             didUpdateText = true
         }
@@ -158,7 +171,6 @@ struct ProvenanceTextView: NSViewRepresentable {
         nonisolated(unsafe) private var mentionHostWindowObserver: NSObjectProtocol?
         private let mentionState = InlineMentionPopoverState()
         private var activeMentionQuery: InlineMentionQuery?
-        private var hasManuallyMovedMentionSelection = false
         private var dismissedMentionAnchor: (location: Int, kind: InlineMentionTriggerKind)?
         private var isConfirmingMention = false
 
@@ -197,7 +209,7 @@ struct ProvenanceTextView: NSViewRepresentable {
                isMentionPopoverActive,
                let active = activeMentionQuery,
                let match = mentionState.highlightedMatch,
-               (!active.query.isEmpty || hasManuallyMovedMentionSelection),
+               (!active.query.isEmpty || mentionState.hasManuallyMovedSelection),
                let drawingView = textView as? ProvenanceDrawingNSTextView {
                 confirmMention(match, action: .space, in: drawingView)
                 return false
@@ -249,11 +261,27 @@ struct ProvenanceTextView: NSViewRepresentable {
             while prefix < minLen && oldNS.character(at: prefix) == newNS.character(at: prefix) {
                 prefix += 1
             }
+            // Never split a UTF-16 surrogate pair at the prefix boundary.
+            if prefix > 0 {
+                if (prefix < oldLen && UTF16.isTrailSurrogate(oldNS.character(at: prefix)))
+                    || (prefix < newLen && UTF16.isTrailSurrogate(newNS.character(at: prefix))) {
+                    prefix -= 1
+                }
+            }
 
             var suffix = 0
             let maxSuffix = min(oldLen - prefix, newLen - prefix)
             while suffix < maxSuffix && oldNS.character(at: oldLen - 1 - suffix) == newNS.character(at: newLen - 1 - suffix) {
                 suffix += 1
+            }
+            // Never split a UTF-16 surrogate pair at the suffix boundary.
+            if suffix > 0 {
+                let oldSuffixStart = oldLen - suffix
+                let newSuffixStart = newLen - suffix
+                if (oldSuffixStart < oldLen && UTF16.isTrailSurrogate(oldNS.character(at: oldSuffixStart)))
+                    || (newSuffixStart < newLen && UTF16.isTrailSurrogate(newNS.character(at: newSuffixStart))) {
+                    suffix -= 1
+                }
             }
 
             let range = NSRange(location: prefix, length: oldLen - prefix - suffix)
@@ -295,7 +323,7 @@ struct ProvenanceTextView: NSViewRepresentable {
                     let count = mentionState.matches.count
                     if count > 0 {
                         mentionState.highlightedIndex = (mentionState.highlightedIndex - 1 + count) % count
-                        hasManuallyMovedMentionSelection = true
+                        mentionState.hasManuallyMovedSelection = true
                     }
                     return true
                 }
@@ -303,7 +331,7 @@ struct ProvenanceTextView: NSViewRepresentable {
                     let count = mentionState.matches.count
                     if count > 0 {
                         mentionState.highlightedIndex = (mentionState.highlightedIndex + 1) % count
-                        hasManuallyMovedMentionSelection = true
+                        mentionState.hasManuallyMovedSelection = true
                     }
                     return true
                 }
@@ -385,6 +413,7 @@ struct ProvenanceTextView: NSViewRepresentable {
                 guard let self else { return }
                 if let textView = self.textView,
                    let window = textView.window,
+                   window.isKeyWindow,
                    window.firstResponder === textView {
                     return
                 }
@@ -406,8 +435,9 @@ struct ProvenanceTextView: NSViewRepresentable {
 
         private func refreshInlineMentionPopover(in textView: ProvenanceDrawingNSTextView) {
             guard let provider = parent.inlineMentionProvider,
-                  textView.window != nil,
-                  textView.window?.firstResponder === textView,
+                  let window = textView.window,
+                  window.isKeyWindow,
+                  window.firstResponder === textView,
                   !textView.hasMarkedText() else {
                 closeMentionPopover(clearDismissedAnchor: true)
                 return
@@ -446,13 +476,13 @@ struct ProvenanceTextView: NSViewRepresentable {
 
             if anchorChanged {
                 mentionState.highlightedIndex = 0
-                hasManuallyMovedMentionSelection = false
+                mentionState.hasManuallyMovedSelection = false
             } else if let previousSelectedID,
                       let preserved = matches.firstIndex(where: { $0.id == previousSelectedID }) {
                 mentionState.highlightedIndex = preserved
             } else {
                 mentionState.highlightedIndex = 0
-                hasManuallyMovedMentionSelection = false
+                mentionState.hasManuallyMovedSelection = false
             }
 
             closePopover()
@@ -517,7 +547,7 @@ struct ProvenanceTextView: NSViewRepresentable {
 
         func closeMentionPopover(clearDismissedAnchor: Bool) {
             activeMentionQuery = nil
-            hasManuallyMovedMentionSelection = false
+            mentionState.hasManuallyMovedSelection = false
             if clearDismissedAnchor {
                 dismissedMentionAnchor = nil
             }
@@ -561,8 +591,13 @@ struct ProvenanceTextView: NSViewRepresentable {
                 textView.didChangeText()
             }
 
-            if let window = textView.window, window.firstResponder !== textView {
-                window.makeFirstResponder(textView)
+            if let window = textView.window {
+                if !window.isKeyWindow {
+                    window.makeKey()
+                }
+                if window.firstResponder !== textView {
+                    window.makeFirstResponder(textView)
+                }
             }
 
             parent.onInlineMentionAccepted?(match, action, typedQuery)
@@ -697,7 +732,7 @@ struct ProvenanceTextView: NSViewRepresentable {
                 }
                 mentionPopover = nil
                 activeMentionQuery = nil
-                hasManuallyMovedMentionSelection = false
+                mentionState.hasManuallyMovedSelection = false
             } else if closing === popover {
                 popover = nil
                 popoverSpanID = nil
@@ -1140,6 +1175,11 @@ private struct VariableProvenanceHoverCard: View {
                 .background(Color.orange.opacity(0.08), in: RoundedRectangle(cornerRadius: 5))
             case .staleNeedsAsyncLookup:
                 Text("GPS coordinates changed — update to reverse-geocode the new location.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            case .staleUpstreamField:
+                Text("A referenced field has stale variables — update to refresh both.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)

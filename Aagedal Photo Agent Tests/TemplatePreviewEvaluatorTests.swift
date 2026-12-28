@@ -282,4 +282,48 @@ struct TemplateVariableAutocompleteTests {
         #expect(dateApplied.text == "Date: {date:FORMAT}")
         #expect((dateApplied.text as NSString).substring(with: dateApplied.newSelection) == "FORMAT")
     }
+
+    @Test("Mid-token caret inside closed variable replaces entire token cleanly and bracketed wire templates remain active")
+    func midTokenAndBracketedTemplates() throws {
+        let midText = "By {persons} today"
+        let midCaret = ("By {per" as NSString).length
+        let midCtx = try #require(TemplateVariableAutocomplete.context(in: midText, selection: NSRange(location: midCaret, length: 0)))
+        let midApplied = TemplateVariableAutocomplete.applying("{persons:titleFirst}", to: midText, context: midCtx)
+        #expect(midApplied.text == "By {persons:titleFirst} today")
+
+        let bracketed = "[OSLO] {per"
+        let bracketCtx = try #require(TemplateVariableAutocomplete.context(in: bracketed, selection: NSRange(location: (bracketed as NSString).length, length: 0)))
+        #expect(bracketCtx.query == "per")
+        #expect(TemplateEditorView.unrecognizedVariableTokens(in: "[AP] {flename}") == ["{flename}"])
+    }
+
+    @Test("Preview expands {gps:city} in referenceBase before resolving list fields and supports {field:headline}")
+    func previewExpandsPreTokensBeforeListAndHeadlineAlias() {
+        var sample = TemplatePreviewSamplePreset.typical.makeInput()
+        sample.hasGPS = true
+        sample.gpsCity = "Tromsø"
+        sample.title = "Arctic Summit"
+
+        let template = MetadataTemplate(
+            name: "Wire",
+            fields: [
+                TemplateField(fieldKey: "city", templateValue: "{gps:city}"),
+                TemplateField(fieldKey: "keywords", templateValue: "news, {field:city}"),
+                TemplateField(fieldKey: "description", templateValue: "{field:headline} in {field:city}"),
+            ]
+        )
+        let results = TemplatePreviewEvaluator.evaluate(template: template, sample: sample)
+        let byKey = Dictionary(uniqueKeysWithValues: results.map { ($0.fieldKey, $0) })
+        #expect(byKey["keywords"]?.resolvedText == "news, Tromsø")
+        #expect(byKey["description"]?.resolvedText == "Arctic Summit in Tromsø")
+
+        #expect(MetadataTemplatePlaceholderDetector.containsPlaceholder("{voiceMemoTranscript}"))
+        #expect(MetadataTemplatePlaceholderDetector.containsPlaceholder("{number}"))
+        #expect(MetadataTemplatePlaceholderDetector.containsPlaceholder("Player (number)"))
+
+        let interpolator = PresetVariableInterpolator()
+        var meta = IPTCMetadata()
+        meta.personShown = ["Ada"]
+        #expect(interpolator.resolve("{field:city {persons}", existingMetadata: meta) == "{field:city Ada")
+    }
 }

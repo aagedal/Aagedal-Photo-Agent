@@ -22,15 +22,16 @@ nonisolated enum SAM2MatteCleanup {
         var result = smoothed(logits, side: side)
         var inside = result.map { $0 > 0 }
 
-        // Keep only the components under a positive click (or overlapping the dragged prompt box
-        // when the user selected by box with no positive clicks). If none match, keep all.
+        // Keep every component under a positive click AND every component overlapping the dragged
+        // prompt box (so adding a second object then subtracting from the boxed object preserves
+        // the original boxed region). If none match, keep all.
         let islands = components(of: inside, side: side)
         var kept = Set<Int>()
         for point in points where point.isPositive {
             let label = islands.labels[cell(point.y, side) * side + cell(point.x, side)]
             if label >= 0 { kept.insert(label) }
         }
-        if kept.isEmpty, let box {
+        if let box {
             let minX = cell(box.minX, side)
             let maxX = cell(box.maxX, side)
             let minY = cell(box.minY, side)

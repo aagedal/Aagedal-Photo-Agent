@@ -118,7 +118,9 @@ nonisolated enum AppleFoundationDescriptionBackend {
         try Task.checkCancellation()
         #if compiler(>=6.4)
         guard #available(macOS 27.0, *) else {
-            throw DescriptionAssistantError.appleModelUnavailable(availability.message)
+            throw DescriptionAssistantError.appleModelUnavailable(
+                availability.isAvailable ? Self.imageUnavailableMessage : availability.message
+            )
         }
         let model = SystemLanguageModel.default
         if case .unavailable(let reason) = availability {
@@ -146,7 +148,9 @@ nonisolated enum AppleFoundationDescriptionBackend {
             }
         }
         #else
-        throw DescriptionAssistantError.appleModelUnavailable(availability.message)
+        throw DescriptionAssistantError.appleModelUnavailable(
+            availability.isAvailable ? Self.imageUnavailableMessage : availability.message
+        )
         #endif
     }
 }

@@ -61,6 +61,9 @@ struct KeyboardShortcutEditorView: View {
                     .labelsHidden()
                     .frame(width: 280)
                     .accessibilityIdentifier("settings.shortcuts.sectionPicker")
+                    .onChange(of: activePane) { _, _ in
+                        recorder.cancel()
+                    }
 
                     switch activePane {
                     case .commands:
@@ -726,13 +729,23 @@ final class ShortcutRecorder: ObservableObject {
         window = NSApp.keyWindow
     }
 
+    func cancel() {
+        target = nil
+    }
+
     func install() {
         guard monitors.isEmpty else { return }
         // Recording takes every key in the editor's window, including ones menus would
         // otherwise handle, so that reserved chords can be explained rather than run.
+        // If the user clicked into a text field (e.g., Search / Filter), cancel recording
+        // instead of swallowing their typing.
         let keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             let consumed = MainActor.assumeIsolated { () -> Bool in
                 guard let self, let target = self.target, event.window === self.window else { return false }
+                if event.window?.firstResponder is NSTextView {
+                    self.target = nil
+                    return false
+                }
                 if event.isARepeat { return true }
                 self.target = nil
                 // Escape cancels; it is reserved for every command anyway.

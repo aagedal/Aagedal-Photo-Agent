@@ -193,6 +193,7 @@ final class DevelopVersionSessionCoordinator {
     @ObservationIgnored private var sourceURL: URL?
     @ObservationIgnored private var loadTask: Task<Void, Never>?
     @ObservationIgnored private var saveTask: Task<Void, Never>?
+    @ObservationIgnored private var saveGeneration: UInt64 = 0
     @ObservationIgnored private var transitionTask: Task<Void, Never>?
     @ObservationIgnored private let revisionCapture: RevisionCapture
     @ObservationIgnored private let repositoryFactory: RepositoryFactory
@@ -337,6 +338,8 @@ final class DevelopVersionSessionCoordinator {
         guard let repository else { return }
         let sourceHash = candidate.source.sha256
         let expectedSessionID = sessionID
+        saveGeneration &+= 1
+        let expectedGeneration = saveGeneration
         saveTask?.cancel()
         persistenceState = .saving
         notice = nil
@@ -348,7 +351,8 @@ final class DevelopVersionSessionCoordinator {
                     repository: repository,
                     sessionID: expectedSessionID
                 )
-                guard !Task.isCancelled, sessionID == expectedSessionID else { return }
+                guard !Task.isCancelled, sessionID == expectedSessionID,
+                      saveGeneration == expectedGeneration else { return }
                 guard let (saved, storage) = result else {
                     let message = "The source changed before the named version could be saved."
                     persistenceState = .failed(message)
@@ -362,7 +366,8 @@ final class DevelopVersionSessionCoordinator {
             } catch is CancellationError {
                 return
             } catch {
-                guard let self, sessionID == expectedSessionID,
+                guard let self, !Task.isCancelled, sessionID == expectedSessionID,
+                      saveGeneration == expectedGeneration,
                       revision?.sha256 == sourceHash || supersededSHAs.contains(sourceHash) else { return }
                 persistenceState = .failed(error.localizedDescription)
                 notice = error.localizedDescription
@@ -394,6 +399,8 @@ final class DevelopVersionSessionCoordinator {
         catalog = candidate
         persistenceState = .dirty
         let expectedSessionID = sessionID
+        saveGeneration &+= 1
+        let expectedGeneration = saveGeneration
         saveTask?.cancel()
         saveTask = Task { [weak self] in
             do {
@@ -402,7 +409,8 @@ final class DevelopVersionSessionCoordinator {
                 try Task.checkCancellation()
                 guard let (saved, storage) = try await saveFollowingRewrites(candidate, repository: repository,
                         sessionID: expectedSessionID),
-                      !Task.isCancelled else { return }
+                      !Task.isCancelled, sessionID == expectedSessionID,
+                      saveGeneration == expectedGeneration else { return }
                 catalog = saved
                 self.storage = storage
                 persistenceState = .saved
@@ -410,7 +418,8 @@ final class DevelopVersionSessionCoordinator {
             } catch is CancellationError {
                 return
             } catch {
-                guard let self, sessionID == expectedSessionID,
+                guard let self, !Task.isCancelled, sessionID == expectedSessionID,
+                      saveGeneration == expectedGeneration,
                       revision?.sha256 == candidate.source.sha256
                         || supersededSHAs.contains(candidate.source.sha256) else { return }
                 persistenceState = .failed(error.localizedDescription)
@@ -426,6 +435,8 @@ final class DevelopVersionSessionCoordinator {
         watermarkDataProvider: (UUID) -> Data?,
         onSaved: @escaping @MainActor () -> Void
     ) async -> DevelopVersionFlushOutcome {
+        saveGeneration &+= 1
+        let expectedGeneration = saveGeneration
         saveTask?.cancel()
         saveTask = nil
         guard let activeID = catalog?.activeVersionID,
@@ -447,8 +458,16 @@ final class DevelopVersionSessionCoordinator {
         persistenceState = .saving
         notice = nil
         do {
-            guard let (saved, storage) = try await saveFollowingRewrites(candidate, repository: repository,
-                    sessionID: expectedSessionID) else {
+            let result = try await saveFollowingRewrites(
+                candidate,
+                repository: repository,
+                sessionID: expectedSessionID
+            )
+            guard !Task.isCancelled, sessionID == expectedSessionID,
+                  saveGeneration == expectedGeneration else {
+                return .succeeded
+            }
+            guard let (saved, storage) = result else {
                 let message = "The source changed before the named version could be saved."
                 persistenceState = .failed(message)
                 notice = message
@@ -459,8 +478,14 @@ final class DevelopVersionSessionCoordinator {
             persistenceState = .saved
             onSaved()
             return .succeeded
+        } catch is CancellationError {
+            return .succeeded
         } catch {
             let message = error.localizedDescription
+            guard !Task.isCancelled, sessionID == expectedSessionID,
+                  saveGeneration == expectedGeneration else {
+                return .failed(message)
+            }
             persistenceState = .failed(message)
             notice = message
             log.error(
@@ -493,6 +518,7 @@ final class DevelopVersionSessionCoordinator {
     }
 
     func cancelSave() {
+        saveGeneration &+= 1
         saveTask?.cancel()
         saveTask = nil
         if persistenceState == .saving {
@@ -532,14 +558,23 @@ final class DevelopVersionSessionCoordinator {
         guard storage != nil, let repository else { return }
         let prior = saveTask
         saveTask = Task { [weak self] in
-            await prior?.value
+            if let prior {
+                await withTaskCancellationHandler {
+                    await prior.value
+                } onCancel: {
+                    prior.cancel()
+                }
+            }
             guard let self, !Task.isCancelled, sessionID == session, let latest = catalog else { return }
             do {
                 guard let (_, storage) = try await saveFollowingRewrites(latest, repository: repository,
-                        sessionID: session) else { return }
+                        sessionID: session),
+                      !Task.isCancelled, sessionID == session else { return }
                 self.storage = storage
+            } catch is CancellationError {
+                return
             } catch {
-                guard sessionID == session else { return }
+                guard !Task.isCancelled, sessionID == session else { return }
                 log.error("Develop versions could not follow a metadata-only source rewrite: \(error.localizedDescription, privacy: .private)")
                 notice = "Named versions could not follow this photo's saved Develop settings: \(error.localizedDescription)"
             }
@@ -579,6 +614,7 @@ final class DevelopVersionSessionCoordinator {
     }
 
     func reset() {
+        saveGeneration &+= 1
         loadTask?.cancel()
         saveTask?.cancel()
         transitionTask?.cancel()

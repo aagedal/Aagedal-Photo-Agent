@@ -248,10 +248,19 @@ nonisolated enum InlineMentionService {
 
     /// Diacritic-insensitive search key used when matching typed queries against names, titles,
     /// and synonyms (e.g. typing `@store` still matches `"Jonas Gahr Støre"`).
+    /// Also folds non-decomposing Latin characters (`ø`, `æ`, `œ`, `ß`, `đ`/`ð`, `ł`) that
+    /// Unicode NFD diacritic folding leaves intact.
     static func normalized(_ value: String) -> String {
         value.trimmingCharacters(in: .whitespacesAndNewlines)
             .precomposedStringWithCanonicalMapping
             .folding(options: [.caseInsensitive, .diacriticInsensitive], locale: Locale(identifier: "en_US_POSIX"))
+            .replacingOccurrences(of: "ø", with: "o")
+            .replacingOccurrences(of: "æ", with: "ae")
+            .replacingOccurrences(of: "œ", with: "oe")
+            .replacingOccurrences(of: "ß", with: "ss")
+            .replacingOccurrences(of: "đ", with: "d")
+            .replacingOccurrences(of: "ð", with: "d")
+            .replacingOccurrences(of: "ł", with: "l")
     }
 
     /// Merges candidates across sources, filters by `query` (names/keywords always ahead of

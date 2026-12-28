@@ -124,9 +124,9 @@ final class DevelopLayerSessionCoordinator {
     ) -> DevelopLayerPersistenceIntent {
         guard dragged != target else { return .unchanged }
         var order = settings.resolvedLayerOrder()
-        guard let from = order.firstIndex(of: dragged) else { return .unchanged }
+        guard let from = order.firstIndex(of: dragged),
+              let to = order.firstIndex(of: target) else { return .unchanged }
         order.remove(at: from)
-        guard let to = order.firstIndex(of: target) else { return .unchanged }
         order.insert(dragged, at: to)
         guard order != settings.resolvedLayerOrder() else { return .unchanged }
         settings.layerOrder = order

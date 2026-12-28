@@ -1,5 +1,6 @@
-import Foundation
 import CryptoKit
+import Darwin
+import Foundation
 
 nonisolated struct DiscoveredDescriptionModel: Identifiable, Sendable, Equatable {
     let url: URL
@@ -18,6 +19,17 @@ nonisolated enum DescriptionModelDiscovery {
         var ollama = false
     }
 
+    private static func openRegularFileHandle(at url: URL) -> FileHandle? {
+        let fd = open(url.path, O_RDONLY | O_NONBLOCK | O_CLOEXEC)
+        guard fd >= 0 else { return nil }
+        var info = stat()
+        guard fstat(fd, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG else {
+            close(fd)
+            return nil
+        }
+        return FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+    }
+
     /// Reuse a catalog download only when its complete bytes match the pinned artifact.
     /// This also identifies Ollama blobs whose names contain no model filename.
     static func existingArtifact(byteCount: Int64, sha256: String,
@@ -26,7 +38,7 @@ nonisolated enum DescriptionModelDiscovery {
             try Task.checkCancellation()
             guard let size = try? model.url.resolvingSymlinksInPath().resourceValues(forKeys: [.fileSizeKey]).fileSize,
                   Int64(size) == byteCount,
-                  let handle = try? FileHandle(forReadingFrom: model.url) else { continue }
+                  let handle = openRegularFileHandle(at: model.url) else { continue }
             defer { try? handle.close() }
             do {
                 var hash = SHA256()
@@ -54,7 +66,9 @@ nonisolated enum DescriptionModelDiscovery {
                           environment: [String: String] = ProcessInfo.processInfo.environment) -> [Location] {
         func path(_ key: String, fallback: URL) -> URL {
             guard let value = environment[key], !value.isEmpty else { return fallback }
-            return URL(fileURLWithPath: (value as NSString).expandingTildeInPath)
+            let expanded = (value as NSString).expandingTildeInPath
+            guard expanded.hasPrefix("/") else { return fallback }
+            return URL(fileURLWithPath: expanded)
         }
         let cache = path("XDG_CACHE_HOME", fallback: home.appendingPathComponent(".cache"))
         let hf = path("HF_HOME", fallback: cache.appendingPathComponent("huggingface"))
@@ -78,13 +92,13 @@ nonisolated enum DescriptionModelDiscovery {
     static func isGGUF(_ url: URL) -> Bool {
         let accessing = url.startAccessingSecurityScopedResource()
         defer { if accessing { url.stopAccessingSecurityScopedResource() } }
-        guard let handle = try? FileHandle(forReadingFrom: url) else { return false }
+        guard let handle = openRegularFileHandle(at: url) else { return false }
         defer { try? handle.close() }
         return (try? handle.read(upToCount: 4)) == Data("GGUF".utf8)
     }
 
     private static func json(_ url: URL) -> [String: Any]? {
-        guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
+        guard let handle = openRegularFileHandle(at: url) else { return nil }
         defer { try? handle.close() }
         let limit = 8 * 1_024 * 1_024
         guard let data = try? handle.read(upToCount: limit + 1), data.count <= limit else { return nil }
@@ -100,8 +114,10 @@ nonisolated enum DescriptionModelDiscovery {
               files.contains(where: { ["tokenizer.json", "tokenizer.model"].contains($0.lastPathComponent) }) else { return false }
         if let index = json(url.appendingPathComponent("model.safetensors.index.json")),
            let weights = index["weight_map"] as? [String: String] {
-            return !weights.isEmpty && Set(weights.values).allSatisfy {
-                !$0.contains("/") && FileManager.default.isReadableFile(atPath: url.appendingPathComponent($0).path)
+            return !weights.isEmpty && Set(weights.values).allSatisfy { name in
+                !name.isEmpty && name != "." && name != ".."
+                    && !name.contains("/") && !name.contains("\0")
+                    && FileManager.default.isReadableFile(atPath: url.appendingPathComponent(name).path)
             }
         }
         return files.contains { $0.lastPathComponent == "model.safetensors" || $0.lastPathComponent == "weights.safetensors" }

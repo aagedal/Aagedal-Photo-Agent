@@ -168,7 +168,8 @@ nonisolated struct PresetVariableInterpolator: Sendable {
         voiceMemoTranscriptContext: VoiceMemoTranscriptVariableContext? = nil,
         replaceMissingVoiceMemoTranscriptWithEmpty: Bool = false,
         personTitles: [String: String]? = nil,
-        listSeparators: VariableListSeparatorSettings? = nil
+        listSeparators: VariableListSeparatorSettings? = nil,
+        now: Date = Date()
     ) -> String {
         resolve(
             template,
@@ -180,6 +181,7 @@ nonisolated struct PresetVariableInterpolator: Sendable {
             replaceMissingVoiceMemoTranscriptWithEmpty: replaceMissingVoiceMemoTranscriptWithEmpty,
             personTitles: personTitles ?? self.personTitles,
             listSeparators: listSeparators ?? self.listSeparators,
+            now: now,
             visitedFields: [],
             fieldBudget: FieldExpansionBudget()
         )
@@ -214,6 +216,7 @@ nonisolated struct PresetVariableInterpolator: Sendable {
         replaceMissingVoiceMemoTranscriptWithEmpty: Bool,
         personTitles: [String: String],
         listSeparators: VariableListSeparatorSettings,
+        now: Date,
         visitedFields: Set<String>,
         fieldBudget: FieldExpansionBudget
     ) -> String {
@@ -223,7 +226,7 @@ nonisolated struct PresetVariableInterpolator: Sendable {
         result = result.replacingOccurrences(of: "{initials}", with: initials)
 
         // {date} and {date:FORMAT}
-        result = resolveDate(in: result)
+        result = resolveDate(in: result, now: now)
 
         // {dateCreated}, {dateCreated:FORMAT}, {dateCaptured}, {dateCaptured:FORMAT}
         result = resolveMetadataDate(in: result, tag: "dateCreated", raw: existingMetadata?.dateCreated)
@@ -282,6 +285,7 @@ nonisolated struct PresetVariableInterpolator: Sendable {
             replaceMissingVoiceMemoTranscriptWithEmpty: replaceMissingVoiceMemoTranscriptWithEmpty,
             personTitles: personTitles,
             listSeparators: listSeparators,
+            now: now,
             visitedFields: visitedFields,
             fieldBudget: fieldBudget
         )
@@ -332,7 +336,12 @@ nonisolated struct PresetVariableInterpolator: Sendable {
         while searchStart < result.endIndex,
               let startRange = result.range(of: prefix, range: searchStart..<result.endIndex) {
             guard let endRange = result.range(of: "}", range: startRange.upperBound..<result.endIndex) else { break }
-            let format = String(result[startRange.upperBound..<endRange.lowerBound])
+            let formatSlice = result[startRange.upperBound..<endRange.lowerBound]
+            if formatSlice.contains("{") {
+                searchStart = startRange.upperBound
+                continue
+            }
+            let format = String(formatSlice)
             let fullRange = startRange.lowerBound..<endRange.upperBound
             let replacement: String
             if let date = parsedDate {
@@ -381,13 +390,12 @@ nonisolated struct PresetVariableInterpolator: Sendable {
         return result
     }
 
-    private func resolveDate(in template: String) -> String {
+    private func resolveDate(in template: String, now: Date) -> String {
         guard template.contains("{date") else { return template }
         var result = template
-        let now = Date()
 
         // {date:FORMAT}
-        let formatPattern = /\{date:([^}]+)\}/
+        let formatPattern = /\{date:([^{}]+)\}/
         for match in result.matches(of: formatPattern) {
             let format = String(match.1)
             let dateStr = POSIXDateFormatters.format(now, dateFormat: canonicalDateFormat(format))
@@ -422,11 +430,12 @@ nonisolated struct PresetVariableInterpolator: Sendable {
         replaceMissingVoiceMemoTranscriptWithEmpty: Bool,
         personTitles: [String: String],
         listSeparators: VariableListSeparatorSettings,
+        now: Date,
         visitedFields: Set<String>,
         fieldBudget: FieldExpansionBudget
     ) -> String {
         var result = template
-        let fieldPattern = /\{field:([^}]+)\}/
+        let fieldPattern = /\{field:([^{}]+)\}/
 
         var handledTokens = Set<String>()
         for match in result.matches(of: fieldPattern) {
@@ -452,6 +461,7 @@ nonisolated struct PresetVariableInterpolator: Sendable {
                     replaceMissingVoiceMemoTranscriptWithEmpty: replaceMissingVoiceMemoTranscriptWithEmpty,
                     personTitles: personTitles,
                     listSeparators: listSeparators,
+                    now: now,
                     visitedFields: visitedFields.union([key]),
                     fieldBudget: fieldBudget
                 )
@@ -486,7 +496,7 @@ nonisolated struct PresetVariableInterpolator: Sendable {
         let normalized = normalizeFieldName(name)
 
         switch normalized {
-        case "title": return metadata.title ?? ""
+        case "title", "headline": return metadata.title ?? ""
         case "description": return metadata.description ?? ""
         case "extendeddescription": return metadata.extendedDescription ?? ""
         case "keywords": return listSeparators.formatKeywords(metadata.keywords)

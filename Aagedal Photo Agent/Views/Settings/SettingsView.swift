@@ -84,6 +84,7 @@ struct SettingsView: View {
     // Person Names state
     @State private var structuredPersonShownErrorMessage: String?
     @State private var structuredPersonShownReloadTrigger = 0
+    @State private var structuredPersonShownHasUnsavedChanges = false
     @State private var showClearStructuredPersonShownConfirmation = false
     @AppStorage(UserDefaultsKeys.browserAlwaysShowSubfolders) private var browserAlwaysShowSubfolders = false
     @AppStorage(UserDefaultsKeys.structuredPersonShownCategoriesAsKeywords) private var structuredPersonShownCategoriesAsKeywords = false
@@ -135,6 +136,7 @@ struct SettingsView: View {
     @State private var draggingDevelopSection: DevelopPanelSection?
     @State private var developDragOffsetY: CGFloat = 0
     @State private var developDropInsertionIndex: Int?
+    @GestureState private var isDevelopSectionDragging = false
     @State private var developRowFrames: [DevelopPanelSection: CGRect] = [:]
     @State private var expandedDevelopSections: Set<DevelopPanelSection> = []
     @State private var metadataSubtab: MetadataSettingsSubtab = .general
@@ -888,6 +890,15 @@ struct SettingsView: View {
             developDragOffsetY = 0
             developDropInsertionIndex = nil
         }
+        .onChange(of: isDevelopSectionDragging) { _, active in
+            if !active, draggingDevelopSection != nil {
+                withAnimation(.easeInOut(duration: 0.16)) {
+                    draggingDevelopSection = nil
+                    developDragOffsetY = 0
+                    developDropInsertionIndex = nil
+                }
+            }
+        }
     }
 
     @ViewBuilder
@@ -974,7 +985,7 @@ struct SettingsView: View {
         }
     }
 
-    private static let developReorderCoordinateSpace = "developControlsReorderList"
+    nonisolated private static let developReorderCoordinateSpace = "developControlsReorderList"
 
     @ViewBuilder
     private func developSectionReorderList(
@@ -1028,6 +1039,9 @@ struct SettingsView: View {
         orderedSections: [DevelopPanelSection]
     ) -> some Gesture {
         DragGesture(minimumDistance: 3, coordinateSpace: .named(Self.developReorderCoordinateSpace))
+            .updating($isDevelopSectionDragging) { _, state, _ in
+                state = true
+            }
             .onChanged { value in
                 if draggingDevelopSection != section {
                     draggingDevelopSection = section
@@ -1046,7 +1060,7 @@ struct SettingsView: View {
                     rowFrames: developRowFrames,
                     orderedSections: orderedSections,
                     draggingSection: section
-                ) ?? developDropInsertionIndex
+                )
                 withAnimation(.easeInOut(duration: 0.16)) {
                     if let targetSlot {
                         settingsViewModel.moveDevelopSection(section, toInsertionIndex: targetSlot)
@@ -2354,7 +2368,7 @@ struct SettingsView: View {
                 HStack(spacing: 10) {
                     Toggle("Add category names as keywords", isOn: $structuredPersonShownCategoriesAsKeywords)
                         .controlSize(.small)
-                        .help("When picking a structured person, also add the parent category path as Keywords.")
+                        .help("When picking a person from Person Names, also add the parent category path as Keywords.")
 
                     Spacer(minLength: 8)
 
@@ -2405,9 +2419,15 @@ struct SettingsView: View {
                 supportsTitles: true,
                 isEmbedded: true,
                 reloadTrigger: structuredPersonShownReloadTrigger,
+                onUnsavedChangesChanged: { structuredPersonShownHasUnsavedChanges = $0 },
                 navigationRequest: settingsViewModel.pendingStructuredPersonShownRequest,
                 onConsumeNavigationRequest: { settingsViewModel.pendingStructuredPersonShownRequest = nil }
             )
+        }
+        .onChange(of: service.version) { _, _ in
+            if !structuredPersonShownHasUnsavedChanges {
+                structuredPersonShownReloadTrigger &+= 1
+            }
         }
         .alert("Clear Person Names?", isPresented: $showClearStructuredPersonShownConfirmation) {
             Button("Cancel", role: .cancel) {}

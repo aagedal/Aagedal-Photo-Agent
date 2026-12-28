@@ -12,28 +12,11 @@ struct TemplateEditorPreviewColumn: View {
     let listSeparators: VariableListSeparatorSettings
     let defaultInitials: String
 
-    @State private var selectedPreset: TemplatePreviewSamplePreset = .typical
-    @State private var sampleInput: TemplatePreviewSampleInput
-    @State private var applyMode: TemplateApplyMode = .replace
-    @State private var previewResolvedVariables = true
-    @State private var isEditingSampleInput = false
-
-    init(
-        template: MetadataTemplate,
-        activeFieldID: UUID?,
-        globalAffixes: [VariableAffixRule],
-        personTitles: [String: String],
-        listSeparators: VariableListSeparatorSettings,
-        defaultInitials: String
-    ) {
-        self.template = template
-        self.activeFieldID = activeFieldID
-        self.globalAffixes = globalAffixes
-        self.personTitles = personTitles
-        self.listSeparators = listSeparators
-        self.defaultInitials = defaultInitials
-        self._sampleInput = State(initialValue: TemplatePreviewSamplePreset.typical.makeInput(defaultInitials: defaultInitials))
-    }
+    @Binding var selectedPreset: TemplatePreviewSamplePreset
+    @Binding var sampleInput: TemplatePreviewSampleInput
+    @Binding var applyMode: TemplateApplyMode
+    @Binding var previewResolvedVariables: Bool
+    @Binding var isEditingSampleInput: Bool
 
     private var effectiveResolveVariables: Bool {
         template.processInstantly ? true : previewResolvedVariables

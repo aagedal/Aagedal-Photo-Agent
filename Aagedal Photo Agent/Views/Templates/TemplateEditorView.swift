@@ -13,6 +13,13 @@ struct TemplateEditorView: View {
     @State private var previewPersonTitles: [String: String] = StructuredKeywordService.personShown.allTitlesByNormalizedName()
     @State private var previewListSeparators: VariableListSeparatorSettings = VariableListSeparatorSettingsStore.load()
     @State private var previewDefaultInitials: String = AppDefaults.store.string(forKey: UserDefaultsKeys.creatorInitials) ?? ""
+    @State private var previewSelectedPreset: TemplatePreviewSamplePreset = .typical
+    @State private var previewSampleInput: TemplatePreviewSampleInput = TemplatePreviewSamplePreset.typical.makeInput(
+        defaultInitials: AppDefaults.store.string(forKey: UserDefaultsKeys.creatorInitials) ?? ""
+    )
+    @State private var previewApplyMode: TemplateApplyMode = .replace
+    @State private var previewResolvedVariables = true
+    @State private var isEditingPreviewSampleInput = false
     @State private var autocompleteFieldID: UUID?
     @State private var autocompleteContext: TemplateVariableAutocompleteContext?
     @State private var autocompleteSuggestions: [VariableDefinition] = []
@@ -38,7 +45,7 @@ struct TemplateEditorView: View {
     /// skipped: their braces are data, not variables.
     static func unrecognizedVariableTokens(in value: String) -> [String] {
         let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmed.hasPrefix("[") || trimmed.hasPrefix("{\"") { return [] }
+        if trimmed.hasPrefix("[{") || trimmed.hasPrefix("{\"") { return [] }
         return MetadataTemplatePlaceholderDetector.unrecognizedTokens(in: value)
     }
 
@@ -89,7 +96,12 @@ struct TemplateEditorView: View {
                         globalAffixes: previewGlobalAffixes,
                         personTitles: previewPersonTitles,
                         listSeparators: previewListSeparators,
-                        defaultInitials: previewDefaultInitials
+                        defaultInitials: previewDefaultInitials,
+                        selectedPreset: $previewSelectedPreset,
+                        sampleInput: $previewSampleInput,
+                        applyMode: $previewApplyMode,
+                        previewResolvedVariables: $previewResolvedVariables,
+                        isEditingSampleInput: $isEditingPreviewSampleInput
                     )
                     .frame(width: 410)
                     .frame(maxHeight: .infinity)
@@ -129,7 +141,9 @@ struct TemplateEditorView: View {
             guard let activeFieldID,
                   focusedTemplateValueFieldID == activeFieldID,
                   let editor = notification.object as? NSTextView,
-                  editor.window === NSApp.keyWindow else {
+                  editor.window === NSApp.keyWindow,
+                  let field = viewModel.editingTemplate.fields.first(where: { $0.id == activeFieldID }),
+                  editor.string == field.templateValue else {
                 return
             }
             let selection = editor.selectedRange()
@@ -146,14 +160,25 @@ struct TemplateEditorView: View {
         .onReceive(NotificationCenter.default.publisher(for: VariableListSeparatorSettingsStore.settingsDidChangeNotification)) { _ in
             previewListSeparators = VariableListSeparatorSettingsStore.load()
         }
+        .onChange(of: StructuredKeywordService.personShown.version) { _, _ in
+            previewPersonTitles = StructuredKeywordService.personShown.allTitlesByNormalizedName()
+        }
         .onChange(of: focusedTemplateValueFieldID) { _, newValue in
             guard let newValue else {
-                clearVariableAutocomplete(keepDismissed: false)
+                // Defer slightly so a click on a suggestion inside the transient autocomplete
+                // popover can fire before focus-loss cleanup clears the context.
+                DispatchQueue.main.async {
+                    if focusedTemplateValueFieldID == nil {
+                        clearVariableAutocomplete(keepDismissed: false)
+                    }
+                }
                 return
             }
             activeFieldID = newValue
             clearVariableAutocomplete(keepDismissed: false)
-            if let editor = NSApp.keyWindow?.firstResponder as? NSTextView {
+            if let editor = NSApp.keyWindow?.firstResponder as? NSTextView,
+               let field = viewModel.editingTemplate.fields.first(where: { $0.id == newValue }),
+               editor.string == field.templateValue {
                 let selection = editor.selectedRange()
                 fieldSelections[newValue] = selection
                 updateVariableAutocomplete(
@@ -181,10 +206,15 @@ struct TemplateEditorView: View {
     }
 
     private func refreshPreviewSettings() {
+        let previousInitials = previewDefaultInitials
+        let updatedInitials = AppDefaults.store.string(forKey: UserDefaultsKeys.creatorInitials) ?? ""
         previewGlobalAffixes = VariableAffixSettingsStore.loadRules()
         previewPersonTitles = StructuredKeywordService.personShown.allTitlesByNormalizedName()
         previewListSeparators = VariableListSeparatorSettingsStore.load()
-        previewDefaultInitials = AppDefaults.store.string(forKey: UserDefaultsKeys.creatorInitials) ?? ""
+        previewDefaultInitials = updatedInitials
+        if previewSampleInput == previewSelectedPreset.makeInput(defaultInitials: previousInitials) {
+            previewSampleInput = previewSelectedPreset.makeInput(defaultInitials: updatedInitials)
+        }
     }
 
     private var editorColumn: some View {
@@ -270,6 +300,9 @@ struct TemplateEditorView: View {
                                 }
                                 .labelsHidden()
                                 .frame(width: 120)
+                                .onChange(of: field.fieldKey) { _, newKey in
+                                    handleFieldKeyChange(fieldID: field.id, newKey: newKey)
+                                }
 
                                 if field.fieldKey == "digitalSourceType" {
                                     // Digital Source Type is an enum — offer its cases as a
@@ -314,7 +347,7 @@ struct TemplateEditorView: View {
 
                                 let fieldID = field.id
                                 Button {
-                                    viewModel.editingTemplate.fields.removeAll { $0.id == fieldID }
+                                    removeField(id: fieldID)
                                 } label: {
                                     Image(systemName: "minus.circle")
                                         .foregroundStyle(.red)
@@ -440,11 +473,12 @@ struct TemplateEditorView: View {
             updateVariableAutocomplete(for: fieldID, explicitText: newValue)
         }
         .instantPopover(isPresented: isPopoverPresented, arrowEdge: .bottom) {
+            let capturedContext = autocompleteContext
             TemplateVariableSuggestionsPopover(
                 suggestions: autocompleteSuggestions,
                 highlightedIndex: $autocompleteHighlightedIndex,
                 onSelect: { suggestion in
-                    acceptAutocompleteSuggestion(suggestion, for: fieldID)
+                    acceptAutocompleteSuggestion(suggestion, for: fieldID, explicitContext: capturedContext)
                 }
             )
         }
@@ -530,8 +564,12 @@ struct TemplateEditorView: View {
         autocompleteHighlightedIndex = (autocompleteHighlightedIndex + delta + count) % count
     }
 
-    private func acceptAutocompleteSuggestion(_ suggestion: VariableDefinition, for fieldID: UUID) {
-        guard let context = autocompleteContext,
+    private func acceptAutocompleteSuggestion(
+        _ suggestion: VariableDefinition,
+        for fieldID: UUID,
+        explicitContext: TemplateVariableAutocompleteContext? = nil
+    ) {
+        guard let context = explicitContext ?? autocompleteContext,
               let index = viewModel.editingTemplate.fields.firstIndex(where: { $0.id == fieldID }) else {
             clearVariableAutocomplete(keepDismissed: false)
             return
@@ -546,14 +584,71 @@ struct TemplateEditorView: View {
         clearVariableAutocomplete(keepDismissed: false)
         viewModel.editingTemplate.fields[index].templateValue = updated
         fieldSelections[fieldID] = newSelection
+        activeFieldID = fieldID
+        focusedTemplateValueFieldID = fieldID
+        applyEditorSelection(newSelection, expectedText: updated, for: fieldID)
+    }
 
+    private func applyEditorSelection(
+        _ selection: NSRange,
+        expectedText: String,
+        for fieldID: UUID,
+        remainingAttempts: Int = 3
+    ) {
         DispatchQueue.main.async {
             guard focusedTemplateValueFieldID == fieldID,
-                  let editor = NSApp.keyWindow?.firstResponder as? NSTextView,
-                  editor.string == updated else {
+                  let editor = NSApp.keyWindow?.firstResponder as? NSTextView else {
+                if remainingAttempts > 1 {
+                    applyEditorSelection(selection, expectedText: expectedText, for: fieldID, remainingAttempts: remainingAttempts - 1)
+                }
                 return
             }
-            editor.selectedRange = newSelection
+            if editor.string == expectedText {
+                let maxLen = (editor.string as NSString).length
+                let clamped = clampedSelection(selection, maxLength: maxLen)
+                editor.selectedRange = clamped
+            } else if remainingAttempts > 1 {
+                applyEditorSelection(selection, expectedText: expectedText, for: fieldID, remainingAttempts: remainingAttempts - 1)
+            }
+        }
+    }
+
+    private func handleFieldKeyChange(fieldID: UUID, newKey: String) {
+        if let index = viewModel.editingTemplate.fields.firstIndex(where: { $0.id == fieldID }) {
+            if !MetadataVariableProvenance.affixFieldKeys.contains(newKey) {
+                viewModel.editingTemplate.fields[index].variableAffixes = nil
+            }
+            if newKey == "digitalSourceType",
+               DigitalSourceType(metadataValue: viewModel.editingTemplate.fields[index].templateValue) == nil {
+                viewModel.editingTemplate.fields[index].templateValue = ""
+            } else if newKey == "urgency",
+                      let urgency = Int(viewModel.editingTemplate.fields[index].templateValue),
+                      !(1...8).contains(urgency) {
+                viewModel.editingTemplate.fields[index].templateValue = ""
+            } else if newKey == "urgency",
+                      Int(viewModel.editingTemplate.fields[index].templateValue) == nil {
+                viewModel.editingTemplate.fields[index].templateValue = ""
+            }
+        }
+        if affixPopoverFieldID == fieldID {
+            affixPopoverFieldID = nil
+        }
+        if autocompleteFieldID == fieldID {
+            updateVariableAutocomplete(for: fieldID)
+        }
+    }
+
+    private func removeField(id fieldID: UUID) {
+        viewModel.editingTemplate.fields.removeAll { $0.id == fieldID }
+        fieldSelections[fieldID] = nil
+        if autocompleteFieldID == fieldID {
+            clearVariableAutocomplete(keepDismissed: false)
+        }
+        if affixPopoverFieldID == fieldID {
+            affixPopoverFieldID = nil
+        }
+        if activeFieldID == fieldID {
+            activeFieldID = nil
         }
     }
 
@@ -561,7 +656,11 @@ struct TemplateEditorView: View {
         guard let fieldID = autocompleteFieldID,
               focusedTemplateValueFieldID == fieldID,
               !autocompleteSuggestions.isEmpty,
-              event.modifierFlags.intersection([.command, .control, .option]).isEmpty else {
+              event.window === NSApp.keyWindow,
+              event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty else {
+            return event
+        }
+        if let editor = NSApp.keyWindow?.firstResponder as? NSTextView, editor.hasMarkedText() {
             return event
         }
 
@@ -624,7 +723,7 @@ struct TemplateEditorView: View {
                         set: { field.wrappedValue.variableAffixes = $0.isEmpty ? nil : $0 }
                     ),
                     isOverrideMode: true,
-                    globalRules: VariableAffixSettingsStore.loadRules()
+                    globalRules: previewGlobalAffixes
                 )
             }
             .padding()
@@ -684,9 +783,8 @@ struct TemplateEditorView: View {
         let (updated, newSelection) = insertText(variable, into: current, selection: selection)
         field.wrappedValue.templateValue = updated
         fieldSelections[fieldID] = newSelection
-        if focusedTemplateValueFieldID == fieldID,
-           let editor = NSApp.keyWindow?.firstResponder as? NSTextView {
-            editor.selectedRange = newSelection
+        if focusedTemplateValueFieldID == fieldID {
+            applyEditorSelection(newSelection, expectedText: updated, for: fieldID)
         }
     }
 

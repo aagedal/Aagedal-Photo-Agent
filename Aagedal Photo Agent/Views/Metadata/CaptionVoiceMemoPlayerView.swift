@@ -202,11 +202,25 @@ struct CaptionVoiceMemoPlayerView: View {
             if whisperSetup.choice == .whisper { await managedWhisper.refresh() }
         }
         .onChange(of: whisperSetup.appleSpeechLocaleIdentifier) { _, newValue in
-            Task { await transcriptModel.syncLocaleFromSettingsIfIdle(newValue) }
+            let currentURL = imageURL
+            Task { await transcriptModel.syncLocaleFromSettingsIfIdle(newValue, for: currentURL) }
         }
         .onChange(of: transcriptModel.isTranscribing) { _, isTranscribing in
-            if !isTranscribing, transcriptModel.selectedLocaleIdentifier != whisperSetup.appleSpeechLocaleIdentifier {
-                Task { await transcriptModel.syncLocaleFromSettingsIfIdle(whisperSetup.appleSpeechLocaleIdentifier) }
+            if !isTranscribing {
+                let currentURL = imageURL
+                Task { await transcriptModel.applyPendingSettingsLocaleIfIdle(for: currentURL) }
+            }
+        }
+        .onChange(of: transcriptModel.isChecking) { _, isChecking in
+            if !isChecking {
+                let currentURL = imageURL
+                Task { await transcriptModel.applyPendingSettingsLocaleIfIdle(for: currentURL) }
+            }
+        }
+        .onChange(of: transcriptModel.isDownloading) { _, isDownloading in
+            if !isDownloading {
+                let currentURL = imageURL
+                Task { await transcriptModel.applyPendingSettingsLocaleIfIdle(for: currentURL) }
             }
         }
         .task(id: isPlaying) { await model.pollWhilePlaying() }
@@ -434,10 +448,11 @@ struct CaptionVoiceMemoPlayerView: View {
                 switch availability.status {
                 case .installed:
                     Button("Transcribe", systemImage: "text.bubble") {
+                        let targetURL = imageURL
                         guard whisperSetup.beginTranscription() else { return }
                         Task {
                             defer { whisperSetup.finishTranscription() }
-                            await transcriptModel.transcribe()
+                            await transcriptModel.transcribe(for: targetURL)
                         }
                     }
                     .disabled(whisperSetup.isTranscribing || transcriptModel.isTranscribing || transcriptModel.isSavingTranscript)
@@ -485,13 +500,14 @@ struct CaptionVoiceMemoPlayerView: View {
                 .frame(width: 310)
                 .disabled(whisperSetup.isTranscribing || transcriptModel.isTranscribing)
             Button("Transcribe", systemImage: "text.bubble") {
+                let targetURL = imageURL
                 let provider = whisperSetup.choice == .whisper
                     ? managedWhisper.provider(language: whisperSetup.language, useGPU: whisperSetup.useGPU, translate: whisperSetup.translate, useVAD: whisperSetup.useVAD)
                     : whisperSetup.provider()
                 guard let provider, whisperSetup.beginTranscription() else { return }
                 Task {
                     defer { whisperSetup.finishTranscription() }
-                    await transcriptModel.transcribe(provider: provider)
+                    await transcriptModel.transcribe(for: targetURL, provider: provider)
                 }
             }
             .disabled(whisperSetup.isTranscribing || !isWhisperReady || !whisperSetup.isLanguageValid

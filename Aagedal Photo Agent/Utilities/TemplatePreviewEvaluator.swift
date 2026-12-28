@@ -366,8 +366,8 @@ enum TemplatePreviewEvaluator {
             )
             let spanResolver = VariableSpanResolver()
 
-            // Expand GPS place + sports number on a reference copy so list and cross-field lookups
-            // never leak unresolved {gps:city}/{gps:country}/(number)/{number} placeholders.
+            // Expand GPS place + sports number on a reference copy BEFORE resolving list and
+            // cross-field lookups so {field:city} / {field:event} etc. never leak raw pre-tokens.
             var referenceBase = workingMetadata
             let expandPreTokens: (String) -> String = { value in
                 var out = value
@@ -385,6 +385,15 @@ enum TemplatePreviewEvaluator {
                     .replacingOccurrences(of: "{number}", with: sportsNumber)
                 return out
             }
+            for key in MetadataVariableProvenance.nonProseTrackedFieldKeys {
+                let raw = MetadataVariableProvenance.fieldText(for: key, in: workingMetadata)
+                MetadataVariableProvenance.setFieldText(expandPreTokens(raw), for: key, in: &referenceBase)
+            }
+            referenceBase.description = workingMetadata.description.map(expandPreTokens)
+            referenceBase.extendedDescription = workingMetadata.extendedDescription.map(expandPreTokens)
+            if let cc = workingMetadata.countryCode {
+                referenceBase.countryCode = expandPreTokens(cc)
+            }
 
             func resolveList(_ values: [String]) -> [String] {
                 var result: [String] = []
@@ -398,7 +407,8 @@ enum TemplatePreviewEvaluator {
                         sequenceIndex: max(1, sample.sequenceIndex),
                         initials: sample.initials,
                         voiceMemoTranscriptContext: voiceMemoContext,
-                        replaceMissingVoiceMemoTranscriptWithEmpty: true
+                        replaceMissingVoiceMemoTranscriptWithEmpty: true,
+                        now: now
                     )
                     if expanded == raw {
                         if seen.insert(raw).inserted { result.append(raw) }
@@ -430,7 +440,8 @@ enum TemplatePreviewEvaluator {
                         sequenceIndex: max(1, sample.sequenceIndex),
                         initials: sample.initials,
                         voiceMemoTranscriptContext: voiceMemoContext,
-                        replaceMissingVoiceMemoTranscriptWithEmpty: true
+                        replaceMissingVoiceMemoTranscriptWithEmpty: true,
+                        now: now
                     )
                     return expanded.isEmpty ? nil : expanded
                 }
@@ -444,7 +455,8 @@ enum TemplatePreviewEvaluator {
                     sequenceIndex: max(1, sample.sequenceIndex),
                     initials: sample.initials,
                     voiceMemoTranscriptContext: voiceMemoContext,
-                    replaceMissingVoiceMemoTranscriptWithEmpty: true
+                    replaceMissingVoiceMemoTranscriptWithEmpty: true,
+                    now: now
                 )
                 resolvedMetadata.countryCode = ISO3166Country.normalizedAlpha3(expanded) ?? (expanded.isEmpty ? nil : expanded)
             }
@@ -458,13 +470,6 @@ enum TemplatePreviewEvaluator {
             referenceBase.subjectCodes = resolvedMetadata.subjectCodes
             referenceBase.creators = resolvedMetadata.creators
             referenceBase.countryCode = resolvedMetadata.countryCode
-
-            for key in MetadataVariableProvenance.nonProseTrackedFieldKeys {
-                let raw = MetadataVariableProvenance.fieldText(for: key, in: workingMetadata)
-                MetadataVariableProvenance.setFieldText(expandPreTokens(raw), for: key, in: &referenceBase)
-            }
-            referenceBase.description = workingMetadata.description.map(expandPreTokens)
-            referenceBase.extendedDescription = workingMetadata.extendedDescription.map(expandPreTokens)
 
             var workingReference = referenceBase
 
@@ -547,8 +552,71 @@ enum TemplatePreviewEvaluator {
                     now: now
                 )
                 let fieldResult = spanResolver.resolveTemplate(applied, context: context)
-                if fieldResult.text == fieldText(for: field.fieldKey, in: resolvedMetadata) {
+                let resolvedDisplay = fieldText(for: field.fieldKey, in: resolvedMetadata)
+                if fieldResult.text == resolvedDisplay {
                     spansByFieldKey[field.fieldKey] = fieldResult.provenance.spans
+                } else if commaDelimitedListFieldKeys.contains(field.fieldKey) {
+                    // For comma-delimited list fields where empty or duplicate items were dropped,
+                    // resolve item-by-item so non-empty variable highlights and empty-variable hints
+                    // still align with the deduplicated output.
+                    let rawItems = splitList(applied)
+                    var combinedSpans: [VariableProvenanceSpan] = []
+                    var seenItems = Set<String>()
+                    var utf16Offset = 0
+                    var emittedCount = 0
+                    for rawItem in rawItems {
+                        let itemResult = spanResolver.resolveTemplate(rawItem, context: context)
+                        let parts = itemResult.text.components(separatedBy: ",")
+                        if parts.count == 1 {
+                            let trimmed = itemResult.text.trimmingCharacters(in: .whitespacesAndNewlines)
+                            if trimmed.isEmpty {
+                                for var span in itemResult.provenance.spans where span.length == 0 {
+                                    span.location = utf16Offset
+                                    combinedSpans.append(span)
+                                }
+                            } else if seenItems.insert(trimmed).inserted {
+                                if emittedCount > 0 { utf16Offset += 2 } // ", "
+                                let leadingTrim = (itemResult.text as NSString).range(of: trimmed).location
+                                let shift = leadingTrim == NSNotFound ? 0 : leadingTrim
+                                for var span in itemResult.provenance.spans {
+                                    span.location = max(0, span.location - shift) + utf16Offset
+                                    combinedSpans.append(span)
+                                }
+                                utf16Offset += (trimmed as NSString).length
+                                emittedCount += 1
+                            }
+                        } else {
+                            // Item expanded into multiple comma-separated entries (e.g. {keywords}).
+                            var itemAdded = false
+                            let itemStartOffset = utf16Offset + (emittedCount > 0 ? 2 : 0)
+                            for part in parts {
+                                let trimmed = part.trimmingCharacters(in: .whitespacesAndNewlines)
+                                guard !trimmed.isEmpty, seenItems.insert(trimmed).inserted else { continue }
+                                if emittedCount > 0 { utf16Offset += 2 }
+                                utf16Offset += (trimmed as NSString).length
+                                emittedCount += 1
+                                itemAdded = true
+                            }
+                            if itemAdded, let firstSpan = itemResult.provenance.spans.first {
+                                var span = firstSpan
+                                span.location = itemStartOffset
+                                span.length = max(0, utf16Offset - itemStartOffset)
+                                combinedSpans.append(span)
+                            } else if !itemAdded {
+                                for var span in itemResult.provenance.spans where span.length == 0 {
+                                    span.location = utf16Offset
+                                    combinedSpans.append(span)
+                                }
+                            }
+                        }
+                    }
+                    spansByFieldKey[field.fieldKey] = combinedSpans
+                } else {
+                    // Retain zero-length empty-variable spans so "Empty in sample" hints still appear.
+                    let emptyOnly = fieldResult.provenance.spans.filter { $0.length == 0 }
+                    if !emptyOnly.isEmpty {
+                        spansByFieldKey[field.fieldKey] = emptyOnly
+                    }
                 }
             }
         }
@@ -585,14 +653,15 @@ enum TemplatePreviewEvaluator {
                 unrecognizedTokens: unrecognized,
                 hasIncompatibleVoiceMemoToken: incompatibleVoiceMemo,
                 wasSkippedByFillEmpty: wasSkipped,
-                usesCustomAffixes: !(field.variableAffixes?.isEmpty ?? true)
+                usesCustomAffixes: MetadataVariableProvenance.affixFieldKeys.contains(field.fieldKey)
+                    && !(field.variableAffixes?.isEmpty ?? true)
             )
         }
     }
 
     private static func unrecognizedVariableTokens(in value: String) -> [String] {
         let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmed.hasPrefix("[") || trimmed.hasPrefix("{\"") { return [] }
+        if trimmed.hasPrefix("[{") || trimmed.hasPrefix("{\"") { return [] }
         return MetadataTemplatePlaceholderDetector.unrecognizedTokens(in: value)
     }
 
@@ -680,7 +749,10 @@ enum TemplatePreviewEvaluator {
         case "jobId":
             metadata.jobId = effectiveAppend ? MetadataTemplateText.appending(metadata.jobId, value) : (value.isEmpty ? nil : value)
         case "dateCreated":
-            metadata.dateCreated = value.isEmpty ? nil : value
+            if MetadataTemplatePlaceholderDetector.containsPlaceholder(value)
+                || (try? EditorialDateCreated(parsing: value)) != nil {
+                metadata.dateCreated = value
+            }
         case "city":
             metadata.city = effectiveAppend ? MetadataTemplateText.appending(metadata.city, value) : (value.isEmpty ? nil : value)
         case "sublocation":
@@ -690,7 +762,11 @@ enum TemplatePreviewEvaluator {
         case "country":
             metadata.country = effectiveAppend ? MetadataTemplateText.appending(metadata.country, value) : (value.isEmpty ? nil : value)
         case "countryCode":
-            metadata.countryCode = ISO3166Country.normalizedAlpha3(value) ?? (value.isEmpty ? nil : value)
+            if MetadataTemplatePlaceholderDetector.containsPlaceholder(value) {
+                metadata.countryCode = value
+            } else {
+                metadata.countryCode = ISO3166Country.normalizedAlpha3(value) ?? (value.isEmpty ? nil : value)
+            }
         case "event":
             metadata.event = effectiveAppend ? MetadataTemplateText.appending(metadata.event, value) : (value.isEmpty ? nil : value)
         case "instructions":

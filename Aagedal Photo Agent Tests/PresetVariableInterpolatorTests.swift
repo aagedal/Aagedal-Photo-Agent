@@ -390,7 +390,7 @@ struct PresetVariableInterpolatorTests {
         var meta = IPTCMetadata()
         meta.dateCreated = "2026:07:15 12:34:56"
         let resolved = interpolator.resolve("{dateCreated:'{dateCreated:yyyy}'}-ok", existingMetadata: meta)
-        #expect(resolved == "{dateCreated:yyyy'}-ok")
+        #expect(resolved == "{dateCreated:'2026'}-ok")
     }
 
     @Test("{field:creators} resolves all creators and sports number replacement updates imageSuppliers")

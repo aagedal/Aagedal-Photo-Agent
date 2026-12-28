@@ -142,27 +142,33 @@ nonisolated enum SAM2ModelStore {
                 try manager.copyItem(at: source, to: destination)
             }
             let compiled = try await MLModel.compileModel(at: package)
+            try Task.checkCancellation()
             try manager.moveItem(
                 at: compiled,
                 to: stagedCompiled.appendingPathComponent("\(component.packageName).mlmodelc", isDirectory: true)
             )
         }
+        try Task.checkCancellation()
         try Data(revision.utf8).write(to: stagedCompiled.appendingPathComponent("revision.txt"))
 
+        try Task.checkCancellation()
         SAM2Segmenter.shared.unloadModels()
         if manager.fileExists(atPath: compiledDirectory.path) {
-            try manager.removeItem(at: compiledDirectory)
+            _ = try manager.replaceItemAt(compiledDirectory, withItemAt: stagedCompiled)
+        } else {
+            try manager.moveItem(at: stagedCompiled, to: compiledDirectory)
         }
-        try manager.moveItem(at: stagedCompiled, to: compiledDirectory)
 
         // Only the compiled models are loaded; the verified downloads are no longer needed.
         for file in files {
             try? await service.remove(file.artifact)
         }
         // Warm up Core ML's Neural Engine compilation cache during install rather than on the first click.
+        try Task.checkCancellation()
         let encoderConfig = MLModelConfiguration()
         encoderConfig.computeUnits = .all
         _ = try? MLModel(contentsOf: compiledModelURL(.imageEncoder), configuration: encoderConfig)
+        try Task.checkCancellation()
         progress(1)
     }
 

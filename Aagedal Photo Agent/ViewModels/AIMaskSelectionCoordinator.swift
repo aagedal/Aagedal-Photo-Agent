@@ -283,6 +283,8 @@ final class AIMaskSelectionCoordinator {
         onGenerated: @escaping @MainActor (GeneratedAIMask, UUID?) -> Void
     ) -> Bool {
         guard oneClickTarget.isOneClick, !isGenerating, activeImageURL == imageURL else { return false }
+        let previousTarget = target
+        let previousSelectionSize = selectionSize
         prewarmTask?.cancel()
         prewarmTask = nil
         clearPreview()
@@ -300,6 +302,7 @@ final class AIMaskSelectionCoordinator {
             imageURL: imageURL,
             replacementID: maskID,
             endsSelection: true,
+            restoreOnFailure: (previousTarget, previousSelectionSize),
             onGenerated: onGenerated
         )
     }
@@ -378,6 +381,7 @@ final class AIMaskSelectionCoordinator {
         imageURL: URL,
         replacementID: UUID?,
         endsSelection: Bool,
+        restoreOnFailure: (AIMaskTarget, AIMaskSelectionSize)? = nil,
         onGenerated: @escaping @MainActor (GeneratedAIMask, UUID?) -> Void
     ) -> Bool {
         stopPreviewWork()
@@ -416,6 +420,11 @@ final class AIMaskSelectionCoordinator {
                 guard requestID == newRequestID, activeImageURL == imageURL else { return }
                 isGenerating = false
                 preview = nil
+                if let (previousTarget, previousSelectionSize) = restoreOnFailure {
+                    target = previousTarget
+                    selectionSize = previousSelectionSize
+                    replacingMaskID = nil
+                }
                 generationTask = nil
             } catch {
                 guard !Task.isCancelled,
@@ -423,6 +432,11 @@ final class AIMaskSelectionCoordinator {
                       activeImageURL == imageURL else { return }
                 isGenerating = false
                 preview = nil
+                if let (previousTarget, previousSelectionSize) = restoreOnFailure {
+                    target = previousTarget
+                    selectionSize = previousSelectionSize
+                    replacingMaskID = nil
+                }
                 errorMessage = error.localizedDescription
                 missingModelKind = (error as? AIMaskGeneratorError)?.missingModelKind
                 generationTask = nil
@@ -438,6 +452,11 @@ final class AIMaskSelectionCoordinator {
 
     func endImageSession() {
         beginImageSession(nil)
+        SAM2Segmenter.shared.evictEncodingIfImageDeallocated()
+        BiRefNetSegmenter.shared.evictCacheIfImageDeallocated()
+        SkySegmenter.shared.evictCacheIfImageDeallocated()
+        AIMaskGuidedFilter.evictCacheIfImageDeallocated()
+        VisionInstanceIndexCache.shared.evictIfImageDeallocated()
     }
 
     private func cancelGenerationAndInvalidateRequest() {

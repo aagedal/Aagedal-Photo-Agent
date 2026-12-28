@@ -315,12 +315,26 @@ nonisolated struct FieldVariableProvenance: Codable, Equatable, Sendable {
         while prefixLen < minLen, oldNS.character(at: prefixLen) == newNS.character(at: prefixLen) {
             prefixLen += 1
         }
+        if prefixLen > 0 {
+            if (prefixLen < oldLen && UTF16.isTrailSurrogate(oldNS.character(at: prefixLen)))
+                || (prefixLen < newLen && UTF16.isTrailSurrogate(newNS.character(at: prefixLen))) {
+                prefixLen -= 1
+            }
+        }
 
         var suffixLen = 0
         let maxSuffix = minLen - prefixLen
         while suffixLen < maxSuffix,
               oldNS.character(at: oldLen - 1 - suffixLen) == newNS.character(at: newLen - 1 - suffixLen) {
             suffixLen += 1
+        }
+        if suffixLen > 0 {
+            let oldSuffixStart = oldLen - suffixLen
+            let newSuffixStart = newLen - suffixLen
+            if (oldSuffixStart < oldLen && UTF16.isTrailSurrogate(oldNS.character(at: oldSuffixStart)))
+                || (newSuffixStart < newLen && UTF16.isTrailSurrogate(newNS.character(at: newSuffixStart))) {
+                suffixLen -= 1
+            }
         }
 
         let editRange = NSRange(location: prefixLen, length: oldLen - prefixLen - suffixLen)
@@ -573,7 +587,7 @@ nonisolated struct MetadataVariableProvenance: Codable, Equatable, Sendable {
         let end = canonical.index(before: canonical.endIndex)
         let name = String(canonical[start..<end])
         switch name {
-        case "title": return MetadataFieldID.headline.rawValue
+        case "title", "headline": return MetadataFieldID.headline.rawValue
         case "description": return MetadataFieldID.description.rawValue
         case "extendeddescription": return MetadataFieldID.extendedDescription.rawValue
         case "creatorjobtitle", "authorsposition": return MetadataFieldID.creatorJobTitle.rawValue
@@ -657,11 +671,12 @@ nonisolated enum VariableSpanStaleness: Equatable, Sendable {
     case fresh
     case stale(newRawValue: String, newRenderedText: String)
     case staleNeedsAsyncLookup
+    case staleUpstreamField
 
     var isStale: Bool {
         switch self {
         case .fresh: return false
-        case .stale, .staleNeedsAsyncLookup: return true
+        case .stale, .staleNeedsAsyncLookup, .staleUpstreamField: return true
         }
     }
 }

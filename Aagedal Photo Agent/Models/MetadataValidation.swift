@@ -436,10 +436,14 @@ nonisolated enum MetadataTemplatePlaceholderDetector {
     private static let expression = try! NSRegularExpression(
         pattern: #"\{(?:date(?::[^{}]+)?|dateCreated(?::[^{}]+)?|dateCaptured(?::[^{}]+)?|filename|initials|persons(?::(?:titleFirst|titleAfter|title))?|keywords|gps(?::(?:city|country))?|latitude|longitude|seq(?::\d+)?|field:[^{}]+)\}"#
     )
+    private static let extendedPlaceholderExpression = try! NSRegularExpression(
+        pattern: #"(?:\{(?:voiceMemoTranscript|number)\}|\(number\))"#
+    )
 
     static func containsPlaceholder(_ value: String) -> Bool {
         let range = NSRange(value.startIndex..<value.endIndex, in: value)
         return expression.firstMatch(in: value, range: range) != nil
+            || extendedPlaceholderExpression.firstMatch(in: value, range: range) != nil
     }
 
     private static let anyToken = try! NSRegularExpression(pattern: #"\{[^{}\s]*\}"#)

@@ -70,6 +70,15 @@ nonisolated enum AIMaskGuidedFilter {
             }
         }
 
+        func evictIfImageDeallocated() {
+            lock.withLock {
+                if cachedImage == nil {
+                    cachedKey = nil
+                    cachedGuide = nil
+                }
+            }
+        }
+
         func guide(
             for image: CIImage,
             width: Int,
@@ -120,6 +129,10 @@ nonisolated enum AIMaskGuidedFilter {
         }
     }
 
+    static func evictCacheIfImageDeallocated() {
+        GuideCache.shared.evictIfImageDeallocated()
+    }
+
     /// Renders (or reuses cached) `guideImage` at `width × height` in top-to-bottom sRGB order and
     /// refines `mask` (`[0, 1]`, top-to-bottom) against its Oklab edges.
     static func refine(
@@ -138,7 +151,8 @@ nonisolated enum AIMaskGuidedFilter {
                   radius: radius,
                   epsilon: epsilon
               ) else { return mask }
-        return apply(mask: mask, guide: guide)
+        let sanitized = mask.map { $0.isFinite ? min(max($0, 0), 1) : 0 }
+        return apply(mask: sanitized, guide: guide)
     }
 
     /// Pure 3-channel Oklab color Guided Filter operating on top-to-bottom `RGBA8` guide pixels
@@ -161,7 +175,8 @@ nonisolated enum AIMaskGuidedFilter {
             radius: radius,
             epsilon: epsilon
         )
-        return apply(mask: mask, guide: guide)
+        let sanitized = mask.map { $0.isFinite ? min(max($0, 0), 1) : 0 }
+        return apply(mask: sanitized, guide: guide)
     }
 
     private static func prepareGuide(
@@ -346,7 +361,7 @@ nonisolated enum AIMaskGuidedFilter {
                     + meanCoeffA[i] * guide.fullA[i]
                     + meanCoeffB[i] * guide.fullB[i]
                     + meanBias[i]
-                output[i] = min(max(value, 0), 1)
+                output[i] = value.isFinite ? min(max(value, 0), 1) : 0
             }
             return output
         }
@@ -361,7 +376,7 @@ nonisolated enum AIMaskGuidedFilter {
                 + upA[i] * guide.fullA[i]
                 + upB[i] * guide.fullB[i]
                 + upBias[i]
-            output[i] = min(max(value, 0), 1)
+            output[i] = value.isFinite ? min(max(value, 0), 1) : 0
         }
         return output
     }

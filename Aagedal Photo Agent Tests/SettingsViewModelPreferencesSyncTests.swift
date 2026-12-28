@@ -319,6 +319,28 @@ struct PreferencesSyncReEnablingTests {
         #expect(VariableListSeparatorSettingsStore.load(from: defaults) == .default)
         #expect(VariableAffixSettingsStore.loadRules(from: defaults).isEmpty)
     }
+
+    @Test("PreferencesSyncService.start() clears locally cached keys deleted by another Mac while offline")
+    func startRemovesKeysDeletedByOtherMac() throws {
+        let suiteName = "PreferencesSyncServiceOfflineDelete-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let cloud = InMemoryCloudKeyValueStore()
+
+        // Mac B had custom separators locally and sync enabled.
+        defaults.set(true, forKey: UserDefaultsKeys.preferencesICloudEnabled)
+        let customSeparators = VariableListSeparatorSettings(personSeparator: " / ", personFinalSeparator: " & ")
+        VariableListSeparatorSettingsStore.save(customSeparators, to: defaults)
+
+        // Mac A wrote last and cleared variableListSeparators (absent in cloud).
+        cloud.set(["device": "mac-a-device-id", "time": Date().timeIntervalSince1970], forKey: PreferencesSyncService.lastWriterKey)
+
+        let service = PreferencesSyncService(kvs: cloud, defaults: defaults)
+        service.start()
+        defer { service.setEnabled(false) }
+
+        #expect(VariableListSeparatorSettingsStore.load(from: defaults) == .default)
+    }
 }
 
 @Suite("Sparkle update channels")

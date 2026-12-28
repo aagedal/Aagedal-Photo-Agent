@@ -31,6 +31,14 @@ nonisolated final class SkySegmenter: @unchecked Sendable {
         }
     }
 
+    func evictCacheIfImageDeallocated() {
+        lock.withLock {
+            if cachedImage == nil {
+                cachedProbability = nil
+            }
+        }
+    }
+
     /// Returns a `320×320` top-to-bottom `[0, 1]` sky probability map, or throws `.noSkyFound`
     /// when the photograph contains no sky.
     func predictSkyProbability(for image: CIImage) throws -> [Float] {
@@ -65,6 +73,7 @@ nonisolated final class SkySegmenter: @unchecked Sendable {
         var maxValue: Float = -.infinity
         for i in 0..<count {
             let v = raw[i]
+            guard v.isFinite else { continue }
             if v < minValue { minValue = v }
             if v > maxValue { maxValue = v }
         }
@@ -75,8 +84,13 @@ nonisolated final class SkySegmenter: @unchecked Sendable {
         let span = max(maxValue - floor, 1e-4)
         var result = [Float](repeating: 0, count: count)
         for i in 0..<count {
-            let scaled = (raw[i] - floor) / span
-            result[i] = min(max(scaled, 0), 1)
+            let v = raw[i]
+            guard v.isFinite else {
+                result[i] = 0
+                continue
+            }
+            let scaled = (v - floor) / span
+            result[i] = scaled.isFinite ? min(max(scaled, 0), 1) : 0
         }
         return result
     }

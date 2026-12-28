@@ -30,6 +30,14 @@ nonisolated final class BiRefNetSegmenter: @unchecked Sendable {
         }
     }
 
+    func evictCacheIfImageDeallocated() {
+        lock.withLock {
+            if cachedImage == nil {
+                cachedAlpha = nil
+            }
+        }
+    }
+
     /// Returns a `1024×1024` top-to-bottom `[0, 1]` subject alpha matte for `image`.
     func predictSubjectAlpha(for image: CIImage) throws -> [Float] {
         try lock.withLock {
@@ -64,12 +72,18 @@ nonisolated final class BiRefNetSegmenter: @unchecked Sendable {
         var alpha = [Float](repeating: 0, count: count)
         for i in 0..<count {
             let x = scalars[i]
+            guard !x.isNaN else {
+                alpha[i] = 0
+                continue
+            }
             if x >= 0 {
                 let z = expf(-x)
-                alpha[i] = 1.0 / (1.0 + z)
+                let v = 1.0 / (1.0 + z)
+                alpha[i] = v.isFinite ? min(max(v, 0), 1) : 1
             } else {
                 let z = expf(x)
-                alpha[i] = z / (1.0 + z)
+                let v = z / (1.0 + z)
+                alpha[i] = v.isFinite ? min(max(v, 0), 1) : 0
             }
         }
         return alpha

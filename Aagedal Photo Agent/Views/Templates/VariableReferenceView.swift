@@ -264,6 +264,18 @@ enum VariableCatalog {
         example: ""
     ),
     VariableDefinition(
+        variable: "{field:creatorJobTitle}",
+        category: "Field Reference",
+        description: "Value of the Creator's Job Title field.",
+        example: ""
+    ),
+    VariableDefinition(
+        variable: "{field:descriptionWriter}",
+        category: "Field Reference",
+        description: "Value of the Description Writer field.",
+        example: ""
+    ),
+    VariableDefinition(
         variable: "{field:credit}",
         category: "Field Reference",
         description: "Value of the Credit field.",
@@ -318,10 +330,28 @@ enum VariableCatalog {
         example: ""
     ),
     VariableDefinition(
+        variable: "{field:sublocation}",
+        category: "Field Reference",
+        description: "Value of the Sublocation field.",
+        example: ""
+    ),
+    VariableDefinition(
+        variable: "{field:provinceState}",
+        category: "Field Reference",
+        description: "Value of the State / Province field.",
+        example: ""
+    ),
+    VariableDefinition(
         variable: "{field:country}",
         category: "Field Reference",
         description: "Value of the Country field.",
         example: ""
+    ),
+    VariableDefinition(
+        variable: "{field:countryCode}",
+        category: "Field Reference",
+        description: "3-letter ISO country code from the Country Code field.",
+        example: "NOR"
     ),
     VariableDefinition(
         variable: "{field:gps}",
@@ -345,6 +375,18 @@ enum VariableCatalog {
         variable: "{field:event}",
         category: "Field Reference",
         description: "Value of the Event field.",
+        example: ""
+    ),
+    VariableDefinition(
+        variable: "{field:instructions}",
+        category: "Field Reference",
+        description: "Value of the Instructions field.",
+        example: ""
+    ),
+    VariableDefinition(
+        variable: "{field:source}",
+        category: "Field Reference",
+        description: "Value of the Source field.",
         example: ""
     ),
     VariableDefinition(

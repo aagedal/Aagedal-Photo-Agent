@@ -1231,9 +1231,7 @@ struct EditWorkspaceView: View {
             // controls don't linger on Global or radial layers. Selecting a brush or AI layer keeps it.
             maskInteraction.selectedLayerDidChange(isBrush: selectedMaskIsBrush || selectedMaskIsAI)
             aiMaskSelection.cancelSelectionIfIdle()
-            if let id = selectedMaskID,
-               let aiMask = metadataViewModel.editingMetadata.cameraRaw?.localAdjustments?
-                .first(where: { $0.id == id })?.aiMask {
+            if let aiMask = selectedMaskResolvedShape?.aiMask {
                 aiMaskSelection.adoptTarget(aiMask.resolvedTarget)
                 aiMaskSelection.adoptSelectionSize(aiMask.resolvedSelectionSize)
             }
@@ -3239,6 +3237,10 @@ struct EditWorkspaceView: View {
         persistenceSession.removeAllUndoActions()
         selectedLayer = .global
         maskInteraction.stopBrushPainting()
+        aiMaskSelection.cancelSelection()
+        layerSession.cancelRename()
+        draggingLayer = nil
+        dropTargetLayer = nil
         resetCropZoom()
         syncCameraRawToImageFile()
         renderPreview()
@@ -8485,6 +8487,10 @@ struct EditWorkspaceView: View {
         .onHover { isHovering in
             if isHovering {
                 hoveredLayer = ref
+                if draggingLayer != nil, NSEvent.pressedMouseButtons == 0 {
+                    draggingLayer = nil
+                    dropTargetLayer = nil
+                }
             } else if hoveredLayer == ref {
                 hoveredLayer = nil
             }
@@ -8500,10 +8506,24 @@ struct EditWorkspaceView: View {
                 get: { dropTargetLayer == ref },
                 set: { dropTargetLayer = $0 ? ref : (dropTargetLayer == ref ? nil : dropTargetLayer) }
             )
-        ) { _ in
-            defer { draggingLayer = nil; dropTargetLayer = nil }
-            guard let dragged = draggingLayer else { return false }
-            dropLayer(dragged, onto: ref)
+        ) { providers in
+            guard let provider = providers.first,
+                  provider.canLoadObject(ofClass: NSString.self) else {
+                draggingLayer = nil
+                dropTargetLayer = nil
+                return false
+            }
+            let fallbackDragged = draggingLayer
+            draggingLayer = nil
+            dropTargetLayer = nil
+            _ = provider.loadObject(ofClass: NSString.self) { item, _ in
+                let token = (item as? String) ?? (item as? NSString as String?)
+                Task { @MainActor in
+                    let dragged = token.flatMap(LayerRef.init(token:)) ?? fallbackDragged
+                    guard let dragged else { return }
+                    dropLayer(dragged, onto: ref)
+                }
+            }
             return true
         }
         .contextMenu {
@@ -9997,13 +10017,21 @@ struct EditWorkspaceView: View {
                 projection: layerGeometryProjection
             )
         }
-        let p1 = clampedSourcePoint(startPane)
-        let p2 = clampedSourcePoint(endPane)
+        let corners = [
+            clampedSourcePoint(CGPoint(x: startPane.x, y: startPane.y)),
+            clampedSourcePoint(CGPoint(x: endPane.x, y: startPane.y)),
+            clampedSourcePoint(CGPoint(x: startPane.x, y: endPane.y)),
+            clampedSourcePoint(CGPoint(x: endPane.x, y: endPane.y)),
+        ]
+        let minX = corners.map(\.x).min() ?? 0
+        let maxX = corners.map(\.x).max() ?? 0
+        let minY = corners.map(\.y).min() ?? 0
+        let maxY = corners.map(\.y).max() ?? 0
         let rect = CGRect(
-            x: min(p1.x, p2.x),
-            y: min(p1.y, p2.y),
-            width: abs(p2.x - p1.x),
-            height: abs(p2.y - p1.y)
+            x: minX,
+            y: minY,
+            width: maxX - minX,
+            height: maxY - minY
         )
         return AIMaskPromptBox(rect: rect)
     }
@@ -10733,7 +10761,6 @@ struct EditWorkspaceView: View {
                     viewportSize: viewportSize,
                     viewSize: viewSize
                 )
-                .allowsHitTesting(false)
             }
             .overlay(alignment: .top) {
                 Label(
@@ -10854,12 +10881,13 @@ struct EditWorkspaceView: View {
             ZStack {
                 ForEach(Array(points.enumerated()), id: \.offset) { idx, point in
                     let remainingAfterRemoval = points.enumerated().compactMap { $0.offset == idx ? nil : $0.element }
-                    let removable = canRemove && (hasBox || remainingAfterRemoval.contains(where: \.isPositive))
+                    let removable = canRemove && (hasBox || remainingAfterRemoval.first?.isPositive == true)
                     Image(systemName: point.isPositive ? "plus.circle.fill" : "minus.circle.fill")
                         .font(.system(size: 14, weight: .semibold))
                         .foregroundStyle(.white, point.isPositive ? Color.green : Color.red)
                         .shadow(radius: 1.5)
                         .contentShape(Circle())
+                        .allowsHitTesting(removable)
                         .contextMenu {
                             if removable, let maskID = refiningID {
                                 Button("Remove Point", role: .destructive) {
@@ -10890,7 +10918,7 @@ struct EditWorkspaceView: View {
         let box = existing.promptBox(inDisplayOrientation: selectedImageOrientation)
         guard points.indices.contains(index) else { return }
         points.remove(at: index)
-        guard box != nil || points.contains(where: \.isPositive) else { return }
+        guard box != nil || points.first?.isPositive == true else { return }
         aiMaskSelection.regenerate(
             replacing: maskID,
             from: source,
