@@ -407,6 +407,8 @@ struct EditWorkspaceView: View {
     // AI subject/object selection owns one click over the preview. No layer is added until Vision
     // returns a real foreground instance, so cancelling or clicking the letterbox leaves no junk.
     @State private var aiMaskSelection = AIMaskSelectionCoordinator()
+    @State private var layerStripScrollPosition = ScrollPosition(edge: .leading)
+    @State private var layerStripScrollMetrics = LayerStripScrollMetrics()
     /// Multi-image Global-layer editing state: live anchor copy shown in the inspector/Metal
     /// preview plus the incremental field-level patch accumulated during the current gesture.
     @State private var multiSelectAnchorSettings: CameraRawSettings?
@@ -1009,6 +1011,15 @@ struct EditWorkspaceView: View {
         VStack(spacing: 0) {
             HStack(spacing: 0) {
                 developPreviewArea
+                    .overlay(alignment: .bottom) {
+                        if let banner = aiMaskModels.downloadOverlayBanner {
+                            aiMaskModelDownloadOverlay(banner)
+                                .padding(.horizontal, 16)
+                                .padding(.bottom, showCropControls ? 68 : 18)
+                                .transition(.opacity.combined(with: .move(edge: .bottom)))
+                        }
+                    }
+                    .animation(.easeInOut(duration: 0.22), value: aiMaskModels.downloadOverlayBanner)
                 Divider()
                 controlsPane
                     .frame(width: 330)
@@ -1398,10 +1409,29 @@ struct EditWorkspaceView: View {
             "AI Mask",
             isPresented: Binding(
                 get: { aiMaskError != nil },
-                set: { if !$0 { aiMaskError = nil } }
+                set: { if !$0 { aiMaskSelection.clearError() } }
             )
         ) {
-            Button("OK") { aiMaskError = nil }
+            if let missingKind = aiMaskSelection.missingModelKind {
+                Button("Download \(missingKind.title) Model (\(missingKind.downloadSizeText))") {
+                    aiMaskSelection.clearError()
+                    aiMaskModels.download(missingKind)
+                }
+                .keyboardShortcut(.defaultAction)
+
+                if aiMaskModels.missingKinds.count > 1 {
+                    Button("Download All Models (\(aiMaskModels.missingDownloadSizeText))") {
+                        aiMaskSelection.clearError()
+                        aiMaskModels.downloadAll()
+                    }
+                }
+
+                Button("Cancel", role: .cancel) {
+                    aiMaskSelection.clearError()
+                }
+            } else {
+                Button("OK") { aiMaskSelection.clearError() }
+            }
         } message: {
             Text(aiMaskError ?? "The mask could not be generated.")
         }
@@ -2454,11 +2484,14 @@ struct EditWorkspaceView: View {
                     .foregroundStyle(.secondary)
 
                 Menu {
+                    let mainEditIsDefault = developVersionCatalog.map {
+                        !$0.versions.isEmpty && $0.defaultVersionID == nil
+                    } ?? false
                     Button {
                         switchDevelopVersion(to: nil)
                     } label: {
                         Label(
-                            "Main Edit",
+                            mainEditIsDefault ? "Main Edit (Default)" : "Main Edit",
                             systemImage: developVersionCatalog?.activeVersionID == nil
                                 ? "checkmark" : "photo"
                         )
@@ -2512,6 +2545,10 @@ struct EditWorkspaceView: View {
                         Divider()
                         Button("Delete…", systemImage: "trash", role: .destructive) {
                             developVersionDialogs.requestDelete(activeVersion.id)
+                        }
+                    } else if developVersionCatalog?.defaultVersionID != nil {
+                        Button("Set as Default", systemImage: "star") {
+                            clearDefaultDevelopVersion()
                         }
                     }
 
@@ -2617,9 +2654,17 @@ struct EditWorkspaceView: View {
                         .accessibilityLabel("Version dependency warning: \(warning)")
                 }
             } else {
-                Text("Main Edit, saved in the photo’s XMP")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
+                HStack(spacing: 5) {
+                    Text("Main Edit, saved in the photo’s XMP")
+                    if let catalog = developVersionCatalog,
+                       !catalog.versions.isEmpty,
+                       catalog.defaultVersionID == nil {
+                        Text("• Default")
+                    }
+                }
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
             }
 
             if let warning = developVersionStorage?.portabilityWarning {
@@ -3244,48 +3289,101 @@ struct EditWorkspaceView: View {
     }
 
     private func duplicateDevelopVersion(id: UUID, name: String) {
-        guard var candidate = developVersionCatalog else { return }
-        do {
-            _ = try candidate.duplicateVersion(id: id, name: name)
-        } catch {
-            developVersionNotice = error.localizedDescription
-            return
+        performAfterPrimaryDevelopFlush {
+            guard var candidate = developVersionCatalog else { return }
+            do {
+                try developVersionSession.captureLiveEditorSettings(
+                    metadataViewModel.editingMetadata.cameraRaw,
+                    into: &candidate,
+                    watermarkDataProvider: watermarkStore.imageData(forAssetID:)
+                )
+                _ = try candidate.duplicateVersion(id: id, name: name)
+            } catch {
+                developVersionNotice = error.localizedDescription
+                return
+            }
+            persistDevelopVersionCatalogAfterPrimaryFlush(candidate, settingsToInstall: nil, installsSettings: false)
         }
-        persistDevelopVersionCatalog(candidate)
     }
 
     private func renameDevelopVersion(id: UUID, name: String) {
-        guard var candidate = developVersionCatalog else { return }
-        do {
-            try candidate.renameVersion(id: id, name: name)
-        } catch {
-            developVersionNotice = error.localizedDescription
-            return
+        performAfterPrimaryDevelopFlush {
+            guard var candidate = developVersionCatalog else { return }
+            do {
+                try developVersionSession.captureLiveEditorSettings(
+                    metadataViewModel.editingMetadata.cameraRaw,
+                    into: &candidate,
+                    watermarkDataProvider: watermarkStore.imageData(forAssetID:)
+                )
+                try candidate.renameVersion(id: id, name: name)
+            } catch {
+                developVersionNotice = error.localizedDescription
+                return
+            }
+            persistDevelopVersionCatalogAfterPrimaryFlush(candidate, settingsToInstall: nil, installsSettings: false)
         }
-        persistDevelopVersionCatalog(candidate)
     }
 
     private func toggleDefaultDevelopVersion(_ id: UUID) {
-        guard var candidate = developVersionCatalog else { return }
-        do {
-            try candidate.setDefaultVersion(candidate.defaultVersionID == id ? nil : id)
-        } catch {
-            developVersionNotice = error.localizedDescription
-            return
+        performAfterPrimaryDevelopFlush {
+            guard var candidate = developVersionCatalog else { return }
+            do {
+                try developVersionSession.captureLiveEditorSettings(
+                    metadataViewModel.editingMetadata.cameraRaw,
+                    into: &candidate,
+                    watermarkDataProvider: watermarkStore.imageData(forAssetID:)
+                )
+                try candidate.setDefaultVersion(candidate.defaultVersionID == id ? nil : id)
+            } catch {
+                developVersionNotice = error.localizedDescription
+                return
+            }
+            persistDevelopVersionCatalogAfterPrimaryFlush(candidate, settingsToInstall: nil, installsSettings: false)
         }
-        persistDevelopVersionCatalog(candidate)
+    }
+
+    private func clearDefaultDevelopVersion() {
+        performAfterPrimaryDevelopFlush {
+            guard var candidate = developVersionCatalog else { return }
+            do {
+                try developVersionSession.captureLiveEditorSettings(
+                    metadataViewModel.editingMetadata.cameraRaw,
+                    into: &candidate,
+                    watermarkDataProvider: watermarkStore.imageData(forAssetID:)
+                )
+                try candidate.setDefaultVersion(nil)
+            } catch {
+                developVersionNotice = error.localizedDescription
+                return
+            }
+            persistDevelopVersionCatalogAfterPrimaryFlush(candidate, settingsToInstall: nil, installsSettings: false)
+        }
     }
 
     private func deleteDevelopVersion(id: UUID) {
-        closeDevelopComparison()
-        guard var candidate = developVersionCatalog else { return }
-        let wasActive = candidate.activeVersionID == id
-        guard candidate.deleteVersion(id: id) else { return }
-        persistDevelopVersionCatalog(
-            candidate,
-            settingsToInstall: wasActive ? primaryDevelopSettings : nil,
-            installsSettings: wasActive
-        )
+        performAfterPrimaryDevelopFlush {
+            closeDevelopComparison()
+            guard var candidate = developVersionCatalog else { return }
+            let wasActive = candidate.activeVersionID == id
+            if !wasActive {
+                do {
+                    try developVersionSession.captureLiveEditorSettings(
+                        metadataViewModel.editingMetadata.cameraRaw,
+                        into: &candidate,
+                        watermarkDataProvider: watermarkStore.imageData(forAssetID:)
+                    )
+                } catch {
+                    developVersionNotice = error.localizedDescription
+                    return
+                }
+            }
+            guard candidate.deleteVersion(id: id) else { return }
+            persistDevelopVersionCatalogAfterPrimaryFlush(
+                candidate,
+                settingsToInstall: wasActive ? primaryDevelopSettings : nil,
+                installsSettings: wasActive
+            )
+        }
     }
 
     private var developVersionPromotionMessage: String {
@@ -3393,6 +3491,9 @@ struct EditWorkspaceView: View {
 
         developVersionSession.cancelSave()
         let currentSettings = metadataViewModel.editingMetadata.cameraRaw
+        if candidate.activeVersionID == nil {
+            primaryDevelopSettings = currentSettings
+        }
         let targetSettings: CameraRawSettings?
         do {
             targetSettings = try candidate.prepareSwitch(
@@ -3413,17 +3514,6 @@ struct EditWorkspaceView: View {
             settingsToInstall: targetSettings,
             installsSettings: true
         )
-    }
-
-    private func persistDevelopVersionCatalog(
-        _ candidate: DevelopVersionCatalog,
-        settingsToInstall: CameraRawSettings? = nil,
-        installsSettings: Bool = false
-    ) {
-        performAfterPrimaryDevelopFlush {
-            persistDevelopVersionCatalogAfterPrimaryFlush(candidate,
-                settingsToInstall: settingsToInstall, installsSettings: installsSettings)
-        }
     }
 
     private func persistDevelopVersionCatalogAfterPrimaryFlush(
@@ -5478,6 +5568,7 @@ struct EditWorkspaceView: View {
             editsNamedVersion: developVersionCatalog?.activeVersionID != nil,
             publishImageSnapshot: syncCameraRawToImageFile,
             commitPrimary: {
+                primaryDevelopSettings = metadataViewModel.editingMetadata.cameraRaw
                 // Develop edits persist to the .xmp sidecar during editing — the source file is
                 // NEVER rewritten in place by the editor. Embedding XMP into the source on every
                 // tweak races with the full-res mmap decode (CGImageSourceCreateWithURL) and
@@ -5507,6 +5598,7 @@ struct EditWorkspaceView: View {
             editsNamedVersion: developVersionCatalog?.activeVersionID != nil,
             publishImageSnapshot: syncCameraRawToImageFile,
             commitPrimary: {
+                primaryDevelopSettings = metadataViewModel.editingMetadata.cameraRaw
                 let sourceHasEmbeddedCRS: Bool = {
                     guard let url = selectedImageURL, !SupportedImageFormats.isRaw(url: url),
                           let crs = metadataViewModel.embeddedMetadata?.cameraRaw else { return false }
@@ -7204,15 +7296,41 @@ struct EditWorkspaceView: View {
     private var maskSelectorBar: some View {
         let order = resolvedLayerOrder
         return VStack(alignment: .leading, spacing: 4) {
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(alignment: .top, spacing: 6) {
-                    ForEach(order, id: \.self) { ref in
-                        layerCard(ref)
+            VStack(spacing: 3) {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(alignment: .top, spacing: 6) {
+                        ForEach(order, id: \.self) { ref in
+                            layerCard(ref)
+                        }
+                        addLayerButton
                     }
-                    addLayerButton
+                    .padding(.vertical, 2)
+                    .padding(.horizontal, 1)
                 }
-                .padding(.vertical, 2)
-                .padding(.horizontal, 1)
+                .scrollPosition($layerStripScrollPosition)
+                .onScrollGeometryChange(for: LayerStripScrollMetrics.self) { geometry in
+                    LayerStripScrollMetrics(
+                        contentOffsetX: geometry.contentOffset.x - geometry.contentInsets.leading,
+                        contentWidth: geometry.contentSize.width,
+                        containerWidth: geometry.containerSize.width
+                    )
+                } action: { _, newValue in
+                    layerStripScrollMetrics = newValue
+                }
+                .overlay(alignment: .topLeading) {
+                    if layerStripScrollMetrics.canScrollLeft {
+                        layerStripScrollEdgeButton(direction: .left)
+                    }
+                }
+                .overlay(alignment: .topTrailing) {
+                    if layerStripScrollMetrics.canScrollRight {
+                        layerStripScrollEdgeButton(direction: .right)
+                    }
+                }
+
+                if layerStripScrollMetrics.hasOverflow {
+                    layerStripHorizontalIndicator
+                }
             }
             if DevelopLayerLimits.exceedsMaskLimit(metadataViewModel.editingMetadata.cameraRaw) {
                 Label(
@@ -7450,9 +7568,41 @@ struct EditWorkspaceView: View {
             Text(aiMaskModelStatusCaption)
                 .font(.system(size: 9))
                 .foregroundStyle(.secondary)
+
+            if let downloadableKind = aiMaskDownloadableModelKindForActiveTarget {
+                if case .downloading = aiMaskModels.state(for: downloadableKind) {
+                    EmptyView()
+                } else {
+                    Button {
+                        aiMaskModels.download(downloadableKind)
+                    } label: {
+                        Label(
+                            "Download \(downloadableKind.modelTitle) (\(downloadableKind.downloadSizeText))",
+                            systemImage: "arrow.down.circle"
+                        )
+                        .font(.system(size: 10, weight: .medium))
+                        .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                }
+            }
         }
         .padding(8)
         .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 8))
+    }
+
+    private var aiMaskDownloadableModelKindForActiveTarget: AIMaskModelKind? {
+        switch aiMaskTarget {
+        case .subject, .background:
+            return aiMaskModels.isInstalled(.subject) ? nil : .subject
+        case .sky:
+            return aiMaskModels.isInstalled(.sky) ? nil : .sky
+        case .object, .automatic:
+            return aiMaskModels.isInstalled(.object) ? nil : .object
+        case .person, .face:
+            return nil
+        }
     }
 
     private func oneClickAIMaskHelp(for target: AIMaskTarget) -> String {
@@ -7468,26 +7618,30 @@ struct EditWorkspaceView: View {
         case .sky:
             return aiMaskModels.isInstalled(.sky)
                 ? "Select the sky in one click (SkySeg + Guided Filter)"
-                : "Requires the Sky model (download in Settings › Develop › Masking Models)"
+                : "Click to download the Sky model and enable one-click Sky masking"
         default:
             return target.title
         }
     }
 
     private var aiMaskModelStatusCaption: String {
+        if let downloadableKind = aiMaskDownloadableModelKindForActiveTarget,
+           case .downloading = aiMaskModels.state(for: downloadableKind) {
+            return "Downloading \(downloadableKind.modelTitle)…"
+        }
         switch aiMaskTarget {
         case .subject, .background:
             return aiMaskModels.isInstalled(.subject)
                 ? "Using BiRefNet Lite 1024 for high-resolution subject and hair edges."
-                : "Using Apple Vision. Download BiRefNet Lite in Settings › Develop › Masking Models for finer hair and edges."
+                : "Using Apple Vision. Download BiRefNet Lite for finer hair and edges."
         case .sky:
             return aiMaskModels.isInstalled(.sky)
                 ? "Using SkySeg with Oklab color-guided edge refinement."
-                : "Download the Sky model in Settings › Develop › Masking Models to enable one-click Sky masking."
+                : "Download SkySeg to enable one-click Sky masking."
         case .object, .automatic:
             return aiMaskModels.isInstalled(.object)
                 ? "Using SAM 2.1 Large with color-guided edges. Click or drag a box around any object."
-                : "Using Apple Vision. Download SAM 2.1 Large in Settings › Develop › Masking Models for click/box object selection."
+                : "Using Apple Vision. Download SAM 2.1 Large for click and drag-box object selection."
         case .person:
             return "Using Apple Vision's dedicated person-instance model."
         case .face:
@@ -8146,11 +8300,78 @@ struct EditWorkspaceView: View {
         .accessibilityLabel("Add Global adjustment layer")
     }
 
+    private enum LayerStripScrollDirection {
+        case left
+        case right
+    }
+
+    @ViewBuilder
+    private func layerStripScrollEdgeButton(direction: LayerStripScrollDirection) -> some View {
+        let isLeft = direction == .left
+        Button {
+            let step = max(120, layerStripScrollMetrics.containerWidth * 0.7)
+            let nextX: CGFloat = isLeft
+                ? max(0, layerStripScrollMetrics.contentOffsetX - step)
+                : min(layerStripScrollMetrics.maxOffsetX, layerStripScrollMetrics.contentOffsetX + step)
+            withAnimation(.easeInOut(duration: 0.2)) {
+                layerStripScrollPosition.scrollTo(x: nextX)
+            }
+        } label: {
+            ZStack(alignment: isLeft ? .leading : .trailing) {
+                LinearGradient(
+                    colors: [
+                        Color(nsColor: .underPageBackgroundColor),
+                        Color(nsColor: .underPageBackgroundColor).opacity(0.85),
+                        Color(nsColor: .underPageBackgroundColor).opacity(0)
+                    ],
+                    startPoint: isLeft ? .leading : .trailing,
+                    endPoint: isLeft ? .trailing : .leading
+                )
+
+                Image(systemName: isLeft ? "chevron.left" : "chevron.right")
+                    .font(.system(size: 10, weight: .bold))
+                    .foregroundStyle(.primary)
+                    .frame(width: 18, height: 28)
+                    .background(.ultraThinMaterial, in: Capsule())
+                    .overlay(Capsule().strokeBorder(.primary.opacity(0.15), lineWidth: 0.5))
+                    .padding(isLeft ? .leading : .trailing, 2)
+            }
+            .frame(width: 28, height: 58)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(isLeft ? "Scroll layers left" : "Scroll layers right to see more layers and add controls")
+        .accessibilityLabel(isLeft ? "Scroll layers left" : "Scroll layers right")
+    }
+
+    private var layerStripHorizontalIndicator: some View {
+        GeometryReader { proxy in
+            let trackWidth = max(1, proxy.size.width)
+            let thumbWidth = max(24, trackWidth * layerStripScrollMetrics.thumbWidthFraction)
+            let travel = max(0, trackWidth - thumbWidth)
+            let offsetX = travel * layerStripScrollMetrics.scrollProgress
+
+            ZStack(alignment: .leading) {
+                Capsule()
+                    .fill(Color.primary.opacity(0.08))
+                Capsule()
+                    .fill(Color.secondary.opacity(0.5))
+                    .frame(width: thumbWidth)
+                    .offset(x: offsetX)
+            }
+        }
+        .frame(height: 3)
+        .padding(.horizontal, 1)
+        .accessibilityHidden(true)
+    }
+
     @ViewBuilder
     private func layerCard(_ ref: LayerRef) -> some View {
         let mask = maskFor(ref)
         let watermark = watermarkFor(ref)
         let isSelected = ref == selectedLayer
+        let isDeletable = ref != .global
+        let showsHoverDelete = hoveredLayer == ref && isDeletable && draggingLayer == nil
         let muted = mask.map { !$0.enabled } ?? watermark.map { !$0.enabled } ?? false
         let allMasks = metadataViewModel.editingMetadata.cameraRaw?.localAdjustments ?? []
         let resolvedKind: LayerKind = {
@@ -8215,7 +8436,25 @@ struct EditWorkspaceView: View {
                 }
             }
             .overlay(alignment: .topTrailing) {
-                if muted {
+                if showsHoverDelete {
+                    Button {
+                        deleteLayer(ref)
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 8, weight: .bold))
+                            .foregroundStyle(.white)
+                            .frame(width: 16, height: 16)
+                            .background(Color.black.opacity(0.72), in: Circle())
+                            .overlay(
+                                Circle().strokeBorder(.white.opacity(0.3), lineWidth: 0.75)
+                            )
+                            .contentShape(Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .padding(3)
+                    .help("Delete \(layerName(ref, mask: mask))")
+                    .accessibilityLabel("Delete \(layerName(ref, mask: mask))")
+                } else if muted {
                     Image(systemName: "eye.slash.fill")
                         .font(.system(size: 9))
                         .foregroundStyle(.red)
@@ -8243,7 +8482,13 @@ struct EditWorkspaceView: View {
         }
         .contentShape(Rectangle())
         .opacity(draggingLayer == ref ? 0.4 : 1)
-        .onHover { hoveredLayer = $0 ? ref : nil }
+        .onHover { isHovering in
+            if isHovering {
+                hoveredLayer = ref
+            } else if hoveredLayer == ref {
+                hoveredLayer = nil
+            }
+        }
         .onTapGesture { selectedLayer = ref }
         .onDrag {
             draggingLayer = ref
@@ -8301,16 +8546,14 @@ struct EditWorkspaceView: View {
                 }
                 Divider()
                 Button("Delete", role: .destructive) {
-                    selectedLayer = ref
-                    deleteSelectedMask()
+                    deleteLayer(ref)
                 }
             } else if let watermark {
                 Button("Rename…") { beginLayerRename(ref) }
                 Button(watermark.enabled ? "Mute" : "Enable") { toggleWatermarkEnabled(watermark.id) }
                 Divider()
                 Button("Delete", role: .destructive) {
-                    selectedLayer = ref
-                    deleteSelectedWatermark()
+                    deleteLayer(ref)
                 }
             }
         }
@@ -9666,6 +9909,11 @@ struct EditWorkspaceView: View {
               let source = sourceCIImage,
               let imageURL = selectedImageURL,
               !isGeneratingAIMask else { return }
+        // Avoid showing a missing-model alert while the Sky model is already downloading;
+        // the hovering download overlay is already showing live progress.
+        if target == .sky, case .downloading = aiMaskModels.state(for: .sky) {
+            return
+        }
         if maskID == nil { guard ensureCanAddMaskLayer() else { return } }
         clearMaskMattePreview()
         maskInteraction.beginExclusiveSelection()
@@ -10316,6 +10564,122 @@ struct EditWorkspaceView: View {
     }
 
     @ViewBuilder
+    private func aiMaskModelDownloadOverlay(
+        _ banner: AIMaskModelManager.DownloadOverlayBanner
+    ) -> some View {
+        HStack(spacing: 12) {
+            switch banner.kind {
+            case .downloading(let kinds, let fraction, let isPreparing):
+                Image(systemName: "arrow.down.circle.fill")
+                    .font(.system(size: 18))
+                    .foregroundStyle(Color.accentColor)
+
+                VStack(alignment: .leading, spacing: 5) {
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        Text(banner.title)
+                            .font(.system(size: 12, weight: .semibold))
+                            .lineLimit(1)
+                        Spacer(minLength: 8)
+                        Text(isPreparing ? "Preparing…" : "\(Int((fraction * 100).rounded()))%")
+                            .font(.system(size: 11, weight: .medium).monospacedDigit())
+                            .foregroundStyle(.secondary)
+                    }
+
+                    ProgressView(value: min(max(fraction, 0), 1))
+                        .progressViewStyle(.linear)
+                        .controlSize(.small)
+
+                    Text(banner.subtitle)
+                        .font(.system(size: 10))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+
+                Button("Cancel") {
+                    aiMaskModels.cancelOverlayDownloads(kinds)
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+
+            case .ready:
+                Image(systemName: "checkmark.circle.fill")
+                    .font(.system(size: 18))
+                    .foregroundStyle(.green)
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(banner.title)
+                        .font(.system(size: 12, weight: .semibold))
+                    Text(banner.subtitle)
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                }
+
+                Spacer(minLength: 4)
+
+                Button {
+                    aiMaskModels.dismissDownloadOverlay()
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 20, height: 20)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Dismiss")
+
+            case .failed(let kinds, _):
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .font(.system(size: 18))
+                    .foregroundStyle(.orange)
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(banner.title)
+                        .font(.system(size: 12, weight: .semibold))
+                    Text(banner.subtitle)
+                        .font(.system(size: 10))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(2)
+                }
+
+                Spacer(minLength: 4)
+
+                Button("Try Again") {
+                    aiMaskModels.retryOverlayDownloads(kinds)
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+
+                Button {
+                    aiMaskModels.dismissDownloadOverlay()
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 20, height: 20)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Dismiss")
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .frame(maxWidth: 420)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .strokeBorder(.primary.opacity(0.12), lineWidth: 1)
+        )
+        .shadow(color: .black.opacity(0.24), radius: 14, y: 4)
+        .onHover { hovering in
+            if hovering {
+                NSCursor.arrow.set()
+            }
+        }
+    }
+
+    @ViewBuilder
     private func aiMaskSelectionOverlay(
         viewportOrigin: SIMD2<Float>, viewportSize: SIMD2<Float>, viewSize: CGSize
     ) -> some View {
@@ -10544,6 +10908,22 @@ struct EditWorkspaceView: View {
               var settings = metadataViewModel.editingMetadata.cameraRaw,
               layerSession.deleteSelectedLayer(in: &settings) == .commit else { return }
         updateCameraRaw(actionName: "Delete Mask") { $0 = settings }
+        commitEditAdjustments()
+    }
+
+    private func deleteLayer(_ ref: LayerRef) {
+        let actionName: String
+        switch ref {
+        case .global:
+            return
+        case .mask:
+            actionName = "Delete Mask"
+        case .watermark:
+            actionName = "Delete Watermark"
+        }
+        guard var settings = metadataViewModel.editingMetadata.cameraRaw,
+              layerSession.deleteLayer(ref, in: &settings) == .commit else { return }
+        updateCameraRaw(actionName: actionName) { $0 = settings }
         commitEditAdjustments()
     }
 

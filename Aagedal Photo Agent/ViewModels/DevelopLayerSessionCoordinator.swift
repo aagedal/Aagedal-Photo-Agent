@@ -1,5 +1,28 @@
+import CoreGraphics
 import Foundation
 import Observation
+
+/// Tracks horizontal overflow and thumb metrics for the Develop layer card strip.
+nonisolated struct LayerStripScrollMetrics: Equatable, Sendable {
+    var contentOffsetX: CGFloat = 0
+    var contentWidth: CGFloat = 0
+    var containerWidth: CGFloat = 0
+
+    var maxOffsetX: CGFloat { max(0, contentWidth - containerWidth) }
+    var hasOverflow: Bool { maxOffsetX > 2 }
+    var canScrollLeft: Bool { hasOverflow && contentOffsetX > 2 }
+    var canScrollRight: Bool { hasOverflow && contentOffsetX < maxOffsetX - 2 }
+
+    var thumbWidthFraction: CGFloat {
+        guard contentWidth > 0, hasOverflow else { return 1 }
+        return min(max(containerWidth / contentWidth, 0.16), 1)
+    }
+
+    var scrollProgress: CGFloat {
+        guard maxOffsetX > 0 else { return 0 }
+        return min(max(contentOffsetX / maxOffsetX, 0), 1)
+    }
+}
 
 /// Tells the Develop workspace whether a layer-chain mutation needs to cross the metadata or
 /// named-version persistence boundary. Pointer-only selection and drag state never return
@@ -114,13 +137,28 @@ final class DevelopLayerSessionCoordinator {
     func deleteSelectedLayer(
         in settings: inout CameraRawSettings
     ) -> DevelopLayerPersistenceIntent {
-        switch selectedLayer {
+        deleteLayer(selectedLayer, in: &settings)
+    }
+
+    /// Removes `ref` from `settings`. When `ref` is currently selected, selection advances to an
+    /// adjacent remaining layer (or `.global`); when deleting an unselected layer (e.g. via a
+    /// card's hover delete button), the current selection is preserved.
+    @discardableResult
+    func deleteLayer(
+        _ ref: LayerRef,
+        in settings: inout CameraRawSettings
+    ) -> DevelopLayerPersistenceIntent {
+        let wasSelected = (selectedLayer == ref)
+        if hoveredLayer == ref {
+            hoveredLayer = nil
+        }
+        switch ref {
         case .global:
             return .unchanged
         case .mask(let id):
             guard var layers = settings.localAdjustments,
                   let index = layers.firstIndex(where: { $0.id == id }) else {
-                selectedLayer = .global
+                if wasSelected { selectedLayer = .global }
                 return .unchanged
             }
             // Before removing a mask that other layers link to, snapshot its resolved shape onto
@@ -136,15 +174,17 @@ final class DevelopLayerSessionCoordinator {
             layers.remove(at: index)
             settings.localAdjustments = layers.isEmpty ? nil : layers
             settings.layerOrder?.removeAll { $0 == .mask(id) }
-            let remaining = settings.localAdjustments ?? []
-            selectedLayer = remaining.isEmpty
-                ? .global
-                : .mask(remaining[min(index, remaining.count - 1)].id)
+            if wasSelected {
+                let remaining = settings.localAdjustments ?? []
+                selectedLayer = remaining.isEmpty
+                    ? .global
+                    : .mask(remaining[min(index, remaining.count - 1)].id)
+            }
             return .commit
         case .watermark(let id):
             guard let layers = settings.watermarkLayers,
                   let index = layers.firstIndex(where: { $0.id == id }) else {
-                selectedLayer = .global
+                if wasSelected { selectedLayer = .global }
                 return .unchanged
             }
             settings.watermarkLayers?.remove(at: index)
@@ -152,10 +192,12 @@ final class DevelopLayerSessionCoordinator {
             if settings.watermarkLayers?.isEmpty == true {
                 settings.watermarkLayers = nil
             }
-            let remaining = settings.watermarkLayers ?? []
-            selectedLayer = remaining.isEmpty
-                ? .global
-                : .watermark(remaining[min(index, remaining.count - 1)].id)
+            if wasSelected {
+                let remaining = settings.watermarkLayers ?? []
+                selectedLayer = remaining.isEmpty
+                    ? .global
+                    : .watermark(remaining[min(index, remaining.count - 1)].id)
+            }
             return .commit
         }
     }

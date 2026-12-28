@@ -64,6 +64,16 @@ nonisolated enum AIMaskModelKind: String, CaseIterable, Identifiable, Sendable {
     var downloadSizeText: String {
         ByteCountFormatter.string(fromByteCount: totalByteCount, countStyle: .decimal)
     }
+
+    /// Fraction of overall `install` progress spent downloading bytes before local Core ML
+    /// compilation and Neural Engine warm-up begin.
+    var downloadPhaseWeight: Double {
+        switch self {
+        case .subject: return 0.98
+        case .sky: return 0.92
+        case .object: return 0.95
+        }
+    }
 }
 
 /// Verified on-demand storage for optional single-package Core ML AI mask models (BiRefNet Lite
@@ -383,6 +393,11 @@ nonisolated enum AIMaskModelStore {
 final class AIMaskModelManager {
     static let shared = AIMaskModelManager()
 
+    typealias Installer = @Sendable (
+        AIMaskModelKind,
+        @escaping @Sendable (Double) -> Void
+    ) async throws -> Void
+
     enum State: Equatable {
         case notInstalled
         case downloading(Double)
@@ -390,15 +405,91 @@ final class AIMaskModelManager {
         case failed(String)
     }
 
-    private(set) var states: [AIMaskModelKind: State]
-    @ObservationIgnored private var tasks: [AIMaskModelKind: Task<Void, Never>] = [:]
-
-    init() {
-        var initial: [AIMaskModelKind: State] = [:]
-        for kind in AIMaskModelKind.allCases {
-            initial[kind] = AIMaskModelStore.isInstalled(kind) ? .installed : .notInstalled
+    struct DownloadOverlayBanner: Equatable, Sendable {
+        enum Kind: Equatable, Sendable {
+            case downloading(
+                kinds: [AIMaskModelKind],
+                fraction: Double,
+                isPreparingModel: Bool
+            )
+            case ready(kinds: [AIMaskModelKind])
+            case failed(kinds: [AIMaskModelKind], message: String)
         }
-        states = initial
+
+        let kind: Kind
+
+        var title: String {
+            switch kind {
+            case .downloading(let kinds, _, _):
+                if kinds.count == 1, let single = kinds.first {
+                    return "Downloading \(single.title) Model…"
+                }
+                return "Downloading Masking Models…"
+            case .ready(let kinds):
+                if kinds.count == 1, let single = kinds.first {
+                    return "\(single.title) Model Ready"
+                }
+                return "Masking Models Ready"
+            case .failed(let kinds, _):
+                if kinds.count == 1, let single = kinds.first {
+                    return "\(single.title) Model Download Failed"
+                }
+                return "Masking Model Download Failed"
+            }
+        }
+
+        var subtitle: String {
+            switch kind {
+            case .downloading(let kinds, _, let isPreparing):
+                if isPreparing {
+                    return kinds.count == 1
+                        ? "Preparing model for Neural Engine…"
+                        : "Preparing models for Neural Engine…"
+                }
+                if kinds.count == 1, let single = kinds.first {
+                    return "\(single.modelTitle) · \(single.downloadSizeText)"
+                }
+                return kinds.map(\.modelTitle).joined(separator: ", ")
+            case .ready(let kinds):
+                if kinds.count == 1, let single = kinds.first {
+                    return "\(single.modelTitle) is ready. Masking tools can now be used."
+                }
+                return "Downloaded models are ready. Masking tools can now be used."
+            case .failed(_, let message):
+                return message
+            }
+        }
+    }
+
+    private(set) var states: [AIMaskModelKind: State]
+    private(set) var downloadOverlayBanner: DownloadOverlayBanner?
+    @ObservationIgnored private var tasks: [AIMaskModelKind: Task<Void, Never>] = [:]
+    @ObservationIgnored private var trackedOverlayKinds: [AIMaskModelKind] = []
+    @ObservationIgnored private var completedOverlayKinds: [AIMaskModelKind] = []
+    @ObservationIgnored private var failedOverlayKinds: [AIMaskModelKind] = []
+    @ObservationIgnored private var lastOverlayFailureMessage: String?
+    @ObservationIgnored private var overlayAutoDismissTask: Task<Void, Never>?
+    @ObservationIgnored private let installer: Installer
+    @ObservationIgnored private let readyDismissDelay: Duration
+
+    init(
+        initialStates: [AIMaskModelKind: State]? = nil,
+        installer: @escaping Installer = { kind, progress in
+            try await AIMaskModelStore.install(kind, progress: progress)
+        },
+        readyDismissDelay: Duration = .seconds(5)
+    ) {
+        self.installer = installer
+        self.readyDismissDelay = readyDismissDelay
+        if let initialStates {
+            states = initialStates
+        } else {
+            var initial: [AIMaskModelKind: State] = [:]
+            for kind in AIMaskModelKind.allCases {
+                initial[kind] = AIMaskModelStore.isInstalled(kind) ? .installed : .notInstalled
+            }
+            states = initial
+        }
     }
 
     func state(for kind: AIMaskModelKind) -> State {
@@ -407,6 +498,10 @@ final class AIMaskModelManager {
 
     func isInstalled(_ kind: AIMaskModelKind) -> Bool {
         state(for: kind) == .installed
+    }
+
+    var missingKinds: [AIMaskModelKind] {
+        AIMaskModelKind.allCases.filter { !isInstalled($0) }
     }
 
     var allInstalled: Bool {
@@ -422,30 +517,59 @@ final class AIMaskModelManager {
     }
 
     var missingDownloadSizeText: String {
-        let missingBytes = AIMaskModelKind.allCases
-            .filter { !isInstalled($0) }
+        let missingBytes = missingKinds
             .reduce(Int64(0)) { $0 + $1.totalByteCount }
         return ByteCountFormatter.string(fromByteCount: missingBytes, countStyle: .decimal)
     }
 
     func download(_ kind: AIMaskModelKind) {
         guard tasks[kind] == nil else { return }
+        overlayAutoDismissTask?.cancel()
+        overlayAutoDismissTask = nil
+        if tasks.isEmpty {
+            trackedOverlayKinds = []
+            completedOverlayKinds = []
+            failedOverlayKinds = []
+            lastOverlayFailureMessage = nil
+        }
+        if !trackedOverlayKinds.contains(kind) {
+            trackedOverlayKinds.append(kind)
+        }
+        failedOverlayKinds.removeAll { $0 == kind }
         states[kind] = .downloading(0)
+        refreshDownloadOverlay()
+
+        let installer = self.installer
         tasks[kind] = Task { [weak self] in
             do {
-                try await AIMaskModelStore.install(kind) { fraction in
+                try await installer(kind) { fraction in
                     Task { @MainActor in
                         guard let self, case .downloading = self.states[kind] else { return }
                         self.states[kind] = .downloading(fraction)
+                        self.refreshDownloadOverlay()
                     }
                 }
-                self?.states[kind] = .installed
+                guard let self else { return }
+                self.states[kind] = .installed
+                if !self.completedOverlayKinds.contains(kind) {
+                    self.completedOverlayKinds.append(kind)
+                }
             } catch is CancellationError {
-                self?.states[kind] = AIMaskModelStore.isInstalled(kind) ? .installed : .notInstalled
+                guard let self else { return }
+                self.states[kind] = AIMaskModelStore.isInstalled(kind) ? .installed : .notInstalled
+                self.trackedOverlayKinds.removeAll { $0 == kind }
             } catch {
-                self?.states[kind] = .failed(error.localizedDescription)
+                guard let self else { return }
+                let message = error.localizedDescription
+                self.states[kind] = .failed(message)
+                if !self.failedOverlayKinds.contains(kind) {
+                    self.failedOverlayKinds.append(kind)
+                }
+                self.lastOverlayFailureMessage = message
             }
-            self?.tasks[kind] = nil
+            guard let self else { return }
+            self.tasks[kind] = nil
+            self.refreshDownloadOverlay()
         }
     }
 
@@ -465,6 +589,44 @@ final class AIMaskModelManager {
         }
     }
 
+    func cancelOverlayDownloads(_ kinds: [AIMaskModelKind]) {
+        overlayAutoDismissTask?.cancel()
+        overlayAutoDismissTask = nil
+        let cancellingAllActiveTasks = tasks.keys.allSatisfy { kinds.contains($0) }
+        for kind in kinds {
+            tasks[kind]?.cancel()
+            trackedOverlayKinds.removeAll { $0 == kind }
+        }
+        if cancellingAllActiveTasks {
+            trackedOverlayKinds = []
+            completedOverlayKinds = []
+            failedOverlayKinds = []
+            lastOverlayFailureMessage = nil
+            downloadOverlayBanner = nil
+        } else {
+            refreshDownloadOverlay()
+        }
+    }
+
+    func retryOverlayDownloads(_ kinds: [AIMaskModelKind]) {
+        let targets = kinds.isEmpty ? failedOverlayKinds : kinds
+        for kind in targets {
+            download(kind)
+        }
+    }
+
+    func dismissDownloadOverlay() {
+        overlayAutoDismissTask?.cancel()
+        overlayAutoDismissTask = nil
+        if tasks.isEmpty {
+            trackedOverlayKinds = []
+            completedOverlayKinds = []
+            failedOverlayKinds = []
+            lastOverlayFailureMessage = nil
+        }
+        downloadOverlayBanner = nil
+    }
+
     func remove(_ kind: AIMaskModelKind) {
         guard tasks[kind] == nil else { return }
         do {
@@ -478,6 +640,81 @@ final class AIMaskModelManager {
     func removeAll() {
         for kind in AIMaskModelKind.allCases where tasks[kind] == nil && isInstalled(kind) {
             remove(kind)
+        }
+    }
+
+    private func refreshDownloadOverlay() {
+        let activeKinds = trackedOverlayKinds.filter {
+            if case .downloading = state(for: $0) { return true }
+            return false
+        }
+
+        if !activeKinds.isEmpty {
+            overlayAutoDismissTask?.cancel()
+            overlayAutoDismissTask = nil
+
+            let batchKinds = trackedOverlayKinds.isEmpty ? activeKinds : trackedOverlayKinds
+            let totalBytes = Double(batchKinds.reduce(Int64(0)) { $0 + $1.totalByteCount })
+            let completedBytes = batchKinds.reduce(0.0) { partial, kind in
+                let weight = Double(kind.totalByteCount)
+                switch state(for: kind) {
+                case .installed:
+                    return partial + weight
+                case .downloading(let fraction):
+                    return partial + min(max(fraction, 0), 1) * weight
+                case .notInstalled, .failed:
+                    return partial
+                }
+            }
+            let aggregateFraction = totalBytes > 0 ? min(max(completedBytes / totalBytes, 0), 1) : 0
+            let isPreparing = activeKinds.allSatisfy { kind in
+                guard case .downloading(let fraction) = state(for: kind) else { return false }
+                return fraction >= kind.downloadPhaseWeight
+            }
+
+            downloadOverlayBanner = DownloadOverlayBanner(
+                kind: .downloading(
+                    kinds: batchKinds,
+                    fraction: aggregateFraction,
+                    isPreparingModel: isPreparing
+                )
+            )
+            return
+        }
+
+        if !failedOverlayKinds.isEmpty {
+            overlayAutoDismissTask?.cancel()
+            overlayAutoDismissTask = nil
+            downloadOverlayBanner = DownloadOverlayBanner(
+                kind: .failed(
+                    kinds: failedOverlayKinds,
+                    message: lastOverlayFailureMessage ?? "The model could not be downloaded."
+                )
+            )
+            return
+        }
+
+        if !completedOverlayKinds.isEmpty {
+            let readyBanner = DownloadOverlayBanner(kind: .ready(kinds: completedOverlayKinds))
+            downloadOverlayBanner = readyBanner
+            scheduleReadyOverlayAutoDismiss(matching: readyBanner)
+            return
+        }
+
+        downloadOverlayBanner = nil
+    }
+
+    private func scheduleReadyOverlayAutoDismiss(matching banner: DownloadOverlayBanner) {
+        overlayAutoDismissTask?.cancel()
+        let delay = readyDismissDelay
+        overlayAutoDismissTask = Task { [weak self] in
+            try? await Task.sleep(for: delay)
+            guard !Task.isCancelled, let self else { return }
+            if self.downloadOverlayBanner == banner {
+                self.downloadOverlayBanner = nil
+                self.trackedOverlayKinds = []
+                self.completedOverlayKinds = []
+            }
         }
     }
 }

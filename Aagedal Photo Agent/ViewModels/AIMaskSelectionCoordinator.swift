@@ -58,6 +58,9 @@ final class AIMaskSelectionCoordinator {
     /// Which SAM proposal new and regenerated mattes use.
     var selectionSize: AIMaskSelectionSize = .automatic
     var errorMessage: String?
+    /// Set alongside `errorMessage` when generation failed because an optional model isn't installed,
+    /// allowing the editor UI to offer an inline download action.
+    var missingModelKind: AIMaskModelKind?
     /// The mask the current drag would produce. It stays up while the release generates the real
     /// matte, so the overlay does not flicker off before the layer appears.
     var preview: AIMaskPreview?
@@ -144,7 +147,7 @@ final class AIMaskSelectionCoordinator {
         isGenerating = false
         replacingMaskID = nil
         refiningMaskID = nil
-        errorMessage = nil
+        clearError()
         clearPreview()
         prewarmTask?.cancel()
         prewarmTask = nil
@@ -162,7 +165,7 @@ final class AIMaskSelectionCoordinator {
         }
         replacingMaskID = maskID
         refiningMaskID = nil
-        errorMessage = nil
+        clearError()
         isSelecting = true
         return true
     }
@@ -175,7 +178,7 @@ final class AIMaskSelectionCoordinator {
         replacingMaskID = nil
         refiningMaskID = maskID
         pointMode = mode
-        errorMessage = nil
+        clearError()
         isSelecting = true
         return true
     }
@@ -288,7 +291,7 @@ final class AIMaskSelectionCoordinator {
         replacingMaskID = maskID
         target = oneClickTarget
         selectionSize = .automatic
-        errorMessage = nil
+        clearError()
         return startGeneration(
             from: source,
             points: [],
@@ -401,7 +404,7 @@ final class AIMaskSelectionCoordinator {
                       activeImageURL == imageURL else { return }
 
                 isGenerating = false
-                errorMessage = nil
+                clearError()
                 preview = nil
                 if endsSelection {
                     isSelecting = false
@@ -421,10 +424,16 @@ final class AIMaskSelectionCoordinator {
                 isGenerating = false
                 preview = nil
                 errorMessage = error.localizedDescription
+                missingModelKind = (error as? AIMaskGeneratorError)?.missingModelKind
                 generationTask = nil
             }
         }
         return true
+    }
+
+    func clearError() {
+        errorMessage = nil
+        missingModelKind = nil
     }
 
     func endImageSession() {

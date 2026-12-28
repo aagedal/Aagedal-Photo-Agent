@@ -187,6 +187,84 @@ struct DevelopVersionSessionCoordinatorTests {
         await blockingRepo.release()
     }
 
+    @Test("captureLiveEditorSettings preserves edits on Main Edit and non-default named versions before catalog mutations")
+    func captureLiveEditorSettingsPreservesMainAndNamedEdits() async throws {
+        let imageURL = URL(fileURLWithPath: "/tmp/capture-live.dng")
+        let repo = SessionPersistence()
+        let capturedRevision = revision(url: imageURL, hashCharacter: "e")
+        let coordinator = DevelopVersionSessionCoordinator(
+            saveDelay: .milliseconds(20),
+            revisionCapture: { _, _ in capturedRevision },
+            repositoryFactory: { _ in repo }
+        )
+
+        coordinator.beginLoading(imageURL: imageURL, orientation: 1) {}
+        try await eventually { coordinator.persistenceState == .clean }
+
+        var initialPrimary = CameraRawSettings()
+        initialPrimary.exposure2012 = 0.0
+        _ = coordinator.loadedSettingsToInstallIfReady(
+            metadataIsLoading: false,
+            selectedCount: 1,
+            metadataSelectedURL: imageURL,
+            currentPrimarySettings: initialPrimary
+        )
+
+        var candidate = try #require(coordinator.catalog)
+        var versionOneSettings = CameraRawSettings()
+        versionOneSettings.exposure2012 = 1.0
+        let versionOneID = try candidate.createVersion(name: "Default Look", settings: versionOneSettings)
+        try candidate.setDefaultVersion(versionOneID)
+
+        // Switch to Main Edit (now non-default) and simulate editing it.
+        _ = try candidate.prepareSwitch(
+            to: nil,
+            savingCurrentSettings: versionOneSettings,
+            primarySettings: coordinator.primarySettings
+        )
+        var editedPrimary = CameraRawSettings()
+        editedPrimary.exposure2012 = 2.25
+        try coordinator.captureLiveEditorSettings(
+            editedPrimary,
+            into: &candidate,
+            watermarkDataProvider: { _ in nil }
+        )
+        #expect(coordinator.primarySettings?.exposure2012 == 2.25)
+
+        // Switching to Version 1 and back to Main Edit restores the edited Main Edit (not 0.0).
+        _ = try candidate.prepareSwitch(
+            to: versionOneID,
+            savingCurrentSettings: editedPrimary,
+            primarySettings: coordinator.primarySettings
+        )
+        let restoredPrimary = try candidate.prepareSwitch(
+            to: nil,
+            savingCurrentSettings: versionOneSettings,
+            primarySettings: coordinator.primarySettings
+        )
+        #expect(restoredPrimary?.exposure2012 == 2.25)
+
+        // Clear default back to Main Edit and edit a second non-default named version;
+        // capturing before a catalog mutation (e.g. Set as Default) keeps the live edits.
+        try candidate.setDefaultVersion(nil)
+        #expect(candidate.defaultVersionID == nil)
+
+        var versionTwoSettings = CameraRawSettings()
+        versionTwoSettings.exposure2012 = -0.5
+        let versionTwoID = try candidate.createVersion(name: "Moody", settings: versionTwoSettings)
+        var editedVersionTwo = versionTwoSettings
+        editedVersionTwo.exposure2012 = -1.75
+        try coordinator.captureLiveEditorSettings(
+            editedVersionTwo,
+            into: &candidate,
+            watermarkDataProvider: { _ in nil }
+        )
+        try candidate.setDefaultVersion(versionTwoID)
+        let savedVersionTwo = try #require(candidate.versions.first(where: { $0.id == versionTwoID }))
+        #expect(savedVersionTwo.snapshot.settings.exposure2012 == -1.75)
+        #expect(candidate.defaultVersionID == versionTwoID)
+    }
+
     private func revision(url: URL, hashCharacter: Character) -> SourceImageRevision {
         SourceImageRevision(
             canonicalURL: url,

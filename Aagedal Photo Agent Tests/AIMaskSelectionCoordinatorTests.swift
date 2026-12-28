@@ -409,6 +409,117 @@ struct AIMaskSelectionCoordinatorTests {
         try #require(AIMaskPreview.tintedImage(coverage: [255], width: 1, height: 1))
     }
 
+    @Test("Missing-model generation error exposes missingModelKind for inline download and clears cleanly")
+    func missingModelErrorExposesModelKind() async throws {
+        let imageURL = URL(fileURLWithPath: "/tmp/sky-missing.jpg")
+        let coordinator = AIMaskSelectionCoordinator(
+            generator: { _, _, _, _, _ in
+                throw AIMaskGeneratorError.skyModelUnavailable
+            }
+        )
+        coordinator.beginImageSession(imageURL)
+
+        let started = coordinator.generateOneClick(
+            target: .sky,
+            replacing: nil,
+            from: sourceImage,
+            sourceOrientation: 1,
+            imageURL: imageURL
+        ) { _, _ in }
+        #expect(started)
+
+        try await eventually { !coordinator.isGenerating }
+
+        #expect(coordinator.errorMessage != nil)
+        #expect(coordinator.missingModelKind == .sky)
+        #expect(AIMaskGeneratorError.samModelUnavailable.missingModelKind == .object)
+        #expect(AIMaskGeneratorError.subjectModelUnavailable.missingModelKind == .subject)
+        #expect(AIMaskGeneratorError.noSkyFound.missingModelKind == nil)
+
+        coordinator.clearError()
+        #expect(coordinator.errorMessage == nil)
+        #expect(coordinator.missingModelKind == nil)
+    }
+
+    @Test("Model manager overlay shows live progress, ready confirmation, and auto-dismisses")
+    func modelManagerDownloadOverlayLifecycle() async throws {
+        let manager = AIMaskModelManager(
+            initialStates: [
+                .subject: .notInstalled,
+                .sky: .notInstalled,
+                .object: .notInstalled,
+            ],
+            installer: { _, progress in
+                progress(0.45)
+                try await Task.sleep(for: .milliseconds(30))
+                progress(0.95)
+                try await Task.sleep(for: .milliseconds(30))
+                progress(1.0)
+            },
+            readyDismissDelay: .milliseconds(80)
+        )
+
+        manager.download(.sky)
+        #expect(manager.downloadOverlayBanner != nil)
+        if case .downloading(let kinds, _, _) = manager.downloadOverlayBanner?.kind {
+            #expect(kinds == [.sky])
+        } else {
+            Issue.record("Expected downloading overlay banner immediately after starting download")
+        }
+
+        try await eventually {
+            if case .ready(let kinds) = manager.downloadOverlayBanner?.kind {
+                return kinds == [.sky]
+            }
+            return false
+        }
+        #expect(manager.isInstalled(.sky))
+        #expect(manager.downloadOverlayBanner?.title == "Sky Model Ready")
+        #expect(manager.downloadOverlayBanner?.subtitle.contains("Masking tools can now be used") == true)
+
+        try await eventually { manager.downloadOverlayBanner == nil }
+    }
+
+    @Test("Model manager overlay surfaces download failure and allows retry or dismissal")
+    func modelManagerDownloadOverlayFailureAndRetry() async throws {
+        let shouldFail = ManagedTestFlag(initial: true)
+        let manager = AIMaskModelManager(
+            initialStates: [
+                .subject: .installed,
+                .sky: .notInstalled,
+                .object: .installed,
+            ],
+            installer: { _, progress in
+                if await shouldFail.value {
+                    throw TestGenerationError.failed
+                }
+                progress(1.0)
+            },
+            readyDismissDelay: .seconds(5)
+        )
+
+        manager.download(.sky)
+        try await eventually {
+            if case .failed(let kinds, _) = manager.downloadOverlayBanner?.kind {
+                return kinds == [.sky]
+            }
+            return false
+        }
+        #expect(manager.downloadOverlayBanner?.subtitle == "Test generation failed.")
+
+        await shouldFail.set(false)
+        manager.retryOverlayDownloads([.sky])
+        try await eventually {
+            if case .ready(let kinds) = manager.downloadOverlayBanner?.kind {
+                return kinds == [.sky]
+            }
+            return false
+        }
+
+        manager.dismissDownloadOverlay()
+        #expect(manager.downloadOverlayBanner == nil)
+    }
+
     private var sourceImage: CIImage {
         CIImage(color: .red).cropped(to: CGRect(x: 0, y: 0, width: 2, height: 2))
     }
@@ -509,4 +620,16 @@ private enum TestGenerationError: LocalizedError {
     case failed
 
     var errorDescription: String? { "Test generation failed." }
+}
+
+private actor ManagedTestFlag {
+    private(set) var value: Bool
+
+    init(initial: Bool) {
+        self.value = initial
+    }
+
+    func set(_ newValue: Bool) {
+        value = newValue
+    }
 }
