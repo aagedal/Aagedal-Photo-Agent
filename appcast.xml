@@ -11,6 +11,32 @@
         <!-- New release items are inserted here by scripts/release.sh. -->
 
         <item>
+            <title>Version 3.0.0-rc.2</title>
+            <sparkle:channel>beta</sparkle:channel>
+            <pubDate>Mon, 28 Dec 2026 19:05:02 +0100</pubDate>
+            <sparkle:version>754</sparkle:version>
+            <sparkle:shortVersionString>3.0.0-rc.2</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
+            <sparkle:minimumAutoupdateVersion>740</sparkle:minimumAutoupdateVersion>
+            <description><![CDATA[
+                <ul>
+                    <li>Upgraded Develop AI masking with optional on-demand BiRefNet Lite, SkySeg, and SAM 2.1 Large Core ML models, fast Oklab Guided Filter edge refinement, click and drag-box object selection, Neural Engine warm-up, improved layer strip reordering, and split Develop Sliders and Masking Models settings.</li>
+                    <li>Metadata Template editor now adds a live example preview column with editable sample photos and Apply Mode switching alongside live curly-brace variable autocomplete with ranking and format placeholder selection.</li>
+                    <li>Added Person Names (renamed from Structured Person Shown) with optional person titles, title-formatted list variables, configurable list variable separators, inline @person and #keyword mention suggestions in Description and Extended Description, capsule source badges, editor search with quick-add, and drag-and-drop reparenting.</li>
+                    <li>Moved Keyboard Shortcuts into its own dedicated window, updated bundled llama.cpp with sibling-app Whisper and local model discovery, and resolved Whisper artifact signature verification failures.</li>
+                    <li>Broad pre-release bug fixes across AI mask NaN safety, point removal, and version session concurrency, template autocomplete and preview parity, inline mention popover lifecycle and Nordic character folding, variable provenance tracking, voice memo transcription races, and iCloud preference sync.</li>
+                </ul>
+            ]]></description>
+            <enclosure
+                url="https://github.com/aagedal/Aagedal-Photo-Agent/releases/download/3.0.0-rc.2/Aagedal-Photo-Agent-3.0.0-rc.2.dmg"
+                sparkle:version="754"
+                sparkle:shortVersionString="3.0.0-rc.2"
+                sparkle:edSignature="CP+JpxvYVmEVF8iFP59WjjZfx/m940mPZ+yGYyK4tKb0ObZtHg2RvljznpDL5chQcNXy6/2GvUn/I6+YlozwAw=="
+                length="275819555"
+                type="application/octet-stream" />
+        </item>
+
+        <item>
             <title>Version 3.0.0-rc.1</title>
             <sparkle:channel>beta</sparkle:channel>
             <pubDate>Sun, 27 Dec 2026 12:36:55 +0100</pubDate>
