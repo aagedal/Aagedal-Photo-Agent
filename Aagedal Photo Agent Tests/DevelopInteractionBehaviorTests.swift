@@ -2875,6 +2875,56 @@ struct DevelopLayerSessionCoordinatorTests {
         #expect(settings.layerOrder == [.global, .mask(first.id), .mask(successor.id)])
         #expect(coordinator.selectedLayer == .mask(successor.id))
     }
+
+    @Test("deleting an unselected layer via hover button keeps current selection intact and ignores global")
+    func deletingUnselectedLayerPreservesSelection() {
+        let coordinator = DevelopLayerSessionCoordinator()
+        let first = MaskAdjustment(name: "First")
+        let second = MaskAdjustment(name: "Second")
+        let watermark = WatermarkLayer(name: "Logo", libraryAssetID: UUID())
+        var settings = CameraRawSettings(
+            localAdjustments: [first, second],
+            watermarkLayers: [watermark],
+            layerOrder: [.global, .mask(first.id), .mask(second.id), .watermark(watermark.id)]
+        )
+        coordinator.selectedLayer = .mask(first.id)
+        coordinator.hoveredLayer = .mask(second.id)
+
+        #expect(coordinator.deleteLayer(.global, in: &settings) == .unchanged)
+        #expect(coordinator.deleteLayer(.mask(second.id), in: &settings) == .commit)
+        #expect(settings.localAdjustments?.map(\.id) == [first.id])
+        #expect(coordinator.selectedLayer == .mask(first.id))
+        #expect(coordinator.hoveredLayer == nil)
+
+        #expect(coordinator.deleteLayer(.watermark(watermark.id), in: &settings) == .commit)
+        #expect(settings.watermarkLayers == nil)
+        #expect(coordinator.selectedLayer == .mask(first.id))
+    }
+
+    @Test("layer strip scroll metrics detect horizontal overflow and track scroll thumb progress")
+    func layerStripScrollMetricsBehavior() {
+        let fitting = LayerStripScrollMetrics(contentOffsetX: 0, contentWidth: 260, containerWidth: 300)
+        #expect(!fitting.hasOverflow)
+        #expect(!fitting.canScrollLeft)
+        #expect(!fitting.canScrollRight)
+
+        let atStart = LayerStripScrollMetrics(contentOffsetX: 0, contentWidth: 600, containerWidth: 300)
+        #expect(atStart.hasOverflow)
+        #expect(!atStart.canScrollLeft)
+        #expect(atStart.canScrollRight)
+        #expect(atStart.thumbWidthFraction == 0.5)
+        #expect(atStart.scrollProgress == 0)
+
+        let middle = LayerStripScrollMetrics(contentOffsetX: 150, contentWidth: 600, containerWidth: 300)
+        #expect(middle.canScrollLeft)
+        #expect(middle.canScrollRight)
+        #expect(middle.scrollProgress == 0.5)
+
+        let atEnd = LayerStripScrollMetrics(contentOffsetX: 300, contentWidth: 600, containerWidth: 300)
+        #expect(atEnd.canScrollLeft)
+        #expect(!atEnd.canScrollRight)
+        #expect(atEnd.scrollProgress == 1)
+    }
 }
 
 @Suite("Develop Clean Feed publication coordinator")

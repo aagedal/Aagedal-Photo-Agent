@@ -17,6 +17,27 @@ nonisolated enum AIMaskGeneratorError: LocalizedError {
     case skyModelUnavailable
     case noSkyFound
 
+    var missingModelKind: AIMaskModelKind? {
+        switch self {
+        case .samModelUnavailable:
+            return .object
+        case .subjectModelUnavailable:
+            return .subject
+        case .skyModelUnavailable:
+            return .sky
+        case .noForegroundInstances,
+             .noInstanceAtPoint,
+             .noFaces,
+             .noFaceAtPoint,
+             .selectionCoversEntireImage,
+             .selectionWouldBeEmpty,
+             .couldNotGenerateMask,
+             .couldNotEncodeMask,
+             .noSkyFound:
+            return nil
+        }
+    }
+
     var errorDescription: String? {
         switch self {
         case .noForegroundInstances:
@@ -36,11 +57,11 @@ nonisolated enum AIMaskGeneratorError: LocalizedError {
         case .couldNotEncodeMask:
             return "Photo Agent could not store the generated mask."
         case .samModelUnavailable:
-            return "The Object Selection model (SAM 2.1 Large) isn't downloaded. Download it in Settings › Develop › Masking Models."
+            return "Object Selection uses SAM 2.1 Large (\(AIMaskModelKind.object.downloadSizeText)). Download it now or manage models later in Settings › Develop › Masking Models."
         case .subjectModelUnavailable:
-            return "The Subject & Background model (BiRefNet Lite) isn't downloaded. Download it in Settings › Develop › Masking Models."
+            return "High-resolution Subject & Background masking uses BiRefNet Lite (\(AIMaskModelKind.subject.downloadSizeText)). Download it now or manage models later in Settings › Develop › Masking Models."
         case .skyModelUnavailable:
-            return "The Sky model isn't downloaded. Download it in Settings › Develop › Masking Models to use one-click Sky masking."
+            return "One-click Sky masking requires the SkySeg model (\(AIMaskModelKind.sky.downloadSizeText)). Download it now or manage models later in Settings › Develop › Masking Models."
         case .noSkyFound:
             return "No sky was detected in this image."
         }

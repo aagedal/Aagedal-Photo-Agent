@@ -311,6 +311,25 @@ final class DevelopVersionSessionCoordinator {
         return SettingsInstallation(settings: activeVersion.snapshot.settings)
     }
 
+    /// Synchronizes the live editor settings into `candidate` (when editing a named version) or
+    /// `primarySettings` (when editing Main Edit) so catalog switches and metadata actions never
+    /// persist stale settings or revert recent Main Edit changes.
+    func captureLiveEditorSettings(
+        _ currentSettings: CameraRawSettings?,
+        into candidate: inout DevelopVersionCatalog,
+        watermarkDataProvider: (UUID) -> Data?
+    ) throws {
+        if let activeID = candidate.activeVersionID {
+            try candidate.updateVersion(
+                id: activeID,
+                settings: currentSettings ?? CameraRawSettings(),
+                watermarkDataProvider: watermarkDataProvider
+            )
+        } else {
+            primarySettings = currentSettings
+        }
+    }
+
     func persist(
         _ candidate: DevelopVersionCatalog,
         onSuccess: @escaping @MainActor () -> Void
