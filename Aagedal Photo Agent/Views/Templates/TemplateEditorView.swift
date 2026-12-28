@@ -13,6 +13,12 @@ struct TemplateEditorView: View {
     @State private var previewPersonTitles: [String: String] = StructuredKeywordService.personShown.allTitlesByNormalizedName()
     @State private var previewListSeparators: VariableListSeparatorSettings = VariableListSeparatorSettingsStore.load()
     @State private var previewDefaultInitials: String = AppDefaults.store.string(forKey: UserDefaultsKeys.creatorInitials) ?? ""
+    @State private var autocompleteFieldID: UUID?
+    @State private var autocompleteContext: TemplateVariableAutocompleteContext?
+    @State private var autocompleteSuggestions: [VariableDefinition] = []
+    @State private var autocompleteHighlightedIndex = 0
+    @State private var dismissedAutocompleteTrigger: (fieldID: UUID, triggerLocation: Int)?
+    @State private var keyMonitor = LocalEventMonitorBox()
     @FocusState private var focusedTemplateValueFieldID: UUID?
     @FocusState private var isTemplateNameFocused: Bool
     @AccessibilityFocusState private var isSaveErrorFocused: Bool
@@ -43,6 +49,9 @@ struct TemplateEditorView: View {
     }
 
     var body: some View {
+        let _ = (keyMonitor.handler = { event in
+            handleAutocompleteKeyDown(event)
+        })
         VStack(spacing: 0) {
             HStack(alignment: .center) {
                 Text(viewModel.isEditingExistingTemplate ? "Edit Template" : "New Template")
@@ -123,7 +132,13 @@ struct TemplateEditorView: View {
                   editor.window === NSApp.keyWindow else {
                 return
             }
-            fieldSelections[activeFieldID] = editor.selectedRange()
+            let selection = editor.selectedRange()
+            fieldSelections[activeFieldID] = selection
+            updateVariableAutocomplete(
+                for: activeFieldID,
+                explicitText: editor.string,
+                explicitSelection: selection
+            )
         }
         .onReceive(NotificationCenter.default.publisher(for: VariableAffixSettingsStore.rulesDidChangeNotification)) { _ in
             previewGlobalAffixes = VariableAffixSettingsStore.loadRules()
@@ -132,15 +147,30 @@ struct TemplateEditorView: View {
             previewListSeparators = VariableListSeparatorSettingsStore.load()
         }
         .onChange(of: focusedTemplateValueFieldID) { _, newValue in
-            guard let newValue else { return }
+            guard let newValue else {
+                clearVariableAutocomplete(keepDismissed: false)
+                return
+            }
             activeFieldID = newValue
+            clearVariableAutocomplete(keepDismissed: false)
             if let editor = NSApp.keyWindow?.firstResponder as? NSTextView {
-                fieldSelections[newValue] = editor.selectedRange()
+                let selection = editor.selectedRange()
+                fieldSelections[newValue] = selection
+                updateVariableAutocomplete(
+                    for: newValue,
+                    explicitText: editor.string,
+                    explicitSelection: selection
+                )
             }
         }
         .onAppear {
             isTemplateNameFocused = true
             refreshPreviewSettings()
+            keyMonitor.installIfNeeded(matching: .keyDown)
+        }
+        .onDisappear {
+            keyMonitor.remove()
+            clearVariableAutocomplete(keepDismissed: false)
         }
         .onChange(of: viewModel.saveError) { _, newError in
             guard newError != nil else { return }
@@ -363,29 +393,197 @@ struct TemplateEditorView: View {
 
     @ViewBuilder
     private func templateValueField(for field: Binding<TemplateField>, fieldID: UUID) -> some View {
-        if isMultilineTemplateField(field.wrappedValue.fieldKey) {
-            TextField("Template value", text: field.templateValue, axis: .vertical)
-                .lineLimit(3...8)
-                .textFieldStyle(.roundedBorder)
-                .accessibilityLabel("\(TemplateField.label(for: field.wrappedValue.fieldKey)) template value")
-                .focused($focusedTemplateValueFieldID, equals: fieldID)
-                .onTapGesture {
-                    activeFieldID = fieldID
+        let isPopoverPresented = Binding<Bool>(
+            get: {
+                autocompleteFieldID == fieldID
+                    && focusedTemplateValueFieldID == fieldID
+                    && !autocompleteSuggestions.isEmpty
+            },
+            set: { isPresented in
+                if !isPresented && autocompleteFieldID == fieldID {
+                    if let ctx = autocompleteContext {
+                        dismissedAutocompleteTrigger = (fieldID: fieldID, triggerLocation: ctx.triggerLocation)
+                    }
+                    clearVariableAutocomplete(keepDismissed: true)
                 }
-                .onSubmit {
-                    activeFieldID = fieldID
+            }
+        )
+
+        Group {
+            if isMultilineTemplateField(field.wrappedValue.fieldKey) {
+                TextField("Template value", text: field.templateValue, axis: .vertical)
+                    .lineLimit(3...8)
+                    .textFieldStyle(.roundedBorder)
+                    .accessibilityLabel("\(TemplateField.label(for: field.wrappedValue.fieldKey)) template value")
+                    .focused($focusedTemplateValueFieldID, equals: fieldID)
+                    .onTapGesture {
+                        activeFieldID = fieldID
+                    }
+                    .onSubmit {
+                        activeFieldID = fieldID
+                    }
+            } else {
+                TextField("Template value", text: field.templateValue)
+                    .textFieldStyle(.roundedBorder)
+                    .accessibilityLabel("\(TemplateField.label(for: field.wrappedValue.fieldKey)) template value")
+                    .focused($focusedTemplateValueFieldID, equals: fieldID)
+                    .onTapGesture {
+                        activeFieldID = fieldID
+                    }
+                    .onSubmit {
+                        activeFieldID = fieldID
+                    }
+            }
+        }
+        .onChange(of: field.wrappedValue.templateValue) { _, newValue in
+            guard focusedTemplateValueFieldID == fieldID else { return }
+            updateVariableAutocomplete(for: fieldID, explicitText: newValue)
+        }
+        .instantPopover(isPresented: isPopoverPresented, arrowEdge: .bottom) {
+            TemplateVariableSuggestionsPopover(
+                suggestions: autocompleteSuggestions,
+                highlightedIndex: $autocompleteHighlightedIndex,
+                onSelect: { suggestion in
+                    acceptAutocompleteSuggestion(suggestion, for: fieldID)
                 }
+            )
+        }
+    }
+
+    private func updateVariableAutocomplete(
+        for fieldID: UUID,
+        explicitText: String? = nil,
+        explicitSelection: NSRange? = nil
+    ) {
+        guard focusedTemplateValueFieldID == fieldID,
+              let field = viewModel.editingTemplate.fields.first(where: { $0.id == fieldID }) else {
+            if autocompleteFieldID == fieldID {
+                clearVariableAutocomplete(keepDismissed: false)
+            }
+            return
+        }
+
+        let text = explicitText ?? field.templateValue
+        let selection: NSRange = {
+            if let explicitSelection {
+                return explicitSelection
+            }
+            if let editor = NSApp.keyWindow?.firstResponder as? NSTextView,
+               editor.string == text {
+                let range = editor.selectedRange()
+                fieldSelections[fieldID] = range
+                return range
+            }
+            return fieldSelections[fieldID] ?? NSRange(location: (text as NSString).length, length: 0)
+        }()
+
+        guard let context = TemplateVariableAutocomplete.context(in: text, selection: selection) else {
+            clearVariableAutocomplete(keepDismissed: false)
+            return
+        }
+
+        if let dismissed = dismissedAutocompleteTrigger,
+           dismissed.fieldID == fieldID,
+           dismissed.triggerLocation == context.triggerLocation {
+            clearVariableAutocomplete(keepDismissed: true)
+            return
+        }
+
+        let matches = TemplateVariableAutocomplete.suggestions(for: context.query, fieldKey: field.fieldKey)
+        guard !matches.isEmpty else {
+            clearVariableAutocomplete(keepDismissed: false)
+            return
+        }
+
+        let previouslyHighlightedVariable: String? = {
+            guard autocompleteFieldID == fieldID,
+                  autocompleteSuggestions.indices.contains(autocompleteHighlightedIndex) else {
+                return nil
+            }
+            return autocompleteSuggestions[autocompleteHighlightedIndex].variable
+        }()
+
+        autocompleteFieldID = fieldID
+        autocompleteContext = context
+        autocompleteSuggestions = matches
+        if let prev = previouslyHighlightedVariable,
+           let preservedIndex = matches.firstIndex(where: { $0.variable == prev }) {
+            autocompleteHighlightedIndex = preservedIndex
         } else {
-            TextField("Template value", text: field.templateValue)
-                .textFieldStyle(.roundedBorder)
-                .accessibilityLabel("\(TemplateField.label(for: field.wrappedValue.fieldKey)) template value")
-                .focused($focusedTemplateValueFieldID, equals: fieldID)
-                .onTapGesture {
-                    activeFieldID = fieldID
-                }
-                .onSubmit {
-                    activeFieldID = fieldID
-                }
+            autocompleteHighlightedIndex = 0
+        }
+    }
+
+    private func clearVariableAutocomplete(keepDismissed: Bool) {
+        autocompleteFieldID = nil
+        autocompleteContext = nil
+        autocompleteSuggestions = []
+        autocompleteHighlightedIndex = 0
+        if !keepDismissed {
+            dismissedAutocompleteTrigger = nil
+        }
+    }
+
+    private func moveAutocompleteHighlight(by delta: Int) {
+        guard !autocompleteSuggestions.isEmpty else { return }
+        let count = autocompleteSuggestions.count
+        autocompleteHighlightedIndex = (autocompleteHighlightedIndex + delta + count) % count
+    }
+
+    private func acceptAutocompleteSuggestion(_ suggestion: VariableDefinition, for fieldID: UUID) {
+        guard let context = autocompleteContext,
+              let index = viewModel.editingTemplate.fields.firstIndex(where: { $0.id == fieldID }) else {
+            clearVariableAutocomplete(keepDismissed: false)
+            return
+        }
+
+        let currentText = viewModel.editingTemplate.fields[index].templateValue
+        let (updated, newSelection) = TemplateVariableAutocomplete.applying(
+            suggestion.variable,
+            to: currentText,
+            context: context
+        )
+        clearVariableAutocomplete(keepDismissed: false)
+        viewModel.editingTemplate.fields[index].templateValue = updated
+        fieldSelections[fieldID] = newSelection
+
+        DispatchQueue.main.async {
+            guard focusedTemplateValueFieldID == fieldID,
+                  let editor = NSApp.keyWindow?.firstResponder as? NSTextView,
+                  editor.string == updated else {
+                return
+            }
+            editor.selectedRange = newSelection
+        }
+    }
+
+    private func handleAutocompleteKeyDown(_ event: NSEvent) -> NSEvent? {
+        guard let fieldID = autocompleteFieldID,
+              focusedTemplateValueFieldID == fieldID,
+              !autocompleteSuggestions.isEmpty,
+              event.modifierFlags.intersection([.command, .control, .option]).isEmpty else {
+            return event
+        }
+
+        switch event.keyCode {
+        case 125: // Down arrow
+            moveAutocompleteHighlight(by: 1)
+            return nil
+        case 126: // Up arrow
+            moveAutocompleteHighlight(by: -1)
+            return nil
+        case 36, 76, 48: // Return, Keypad Enter, Tab
+            let index = min(max(0, autocompleteHighlightedIndex), autocompleteSuggestions.count - 1)
+            acceptAutocompleteSuggestion(autocompleteSuggestions[index], for: fieldID)
+            return nil
+        case 53: // Escape
+            if let ctx = autocompleteContext {
+                dismissedAutocompleteTrigger = (fieldID: fieldID, triggerLocation: ctx.triggerLocation)
+            }
+            clearVariableAutocomplete(keepDismissed: true)
+            return nil
+        default:
+            return event
         }
     }
 

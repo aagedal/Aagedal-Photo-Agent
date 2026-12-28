@@ -210,3 +210,76 @@ struct TemplatePreviewEvaluatorTests {
         #expect(raw[0].spans.isEmpty)
     }
 }
+
+@Suite("Template variable autocomplete")
+@MainActor
+struct TemplateVariableAutocompleteTests {
+
+    @Test("Detects { trigger at end, mid-string, and with existing closing brace while ignoring closed/whitespace/JSON")
+    func triggerDetection() {
+        let openOnly = TemplateVariableAutocomplete.context(in: "Photo in {", selection: NSRange(location: 10, length: 0))
+        #expect(openOnly == TemplateVariableAutocompleteContext(
+            replacementRange: NSRange(location: 9, length: 1),
+            query: "",
+            triggerLocation: 9
+        ))
+
+        let midString = TemplateVariableAutocomplete.context(in: "Shot in {per on Sunday", selection: NSRange(location: 12, length: 0))
+        #expect(midString == TemplateVariableAutocompleteContext(
+            replacementRange: NSRange(location: 8, length: 4),
+            query: "per",
+            triggerLocation: 8
+        ))
+
+        let beforeClosingBrace = TemplateVariableAutocomplete.context(in: "By {per} today", selection: NSRange(location: 7, length: 0))
+        #expect(beforeClosingBrace == TemplateVariableAutocompleteContext(
+            replacementRange: NSRange(location: 3, length: 5),
+            query: "per",
+            triggerLocation: 3
+        ))
+
+        // Closed variable, whitespace after '{', non-empty selection, and structured JSON all suppress autocomplete.
+        #expect(TemplateVariableAutocomplete.context(in: "{persons}", selection: NSRange(location: 9, length: 0)) == nil)
+        #expect(TemplateVariableAutocomplete.context(in: "{ persons", selection: NSRange(location: 9, length: 0)) == nil)
+        #expect(TemplateVariableAutocomplete.context(in: "{per", selection: NSRange(location: 1, length: 3)) == nil)
+        #expect(TemplateVariableAutocomplete.context(in: #"[{"name":"Agency"}]"#, selection: NSRange(location: 2, length: 0)) == nil)
+    }
+
+    @Test("Ranks matching variables and filters incompatible voiceMemoTranscript by field")
+    func suggestionRankingAndCompatibility() {
+        let personsMatches = TemplateVariableAutocomplete.suggestions(for: "persons", fieldKey: "description")
+        #expect(personsMatches.first?.variable == "{persons}")
+        #expect(personsMatches.prefix(4).map(\.variable).contains("{persons:titleFirst}"))
+        #expect(personsMatches.prefix(4).map(\.variable).contains("{persons:titleAfter}"))
+
+        let titleFirstMatches = TemplateVariableAutocomplete.suggestions(for: "titleFirst", fieldKey: "description")
+        #expect(titleFirstMatches.first?.variable == "{persons:titleFirst}")
+
+        let cityMatches = TemplateVariableAutocomplete.suggestions(for: "city", fieldKey: "description")
+        #expect(cityMatches.prefix(2).map(\.variable).contains("{field:city}"))
+        #expect(cityMatches.prefix(2).map(\.variable).contains("{gps:city}"))
+
+        let voiceInDescription = TemplateVariableAutocomplete.suggestions(for: "voice", fieldKey: "description")
+        #expect(voiceInDescription.contains { $0.variable == "{voiceMemoTranscript}" })
+
+        let voiceInCity = TemplateVariableAutocomplete.suggestions(for: "voice", fieldKey: "city")
+        #expect(!voiceInCity.contains { $0.variable == "{voiceMemoTranscript}" })
+    }
+
+    @Test("Applies suggestion cleanly without duplicate braces and selects FORMAT placeholder")
+    func applyingSuggestions() throws {
+        let text = "Ålesund — {per} today"
+        let caret = ("Ålesund — {per" as NSString).length
+        let ctx = try #require(TemplateVariableAutocomplete.context(in: text, selection: NSRange(location: caret, length: 0)))
+
+        let applied = TemplateVariableAutocomplete.applying("{persons:titleFirst}", to: text, context: ctx)
+        #expect(applied.text == "Ålesund — {persons:titleFirst} today")
+        #expect(applied.newSelection == NSRange(location: ("Ålesund — {persons:titleFirst}" as NSString).length, length: 0))
+
+        let dateText = "Date: {dat"
+        let dateCtx = try #require(TemplateVariableAutocomplete.context(in: dateText, selection: NSRange(location: (dateText as NSString).length, length: 0)))
+        let dateApplied = TemplateVariableAutocomplete.applying("{date:FORMAT}", to: dateText, context: dateCtx)
+        #expect(dateApplied.text == "Date: {date:FORMAT}")
+        #expect((dateApplied.text as NSString).substring(with: dateApplied.newSelection) == "FORMAT")
+    }
+}
