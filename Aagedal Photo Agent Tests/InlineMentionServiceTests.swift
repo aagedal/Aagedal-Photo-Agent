@@ -389,4 +389,64 @@ struct InlineMentionServiceTests {
         #expect(InlineMentionService.rank(kind: .person, query: "jorgen", candidates: candidates).first?.canonicalValue == "Jørgen Oksvold")
         #expect(InlineMentionService.rank(kind: .person, query: "aegir", candidates: candidates).first?.canonicalValue == "Ægir Solberg")
     }
+
+    @Test("lookup distinguishes missing lists from non-matching queries against populated lists")
+    func lookupMissingListVsNoMatches() {
+        let missingPerson = InlineMentionService.lookup(
+            kind: .person,
+            query: "",
+            candidates: [],
+            missingListKindIfEmpty: .personNames
+        )
+        #expect(missingPerson == .missingList(.personNames))
+
+        let missingKeyword = InlineMentionService.lookup(
+            kind: .keyword,
+            query: "pol",
+            candidates: [],
+            missingListKindIfEmpty: .keywords
+        )
+        #expect(missingKeyword == .missingList(.keywords))
+
+        let missingApproved = InlineMentionService.lookup(
+            kind: .keyword,
+            query: "",
+            candidates: [],
+            missingListKindIfEmpty: .approvedKeywords
+        )
+        #expect(missingApproved == .missingList(.approvedKeywords))
+
+        // While lists are still loading, missingListKindIfEmpty is nil so no false missing-list hint is shown.
+        let stillLoading = InlineMentionService.lookup(
+            kind: .person,
+            query: "",
+            candidates: [],
+            missingListKindIfEmpty: nil
+        )
+        #expect(stillLoading == .noMatches)
+
+        // When candidates exist, a query with no match returns .noMatches rather than .missingList.
+        let populated = [
+            InlineMentionCandidate(kind: .person, canonicalValue: "Jonas Gahr Støre", sourcePriority: 2, sourceLabel: "Person Names", originalOrder: 0)
+        ]
+        let nonMatching = InlineMentionService.lookup(
+            kind: .person,
+            query: "zzz",
+            candidates: populated,
+            missingListKindIfEmpty: .personNames
+        )
+        #expect(nonMatching == .noMatches)
+
+        let matching = InlineMentionService.lookup(
+            kind: .person,
+            query: "jon",
+            candidates: populated,
+            missingListKindIfEmpty: .personNames
+        )
+        if case .matches(let matches) = matching {
+            #expect(matches.map(\.canonicalValue) == ["Jonas Gahr Støre"])
+        } else {
+            Issue.record("Expected .matches for matching query against populated list")
+        }
+    }
 }

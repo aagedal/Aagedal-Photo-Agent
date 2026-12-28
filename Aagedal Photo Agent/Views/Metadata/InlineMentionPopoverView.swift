@@ -124,3 +124,89 @@ struct InlineMentionPopoverView: View {
         .truncationMode(.tail)
     }
 }
+
+/// Subtle, temporary caret-anchored hint shown when a user types `@` or `#` in Description /
+/// Extended Description while no matching list is configured, with a link to Settings.
+struct InlineMentionMissingListHintView: View {
+    let kind: InlineMentionMissingListKind
+    let onHoverChanged: (Bool) -> Void
+    let onOpenSettings: (() -> Void)?
+
+    private var iconName: String {
+        switch kind {
+        case .personNames:
+            return "person.text.rectangle"
+        case .keywords, .approvedKeywords:
+            return "list.bullet.rectangle"
+        }
+    }
+
+    private var title: String {
+        switch kind {
+        case .personNames:
+            return "No person names list"
+        case .keywords:
+            return "No keyword list"
+        case .approvedKeywords:
+            return "Approved keywords list is empty"
+        }
+    }
+
+    private var message: String {
+        switch kind {
+        case .personNames:
+            return "Add a Person Names list in Settings to tag people with @."
+        case .keywords:
+            return "Add or enable a keyword list in Settings to tag keywords with #."
+        case .approvedKeywords:
+            return "Add entries in Settings to tag keywords with # while strict mode is on."
+        }
+    }
+
+    private var settingsLinkTitle: String {
+        switch kind {
+        case .personNames:
+            return "Open Person Names Settings"
+        case .keywords:
+            return "Open Keywords Settings"
+        case .approvedKeywords:
+            return "Open Approved Keywords Settings"
+        }
+    }
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 8) {
+            Image(systemName: iconName)
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .padding(.top, 1)
+
+            VStack(alignment: .leading, spacing: 4) {
+                Text(title)
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(.primary)
+
+                Text(message)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                if let onOpenSettings {
+                    Button(settingsLinkTitle) {
+                        onOpenSettings()
+                    }
+                    .buttonStyle(.link)
+                    .font(.caption.weight(.medium))
+                    .padding(.top, 2)
+                    .accessibilityIdentifier("inlineMention.missingList.openSettings")
+                }
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .frame(width: 268, alignment: .leading)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("inlineMention.missingList.hint")
+        .onHover(perform: onHoverChanged)
+    }
+}

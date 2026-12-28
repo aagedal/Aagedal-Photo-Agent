@@ -24,9 +24,11 @@ struct ProvenanceTextView: NSViewRepresentable {
     var onFocusLost: () -> Void
     var onTabTraversalRequested: ((Bool) -> Void)?
     /// Optional provider for inline `@person` and `#keyword` suggestions in Description / Extended Description.
-    var inlineMentionProvider: ((InlineMentionTriggerKind, String) -> [InlineMentionMatch])? = nil
+    var inlineMentionProvider: ((InlineMentionTriggerKind, String) -> InlineMentionLookupResult)? = nil
     /// Called after an inline mention suggestion is confirmed (e.g. to record prefix memory and tag metadata on Enter).
     var onInlineMentionAccepted: ((InlineMentionMatch, InlineMentionConfirmAction, String) -> Void)? = nil
+    /// Optional action invoked when the user clicks the Settings link in the missing-list hint popover.
+    var onOpenMissingMentionListSettings: ((InlineMentionMissingListKind) -> Void)? = nil
 
     func makeCoordinator() -> Coordinator {
         Coordinator(parent: self)
@@ -166,7 +168,18 @@ struct ProvenanceTextView: NSViewRepresentable {
         private var popoverSpanID: UUID?
         private var isPointerInsidePopover = false
 
+        private enum MentionPopoverMode: Equatable {
+            case suggestions
+            case missingListHint(InlineMentionMissingListKind)
+        }
+
+        private static let missingListHintAutoDismissDelay: Duration = .seconds(5)
+        private static let missingListHintHoverExitDismissDelay: Duration = .milliseconds(1500)
+
         private var mentionPopover: NSPopover?
+        private var mentionPopoverMode: MentionPopoverMode?
+        private var mentionHintDismissTask: Task<Void, Never>?
+        private var isPointerInsideMentionHint = false
         nonisolated(unsafe) private var mentionPopoverWindowObserver: NSObjectProtocol?
         nonisolated(unsafe) private var mentionHostWindowObserver: NSObjectProtocol?
         private let mentionState = InlineMentionPopoverState()
@@ -175,7 +188,17 @@ struct ProvenanceTextView: NSViewRepresentable {
         private var isConfirmingMention = false
 
         private var isMentionPopoverActive: Bool {
-            mentionPopover?.isShown == true && activeMentionQuery != nil && !mentionState.matches.isEmpty
+            mentionPopover?.isShown == true
+                && mentionPopoverMode == .suggestions
+                && activeMentionQuery != nil
+                && !mentionState.matches.isEmpty
+        }
+
+        private var isMissingListHintActive: Bool {
+            if case .missingListHint = mentionPopoverMode {
+                return mentionPopover?.isShown == true && activeMentionQuery != nil
+            }
+            return false
         }
 
         init(parent: ProvenanceTextView) {
@@ -186,6 +209,7 @@ struct ProvenanceTextView: NSViewRepresentable {
         deinit {
             hoverTask?.cancel()
             closeTask?.cancel()
+            mentionHintDismissTask?.cancel()
             if let mentionPopoverWindowObserver {
                 NotificationCenter.default.removeObserver(mentionPopoverWindowObserver)
             }
@@ -354,6 +378,14 @@ struct ProvenanceTextView: NSViewRepresentable {
                     return true
                 }
             }
+            if isMissingListHintActive,
+               commandSelector == #selector(NSResponder.cancelOperation(_:)) {
+                if let active = activeMentionQuery {
+                    dismissedMentionAnchor = (active.triggerRange.location, active.kind)
+                }
+                closeMentionPopover(clearDismissedAnchor: false)
+                return true
+            }
             if commandSelector == #selector(NSResponder.insertNewline(_:)) {
                 if NSEvent.modifierFlags.contains(.shift) {
                     textView.insertNewlineIgnoringFieldEditor(nil)
@@ -459,34 +491,60 @@ struct ProvenanceTextView: NSViewRepresentable {
                 dismissedMentionAnchor = nil
             }
 
-            let matches = provider(query.kind, query.query)
-            guard !matches.isEmpty else {
+            switch provider(query.kind, query.query) {
+            case .matches(let matches):
+                guard !matches.isEmpty else {
+                    closeMentionPopover(clearDismissedAnchor: false)
+                    return
+                }
+
+                let previousSelectedID = mentionState.highlightedMatch?.id
+                let anchorChanged = activeMentionQuery?.triggerRange.location != query.triggerRange.location
+                    || activeMentionQuery?.kind != query.kind
+
+                activeMentionQuery = query
+                mentionState.kind = query.kind
+                mentionState.query = query.query
+                mentionState.matches = matches
+
+                if anchorChanged {
+                    mentionState.highlightedIndex = 0
+                    mentionState.hasManuallyMovedSelection = false
+                } else if let previousSelectedID,
+                          let preserved = matches.firstIndex(where: { $0.id == previousSelectedID }) {
+                    mentionState.highlightedIndex = preserved
+                } else {
+                    mentionState.highlightedIndex = 0
+                    mentionState.hasManuallyMovedSelection = false
+                }
+
+                closePopover()
+                showMentionPopover(atUTF16Location: query.triggerRange.location, in: textView)
+
+            case .missingList(let missingKind):
+                let isSameHintAnchor = mentionPopover?.isShown == true
+                    && mentionPopoverMode == .missingListHint(missingKind)
+                    && activeMentionQuery?.triggerRange.location == query.triggerRange.location
+                    && activeMentionQuery?.kind == query.kind
+
+                activeMentionQuery = query
+                mentionState.kind = query.kind
+                mentionState.query = query.query
+                mentionState.matches = []
+                mentionState.highlightedIndex = 0
+                mentionState.hasManuallyMovedSelection = false
+
+                closePopover()
+                showMissingListHintPopover(
+                    missingKind,
+                    atUTF16Location: query.triggerRange.location,
+                    in: textView,
+                    restartTimer: !isSameHintAnchor
+                )
+
+            case .noMatches:
                 closeMentionPopover(clearDismissedAnchor: false)
-                return
             }
-
-            let previousSelectedID = mentionState.highlightedMatch?.id
-            let anchorChanged = activeMentionQuery?.triggerRange.location != query.triggerRange.location
-                || activeMentionQuery?.kind != query.kind
-
-            activeMentionQuery = query
-            mentionState.kind = query.kind
-            mentionState.query = query.query
-            mentionState.matches = matches
-
-            if anchorChanged {
-                mentionState.highlightedIndex = 0
-                mentionState.hasManuallyMovedSelection = false
-            } else if let previousSelectedID,
-                      let preserved = matches.firstIndex(where: { $0.id == previousSelectedID }) {
-                mentionState.highlightedIndex = preserved
-            } else {
-                mentionState.highlightedIndex = 0
-                mentionState.hasManuallyMovedSelection = false
-            }
-
-            closePopover()
-            showMentionPopover(atUTF16Location: query.triggerRange.location, in: textView)
         }
 
         private func showMentionPopover(atUTF16Location location: Int, in textView: ProvenanceDrawingNSTextView) {
@@ -494,10 +552,11 @@ struct ProvenanceTextView: NSViewRepresentable {
             let clamped = anchorRect.intersection(textView.visibleRect)
             let targetRect = clamped.isNull ? anchorRect : clamped
 
-            if let existing = mentionPopover, existing.isShown {
+            if let existing = mentionPopover, existing.isShown, mentionPopoverMode == .suggestions {
                 existing.positioningRect = targetRect
                 return
             }
+            dismissPresentedMentionPopoverWindow()
 
             let view = InlineMentionPopoverView(state: mentionState) { [weak self, weak textView] match, action in
                 guard let self, let textView else { return }
@@ -512,8 +571,84 @@ struct ProvenanceTextView: NSViewRepresentable {
             pop.delegate = self
             pop.contentViewController = hosting
             mentionPopover = pop
+            mentionPopoverMode = .suggestions
             pop.show(relativeTo: targetRect, of: textView, preferredEdge: .maxY)
+            attachMentionPopoverWindowObservers(for: pop, hostWindow: textView.window)
+        }
 
+        private func showMissingListHintPopover(
+            _ missingKind: InlineMentionMissingListKind,
+            atUTF16Location location: Int,
+            in textView: ProvenanceDrawingNSTextView,
+            restartTimer: Bool
+        ) {
+            let anchorRect = textView.characterBoundingRect(atUTF16Location: location)
+            let clamped = anchorRect.intersection(textView.visibleRect)
+            let targetRect = clamped.isNull ? anchorRect : clamped
+
+            if let existing = mentionPopover,
+               existing.isShown,
+               mentionPopoverMode == .missingListHint(missingKind) {
+                existing.positioningRect = targetRect
+                if restartTimer, !isPointerInsideMentionHint {
+                    scheduleMissingListHintDismiss(after: Self.missingListHintAutoDismissDelay)
+                }
+                return
+            }
+            dismissPresentedMentionPopoverWindow()
+
+            let openSettingsAction: (() -> Void)? = parent.onOpenMissingMentionListSettings.map { handler in
+                { [weak self] in
+                    self?.closeMentionPopover(clearDismissedAnchor: true)
+                    handler(missingKind)
+                }
+            }
+            let view = InlineMentionMissingListHintView(
+                kind: missingKind,
+                onHoverChanged: { [weak self] inside in
+                    guard let self else { return }
+                    self.isPointerInsideMentionHint = inside
+                    if inside {
+                        self.mentionHintDismissTask?.cancel()
+                        self.mentionHintDismissTask = nil
+                    } else if self.isMissingListHintActive {
+                        self.scheduleMissingListHintDismiss(after: Self.missingListHintHoverExitDismissDelay)
+                    }
+                },
+                onOpenSettings: openSettingsAction
+            )
+            let hosting = NSHostingController(rootView: view)
+            hosting.sizingOptions = [.preferredContentSize]
+
+            let pop = NSPopover()
+            pop.behavior = .applicationDefined
+            pop.animates = true
+            pop.delegate = self
+            pop.contentViewController = hosting
+            mentionPopover = pop
+            mentionPopoverMode = .missingListHint(missingKind)
+            isPointerInsideMentionHint = false
+            pop.show(relativeTo: targetRect, of: textView, preferredEdge: .maxY)
+            attachMentionPopoverWindowObservers(for: pop, hostWindow: textView.window)
+            scheduleMissingListHintDismiss(after: Self.missingListHintAutoDismissDelay)
+        }
+
+        private func scheduleMissingListHintDismiss(after delay: Duration) {
+            mentionHintDismissTask?.cancel()
+            mentionHintDismissTask = Task { @MainActor [weak self] in
+                try? await Task.sleep(for: delay)
+                guard !Task.isCancelled,
+                      let self,
+                      !self.isPointerInsideMentionHint,
+                      self.isMissingListHintActive else { return }
+                if let active = self.activeMentionQuery {
+                    self.dismissedMentionAnchor = (active.triggerRange.location, active.kind)
+                }
+                self.closeMentionPopover(clearDismissedAnchor: false)
+            }
+        }
+
+        private func attachMentionPopoverWindowObservers(for pop: NSPopover, hostWindow: NSWindow?) {
             if let popoverWindow = pop.contentViewController?.view.window {
                 if let existingObserver = mentionPopoverWindowObserver {
                     NotificationCenter.default.removeObserver(existingObserver)
@@ -529,7 +664,7 @@ struct ProvenanceTextView: NSViewRepresentable {
                 }
             }
 
-            if let hostWindow = textView.window {
+            if let hostWindow {
                 if let existingObserver = mentionHostWindowObserver {
                     NotificationCenter.default.removeObserver(existingObserver)
                 }
@@ -545,12 +680,11 @@ struct ProvenanceTextView: NSViewRepresentable {
             }
         }
 
-        func closeMentionPopover(clearDismissedAnchor: Bool) {
-            activeMentionQuery = nil
-            mentionState.hasManuallyMovedSelection = false
-            if clearDismissedAnchor {
-                dismissedMentionAnchor = nil
-            }
+        private func dismissPresentedMentionPopoverWindow() {
+            mentionHintDismissTask?.cancel()
+            mentionHintDismissTask = nil
+            isPointerInsideMentionHint = false
+            mentionPopoverMode = nil
             if let observer = mentionPopoverWindowObserver {
                 NotificationCenter.default.removeObserver(observer)
                 mentionPopoverWindowObserver = nil
@@ -564,6 +698,15 @@ struct ProvenanceTextView: NSViewRepresentable {
                 pop.delegate = nil
                 pop.performClose(nil)
             }
+        }
+
+        func closeMentionPopover(clearDismissedAnchor: Bool) {
+            activeMentionQuery = nil
+            mentionState.hasManuallyMovedSelection = false
+            if clearDismissedAnchor {
+                dismissedMentionAnchor = nil
+            }
+            dismissPresentedMentionPopoverWindow()
         }
 
         private func confirmMention(
@@ -722,6 +865,10 @@ struct ProvenanceTextView: NSViewRepresentable {
         func popoverDidClose(_ notification: Notification) {
             guard let closing = notification.object as? NSPopover else { return }
             if closing === mentionPopover {
+                mentionHintDismissTask?.cancel()
+                mentionHintDismissTask = nil
+                isPointerInsideMentionHint = false
+                mentionPopoverMode = nil
                 if let observer = mentionPopoverWindowObserver {
                     NotificationCenter.default.removeObserver(observer)
                     mentionPopoverWindowObserver = nil
