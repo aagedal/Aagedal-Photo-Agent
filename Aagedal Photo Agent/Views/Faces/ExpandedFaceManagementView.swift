@@ -78,6 +78,8 @@ final class FaceSelectionState {
 
 struct ExpandedFaceManagementView: View {
     @Bindable var viewModel: FaceRecognitionViewModel
+    @ObservedObject private var auraFaceComponent = AuraFaceComponentManager.shared
+    @Environment(\.openSettingsDestination) private var openSettingsDestination
     let settingsViewModel: SettingsViewModel
     @Bindable var selectionState: FaceSelectionState
     let folderURL: URL?
@@ -113,6 +115,10 @@ struct ExpandedFaceManagementView: View {
                     .padding(.vertical, 6)
                 }
                 Divider()
+                if !effectiveModelAvailability.isAvailable {
+                    expandedModelStatusBanner
+                    Divider()
+                }
                 if editingPausedForScan {
                     HStack {
                         FaceScanEditingPausedNote()
@@ -285,6 +291,109 @@ struct ExpandedFaceManagementView: View {
                     }
                 }
             }
+        }
+    }
+
+    private var effectiveModelAvailability: FaceRecognitionModelAvailability {
+        let modelAvailability = viewModel.faceModelAvailability
+        if modelAvailability.isAvailable {
+            return modelAvailability
+        }
+        if auraFaceComponent.source == .none {
+            switch auraFaceComponent.availability {
+            case .downloading, .offline, .verificationFailed, .notInstalled, .checking:
+                return auraFaceComponent.availability
+            case .ready, .updateAvailable, .incompatible:
+                break
+            }
+        }
+        return modelAvailability
+    }
+
+    @ViewBuilder
+    private var expandedModelStatusBanner: some View {
+        switch effectiveModelAvailability {
+        case .checking:
+            HStack(spacing: 8) {
+                ProgressView()
+                    .controlSize(.small)
+                Text("Checking AuraFace face recognition model…")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Spacer()
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 7)
+
+        case .downloading(let progress):
+            let clamped = min(max(progress, 0), 1)
+            HStack(spacing: 10) {
+                Image(systemName: "arrow.down.circle")
+                    .foregroundStyle(Color.accentColor)
+                Text(clamped >= 0.95
+                     ? "Preparing and compiling the AuraFace face recognition model on this Mac…"
+                     : "Downloading AuraFace face recognition model (\(Int(clamped * 100))%) — face scanning will be ready automatically once complete.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .monospacedDigit()
+                ProgressView(value: clamped, total: 1)
+                    .controlSize(.small)
+                    .frame(width: 120)
+                Spacer()
+                if let openSettingsDestination {
+                    Button("Face Recognition Settings") {
+                        openSettingsDestination(.faceRecognition)
+                    }
+                    .buttonStyle(.link)
+                    .font(.caption)
+                }
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 7)
+            .accessibilityIdentifier("expandedFaces.modelDownloadingBanner")
+
+        default:
+            HStack(spacing: 10) {
+                Image(systemName: effectiveModelAvailability == .offline
+                      ? "icloud.slash"
+                      : "person.crop.circle.badge.exclamationmark")
+                    .foregroundStyle(.orange)
+                Text(expandedModelMissingMessage)
+                    .font(.caption)
+                    .foregroundStyle(.primary)
+                Spacer()
+                if auraFaceComponent.canDownload {
+                    Button(effectiveModelAvailability == .notInstalled ? "Download Model" : "Retry Download") {
+                        auraFaceComponent.downloadConfirmed()
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
+                    .accessibilityIdentifier("expandedFaces.downloadModel")
+                }
+                if let openSettingsDestination {
+                    Button("Face Recognition Settings") {
+                        openSettingsDestination(.faceRecognition)
+                    }
+                    .buttonStyle(.link)
+                    .font(.caption)
+                    .accessibilityIdentifier("expandedFaces.openFaceSettings")
+                }
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 7)
+            .background(Color.orange.opacity(0.08))
+            .accessibilityIdentifier("expandedFaces.modelMissingBanner")
+        }
+    }
+
+    private var expandedModelMissingMessage: String {
+        switch effectiveModelAvailability {
+        case .offline:
+            "The AuraFace face recognition model isn't downloaded yet and you appear to be offline. Connect to the internet to download it (~131 MB) for face scanning."
+        case .verificationFailed:
+            auraFaceComponent.lastError ?? "The AuraFace face recognition model could not be verified and was not installed."
+        default:
+            "The AuraFace face recognition model isn't downloaded yet. Download it (~131 MB from Hugging Face) to scan and match faces on this Mac."
         }
     }
 

@@ -1387,7 +1387,7 @@ struct ImportView: View {
             return "Leave face scanning manual after import."
         }
         if !CoreMLFaceEmbedder.shared.availability.isAvailable {
-            return "Requires the AuraFace model (install in Settings ▸ People and Groups) to run face scanning."
+            return "Requires the AuraFace model (download in Settings ▸ Face Recognition) to run face scanning."
         }
         if viewModel.configuration.autoDraftMode != .off {
             return "Runs Auto Draft first, then starts face scanning automatically in the background (you can name groups while it scans)."

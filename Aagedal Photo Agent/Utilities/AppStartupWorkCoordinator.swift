@@ -11,19 +11,22 @@ struct AppStartupWorkDependencies {
     var startCloudWatchers: @MainActor () async -> Void
     var startPortableServices: @MainActor () async -> Void
     var refreshC2PATrustList: @MainActor () async -> Void
+    var ensureAuraFaceModelInstalled: @MainActor () async -> Void
 
     init(
         migrateKeywordLists: @escaping @MainActor () async -> Void,
         migrateKnownPeople: @escaping @MainActor () async -> Void,
         startCloudWatchers: @escaping @MainActor () async -> Void,
         startPortableServices: @escaping @MainActor () async -> Void,
-        refreshC2PATrustList: @escaping @MainActor () async -> Void
+        refreshC2PATrustList: @escaping @MainActor () async -> Void,
+        ensureAuraFaceModelInstalled: @escaping @MainActor () async -> Void = {}
     ) {
         self.migrateKeywordLists = migrateKeywordLists
         self.migrateKnownPeople = migrateKnownPeople
         self.startCloudWatchers = startCloudWatchers
         self.startPortableServices = startPortableServices
         self.refreshC2PATrustList = refreshC2PATrustList
+        self.ensureAuraFaceModelInstalled = ensureAuraFaceModelInstalled
     }
 
     static func production() -> AppStartupWorkDependencies {
@@ -48,6 +51,9 @@ struct AppStartupWorkDependencies {
             },
             refreshC2PATrustList: {
                 await C2PATrustListService.shared.refreshIfNeeded()
+            },
+            ensureAuraFaceModelInstalled: {
+                await AuraFaceComponentManager.shared.startBackgroundDownloadIfNeeded()
             }
         )
     }
@@ -106,6 +112,8 @@ final class AppStartupWorkCoordinator {
             await dependencies.startPortableServices()
             guard !Task.isCancelled else { return }
             await dependencies.refreshC2PATrustList()
+            guard !Task.isCancelled else { return }
+            await dependencies.ensureAuraFaceModelInstalled()
         }
     }
 

@@ -3838,6 +3838,8 @@ struct ContentView: View {
             }
             .frame(maxHeight: .infinity)
 
+            AuraFaceDownloadSidebarStatus()
+
             if ftpViewModel.isUploading || ftpViewModel.isRendering || ftpViewModel.uploadCompleted {
                 Divider()
                 FTPUploadProgressView(viewModel: ftpViewModel)
@@ -6694,6 +6696,47 @@ private struct SidebarTechnicalInspectorSection: View {
                     break
                 }
             }
+        }
+    }
+}
+
+private struct AuraFaceDownloadSidebarStatus: View {
+    @ObservedObject private var auraFaceComponent = AuraFaceComponentManager.shared
+    @Environment(\.openSettingsDestination) private var openSettingsDestination
+
+    var body: some View {
+        if case .downloading(let progress) = auraFaceComponent.availability {
+            let clamped = min(max(progress, 0), 1)
+            let percent = Int(clamped * 100)
+            Divider()
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 6) {
+                    Image(systemName: "arrow.down.circle")
+                        .foregroundStyle(.secondary)
+                    Text(clamped >= 0.95
+                         ? "Preparing face model…"
+                         : "Downloading face model (\(percent)%)")
+                        .lineLimit(1)
+                    Spacer(minLength: 4)
+                    if let openSettingsDestination {
+                        Button("Settings") {
+                            openSettingsDestination(.faceRecognition)
+                        }
+                        .buttonStyle(.link)
+                        .font(.caption2)
+                    }
+                }
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .monospacedDigit()
+                ProgressView(value: clamped, total: 1)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 6)
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel("Downloading AuraFace face recognition model")
+            .accessibilityValue(auraFaceComponent.availability.detail)
+            .accessibilityIdentifier("sidebar.auraFaceDownloadProgress")
         }
     }
 }

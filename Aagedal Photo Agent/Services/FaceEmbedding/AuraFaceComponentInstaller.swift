@@ -32,6 +32,17 @@ nonisolated struct AuraFaceDistributionDescriptor: Codable, Equatable, Sendable 
     }
 }
 
+nonisolated struct AuraFacePinnedInstallReceipt: Codable, Equatable, Sendable {
+    let schemaVersion: Int
+    let componentID: String
+    let modelVersion: String
+    let embeddingVersion: Int
+    let repository: String
+    let revision: String
+    let packageDirectory: String
+    let packageFiles: [String: AuraFaceDistributionDescriptor.PackageFile]
+}
+
 nonisolated struct AuraFaceHTTPPayload: Sendable {
     let data: Data
     let statusCode: Int
@@ -142,6 +153,66 @@ nonisolated struct AuraFaceComponentIO: @unchecked Sendable {
 }
 
 nonisolated enum AuraFaceComponentStore {
+    struct PinnedFile: Equatable, Sendable {
+        let id: String
+        let title: String
+        /// Relative path inside `AuraFaceR100.mlpackage`.
+        let relativePath: String
+        let byteCount: Int64
+        let sha256: String
+
+        var artifact: WhisperDownloadableModel {
+            var url = URL(string: "https://huggingface.co/\(AuraFaceComponentStore.huggingFaceRepository)/resolve/\(AuraFaceComponentStore.huggingFaceRevision)")!
+                .appendingPathComponent(AuraFaceComponentStore.packageDirectory)
+            for part in relativePath.split(separator: "/") {
+                url.appendPathComponent(String(part))
+            }
+            return WhisperDownloadableModel(
+                id: id,
+                title: title,
+                byteCount: byteCount,
+                sha256: sha256,
+                url: url,
+                fileName: "\(id).bin"
+            )
+        }
+    }
+
+    static let huggingFaceRepository = "taagedal/auraface-r100-coreml"
+    static let huggingFaceRevision = "e047b6958b26da0db5d090955e565c259f77e820"
+    static let pinnedRevisionFile = "pinned-revision.json"
+    static let pinnedFiles: [PinnedFile] = [
+        PinnedFile(
+            id: "auraface-r100-manifest-json",
+            title: "AuraFace R100 manifest",
+            relativePath: "Manifest.json",
+            byteCount: 617,
+            sha256: "d2d7d38c9b21464299e620f0b87bf8037fde9d776174b9fc871508c4eb92be0a"
+        ),
+        PinnedFile(
+            id: "auraface-r100-model-mlmodel",
+            title: "AuraFace R100 graph",
+            relativePath: "Data/com.apple.CoreML/model.mlmodel",
+            byteCount: 254_596,
+            sha256: "b60588562fd76717d0d6ddcfcb8a4bf2d2bda3d61b356721b379318adf366f85"
+        ),
+        PinnedFile(
+            id: "auraface-r100-weight-bin",
+            title: "AuraFace R100 weights",
+            relativePath: "Data/com.apple.CoreML/weights/weight.bin",
+            byteCount: 130_342_208,
+            sha256: "c189aaf7d6758dafb1603b4ea7f7c2161b69639434ddbce800e0cc632b26d7e0"
+        ),
+    ]
+    static var totalPinnedByteCount: Int64 {
+        pinnedFiles.reduce(0) { $0 + $1.byteCount }
+    }
+    static var expectedPinnedPackageFiles: [String: AuraFaceDistributionDescriptor.PackageFile] {
+        Dictionary(uniqueKeysWithValues: pinnedFiles.map {
+            ($0.relativePath, AuraFaceDistributionDescriptor.PackageFile(byteCount: $0.byteCount, sha256: $0.sha256))
+        })
+    }
+
     static let maximumDescriptorBytes = 16_384
     static let maximumPackageFileBytes: Int64 = 192 * 1_048_576
     static let maximumArchiveBytes: Int64 = 256 * 1_048_576
@@ -171,6 +242,7 @@ nonisolated enum AuraFaceComponentStore {
 
     static var current: URL { root.appendingPathComponent("current", isDirectory: true) }
     static var rollback: URL { root.appendingPathComponent("rollback", isDirectory: true) }
+    static var downloads: URL { root.appendingPathComponent("Downloads", isDirectory: true) }
 
     static func productionPublicKeyData(bundle: Bundle = .main) -> Data? {
         publicKeyData(infoDictionary: bundle.infoDictionary ?? [:])
@@ -287,6 +359,56 @@ nonisolated enum AuraFaceComponentStore {
         }
     }
 
+    static func verifyPinnedPackage(
+        at package: URL,
+        files expectedFiles: [PinnedFile] = pinnedFiles,
+        io: AuraFaceComponentIO
+    ) throws {
+        let packagePath = package.standardizedFileURL.path
+        let files = try io.regularFiles(package)
+        let relativeFiles = Set(files.map { file -> String in
+            let path = file.standardizedFileURL.path
+            guard path.hasPrefix(packagePath + "/") else { return "" }
+            return String(path.dropFirst(packagePath.count + 1))
+        })
+        let expectedMap = Dictionary(uniqueKeysWithValues: expectedFiles.map { ($0.relativePath, $0) })
+        guard relativeFiles == Set(expectedMap.keys) else {
+            throw AuraFaceComponentError.packageFileSetMismatch
+        }
+        for relative in expectedMap.keys.sorted() {
+            let data = try io.read(package.appendingPathComponent(relative))
+            let actual = Data(SHA256.hash(data: data)).lowercaseHexString
+            guard let declaration = expectedMap[relative],
+                  Int64(data.count) == declaration.byteCount,
+                  actual == declaration.sha256 else {
+                throw AuraFaceComponentError.packageHashMismatch(relative)
+            }
+        }
+    }
+
+    static func verifyInstalledPinnedDirectory(
+        _ directory: URL,
+        io: AuraFaceComponentIO
+    ) throws -> AuraFacePinnedInstallReceipt {
+        let receiptData = try io.read(directory.appendingPathComponent(pinnedRevisionFile))
+        let receipt = try JSONDecoder().decode(AuraFacePinnedInstallReceipt.self, from: receiptData)
+        guard receipt.schemaVersion == 1,
+              receipt.componentID == componentID,
+              receipt.modelVersion == CoreMLFaceEmbedder.modelVersion,
+              receipt.embeddingVersion == FaceRecognitionDefaults.embeddingVersion,
+              receipt.repository == huggingFaceRepository,
+              receipt.revision == huggingFaceRevision,
+              receipt.packageDirectory == packageDirectory,
+              receipt.packageFiles == expectedPinnedPackageFiles else {
+            throw AuraFaceComponentError.invalidDescriptor("pinned install receipt does not match current release")
+        }
+        let compiled = directory.appendingPathComponent(compiledDirectory, isDirectory: true)
+        guard io.fileExists(compiled) else {
+            throw AuraFaceComponentError.installationFailed
+        }
+        return receipt
+    }
+
     fileprivate static func verifyInstalledDirectory(
         _ directory: URL,
         publicKeyData: Data,
@@ -313,14 +435,24 @@ nonisolated enum AuraFaceComponentStore {
 }
 
 actor AuraFaceComponentInstaller {
+    typealias PinnedFileDownloader = @Sendable (
+        WhisperDownloadableModel,
+        URL,
+        @escaping @Sendable (Double) -> Void
+    ) async throws -> URL
+
     private let io: AuraFaceComponentIO
-    private let publicKeyData: Data
+    private let publicKeyData: Data?
     private let root: URL
+    private let pinnedFiles: [AuraFaceComponentStore.PinnedFile]
+    private let pinnedFileDownloader: PinnedFileDownloader
 
     init(
         io: AuraFaceComponentIO = .live,
         publicKeyData: Data? = AuraFaceComponentStore.productionPublicKeyData(),
-        root: URL = AuraFaceComponentStore.root
+        root: URL = AuraFaceComponentStore.root,
+        pinnedFiles: [AuraFaceComponentStore.PinnedFile] = AuraFaceComponentStore.pinnedFiles,
+        pinnedFileDownloader: PinnedFileDownloader? = nil
     ) throws {
         guard let publicKeyData, publicKeyData.count == 32 else {
             throw AuraFaceComponentError.invalidDescriptorSignature
@@ -328,10 +460,130 @@ actor AuraFaceComponentInstaller {
         self.io = io
         self.publicKeyData = publicKeyData
         self.root = root
+        self.pinnedFiles = pinnedFiles
+        self.pinnedFileDownloader = pinnedFileDownloader ?? Self.livePinnedFileDownloader
+    }
+
+    private init(
+        pinnedIO io: AuraFaceComponentIO,
+        root: URL,
+        pinnedFiles: [AuraFaceComponentStore.PinnedFile],
+        pinnedFileDownloader: @escaping PinnedFileDownloader
+    ) {
+        self.io = io
+        self.publicKeyData = nil
+        self.root = root
+        self.pinnedFiles = pinnedFiles
+        self.pinnedFileDownloader = pinnedFileDownloader
+    }
+
+    /// Creates an installer configured for the immutable Hugging Face pinned download path
+    /// (does not require an Ed25519 manifest key).
+    static func pinned(
+        io: AuraFaceComponentIO = .live,
+        root: URL = AuraFaceComponentStore.root,
+        pinnedFiles: [AuraFaceComponentStore.PinnedFile] = AuraFaceComponentStore.pinnedFiles,
+        pinnedFileDownloader: PinnedFileDownloader? = nil
+    ) -> AuraFaceComponentInstaller {
+        AuraFaceComponentInstaller(
+            pinnedIO: io,
+            root: root,
+            pinnedFiles: pinnedFiles,
+            pinnedFileDownloader: pinnedFileDownloader ?? Self.livePinnedFileDownloader
+        )
+    }
+
+    private static let livePinnedFileDownloader: PinnedFileDownloader = { artifact, directory, progress in
+        let service = WhisperModelDownloadService(
+            directory: directory,
+            maximumModelByteCount: AuraFaceComponentStore.maximumArchiveBytes
+        )
+        return try await service.download(artifact, progress: progress)
+    }
+
+    /// Downloads every pinned `.mlpackage` file from Hugging Face, verifies exact sizes and
+    /// SHA-256 digests, compiles the Core ML model locally, and atomically publishes `current`.
+    func downloadPinnedHuggingFaceAndInstall(
+        progress: (@Sendable (Double) -> Void)? = nil
+    ) async throws -> AuraFacePinnedInstallReceipt {
+        try Task.checkCancellation()
+        try io.createDirectory(root)
+        let downloadsDirectory = root.appendingPathComponent("Downloads", isDirectory: true)
+        let totalBytes = Double(max(pinnedFiles.reduce(Int64(0)) { $0 + $1.byteCount }, 1))
+        let downloadWeight = 0.95
+        var completedBytes: Int64 = 0
+        var downloadedFiles: [(AuraFaceComponentStore.PinnedFile, URL)] = []
+
+        progress?(0)
+        for file in pinnedFiles {
+            try Task.checkCancellation()
+            let base = Double(completedBytes)
+            let size = Double(file.byteCount)
+            let localURL = try await pinnedFileDownloader(file.artifact, downloadsDirectory) { fraction in
+                let clamped = min(max(fraction, 0), 1)
+                progress?((base + clamped * size) / totalBytes * downloadWeight)
+            }
+            downloadedFiles.append((file, localURL))
+            completedBytes += file.byteCount
+        }
+        progress?(downloadWeight)
+
+        let transaction = root.appendingPathComponent("staging-\(UUID().uuidString)", isDirectory: true)
+        try io.createDirectory(transaction)
+        defer { try? io.remove(transaction) }
+
+        let stagedPackage = transaction.appendingPathComponent(
+            AuraFaceComponentStore.packageDirectory,
+            isDirectory: true
+        )
+        for (file, sourceURL) in downloadedFiles {
+            try Task.checkCancellation()
+            let destination = stagedPackage.appendingPathComponent(file.relativePath)
+            try io.createDirectory(destination.deletingLastPathComponent())
+            let data = try io.read(sourceURL)
+            try io.write(data, destination)
+        }
+        try AuraFaceComponentStore.verifyPinnedPackage(at: stagedPackage, files: pinnedFiles, io: io)
+
+        let candidate = transaction.appendingPathComponent("candidate", isDirectory: true)
+        try io.createDirectory(candidate)
+        let compiled = candidate.appendingPathComponent(
+            AuraFaceComponentStore.compiledDirectory,
+            isDirectory: true
+        )
+        try io.compileModel(stagedPackage, compiled)
+        try Task.checkCancellation()
+
+        let receipt = AuraFacePinnedInstallReceipt(
+            schemaVersion: 1,
+            componentID: AuraFaceComponentStore.componentID,
+            modelVersion: CoreMLFaceEmbedder.modelVersion,
+            embeddingVersion: FaceRecognitionDefaults.embeddingVersion,
+            repository: AuraFaceComponentStore.huggingFaceRepository,
+            revision: AuraFaceComponentStore.huggingFaceRevision,
+            packageDirectory: AuraFaceComponentStore.packageDirectory,
+            packageFiles: Dictionary(uniqueKeysWithValues: pinnedFiles.map {
+                ($0.relativePath, AuraFaceDistributionDescriptor.PackageFile(byteCount: $0.byteCount, sha256: $0.sha256))
+            })
+        )
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        let receiptData = try encoder.encode(receipt)
+        try io.write(receiptData, candidate.appendingPathComponent(AuraFaceComponentStore.pinnedRevisionFile))
+
+        try commit(candidate: candidate)
+        if io.fileExists(downloadsDirectory) {
+            try? io.remove(downloadsDirectory)
+        }
+        progress?(1.0)
+        return receipt
     }
 
     func downloadAndInstall() async throws -> AuraFaceDistributionDescriptor {
         try Task.checkCancellation()
+        guard let publicKeyData else {
+            throw AuraFaceComponentError.invalidDescriptorSignature
+        }
         let descriptorPayload = try await fetch(AuraFaceComponentStore.descriptorURL)
         let signaturePayload = try await fetch(AuraFaceComponentStore.signatureURL)
         let descriptor = try AuraFaceComponentStore.verifySignedDescriptor(
@@ -353,6 +605,9 @@ actor AuraFaceComponentInstaller {
         archiveData: Data
     ) throws -> AuraFaceDistributionDescriptor {
         try Task.checkCancellation()
+        guard let publicKeyData else {
+            throw AuraFaceComponentError.invalidDescriptorSignature
+        }
         let descriptor = try AuraFaceComponentStore.verifySignedDescriptor(
             descriptorData,
             signatureData: signatureData,
@@ -397,8 +652,10 @@ actor AuraFaceComponentInstaller {
     func removeInstalledComponent() throws {
         let current = root.appendingPathComponent("current", isDirectory: true)
         let rollback = root.appendingPathComponent("rollback", isDirectory: true)
+        let downloads = root.appendingPathComponent("Downloads", isDirectory: true)
         if io.fileExists(current) { try io.remove(current) }
         if io.fileExists(rollback) { try io.remove(rollback) }
+        if io.fileExists(downloads) { try io.remove(downloads) }
     }
 
     private func fetch(_ url: URL) async throws -> AuraFaceHTTPPayload {
@@ -480,6 +737,22 @@ nonisolated struct AuraFaceComponentResolution: Equatable, Sendable {
                 modelURL: bundled
             )
         }
+        if let receipt = try? AuraFaceComponentStore.verifyInstalledPinnedDirectory(
+            AuraFaceComponentStore.current,
+            io: io
+        ) {
+            let compiled = AuraFaceComponentStore.current.appendingPathComponent(
+                AuraFaceComponentStore.compiledDirectory,
+                isDirectory: true
+            )
+            return AuraFaceComponentResolution(
+                snapshot: AuraFaceComponentSnapshot(
+                    availability: .ready(version: receipt.modelVersion),
+                    source: .downloaded
+                ),
+                modelURL: compiled
+            )
+        }
         if let publicKeyData,
            let descriptor = try? AuraFaceComponentStore.verifyInstalledDirectory(
                AuraFaceComponentStore.current,
@@ -538,28 +811,46 @@ final class AuraFaceComponentManager: ObservableObject {
     private let installerFactory: () throws -> AuraFaceComponentInstaller
     private let probeService: AuraFaceComponentProbeService
     private let modelPublisher: @MainActor @Sendable (URL?) -> Void
+    private let userDefaults: UserDefaults
+    private let allowsAutomaticDownload: Bool
     private var requestID = UUID()
     private var operationTask: Task<Void, Never>?
 
     init(
         installerFactory: @escaping () throws -> AuraFaceComponentInstaller = {
-            try AuraFaceComponentInstaller()
+            AuraFaceComponentInstaller.pinned()
         },
         initialSnapshot: AuraFaceComponentSnapshot? = nil,
         probeService: AuraFaceComponentProbeService = AuraFaceComponentProbeService(),
         modelPublisher: @escaping @MainActor @Sendable (URL?) -> Void = {
             CoreMLFaceEmbedder.shared.publishResolvedModelURL($0)
-        }
+        },
+        userDefaults: UserDefaults = AppDefaults.store,
+        allowsAutomaticDownload: Bool = !AppPaths.isTestProcess
     ) {
         self.installerFactory = installerFactory
         self.probeService = probeService
         self.modelPublisher = modelPublisher
+        self.userDefaults = userDefaults
+        self.allowsAutomaticDownload = allowsAutomaticDownload
         let snapshot = initialSnapshot ?? AuraFaceComponentResolution.checking.snapshot
         availability = snapshot.availability
         source = snapshot.source
         if initialSnapshot == nil {
             startProbe()
         }
+    }
+
+    var isDownloading: Bool {
+        if case .downloading = availability { return true }
+        return false
+    }
+
+    var downloadProgress: Double? {
+        if case .downloading(let progress) = availability {
+            return min(max(progress, 0), 1)
+        }
+        return nil
     }
 
     var canDownload: Bool {
@@ -583,6 +874,26 @@ final class AuraFaceComponentManager: ObservableObject {
         source = .none
         lastError = nil
         startProbe()
+    }
+
+    /// Starts a background download after first paint when the model is not yet installed and the
+    /// user has not explicitly removed it in Settings. Returns once the initial probe settles and
+    /// any download task has been launched (does not wait for the transfer to finish).
+    func startBackgroundDownloadIfNeeded() async {
+        guard allowsAutomaticDownload else { return }
+        if case .checking = availability {
+            await operationTask?.value
+        }
+        guard source == .none,
+              !userDefaults.bool(forKey: UserDefaultsKeys.auraFaceUserRemoved) else {
+            return
+        }
+        switch availability {
+        case .notInstalled, .offline:
+            startDownload(userInitiated: false)
+        case .checking, .downloading, .ready, .updateAvailable, .incompatible, .verificationFailed:
+            break
+        }
     }
 
     private func startProbe() {
@@ -614,6 +925,12 @@ final class AuraFaceComponentManager: ObservableObject {
 
     func downloadConfirmed() {
         guard canDownload else { return }
+        userDefaults.set(false, forKey: UserDefaultsKeys.auraFaceUserRemoved)
+        startDownload(userInitiated: true)
+    }
+
+    private func startDownload(userInitiated: Bool) {
+        guard canDownload else { return }
         operationTask?.cancel()
         let id = UUID()
         requestID = id
@@ -622,7 +939,20 @@ final class AuraFaceComponentManager: ObservableObject {
         operationTask = Task { [weak self, probeService] in
             do {
                 guard let self else { return }
-                _ = try await self.installerFactory().downloadAndInstall()
+                let installer = try self.installerFactory()
+                _ = try await installer.downloadPinnedHuggingFaceAndInstall { [weak self] fraction in
+                    Task { @MainActor [weak self] in
+                        guard let self, self.requestID == id else { return }
+                        let clamped = min(max(fraction, 0), 1)
+                        if case .downloading(let previous) = self.availability {
+                            let crossingCompilePhase = previous < 0.95 && clamped >= 0.95
+                            guard crossingCompilePhase || abs(clamped - previous) >= 0.01 || clamped >= 1 else {
+                                return
+                            }
+                        }
+                        self.availability = .downloading(progress: clamped)
+                    }
+                }
                 let resolution = try await probeService.resolve()
                 guard self.requestID == id, !Task.isCancelled else { return }
                 guard resolution.snapshot.source == .downloaded else {
@@ -633,15 +963,18 @@ final class AuraFaceComponentManager: ObservableObject {
                 // The reload itself no longer reads synchronously; load now so the deferred
                 // embedding-space migration runs right after the verified install, as before.
                 _ = KnownPeopleService.shared.loadDatabase()
+            } catch is CancellationError {
+                return
             } catch {
                 guard let self, self.requestID == id, !Task.isCancelled else { return }
-                self.lastError = error.localizedDescription
                 if let urlError = error as? URLError,
-                   [.notConnectedToInternet, .networkConnectionLost, .cannotFindHost, .cannotConnectToHost]
+                   [.notConnectedToInternet, .networkConnectionLost, .cannotFindHost, .cannotConnectToHost, .timedOut]
                     .contains(urlError.code) {
                     self.availability = .offline
+                    self.lastError = userInitiated ? error.localizedDescription : nil
                 } else {
                     self.availability = .verificationFailed
+                    self.lastError = error.localizedDescription
                 }
             }
         }
@@ -649,6 +982,7 @@ final class AuraFaceComponentManager: ObservableObject {
 
     func removeConfirmed() {
         guard canRemove else { return }
+        userDefaults.set(true, forKey: UserDefaultsKeys.auraFaceUserRemoved)
         operationTask?.cancel()
         let id = UUID()
         requestID = id
@@ -664,5 +998,10 @@ final class AuraFaceComponentManager: ObservableObject {
                 self.lastError = error.localizedDescription
             }
         }
+    }
+
+    /// Test helper to await the active probe/download/remove task deterministically.
+    func waitForCurrentOperation() async {
+        await operationTask?.value
     }
 }

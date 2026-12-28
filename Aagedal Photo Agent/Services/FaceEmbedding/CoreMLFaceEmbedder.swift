@@ -46,7 +46,11 @@ nonisolated enum FaceRecognitionModelAvailability: Equatable, Sendable {
         case .notInstalled:
             "AuraFace is not installed. Face scanning and recognition remain unavailable until the verified model is downloaded."
         case .downloading(let progress):
-            "Downloading and verifying AuraFace (\(Int(min(max(progress, 0), 1) * 100))%)."
+            if progress >= 0.95 && progress < 1.0 {
+                "Preparing and compiling AuraFace on this Mac…"
+            } else {
+                "Downloading and verifying AuraFace (\(Int(min(max(progress, 0), 1) * 100))%)."
+            }
         case .ready(let version):
             "AuraFace \(version) is installed and runs only on this Mac."
         case .updateAvailable(let installedVersion, let availableVersion):
@@ -61,7 +65,7 @@ nonisolated enum FaceRecognitionModelAvailability: Equatable, Sendable {
     }
 
     static let downloadExplanation =
-        "AuraFace is approximately 125 MB. It is downloaded from aagedal.me, verified before installation, used only on this Mac, works offline after installation, and can be removed later in Settings."
+        "AuraFace is approximately 131 MB. It is downloaded from Hugging Face (taagedal/auraface-r100-coreml), verified with SHA-256 before installation, used only on this Mac, works offline after installation, and can be removed later in Settings."
 
     /// Exact copy release operators can use when intentionally shipping without the optional model.
     static let releaseNotesDisclosure =

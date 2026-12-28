@@ -973,8 +973,10 @@ struct FaceEmbeddingTests {
         #expect(update.isAvailable)
         #expect(unavailable.allSatisfy { !$0.isAvailable })
         #expect(FaceRecognitionModelAvailability.downloading(progress: 1.5).detail.contains("100%"))
+        #expect(FaceRecognitionModelAvailability.downloading(progress: 0.96).detail.contains("compiling"))
         #expect(FaceRecognitionModelAvailability.checking.detail.contains("Checking"))
-        #expect(FaceRecognitionModelAvailability.downloadExplanation.contains("125 MB"))
+        #expect(FaceRecognitionModelAvailability.downloadExplanation.contains("131 MB"))
+        #expect(FaceRecognitionModelAvailability.downloadExplanation.contains("Hugging Face"))
         #expect(FaceRecognitionModelAvailability.downloadExplanation.contains("only on this Mac"))
         #expect(FaceRecognitionModelAvailability.downloadExplanation.contains("works offline"))
     }
@@ -1456,6 +1458,196 @@ struct FaceEmbeddingTests {
         #expect(manager.availability == .notInstalled)
         #expect(manager.source == .none)
         #expect(published.urls == [nil])
+    }
+
+    @Test("Pinned Hugging Face AuraFace catalog pins immutable commit and exact files")
+    func auraFacePinnedHuggingFaceCatalog() {
+        #expect(AuraFaceComponentStore.huggingFaceRepository == "taagedal/auraface-r100-coreml")
+        #expect(AuraFaceComponentStore.huggingFaceRevision.count == 40)
+        #expect(Set(AuraFaceComponentStore.pinnedFiles.map(\.relativePath)) == AuraFaceComponentStore.expectedPackageFiles)
+        for file in AuraFaceComponentStore.pinnedFiles {
+            let artifact = file.artifact
+            #expect(artifact.url.absoluteString == "https://huggingface.co/\(AuraFaceComponentStore.huggingFaceRepository)/resolve/\(AuraFaceComponentStore.huggingFaceRevision)/AuraFaceR100.mlpackage/\(file.relativePath)")
+            #expect(artifact.byteCount == file.byteCount)
+            #expect(artifact.sha256 == file.sha256)
+        }
+    }
+
+    @Test("Pinned Hugging Face installer verifies SHA-256, compiles, and rejects tampered files")
+    func auraFacePinnedHuggingFaceInstallAndCorruptionRejection() async throws {
+        let root = try temporaryAuraFaceRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let payloads: [String: Data] = [
+            "Manifest.json": Data("{\"schema\":1}".utf8),
+            "Data/com.apple.CoreML/model.mlmodel": Data("fake-model-graph".utf8),
+            "Data/com.apple.CoreML/weights/weight.bin": Data("fake-model-weights".utf8),
+        ]
+        let pinnedFiles = payloads.keys.sorted().enumerated().map { idx, relative -> AuraFaceComponentStore.PinnedFile in
+            let data = payloads[relative]!
+            return AuraFaceComponentStore.PinnedFile(
+                id: "test-auraface-\(idx)",
+                title: relative,
+                relativePath: relative,
+                byteCount: Int64(data.count),
+                sha256: Data(SHA256.hash(data: data)).lowercaseHexString
+            )
+        }
+
+        var io = AuraFaceComponentIO.live
+        io.compileModel = { _, destination in
+            try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: true)
+        }
+
+        let installer = AuraFaceComponentInstaller.pinned(
+            io: io,
+            root: root,
+            pinnedFiles: pinnedFiles,
+            pinnedFileDownloader: { artifact, directory, progress in
+                try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+                let match = try #require(pinnedFiles.first(where: { $0.id == artifact.id }))
+                let dest = directory.appendingPathComponent(artifact.fileName ?? "\(artifact.id).bin")
+                try payloads[match.relativePath]!.write(to: dest)
+                progress(1.0)
+                return dest
+            }
+        )
+
+        let receipt = try await installer.downloadPinnedHuggingFaceAndInstall()
+        #expect(receipt.repository == AuraFaceComponentStore.huggingFaceRepository)
+        #expect(receipt.revision == AuraFaceComponentStore.huggingFaceRevision)
+        #expect(FileManager.default.fileExists(atPath: root.appendingPathComponent("current/AuraFaceR100.mlmodelc").path))
+        #expect(FileManager.default.fileExists(atPath: root.appendingPathComponent("current/pinned-revision.json").path))
+        #expect(!FileManager.default.fileExists(atPath: root.appendingPathComponent("Downloads").path))
+
+        // Corrupt file must be rejected before compilation and leave prior current intact.
+        let corruptRoot = try temporaryAuraFaceRoot()
+        defer { try? FileManager.default.removeItem(at: corruptRoot) }
+        var corruptIO = AuraFaceComponentIO.live
+        corruptIO.compileModel = { _, _ in
+            Issue.record("Corrupt Hugging Face download must not reach Core ML compilation")
+        }
+        let corruptInstaller = AuraFaceComponentInstaller.pinned(
+            io: corruptIO,
+            root: corruptRoot,
+            pinnedFiles: pinnedFiles,
+            pinnedFileDownloader: { artifact, directory, progress in
+                try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+                let match = try #require(pinnedFiles.first(where: { $0.id == artifact.id }))
+                let dest = directory.appendingPathComponent(artifact.fileName ?? "\(artifact.id).bin")
+                var bytes = payloads[match.relativePath]!
+                if match.relativePath == "Manifest.json" {
+                    bytes[0] ^= 0xFF
+                }
+                try bytes.write(to: dest)
+                progress(1.0)
+                return dest
+            }
+        )
+        await #expect(throws: AuraFaceComponentError.packageHashMismatch("Manifest.json")) {
+            _ = try await corruptInstaller.downloadPinnedHuggingFaceAndInstall()
+        }
+        #expect(!FileManager.default.fileExists(atPath: corruptRoot.appendingPathComponent("current").path))
+    }
+
+    @Test @MainActor
+    func auraFaceBackgroundAutoDownloadRespectsUserRemovalAndManualRetry() async throws {
+        let suiteName = "AuraFaceAutoDownloadTests-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let root = try temporaryAuraFaceRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let compiledURL = root.appendingPathComponent("current/AuraFaceR100.mlmodelc", isDirectory: true)
+        let downloadLock = NSLock()
+        nonisolated(unsafe) var downloadedFileCount = 0
+        var io = AuraFaceComponentIO.live
+        io.compileModel = { _, destination in
+            try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: true)
+        }
+        let payloads: [String: Data] = [
+            "Manifest.json": Data("{\"schema\":1}".utf8),
+            "Data/com.apple.CoreML/model.mlmodel": Data("fake-model-graph".utf8),
+            "Data/com.apple.CoreML/weights/weight.bin": Data("fake-model-weights".utf8),
+        ]
+        let pinnedFiles = payloads.keys.sorted().enumerated().map { idx, relative -> AuraFaceComponentStore.PinnedFile in
+            let data = payloads[relative]!
+            return AuraFaceComponentStore.PinnedFile(
+                id: "auto-auraface-\(idx)",
+                title: relative,
+                relativePath: relative,
+                byteCount: Int64(data.count),
+                sha256: Data(SHA256.hash(data: data)).lowercaseHexString
+            )
+        }
+
+        let probeService = AuraFaceComponentProbeService {
+            if FileManager.default.fileExists(atPath: compiledURL.path) {
+                return AuraFaceComponentResolution(
+                    snapshot: AuraFaceComponentSnapshot(
+                        availability: .ready(version: CoreMLFaceEmbedder.modelVersion),
+                        source: .downloaded
+                    ),
+                    modelURL: compiledURL
+                )
+            }
+            return AuraFaceComponentResolution(
+                snapshot: AuraFaceComponentSnapshot(availability: .notInstalled, source: .none),
+                modelURL: nil
+            )
+        }
+        let published = AuraFacePublishedURLProbe()
+        let manager = AuraFaceComponentManager(
+            installerFactory: {
+                AuraFaceComponentInstaller.pinned(
+                    io: io,
+                    root: root,
+                    pinnedFiles: pinnedFiles,
+                    pinnedFileDownloader: { artifact, directory, progress in
+                        downloadLock.withLock { downloadedFileCount += 1 }
+                        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+                        let match = try #require(pinnedFiles.first(where: { $0.id == artifact.id }))
+                        let dest = directory.appendingPathComponent(artifact.fileName ?? "\(artifact.id).bin")
+                        try payloads[match.relativePath]!.write(to: dest)
+                        progress(1.0)
+                        return dest
+                    }
+                )
+            },
+            probeService: probeService,
+            modelPublisher: published.record,
+            userDefaults: defaults,
+            allowsAutomaticDownload: true
+        )
+
+        // First launch: automatically downloads all 3 pinned files and publishes the compiled model.
+        await manager.startBackgroundDownloadIfNeeded()
+        await manager.waitForCurrentOperation()
+        #expect(downloadLock.withLock { downloadedFileCount } == 3)
+        #expect(manager.source == .downloaded)
+        #expect(manager.availability.isAvailable)
+        #expect(published.urls.last == compiledURL)
+
+        // Explicit removal sets opt-out flag so subsequent launches do not auto-redownload.
+        manager.removeConfirmed()
+        await manager.waitForCurrentOperation()
+        #expect(manager.source == .none)
+        #expect(manager.availability == .notInstalled)
+        #expect(defaults.bool(forKey: UserDefaultsKeys.auraFaceUserRemoved))
+
+        await manager.startBackgroundDownloadIfNeeded()
+        await manager.waitForCurrentOperation()
+        #expect(downloadLock.withLock { downloadedFileCount } == 3)
+        #expect(manager.availability == .notInstalled)
+
+        // Manual download clears the opt-out flag and reinstalls cleanly.
+        manager.downloadConfirmed()
+        await manager.waitForCurrentOperation()
+        #expect(downloadLock.withLock { downloadedFileCount } == 6)
+        #expect(manager.source == .downloaded)
+        #expect(manager.availability.isAvailable)
+        #expect(!defaults.bool(forKey: UserDefaultsKeys.auraFaceUserRemoved))
     }
 
     @Test @MainActor

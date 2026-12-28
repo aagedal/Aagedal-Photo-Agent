@@ -52,28 +52,6 @@ jobs:
           sw_vers
           xcodebuild -version
 
-      # Main now requires the ignored AuraFace package in every app build.
-      # Reproduce its reviewed bytes from the immutable source instead of skipping
-      # model validation or depending on a developer's local checkout.
-      - name: Install pinned model reproduction tools
-        run: |
-          python3 -m venv "$RUNNER_TEMP/model-tools"
-          "$RUNNER_TEMP/model-tools/bin/pip" install uv==0.11.19 huggingface_hub==1.27.0
-          echo "$RUNNER_TEMP/model-tools/bin" >> "$GITHUB_PATH"
-
-      - name: Reproduce and verify required AuraFace model
-        run: |
-          set -o pipefail
-          {
-            python3 scripts/fetch_auraface_source.py fetch
-            uv sync --frozen --project scripts/auraface
-            PYTHONHASHSEED=0 uv run --frozen --project scripts/auraface \
-              python scripts/build_auraface_coreml.py reproduce
-            ditto build/auraface/AuraFaceR100.mlpackage \
-              'Aagedal Photo Agent/Resources/Models/AuraFaceR100.mlpackage'
-            python3 -B scripts/build_auraface_coreml.py verify
-          } | tee "$RUNNER_TEMP/model-reproduction.log"
-
       - name: Prepare pinned private web downloader runtime
         run: |
           python3 scripts/web_downloads/fetch_python.py
@@ -137,6 +115,5 @@ jobs:
           retention-days: 14
           path: |
             ${{ runner.temp }}/AagedalPhotoAgentTests.xcresult
-            ${{ runner.temp }}/model-reproduction.log
             ${{ runner.temp }}/build-for-testing.log
             ${{ runner.temp }}/test-without-building.log

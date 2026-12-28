@@ -288,6 +288,7 @@ nonisolated enum SettingsDestination: Equatable, Sendable {
     case structuredPersonShown(StructuredEditorNavigationRequest?)
     case structuredKeywords(listID: String?, request: StructuredEditorNavigationRequest?)
     case approvedKeywords
+    case faceRecognition
     case transcription
     case descriptionAssistant
     case descriptionModels
