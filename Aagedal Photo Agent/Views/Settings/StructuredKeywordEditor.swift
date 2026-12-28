@@ -1320,7 +1320,9 @@ struct StructuredKeywordEditor: View {
         panel.canChooseDirectories = false
         panel.allowsMultipleSelection = false
         panel.allowedContentTypes = [.plainText]
-        panel.message = "Choose a PhotoMechanic structured keywords file (.txt)"
+        panel.message = supportsTitles
+            ? "Choose a Person Names file (.txt)"
+            : "Choose a PhotoMechanic structured keywords file (.txt)"
         guard panel.runModal() == .OK, let url = panel.url else { return }
 
         importTask?.cancel()
