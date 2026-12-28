@@ -53,8 +53,6 @@ die()  { printf '\033[1;31m✗ %s\033[0m\n' "$*" >&2; exit 1; }
 # packaging work. Remote CI validates committed declarations, but it cannot
 # prove that a required local binary is still present and unmodified here.
 say "Verifying bundled release artifacts"
-[ -d 'Aagedal Photo Agent/Resources/Models/AuraFaceR100.mlpackage' ] \
-  || die "The release-only AuraFace model package is missing; reproduce and review it before releasing."
 python3 -B scripts/ci/validate_bundled_components.py \
   || die "Bundled component validation failed; restore or rebuild the declared artifacts before releasing."
 ok "Bundled release artifacts match their pinned manifest"
@@ -482,11 +480,11 @@ python3 -B scripts/write_whisper_runtime_descriptor.py --verify \
   || die "Exported app's whisper-runtime.json does not match its signed FFmpeg or Silero VAD model."
 ok "Whisper runtime descriptor matches the signed FFmpeg and Silero VAD model"
 
-# AuraFace is delivered with the app. Assert the exported or reused app contains
-# the compiled model and its reviewed weights before notarizing or advertising it.
-python3 -B scripts/ci/validate_model_bundle.py "$APP" > "$OUTPUT_DIR/model-bundle.json" \
-  || die "Exported app is missing the reviewed bundled AuraFace model."
-ok "AuraFace is included in the app bundle"
+# AuraFace is downloaded from Hugging Face on first launch instead of bundled.
+# Assert the exported or reused app does not accidentally carry the ~131 MB model payload.
+python3 -B scripts/ci/validate_model_omission.py "$APP" > "$OUTPUT_DIR/model-omission.json" \
+  || die "Exported app unexpectedly bundles an AuraFace model payload."
+ok "AuraFace model is omitted from the app bundle (downloaded on first launch)"
 
 # ─── 8. Notarize the app, then staple ─────────────────────────────────────────
 if xcrun stapler validate "$APP" >/dev/null 2>&1; then

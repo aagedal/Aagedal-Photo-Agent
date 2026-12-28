@@ -672,6 +672,7 @@ struct SettingsView: View {
         case .approvedKeywords:
             keywordsSubtab = .approved
             showDestination(.keywordLists)
+        case .faceRecognition: showDestination(.faceRecognition)
         case .transcription: showDestination(.transcription)
         case .descriptionAssistant: showDestination(.descriptionAssistant)
         case .descriptionModels: showDestination(.descriptionModels)

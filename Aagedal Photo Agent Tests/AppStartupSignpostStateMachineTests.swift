@@ -274,7 +274,8 @@ struct AppStartupWorkCoordinatorTests {
             migrateKnownPeople: { events.append("known people migration") },
             startCloudWatchers: { events.append("cloud watchers") },
             startPortableServices: { events.append("portable services") },
-            refreshC2PATrustList: { events.append("trust list") }
+            refreshC2PATrustList: { events.append("trust list") },
+            ensureAuraFaceModelInstalled: { events.append("auraface model") }
         ))
 
         #expect(coordinator.state == .idle)
@@ -291,6 +292,7 @@ struct AppStartupWorkCoordinatorTests {
             "cloud watchers",
             "portable services",
             "trust list",
+            "auraface model",
         ])
     }
 

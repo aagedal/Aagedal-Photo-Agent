@@ -44,6 +44,7 @@ nonisolated enum UserDefaultsKeys {
     // read, written, or synced.
     static let faceClothingClusteringThreshold = "faceClothingClusteringThreshold"
     static let faceRecognitionMode = "faceRecognitionMode"
+    static let auraFaceUserRemoved = "auraFaceUserRemoved"
     static let faceFaceWeight = "faceFaceWeight"
     static let faceClusteringAlgorithm = "faceClusteringAlgorithm"
     static let faceQualityGateThreshold = "faceQualityGateThreshold"

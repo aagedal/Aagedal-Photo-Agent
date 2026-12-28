@@ -4,6 +4,7 @@ import UniformTypeIdentifiers
 struct FaceBarView: View {
     @Bindable var viewModel: FaceRecognitionViewModel
     @ObservedObject private var auraFaceComponent = AuraFaceComponentManager.shared
+    @Environment(\.openSettingsDestination) private var openSettingsDestination
     let folderURL: URL?
     var hasImages: Bool = true
     /// Read lazily (only by actions) so the bar does not depend on every row edit.
@@ -108,6 +109,24 @@ struct FaceBarView: View {
         }
     }
 
+    /// Effective model availability for UI presentation: preserves explicit test/viewModel
+    /// readiness while surfacing rich download progress and offline states from the component manager.
+    private var effectiveModelAvailability: FaceRecognitionModelAvailability {
+        let modelAvailability = viewModel.faceModelAvailability
+        if modelAvailability.isAvailable {
+            return modelAvailability
+        }
+        if auraFaceComponent.source == .none {
+            switch auraFaceComponent.availability {
+            case .downloading, .offline, .verificationFailed, .notInstalled, .checking:
+                return auraFaceComponent.availability
+            case .ready, .updateAvailable, .incompatible:
+                break
+            }
+        }
+        return modelAvailability
+    }
+
     private var collapsedBar: some View {
         Button {
             setCollapsed(false)
@@ -115,6 +134,16 @@ struct FaceBarView: View {
             HStack(spacing: 5) {
                 Image(systemName: "chevron.down")
                 Text("Faces")
+                if case .downloading(let progress) = effectiveModelAvailability {
+                    let clamped = min(max(progress, 0), 1)
+                    ProgressView()
+                        .controlSize(.mini)
+                    Text(clamped >= 0.95
+                         ? "Preparing face model…"
+                         : "Downloading face model (\(Int(clamped * 100))%)")
+                        .foregroundStyle(.secondary)
+                        .monospacedDigit()
+                }
             }
             .font(.system(size: 10))
             .foregroundStyle(isHoveringCollapsedBar ? Color.accentColor : Color.secondary)
@@ -200,6 +229,14 @@ struct FaceBarView: View {
                 let editingPaused = viewModel.faceEditingPausedForScan(folderURL: folderURL)
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 4) {
+                        if !effectiveModelAvailability.isAvailable {
+                            faceBarModelNotice
+                            if !namedGroups.isEmpty || !unnamedGroups.isEmpty || (editingPaused && !viewModel.scanningGroups.isEmpty) {
+                                Divider()
+                                    .frame(height: 52)
+                                    .padding(.horizontal, 4)
+                            }
+                        }
                         if editingPaused {
                             // Exclusive scan: show intermediate groups (non-interactive)
                             ForEach(viewModel.scanningGroups) { group in
@@ -497,7 +534,7 @@ struct FaceBarView: View {
     @ViewBuilder
     private var scanButton: some View {
         Group {
-            if !viewModel.faceModelAvailability.isAvailable {
+            if !effectiveModelAvailability.isAvailable {
                 unavailableModelState
             } else if isScanningCurrentFolder {
                 scanningButton
@@ -511,28 +548,179 @@ struct FaceBarView: View {
         }
     }
 
-    /// The optional model can be deliberately omitted from a package. Keep that decision visible
-    /// in the primary face workflow instead of allowing every photo to fail as an ordinary scan.
+    /// Surface live download progress or a direct download action when AuraFace isn't installed yet.
+    @ViewBuilder
     private var unavailableModelState: some View {
-        VStack(spacing: 2) {
-            if case .checking = viewModel.faceModelAvailability {
+        switch effectiveModelAvailability {
+        case .checking:
+            VStack(spacing: 2) {
                 ProgressView()
                     .controlSize(.small)
                 Text("Checking")
                     .font(.system(size: 9))
-            } else {
-                Image(systemName: "person.crop.circle.badge.exclamationmark")
-                    .font(.system(size: 20))
-                    .foregroundStyle(.orange)
-                Text("Unavailable")
+            }
+            .frame(width: 64, height: 56)
+            .help(effectiveModelAvailability.detail)
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel(effectiveModelAvailability.title)
+            .accessibilityValue(effectiveModelAvailability.detail)
+
+        case .downloading(let progress):
+            let clamped = min(max(progress, 0), 1)
+            VStack(spacing: 3) {
+                ProgressView(value: clamped, total: 1)
+                    .controlSize(.small)
+                    .frame(width: 44)
+                Text(clamped >= 0.95 ? "Preparing" : "\(Int(clamped * 100))%")
                     .font(.system(size: 9))
+                    .foregroundStyle(.secondary)
+                    .monospacedDigit()
+            }
+            .frame(width: 64, height: 56)
+            .help(effectiveModelAvailability.detail)
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel("Downloading face recognition model")
+            .accessibilityValue(effectiveModelAvailability.detail)
+
+        default:
+            if auraFaceComponent.canDownload {
+                Button {
+                    auraFaceComponent.downloadConfirmed()
+                } label: {
+                    VStack(spacing: 2) {
+                        Image(systemName: "arrow.down.circle")
+                            .font(.system(size: 19))
+                            .foregroundStyle(.orange)
+                        Text("Download")
+                            .font(.system(size: 9))
+                    }
+                    .frame(width: 64, height: 56)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help("Download the AuraFace face recognition model (~131 MB from Hugging Face).")
+                .accessibilityLabel("Download AuraFace model")
+                .accessibilityHint(effectiveModelAvailability.detail)
+            } else {
+                VStack(spacing: 2) {
+                    Image(systemName: "person.crop.circle.badge.exclamationmark")
+                        .font(.system(size: 20))
+                        .foregroundStyle(.orange)
+                    Text("Unavailable")
+                        .font(.system(size: 9))
+                }
+                .frame(width: 64, height: 56)
+                .help(effectiveModelAvailability.detail)
+                .accessibilityElement(children: .combine)
+                .accessibilityLabel(effectiveModelAvailability.title)
+                .accessibilityValue(effectiveModelAvailability.detail)
             }
         }
-        .frame(width: 64, height: 56)
-        .help(viewModel.faceModelAvailability.detail)
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel(viewModel.faceModelAvailability.title)
-        .accessibilityValue(viewModel.faceModelAvailability.detail)
+    }
+
+    /// Clear inline status banner in the face group bar while AuraFace is downloading or missing.
+    @ViewBuilder
+    private var faceBarModelNotice: some View {
+        switch effectiveModelAvailability {
+        case .checking:
+            HStack(spacing: 8) {
+                ProgressView()
+                    .controlSize(.small)
+                Text("Checking face recognition model…")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 8)
+            .accessibilityIdentifier("faceBar.modelCheckingNotice")
+
+        case .downloading(let progress):
+            let clamped = min(max(progress, 0), 1)
+            HStack(spacing: 10) {
+                Image(systemName: "arrow.down.circle")
+                    .font(.callout)
+                    .foregroundStyle(Color.accentColor)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(clamped >= 0.95
+                         ? "Preparing face recognition model…"
+                         : "Downloading face recognition model (\(Int(clamped * 100))%)")
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(.primary)
+                        .monospacedDigit()
+                    ProgressView(value: clamped, total: 1)
+                        .controlSize(.small)
+                        .frame(width: 170)
+                }
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 8)
+            .background(.quaternary.opacity(0.45), in: RoundedRectangle(cornerRadius: 6))
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel("Downloading face recognition model")
+            .accessibilityValue(effectiveModelAvailability.detail)
+            .accessibilityIdentifier("faceBar.modelDownloadingNotice")
+
+        default:
+            HStack(spacing: 10) {
+                Image(systemName: effectiveModelAvailability == .offline
+                      ? "icloud.slash"
+                      : "person.crop.circle.badge.exclamationmark")
+                    .font(.callout)
+                    .foregroundStyle(.orange)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(faceModelMissingTitle)
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(.primary)
+                    Text(faceModelMissingSubtitle)
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(2)
+                }
+                if auraFaceComponent.canDownload {
+                    Button(effectiveModelAvailability == .notInstalled ? "Download" : "Retry") {
+                        auraFaceComponent.downloadConfirmed()
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
+                    .accessibilityIdentifier("faceBar.downloadModel")
+                }
+                if let openSettingsDestination {
+                    Button("Settings…") {
+                        openSettingsDestination(.faceRecognition)
+                    }
+                    .buttonStyle(.link)
+                    .font(.caption)
+                    .accessibilityIdentifier("faceBar.openFaceSettings")
+                }
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 7)
+            .background(Color.orange.opacity(0.08), in: RoundedRectangle(cornerRadius: 6))
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("faceBar.modelMissingNotice")
+        }
+    }
+
+    private var faceModelMissingTitle: String {
+        switch effectiveModelAvailability {
+        case .offline:
+            "Face recognition model not downloaded (offline)"
+        case .verificationFailed:
+            "Face recognition model download failed"
+        default:
+            "Face recognition model isn't downloaded yet"
+        }
+    }
+
+    private var faceModelMissingSubtitle: String {
+        switch effectiveModelAvailability {
+        case .offline:
+            "Connect to the internet to download AuraFace (~131 MB) and enable face scanning."
+        case .verificationFailed:
+            auraFaceComponent.lastError ?? "The downloaded AuraFace model could not be verified."
+        default:
+            "Download AuraFace (~131 MB from Hugging Face) to scan and match faces on this Mac."
+        }
     }
 
     /// Scanning in progress — click to cancel.
