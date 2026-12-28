@@ -109,7 +109,7 @@ final class AIMaskSelectionCoordinator {
         },
         prewarmer: @escaping Prewarmer = { image, target in
             guard AIMaskEngine.effective(for: target) == .sam21 else { return }
-            await Task.detached(priority: .utility) {
+            await Task.detached(priority: .userInitiated) {
                 AIMaskGenerator.prewarmSAM(for: image, target: target)
             }.value
         }
@@ -207,13 +207,19 @@ final class AIMaskSelectionCoordinator {
         selectionSize = size
     }
 
-    /// Starts analysing `source` for the current target in the background.
-    func prewarm(_ source: CIImage, imageURL: URL) {
+    /// Starts analysing `source` for the current target in the background. Passing a short
+    /// `delay` avoids loading SAM 2.1 Large on the Neural Engine before the user picks a
+    /// one-click Subject/Sky/Background mask instead.
+    func prewarm(_ source: CIImage, imageURL: URL, delay: Duration = .zero) {
         guard activeImageURL == imageURL else { return }
         let target = target
         let prewarmer = prewarmer
         prewarmTask?.cancel()
         prewarmTask = Task {
+            if delay > .zero {
+                try? await Task.sleep(for: delay)
+                guard !Task.isCancelled else { return }
+            }
             await prewarmer(source, target)
         }
     }
@@ -274,6 +280,8 @@ final class AIMaskSelectionCoordinator {
         onGenerated: @escaping @MainActor (GeneratedAIMask, UUID?) -> Void
     ) -> Bool {
         guard oneClickTarget.isOneClick, !isGenerating, activeImageURL == imageURL else { return false }
+        prewarmTask?.cancel()
+        prewarmTask = nil
         clearPreview()
         isSelecting = false
         refiningMaskID = nil

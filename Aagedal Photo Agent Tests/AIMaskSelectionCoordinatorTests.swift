@@ -326,6 +326,38 @@ struct AIMaskSelectionCoordinatorTests {
         #expect(refined[row + 22] - refined[row + 26] > 0.55)
     }
 
+    @Test("Fast subsampled Oklab Guided Filter sharpens full-resolution edges above 128px")
+    func fastSubsampledGuidedFilterSnapsToEdge() {
+        let width = 160
+        let height = 96
+        var guideRGBA = [UInt8](repeating: 0, count: width * height * 4)
+        var coarseMask = [Float](repeating: 0, count: width * height)
+        for y in 0..<height {
+            for x in 0..<width {
+                let idx = y * width + x
+                let base = idx * 4
+                if x < 80 {
+                    guideRGBA[base] = 110; guideRGBA[base + 1] = 180; guideRGBA[base + 2] = 245; guideRGBA[base + 3] = 255
+                } else {
+                    guideRGBA[base] = 30; guideRGBA[base + 1] = 45; guideRGBA[base + 2] = 25; guideRGBA[base + 3] = 255
+                }
+                coarseMask[idx] = min(max(Float(92 - x) / 24.0, 0), 1)
+            }
+        }
+        let refined = AIMaskGuidedFilter.refine(
+            mask: coarseMask,
+            guideRGBA: guideRGBA,
+            width: width,
+            height: height,
+            radius: 8,
+            epsilon: 1.5e-4
+        )
+        let row = 48 * width
+        #expect(refined[row + 79] - refined[row + 80] > (coarseMask[row + 79] - coarseMask[row + 80]) * 6)
+        #expect(refined[row + 76] > coarseMask[row + 76] + 0.08)
+        #expect(refined[row + 84] < coarseMask[row + 84] - 0.07)
+    }
+
     @Test("SkySeg score normalization rejects sky-free scenes and preserves sky contrast")
     func skyScoreNormalization() throws {
         let noSky = [Float](repeating: 0.08, count: 16)

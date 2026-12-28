@@ -159,6 +159,10 @@ nonisolated enum SAM2ModelStore {
         for file in files {
             try? await service.remove(file.artifact)
         }
+        // Warm up Core ML's Neural Engine compilation cache during install rather than on the first click.
+        let encoderConfig = MLModelConfiguration()
+        encoderConfig.computeUnits = .all
+        _ = try? MLModel(contentsOf: compiledModelURL(.imageEncoder), configuration: encoderConfig)
         progress(1)
     }
 

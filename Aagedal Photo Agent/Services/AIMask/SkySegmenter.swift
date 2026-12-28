@@ -15,7 +15,6 @@ nonisolated final class SkySegmenter: @unchecked Sendable {
     private var model: MLModel?
     private weak var cachedImage: CIImage?
     private var cachedProbability: [Float]?
-    private let context = CIContext(options: [.cacheIntermediates: false])
     private var pressureRegistration: ImageMemoryCoordinator.Registration?
 
     private init(memoryCoordinator: ImageMemoryCoordinator = .shared) {
@@ -42,8 +41,7 @@ nonisolated final class SkySegmenter: @unchecked Sendable {
             let model = try loadedModel()
             let inputTensor = try AIMaskImageTensor.renderImageNetNormalizedNCHW(
                 from: image,
-                side: Self.inputSide,
-                context: context
+                side: Self.inputSide
             )
             let output = try model.prediction(from: MLDictionaryFeatureProvider(dictionary: [
                 "image": MLFeatureValue(multiArray: inputTensor),

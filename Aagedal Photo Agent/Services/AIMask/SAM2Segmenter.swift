@@ -66,7 +66,6 @@ nonisolated final class SAM2Segmenter: @unchecked Sendable {
     /// different object) misses and re-encodes.
     private weak var encodedImage: CIImage?
     private var encoding: MLFeatureProvider?
-    private let context = CIContext(options: [.cacheIntermediates: false])
     private var pressureRegistration: ImageMemoryCoordinator.Registration?
 
     private init(memoryCoordinator: ImageMemoryCoordinator = .shared) {
@@ -220,7 +219,7 @@ nonisolated final class SAM2Segmenter: @unchecked Sendable {
             &pixelBuffer
         )
         guard let pixelBuffer else { throw AIMaskGeneratorError.couldNotGenerateMask }
-        context.render(
+        AIMaskImageTensor.sharedContext.render(
             stretched,
             to: pixelBuffer,
             bounds: CGRect(x: 0, y: 0, width: side, height: side),

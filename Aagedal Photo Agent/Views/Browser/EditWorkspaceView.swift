@@ -7395,6 +7395,7 @@ struct EditWorkspaceView: View {
                     }
                 }
                 .pickerStyle(.segmented)
+                .labelsHidden()
                 .disabled(isGeneratingAIMask)
                 .help("SAM proposes a part, a larger part and the whole of what you click. Auto keeps its best guess; Small, Medium and Large pick by area.")
             }
@@ -7467,7 +7468,7 @@ struct EditWorkspaceView: View {
         case .sky:
             return aiMaskModels.isInstalled(.sky)
                 ? "Select the sky in one click (SkySeg + Guided Filter)"
-                : "Requires the Sky model (download in Settings › Develop Sliders)"
+                : "Requires the Sky model (download in Settings › Develop › Masking Models)"
         default:
             return target.title
         }
@@ -7478,15 +7479,15 @@ struct EditWorkspaceView: View {
         case .subject, .background:
             return aiMaskModels.isInstalled(.subject)
                 ? "Using BiRefNet Lite 1024 for high-resolution subject and hair edges."
-                : "Using Apple Vision. Download BiRefNet Lite in Settings › Develop Sliders for finer hair and edges."
+                : "Using Apple Vision. Download BiRefNet Lite in Settings › Develop › Masking Models for finer hair and edges."
         case .sky:
             return aiMaskModels.isInstalled(.sky)
                 ? "Using SkySeg with Oklab color-guided edge refinement."
-                : "Download the Sky model in Settings › Develop Sliders to enable one-click Sky masking."
+                : "Download the Sky model in Settings › Develop › Masking Models to enable one-click Sky masking."
         case .object, .automatic:
             return aiMaskModels.isInstalled(.object)
                 ? "Using SAM 2.1 Large with color-guided edges. Click or drag a box around any object."
-                : "Using Apple Vision. Download SAM 2.1 Large in Settings › Develop Sliders for click/box object selection."
+                : "Using Apple Vision. Download SAM 2.1 Large in Settings › Develop › Masking Models for click/box object selection."
         case .person:
             return "Using Apple Vision's dedicated person-instance model."
         case .face:
@@ -9655,7 +9656,8 @@ struct EditWorkspaceView: View {
             resetsTarget: maskID == nil && nextTarget == nil,
             target: nextTarget
         ) else { return }
-        prewarmAIMaskSelection()
+        let delay: Duration = (maskID == nil && overrideTarget == nil) ? .milliseconds(250) : .zero
+        prewarmAIMaskSelection(delay: delay)
         syncMaskOverlayTarget()
     }
 
@@ -9687,13 +9689,13 @@ struct EditWorkspaceView: View {
         maskInteraction.beginExclusiveSelection()
         whiteBalanceSession.deactivatePicker()
         guard aiMaskSelection.beginRefinement(of: maskID, mode: mode) else { return }
-        prewarmAIMaskSelection()
+        prewarmAIMaskSelection(delay: .zero)
         syncMaskOverlayTarget()
     }
 
-    private func prewarmAIMaskSelection() {
+    private func prewarmAIMaskSelection(delay: Duration = .zero) {
         guard let source = sourceCIImage, let imageURL = selectedImageURL else { return }
-        aiMaskSelection.prewarm(source, imageURL: imageURL)
+        aiMaskSelection.prewarm(source, imageURL: imageURL, delay: delay)
     }
 
     private func cancelAIMaskSelection() {

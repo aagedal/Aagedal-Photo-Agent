@@ -367,6 +367,12 @@ nonisolated enum AIMaskModelStore {
         for (_, artifact, _) in downloaded {
             try? await service.remove(artifact)
         }
+
+        // Warm up macOS's Neural Engine compilation cache right after install so the first mask
+        // in Develop doesn't pause on first-time ANE compilation.
+        let config = MLModelConfiguration()
+        config.computeUnits = isPrecompiled ? .cpuAndNeuralEngine : .all
+        _ = try? MLModel(contentsOf: compiledDirectory.appendingPathComponent(compiledDirectoryName, isDirectory: true), configuration: config)
         progress(1)
     }
 }
