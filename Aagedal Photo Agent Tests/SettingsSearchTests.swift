@@ -116,5 +116,35 @@ struct SettingsSearchTests {
         #expect(Section.recommendedMetadataSubtab(for: "Before last item") == .variables)
         #expect(Section.recommendedMetadataSubtab(for: "Title After") == .variables)
         #expect(Section.recommendedMetadataSubtab(for: "place-name language") == .general)
+
+        #expect(Section.developControls.title == "Develop")
+        #expect(Section.developControls.matches("BiRefNet"))
+        #expect(Section.developControls.matches("SkySeg"))
+        #expect(Section.developControls.matches("SAM 2.1 Large"))
+        #expect(Section.developControls.matches("Masking Models"))
+        #expect(Section.recommendedDevelopSubtab(for: "BiRefNet") == .maskingModels)
+        #expect(Section.recommendedDevelopSubtab(for: "SkySeg") == .maskingModels)
+        #expect(Section.recommendedDevelopSubtab(for: "Masking Models") == .maskingModels)
+        #expect(Section.recommendedDevelopSubtab(for: "halation") == .sliders)
+        #expect(Section.recommendedDevelopSubtab(for: "Develop Sliders") == .sliders)
+    }
+
+    @Test("Develop section drag reordering moves items cleanly before and after targets")
+    func developSectionDragReorder() {
+        let initial: [DevelopPanelSection] = [.color, .exposure, .detail, .toneCurve, .filmEmulation]
+        // Dragging downward before a later section places it immediately before that target.
+        #expect(
+            SettingsViewModel.developSectionOrder(initial, moving: .color, before: .toneCurve)
+                == [.exposure, .detail, .color, .toneCurve, .filmEmulation]
+        )
+        // Dragging upward after an earlier section places it immediately after that target.
+        #expect(
+            SettingsViewModel.developSectionOrder(initial, moving: .filmEmulation, after: .color)
+                == [.color, .filmEmulation, .exposure, .detail, .toneCurve]
+        )
+        // Moving onto self is a no-op.
+        #expect(
+            SettingsViewModel.developSectionOrder(initial, moving: .detail, before: .detail) == initial
+        )
     }
 }

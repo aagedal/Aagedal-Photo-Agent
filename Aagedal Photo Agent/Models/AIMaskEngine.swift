@@ -2,7 +2,7 @@ import Foundation
 
 /// The underlying segmentation engine behind an interactive AI mask. Apple Vision is built in;
 /// SAM 2.1 Large is used automatically for Object selection (and Auto/refinement) whenever
-/// downloaded in Settings › Develop Sliders. Saved masks are engine-agnostic grayscale PNGs.
+/// downloaded in Settings › Develop › Masking Models. Saved masks are engine-agnostic grayscale PNGs.
 nonisolated enum AIMaskEngine: String, CaseIterable, Sendable {
     case vision
     case sam21

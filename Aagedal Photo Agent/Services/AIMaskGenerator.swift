@@ -36,11 +36,11 @@ nonisolated enum AIMaskGeneratorError: LocalizedError {
         case .couldNotEncodeMask:
             return "Photo Agent could not store the generated mask."
         case .samModelUnavailable:
-            return "The Object Selection model (SAM 2.1 Large) isn't downloaded. Download it in Settings › Develop Sliders."
+            return "The Object Selection model (SAM 2.1 Large) isn't downloaded. Download it in Settings › Develop › Masking Models."
         case .subjectModelUnavailable:
-            return "The Subject & Background model (BiRefNet Lite) isn't downloaded. Download it in Settings › Develop Sliders."
+            return "The Subject & Background model (BiRefNet Lite) isn't downloaded. Download it in Settings › Develop › Masking Models."
         case .skyModelUnavailable:
-            return "The Sky model isn't downloaded. Download it in Settings › Develop Sliders to use one-click Sky masking."
+            return "The Sky model isn't downloaded. Download it in Settings › Develop › Masking Models to use one-click Sky masking."
         case .noSkyFound:
             return "No sky was detected in this image."
         }
