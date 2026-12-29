@@ -700,24 +700,17 @@ final class FaceRecognitionViewModel {
     var folderMissionContext: FolderMissionContext?
     @ObservationIgnored private var missionContextLoadTask: Task<Void, Never>?
 
-    /// Prioritized people for face-group naming in this folder: explicit mission people first,
-    /// followed by Match/Event Roster players (deduplicated).
+    /// Prioritized people for face-group naming in this folder with stable 1-based slots and
+    /// roster jersey tags: explicit mission people first, followed by Match/Event Roster players.
+    var prioritizedPeopleSlots: [FolderPrioritizedSlot] {
+        FolderPrioritizedPeopleMerger.slots(
+            missionPeople: folderMissionContext?.prioritizedPeople ?? [],
+            matchRoster: matchRoster
+        )
+    }
+
     var prioritizedPeopleSuggestions: [(name: String, badge: String?)] {
-        var seen = Set<String>()
-        var result: [(name: String, badge: String?)] = []
-        if let missionPeople = folderMissionContext?.prioritizedPeople {
-            for person in missionPeople {
-                let norm = ApprovedListService.normalize(person.name)
-                guard !norm.isEmpty, seen.insert(norm).inserted else { continue }
-                result.append((person.name, "Mission"))
-            }
-        }
-        for player in FolderPrioritizedPeopleMerger.people(fromRoster: matchRoster) {
-            let norm = ApprovedListService.normalize(player.name)
-            guard !norm.isEmpty, seen.insert(norm).inserted else { continue }
-            result.append((player.name, "Roster"))
-        }
-        return result
+        prioritizedPeopleSlots.map { ($0.person.name, $0.slotBadge) }
     }
 
     /// Normalized names already assigned to *other* face groups in the current folder so

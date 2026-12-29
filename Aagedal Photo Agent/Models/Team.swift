@@ -160,6 +160,7 @@ nonisolated struct TeamLibraryBundle: Codable, Sendable {
             secondaryColor: team.secondaryColor,
             goalkeeperColor: team.goalkeeperColor,
             sport: team.effectiveSport,
+            taggingKey: team.effectiveTaggingKey,
             roster: portableRoster,
             createdAt: team.createdAt,
             updatedAt: team.updatedAt
@@ -251,6 +252,7 @@ nonisolated struct TeamLibraryBundle: Codable, Sendable {
                     secondaryColor: clean.secondaryColor,
                     goalkeeperColor: clean.goalkeeperColor,
                     sport: clean.effectiveSport,
+                    taggingKey: clean.effectiveTaggingKey,
                     roster: clean.roster,
                     createdAt: clean.createdAt,
                     updatedAt: now
@@ -268,6 +270,7 @@ nonisolated struct TeamLibraryBundle: Codable, Sendable {
                         secondaryColor: clean.secondaryColor,
                         goalkeeperColor: clean.goalkeeperColor,
                         sport: clean.effectiveSport,
+                        taggingKey: clean.effectiveTaggingKey ?? match.effectiveTaggingKey,
                         roster: mergedRoster,
                         createdAt: match.createdAt,
                         updatedAt: now
@@ -288,6 +291,7 @@ nonisolated struct TeamLibraryBundle: Codable, Sendable {
                         secondaryColor: clean.secondaryColor,
                         goalkeeperColor: clean.goalkeeperColor,
                         sport: clean.effectiveSport,
+                        taggingKey: clean.effectiveTaggingKey,
                         roster: clean.roster,
                         createdAt: clean.createdAt,
                         updatedAt: now
@@ -308,6 +312,7 @@ nonisolated struct TeamLibraryBundle: Codable, Sendable {
                     secondaryColor: clean.secondaryColor,
                     goalkeeperColor: clean.goalkeeperColor,
                     sport: clean.effectiveSport,
+                    taggingKey: clean.effectiveTaggingKey,
                     roster: copyRoster,
                     createdAt: needsNewID ? now : clean.createdAt,
                     updatedAt: now

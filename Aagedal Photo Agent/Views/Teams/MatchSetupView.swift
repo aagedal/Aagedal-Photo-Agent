@@ -45,6 +45,7 @@ enum MatchSetupTeamSlot: Equatable, Sendable {
 nonisolated struct InlineMatchTeamDraft: Equatable, Sendable {
     var name: String = ""
     var sport: TeamSport = .football
+    var taggingKey: String = ""
     var primaryColor: TeamKitColor = TeamKitColor(r: 0.2, g: 0.4, b: 0.9)
     var rosterText: String = ""
 
@@ -75,6 +76,7 @@ nonisolated struct InlineMatchTeamDraft: Equatable, Sendable {
             name: trimmedName,
             primaryColor: primaryColor,
             sport: sport,
+            taggingKey: Team.sanitizedTaggingKey(taggingKey),
             roster: parsedRoster,
             createdAt: now,
             updatedAt: now
@@ -434,6 +436,20 @@ struct MatchSetupView: View {
                     ColorPicker("Kit colour", selection: $draftColor, supportsOpacity: false)
                         .fixedSize()
                         .disabled(isSavingInlineTeam)
+                }
+
+                HStack(spacing: 8) {
+                    TextField("Tagging key (optional)", text: $draft.taggingKey, prompt: Text("e.g. vg (2–4 letters for @vg7)"))
+                        .textFieldStyle(.roundedBorder)
+                        .disabled(isSavingInlineTeam)
+                    if let key = Team.sanitizedTaggingKey(draft.taggingKey) {
+                        Text("@\(key)7")
+                            .font(.system(.caption2, design: .monospaced).weight(.semibold))
+                            .foregroundStyle(Color.accentColor)
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 2)
+                            .background(Color.accentColor.opacity(0.12), in: Capsule())
+                    }
                 }
             }
 

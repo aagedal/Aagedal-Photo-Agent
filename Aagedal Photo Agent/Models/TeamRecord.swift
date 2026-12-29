@@ -100,6 +100,9 @@ nonisolated struct Team: Codable, Equatable, Identifiable, Sendable {
     var goalkeeperColor: TeamKitColor?
     /// Sport category for search/filter. Optional for backwards compatibility; `nil` ⇒ `.other`.
     var sport: TeamSport?
+    /// Optional 2–4 letter custom prefix for `@` mention tagging (e.g. `"vg"` → `@vg7`).
+    /// Requires 2–4 ASCII letters so it never overlaps single-letter `h`/`a` (home/away) or `f` (face).
+    var taggingKey: String?
     var roster: [RosterPlayer]
     var createdAt: Date
     var updatedAt: Date
@@ -111,6 +114,7 @@ nonisolated struct Team: Codable, Equatable, Identifiable, Sendable {
         secondaryColor: TeamKitColor? = nil,
         goalkeeperColor: TeamKitColor? = nil,
         sport: TeamSport? = nil,
+        taggingKey: String? = nil,
         roster: [RosterPlayer] = [],
         createdAt: Date = Date(),
         updatedAt: Date = Date()
@@ -121,6 +125,7 @@ nonisolated struct Team: Codable, Equatable, Identifiable, Sendable {
         self.secondaryColor = secondaryColor
         self.goalkeeperColor = goalkeeperColor
         self.sport = sport
+        self.taggingKey = Self.sanitizedTaggingKey(taggingKey)
         self.roster = roster
         self.createdAt = createdAt
         self.updatedAt = updatedAt
@@ -128,6 +133,35 @@ nonisolated struct Team: Codable, Equatable, Identifiable, Sendable {
 
     /// The sport, defaulting legacy (un-set) teams to `.other`.
     var effectiveSport: TeamSport { sport ?? .other }
+
+    /// Sanitized custom tagging key (2–4 lowercase ASCII letters), or `nil` when unset/invalid.
+    var effectiveTaggingKey: String? {
+        Self.sanitizedTaggingKey(taggingKey)
+    }
+
+    /// Normalizes a user-supplied custom tagging key to 2–4 lowercase ASCII letters.
+    /// Single-letter keys are rejected so they never collide with `h` (home), `a` (away), or `f` (face).
+    static func sanitizedTaggingKey(_ raw: String?) -> String? {
+        guard let raw else { return nil }
+        let letters = raw
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased()
+            .filter { $0.isASCII && $0.isLetter }
+        guard letters.count >= 2 else { return nil }
+        return String(letters.prefix(4))
+    }
+
+    /// Formats the `@` mention tag shown beside a roster player (e.g. `"vg7"` when a custom key
+    /// is configured, otherwise `"\(fallbackPrefix)\(number)"` when provided).
+    func mentionTag(forNumber number: Int, fallbackPrefix: String? = nil) -> String? {
+        if let custom = effectiveTaggingKey {
+            return "\(custom)\(number)"
+        }
+        if let fallbackPrefix, !fallbackPrefix.isEmpty {
+            return "\(fallbackPrefix)\(number)"
+        }
+        return nil
+    }
 
     /// Find the roster entry for a given number, if any.
     func player(forNumber number: Int) -> RosterPlayer? {

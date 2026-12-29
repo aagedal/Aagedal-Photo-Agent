@@ -91,4 +91,38 @@ nonisolated struct MatchRoster: Codable, Sendable {
     var hasBothTeams: Bool {
         homeTeamSnapshot != nil && awayTeamSnapshot != nil
     }
+
+    /// Returns the preferred display tag and all `@` mention shortcut codes for a roster player.
+    /// Always keeps the side fallback (`h<N>` / `a<N>` in team mode, `b<N>` in event mode)
+    /// alongside any custom `Team.effectiveTaggingKey` (`<key><N>`).
+    func mentionTags(forNumber number: Int, side: TeamSide) -> (primary: String, allCodes: [String]) {
+        let team = team(for: side)
+        let fallbackPrefix: String
+        switch (effectiveMode, side) {
+        case (.event, _): fallbackPrefix = "b"
+        case (.team, .home): fallbackPrefix = "h"
+        case (.team, .away): fallbackPrefix = "a"
+        }
+        let fallbackCode = "\(fallbackPrefix)\(number)"
+        if let custom = team?.effectiveTaggingKey {
+            let customCode = "\(custom)\(number)"
+            return (primary: customCode, allCodes: [customCode, fallbackCode])
+        }
+        return (primary: fallbackCode, allCodes: [fallbackCode])
+    }
+
+    /// Deterministic roster entries (home then away) annotated with their `@` mention tags.
+    func taggedPlayers() -> [(player: RosterPlayer, side: TeamSide, teamName: String, primaryTag: String, allCodes: [String])] {
+        var result: [(player: RosterPlayer, side: TeamSide, teamName: String, primaryTag: String, allCodes: [String])] = []
+        let sides: [TeamSide] = effectiveMode == .event ? [.home] : [.home, .away]
+        for side in sides {
+            guard let team = team(for: side) else { continue }
+            let teamName = team.name.trimmingCharacters(in: .whitespacesAndNewlines)
+            for player in team.roster.sorted(by: { ($0.number, $0.playerName) < ($1.number, $1.playerName) }) {
+                let tags = mentionTags(forNumber: player.number, side: side)
+                result.append((player, side, teamName, tags.primary, tags.allCodes))
+            }
+        }
+        return result
+    }
 }

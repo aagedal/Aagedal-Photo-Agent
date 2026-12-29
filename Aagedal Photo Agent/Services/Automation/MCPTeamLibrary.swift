@@ -574,6 +574,7 @@ nonisolated struct MCPTeamLibrary: Sendable {
             secondaryColor: updatedSecondary,
             goalkeeperColor: updatedGoalkeeper,
             sport: patch.sport ?? existing.effectiveSport,
+            taggingKey: existing.effectiveTaggingKey,
             roster: finalRoster,
             createdAt: existing.createdAt,
             updatedAt: Date()
@@ -1128,6 +1129,7 @@ nonisolated struct MCPTeamReviewQueue: Sendable {
                 secondaryColor: team.secondaryColor,
                 goalkeeperColor: team.goalkeeperColor,
                 sport: team.effectiveSport,
+                taggingKey: team.effectiveTaggingKey,
                 roster: team.roster.map { RosterPlayer(id: $0.id, number: $0.number, playerName: $0.playerName, knownPersonID: nil) },
                 createdAt: team.createdAt,
                 updatedAt: team.updatedAt

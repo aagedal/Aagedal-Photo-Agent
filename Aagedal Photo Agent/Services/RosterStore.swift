@@ -288,6 +288,7 @@ actor RosterLibraryPersistenceService {
                 secondaryColor: team.secondaryColor,
                 goalkeeperColor: team.goalkeeperColor,
                 sport: team.sport,
+                taggingKey: team.effectiveTaggingKey,
                 roster: team.roster,
                 createdAt: team.createdAt,
                 updatedAt: team.updatedAt
@@ -328,6 +329,7 @@ actor RosterLibraryPersistenceService {
             let saved = try JSONDecoder().decode(Team.self, from: CloudCoordinatedIO.readData(at: record))
             // A retry after a committed write may finish its receipt, but never replace a record.
             guard saved.id == team.id, saved.name == team.name, saved.sport == team.sport,
+                  saved.effectiveTaggingKey == team.effectiveTaggingKey,
                   saved.primaryColor == team.primaryColor, saved.secondaryColor == team.secondaryColor,
                   saved.goalkeeperColor == team.goalkeeperColor, saved.roster == team.roster else {
                 throw MCPTeamLibrary.Failure.teamAlreadyExists
@@ -364,6 +366,7 @@ actor RosterLibraryPersistenceService {
             secondaryColor: updatedTeam.secondaryColor,
             goalkeeperColor: updatedTeam.goalkeeperColor,
             sport: updatedTeam.sport ?? existing.sport,
+            taggingKey: updatedTeam.effectiveTaggingKey ?? existing.effectiveTaggingKey,
             roster: mergedRoster,
             createdAt: existing.createdAt,
             updatedAt: now()
