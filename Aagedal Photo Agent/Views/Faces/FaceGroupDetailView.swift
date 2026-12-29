@@ -44,13 +44,15 @@ struct FaceGroupDetailView: View {
     private var nameSuggestions: [ApprovedListSuggestion] {
         _ = StructuredKeywordService.personShown.version  // observe for reactivity
         let query = trimmedName
-        let prioritized = viewModel.prioritizedPeopleSuggestions
+        let prioritizedWithCodes = viewModel.prioritizedPeopleSlots.map {
+            ($0.person.name, Optional($0.slotBadge), $0.shortcutCodes)
+        }
         let dimmed = viewModel.assignedGroupNamesNormalized(excluding: group.id)
         let exactExcluded: Set<String> = query.isEmpty ? [] : [ApprovedListService.normalize(query)]
         if query.isEmpty {
             return ApprovedListService.prioritizedSuggestions(
                 prefix: "",
-                prioritized: prioritized,
+                prioritizedWithCodes: prioritizedWithCodes,
                 other: [],
                 dimmedNormalized: dimmed,
                 limit: 8
@@ -61,7 +63,7 @@ struct FaceGroupDetailView: View {
             + KnownPeopleService.shared.getAllPeople().map(\.name)
         return ApprovedListService.prioritizedSuggestions(
             prefix: query,
-            prioritized: prioritized,
+            prioritizedWithCodes: prioritizedWithCodes,
             other: other,
             excludingNormalized: exactExcluded,
             dimmedNormalized: dimmed,

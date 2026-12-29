@@ -78,6 +78,7 @@ final class FaceGroupCollectionView: NSCollectionView {
 
         let shift = event.modifierFlags.contains(.shift)
         let cmd = event.modifierFlags.contains(.command)
+        let bareModifiers = event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty
 
         switch Int(event.keyCode) {
         case 123: // Left
@@ -90,6 +91,11 @@ final class FaceGroupCollectionView: NSCollectionView {
             controller.navigateFace(direction: .up, shift: shift)
         case 49: // Space
             controller.openFullscreenForSelectedFace()
+        case 36, 76: // Return / Enter
+            if bareModifiers && controller.beginEditingFocusedGroupName() {
+                return
+            }
+            super.keyDown(with: event)
         case 51, 117: // Delete / Forward Delete
             controller.deleteSelectedFaces()
         case 5: // G key
@@ -99,6 +105,15 @@ final class FaceGroupCollectionView: NSCollectionView {
                 super.keyDown(with: event)
             }
         default:
+            if bareModifiers,
+               !event.isARepeat,
+               let chars = event.charactersIgnoringModifiers,
+               chars.count == 1,
+               let digit = Int(chars),
+               (1...9).contains(digit),
+               controller.assignPrioritySlotToFocusedUnnamedGroup(digit) {
+                return
+            }
             super.keyDown(with: event)
         }
     }

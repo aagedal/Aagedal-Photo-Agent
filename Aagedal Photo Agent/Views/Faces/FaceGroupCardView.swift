@@ -839,6 +839,10 @@ final class FaceGroupCardView: NSView {
 
     // MARK: - Editing
 
+    func beginNameEditing() {
+        startEditing()
+    }
+
     private func startEditing() {
         guard !isEditingName, let group = currentGroup else { return }
         isEditingName = true
@@ -848,9 +852,11 @@ final class FaceGroupCardView: NSView {
         nameEditor.isHidden = false
         window?.makeFirstResponder(nameEditor)
         let editingGroupID = group.id
-        nameEditor.observeSuggestions(
+        nameEditor.observeSuggestionsWithCodes(
             prioritized: { [weak self] in
-                self?.viewModel?.prioritizedPeopleSuggestions ?? []
+                (self?.viewModel?.prioritizedPeopleSlots ?? []).map {
+                    ($0.person.name, $0.slotBadge, $0.shortcutCodes)
+                }
             },
             dimmed: { [weak self] in
                 self?.viewModel?.assignedGroupNamesNormalized(excluding: editingGroupID) ?? []

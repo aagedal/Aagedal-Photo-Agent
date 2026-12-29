@@ -187,6 +187,10 @@ struct ExpandedFaceManagementView: View {
                     .padding(.horizontal, 12)
                     .padding(.vertical, 6)
                     Divider()
+                    if !viewModel.prioritizedPeopleSlots.isEmpty {
+                        faceManagementPriorityStrip
+                        Divider()
+                    }
                     FaceGroupCollectionRepresentable(
                         viewModel: viewModel,
                         selectionState: selectionState,
@@ -292,6 +296,97 @@ struct ExpandedFaceManagementView: View {
                 }
             }
         }
+    }
+
+    private var focusedTargetGroupForQuickNaming: FaceGroup? {
+        if let faceID = selectionState.previewTargetFaceID,
+           let face = viewModel.face(byID: faceID),
+           let groupID = face.groupID,
+           groupID != FaceRecognitionViewModel.unmatchedGroupID,
+           let group = viewModel.group(byID: groupID) {
+            return group
+        }
+        return viewModel.sortedGroups.first {
+            $0.id != FaceRecognitionViewModel.unmatchedGroupID
+                && ($0.name?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "").isEmpty
+        }
+    }
+
+    @ViewBuilder
+    private var faceManagementPriorityStrip: some View {
+        let slots = viewModel.prioritizedPeopleSlots
+        let assignedNames = viewModel.assignedGroupNamesNormalized(excluding: nil)
+        let targetGroup = focusedTargetGroupForQuickNaming
+        let targetIsUnnamed = (targetGroup?.name?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "").isEmpty
+
+        HStack(spacing: 8) {
+            Label("Priority", systemImage: "list.number")
+                .font(.caption.weight(.medium))
+                .foregroundStyle(.secondary)
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 5) {
+                    ForEach(slots.prefix(20)) { slot in
+                        let isAssigned = assignedNames.contains(ApprovedListService.normalize(slot.person.name))
+                        Button {
+                            guard let targetGroup else { return }
+                            viewModel.nameGroup(targetGroup.id, name: slot.person.name)
+                        } label: {
+                            HStack(spacing: 4) {
+                                Text("\(slot.slotNumber)")
+                                    .font(.system(.caption2, design: .monospaced).weight(.bold))
+                                    .foregroundStyle(isAssigned ? Color.secondary : Color.accentColor)
+                                    .padding(.horizontal, 4)
+                                    .padding(.vertical, 1)
+                                    .background(
+                                        (isAssigned ? Color.secondary : Color.accentColor).opacity(0.16),
+                                        in: RoundedRectangle(cornerRadius: 3)
+                                    )
+                                Text(slot.person.name)
+                                    .font(.caption.weight(.medium))
+                                    .foregroundStyle(isAssigned ? .secondary : .primary)
+                                    .lineLimit(1)
+                                if let rosterTag = slot.rosterTag {
+                                    Text("@\(rosterTag)")
+                                        .font(.system(.caption2, design: .monospaced))
+                                        .foregroundStyle(isAssigned ? Color.secondary.opacity(0.8) : Color.accentColor.opacity(0.85))
+                                }
+                                if isAssigned {
+                                    Image(systemName: "checkmark")
+                                        .font(.system(size: 8, weight: .bold))
+                                        .foregroundStyle(.secondary)
+                                }
+                            }
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 3)
+                            .background(
+                                (isAssigned ? Color.secondary.opacity(0.08) : Color.accentColor.opacity(0.10)),
+                                in: RoundedRectangle(cornerRadius: 5)
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 5)
+                                    .stroke(
+                                        isAssigned ? Color.secondary.opacity(0.22) : Color.accentColor.opacity(0.28),
+                                        lineWidth: 1
+                                    )
+                            )
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(targetGroup == nil)
+                        .help(
+                            targetGroup != nil
+                                ? "Assign \(slot.person.name) to \(targetIsUnnamed ? "selected unnamed group" : (targetGroup?.name ?? "selected group"))"
+                                : "Select a face group to assign \(slot.person.name)"
+                        )
+                    }
+                }
+            }
+            Text("1–9 names unnamed · ↵ edits name")
+                .font(.caption2)
+                .foregroundStyle(.tertiary)
+                .lineLimit(1)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 6)
     }
 
     private var effectiveModelAvailability: FaceRecognitionModelAvailability {

@@ -458,6 +458,64 @@ final class FaceGroupCollectionController: NSViewController, NSCollectionViewDel
         selectionState.focusedFaceID = nil
     }
 
+    /// Starts inline name editing on the group owning the currently focused face.
+    @discardableResult
+    func beginEditingFocusedGroupName() -> Bool {
+        guard let faceID = selectionState.previewTargetFaceID,
+              let face = viewModel.face(byID: faceID),
+              let groupID = face.groupID,
+              groupID != FaceRecognitionViewModel.unmatchedGroupID,
+              let index = lastSnapshotGroupIDs.firstIndex(of: groupID) else { return false }
+        let indexPath = IndexPath(item: index, section: 0)
+        collectionView.scrollToItems(at: [indexPath], scrollPosition: .centeredVertically)
+        if let cardItem = collectionView.item(at: indexPath) as? FaceGroupCardItem {
+            cardItem.cardView.beginNameEditing()
+            return true
+        }
+        return false
+    }
+
+    /// Assigns the 1-based Folder Priority slot (`1`–`9`) to the currently focused *unnamed* group,
+    /// then advances selection to the next unnamed group for rapid mouse-less triage.
+    @discardableResult
+    func assignPrioritySlotToFocusedUnnamedGroup(_ oneBasedSlot: Int) -> Bool {
+        let slots = viewModel.prioritizedPeopleSlots
+        guard oneBasedSlot >= 1, oneBasedSlot <= slots.count else { return false }
+        guard let faceID = selectionState.previewTargetFaceID,
+              let face = viewModel.face(byID: faceID),
+              let groupID = face.groupID,
+              groupID != FaceRecognitionViewModel.unmatchedGroupID,
+              let group = viewModel.group(byID: groupID) else { return false }
+        let existingName = group.name?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        guard existingName.isEmpty else { return false }
+
+        let nextUnnamedGroupID = nextUnnamedGroup(after: groupID)
+        let targetName = slots[oneBasedSlot - 1].person.name
+        viewModel.nameGroup(groupID, name: targetName)
+
+        if let nextUnnamedGroupID {
+            DispatchQueue.main.async { [weak self] in
+                self?.scrollToGroup(nextUnnamedGroupID)
+            }
+        }
+        return true
+    }
+
+    private func nextUnnamedGroup(after groupID: UUID) -> UUID? {
+        let groups = viewModel.sortedGroups.filter { $0.id != FaceRecognitionViewModel.unmatchedGroupID }
+        let unnamed = groups.filter { ($0.name?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "").isEmpty }
+        guard let currentIndex = unnamed.firstIndex(where: { $0.id == groupID }) else {
+            return unnamed.first?.id
+        }
+        if currentIndex + 1 < unnamed.count {
+            return unnamed[currentIndex + 1].id
+        }
+        if currentIndex > 0 {
+            return unnamed[0].id
+        }
+        return nil
+    }
+
     // MARK: - Helpers
 
     private func allVisibleFaceIDs() -> [UUID] {
