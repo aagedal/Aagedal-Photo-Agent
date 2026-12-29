@@ -574,6 +574,38 @@ struct SportsTaggingTests {
         #expect(result.image.bytesPerRow < parent.bytesPerRow)
     }
 
+    @Test("Jersey-enabled scan defaults active lens to Sports while face-only scan preserves existing lens")
+    func defaultLensForScanSelectsSportsWhenJerseyEnabled() {
+        #expect(
+            FaceRecognitionViewModel.defaultLensForScan(
+                includeJerseyNumbers: true,
+                existingLens: nil,
+                sportsLensEnabled: true
+            ) == .sports
+        )
+        #expect(
+            FaceRecognitionViewModel.defaultLensForScan(
+                includeJerseyNumbers: true,
+                existingLens: .face,
+                sportsLensEnabled: true
+            ) == .sports
+        )
+        #expect(
+            FaceRecognitionViewModel.defaultLensForScan(
+                includeJerseyNumbers: false,
+                existingLens: .face,
+                sportsLensEnabled: true
+            ) == .face
+        )
+        #expect(
+            FaceRecognitionViewModel.defaultLensForScan(
+                includeJerseyNumbers: false,
+                existingLens: nil,
+                sportsLensEnabled: true
+            ) == nil
+        )
+    }
+
     private static func solidImage(r: Double, g: Double, b: Double, size: Int = 64) -> CGImage {
         let colorSpace = CGColorSpace(name: CGColorSpace.sRGB)!
         let context = CGContext(

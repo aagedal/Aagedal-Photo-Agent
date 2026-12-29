@@ -282,20 +282,38 @@ final class FaceRecognitionViewModel {
         }
     }
 
-    /// Lenses offered in the switcher for this folder. Sports only appears when the scan
-    /// produced jersey data (sports tagging enabled and numbers found).
+    /// True while the currently displayed folder is actively being scanned with jersey OCR enabled.
+    var isScanningCurrentFolderWithJerseys: Bool {
+        isScanning && scanningIncludesJerseyNumbers
+            && scanningFolderURL == displayedFolderURL?.standardizedFileURL
+    }
+
+    /// Default lens to apply when starting or finalizing a folder scan. Enabling jersey OCR
+    /// selects Sports mode by default; ordinary face-only scans keep any existing lens choice.
+    nonisolated static func defaultLensForScan(
+        includeJerseyNumbers: Bool,
+        existingLens: FaceLens?,
+        sportsLensEnabled: Bool = FaceRecognitionDefaults.sportsLensEnabled
+    ) -> FaceLens? {
+        if includeJerseyNumbers && sportsLensEnabled {
+            return .sports
+        }
+        return existingLens
+    }
+
+    /// Lenses offered in the switcher for this folder. Sports appears when the folder has
+    /// jersey data or is actively being scanned with jersey OCR enabled.
     var availableLenses: [FaceLens] {
-        // Sports ships independently of the other secondary lenses (which stay gated behind
-        // multiLensEnabled until their thresholds are calibrated). It appears only when this
-        // folder actually produced jersey data.
+        let sportsAvailable = FaceRecognitionDefaults.sportsLensEnabled
+            && (folderHasJerseyData || isScanningCurrentFolderWithJerseys)
         if !FaceRecognitionDefaults.multiLensEnabled {
             var lenses: [FaceLens] = [.face]
-            if FaceRecognitionDefaults.sportsLensEnabled, folderHasJerseyData { lenses.append(.sports) }
+            if sportsAvailable { lenses.append(.sports) }
             return lenses
         }
         return FaceLens.allCases.filter {
             switch $0 {
-            case .sports: return FaceRecognitionDefaults.sportsLensEnabled && folderHasJerseyData
+            case .sports: return sportsAvailable
             default: return true
             }
         }
@@ -1742,6 +1760,10 @@ final class FaceRecognitionViewModel {
                     let filteredNumbers = deletedPaths.isEmpty
                         ? initialNumbers
                         : initialNumbers.filter { !deletedPaths.contains($0.imageURL.standardizedFileURL.path) }
+                    let targetLens = Self.defaultLensForScan(
+                        includeJerseyNumbers: includeJerseyNumbers,
+                        existingLens: existingData?.activeLens
+                    )
                     let seed = FolderFaceData(
                         folderURL: folderURL,
                         faces: filteredFaces,
@@ -1751,7 +1773,7 @@ final class FaceRecognitionViewModel {
                         scannedFiles: filteredScannedFiles,
                         embeddingVersion: FaceRecognitionDefaults.embeddingVersion,
                         numberDetections: filteredNumbers,
-                        activeLens: existingData?.activeLens,
+                        activeLens: targetLens,
                         lensStates: existingData?.lensStates
                     )
                     self.liveScanFolderData = seed
@@ -2103,7 +2125,12 @@ final class FaceRecognitionViewModel {
                                     scanComplete: false,
                                     scannedFiles: scannedFiles,
                                     embeddingVersion: FaceRecognitionDefaults.embeddingVersion,
-                                    numberDetections: allNumbers
+                                    numberDetections: allNumbers,
+                                    activeLens: Self.defaultLensForScan(
+                                        includeJerseyNumbers: includeJerseyNumbers,
+                                        existingLens: existingData?.activeLens
+                                    ),
+                                    lensStates: existingData?.lensStates
                                 )
                             }
                             deletingThumbnails = checkpoint.pendingDeletions
@@ -2116,7 +2143,12 @@ final class FaceRecognitionViewModel {
                                 scanComplete: false,
                                 scannedFiles: scannedFiles,
                                 embeddingVersion: FaceRecognitionDefaults.embeddingVersion,
-                                numberDetections: allNumbers
+                                numberDetections: allNumbers,
+                                activeLens: Self.defaultLensForScan(
+                                    includeJerseyNumbers: includeJerseyNumbers,
+                                    existingLens: existingData?.activeLens
+                                ),
+                                lensStates: existingData?.lensStates
                             )
                             deletingThumbnails = []
                         }
@@ -2317,7 +2349,12 @@ final class FaceRecognitionViewModel {
                         scanComplete: scanSucceeded,
                         scannedFiles: result.scannedFiles,
                         embeddingVersion: FaceRecognitionDefaults.embeddingVersion,
-                        numberDetections: result.numbers
+                        numberDetections: result.numbers,
+                        activeLens: Self.defaultLensForScan(
+                            includeJerseyNumbers: includeJerseyNumbers,
+                            existingLens: existingData?.activeLens
+                        ),
+                        lensStates: existingData?.lensStates
                     )
                     finalThumbnailDeletions = []
                 }

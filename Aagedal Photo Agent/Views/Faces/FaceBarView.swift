@@ -346,6 +346,12 @@ struct FaceBarView: View {
                     if viewModel.canShowExpandedFaceManagement {
                         Button {
                             selectedGroup = nil
+                            if !isExpanded,
+                               scanJerseysEnabled,
+                               viewModel.faceData?.activeLens == nil,
+                               viewModel.availableLenses.contains(.sports) {
+                                viewModel.activeLens = .sports
+                            }
                             onToggleExpanded?()
                         } label: {
                             HStack(spacing: 4) {
