@@ -155,100 +155,110 @@ struct MatchSetupView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Form {
-                Section {
-                    Picker("Type", selection: $mode) {
-                        Text("Team match").tag(MatchMode.team)
-                        Text("Individual event").tag(MatchMode.event)
-                    }
-                    .pickerStyle(.segmented)
-                    .disabled(isSavingInlineTeam || isSavingMatch)
-                } footer: {
-                    Text(mode == .team
-                         ? "Two teams that may share a number, told apart by kit colour."
-                         : "One startlist — each bib number maps directly to an athlete, no team colour.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-
-                if mode == .team {
-                    Section {
-                        if !teams.isEmpty {
-                            teamSlotRow(title: "Home", selection: $homeID, slot: .home)
-                            teamSlotRow(title: "Away", selection: $awayID, slot: .away)
-                        } else if activeCreationSlot == nil {
-                            emptyLibraryCallout(slot: .home)
-                        }
-
-                        if let slot = activeCreationSlot, slot == .home || slot == .away {
-                            inlineTeamCreator(for: slot)
-                        }
-
-                        HStack {
-                            Button(teams.isEmpty ? "Open Teams Library…" : "Manage All Teams…") {
-                                openTeamsLibrary()
-                            }
-                            .buttonStyle(.link)
-                            .font(.caption)
-                            .disabled(isSavingInlineTeam || isSavingMatch)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    // Match mode header card
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack(spacing: 12) {
+                            Text("Type")
+                                .font(.headline)
                             Spacer()
+                            Picker("Type", selection: $mode) {
+                                Text("Team match").tag(MatchMode.team)
+                                Text("Individual event").tag(MatchMode.event)
+                            }
+                            .labelsHidden()
+                            .pickerStyle(.segmented)
+                            .frame(maxWidth: 280)
+                            .disabled(isSavingInlineTeam || isSavingMatch)
                         }
-                    } header: {
-                        Text("Match teams")
-                    } footer: {
-                        Text(teams.isEmpty
-                             ? "Create a team here with jersey numbers and player names — it is saved to your Teams library and added to this match automatically."
-                             : "Pick existing teams or click New… to create one right here. Set both teams to tell same-number players apart by kit colour; one team is enough if you only need to tag that squad.")
+                        Text(mode == .team
+                             ? "Two teams that may share a number, told apart by kit colour."
+                             : "One startlist — each bib number maps directly to an athlete, no team colour.")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
+                    .padding(14)
+                    .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 10))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 10)
+                            .strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
+                    )
 
-                    if let cluster = viewModel.pendingColorClusterConfirmation {
-                        confirmationSection(cluster)
-                    }
-
-                    if !viewModel.ambiguousNumberDetections.isEmpty {
-                        ambiguousSection
-                    }
-                } else {
-                    Section {
-                        if !teams.isEmpty {
-                            teamSlotRow(title: "Athletes", selection: $eventID, slot: .event)
-                        } else if activeCreationSlot == nil {
-                            emptyLibraryCallout(slot: .event)
-                        }
-
-                        if activeCreationSlot == .event {
-                            inlineTeamCreator(for: .event)
-                        }
-
-                        HStack {
-                            Button(teams.isEmpty ? "Open Teams Library…" : "Manage All Startlists…") {
-                                openTeamsLibrary()
+                    if mode == .team {
+                        VStack(alignment: .leading, spacing: 10) {
+                            HStack {
+                                Text("Match teams")
+                                    .font(.headline)
+                                Spacer()
+                                Button(teams.isEmpty ? "Open Teams Library…" : "Manage All Teams…") {
+                                    openTeamsLibrary()
+                                }
+                                .buttonStyle(.link)
+                                .font(.caption)
+                                .disabled(isSavingInlineTeam || isSavingMatch)
                             }
-                            .buttonStyle(.link)
-                            .font(.caption)
-                            .disabled(isSavingInlineTeam || isSavingMatch)
-                            Spacer()
-                        }
-                    } header: {
-                        Text("Startlist")
-                    } footer: {
-                        Text("Pick an existing startlist or click New… to paste bib numbers and athlete names directly.")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                }
 
-                if let matchSaveErrorMessage {
-                    Section {
+                            ViewThatFits(in: .horizontal) {
+                                HStack(alignment: .top, spacing: 12) {
+                                    teamSlotCard(title: "Home", selection: $homeID, slot: .home)
+                                        .frame(minWidth: 320, maxWidth: .infinity)
+                                    teamSlotCard(title: "Away", selection: $awayID, slot: .away)
+                                        .frame(minWidth: 320, maxWidth: .infinity)
+                                }
+                                VStack(alignment: .leading, spacing: 12) {
+                                    teamSlotCard(title: "Home", selection: $homeID, slot: .home)
+                                    teamSlotCard(title: "Away", selection: $awayID, slot: .away)
+                                }
+                            }
+
+                            Text(teams.isEmpty
+                                 ? "Create a team above with jersey numbers and player names — it is saved to your Teams library and added to this match automatically."
+                                 : "Pick existing teams or click New… to create one right here. Set both teams to tell same-number players apart by kit colour; one team is enough if you only need to tag that squad.")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+
+                        if let cluster = viewModel.pendingColorClusterConfirmation {
+                            confirmationSection(cluster)
+                        }
+
+                        if !viewModel.ambiguousNumberDetections.isEmpty {
+                            ambiguousSection
+                        }
+                    } else {
+                        VStack(alignment: .leading, spacing: 10) {
+                            HStack {
+                                Text("Startlist")
+                                    .font(.headline)
+                                Spacer()
+                                Button(teams.isEmpty ? "Open Teams Library…" : "Manage All Startlists…") {
+                                    openTeamsLibrary()
+                                }
+                                .buttonStyle(.link)
+                                .font(.caption)
+                                .disabled(isSavingInlineTeam || isSavingMatch)
+                            }
+
+                            teamSlotCard(title: "Athletes", selection: $eventID, slot: .event)
+
+                            Text("Pick an existing startlist or click New… to paste bib numbers and athlete names directly.")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+
+                    if let matchSaveErrorMessage {
                         Text(matchSaveErrorMessage)
                             .font(.caption)
                             .foregroundStyle(.red)
+                            .padding(10)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(Color.red.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
                     }
                 }
+                .padding(16)
             }
-            .formStyle(.grouped)
 
             Divider()
             HStack(spacing: 12) {
@@ -265,7 +275,14 @@ struct MatchSetupView: View {
             }
             .padding()
         }
-        .frame(minWidth: 520, idealWidth: 520, maxWidth: 520, minHeight: 500, idealHeight: 580, maxHeight: 700)
+        .frame(
+            minWidth: 560,
+            idealWidth: mode == .team ? 800 : 580,
+            maxWidth: 960,
+            minHeight: 520,
+            idealHeight: 640,
+            maxHeight: 800
+        )
         .onChange(of: draft.rosterText) { _, _ in
             draftParsedRosterCount = draft.parsedRoster.count
         }
@@ -370,20 +387,168 @@ struct MatchSetupView: View {
         .padding(.vertical, 4)
     }
 
-    private func teamSlotRow(title: String, selection: Binding<UUID?>, slot: MatchSetupTeamSlot) -> some View {
-        HStack(spacing: 8) {
-            Picker(title, selection: selection) {
-                Text("—").tag(UUID?.none)
-                ForEach(teams) { team in
-                    Text(teamPickerLabel(team)).tag(UUID?.some(team.id))
+    @ViewBuilder
+    private func teamSlotCard(title: String, selection: Binding<UUID?>, slot: MatchSetupTeamSlot) -> some View {
+        let selectedTeam = selection.wrappedValue.flatMap { store.team(byID: $0) }
+        let isCreatingHere = activeCreationSlot == slot
+        let fallbackPrefix: String = switch slot {
+        case .home: "h"
+        case .away: "a"
+        case .event: "b"
+        }
+
+        VStack(alignment: .leading, spacing: 10) {
+            // Card header: side title + kit swatch + player count + tag prefix
+            HStack(spacing: 8) {
+                if let selectedTeam {
+                    Circle()
+                        .fill(Color(selectedTeam.primaryColor))
+                        .frame(width: 11, height: 11)
+                        .overlay(Circle().strokeBorder(.secondary.opacity(0.45), lineWidth: 1))
+                } else {
+                    Image(systemName: slot == .event ? "list.number" : "tshirt")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                Text(title)
+                    .font(.subheadline.weight(.semibold))
+                Spacer(minLength: 4)
+                if let selectedTeam, !isCreatingHere {
+                    let count = selectedTeam.roster.count
+                    Text("\(count) \(slot == .event ? "athlete" : "player")\(count == 1 ? "" : "s")")
+                        .font(.caption.monospacedDigit().weight(.medium))
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(Color.primary.opacity(0.06), in: Capsule())
+
+                    let prefix = selectedTeam.effectiveTaggingKey ?? fallbackPrefix
+                    Text("@\(prefix)#")
+                        .font(.system(.caption2, design: .monospaced).weight(.semibold))
+                        .foregroundStyle(Color.accentColor)
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 2)
+                        .background(Color.accentColor.opacity(0.12), in: Capsule())
+                        .help("Type @\(prefix)<number> in captions to mention a player from \(selectedTeam.name)")
                 }
             }
-            Button(activeCreationSlot == slot ? "Creating…" : "New…") {
-                startInlineCreation(for: slot)
+
+            // Team selector + New button
+            if !teams.isEmpty {
+                HStack(spacing: 8) {
+                    Picker(title, selection: selection) {
+                        Text("None").tag(UUID?.none)
+                        ForEach(teams) { team in
+                            Text(teamPickerLabel(team)).tag(UUID?.some(team.id))
+                        }
+                    }
+                    .labelsHidden()
+                    .frame(maxWidth: .infinity)
+                    .disabled(isSavingInlineTeam || isSavingMatch)
+
+                    Button(isCreatingHere ? "Creating…" : "New…") {
+                        startInlineCreation(for: slot)
+                    }
+                    .controlSize(.small)
+                    .disabled(isCreatingHere || isSavingInlineTeam || isSavingMatch)
+                    .help("Create a new \(slot == .event ? "startlist" : "team") and assign it to \(title)")
+                }
+            } else if !isCreatingHere {
+                emptyLibraryCallout(slot: slot)
             }
-            .controlSize(.small)
-            .disabled(activeCreationSlot == slot || isSavingInlineTeam || isSavingMatch)
-            .help("Create a new \(slot == .event ? "startlist" : "team") and assign it to \(title)")
+
+            if isCreatingHere {
+                Divider()
+                inlineTeamCreator(for: slot)
+            } else if let selectedTeam {
+                Divider()
+                selectedTeamRosterPreview(selectedTeam, fallbackPrefix: fallbackPrefix, isEvent: slot == .event)
+            } else if !teams.isEmpty {
+                Text(slot == .event
+                     ? "No startlist selected."
+                     : "No \(title.lowercased()) team selected yet.")
+                    .font(.caption)
+                    .foregroundStyle(.tertiary)
+                    .frame(maxWidth: .infinity, minHeight: 56, alignment: .center)
+            }
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .topLeading)
+        .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 10))
+        .overlay(
+            RoundedRectangle(cornerRadius: 10)
+                .strokeBorder(
+                    isCreatingHere ? Color.accentColor.opacity(0.45) : Color.primary.opacity(0.08),
+                    lineWidth: 1
+                )
+        )
+    }
+
+    @ViewBuilder
+    private func selectedTeamRosterPreview(
+        _ team: Team,
+        fallbackPrefix: String,
+        isEvent: Bool
+    ) -> some View {
+        let sortedRoster = team.roster.sorted { ($0.number, $0.playerName) < ($1.number, $1.playerName) }
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 6) {
+                Label(team.effectiveSport.displayName, systemImage: team.effectiveSport.symbolName)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                Spacer()
+                HStack(spacing: 4) {
+                    Circle()
+                        .fill(Color(team.primaryColor))
+                        .frame(width: 9, height: 9)
+                        .overlay(Circle().strokeBorder(.secondary.opacity(0.4), lineWidth: 0.75))
+                    if let secondary = team.secondaryColor {
+                        Circle()
+                            .fill(Color(secondary))
+                            .frame(width: 9, height: 9)
+                            .overlay(Circle().strokeBorder(.secondary.opacity(0.4), lineWidth: 0.75))
+                    }
+                    if let gk = team.goalkeeperColor {
+                        Circle()
+                            .fill(Color(gk))
+                            .frame(width: 9, height: 9)
+                            .overlay(Circle().strokeBorder(.secondary.opacity(0.4), lineWidth: 0.75))
+                    }
+                }
+            }
+
+            if sortedRoster.isEmpty {
+                Text("No \(isEvent ? "athletes" : "players") in roster yet. Add them in Manage All Teams…")
+                    .font(.caption)
+                    .foregroundStyle(.tertiary)
+                    .padding(.vertical, 8)
+            } else {
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 3) {
+                        ForEach(sortedRoster) { player in
+                            let tag = team.mentionTag(forNumber: player.number, fallbackPrefix: fallbackPrefix)
+                            HStack(spacing: 6) {
+                                Text("#\(player.number)")
+                                    .font(.caption.monospacedDigit().weight(.semibold))
+                                    .foregroundStyle(.secondary)
+                                    .frame(width: 34, alignment: .trailing)
+                                Text(player.playerName)
+                                    .font(.caption)
+                                    .lineLimit(1)
+                                    .truncationMode(.tail)
+                                Spacer(minLength: 4)
+                                if let tag {
+                                    Text("@\(tag)")
+                                        .font(.system(.caption2, design: .monospaced))
+                                        .foregroundStyle(.tertiary)
+                                }
+                            }
+                            .padding(.vertical, 1)
+                        }
+                    }
+                }
+                .frame(minHeight: 110, maxHeight: 220)
+            }
         }
     }
 
@@ -419,37 +584,66 @@ struct MatchSetupView: View {
                     .foregroundStyle(.secondary)
             }
 
-            TextField("Name", text: $draft.name, prompt: Text(slot.namePlaceholder))
-                .textFieldStyle(.roundedBorder)
-                .disabled(isSavingInlineTeam)
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Name")
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(.secondary)
+                TextField("Name", text: $draft.name, prompt: Text(slot.namePlaceholder))
+                    .labelsHidden()
+                    .textFieldStyle(.roundedBorder)
+                    .disabled(isSavingInlineTeam)
+            }
 
             if slot != .event {
-                HStack(spacing: 12) {
-                    Picker("Sport", selection: $draft.sport) {
-                        ForEach(TeamSport.allCases, id: \.self) { sport in
-                            Label(sport.displayName, systemImage: sport.symbolName).tag(sport)
+                HStack(alignment: .bottom, spacing: 12) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Sport")
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(.secondary)
+                        Picker("Sport", selection: $draft.sport) {
+                            ForEach(TeamSport.allCases, id: \.self) { sport in
+                                Label(sport.displayName, systemImage: sport.symbolName).tag(sport)
+                            }
                         }
-                    }
-                    .frame(maxWidth: .infinity)
-                    .disabled(isSavingInlineTeam)
-
-                    ColorPicker("Kit colour", selection: $draftColor, supportsOpacity: false)
-                        .fixedSize()
+                        .labelsHidden()
+                        .frame(maxWidth: .infinity, alignment: .leading)
                         .disabled(isSavingInlineTeam)
+                    }
+
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Kit colour")
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(.secondary)
+                        ColorPicker("Kit colour", selection: $draftColor, supportsOpacity: false)
+                            .labelsHidden()
+                            .frame(height: 24)
+                            .disabled(isSavingInlineTeam)
+                    }
                 }
 
-                HStack(spacing: 8) {
-                    TextField("Tagging key (optional)", text: $draft.taggingKey, prompt: Text("e.g. vg (2–4 letters for @vg7)"))
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(spacing: 6) {
+                        Text("Tagging key (optional)")
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        if let key = Team.sanitizedTaggingKey(draft.taggingKey) {
+                            Text("@\(key)7")
+                                .font(.system(.caption2, design: .monospaced).weight(.semibold))
+                                .foregroundStyle(Color.accentColor)
+                                .padding(.horizontal, 5)
+                                .padding(.vertical, 1)
+                                .background(Color.accentColor.opacity(0.12), in: Capsule())
+                        } else if !draft.taggingKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                            Text("2–4 letters")
+                                .font(.caption2)
+                                .foregroundStyle(.orange)
+                        }
+                    }
+                    TextField("Tagging key", text: $draft.taggingKey, prompt: Text("e.g. vg (2–4 letters for @vg7)"))
+                        .labelsHidden()
                         .textFieldStyle(.roundedBorder)
                         .disabled(isSavingInlineTeam)
-                    if let key = Team.sanitizedTaggingKey(draft.taggingKey) {
-                        Text("@\(key)7")
-                            .font(.system(.caption2, design: .monospaced).weight(.semibold))
-                            .foregroundStyle(Color.accentColor)
-                            .padding(.horizontal, 5)
-                            .padding(.vertical, 2)
-                            .background(Color.accentColor.opacity(0.12), in: Capsule())
-                    }
                 }
             }
 
@@ -457,6 +651,7 @@ struct MatchSetupView: View {
                 HStack {
                     Text(slot == .event ? "Bib numbers & athletes" : "Jersey numbers & players")
                         .font(.caption.weight(.medium))
+                        .foregroundStyle(.secondary)
                     Spacer()
                     Text("\(parsedCount) \(slot == .event ? "athlete" : "player")\(parsedCount == 1 ? "" : "s")")
                         .font(.caption.monospacedDigit())
@@ -472,7 +667,7 @@ struct MatchSetupView: View {
                 ZStack(alignment: .topLeading) {
                     TextEditor(text: $draft.rosterText)
                         .font(.system(.callout, design: .monospaced))
-                        .frame(minHeight: 96, maxHeight: 140)
+                        .frame(minHeight: 110, maxHeight: 170)
                         .scrollContentBackground(.hidden)
                         .padding(4)
                         .background(.background, in: RoundedRectangle(cornerRadius: 6))
@@ -524,8 +719,6 @@ struct MatchSetupView: View {
                 .disabled(!draft.canSave || isSavingInlineTeam)
             }
         }
-        .padding(10)
-        .background(.quaternary.opacity(0.35), in: RoundedRectangle(cornerRadius: 8))
     }
 
     private func startInlineCreation(for slot: MatchSetupTeamSlot) {
@@ -677,7 +870,9 @@ struct MatchSetupView: View {
     }
 
     private func confirmationSection(_ cluster: TeamColorClusterer.ClusterResult) -> some View {
-        Section("Confirm team colours") {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Confirm team colours")
+                .font(.headline)
             Text("The scan grouped the players into two kit colours. Is this mapping correct?")
                 .font(.callout)
                 .foregroundStyle(.secondary)
@@ -727,6 +922,13 @@ struct MatchSetupView: View {
                 .disabled(isSavingMatch)
             }
         }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 10))
+        .overlay(
+            RoundedRectangle(cornerRadius: 10)
+                .strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
+        )
     }
 
     private func swatch(_ label: String, color: ColorRGB, count: Int) -> some View {
@@ -741,7 +943,9 @@ struct MatchSetupView: View {
     }
 
     private var ambiguousSection: some View {
-        Section("Resolve ambiguous numbers") {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Resolve ambiguous numbers")
+                .font(.headline)
             Text("These numbers exist on both teams and the kit colour was unclear. Pick a side.")
                 .font(.callout)
                 .foregroundStyle(.secondary)
@@ -760,6 +964,13 @@ struct MatchSetupView: View {
                 }
             }
         }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 10))
+        .overlay(
+            RoundedRectangle(cornerRadius: 10)
+                .strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
+        )
     }
 
     private func homeName(_ number: Int) -> String {
