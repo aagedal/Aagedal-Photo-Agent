@@ -606,6 +606,24 @@ struct SportsTaggingTests {
         )
     }
 
+    @Test("NumberCropService.contextCrop includes wider context around the number and accurate highlight rect")
+    func contextCropIncludesWiderContextAndHighlightRect() throws {
+        let image = Self.solidImage(r: 0.1, g: 0.2, b: 0.6, size: 1000)
+        let numberBox = CGRect(x: 0.45, y: 0.40, width: 0.06, height: 0.06)
+
+        let tight = try #require(NumberCropService.crop(image: image, box: numberBox))
+        let wide = try #require(NumberCropService.contextCrop(image: image, box: numberBox))
+
+        // Wider context crop must show substantially more surrounding jersey/body than the tight thumbnail.
+        #expect(wide.image.width > tight.width * 2)
+        #expect(wide.image.height > tight.height * 2)
+        // Highlight rect sits cleanly inside the returned crop, biased slightly below vertical centre
+        // because extra headroom is reserved above for player name & face.
+        #expect(wide.highlightRect.minX > 0 && wide.highlightRect.maxX < 1)
+        #expect(wide.highlightRect.minY > 0 && wide.highlightRect.maxY < 1)
+        #expect(wide.highlightRect.midY > 0.5)
+    }
+
     private static func solidImage(r: Double, g: Double, b: Double, size: Int = 64) -> CGImage {
         let colorSpace = CGColorSpace(name: CGColorSpace.sRGB)!
         let context = CGContext(

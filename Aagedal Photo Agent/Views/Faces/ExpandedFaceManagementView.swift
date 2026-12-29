@@ -836,6 +836,8 @@ private struct SportsReviewSidebar: View {
     @AppStorage("sportsReviewSidebarWidth") private var width: Double = 340
     @State private var dragStartWidth: Double?
     @State private var focusedID: UUID?
+    @State private var editingNumberForID: UUID?
+    @State private var editingNumberInitialText: String?
     @State private var cursorPushed = false
     @FocusState private var keyboardFocused: Bool
 
@@ -889,24 +891,30 @@ private struct SportsReviewSidebar: View {
                                     item: item,
                                     siblingDetections: [],
                                     isActive: item.id == focusedID,
+                                    isEditingNumber: editingNumberBinding(for: item.id),
+                                    initialNumberEditText: editingNumberForID == item.id ? editingNumberInitialText : nil,
                                     viewModel: viewModel,
                                     onOpenFullScreen: onOpenFullScreen,
                                     onActivate: { focusedID = item.id; keyboardFocused = true },
                                     onConfirm: { confirm(item) },
                                     onReject: { reject(item) },
-                                    onAssign: { side in assign(side, to: item) }
+                                    onAssign: { side in assign(side, to: item) },
+                                    onEndNumberEdit: restoreSidebarKeyboardFocus
                                 )
                                 .id(item.id)
                             } else {
                                 SportsReviewPhotoGroupCard(
                                     group: group,
                                     focusedID: focusedID,
+                                    editingNumberForID: $editingNumberForID,
+                                    editingNumberInitialText: editingNumberInitialText,
                                     viewModel: viewModel,
                                     onOpenFullScreen: onOpenFullScreen,
                                     onActivate: { id in focusedID = id; keyboardFocused = true },
                                     onConfirm: { confirm($0) },
                                     onReject: { reject($0) },
-                                    onAssign: { side, item in assign(side, to: item) }
+                                    onAssign: { side, item in assign(side, to: item) },
+                                    onEndNumberEdit: restoreSidebarKeyboardFocus
                                 )
                             }
                         }
@@ -963,14 +971,38 @@ private struct SportsReviewSidebar: View {
     private var legend: some View {
         VStack(spacing: 0) {
             Divider()
-            HStack(spacing: 10) {
+            HStack(spacing: 8) {
                 legendItem("↑↓", "move")
                 legendItem("⏎", "confirm")
                 legendItem("N", "reject")
+                legendItem("E", "edit #")
                 legendItem("H/A", "side")
                 Spacer()
             }
             .padding(.horizontal, 10).padding(.vertical, 6)
+        }
+    }
+
+    private func editingNumberBinding(for itemID: UUID) -> Binding<Bool> {
+        Binding(
+            get: { editingNumberForID == itemID },
+            set: { isPresented in
+                if isPresented {
+                    focusedID = itemID
+                    editingNumberForID = itemID
+                } else if editingNumberForID == itemID {
+                    editingNumberForID = nil
+                    editingNumberInitialText = nil
+                }
+            }
+        )
+    }
+
+    private func restoreSidebarKeyboardFocus() {
+        editingNumberForID = nil
+        editingNumberInitialText = nil
+        DispatchQueue.main.async {
+            keyboardFocused = true
         }
     }
 
@@ -1056,6 +1088,7 @@ private struct SportsReviewSidebar: View {
 
     private func handleKey(_ press: KeyPress,
                            items: [FaceRecognitionViewModel.SportsReviewItem]) -> KeyPress.Result {
+        guard editingNumberForID == nil else { return .ignored }
         guard !items.isEmpty else { return .ignored }
         let idx = items.firstIndex { $0.id == focusedID } ?? 0
         let current = items[idx]
@@ -1076,15 +1109,29 @@ private struct SportsReviewSidebar: View {
             break
         }
 
-        switch press.characters.lowercased() {
+        let lower = press.characters.lowercased()
+        switch lower {
         case "k": focusedID = items[max(0, idx - 1)].id; return .handled
         case "j": focusedID = items[min(items.count - 1, idx + 1)].id; return .handled
         case "y": if current.reason != .ambiguousSide { confirm(current) }; return .handled
         case "n": reject(current); return .handled
         case "h": if current.reason == .ambiguousSide { assign(.home, to: current) }; return .handled
         case "a": if current.reason == .ambiguousSide { assign(.away, to: current) }; return .handled
+        case "e", "c":
+            editingNumberInitialText = nil
+            editingNumberForID = current.id
+            return .handled
         case "o": onOpenFullScreen?(current.detection.imageURL, nil); return .handled
-        default: return .ignored
+        default:
+            if press.modifiers.isEmpty,
+               lower.count == 1,
+               let ch = lower.first,
+               ch.isASCII, ch.isNumber {
+                editingNumberInitialText = lower
+                editingNumberForID = current.id
+                return .handled
+            }
+            return .ignored
         }
     }
 }
@@ -1113,12 +1160,15 @@ private struct KeyCap: View {
 private struct SportsReviewPhotoGroupCard: View {
     let group: FaceRecognitionViewModel.SportsReviewPhotoGroup
     let focusedID: UUID?
+    @Binding var editingNumberForID: UUID?
+    let editingNumberInitialText: String?
     @Bindable var viewModel: FaceRecognitionViewModel
     var onOpenFullScreen: ((URL, UUID?) -> Void)?
     var onActivate: (UUID) -> Void
     var onConfirm: (FaceRecognitionViewModel.SportsReviewItem) -> Void
     var onReject: (FaceRecognitionViewModel.SportsReviewItem) -> Void
     var onAssign: (TeamSide, FaceRecognitionViewModel.SportsReviewItem) -> Void
+    var onEndNumberEdit: () -> Void
 
     var body: some View {
         let allDetections = group.items.map(\.detection)
@@ -1158,12 +1208,25 @@ private struct SportsReviewPhotoGroupCard: View {
                     item: item,
                     siblingDetections: siblings,
                     isActive: item.id == focusedID,
+                    isEditingNumber: Binding(
+                        get: { editingNumberForID == item.id },
+                        set: { isPresented in
+                            if isPresented {
+                                onActivate(item.id)
+                                editingNumberForID = item.id
+                            } else if editingNumberForID == item.id {
+                                onEndNumberEdit()
+                            }
+                        }
+                    ),
+                    initialNumberEditText: editingNumberForID == item.id ? editingNumberInitialText : nil,
                     viewModel: viewModel,
                     onOpenFullScreen: onOpenFullScreen,
                     onActivate: { onActivate(item.id) },
                     onConfirm: { onConfirm(item) },
                     onReject: { onReject(item) },
-                    onAssign: { side in onAssign(side, item) }
+                    onAssign: { side in onAssign(side, item) },
+                    onEndNumberEdit: onEndNumberEdit
                 )
                 .id(item.id)
             }
@@ -1186,12 +1249,15 @@ private struct SportsReviewSidebarRow: View {
     let item: FaceRecognitionViewModel.SportsReviewItem
     var siblingDetections: [NumberDetection] = []
     let isActive: Bool
+    @Binding var isEditingNumber: Bool
+    var initialNumberEditText: String? = nil
     @Bindable var viewModel: FaceRecognitionViewModel
     var onOpenFullScreen: ((URL, UUID?) -> Void)?
     var onActivate: () -> Void
     var onConfirm: () -> Void
     var onReject: () -> Void
     var onAssign: (TeamSide) -> Void
+    var onEndNumberEdit: () -> Void = {}
     @State private var hovering = false
 
     private var reasonText: String {
@@ -1204,11 +1270,11 @@ private struct SportsReviewSidebarRow: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .top, spacing: 8) {
+            if isActive {
                 Button {
                     onOpenFullScreen?(item.detection.imageURL, nil)
                 } label: {
-                    NumberCropThumbnail(detection: item.detection, size: 48)
+                    ActiveNumberContextImage(detection: item.detection)
                 }
                 .buttonStyle(.plain)
                 .onHover { hovering = $0 }
@@ -1218,11 +1284,11 @@ private struct SportsReviewSidebarRow: View {
                         otherDetections: siblingDetections
                     ).padding(8)
                 }
-                .help("Detected number in context — hover to preview, click to open the photo")
+                .help("Detected number with surrounding context — hover for full frame, click to open the photo")
 
                 VStack(alignment: .leading, spacing: 2) {
                     Text("#\(item.detection.number) → \(item.detection.resolvedPlayerName ?? "?")")
-                        .font(.callout.weight(.medium))
+                        .font(.callout.weight(.semibold))
                         .lineLimit(1)
                     Text(reasonText)
                         .font(.caption2)
@@ -1230,7 +1296,35 @@ private struct SportsReviewSidebarRow: View {
                         .lineLimit(2)
                         .fixedSize(horizontal: false, vertical: true)
                 }
-                Spacer(minLength: 0)
+            } else {
+                HStack(alignment: .top, spacing: 8) {
+                    Button {
+                        onOpenFullScreen?(item.detection.imageURL, nil)
+                    } label: {
+                        NumberCropThumbnail(detection: item.detection, size: 48)
+                    }
+                    .buttonStyle(.plain)
+                    .onHover { hovering = $0 }
+                    .popover(isPresented: $hovering, arrowEdge: .leading) {
+                        NumberContextPreview(
+                            detection: item.detection,
+                            otherDetections: siblingDetections
+                        ).padding(8)
+                    }
+                    .help("Detected number in context — hover to preview, click to open the photo")
+
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("#\(item.detection.number) → \(item.detection.resolvedPlayerName ?? "?")")
+                            .font(.callout.weight(.medium))
+                            .lineLimit(1)
+                        Text(reasonText)
+                            .font(.caption2)
+                            .foregroundStyle(item.reason == .numberOnly ? .orange : .secondary)
+                            .lineLimit(2)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Spacer(minLength: 0)
+                }
             }
 
             HStack(spacing: 6) {
@@ -1244,7 +1338,13 @@ private struct SportsReviewSidebarRow: View {
                         .help("Reject this jersey number match")
                 }
                 Spacer(minLength: 0)
-                NumberCorrectionButton(current: item.detection.number) { newNumber in
+                NumberCorrectionButton(
+                    current: item.detection.number,
+                    keyHint: isActive ? "E" : nil,
+                    externalPresented: $isEditingNumber,
+                    initialText: initialNumberEditText,
+                    onDismiss: onEndNumberEdit
+                ) { newNumber in
                     viewModel.correctNumber(item.detection.id, to: newNumber)
                 }
             }
@@ -1445,9 +1545,18 @@ private struct NumberContextPreview: View {
 /// Commits 0–99; the caller re-resolves the corrected number against the roster.
 private struct NumberCorrectionButton: View {
     let current: Int
+    var keyHint: String? = nil
+    var externalPresented: Binding<Bool>? = nil
+    var initialText: String? = nil
+    var onDismiss: (() -> Void)? = nil
     let onSet: (Int) -> Void
-    @State private var editing = false
+    @State private var localEditing = false
     @State private var text = ""
+    @FocusState private var fieldFocused: Bool
+
+    private var isPresentedBinding: Binding<Bool> {
+        externalPresented ?? $localEditing
+    }
 
     private var parsed: Int? {
         guard let n = Int(text.trimmingCharacters(in: .whitespaces)), (0...99).contains(n) else { return nil }
@@ -1456,32 +1565,61 @@ private struct NumberCorrectionButton: View {
 
     private func commit() {
         if let n = parsed { onSet(n) }
-        editing = false
+        closePopover()
+    }
+
+    private func closePopover() {
+        isPresentedBinding.wrappedValue = false
+        onDismiss?()
     }
 
     var body: some View {
         Button {
             text = "\(current)"
-            editing = true
+            isPresentedBinding.wrappedValue = true
         } label: {
-            Image(systemName: "pencil")
+            HStack(spacing: 4) {
+                Image(systemName: "pencil")
+                if let keyHint {
+                    KeyCap(keyHint)
+                }
+            }
         }
         .controlSize(.small)
-        .help("Correct the number")
+        .help(keyHint != nil ? "Correct the number (E, C, or type a digit)" : "Correct the number")
         .accessibilityLabel("Correct the number")
-        .popover(isPresented: $editing, arrowEdge: .bottom) {
+        .popover(isPresented: isPresentedBinding, arrowEdge: .bottom) {
             VStack(alignment: .leading, spacing: 8) {
                 Text("Correct number").font(.caption.weight(.medium))
                 HStack(spacing: 6) {
                     TextField("0–99", text: $text)
                         .frame(width: 56)
+                        .focused($fieldFocused)
                         .onSubmit(commit)
+                        .onKeyPress(.escape) {
+                            closePopover()
+                            return .handled
+                        }
                     Button("Set", action: commit)
                         .keyboardShortcut(.defaultAction)
                         .disabled(parsed == nil)
                 }
             }
             .padding(12)
+            .onAppear {
+                text = initialText ?? "\(current)"
+                fieldFocused = true
+                if let seeded = initialText {
+                    DispatchQueue.main.async {
+                        if let editor = NSApp.keyWindow?.firstResponder as? NSTextView {
+                            editor.setSelectedRange(NSRange(location: (seeded as NSString).length, length: 0))
+                        }
+                    }
+                }
+            }
+            .onDisappear {
+                onDismiss?()
+            }
         }
     }
 }
@@ -1567,6 +1705,90 @@ private struct NumberCropThumbnail: View {
                 image = NSImage(cgImage: cg, size: NSSize(width: cg.width, height: cg.height))
             }
         }
+    }
+}
+
+/// Larger, wider-context image rendered above the text & action buttons for the active item
+/// in the jersey review queue, with a subtle box highlighting the detected number.
+private struct ActiveNumberContextImage: View {
+    let detection: NumberDetection
+    @State private var crop: NumberCropService.ContextualCrop?
+    @State private var nsImage: NSImage?
+
+    var body: some View {
+        GeometryReader { proxy in
+            ZStack {
+                Color.black.opacity(0.35)
+                if let nsImage, let crop {
+                    let container = proxy.size
+                    let imgW = CGFloat(crop.image.width)
+                    let imgH = CGFloat(crop.image.height)
+                    let fitted = Self.fittedRect(imageWidth: imgW, imageHeight: imgH, in: container)
+                    Image(nsImage: nsImage)
+                        .resizable()
+                        .frame(width: fitted.width, height: fitted.height)
+                        .overlay {
+                            let h = crop.highlightRect
+                            if h.width > 0 && h.height > 0 {
+                                ZStack {
+                                    Rectangle().strokeBorder(Color.black.opacity(0.65), lineWidth: 3)
+                                    Rectangle().strokeBorder(Color.yellow, lineWidth: 1.5)
+                                }
+                                .frame(
+                                    width: max(8, h.width * fitted.width),
+                                    height: max(8, h.height * fitted.height)
+                                )
+                                .position(
+                                    x: h.midX * fitted.width,
+                                    y: h.midY * fitted.height
+                                )
+                            }
+                        }
+                        .position(x: fitted.midX, y: fitted.midY)
+                } else {
+                    VStack(spacing: 4) {
+                        ProgressView().controlSize(.small)
+                        Text("#\(detection.number)")
+                            .font(.caption.weight(.semibold).monospacedDigit())
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .frame(height: 176)
+        .clipShape(RoundedRectangle(cornerRadius: 7))
+        .overlay(
+            RoundedRectangle(cornerRadius: 7)
+                .strokeBorder(Color.primary.opacity(0.12), lineWidth: 1)
+        )
+        .task(id: detection.id) {
+            if let result = await NumberCropCache.shared.contextCrop(
+                imageURL: detection.imageURL,
+                box: detection.boundingBox
+            ) {
+                crop = result
+                nsImage = NSImage(
+                    cgImage: result.image,
+                    size: NSSize(width: result.image.width, height: result.image.height)
+                )
+            }
+        }
+    }
+
+    private static func fittedRect(imageWidth: CGFloat, imageHeight: CGFloat, in container: CGSize) -> CGRect {
+        guard imageWidth > 0, imageHeight > 0, container.width > 0, container.height > 0 else {
+            return CGRect(origin: .zero, size: container)
+        }
+        let scale = min(container.width / imageWidth, container.height / imageHeight)
+        let width = imageWidth * scale
+        let height = imageHeight * scale
+        return CGRect(
+            x: (container.width - width) / 2,
+            y: (container.height - height) / 2,
+            width: width,
+            height: height
+        )
     }
 }
 
