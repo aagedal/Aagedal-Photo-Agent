@@ -11,7 +11,7 @@ nonisolated enum TeamSide: String, Codable, Sendable, CaseIterable {
 ///
 /// - `team`: two teams that may share a number, told apart by kit colour (football etc.).
 /// - `event`: one startlist where a bib number maps directly to an athlete, no team colour
-///   (athletics, cycling, marathon). Colour clustering and the home/away confirm step are skipped.
+///   (athletics, cycling, marathon). Colour clustering is skipped.
 nonisolated enum MatchMode: String, Codable, Sendable, CaseIterable {
     case team
     case event
@@ -34,8 +34,7 @@ nonisolated struct MatchRoster: Codable, Sendable {
     /// backwards compatibility with rosters written before bib mode existed; `nil` ⇒ `.team`.
     var mode: MatchMode?
 
-    /// Whether the photographer has confirmed the colour-cluster → side mapping.
-    /// Until confirmed, resolution pauses and surfaces the confirm/flip prompt.
+    /// Whether `clusterFlipped` is the photographer's decision for the current teams.
     var clusterMappingConfirmed: Bool
     /// The photographer's confirmed flip choice (swaps which colour cluster maps
     /// to home vs away). Persisted so re-scans reuse the decision.
@@ -63,6 +62,9 @@ nonisolated struct MatchRoster: Codable, Sendable {
         self.clusterFlipped = clusterFlipped
         self.lastUpdated = lastUpdated
     }
+
+    /// Whether the photographer swapped which shirt colour belongs to which team.
+    var swapsShirtColors: Bool { clusterMappingConfirmed && clusterFlipped }
 
     /// The mode, defaulting legacy (un-set) rosters to a two-team match.
     var effectiveMode: MatchMode { mode ?? .team }

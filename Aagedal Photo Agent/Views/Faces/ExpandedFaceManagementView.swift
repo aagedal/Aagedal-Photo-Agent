@@ -102,6 +102,8 @@ struct ExpandedFaceManagementView: View {
     var onLabelImages: ((Set<URL>, ColorLabel) -> Void)?
     var onClose: () -> Void
     var onPhotosDeleted: ((Set<URL>) -> Void)?
+    /// The full-screen viewer covers this view, so its keyboard shortcuts must stay quiet.
+    var isFullScreenOpen = false
     var onOpenFullScreen: ((URL, UUID?) -> Void)?
     @State private var groupToDelete: FaceGroup?
     @State private var showDeleteGroupAlert = false
@@ -244,6 +246,7 @@ struct ExpandedFaceManagementView: View {
             if viewModel.activeLens == .sports {
                 SportsReviewSidebar(viewModel: viewModel,
                                     onOpenFullScreen: onOpenFullScreen,
+                                    acceptsUndoShortcut: !isFullScreenOpen && !editingPausedForScan,
                                     onResizingChanged: { sidebarResizing = $0 })
                     .disabled(editingPausedForScan)
             }
@@ -765,17 +768,9 @@ struct SportsAssistStrip: View {
                         .foregroundStyle(.secondary)
                     Button("Resolve Names") {
                         viewModel.runSportsResolution()
-                        if viewModel.pendingColorClusterConfirmation != nil {
-                            showMatchSetup = true
-                        }
                     }
                     .controlSize(.small)
                     .help("Resolve numbers into player names; nothing is written until you confirm each claim")
-                    if viewModel.pendingColorClusterConfirmation != nil {
-                        Button("Confirm Colours…") { showMatchSetup = true }
-                            .controlSize(.small)
-                            .buttonStyle(.borderedProminent)
-                    }
                     Button("Match Setup…") { showMatchSetup = true }
                         .controlSize(.small)
                 } else {
@@ -870,7 +865,9 @@ private struct SportsPlayerCardView: View {
         .background(.quaternary.opacity(0.4), in: RoundedRectangle(cornerRadius: 8))
         .contextMenu {
             Button(role: .destructive) {
-                for id in card.detectionIDs { viewModel.rejectNumberClaim(id) }
+                viewModel.recordingReviewStep(.rejected, card.detectionIDs) {
+                    for id in card.detectionIDs { viewModel.rejectNumberClaim(id) }
+                }
             } label: {
                 Label("Remove player (reject numbers)", systemImage: "person.fill.xmark")
             }
@@ -889,6 +886,8 @@ private struct SportsPlayerCardView: View {
 private struct SportsReviewSidebar: View {
     @Bindable var viewModel: FaceRecognitionViewModel
     var onOpenFullScreen: ((URL, UUID?) -> Void)?
+    /// False while something else owns ⌘Z, such as the full-screen viewer.
+    var acceptsUndoShortcut = true
     /// Reports whether the user is mid-drag on the resize handle, so the parent can freeze the grid.
     var onResizingChanged: (Bool) -> Void = { _ in }
 
@@ -916,11 +915,21 @@ private struct SportsReviewSidebar: View {
         let groups = viewModel.sportsReviewPhotoGroups
         let review = groups.flatMap(\.items)
         let unmatched = unmatchedByNumber
-        if !review.isEmpty || !unmatched.isEmpty {
+        let lastStep = viewModel.lastReviewStep
+        // Stays open after the last item, so that decision can still be checked and undone.
+        if !review.isEmpty || !unmatched.isEmpty || lastStep != nil {
             HStack(spacing: 0) {
                 resizeHandle
                 content(groups: groups, review: review, unmatched: unmatched)
                     .frame(width: width)
+            }
+            .background {
+                UndoShortcutView(
+                    canUndo: acceptsUndoShortcut && viewModel.canUndoReviewStepWithKeyboard,
+                    canRedo: false,
+                    onUndo: undoLast,
+                    onRedo: {}
+                )
             }
             .onChange(of: review.map(\.id)) { _, ids in
                 if focusedID == nil || !ids.contains(focusedID!) {
@@ -939,6 +948,11 @@ private struct SportsReviewSidebar: View {
                          review: [FaceRecognitionViewModel.SportsReviewItem],
                          unmatched: [(number: Int, detections: [NumberDetection])]) -> some View {
         VStack(spacing: 0) {
+            if let step = viewModel.lastReviewStep {
+                LastReviewStepBar(step: step, onOpenFullScreen: onOpenFullScreen, onUndo: undoLast)
+                    .id(step.id)
+                Divider()
+            }
             header(reviewCount: review.count)
             Divider()
             ScrollViewReader { proxy in
@@ -1152,6 +1166,13 @@ private struct SportsReviewSidebar: View {
         focusedID = next
     }
 
+    /// Returns to the number that was put back, so it can be decided again.
+    private func undoLast() {
+        guard let id = viewModel.undoLastReviewStep() else { return }
+        if viewModel.sportsReviewItems.contains(where: { $0.id == id }) { focusedID = id }
+        keyboardFocused = true
+    }
+
     /// Stays on the same card: the new name still needs a confirm.
     private func switchTeam(_ item: FaceRecognitionViewModel.SportsReviewItem) {
         viewModel.switchTeam(forNumberDetection: item.detection.id)
@@ -1206,6 +1227,54 @@ private struct SportsReviewSidebar: View {
                 return .handled
             }
             return .ignored
+        }
+    }
+}
+
+// MARK: - Last decision
+
+/// The most recent decision, above the review queue: what was decided, and a way back.
+private struct LastReviewStepBar: View {
+    let step: FaceRecognitionViewModel.SportsReviewStep
+    var onOpenFullScreen: ((URL, UUID?) -> Void)?
+    var onUndo: () -> Void
+
+    private var outcome: (text: String, symbol: String, tint: Color) {
+        switch step.action {
+        case .confirmed: ("Confirmed", "checkmark.circle.fill", .green)
+        case .rejected: ("Rejected", "xmark.circle.fill", .red)
+        case .pickedTeam: ("Team picked", "tshirt.fill", .secondary)
+        case .switchedTeam: ("Team switched", "arrow.left.arrow.right", .secondary)
+        case .corrected: ("Number corrected", "pencil", .secondary)
+        }
+    }
+
+    var body: some View {
+        if let detection = step.changes.first?.after {
+            let outcome = outcome
+            let name = detection.resolvedPlayerName.map { " \($0)" } ?? ""
+            let count = step.changes.count > 1 ? " ×\(step.changes.count)" : ""
+            HStack(spacing: 8) {
+                Button { onOpenFullScreen?(detection.imageURL, nil) } label: {
+                    NumberCropThumbnail(detection: detection, size: 32)
+                }
+                .buttonStyle(.plain)
+                .help("Open \(detection.imageURL.lastPathComponent) in Full Screen")
+                VStack(alignment: .leading, spacing: 1) {
+                    Label(outcome.text, systemImage: outcome.symbol)
+                        .font(.caption2)
+                        .foregroundStyle(outcome.tint)
+                    Text("#\(detection.number)\(name)\(count)")
+                        .font(.caption.weight(.medium))
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 4)
+                Button("Undo", action: onUndo)
+                    .controlSize(.small)
+                    .help("Undo this decision (⌘Z)")
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
         }
     }
 }
@@ -1966,7 +2035,9 @@ private struct SportsUnmatchedCard: View {
             }
             if let other = switchable.first?.match {
                 Button {
-                    for entry in switchable { viewModel.switchTeam(forNumberDetection: entry.id) }
+                    viewModel.recordingReviewStep(.switchedTeam, switchable.map(\.id)) {
+                        for entry in switchable { viewModel.switchTeam(forNumberDetection: entry.id) }
+                    }
                 } label: {
                     Image(systemName: "arrow.left.arrow.right")
                 }
@@ -1975,10 +2046,14 @@ private struct SportsUnmatchedCard: View {
                 .accessibilityLabel("Switch team to \(other.teamName), \(other.playerName)")
             }
             NumberCorrectionButton(current: number) { newNumber in
-                for det in detections { viewModel.correctNumber(det.id, to: newNumber) }
+                viewModel.recordingReviewStep(.corrected, detections.map(\.id)) {
+                    for det in detections { viewModel.correctNumber(det.id, to: newNumber) }
+                }
             }
             Button {
-                for det in detections { viewModel.rejectNumberClaim(det.id) }
+                viewModel.recordingReviewStep(.rejected, detections.map(\.id)) {
+                    for det in detections { viewModel.rejectNumberClaim(det.id) }
+                }
             } label: {
                 Image(systemName: "xmark")
             }

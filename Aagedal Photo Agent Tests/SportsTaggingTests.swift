@@ -1044,6 +1044,68 @@ struct SportsReviewQueueGroupingTests {
         #expect(model.sportsReviewItems.map(\.detection.number) == [9, 5])
     }
 
+    @Test("Review decisions undo one by one, a dismissed card in one step, and never after another edit")
+    func undoesReviewDecisions() throws {
+        let folder = URL(fileURLWithPath: "/synthetic-review-undo")
+        let photo = folder.appendingPathComponent("IMG_001.JPG")
+        func detection(_ number: Int, name: String?) -> NumberDetection {
+            NumberDetection(imageURL: photo, number: number, numberConfidence: 0.5,
+                            boundingBox: CGRect(x: Double(number) / 100, y: 0.2, width: 0.1, height: 0.1),
+                            resolvedPlayerName: name, claimState: .suggested)
+        }
+        func team(_ name: String, _ player: String) -> Team {
+            Team(name: name, primaryColor: TeamKitColor(r: 1, g: 0, b: 0), sport: .handball,
+                 roster: [RosterPlayer(number: 7, playerName: player)])
+        }
+        let seven = detection(7, name: nil), nine = detection(9, name: "Nine")
+        let strays = [detection(80, name: nil), detection(81, name: nil)]
+        let model = FaceRecognitionViewModel(readService: SwiftExifReadService(), writeEngine: SwiftExifWriteEngine())
+        model.faceData = FolderFaceData(folderURL: folder, faces: [], groups: [], lastScanDate: Date(),
+                                        scanComplete: true, numberDetections: [seven, nine] + strays)
+        model.matchRoster = MatchRoster(folderURL: folder, homeTeamSnapshot: team("Home", "Home Seven"),
+                                        awayTeamSnapshot: team("Away", "Away Seven"), mode: .team)
+        model.ambiguousNumberDetections = [seven]
+        func current(_ id: UUID) throws -> NumberDetection {
+            try #require(model.faceData?.numberDetections?.first { $0.id == id })
+        }
+        #expect(model.lastReviewStep == nil)
+        #expect(model.undoLastReviewStep() == nil)
+
+        model.assignSide(.home, toNumberDetection: seven.id)
+        model.confirmNumberClaim(seven.id)
+        model.correctNumber(nine.id, to: 7)
+        model.recordingReviewStep(.rejected, strays.map(\.id)) {
+            for stray in strays { model.rejectNumberClaim(stray.id) }
+        }
+        #expect(model.lastReviewStep?.changes.count == 2)
+
+        #expect(model.canUndoReviewStepWithKeyboard)
+        #expect(model.undoLastReviewStep() == strays[0].id)
+        #expect(try strays.allSatisfy { try current($0.id).effectiveClaimState == .suggested })
+        #expect(model.canUndoReviewStepWithKeyboard)
+        #expect(model.undoLastReviewStep() == nine.id)
+        #expect(try current(nine.id).number == 9)
+        #expect(try current(nine.id).resolvedPlayerName == "Nine")
+        #expect(try current(nine.id).isUncertainReading)
+        #expect(!model.ambiguousNumberDetections.contains { $0.id == nine.id })
+        #expect(model.undoLastReviewStep() == seven.id)
+        #expect(try current(seven.id).effectiveClaimState == .suggested)
+        #expect(try current(seven.id).resolvedPlayerName == "Home Seven")
+        #expect(model.undoLastReviewStep() == seven.id)
+        #expect(try current(seven.id).manualTeamSide == nil)
+        #expect(model.sportsReviewItems.first { $0.id == seven.id }?.reason == .ambiguousSide)
+        #expect(model.lastReviewStep == nil)
+
+        // Another kind of edit in between: the button still works, the shortcut does not.
+        model.confirmNumberClaim(nine.id)
+        model.detachNumberFromFace(strays[0].id)
+        #expect(model.lastReviewStep != nil)
+        #expect(!model.canUndoReviewStepWithKeyboard)
+        // A decision overtaken by a rescan is not offered at all.
+        model.faceData?.numberDetections?.removeAll { $0.id == nine.id }
+        #expect(model.lastReviewStep == nil)
+    }
+
     @Test("rosterMatches resolves 0, 1, or 2 players by jersey number and quick-assigns face groups")
     func rosterMatchesAndQuickAssign() {
         let folder = URL(fileURLWithPath: "/synthetic-quick-assign")
@@ -1252,6 +1314,13 @@ struct SportsReviewQueueGroupingTests {
         // An older mismatched selection stays visible rather than leaving the picker blank.
         #expect(MatchTeamFilter.options(from: all, opponent: norway, currentID: brann.id).map(\.name)
             == ["France", "Brann", "Unset"])
+
+        // Filtering by sport works before any team is chosen, and combines with the opponent.
+        #expect(MatchTeamFilter.sports(in: all) == [.football, .handball, .other])
+        #expect(MatchTeamFilter.options(from: all, sport: .handball, opponent: nil, currentID: nil).map(\.name)
+            == ["Norway", "France"])
+        #expect(MatchTeamFilter.options(from: all, sport: .handball, opponent: norway, currentID: nil).map(\.name)
+            == ["France"])
     }
 
     @Test("Confirmed numbers join the player's face group once per photo, only where no face is shown")
@@ -1329,5 +1398,13 @@ struct SportsReviewQueueGroupingTests {
         state.toggleSelection(face, commandKey: true)
         #expect(state.selectedNumberID == nil)
         #expect(state.selectedFaceIDs == [face])
+    }
+}
+
+@Suite struct TeamKitColorTests {
+    @Test func conversionDriftIsNotAColorChange() {
+        let saved = TeamKitColor(r: 0.2, g: 0.4, b: 0.9)
+        #expect(saved.isSameColor(as: TeamKitColor(r: 0.19999994, g: 0.39999995, b: 0.89999998)))
+        #expect(!saved.isSameColor(as: TeamKitColor(r: 0.21, g: 0.4, b: 0.9)))
     }
 }

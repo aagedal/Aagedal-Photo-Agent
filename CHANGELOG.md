@@ -4,6 +4,11 @@ All notable user-visible changes are documented here. Signed, notarized DMGs are
 
 ## Unreleased
 
+- Teams: a newly added coach, staff or player row no longer disappears before you have typed a name.
+- The jersey review queue shows your latest decision at the top, and Command-Z or Undo takes it back. Press it again to go further back.
+- Match Setup shows each team's kit colour across the top of its card, with a note on whether it matches the shirts in the photos, and lets you correct it there. This replaces the separate "Confirm team colours" step.
+- Local automation (MCP) can add, change and remove coaches and staff on a team, and includes them when reading one.
+- Match Setup can filter teams by sport before any team is chosen.
 - The priority names above the face groups show which group a click will name, only act on a selected unnamed group, and offer Undo.
 - Jersey-number thumbnails in a face group can be selected by click or arrow keys, previewed with Space, removed with Delete, and corrected or moved to another person from their right-click menu.
 - "Name from Team Sheet" shows both full team sheets, including coaches, so you can click a name. Typing a number or part of a name still works.

@@ -17,7 +17,7 @@ nonisolated struct TeamColorClusterer: Sendable {
         /// Centroid colour assigned to the away side (before any user flip).
         var awayCentroid: ColorRGB
         /// 0...1 separation confidence: high when the two clusters are far apart
-        /// relative to their internal spread. Low ⇒ ask the photographer.
+        /// relative to their internal spread. Low ⇒ warn the photographer.
         var confidence: Float
         /// Number of colours that fell into each cluster (home, away).
         var homeCount: Int
@@ -94,8 +94,13 @@ nonisolated struct TeamColorClusterer: Sendable {
         )
     }
 
+    /// Perceptual (CIELAB) distance between two colours.
+    static func distance(_ lhs: ColorRGB, _ rhs: ColorRGB) -> Double {
+        Lab(srgb: lhs).deltaE(Lab(srgb: rhs))
+    }
+
     /// Assign a single colour to a side using the clustered centroids. `flipped`
-    /// swaps the mapping (the photographer's confirm/flip control).
+    /// swaps the mapping (the photographer's Swap Shirt Colours control).
     func side(for color: ColorRGB, in result: ClusterResult, flipped: Bool) -> TeamSide {
         let p = Lab(srgb: color)
         let dHome = p.deltaE(Lab(srgb: result.homeCentroid))

@@ -112,16 +112,24 @@ nonisolated enum MatchTeamFilter {
 
     /// Options for a slot: never the opponent itself, and only compatible sports. The current
     /// selection is always kept so an older mismatched setup still shows what is selected.
-    static func options(from teams: [Team], opponent: Team?, currentID: UUID?) -> [Team] {
-        guard let opponent else { return teams }
-        return teams.filter {
-            $0.id == currentID || ($0.id != opponent.id && areCompatible($0, opponent))
+    static func options(from teams: [Team], sport: TeamSport? = nil, opponent: Team?, currentID: UUID?) -> [Team] {
+        teams.filter { team in
+            if team.id == currentID { return true }
+            if let sport, team.effectiveSport != sport { return false }
+            guard let opponent else { return true }
+            return team.id != opponent.id && areCompatible(team, opponent)
         }
+    }
+
+    /// The sports worth offering as a filter: only those with a team in the library.
+    static func sports(in teams: [Team]) -> [TeamSport] {
+        let present = Set(teams.map(\.effectiveSport))
+        return TeamSport.allCases.filter(present.contains)
     }
 }
 
-/// Per-folder sports setup: choose a two-team match (pick home & away, confirm the
-/// colour → team mapping) or an individual event (pick one startlist; bibs resolve directly).
+/// Per-folder sports setup: choose a two-team match (pick home & away, check their
+/// kit colours) or an individual event (pick one startlist; bibs resolve directly).
 /// Teams can be created inline and assigned in one step without navigating into another sheet.
 struct MatchSetupView: View {
     @Bindable var viewModel: FaceRecognitionViewModel
@@ -129,9 +137,18 @@ struct MatchSetupView: View {
 
     @State private var store = RosterStore.shared
     @State private var mode: MatchMode = .team
+    /// Limits the team choices to one sport; nil shows every team.
+    @State private var sportFilter: TeamSport?
     @State private var homeID: UUID?
     @State private var awayID: UUID?
     @State private var eventID: UUID?
+    /// Kit colours changed here and not yet saved, by team. An edit counts only while the
+    /// library still holds the colour it started from.
+    @State private var kitEdits: [UUID: KitEdit] = [:]
+    /// Shirt colours found in this folder's photos, mapped to the selected teams.
+    @State private var shirtColors: TeamColorClusterer.ClusterResult?
+    /// The teams and kit colours for which the photographer swapped the shirt colours.
+    @State private var swappedMatchup: Matchup?
     @State private var showTeamsLibrary = false
     @State private var teamIDsBeforeLibrary: Set<UUID> = []
 
@@ -153,6 +170,55 @@ struct MatchSetupView: View {
     private var teams: [Team] { store.allTeams() }
 
     private func selectedTeam(_ id: UUID?) -> Team? { id.flatMap { store.team(byID: $0) } }
+
+    private struct KitEdit {
+        let original: TeamKitColor
+        var color: Color
+    }
+
+    /// The selected teams with their kit colours; a change means the shirts must be matched again.
+    private struct Matchup: Equatable {
+        let homeID: UUID
+        let awayID: UUID
+        let homeKits: [ColorRGB]
+        let awayKits: [ColorRGB]
+    }
+
+    private var matchup: Matchup? {
+        guard mode == .team, let home = teamWithKitEdit(homeID), let away = teamWithKitEdit(awayID) else { return nil }
+        return Matchup(homeID: home.id, awayID: away.id, homeKits: home.kitColors, awayKits: away.kitColors)
+    }
+
+    private var swapsShirtColors: Bool { matchup != nil && swappedMatchup == matchup }
+
+    private func kitEdit(for team: Team) -> KitEdit? {
+        kitEdits[team.id].flatMap { $0.original == team.primaryColor ? $0 : nil }
+    }
+
+    /// The selected team as it will be saved, including a kit colour changed in this window.
+    private func teamWithKitEdit(_ id: UUID?) -> Team? {
+        guard var team = selectedTeam(id) else { return nil }
+        if let edit = kitEdit(for: team) { team.primaryColor = edit.color.teamKitColor }
+        return team
+    }
+
+    /// Saves kit colours changed here to the Teams library, so the match uses them.
+    private func saveKitEdits() async throws {
+        for id in [homeID, awayID].compactMap({ $0 }) {
+            guard let stored = selectedTeam(id), kitEdit(for: stored) != nil,
+                  let edited = teamWithKitEdit(id) else { continue }
+            if !edited.primaryColor.isSameColor(as: stored.primaryColor) { try await store.upsert(edited) }
+            kitEdits[id] = nil
+        }
+    }
+
+    private func updateShirtColors() {
+        guard let home = teamWithKitEdit(homeID), let away = teamWithKitEdit(awayID), mode == .team else {
+            shirtColors = nil
+            return
+        }
+        shirtColors = viewModel.shirtColorCluster(home: home, away: away)
+    }
 
     private var hasSportMismatch: Bool {
         guard let home = selectedTeam(homeID), let away = selectedTeam(awayID) else { return false }
@@ -176,9 +242,42 @@ struct MatchSetupView: View {
 
     private func defaultDraftSport(for slot: MatchSetupTeamSlot) -> TeamSport {
         switch slot {
-        case .home: selectedTeam(awayID)?.effectiveSport ?? .football
-        case .away: selectedTeam(homeID)?.effectiveSport ?? .football
-        case .event: .athletics
+        case .home: selectedTeam(awayID)?.effectiveSport ?? sportFilter ?? .football
+        case .away: selectedTeam(homeID)?.effectiveSport ?? sportFilter ?? .football
+        case .event: sportFilter ?? .athletics
+        }
+    }
+
+    /// Choosing a sport starts from that sport: teams from another one are deselected.
+    private func setSportFilter(_ sport: TeamSport?) {
+        sportFilter = sport
+        guard let sport else { return }
+        func keep(_ id: UUID?) -> UUID? { selectedTeam(id)?.effectiveSport == sport ? id : nil }
+        if mode == .team {
+            homeID = keep(homeID)
+            awayID = keep(awayID)
+        } else {
+            eventID = keep(eventID)
+        }
+    }
+
+    @ViewBuilder
+    private var sportFilterPicker: some View {
+        let sports = MatchTeamFilter.sports(in: teams)
+        if sports.count > 1 {
+            Picker("Sport", selection: Binding(get: { sportFilter }, set: { setSportFilter($0) })) {
+                Text("All sports").tag(TeamSport?.none)
+                Divider()
+                ForEach(sports, id: \.self) { sport in
+                    Label(sport.displayName, systemImage: sport.symbolName).tag(TeamSport?.some(sport))
+                }
+            }
+            .labelsHidden()
+            .fixedSize()
+            .controlSize(.small)
+            .disabled(activeCreationSlot != nil || isSavingInlineTeam || isSavingMatch)
+            .help("Show only teams from one sport")
+            .accessibilityLabel("Filter by sport")
         }
     }
 
@@ -265,10 +364,26 @@ struct MatchSetupView: View {
                     )
 
                     if mode == .team {
+                        // First, so it is seen without scrolling past two squads.
+                        if !viewModel.ambiguousNumberDetections.isEmpty {
+                            ambiguousSection
+                        }
+
                         VStack(alignment: .leading, spacing: 10) {
                             HStack {
                                 Text("Match teams")
                                     .font(.headline)
+                                sportFilterPicker
+                                if shirtColors != nil {
+                                    Button {
+                                        swappedMatchup = swapsShirtColors ? nil : matchup
+                                    } label: {
+                                        Label("Swap Shirt Colours", systemImage: "arrow.left.arrow.right")
+                                    }
+                                    .controlSize(.small)
+                                    .disabled(activeCreationSlot != nil || isSavingMatch)
+                                    .help("Use this if the shirts found in your photos are shown under the wrong team")
+                                }
                                 Spacer()
                                 Button(teams.isEmpty ? "Open Teams Library…" : "Manage All Teams…") {
                                     openTeamsLibrary()
@@ -294,18 +409,12 @@ struct MatchSetupView: View {
                                 .foregroundStyle(.secondary)
                         }
 
-                        if let cluster = viewModel.pendingColorClusterConfirmation {
-                            confirmationSection(cluster)
-                        }
-
-                        if !viewModel.ambiguousNumberDetections.isEmpty {
-                            ambiguousSection
-                        }
                     } else {
                         VStack(alignment: .leading, spacing: 10) {
                             HStack {
                                 Text("Startlist")
                                     .font(.headline)
+                                sportFilterPicker
                                 Spacer()
                                 Button(teams.isEmpty ? "Open Teams Library…" : "Manage All Startlists…") {
                                     openTeamsLibrary()
@@ -357,6 +466,7 @@ struct MatchSetupView: View {
             draftParsedRosterCount = draft.parsedRoster.count
         }
         .onChange(of: mode) { _, newMode in
+            sportFilter = nil // a sport chosen for teams rarely has startlists, and vice versa
             // Keep any open inline creator aligned with the selected mode while preserving typed text.
             let targetSlot: MatchSetupTeamSlot = newMode == .team ? .home : .event
             if activeCreationSlot != nil {
@@ -374,6 +484,12 @@ struct MatchSetupView: View {
             let validIDs = Set(store.allTeams().map(\.id))
             homeID = roster?.homeTeamID.flatMap { validIDs.contains($0) ? $0 : nil }
             awayID = roster?.awayTeamID.flatMap { validIDs.contains($0) ? $0 : nil }
+            // Keep a saved swap only while both kit colours are still the ones it was made for.
+            if let roster, roster.swapsShirtColors, let current = matchup,
+               roster.homeTeamSnapshot?.kitColors == current.homeKits,
+               roster.awayTeamSnapshot?.kitColors == current.awayKits {
+                swappedMatchup = current
+            }
             eventID = roster?.effectiveMode == .event
                 ? roster?.homeTeamID.flatMap { validIDs.contains($0) ? $0 : nil }
                 : nil
@@ -384,6 +500,12 @@ struct MatchSetupView: View {
                 startInlineCreation(for: mode == .team ? .home : .event)
             }
         }
+        .task(id: matchup) {
+            // Dragging in the colour panel changes this many times a second.
+            try? await Task.sleep(for: .milliseconds(100))
+            guard !Task.isCancelled else { return }
+            updateShirtColors()
+        }
         .onDisappear {
             textImportTask?.cancel()
             textImportRequestID = nil
@@ -391,6 +513,10 @@ struct MatchSetupView: View {
         }
         .sheet(isPresented: $showTeamsLibrary, onDismiss: handleTeamsLibraryDismissed) {
             TeamsLibraryView()
+        }
+        .onChange(of: MatchTeamFilter.sports(in: teams)) { _, sports in
+            // The last team of the filtered sport was deleted or moved to another sport.
+            if let current = sportFilter, !sports.contains(current) { sportFilter = nil }
         }
     }
 
@@ -405,9 +531,18 @@ struct MatchSetupView: View {
                 let saved: Bool
                 switch mode {
                 case .team:
+                    let swaps = swapsShirtColors
+                    do {
+                        try await saveKitEdits()
+                    } catch {
+                        matchSaveErrorMessage = "Couldn't save the kit colour. \(UserFacingErrorCause.sentence(for: error))"
+                        return
+                    }
+                    if swaps { swappedMatchup = matchup }
                     saved = await viewModel.setMatchTeams(
                         homeTeamID: homeID,
                         awayTeamID: awayID,
+                        swapsShirtColors: swaps,
                         folderURL: folderURL
                     )
                 case .event:
@@ -421,9 +556,8 @@ struct MatchSetupView: View {
                     return
                 }
                 // Close automatically when persistence and resolution complete without needing
-                // colour-mapping confirmation or manual ambiguous-number disambiguation.
-                if viewModel.pendingColorClusterConfirmation == nil
-                    && viewModel.ambiguousNumberDetections.isEmpty {
+                // manual ambiguous-number disambiguation.
+                if viewModel.ambiguousNumberDetections.isEmpty {
                     dismiss()
                 }
             }
@@ -462,7 +596,7 @@ struct MatchSetupView: View {
         let selectedTeam = selection.wrappedValue.flatMap { store.team(byID: $0) }
         let isCreatingHere = activeCreationSlot == slot
         let opponent = limitingOpponent(for: slot)
-        let options = MatchTeamFilter.options(from: teams, opponent: opponent, currentID: selection.wrappedValue)
+        let options = MatchTeamFilter.options(from: teams, sport: sportFilter, opponent: opponent, currentID: selection.wrappedValue)
         let fallbackPrefix: String = switch slot {
         case .home: "h"
         case .away: "a"
@@ -470,9 +604,13 @@ struct MatchSetupView: View {
         }
 
         VStack(alignment: .leading, spacing: 10) {
-            // Card header: side title + kit swatch + player count + tag prefix
+            if slot != .event, !isCreatingHere, let team = teamWithKitEdit(selection.wrappedValue) {
+                kitColorHeader(team, slot: slot)
+            }
+
+            // Card header: side title + player count + tag prefix
             HStack(spacing: 8) {
-                if let selectedTeam {
+                if slot == .event, let selectedTeam {
                     Circle()
                         .fill(Color(selectedTeam.primaryColor))
                         .frame(width: 11, height: 11)
@@ -561,6 +699,94 @@ struct MatchSetupView: View {
         )
     }
 
+    /// The kit colour across the top of a team's card, with a note on whether it fits the photos.
+    @ViewBuilder
+    private func kitColorHeader(_ team: Team, slot: MatchSetupTeamSlot) -> some View {
+        let opponent = teamWithKitEdit(slot == .home ? awayID : homeID)
+        let check = KitColorCheck.evaluate(
+            side: slot == .home ? .home : .away, team: team, opponent: opponent,
+            cluster: shirtColors, swapped: swapsShirtColors
+        )
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 3) {
+                kitBand(Color(team.primaryColor), label: "Kit colour")
+                if let alternate = team.secondaryColor {
+                    kitBand(Color(alternate), label: "Alternate kit").frame(width: 52)
+                }
+                if let goalkeeper = team.goalkeeperColor {
+                    kitBand(Color(goalkeeper), label: "Goalkeeper kit").frame(width: 52)
+                }
+            }
+            .frame(height: 28)
+
+            HStack(alignment: .top, spacing: 6) {
+                kitCheckNote(check)
+                Spacer(minLength: 4)
+                ColorPicker("Kit colour", selection: Binding(
+                    get: { Color(team.primaryColor) },
+                    set: { color in
+                        guard let stored = selectedTeam(team.id) else { return }
+                        kitEdits[team.id] = KitEdit(original: stored.primaryColor, color: color)
+                    }
+                ), supportsOpacity: false)
+                .labelsHidden()
+                .disabled(isSavingInlineTeam || isSavingMatch)
+                .help("Change \(team.name)'s kit colour. It is saved to the Teams library when you press Save & Resolve.")
+            }
+            .frame(minHeight: 34, alignment: .top)
+        }
+    }
+
+    private func kitBand(_ color: Color, label: String) -> some View {
+        RoundedRectangle(cornerRadius: 6)
+            .fill(color)
+            .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(.secondary.opacity(0.4), lineWidth: 1))
+            .help(label)
+            .accessibilityElement()
+            .accessibilityLabel(label)
+    }
+
+    @ViewBuilder
+    private func kitCheckNote(_ check: KitColorCheck) -> some View {
+        switch check {
+        case .notUsed:
+            kitNote("Kit colour is used once both teams are set.", symbol: "info.circle", tint: .secondary)
+        case .notCompared:
+            kitNote("Must match the shirts worn in this match for jersey matching to work.",
+                    symbol: "exclamationmark.circle", tint: .accentColor)
+        case .kitsLookAlike:
+            kitNote("Both teams have nearly the same kit colour, so shared numbers can't be told apart.",
+                    symbol: "exclamationmark.triangle.fill", tint: .orange)
+        case .matches(let seen):
+            kitNote("Matches the shirts in your photos.", symbol: "checkmark.circle.fill", tint: .green, seen: seen)
+        case .doesNotMatch(let seen):
+            kitNote("The shirts in your photos look different. Correct the kit colour, or swap the shirt colours.",
+                    symbol: "exclamationmark.triangle.fill", tint: .orange, seen: seen)
+        case .photosLookAlike(let seen):
+            kitNote("The two shirt colours in your photos look alike. Check that each is under the right team.",
+                    symbol: "exclamationmark.triangle.fill", tint: .orange, seen: seen)
+        }
+    }
+
+    private func kitNote(_ text: String, symbol: String, tint: Color, seen: ColorRGB? = nil) -> some View {
+        HStack(alignment: .top, spacing: 6) {
+            Image(systemName: symbol)
+                .foregroundStyle(tint)
+            if let seen {
+                RoundedRectangle(cornerRadius: 3)
+                    .fill(Color(seen))
+                    .frame(width: 22, height: 14)
+                    .overlay(RoundedRectangle(cornerRadius: 3).strokeBorder(.secondary.opacity(0.4), lineWidth: 1))
+                    .help("Shirt colour found in your photos")
+                    .accessibilityLabel("Shirt colour found in your photos")
+            }
+            Text(text)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .font(.caption)
+    }
+
     @ViewBuilder
     private func selectedTeamRosterPreview(
         _ team: Team,
@@ -573,25 +799,6 @@ struct MatchSetupView: View {
                 Label(team.effectiveSport.displayName, systemImage: team.effectiveSport.symbolName)
                     .font(.caption2)
                     .foregroundStyle(.secondary)
-                Spacer()
-                HStack(spacing: 4) {
-                    Circle()
-                        .fill(Color(team.primaryColor))
-                        .frame(width: 9, height: 9)
-                        .overlay(Circle().strokeBorder(.secondary.opacity(0.4), lineWidth: 0.75))
-                    if let secondary = team.secondaryColor {
-                        Circle()
-                            .fill(Color(secondary))
-                            .frame(width: 9, height: 9)
-                            .overlay(Circle().strokeBorder(.secondary.opacity(0.4), lineWidth: 0.75))
-                    }
-                    if let gk = team.goalkeeperColor {
-                        Circle()
-                            .fill(Color(gk))
-                            .frame(width: 9, height: 9)
-                            .overlay(Circle().strokeBorder(.secondary.opacity(0.4), lineWidth: 0.75))
-                    }
-                }
             }
 
             if sortedRoster.isEmpty {
@@ -624,7 +831,7 @@ struct MatchSetupView: View {
                         }
                     }
                 }
-                .frame(height: max(160, sheetSize.height - 420))
+                .frame(height: max(160, sheetSize.height - 490))
             }
 
             if !team.effectiveStaff.isEmpty {
@@ -973,79 +1180,6 @@ struct MatchSetupView: View {
             activeCreationSlot = nil
         } else if teams.isEmpty && activeCreationSlot == nil {
             startInlineCreation(for: mode == .team ? .home : .event)
-        }
-    }
-
-    private func confirmationSection(_ cluster: TeamColorClusterer.ClusterResult) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("Confirm team colours")
-                .font(.headline)
-            Text("The scan grouped the players into two kit colours. Is this mapping correct?")
-                .font(.callout)
-                .foregroundStyle(.secondary)
-            HStack(spacing: 16) {
-                swatch("Home", color: cluster.homeCentroid, count: cluster.homeCount)
-                swatch("Away", color: cluster.awayCentroid, count: cluster.awayCount)
-            }
-            if cluster.confidence < 0.5 {
-                Label("The two kit colours look similar — double-check the mapping.",
-                      systemImage: "exclamationmark.triangle")
-                    .font(.caption)
-                    .foregroundStyle(.orange)
-            }
-            HStack {
-                Button("Looks right") {
-                    guard !isSavingMatch else { return }
-                    isSavingMatch = true
-                    matchSaveErrorMessage = nil
-                    Task {
-                        defer { isSavingMatch = false }
-                        let saved = await viewModel.confirmClusterMapping(flip: false)
-                        if !saved {
-                            matchSaveErrorMessage = viewModel.errorMessage
-                                ?? "The match setup for this folder couldn't be saved."
-                            return
-                        }
-                        if viewModel.ambiguousNumberDetections.isEmpty { dismiss() }
-                    }
-                }
-                .buttonStyle(.borderedProminent)
-                .disabled(isSavingMatch)
-                Button("Flip teams") {
-                    guard !isSavingMatch else { return }
-                    isSavingMatch = true
-                    matchSaveErrorMessage = nil
-                    Task {
-                        defer { isSavingMatch = false }
-                        let saved = await viewModel.confirmClusterMapping(flip: true)
-                        if !saved {
-                            matchSaveErrorMessage = viewModel.errorMessage
-                                ?? "The match setup for this folder couldn't be saved."
-                            return
-                        }
-                        if viewModel.ambiguousNumberDetections.isEmpty { dismiss() }
-                    }
-                }
-                .disabled(isSavingMatch)
-            }
-        }
-        .padding(14)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 10))
-        .overlay(
-            RoundedRectangle(cornerRadius: 10)
-                .strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
-        )
-    }
-
-    private func swatch(_ label: String, color: ColorRGB, count: Int) -> some View {
-        VStack(spacing: 4) {
-            RoundedRectangle(cornerRadius: 6)
-                .fill(Color(color))
-                .frame(width: 64, height: 40)
-                .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(.secondary.opacity(0.4)))
-            Text(label).font(.caption.bold())
-            Text("\(count) players").font(.caption2).foregroundStyle(.secondary)
         }
     }
 

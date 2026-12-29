@@ -811,21 +811,27 @@ private struct TeamEditorView: View {
     private func applyExternalRefresh(_ updatedTeam: Team) {
         let current = currentTeam()
         let incomingRoster = updatedTeam.roster.sorted { $0.number < $1.number }
-        let incomingPrimary = Color(updatedTeam.primaryColor).teamKitColor
-        let incomingSecondary = updatedTeam.secondaryColor.map { Color($0).teamKitColor }
-        let incomingGoalkeeper = updatedTeam.goalkeeperColor.map { Color($0).teamKitColor }
+        func sameColor(_ a: TeamKitColor?, _ b: TeamKitColor?) -> Bool {
+            guard let a, let b else { return a == nil && b == nil }
+            return a.isSameColor(as: b)
+        }
 
         let persistedMatches = current.id == updatedTeam.id
             && current.name == updatedTeam.name
             && current.effectiveSport == updatedTeam.effectiveSport
             && current.effectiveTaggingKey == updatedTeam.effectiveTaggingKey
-            && current.primaryColor == incomingPrimary
-            && current.secondaryColor == incomingSecondary
-            && current.goalkeeperColor == incomingGoalkeeper
+            && sameColor(current.primaryColor, updatedTeam.primaryColor)
+            && sameColor(current.secondaryColor, updatedTeam.secondaryColor)
+            && sameColor(current.goalkeeperColor, updatedTeam.goalkeeperColor)
             && current.roster == incomingRoster
             && current.effectiveStaff == updatedTeam.effectiveStaff
         guard !persistedMatches else { return }
+        // Rows without a name are never saved, so a reload would remove one just added.
+        let unnamedPlayers = roster.filter { $0.playerName.trimmingCharacters(in: .whitespaces).isEmpty }
+        let unnamedStaff = staff.filter { $0.trimmedName.isEmpty }
         loadFields(from: updatedTeam)
+        roster += unnamedPlayers
+        staff += unnamedStaff
     }
 
     private func loadFields(from nextTeam: Team) {

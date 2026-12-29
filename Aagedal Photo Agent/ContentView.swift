@@ -1990,6 +1990,7 @@ struct ContentView: View {
                     onPhotosDeleted: { trashedURLs in
                         browserViewModel.removeDeletedImages(trashedURLs)
                     },
+                    isFullScreenOpen: browserViewModel.isFullScreen,
                     onOpenFullScreen: { imageURL, highlightedFaceID in
                         browserViewModel.selectedImageIDs = [imageURL]
                         browserViewModel.lastClickedImageURL = imageURL

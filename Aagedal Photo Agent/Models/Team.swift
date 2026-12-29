@@ -1,6 +1,6 @@
 import Foundation
 
-extension TeamKitColor {
+nonisolated extension TeamKitColor {
     /// Bridge to the colour type used by detection/clustering.
     var colorRGB: ColorRGB { ColorRGB(r: r, g: g, b: b) }
 
@@ -11,7 +11,7 @@ extension TeamKitColor {
     }
 }
 
-extension Team {
+nonisolated extension Team {
     /// All configured kit colours (primary, secondary, goalkeeper), used to match a sampled
     /// jersey colour to this team regardless of which kit they wore.
     var kitColors: [ColorRGB] {

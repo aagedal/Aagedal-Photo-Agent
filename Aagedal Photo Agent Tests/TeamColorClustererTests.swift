@@ -64,4 +64,50 @@ struct TeamColorClustererTests {
         #expect(clusterer.cluster(colors: [], homeKits: [ColorRGB(r: 1, g: 1, b: 1)], awayKits: [ColorRGB(r: 0, g: 0, b: 0)]) == nil)
         #expect(clusterer.cluster(colors: [ColorRGB(r: 0.5, g: 0.5, b: 0.5)], homeKits: [ColorRGB(r: 1, g: 1, b: 1)], awayKits: [ColorRGB(r: 0, g: 0, b: 0)]) == nil)
     }
+
+    private func team(_ kit: ColorRGB, alternate: ColorRGB? = nil) -> Team {
+        Team(name: "Team", primaryColor: TeamKitColor(kit),
+             secondaryColor: alternate.map { TeamKitColor($0) }, sport: .handball, roster: [])
+    }
+
+    @Test("The kit check reports whether the shirts in the photos fit each team")
+    func kitColorCheck() throws {
+        let blue = ColorRGB(r: 0.2, g: 0.4, b: 0.9), navy = ColorRGB(r: 0.16, g: 0.22, b: 0.37)
+        let red = ColorRGB(r: 0.85, g: 0.2, b: 0.2), brick = ColorRGB(r: 0.64, g: 0.26, b: 0.19)
+        let home = team(blue), away = team(red)
+        func check(_ side: TeamSide, _ team: Team, _ opponent: Team?,
+                   _ cluster: TeamColorClusterer.ClusterResult?, swapped: Bool = false) -> KitColorCheck {
+            KitColorCheck.evaluate(side: side, team: team, opponent: opponent, cluster: cluster, swapped: swapped)
+        }
+
+        #expect(check(.home, home, nil, nil) == .notUsed)
+        #expect(check(.home, home, away, nil) == .notCompared)
+        #expect(check(.home, home, team(ColorRGB(r: 0.22, g: 0.4, b: 0.88)), nil) == .kitsLookAlike)
+        // An alternate kit gives the teams a way to be told apart.
+        #expect(check(.home, home, team(blue, alternate: red), nil) == .notCompared)
+
+        // Darker, duller shirts than the configured kits still belong to the nearest team.
+        let seen = TeamColorClusterer.ClusterResult(homeCentroid: navy, awayCentroid: brick,
+                                                    confidence: 0.8, homeCount: 68, awayCount: 19)
+        #expect(check(.home, home, away, seen) == .matches(navy))
+        #expect(check(.away, away, home, seen) == .matches(brick))
+        #expect(check(.home, home, away, seen, swapped: true) == .matches(brick))
+        #expect(check(.away, away, home, seen, swapped: true) == .matches(navy))
+
+        // Away's kit is set wrongly: its shirts are closer to home's colour.
+        let bothBluish = TeamColorClusterer.ClusterResult(homeCentroid: navy, awayCentroid: blue,
+                                                          confidence: 0.8, homeCount: 5, awayCount: 5)
+        #expect(check(.away, away, home, bothBluish) == .doesNotMatch(blue))
+        var unclear = seen
+        unclear.confidence = 0.3
+        #expect(check(.home, home, away, unclear) == .photosLookAlike(navy))
+    }
+
+    @Test("A swap counts only when the photographer made it for the current teams")
+    func swapNeedsDecision() {
+        let folder = URL(fileURLWithPath: "/tmp/match")
+        #expect(!MatchRoster(folderURL: folder, clusterFlipped: true).swapsShirtColors)
+        #expect(!MatchRoster(folderURL: folder, clusterMappingConfirmed: true).swapsShirtColors)
+        #expect(MatchRoster(folderURL: folder, clusterMappingConfirmed: true, clusterFlipped: true).swapsShirtColors)
+    }
 }

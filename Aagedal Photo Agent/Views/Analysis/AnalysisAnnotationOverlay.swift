@@ -335,7 +335,7 @@ struct AnalysisAnnotationToolbar: View {
             }
         }
         .background {
-            AnalysisUndoShortcutView(
+            UndoShortcutView(
                 canUndo: !isReadOnly && canUndo,
                 canRedo: !isReadOnly && canRedo,
                 onUndo: onUndo,
@@ -385,10 +385,10 @@ struct AnalysisAnnotationToolbar: View {
     }
 }
 
-/// Markup ⌘Z / ⇧⌘Z without a button key equivalent, which would take undo away from a focused
+/// ⌘Z / ⇧⌘Z for a view's own history (markup, the jersey review queue) without a button key equivalent, which would take undo away from a focused
 /// text field. While a text editor is first responder the event goes on to the standard Edit menu
 /// Undo, so the field undoes its own typing.
-private struct AnalysisUndoShortcutView: NSViewRepresentable {
+struct UndoShortcutView: NSViewRepresentable {
     let canUndo: Bool
     let canRedo: Bool
     let onUndo: () -> Void

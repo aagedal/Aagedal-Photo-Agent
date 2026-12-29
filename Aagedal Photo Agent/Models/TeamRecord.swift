@@ -52,6 +52,12 @@ nonisolated struct TeamStaffMember: Codable, Identifiable, Sendable, Hashable {
 
 /// A configured team kit colour (sRGB, components 0...1).
 nonisolated struct TeamKitColor: Codable, Sendable, Equatable, Hashable {
+    /// Same colour as shown on screen. Converting through SwiftUI's `Color` shifts the components
+    /// slightly each time, so `==` reports a difference between a colour and its own saved copy.
+    func isSameColor(as other: TeamKitColor) -> Bool {
+        abs(r - other.r) < 0.001 && abs(g - other.g) < 0.001 && abs(b - other.b) < 0.001
+    }
+
     var r: Double
     var g: Double
     var b: Double

@@ -401,6 +401,104 @@ final class FaceRecognitionViewModel {
         let items: [SportsReviewItem]
     }
 
+    /// One undoable decision about jersey numbers. Dismissing a whole card is a single step.
+    struct SportsReviewStep: Identifiable {
+        enum Action { case confirmed, rejected, pickedTeam, switchedTeam, corrected }
+
+        struct Change {
+            let before: NumberDetection
+            let after: NumberDetection
+            let faceSide: TeamSide?
+            let faceNumber: Int?
+            let wasAmbiguous: Bool
+        }
+
+        let id = UUID()
+        let action: Action
+        let changes: [Change]
+        let revisionBefore: UInt64
+        var revisionAfter: UInt64
+    }
+
+    /// The latest decision still in effect. Decisions overtaken by something else, such as new
+    /// teams or a rescan, no longer count.
+    var lastReviewStep: SportsReviewStep? {
+        guard !reviewSteps.isEmpty, let detections = faceData?.numberDetections else { return nil }
+        let byID = Dictionary(detections.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        return reviewSteps.last { step in
+            step.changes.allSatisfy { change in
+                byID[change.after.id].map { Self.isSameClaim($0, change.after) } ?? false
+            }
+        }
+    }
+
+    /// Whether ⌘Z may undo the latest decision: only while it is the latest edit of any kind, so
+    /// the shortcut never reverts an old number after, say, a group was renamed.
+    var canUndoReviewStepWithKeyboard: Bool {
+        lastReviewStep.map { $0.revisionAfter == userEditRevision } ?? false
+    }
+
+    private static func isSameClaim(_ lhs: NumberDetection, _ rhs: NumberDetection) -> Bool {
+        lhs.number == rhs.number && lhs.effectiveClaimState == rhs.effectiveClaimState
+            && lhs.resolvedPlayerName == rhs.resolvedPlayerName && lhs.manualTeamSide == rhs.manualTeamSide
+    }
+
+    /// Runs number edits and records them as one step. Calls made inside `edits` join that step.
+    func recordingReviewStep(_ action: SportsReviewStep.Action, _ detectionIDs: [UUID], edits: () -> Void) {
+        guard !isRecordingReviewStep, let before = faceData else { return edits() }
+        let ids = Set(detectionIDs)
+        let ambiguousIDs = Set(ambiguousNumberDetections.map(\.id))
+        let revisionBefore = userEditRevision
+        isRecordingReviewStep = true
+        edits()
+        isRecordingReviewStep = false
+
+        let after = Dictionary((faceData?.numberDetections ?? []).map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let changes = (before.numberDetections ?? []).compactMap { old -> SportsReviewStep.Change? in
+            guard ids.contains(old.id), let new = after[old.id], !Self.isSameClaim(old, new) else { return nil }
+            let face = old.associatedFaceID.flatMap { id in before.faces.first { $0.id == id } }
+            return SportsReviewStep.Change(before: old, after: new, faceSide: face?.teamSide,
+                                           faceNumber: face?.jerseyNumber, wasAmbiguous: ambiguousIDs.contains(old.id))
+        }
+        guard !changes.isEmpty else { return }
+        reviewSteps.append(SportsReviewStep(action: action, changes: changes,
+                                            revisionBefore: revisionBefore, revisionAfter: userEditRevision))
+        if reviewSteps.count > 100 { reviewSteps.removeFirst() }
+    }
+
+    /// Puts the numbers of the latest decision back as they were. Returns the first of them.
+    @discardableResult
+    func undoLastReviewStep() -> UUID? {
+        guard let step = lastReviewStep, var data = faceData, var detections = data.numberDetections else { return nil }
+        for change in step.changes {
+            guard let index = detections.firstIndex(where: { $0.id == change.before.id }) else { continue }
+            let old = change.before
+            detections[index].number = old.number
+            detections[index].numberConfidence = old.numberConfidence
+            detections[index].teamSide = old.teamSide
+            detections[index].manualTeamSide = old.manualTeamSide
+            detections[index].resolvedPlayerName = old.resolvedPlayerName
+            detections[index].claimState = old.claimState
+            if let faceID = old.associatedFaceID, let face = data.faces.firstIndex(where: { $0.id == faceID }) {
+                data.faces[face].teamSide = change.faceSide
+                data.faces[face].jerseyNumber = change.faceNumber
+            }
+        }
+        data.numberDetections = detections
+        guard commitFaceEdit(data) else { return nil }
+        for change in step.changes {
+            ambiguousNumberDetections.removeAll { $0.id == change.before.id }
+            if change.wasAmbiguous { ambiguousNumberDetections.append(change.before) }
+        }
+        // Later steps were overtaken, so they go too.
+        if let index = reviewSteps.firstIndex(where: { $0.id == step.id }) { reviewSteps.removeSubrange(index...) }
+        // The state is again what the previous step left, so ⌘Z can continue with that one.
+        if let last = reviewSteps.indices.last, reviewSteps[last].revisionAfter == step.revisionBefore {
+            reviewSteps[last].revisionAfter = userEditRevision
+        }
+        return step.changes.first?.before.id
+    }
+
     /// Suggested (and ambiguous) claims grouped by source photo. Photos containing a
     /// number-only claim surface first (highest risk of a wrong name), with ties broken by filename.
     ///
@@ -724,12 +822,13 @@ final class FaceRecognitionViewModel {
         didSet { matchRosterRevision &+= 1 }
     }
     @ObservationIgnored private var matchRosterRevision: UInt64 = 0
-    /// When set, the colour-cluster → team mapping needs the photographer to
-    /// confirm (or flip) before names are written. Drives the confirm UI.
-    var pendingColorClusterConfirmation: TeamColorClusterer.ClusterResult?
     /// Standalone numbers that couldn't be resolved unambiguously (same number on
     /// both teams with unknown side, etc.) — surfaced for manual assignment.
     var ambiguousNumberDetections: [NumberDetection] = []
+
+    /// Recent jersey-number decisions, oldest first, so an accidental one can be undone.
+    private var reviewSteps: [SportsReviewStep] = []
+    @ObservationIgnored private var isRecordingReviewStep = false
 
     @ObservationIgnored private let matchRosterService = MatchRosterService.shared
     @ObservationIgnored private var matchRosterLoadTask: Task<Void, Never>?
@@ -3690,9 +3789,10 @@ final class FaceRecognitionViewModel {
     }
 
     /// Set the two teams for this folder, embedding current library snapshots.
-    /// Changing teams invalidates any previous colour-mapping confirmation.
+    /// `swapsShirtColors` reverses which shirt colour in the photos belongs to which team.
     @discardableResult
-    func setMatchTeams(homeTeamID: UUID?, awayTeamID: UUID?, folderURL: URL) async -> Bool {
+    func setMatchTeams(homeTeamID: UUID?, awayTeamID: UUID?, swapsShirtColors: Bool = false,
+                       folderURL: URL) async -> Bool {
         var roster = matchRoster ?? MatchRoster(folderURL: folderURL)
         roster.folderURL = folderURL
         if roster.effectiveMode != .team || roster.homeTeamID != homeTeamID || roster.awayTeamID != awayTeamID {
@@ -3703,14 +3803,14 @@ final class FaceRecognitionViewModel {
         roster.awayTeamID = awayTeamID
         roster.homeTeamSnapshot = homeTeamID.flatMap { RosterStore.shared.team(byID: $0) }
         roster.awayTeamSnapshot = awayTeamID.flatMap { RosterStore.shared.team(byID: $0) }
-        roster.clusterMappingConfirmed = false
-        pendingColorClusterConfirmation = nil
+        roster.clusterMappingConfirmed = swapsShirtColors
+        roster.clusterFlipped = swapsShirtColors
         matchRoster = roster
         return await persistMatchRoster(roster)
     }
 
     /// Set a single startlist for an individual-sport event (bib mode). Bib numbers resolve
-    /// directly to athletes — no team colour, no home/away confirm step. The startlist is held
+    /// directly to athletes — no team colour. The startlist is held
     /// in the home slot; away stays empty.
     @discardableResult
     func setEventStartlist(teamID: UUID?, folderURL: URL) async -> Bool {
@@ -3722,73 +3822,37 @@ final class FaceRecognitionViewModel {
         roster.awayTeamID = nil
         roster.homeTeamSnapshot = teamID.flatMap { RosterStore.shared.team(byID: $0) }
         roster.awayTeamSnapshot = nil
-        // No colour clustering in event mode — nothing to confirm.
+        // No colour clustering in event mode.
         roster.clusterMappingConfirmed = true
         roster.clusterFlipped = false
-        pendingColorClusterConfirmation = nil
         matchRoster = roster
         return await persistMatchRoster(roster)
     }
 
-    /// Cluster sampled jersey colours into the two teams. If the mapping is
-    /// already confirmed (and trustworthy), assign sides and resolve names; else
-    /// surface the confirm/flip prompt and stop.
+    /// The two shirt colours seen in this folder, mapped to the given teams by their kit colours.
+    /// Nil until a scan has read at least two shirts.
+    func shirtColorCluster(home: Team, away: Team) -> TeamColorClusterer.ClusterResult? {
+        guard let data = faceData else { return nil }
+        let colors = data.faces.compactMap(\.jerseyColorRGB)
+            + (data.numberDetections ?? []).compactMap(\.jerseyColorRGB)
+        return colorClusterer.cluster(colors: colors, homeKits: home.kitColors, awayKits: away.kitColors)
+    }
+
+    /// Assign detections to the two teams by shirt colour and resolve their names. Match Setup
+    /// shows how well the kit colours fit; every resolved name still waits for review.
     func runSportsResolution() {
-        guard let data = faceData, let match = matchRoster, match.isReady else {
-            pendingColorClusterConfirmation = nil
-            return
-        }
+        guard faceData != nil, let match = matchRoster, match.isReady else { return }
 
         // No colour clustering when there's nothing to tell apart: an individual event (bib →
         // athlete) or a match with only one team configured. Each claim resolves by number alone
         // against the single roster; numbers not on it stay unmatched.
         guard match.effectiveMode == .team, match.hasBothTeams,
               let home = match.homeTeamSnapshot, let away = match.awayTeamSnapshot else {
-            pendingColorClusterConfirmation = nil
             applyResolution(cluster: nil, flipped: false)
             return
         }
-
-        var colors: [ColorRGB] = []
-        for face in data.faces { if let c = face.jerseyColorRGB { colors.append(c) } }
-        for number in data.numberDetections ?? [] { if let c = number.jerseyColorRGB { colors.append(c) } }
-
-        let cluster = colorClusterer.cluster(
-            colors: colors,
-            homeKits: home.kitColors,
-            awayKits: away.kitColors
-        )
-
         // No usable colours → resolve by number alone (side unknown).
-        guard let cluster else {
-            pendingColorClusterConfirmation = nil
-            applyResolution(cluster: nil, flipped: false)
-            return
-        }
-
-        if match.clusterMappingConfirmed {
-            pendingColorClusterConfirmation = nil
-            applyResolution(cluster: cluster, flipped: match.clusterFlipped)
-        } else {
-            // First time (or teams changed): always confirm. Low confidence makes
-            // the confirm step doubly important.
-            pendingColorClusterConfirmation = cluster
-        }
-    }
-
-    /// Apply the photographer's confirm/flip choice, persist it, and resolve.
-    @discardableResult
-    func confirmClusterMapping(flip: Bool) async -> Bool {
-        guard var roster = matchRoster else { return false }
-        roster.clusterMappingConfirmed = true
-        roster.clusterFlipped = flip
-        matchRoster = roster
-        let saved = await persistMatchRoster(roster)
-
-        let cluster = pendingColorClusterConfirmation
-        pendingColorClusterConfirmation = nil
-        applyResolution(cluster: cluster, flipped: flip)
-        return saved
+        applyResolution(cluster: shirtColorCluster(home: home, away: away), flipped: match.swapsShirtColors)
     }
 
     /// Turn detected numbers into resolved player *claims* without ever renaming a
@@ -4029,6 +4093,10 @@ final class FaceRecognitionViewModel {
     /// needs confirmation afterwards — picking a side disambiguates the team, it doesn't
     /// assert the player is actually in the frame.
     func assignSide(_ side: TeamSide, toNumberDetection detectionID: UUID) {
+        recordingReviewStep(.pickedTeam, [detectionID]) { applySide(side, toNumberDetection: detectionID) }
+    }
+
+    private func applySide(_ side: TeamSide, toNumberDetection detectionID: UUID) {
         guard var data = faceData, let match = matchRoster, var detections = data.numberDetections,
               let i = detections.firstIndex(where: { $0.id == detectionID }) else { return }
         detections[i].teamSide = side
@@ -4067,7 +4135,7 @@ final class FaceRecognitionViewModel {
     func switchTeam(forNumberDetection detectionID: UUID) -> Bool {
         guard let detection = faceData?.numberDetections?.first(where: { $0.id == detectionID }),
               let side = otherTeamMatch(for: detection)?.side else { return false }
-        assignSide(side, toNumberDetection: detectionID)
+        recordingReviewStep(.switchedTeam, [detectionID]) { applySide(side, toNumberDetection: detectionID) }
         return true
     }
 
@@ -4092,16 +4160,20 @@ final class FaceRecognitionViewModel {
 
     /// Accept a number → player claim: its name will be written on Apply.
     func confirmNumberClaim(_ detectionID: UUID) {
-        setClaimState(.confirmed, forNumberDetection: detectionID)
-        ambiguousNumberDetections.removeAll { $0.id == detectionID }
+        recordingReviewStep(.confirmed, [detectionID]) {
+            setClaimState(.confirmed, forNumberDetection: detectionID)
+            ambiguousNumberDetections.removeAll { $0.id == detectionID }
+        }
     }
 
     /// Reject a number → player claim (wrong number, opposing team, a supporter, an OCR misread).
     /// The detection is kept — so re-resolution won't resurrect it — but its name is never written
     /// and it drops off the player's card. This is also "remove this number from the group".
     func rejectNumberClaim(_ detectionID: UUID) {
-        setClaimState(.rejected, forNumberDetection: detectionID)
-        ambiguousNumberDetections.removeAll { $0.id == detectionID }
+        recordingReviewStep(.rejected, [detectionID]) {
+            setClaimState(.rejected, forNumberDetection: detectionID)
+            ambiguousNumberDetections.removeAll { $0.id == detectionID }
+        }
     }
 
     /// Manually bind a number claim to a face group — the photographer dragging a number onto a
@@ -4156,6 +4228,10 @@ final class FaceRecognitionViewModel {
     /// denormalised face hint, re-resolves against the roster with the current side, and resets the
     /// claim to `suggested` so the corrected identity is reviewed before it's written.
     func correctNumber(_ detectionID: UUID, to newNumber: Int) {
+        recordingReviewStep(.corrected, [detectionID]) { applyCorrection(newNumber, toNumberDetection: detectionID) }
+    }
+
+    private func applyCorrection(_ newNumber: Int, toNumberDetection detectionID: UUID) {
         guard var data = faceData, let match = matchRoster, var detections = data.numberDetections,
               let i = detections.firstIndex(where: { $0.id == detectionID }) else { return }
         guard newNumber != detections[i].number else { return }
