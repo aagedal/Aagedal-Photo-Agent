@@ -100,6 +100,26 @@ nonisolated struct InlineMatchTeamDraft: Equatable, Sendable {
     }
 }
 
+/// Which library teams can be offered for one side of a match, given the other side.
+nonisolated enum MatchTeamFilter {
+    /// Teams face each other only within one sport. `.other` also covers teams whose sport was
+    /// never set, so it stays compatible with everything.
+    static func areCompatible(_ lhs: Team, _ rhs: Team) -> Bool {
+        lhs.effectiveSport == rhs.effectiveSport
+            || lhs.effectiveSport == .other
+            || rhs.effectiveSport == .other
+    }
+
+    /// Options for a slot: never the opponent itself, and only compatible sports. The current
+    /// selection is always kept so an older mismatched setup still shows what is selected.
+    static func options(from teams: [Team], opponent: Team?, currentID: UUID?) -> [Team] {
+        guard let opponent else { return teams }
+        return teams.filter {
+            $0.id == currentID || ($0.id != opponent.id && areCompatible($0, opponent))
+        }
+    }
+}
+
 /// Per-folder sports setup: choose a two-team match (pick home & away, confirm the
 /// colour → team mapping) or an individual event (pick one startlist; bibs resolve directly).
 /// Teams can be created inline and assigned in one step without navigating into another sheet.
@@ -132,6 +152,36 @@ struct MatchSetupView: View {
 
     private var teams: [Team] { store.allTeams() }
 
+    private func selectedTeam(_ id: UUID?) -> Team? { id.flatMap { store.team(byID: $0) } }
+
+    private var hasSportMismatch: Bool {
+        guard let home = selectedTeam(homeID), let away = selectedTeam(awayID) else { return false }
+        return !MatchTeamFilter.areCompatible(home, away)
+    }
+
+    /// The team that limits a slot's choices. Away always follows Home. Home follows Away only
+    /// while Home is empty, so Home can still be changed to another sport (which clears Away).
+    private func limitingOpponent(for slot: MatchSetupTeamSlot) -> Team? {
+        switch slot {
+        case .home: homeID == nil ? selectedTeam(awayID) : nil
+        case .away: selectedTeam(homeID)
+        case .event: nil
+        }
+    }
+
+    private func setHome(_ id: UUID?) {
+        homeID = id
+        if hasSportMismatch || (id != nil && id == awayID) { awayID = nil }
+    }
+
+    private func defaultDraftSport(for slot: MatchSetupTeamSlot) -> TeamSport {
+        switch slot {
+        case .home: selectedTeam(awayID)?.effectiveSport ?? .football
+        case .away: selectedTeam(homeID)?.effectiveSport ?? .football
+        case .event: .athletics
+        }
+    }
+
     private var validTeamIDs: Set<UUID> { Set(teams.map(\.id)) }
 
     private var canSave: Bool {
@@ -145,6 +195,7 @@ struct MatchSetupView: View {
             // carries their own squad's sheet — one team is enough to start resolving.
             guard validHome != nil || validAway != nil else { return false }
             if let validHome, let validAway, validHome == validAway { return false }
+            if hasSportMismatch { return false }
             return true
         case .event:
             return eventID.map { validIDs.contains($0) } ?? false
@@ -164,9 +215,21 @@ struct MatchSetupView: View {
         if mode == .team, let homeID, let awayID, homeID == awayID {
             return "Home and Away must be different teams."
         }
+        if mode == .team, hasSportMismatch {
+            return "Home and Away must play the same sport."
+        }
         return mode == .team
             ? "Select or create at least one team."
             : "Select or create a startlist."
+    }
+
+    /// As large as is useful for two full squads, but never larger than the screen.
+    private var sheetSize: CGSize {
+        let visible = NSScreen.main?.visibleFrame.size ?? CGSize(width: 1280, height: 800)
+        return CGSize(
+            width: min(920, max(680, visible.width - 80)),
+            height: min(860, max(520, visible.height - 100))
+        )
     }
 
     var body: some View {
@@ -215,17 +278,13 @@ struct MatchSetupView: View {
                                 .disabled(isSavingInlineTeam || isSavingMatch)
                             }
 
-                            ViewThatFits(in: .horizontal) {
-                                HStack(alignment: .top, spacing: 12) {
-                                    teamSlotCard(title: "Home", selection: $homeID, slot: .home)
-                                        .frame(minWidth: 320, maxWidth: .infinity)
-                                    teamSlotCard(title: "Away", selection: $awayID, slot: .away)
-                                        .frame(minWidth: 320, maxWidth: .infinity)
-                                }
-                                VStack(alignment: .leading, spacing: 12) {
-                                    teamSlotCard(title: "Home", selection: $homeID, slot: .home)
-                                    teamSlotCard(title: "Away", selection: $awayID, slot: .away)
-                                }
+                            HStack(alignment: .top, spacing: 12) {
+                                teamSlotCard(
+                                    title: "Home",
+                                    selection: Binding(get: { homeID }, set: { setHome($0) }),
+                                    slot: .home
+                                )
+                                teamSlotCard(title: "Away", selection: $awayID, slot: .away)
                             }
 
                             Text(teams.isEmpty
@@ -291,14 +350,9 @@ struct MatchSetupView: View {
             }
             .padding()
         }
-        .frame(
-            minWidth: 560,
-            idealWidth: mode == .team ? 800 : 580,
-            maxWidth: 960,
-            minHeight: 520,
-            idealHeight: 640,
-            maxHeight: 800
-        )
+        // A fixed size: with a flexible frame the sheet opened at its minimum width, which left no
+        // room for the two teams beside each other.
+        .frame(width: mode == .team ? sheetSize.width : 580, height: sheetSize.height)
         .onChange(of: draft.rosterText) { _, _ in
             draftParsedRosterCount = draft.parsedRoster.count
         }
@@ -407,6 +461,8 @@ struct MatchSetupView: View {
     private func teamSlotCard(title: String, selection: Binding<UUID?>, slot: MatchSetupTeamSlot) -> some View {
         let selectedTeam = selection.wrappedValue.flatMap { store.team(byID: $0) }
         let isCreatingHere = activeCreationSlot == slot
+        let opponent = limitingOpponent(for: slot)
+        let options = MatchTeamFilter.options(from: teams, opponent: opponent, currentID: selection.wrappedValue)
         let fallbackPrefix: String = switch slot {
         case .home: "h"
         case .away: "a"
@@ -454,12 +510,12 @@ struct MatchSetupView: View {
                 HStack(spacing: 8) {
                     Picker(title, selection: selection) {
                         Text("None").tag(UUID?.none)
-                        ForEach(teams) { team in
+                        ForEach(options) { team in
                             Text(teamPickerLabel(team)).tag(UUID?.some(team.id))
                         }
                     }
                     .labelsHidden()
-                    .frame(maxWidth: .infinity)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                     .disabled(isSavingInlineTeam || isSavingMatch)
 
                     Button(isCreatingHere ? "Creating…" : "New…") {
@@ -468,6 +524,11 @@ struct MatchSetupView: View {
                     .controlSize(.small)
                     .disabled(isCreatingHere || isSavingInlineTeam || isSavingMatch)
                     .help("Create a new \(slot == .event ? "startlist" : "team") and assign it to \(title)")
+                }
+                if let opponent, opponent.effectiveSport != .other, selectedTeam == nil, !isCreatingHere {
+                    Text("Showing \(opponent.effectiveSport.displayName.lowercased()) teams, to match \(opponent.name)")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                 }
             } else if !isCreatingHere {
                 emptyLibraryCallout(slot: slot)
@@ -545,17 +606,17 @@ struct MatchSetupView: View {
                             let tag = team.mentionTag(forNumber: player.number, fallbackPrefix: fallbackPrefix)
                             HStack(spacing: 6) {
                                 Text("#\(player.number)")
-                                    .font(.caption.monospacedDigit().weight(.semibold))
+                                    .font(.body.monospacedDigit().weight(.semibold))
                                     .foregroundStyle(.secondary)
-                                    .frame(width: 34, alignment: .trailing)
+                                    .frame(width: 44, alignment: .trailing)
                                 Text(player.playerName)
-                                    .font(.caption)
+                                    .font(.body)
                                     .lineLimit(1)
                                     .truncationMode(.tail)
                                 Spacer(minLength: 4)
                                 if let tag {
                                     Text("@\(tag)")
-                                        .font(.system(.caption2, design: .monospaced))
+                                        .font(.system(.caption, design: .monospaced))
                                         .foregroundStyle(.tertiary)
                                 }
                             }
@@ -563,7 +624,7 @@ struct MatchSetupView: View {
                         }
                     }
                 }
-                .frame(minHeight: 110, maxHeight: 220)
+                .frame(height: max(160, sheetSize.height - 420))
             }
 
             if !team.effectiveStaff.isEmpty {
@@ -571,11 +632,11 @@ struct MatchSetupView: View {
                 ForEach(team.effectiveStaff) { member in
                     HStack(spacing: 6) {
                         Text(member.trimmedName)
-                            .font(.caption)
+                            .font(.body)
                             .lineLimit(1)
                         Spacer(minLength: 4)
                         Text(member.displayRole)
-                            .font(.caption2)
+                            .font(.caption)
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
                     }
@@ -771,7 +832,7 @@ struct MatchSetupView: View {
         inlineErrorMessage = nil
         draft = InlineMatchTeamDraft(
             name: "",
-            sport: slot == .event ? .athletics : .football,
+            sport: defaultDraftSport(for: slot),
             primaryColor: slot.defaultKitColor,
             rosterText: ""
         )
@@ -782,7 +843,7 @@ struct MatchSetupView: View {
 
     private func retargetInlineCreation(to slot: MatchSetupTeamSlot) {
         inlineErrorMessage = nil
-        draft.sport = slot == .event ? .athletics : .football
+        draft.sport = defaultDraftSport(for: slot)
         draft.primaryColor = slot.defaultKitColor
         draftColor = Color(slot.defaultKitColor)
         activeCreationSlot = slot
@@ -822,8 +883,7 @@ struct MatchSetupView: View {
                 }
                 switch slot {
                 case .home:
-                    homeID = team.id
-                    if awayID == team.id { awayID = nil }
+                    setHome(team.id)
                 case .away:
                     awayID = team.id
                     if homeID == team.id { homeID = nil }
@@ -898,8 +958,11 @@ struct MatchSetupView: View {
             switch mode {
             case .team:
                 if homeID == nil {
-                    homeID = newTeam.id
-                } else if awayID == nil && homeID != newTeam.id {
+                    if selectedTeam(awayID).map({ MatchTeamFilter.areCompatible($0, newTeam) }) ?? true {
+                        homeID = newTeam.id
+                    }
+                } else if awayID == nil, homeID != newTeam.id,
+                          selectedTeam(homeID).map({ MatchTeamFilter.areCompatible($0, newTeam) }) ?? true {
                     awayID = newTeam.id
                 }
             case .event:

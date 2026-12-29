@@ -1231,4 +1231,20 @@ struct SportsReviewQueueGroupingTests {
         #expect(coach.shortcutCodes == ["3", "not1"])
         #expect(coach.person.role == "Head coach Norway")
     }
+
+    @Test("Match Setup only offers opponents from the same sport")
+    func matchTeamFilter() {
+        let kit = TeamKitColor(r: 1, g: 0, b: 0)
+        let norway = Team(name: "Norway", primaryColor: kit, sport: .handball)
+        let france = Team(name: "France", primaryColor: kit, sport: .handball)
+        let brann = Team(name: "Brann", primaryColor: kit, sport: .football)
+        let unset = Team(name: "Unset", primaryColor: kit)
+        let all = [norway, france, brann, unset]
+
+        #expect(MatchTeamFilter.options(from: all, opponent: nil, currentID: nil).count == 4)
+        #expect(MatchTeamFilter.options(from: all, opponent: norway, currentID: nil).map(\.name) == ["France", "Unset"])
+        // An older mismatched selection stays visible rather than leaving the picker blank.
+        #expect(MatchTeamFilter.options(from: all, opponent: norway, currentID: brann.id).map(\.name)
+            == ["France", "Brann", "Unset"])
+    }
 }
