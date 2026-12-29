@@ -3043,26 +3043,26 @@ nonisolated struct MCPFoundationTools: MCPToolServing, Sendable {
             ),
             definition(
                 name: "list_teams",
-                description: "List existing teams in the Photo Agent Teams library (IDs, names, sports, kit colours, player counts, and revisions). Requires Enable local automation. Use this before creating or updating a team so you avoid duplicates and have the teamID and revision needed for get_team or update_team.",
+                description: "List existing teams in the Photo Agent Teams library (IDs, names, sports, kit colours, player and staff counts, and revisions). Requires Enable local automation. Use this before creating or updating a team so you avoid duplicates and have the teamID and revision needed for get_team or update_team.",
                 properties: MCPTeamLibrary.listProperties,
                 required: []
             ),
             definition(
                 name: "get_team",
-                description: "Read one existing team's full details and numbered player roster (plus its current sha256 revision and whether each player has a linked face). Requires Enable local automation. Use this before calling update_team to inspect and correct an existing roster.",
+                description: "Read one existing team's full details, numbered player roster, and coaches and staff with their roles (plus its current sha256 revision and whether each player has a linked face). Requires Enable local automation. Use this before calling update_team to inspect and correct an existing roster.",
                 properties: MCPTeamLibrary.getProperties,
                 required: ["teamID"]
             ),
             definition(
                 name: "create_team",
-                description: "Create a new team and its complete numbered roster. Requires Enable local automation and Allow team creation and updates in Settings. Call list_teams first to check whether the team already exists (use update_team to modify an existing team). Colours accept either {r, g, b} in 0...1 or #RRGGBB hex. With Teams iCloud sync enabled, queues a local proposal for manual review in Photo Agent Teams > Review Imports; awaiting_confirmation means no team has been added yet. Research the current team sheet using the client's web tools first; do not invent names, numbers or kit colours. Supply a new UUID as teamID and reuse it for retries.",
+                description: "Create a new team with its complete numbered roster and, optionally, its coaches and other staff (staff: name and role, no jersey number). Requires Enable local automation and Allow team creation and updates in Settings. Call list_teams first to check whether the team already exists (use update_team to modify an existing team). Colours accept either {r, g, b} in 0...1 or #RRGGBB hex. With Teams iCloud sync enabled, queues a local proposal for manual review in Photo Agent Teams > Review Imports; awaiting_confirmation means no team has been added yet. Research the current team sheet using the client's web tools first; do not invent names, numbers or kit colours. Supply a new UUID as teamID and reuse it for retries.",
                 properties: MCPTeamLibrary.properties,
                 required: ["teamID", "name", "sport", "primaryColor", "roster"],
                 readOnly: false
             ),
             definition(
                 name: "update_team",
-                description: "Correct or update an existing team's name, sport, kit colours, or player roster. Requires Enable local automation and Allow team creation and updates in Settings. Call list_teams and get_team first to get the teamID and revision. Pass only the fields to change: use upsertPlayers and/or removeNumbers for targeted fixes, or roster to replace the whole squad (pass null for secondaryColor or goalkeeperColor to clear it). Existing face links are preserved automatically. With Teams iCloud sync enabled, queues an update proposal for review in Photo Agent Teams > Review Imports.",
+                description: "Correct or update an existing team's name, sport, kit colours, player roster, or coaches and staff. Requires Enable local automation and Allow team creation and updates in Settings. Call list_teams and get_team first to get the teamID and revision. Pass only the fields to change: use upsertPlayers and/or removeNumbers for targeted fixes, or roster to replace the whole squad; use upsertStaff and/or removeStaff to add, re-role or remove individual coaches and staff, or staff to replace the whole list (pass null for secondaryColor or goalkeeperColor to clear it). Existing face links are preserved automatically. With Teams iCloud sync enabled, queues an update proposal for review in Photo Agent Teams > Review Imports.",
                 properties: MCPTeamLibrary.updateProperties,
                 required: ["teamID"],
                 readOnly: false

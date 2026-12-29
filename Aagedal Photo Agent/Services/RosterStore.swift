@@ -332,7 +332,8 @@ actor RosterLibraryPersistenceService {
             guard saved.id == team.id, saved.name == team.name, saved.sport == team.sport,
                   saved.effectiveTaggingKey == team.effectiveTaggingKey,
                   saved.primaryColor == team.primaryColor, saved.secondaryColor == team.secondaryColor,
-                  saved.goalkeeperColor == team.goalkeeperColor, saved.roster == team.roster else {
+                  saved.goalkeeperColor == team.goalkeeperColor, saved.roster == team.roster,
+                  saved.effectiveStaff == team.effectiveStaff else {
                 throw MCPTeamLibrary.Failure.teamAlreadyExists
             }
         }
@@ -342,7 +343,7 @@ actor RosterLibraryPersistenceService {
 
     /// Updates an existing team record during reviewed MCP update acceptance, preserving
     /// any local `knownPersonID` face links on the current stored team.
-    func updateReviewedTeam(_ updatedTeam: Team, in rootDirectory: URL, requestID: UUID,
+    func updateReviewedTeam(_ updatedTeam: Team, changesStaff: Bool = false, in rootDirectory: URL, requestID: UUID,
                             validate: @Sendable () throws -> Void) throws -> RosterLibraryUpsertCommit {
         try Task.checkCancellation()
         let directory = teamsDirectory(in: rootDirectory)
@@ -369,8 +370,8 @@ actor RosterLibraryPersistenceService {
             sport: updatedTeam.sport ?? existing.sport,
             taggingKey: updatedTeam.effectiveTaggingKey ?? existing.effectiveTaggingKey,
             roster: mergedRoster,
-            // MCP proposals can't edit staff, so the stored list always wins.
-            staff: existing.staff,
+            // Unless the proposal changes staff, keep anyone added while it was waiting.
+            staff: changesStaff ? updatedTeam.staff : existing.staff,
             createdAt: existing.createdAt,
             updatedAt: now()
         )
@@ -802,7 +803,7 @@ final class RosterStore {
     }
 
     /// Applies a reviewed MCP update to an existing team, preserving its face links.
-    func applyReviewedTeamUpdate(_ team: Team, destination: URL, cloudEnabled: Bool,
+    func applyReviewedTeamUpdate(_ team: Team, changesStaff: Bool = false, destination: URL, cloudEnabled: Bool,
                                  authorizationStore: MCPAuthorizationStore = MCPAuthorizationStore()) async throws {
         reviewedImportCount += 1
         defer { reviewedImportCount -= 1 }
@@ -820,7 +821,7 @@ final class RosterStore {
             throw MCPTeamLibrary.Failure.storageUnavailable
         }
         let usesInjectedStorage = injectedStorageRoot != nil
-        let commit = try await persistence.updateReviewedTeam(team, in: destination, requestID: UUID()) {
+        let commit = try await persistence.updateReviewedTeam(team, changesStaff: changesStaff, in: destination, requestID: UUID()) {
             guard try authorizationStore.load() == configuration else { throw MCPTeamLibrary.Failure.teamCreationDisabled }
             guard usesInjectedStorage || AppDefaults.store.bool(forKey: UserDefaultsKeys.teamsICloudEnabled) == cloudEnabled else {
                 throw MCPTeamLibrary.Failure.storageUnavailable

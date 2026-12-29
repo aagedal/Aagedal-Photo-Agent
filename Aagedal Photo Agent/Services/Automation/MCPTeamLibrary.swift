@@ -24,7 +24,7 @@ nonisolated struct MCPTeamLibrary: Sendable {
             switch self {
             case .teamCreationDisabled: "Enable local automation and Allow team creation and updates in Photo Agent Settings."
             case .cloudLibraryUnavailable: "Direct team writes require Teams iCloud sync to be off; the cloud library was not modified."
-            case .invalidArguments: "Supply a UUID teamID, nonempty name, supported sport, RGB colours in 0...1 (or #RRGGBB hex), and up to 1,000 uniquely numbered players (0...9999) with nonempty names."
+            case .invalidArguments: "Supply a UUID teamID, nonempty name, supported sport, RGB colours in 0...1 (or #RRGGBB hex), and up to 1,000 uniquely numbered players (0...9999) with nonempty names, and up to 100 uniquely named staff members. A full roster or staff list cannot be combined with its incremental fields."
             case .teamAlreadyExists: "This teamID already exists with different content or was deleted. Use update_team to modify an existing team, or a new UUID to create another team."
             case .teamNotFound: "No team with that teamID exists in the Teams library. Call list_teams to inspect available teams."
             case .staleRevision: "This team changed since you read it. Call get_team to fetch the latest revision before retrying."
@@ -128,6 +128,26 @@ nonisolated struct MCPTeamLibrary: Sendable {
         ])
     }
 
+    private static func staffArraySchema(_ description: String) -> MCPJSONValue {
+        .object([
+            "type": .string("array"), "maxItems": .integer(Int64(maximumStaffCount)),
+            "description": .string(description),
+            "items": .object([
+                "type": .string("object"), "additionalProperties": .bool(false),
+                "required": .array([.string("name")]),
+                "properties": .object([
+                    "name": nameSchema,
+                    "role": .object([
+                        "type": .string("string"), "minLength": .integer(1), "maxLength": .integer(256),
+                        "description": .string("Role such as Head coach, Assistant coach or Physio. Defaults to \(TeamStaffMember.defaultRole) for a new person."),
+                    ]),
+                ]),
+            ]),
+        ])
+    }
+
+    static let maximumStaffCount = 100
+
     static var properties: [String: MCPJSONValue] {
         [
             "teamID": .object(["type": .string("string"), "format": .string("uuid"), "description": .string("Client-generated UUID; reuse the same ID and content when retrying.")]),
@@ -137,6 +157,7 @@ nonisolated struct MCPTeamLibrary: Sendable {
             "secondaryColor": colorSchema,
             "goalkeeperColor": colorSchema,
             "roster": rosterArraySchema,
+            "staff": staffArraySchema("Optional coaches, trainers and other staff without jersey numbers, in display order."),
         ]
     }
 
@@ -190,6 +211,13 @@ nonisolated struct MCPTeamLibrary: Sendable {
                 "type": .string("array"), "maxItems": .integer(1_000),
                 "description": .string("Jersey numbers to remove from the roster. Cannot be combined with roster."),
                 "items": .object(["type": .string("integer"), "minimum": .integer(0), "maximum": .integer(9999)]),
+            ]),
+            "staff": staffArraySchema("Complete replacement list of coaches and staff, in display order; an empty array clears it. Cannot be combined with upsertStaff or removeStaff."),
+            "upsertStaff": staffArraySchema("Add coaches or staff, or change the role of people already listed, matched by name ignoring case. Omitting role keeps an existing person's role. To correct a misspelled name, list the old name in removeStaff and add the right one here with its role. Cannot be combined with staff."),
+            "removeStaff": .object([
+                "type": .string("array"), "maxItems": .integer(Int64(maximumStaffCount)),
+                "description": .string("Names of coaches or staff to remove, ignoring case. Cannot be combined with staff."),
+                "items": nameSchema,
             ]),
         ]
     }
@@ -247,6 +275,31 @@ nonisolated struct MCPTeamLibrary: Sendable {
         }.sorted { $0.number < $1.number }
     }
 
+    /// A requested staff row; `role` is nil when the caller left it out.
+    private struct StaffRow {
+        let name: String
+        let role: String?
+    }
+
+    private static func staffKey(_ name: String) -> String {
+        name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    }
+
+    private static func parseStaffRows(_ value: MCPJSONValue?) throws -> [StaffRow] {
+        guard case .array(let rows) = value, rows.count <= maximumStaffCount else {
+            throw Failure.invalidArguments
+        }
+        var names = Set<String>()
+        return try rows.map { row -> StaffRow in
+            guard let object = row.objectValue, Set(object.keys).isSubset(of: ["name", "role"]) else {
+                throw Failure.invalidArguments
+            }
+            let name = try parseName(object["name"])
+            guard names.insert(staffKey(name)).inserted else { throw Failure.invalidArguments }
+            return StaffRow(name: name, role: try object["role"].map { try parseName($0) })
+        }
+    }
+
     static func parse(_ arguments: [String: MCPJSONValue]) throws -> Team {
         guard Set(arguments.keys).isSubset(of: Set(properties.keys)),
               let idString = arguments["teamID"]?.stringValue, let id = UUID(uuidString: idString),
@@ -261,7 +314,12 @@ nonisolated struct MCPTeamLibrary: Sendable {
             secondaryColor: arguments["secondaryColor"].map { try parseColor($0) },
             goalkeeperColor: arguments["goalkeeperColor"].map { try parseColor($0) },
             sport: sport,
-            roster: roster
+            roster: roster,
+            staff: arguments["staff"].map { value in
+                try parseStaffRows(value).map {
+                    TeamStaffMember(name: $0.name, role: $0.role ?? TeamStaffMember.defaultRole)
+                }
+            }
         )
     }
 
@@ -368,7 +426,8 @@ nonisolated struct MCPTeamLibrary: Sendable {
             guard saved.id == team.id, saved.name == team.name, saved.sport == team.sport,
                   saved.primaryColor == team.primaryColor, saved.secondaryColor == team.secondaryColor,
                   saved.goalkeeperColor == team.goalkeeperColor,
-                  saved.roster.sorted(by: { $0.number < $1.number }).map({ "\($0.number):\($0.playerName)" }) == team.roster.map({ "\($0.number):\($0.playerName)" }) else { throw Failure.teamAlreadyExists }
+                  saved.roster.sorted(by: { $0.number < $1.number }).map({ "\($0.number):\($0.playerName)" }) == team.roster.map({ "\($0.number):\($0.playerName)" }),
+                  saved.effectiveStaff.map({ [$0.trimmedName, $0.displayRole] }) == team.effectiveStaff.map({ [$0.trimmedName, $0.displayRole] }) else { throw Failure.teamAlreadyExists }
             try validate(configuration: configuration, directory: directory, descriptors: descriptors)
             return result(team, created: false, revision: Self.revision(for: bytes))
         }
@@ -407,6 +466,13 @@ nonisolated struct MCPTeamLibrary: Sendable {
         let rosterReplacement: [RosterPlayer]?
         let upsertPlayers: [RosterPlayer]?
         let removeNumbers: Set<Int>?
+        let staffReplacement: [StaffRow]?
+        let upsertStaff: [StaffRow]?
+        let removeStaff: Set<String>?
+
+        var changesStaff: Bool {
+            staffReplacement != nil || upsertStaff != nil || removeStaff != nil
+        }
 
         enum OptionalColorPatch {
             case unchanged
@@ -474,10 +540,24 @@ nonisolated struct MCPTeamLibrary: Sendable {
             removeNumbers = nil
         }
 
+        guard arguments["staff"] == nil
+                || (arguments["upsertStaff"] == nil && arguments["removeStaff"] == nil) else {
+            throw Failure.invalidArguments
+        }
+        let staffReplacement = try arguments["staff"].map { try parseStaffRows($0) }
+        let upsertStaff = try arguments["upsertStaff"].map { try parseStaffRows($0) }
+        let removeStaff = try arguments["removeStaff"].map { value -> Set<String> in
+            guard case .array(let items) = value, items.count <= maximumStaffCount else {
+                throw Failure.invalidArguments
+            }
+            return Set(try items.map { staffKey(try parseName($0)) })
+        }
+
         let hasAnyChange = name != nil || sport != nil || primaryColor != nil
             || !{ if case .unchanged = secondaryColor { true } else { false } }()
             || !{ if case .unchanged = goalkeeperColor { true } else { false } }()
             || rosterReplacement != nil || upsertPlayers != nil || removeNumbers != nil
+            || staffReplacement != nil || upsertStaff != nil || removeStaff != nil
         guard hasAnyChange else { throw Failure.invalidArguments }
 
         return UpdatePatch(
@@ -490,7 +570,10 @@ nonisolated struct MCPTeamLibrary: Sendable {
             goalkeeperColor: goalkeeperColor,
             rosterReplacement: rosterReplacement,
             upsertPlayers: upsertPlayers,
-            removeNumbers: removeNumbers
+            removeNumbers: removeNumbers,
+            staffReplacement: staffReplacement,
+            upsertStaff: upsertStaff,
+            removeStaff: removeStaff
         )
     }
 
@@ -500,6 +583,48 @@ nonisolated struct MCPTeamLibrary: Sendable {
         let playersUpdated: Int
         let playersRemoved: Int
         let preservedFaceLinks: Int
+        let staffAdded: Int
+        let staffUpdated: Int
+        let staffRemoved: Int
+
+        var changes: [String: MCPJSONValue] {
+            [
+                "playersAdded": .integer(Int64(playersAdded)),
+                "playersUpdated": .integer(Int64(playersUpdated)),
+                "playersRemoved": .integer(Int64(playersRemoved)),
+                "staffAdded": .integer(Int64(staffAdded)),
+                "staffUpdated": .integer(Int64(staffUpdated)),
+                "staffRemoved": .integer(Int64(staffRemoved)),
+            ]
+        }
+    }
+
+    /// Applies the staff part of a patch. People already listed keep their identity, and their
+    /// role when the caller gave none.
+    private static func staff(applying patch: UpdatePatch, to existing: [TeamStaffMember]) throws -> [TeamStaffMember] {
+        func merged(_ row: StaffRow, with current: TeamStaffMember?) -> TeamStaffMember {
+            guard var member = current else {
+                return TeamStaffMember(name: row.name, role: row.role ?? TeamStaffMember.defaultRole)
+            }
+            member.name = row.name
+            if let role = row.role { member.role = role }
+            return member
+        }
+        if let replacement = patch.staffReplacement {
+            return replacement.map { row in
+                merged(row, with: existing.first { staffKey($0.name) == staffKey(row.name) })
+            }
+        }
+        var result = existing.filter { patch.removeStaff?.contains(staffKey($0.name)) != true }
+        for row in patch.upsertStaff ?? [] {
+            if let index = result.firstIndex(where: { staffKey($0.name) == staffKey(row.name) }) {
+                result[index] = merged(row, with: result[index])
+            } else {
+                result.append(merged(row, with: nil))
+            }
+        }
+        guard result.count <= max(maximumStaffCount, existing.count) else { throw Failure.invalidArguments }
+        return result
     }
 
     private static func apply(_ patch: UpdatePatch, to existing: Team, preserveFaceLinks: Bool) throws -> UpdateOutcome {
@@ -567,6 +692,11 @@ nonisolated struct MCPTeamLibrary: Sendable {
         }.count
         let preserved = finalRoster.filter { $0.knownPersonID != nil }.count
 
+        let oldStaff = existing.effectiveStaff
+        let finalStaff = patch.changesStaff ? try staff(applying: patch, to: oldStaff) : oldStaff
+        let oldStaffByID = Dictionary(oldStaff.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let newStaffIDs = Set(finalStaff.map(\.id))
+
         let updated = Team(
             id: existing.id,
             name: patch.name ?? existing.name,
@@ -576,7 +706,7 @@ nonisolated struct MCPTeamLibrary: Sendable {
             sport: patch.sport ?? existing.effectiveSport,
             taggingKey: existing.effectiveTaggingKey,
             roster: finalRoster,
-            staff: existing.staff,
+            staff: finalStaff,
             createdAt: existing.createdAt,
             updatedAt: Date()
         )
@@ -585,7 +715,10 @@ nonisolated struct MCPTeamLibrary: Sendable {
             playersAdded: added,
             playersUpdated: renamed,
             playersRemoved: removed,
-            preservedFaceLinks: preserved
+            preservedFaceLinks: preserved,
+            staffAdded: newStaffIDs.filter { oldStaffByID[$0] == nil }.count,
+            staffUpdated: finalStaff.filter { member in oldStaffByID[member.id].map { $0 != member } ?? false }.count,
+            staffRemoved: oldStaffByID.keys.filter { !newStaffIDs.contains($0) }.count
         )
     }
 
@@ -604,16 +737,11 @@ nonisolated struct MCPTeamLibrary: Sendable {
             let reviewQueue = MCPTeamReviewQueue(directory: try resolveReviewDirectory())
             if let expected = patch.expectedRevision, expected != revision {
                 if let outcome = try? Self.apply(patch, to: existing, preserveFaceLinks: false) {
-                    let changes: [String: MCPJSONValue] = [
-                        "playersAdded": .integer(Int64(outcome.playersAdded)),
-                        "playersUpdated": .integer(Int64(outcome.playersUpdated)),
-                        "playersRemoved": .integer(Int64(outcome.playersRemoved)),
-                    ]
                     if let accepted = try reviewQueue.acceptedUpdateResult(
                         for: outcome.team,
                         baseRevision: expected,
                         matchingExisting: existing,
-                        changes: changes
+                        changes: outcome.changes
                     ) {
                         return accepted
                     }
@@ -627,11 +755,8 @@ nonisolated struct MCPTeamLibrary: Sendable {
                 team: outcome.team,
                 baseRevision: revision,
                 alreadyMatchesExisting: alreadyMatchesExisting,
-                changes: [
-                    "playersAdded": .integer(Int64(outcome.playersAdded)),
-                    "playersUpdated": .integer(Int64(outcome.playersUpdated)),
-                    "playersRemoved": .integer(Int64(outcome.playersRemoved)),
-                ],
+                changesStaff: patch.changesStaff,
+                changes: outcome.changes,
                 authorizationStore: authorizationStore
             )
         }
@@ -697,15 +822,12 @@ nonisolated struct MCPTeamLibrary: Sendable {
             "name": .string(outcome.team.name),
             "sport": .string(outcome.team.effectiveSport.rawValue),
             "playerCount": .integer(Int64(outcome.team.roster.count)),
+            "staffCount": .integer(Int64(outcome.team.effectiveStaff.count)),
             "updated": .bool(true),
             "storage": .string("local"),
             "revision": .string(Self.revision(for: encoded)),
-            "changes": .object([
-                "playersAdded": .integer(Int64(outcome.playersAdded)),
-                "playersUpdated": .integer(Int64(outcome.playersUpdated)),
-                "playersRemoved": .integer(Int64(outcome.playersRemoved)),
-                "preservedFaceLinks": .integer(Int64(outcome.preservedFaceLinks)),
-            ]),
+            "changes": .object(outcome.changes.merging(
+                ["preservedFaceLinks": .integer(Int64(outcome.preservedFaceLinks))]) { current, _ in current }),
         ]
     }
 
@@ -876,6 +998,7 @@ nonisolated struct MCPTeamLibrary: Sendable {
             "sport": .string(team.effectiveSport.rawValue),
             "primaryColor": colorJSON(team.primaryColor),
             "playerCount": .integer(Int64(team.roster.count)),
+            "staffCount": .integer(Int64(team.effectiveStaff.count)),
             "linkedFaceCount": .integer(Int64(team.roster.filter { $0.knownPersonID != nil }.count)),
             "updatedAt": .string(ISO8601DateFormatter().string(from: team.updatedAt)),
             "revision": .string(revision),
@@ -892,6 +1015,7 @@ nonisolated struct MCPTeamLibrary: Sendable {
             "sport": .string(team.effectiveSport.rawValue),
             "primaryColor": colorJSON(team.primaryColor),
             "playerCount": .integer(Int64(team.roster.count)),
+            "staffCount": .integer(Int64(team.effectiveStaff.count)),
             "updatedAt": .string(ISO8601DateFormatter().string(from: team.updatedAt)),
             "revision": .string(revision),
             "storage": .string(storage),
@@ -901,6 +1025,9 @@ nonisolated struct MCPTeamLibrary: Sendable {
                     "playerName": .string(player.playerName),
                     "hasLinkedFace": .bool(player.knownPersonID != nil),
                 ])
+            }),
+            "staff": .array(team.effectiveStaff.map {
+                .object(["name": .string($0.trimmedName), "role": .string($0.displayRole)])
             }),
         ]
         if let secondary = team.secondaryColor { object["secondaryColor"] = colorJSON(secondary) }
@@ -914,6 +1041,7 @@ nonisolated struct MCPTeamLibrary: Sendable {
             "name": .string(team.name),
             "sport": .string(team.effectiveSport.rawValue),
             "playerCount": .integer(Int64(team.roster.count)),
+            "staffCount": .integer(Int64(team.effectiveStaff.count)),
             "created": .bool(created),
             "storage": .string("local"),
             "revision": .string(revision),
@@ -933,6 +1061,9 @@ nonisolated struct MCPTeamReviewProposal: Identifiable, Codable, Sendable {
     let team: Team
     let baseRevision: String?
     let submittedAt: Date
+    /// True when the client asked to change coaches or staff. Otherwise approval keeps the staff
+    /// saved at that moment, including anyone added while the proposal was waiting.
+    var changesStaff: Bool? = nil
 }
 
 /// Local, immutable requests awaiting an in-app decision. The helper never touches iCloud.
@@ -967,7 +1098,8 @@ nonisolated struct MCPTeamReviewQueue: Sendable {
         _ = try writer.create(arguments: arguments)
         let status = try decision(for: team.id) ?? "awaiting_confirmation"
         return ["teamID": .string(team.id.uuidString.lowercased()), "name": .string(team.name),
-                "playerCount": .integer(Int64(team.roster.count)), "status": .string(status),
+                "playerCount": .integer(Int64(team.roster.count)),
+                "staffCount": .integer(Int64(team.effectiveStaff.count)), "status": .string(status),
                 "created": .bool(status == "accepted"), "storage": .string("app-managed"),
                 "nextAction": .string(status == "awaiting_confirmation"
                     ? "Open Teams in Photo Agent, choose Review Imports, inspect the roster and click Add Team. The app saves to the selected local or iCloud library. Retry this call with the same teamID and content to check the outcome."
@@ -975,7 +1107,9 @@ nonisolated struct MCPTeamReviewQueue: Sendable {
     }
 
     static func canonicalUpdateContentFingerprint(for team: Team) -> String {
-        [
+        // Staff is appended only when present, so proposals queued before staff existed keep their IDs.
+        let staff = team.effectiveStaff.map { "\($0.trimmedName):\($0.displayRole)" }.joined(separator: "|")
+        return ([
             team.id.uuidString.lowercased(),
             team.name,
             team.effectiveSport.rawValue,
@@ -983,7 +1117,7 @@ nonisolated struct MCPTeamReviewQueue: Sendable {
             team.secondaryColor.map { "\($0.r),\($0.g),\($0.b)" } ?? "",
             team.goalkeeperColor.map { "\($0.r),\($0.g),\($0.b)" } ?? "",
             team.roster.sorted { $0.number < $1.number }.map { "\($0.number):\($0.playerName)" }.joined(separator: "|"),
-        ].joined(separator: "\n")
+        ] + (staff.isEmpty ? [] : [staff])).joined(separator: "\n")
     }
 
     func acceptedUpdateResult(
@@ -1020,6 +1154,7 @@ nonisolated struct MCPTeamReviewQueue: Sendable {
                 "name": .string(team.name),
                 "sport": .string(team.effectiveSport.rawValue),
                 "playerCount": .integer(Int64(team.roster.count)),
+                "staffCount": .integer(Int64(team.effectiveStaff.count)),
                 "status": .string("accepted"),
                 "updated": .bool(true),
                 "storage": .string("app-managed"),
@@ -1034,6 +1169,7 @@ nonisolated struct MCPTeamReviewQueue: Sendable {
         team: Team,
         baseRevision: String,
         alreadyMatchesExisting: Bool = false,
+        changesStaff: Bool = false,
         changes: [String: MCPJSONValue],
         authorizationStore: MCPAuthorizationStore
     ) throws -> [String: MCPJSONValue] {
@@ -1074,6 +1210,7 @@ nonisolated struct MCPTeamReviewQueue: Sendable {
                     "name": .string(team.name),
                     "sport": .string(team.effectiveSport.rawValue),
                     "playerCount": .integer(Int64(team.roster.count)),
+                    "staffCount": .integer(Int64(team.effectiveStaff.count)),
                     "status": .string("accepted"),
                     "updated": .bool(true),
                     "storage": .string("app-managed"),
@@ -1141,7 +1278,8 @@ nonisolated struct MCPTeamReviewQueue: Sendable {
                 kind: .update,
                 team: sanitized,
                 baseRevision: baseRevision,
-                submittedAt: Date()
+                submittedAt: Date(),
+                changesStaff: changesStaff
             )
             let data = try JSONEncoder().encode(proposal)
             let temporary = ".mcp-update-proposal-\(UUID().uuidString).tmp"
@@ -1169,6 +1307,7 @@ nonisolated struct MCPTeamReviewQueue: Sendable {
             "name": .string(team.name),
             "sport": .string(team.effectiveSport.rawValue),
             "playerCount": .integer(Int64(team.roster.count)),
+            "staffCount": .integer(Int64(team.effectiveStaff.count)),
             "status": .string(status),
             "updated": .bool(status == "accepted"),
             "storage": .string("app-managed"),

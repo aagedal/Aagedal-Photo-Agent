@@ -49,7 +49,8 @@ final class TeamImportReviewCoordinator {
                 try await store.importReviewedTeam(proposal.team, destination: destination, cloudEnabled: cloudEnabled,
                                                    authorizationStore: authorizationStore)
             case .update:
-                try await store.applyReviewedTeamUpdate(proposal.team, destination: destination, cloudEnabled: cloudEnabled,
+                try await store.applyReviewedTeamUpdate(proposal.team, changesStaff: proposal.changesStaff == true,
+                                                        destination: destination, cloudEnabled: cloudEnabled,
                                                         authorizationStore: authorizationStore)
             }
         }
@@ -74,7 +75,7 @@ struct TeamImportReviewView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Review Team Imports").font(.title2)
-            Text("Check the names, jersey numbers and kit colours before adding or updating a team.")
+            Text("Check the names, jersey numbers, staff and kit colours before adding or updating a team.")
                 .foregroundStyle(.secondary)
             HStack {
                 List(requests, selection: $selectedID) { proposal in
@@ -122,30 +123,37 @@ struct TeamImportReviewView: View {
                             if let color = team.goalkeeperColor { kit("Goalkeeper", color) }
                         }
                         if let existing {
-                            updateSummary(existing: existing, proposed: team)
+                            updateSummary(existing: existing, proposed: team,
+                                          changesStaff: proposal.changesStaff == true)
                         }
-                        List(team.roster) { player in
-                            let oldName = existing?.player(forNumber: player.number)?.playerName
-                            HStack {
-                                Text(String(player.number)).monospacedDigit().frame(width: 55, alignment: .trailing)
-                                Text(player.playerName)
-                                Spacer()
-                                if let existing {
-                                    if oldName == nil {
-                                        Text("Added")
-                                            .font(.caption2.weight(.medium))
-                                            .foregroundStyle(.green)
-                                    } else if oldName != player.playerName {
-                                        Text("Was: \(oldName!)")
-                                            .font(.caption2)
-                                            .foregroundStyle(.orange)
+                        let showsStaff = proposal.kind == .create || proposal.changesStaff == true
+                        List {
+                            if showsStaff { staffSection(existing: existing, proposed: team) }
+                            Section("Players") {
+                                ForEach(team.roster) { player in
+                                let oldName = existing?.player(forNumber: player.number)?.playerName
+                                HStack {
+                                    Text(String(player.number)).monospacedDigit().frame(width: 55, alignment: .trailing)
+                                    Text(player.playerName)
+                                    Spacer()
+                                    if let existing {
+                                        if oldName == nil {
+                                            Text("Added")
+                                                .font(.caption2.weight(.medium))
+                                                .foregroundStyle(.green)
+                                        } else if oldName != player.playerName {
+                                            Text("Was: \(oldName!)")
+                                                .font(.caption2)
+                                                .foregroundStyle(.orange)
+                                        }
+                                        if existing.player(forNumber: player.number)?.knownPersonID != nil {
+                                            Image(systemName: "person.crop.circle.badge.checkmark")
+                                                .font(.caption)
+                                                .foregroundStyle(.green)
+                                                .help("Existing face link will be preserved")
+                                        }
                                     }
-                                    if existing.player(forNumber: player.number)?.knownPersonID != nil {
-                                        Image(systemName: "person.crop.circle.badge.checkmark")
-                                            .font(.caption)
-                                            .foregroundStyle(.green)
-                                            .help("Existing face link will be preserved")
-                                    }
+                                }
                                 }
                             }
                         }
@@ -177,7 +185,7 @@ struct TeamImportReviewView: View {
     }
 
     @ViewBuilder
-    private func updateSummary(existing: Team, proposed: Team) -> some View {
+    private func updateSummary(existing: Team, proposed: Team, changesStaff: Bool) -> some View {
         let oldNumbers = Set(existing.roster.map(\.number))
         let newNumbers = Set(proposed.roster.map(\.number))
         let added = newNumbers.subtracting(oldNumbers).count
@@ -192,11 +200,48 @@ struct TeamImportReviewView: View {
             added > 0 ? "+\(added) added" : nil,
             renamed > 0 ? "\(renamed) updated" : nil,
             removed > 0 ? "−\(removed) removed" : nil,
+            changesStaff ? "Coaches & staff: \(existing.effectiveStaff.count) → \(proposed.effectiveStaff.count)" : nil,
         ].compactMap { $0 }
         if !summaryParts.isEmpty {
             Text(summaryParts.joined(separator: " · "))
                 .font(.caption)
                 .foregroundStyle(.secondary)
+        }
+    }
+
+    /// Staff in the proposal, plus anyone it would remove from the saved team.
+    @ViewBuilder
+    private func staffSection(existing: Team?, proposed: Team) -> some View {
+        let current = existing?.effectiveStaff ?? []
+        let staff = proposed.effectiveStaff
+        let removed = current.filter { member in !staff.contains { $0.id == member.id } }
+        if !staff.isEmpty || !removed.isEmpty {
+            Section("Coaches & Staff") {
+                ForEach(staff) { member in
+                    let old = current.first { $0.id == member.id }
+                    HStack {
+                        Text(member.trimmedName)
+                        Text(member.displayRole).foregroundStyle(.secondary)
+                        Spacer()
+                        if existing != nil, old == nil {
+                            Text("Added").font(.caption2.weight(.medium)).foregroundStyle(.green)
+                        } else if let old, old.displayRole != member.displayRole {
+                            Text("Was: \(old.displayRole)").font(.caption2).foregroundStyle(.orange)
+                        } else if let old, old.trimmedName != member.trimmedName {
+                            Text("Was: \(old.trimmedName)").font(.caption2).foregroundStyle(.orange)
+                        }
+                    }
+                }
+                ForEach(removed) { member in
+                    HStack {
+                        Text(member.trimmedName).strikethrough()
+                        Text(member.displayRole)
+                        Spacer()
+                        Text("Removed").font(.caption2.weight(.medium)).foregroundStyle(.red)
+                    }
+                    .foregroundStyle(.secondary)
+                }
+            }
         }
     }
 
