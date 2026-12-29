@@ -2769,13 +2769,14 @@ struct MetadataPanel: View {
                     provenanceStalenessProvider: (!viewModel.isBatchEdit && showVariableProvenance)
                         ? { liveText in viewModel.provenanceStalenessBySpanID(for: "description", currentText: liveText) }
                         : nil,
-                    onTrackedEdit: viewModel.isBatchEdit ? nil : { oldText, range, replacement, newText in
+                    onTrackedEdit: viewModel.isBatchEdit ? nil : { oldText, range, replacement, newText, anchorInsertionIndex in
                         viewModel.applyTrackedTextEdit(
                             fieldKey: "description",
                             oldText: oldText,
                             range: range,
                             replacement: replacement,
-                            newText: newText
+                            newText: newText,
+                            emptyAnchorInsertionIndex: anchorInsertionIndex
                         )
                     },
                     onUpdateSpan: viewModel.isBatchEdit ? nil : { spanID in
@@ -2791,6 +2792,15 @@ struct MetadataPanel: View {
                     onDetachSpan: viewModel.isBatchEdit ? nil : { spanID in
                         flushBufferedFields()
                         viewModel.detachProvenanceSpan(id: spanID, in: "description")
+                    },
+                    onMoveSpan: viewModel.isBatchEdit ? nil : { spanID, targetLocation, nudgeDirection in
+                        flushBufferedFields()
+                        viewModel.moveProvenanceSpan(
+                            id: spanID,
+                            toLocation: targetLocation,
+                            nudgeDirection: nudgeDirection,
+                            in: "description"
+                        )
                     },
                     onTextFinished: { newValue in
                         if newValue != viewModel.editingMetadata.description {
@@ -2860,13 +2870,14 @@ struct MetadataPanel: View {
                         provenanceStalenessProvider: (!viewModel.isBatchEdit && showVariableProvenance)
                             ? { liveText in viewModel.provenanceStalenessBySpanID(for: "extendedDescription", currentText: liveText) }
                             : nil,
-                        onTrackedEdit: viewModel.isBatchEdit ? nil : { oldText, range, replacement, newText in
+                        onTrackedEdit: viewModel.isBatchEdit ? nil : { oldText, range, replacement, newText, anchorInsertionIndex in
                             viewModel.applyTrackedTextEdit(
                                 fieldKey: "extendedDescription",
                                 oldText: oldText,
                                 range: range,
                                 replacement: replacement,
-                                newText: newText
+                                newText: newText,
+                                emptyAnchorInsertionIndex: anchorInsertionIndex
                             )
                         },
                         onUpdateSpan: viewModel.isBatchEdit ? nil : { spanID in
@@ -2882,6 +2893,15 @@ struct MetadataPanel: View {
                         onDetachSpan: viewModel.isBatchEdit ? nil : { spanID in
                             flushBufferedFields()
                             viewModel.detachProvenanceSpan(id: spanID, in: "extendedDescription")
+                        },
+                        onMoveSpan: viewModel.isBatchEdit ? nil : { spanID, targetLocation, nudgeDirection in
+                            flushBufferedFields()
+                            viewModel.moveProvenanceSpan(
+                                id: spanID,
+                                toLocation: targetLocation,
+                                nudgeDirection: nudgeDirection,
+                                in: "extendedDescription"
+                            )
                         },
                         onTextFinished: { newValue in
                             if newValue != viewModel.editingMetadata.extendedDescription {
@@ -5343,9 +5363,10 @@ private struct BufferedTextEditor: View {
     var provenanceStalenessBySpanID: [UUID: VariableSpanStaleness] = [:]
     var provenanceSpansProvider: ((String) -> [VariableProvenanceSpan])? = nil
     var provenanceStalenessProvider: ((String) -> [UUID: VariableSpanStaleness])? = nil
-    var onTrackedEdit: ((String, NSRange, String, String) -> Void)? = nil
+    var onTrackedEdit: ((String, NSRange, String, String, Int?) -> Void)? = nil
     var onUpdateSpan: ((UUID) -> Void)? = nil
     var onDetachSpan: ((UUID) -> Void)? = nil
+    var onMoveSpan: ((UUID, Int?, Int?) -> Void)? = nil
     var onTextFinished: (String?) -> Void
     var onCommit: () -> Void
     var onTabTraversalRequested: ((Bool) -> Void)?
@@ -5383,6 +5404,7 @@ private struct BufferedTextEditor: View {
                     onTrackedEdit: onTrackedEdit,
                     onUpdateSpan: onUpdateSpan,
                     onDetachSpan: onDetachSpan,
+                    onMoveSpan: onMoveSpan,
                     onCommit: onCommit,
                     onFocusLost: { flush() },
                     onTabTraversalRequested: onTabTraversalRequested,

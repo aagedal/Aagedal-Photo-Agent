@@ -240,11 +240,15 @@ nonisolated struct FieldVariableProvenance: Codable, Equatable, Sendable {
     /// - Edits strictly outside a span shift its range cleanly.
     /// - Edits touching inside a non-empty span detach that span (manual edits are never overwritten).
     /// - Deleting a span (or deleting across an empty anchor) drops its binding.
+    /// - For a pure insertion at an offset holding empty anchors, `emptyAnchorInsertionIndex`
+    ///   (0...K) specifies how many co-located empty anchors lie to the *left* of the caret and
+    ///   must remain at `editRange.location`, while the remaining anchors shift right.
     mutating func applyEdit(
         in oldText: String,
         range editRange: NSRange,
         replacement: String,
-        newText: String
+        newText: String,
+        emptyAnchorInsertionIndex: Int? = nil
     ) {
         guard isValid(for: oldText) else {
             // Provenance was already out of sync; drop bindings rather than guessing offsets.
@@ -257,9 +261,11 @@ nonisolated struct FieldVariableProvenance: Codable, Equatable, Sendable {
         let delta = replacementLength - editRange.length
         let editStart = editRange.location
         let editEnd = editRange.location + editRange.length
+        let isPureInsertion = editRange.length == 0 && replacementLength > 0
 
         var updated: [VariableProvenanceSpan] = []
         updated.reserveCapacity(spans.count)
+        var emptyAnchorIndexAtInsertion = 0
 
         for var span in spans {
             if span.isEmptyAnchor {
@@ -267,12 +273,22 @@ nonisolated struct FieldVariableProvenance: Codable, Equatable, Sendable {
                 if editRange.length > 0 && editStart < anchor && editEnd > anchor {
                     // Selection deleted across the anchor — drop binding.
                     continue
+                } else if isPureInsertion && anchor == editStart {
+                    let stackIndex = emptyAnchorIndexAtInsertion
+                    emptyAnchorIndexAtInsertion += 1
+                    if let insertionIndex = emptyAnchorInsertionIndex, stackIndex < insertionIndex {
+                        // Caret was explicitly placed *after* this empty anchor — leave it to the left.
+                        updated.append(span)
+                    } else {
+                        span.location = max(0, anchor + delta)
+                        updated.append(span)
+                    }
                 } else if editEnd <= anchor {
                     // Insertion or deletion strictly before (or insertion right at) the anchor shifts it.
                     span.location = max(0, anchor + delta)
                     updated.append(span)
                 } else {
-                    // Edit strictly after anchor.
+                    // Edit strictly after anchor (or anchor sits on the left boundary of a deletion).
                     updated.append(span)
                 }
             } else {
@@ -344,6 +360,85 @@ nonisolated struct FieldVariableProvenance: Codable, Equatable, Sendable {
 
     mutating func detachSpan(id: UUID) {
         spans.removeAll { $0.id == id }
+    }
+
+    /// Relocates an empty variable anchor to `targetLocation` (clamped inside `currentText` and
+    /// snapped out of the interior of any non-empty tracked span so spans never overlap).
+    /// Returns `true` when the anchor moved or changed order among co-located anchors.
+    @discardableResult
+    mutating func moveEmptyAnchor(
+        id: UUID,
+        toLocation rawTargetLocation: Int,
+        in currentText: String
+    ) -> Bool {
+        guard isValid(for: currentText),
+              let existingIndex = spans.firstIndex(where: { $0.id == id }),
+              spans[existingIndex].isEmptyAnchor else {
+            return false
+        }
+
+        let maxOffset = (currentText as NSString).length
+        var target = max(0, min(maxOffset, rawTargetLocation))
+
+        // Never place an empty anchor strictly inside a non-empty span; snap to its closer boundary.
+        for span in spans where span.id != id && !span.isEmptyAnchor {
+            if span.location < target && target < span.endLocation {
+                let distToStart = target - span.location
+                let distToEnd = span.endLocation - target
+                target = distToStart <= distToEnd ? span.location : span.endLocation
+                break
+            }
+        }
+
+        guard spans[existingIndex].location != target else { return false }
+
+        var moving = spans.remove(at: existingIndex)
+        moving.location = target
+
+        // Insert after any spans strictly before `target` (and after existing empty anchors already
+        // at `target`, before any non-empty span starting at `target`).
+        let insertIndex = spans.firstIndex { span in
+            if span.location != target { return span.location > target }
+            return !span.isEmptyAnchor
+        } ?? spans.endIndex
+        spans.insert(moving, at: insertIndex)
+        return true
+    }
+
+    /// Swaps an empty anchor's relative order with the previous or next co-located empty anchor
+    /// (at the same UTF-16 offset), or nudges it by one UTF-16 code unit when no co-located
+    /// neighbour exists in that direction.
+    @discardableResult
+    mutating func nudgeEmptyAnchor(
+        id: UUID,
+        direction: Int,
+        in currentText: String
+    ) -> Bool {
+        guard direction != 0,
+              isValid(for: currentText),
+              let idx = spans.firstIndex(where: { $0.id == id }),
+              spans[idx].isEmptyAnchor else {
+            return false
+        }
+        let step = direction < 0 ? -1 : 1
+        let neighborIdx = idx + step
+        if spans.indices.contains(neighborIdx),
+           spans[neighborIdx].isEmptyAnchor,
+           spans[neighborIdx].location == spans[idx].location {
+            spans.swapAt(idx, neighborIdx)
+            return true
+        }
+        let ns = currentText as NSString
+        let currentLoc = spans[idx].location
+        if step < 0 {
+            guard currentLoc > 0 else { return false }
+            let composed = ns.rangeOfComposedCharacterSequence(at: currentLoc - 1)
+            return moveEmptyAnchor(id: id, toLocation: composed.location, in: currentText)
+        } else {
+            guard currentLoc < ns.length else { return false }
+            let composed = ns.rangeOfComposedCharacterSequence(at: currentLoc)
+            return moveEmptyAnchor(id: id, toLocation: composed.location + composed.length, in: currentText)
+        }
     }
 }
 

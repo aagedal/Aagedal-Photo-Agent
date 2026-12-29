@@ -644,4 +644,99 @@ struct VariableProvenanceTests {
         let resolved = vm.resolveTemplate(template, existingMetadata: meta)
         #expect(resolved["description"] == "Oslo — Ola Nordmann")
     }
+
+    @Test("emptyAnchorInsertionIndex lets the user type before, between, or after co-located empty anchors")
+    func emptyAnchorCaretSlotPreservesOrder() {
+        let anchorA = VariableProvenanceSpan(
+            location: 0,
+            length: 0,
+            variableToken: "{persons}",
+            resolvedValue: "",
+            renderedText: ""
+        )
+        let anchorB = VariableProvenanceSpan(
+            location: 3,
+            length: 0,
+            variableToken: "{field:event}",
+            resolvedValue: "",
+            renderedText: ""
+        )
+        var prov = FieldVariableProvenance(lastResolvedText: "foo", spans: [anchorA, anchorB])
+
+        // Delete "foo" -> both anchors collapse to 0 in original order [A, B].
+        prov.applyEdit(in: "foo", range: NSRange(location: 0, length: 3), replacement: "", newText: "")
+        #expect(prov.spans.map(\.id) == [anchorA.id, anchorB.id])
+        #expect(prov.spans.map(\.location) == [0, 0])
+
+        // Retype "bar" with caret at slot 1 (between A and B): A stays at 0, B shifts to 3.
+        prov.applyEdit(
+            in: "",
+            range: NSRange(location: 0, length: 0),
+            replacement: "bar",
+            newText: "bar",
+            emptyAnchorInsertionIndex: 1
+        )
+        #expect(prov.spans.map(\.id) == [anchorA.id, anchorB.id])
+        #expect(prov.spans[0].location == 0)
+        #expect(prov.spans[1].location == 3)
+
+        // Type "!" after B (slot 1 at offset 3): B stays at 3.
+        prov.applyEdit(
+            in: "bar",
+            range: NSRange(location: 3, length: 0),
+            replacement: "!",
+            newText: "bar!",
+            emptyAnchorInsertionIndex: 1
+        )
+        #expect(prov.spans[0].location == 0)
+        #expect(prov.spans[1].location == 3)
+        #expect(prov.isValid(for: "bar!"))
+    }
+
+    @Test("moveEmptyAnchor and nudgeEmptyAnchor relocate and reorder anchors without breaking span validity")
+    func moveAndNudgeEmptyAnchors() {
+        let citySpan = VariableProvenanceSpan(
+            location: 0,
+            length: 4,
+            variableToken: "{field:city}",
+            resolvedValue: "Oslo",
+            renderedText: "Oslo"
+        )
+        let anchorA = VariableProvenanceSpan(
+            location: 6,
+            length: 0,
+            variableToken: "{persons}",
+            resolvedValue: "",
+            renderedText: ""
+        )
+        let anchorB = VariableProvenanceSpan(
+            location: 6,
+            length: 0,
+            variableToken: "{field:event}",
+            resolvedValue: "",
+            renderedText: ""
+        )
+        let text = "Oslo: test"
+        var prov = FieldVariableProvenance(lastResolvedText: text, spans: [citySpan, anchorA, anchorB])
+
+        // Nudge anchorB left -> swaps order with co-located anchorA.
+        let nudged = prov.nudgeEmptyAnchor(id: anchorB.id, direction: -1, in: text)
+        #expect(nudged)
+        #expect(prov.spans.map(\.id) == [citySpan.id, anchorB.id, anchorA.id])
+        #expect(prov.isValid(for: text))
+
+        // Move anchorA into the interior of "Oslo" (offset 1) -> snaps to boundary 0 so spans never overlap.
+        let movedSnap = prov.moveEmptyAnchor(id: anchorA.id, toLocation: 1, in: text)
+        #expect(movedSnap)
+        #expect(prov.spans.first(where: { $0.id == anchorA.id })?.location == 0)
+        #expect(prov.spans.map(\.id) == [anchorA.id, citySpan.id, anchorB.id])
+        #expect(prov.isValid(for: text))
+
+        // Move anchorA to the end of text (offset 10).
+        let movedEnd = prov.moveEmptyAnchor(id: anchorA.id, toLocation: 10, in: text)
+        #expect(movedEnd)
+        #expect(prov.spans.last?.id == anchorA.id)
+        #expect(prov.spans.last?.location == 10)
+        #expect(prov.isValid(for: text))
+    }
 }

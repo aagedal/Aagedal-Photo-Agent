@@ -17,9 +17,12 @@ struct ProvenanceTextView: NSViewRepresentable {
     let showsProvenanceOverlay: Bool
     let spans: [VariableProvenanceSpan]
     let stalenessBySpanID: [UUID: VariableSpanStaleness]
-    var onTrackedEdit: ((String, NSRange, String, String) -> Void)?
+    var onTrackedEdit: ((String, NSRange, String, String, Int?) -> Void)?
     var onUpdateSpan: ((UUID) -> Void)?
     var onDetachSpan: ((UUID) -> Void)?
+    /// Relocates an empty variable anchor (`targetLocation` for drag / Move to Caret, or
+    /// `nudgeDirection` -1/+1 to swap/step left or right).
+    var onMoveSpan: ((UUID, Int?, Int?) -> Void)? = nil
     var onCommit: () -> Void
     var onFocusLost: () -> Void
     var onTabTraversalRequested: ((Bool) -> Void)?
@@ -180,7 +183,22 @@ struct ProvenanceTextView: NSViewRepresentable {
         var isApplyingProgrammaticText = false
         var lastCommittedText: String
 
-        private var pendingEdit: (oldText: String, range: NSRange, replacement: String)?
+        private struct PendingEdit {
+            let oldText: String
+            let range: NSRange
+            let replacement: String
+            let emptyAnchorInsertionIndex: Int?
+            let postDeleteAnchorSlot: Int?
+        }
+
+        private enum PendingAnchorSlotSide {
+            case before
+            case after
+        }
+
+        private var pendingEdit: PendingEdit?
+        private var pendingAnchorSlotSide: PendingAnchorSlotSide?
+        private var lastCaretOffset: Int?
         private var hoverTask: Task<Void, Never>?
         private var closeTask: Task<Void, Never>?
         private var hoveredSpanID: UUID?
@@ -272,7 +290,17 @@ struct ProvenanceTextView: NSViewRepresentable {
                     .components(separatedBy: .newlines)
                     .joined(separator: " ")
                 if let drawingView = textView as? ProvenanceDrawingNSTextView {
-                    pendingEdit = (textView.string, affectedCharRange, sanitized)
+                    let insertionSlot = affectedCharRange.length == 0 ? drawingView.caretAnchorSlot : nil
+                    let postDeleteSlot: Int? = affectedCharRange.length > 0
+                        ? drawingView.emptyAnchorCount(at: affectedCharRange.location)
+                        : nil
+                    pendingEdit = PendingEdit(
+                        oldText: textView.string,
+                        range: affectedCharRange,
+                        replacement: sanitized,
+                        emptyAnchorInsertionIndex: insertionSlot,
+                        postDeleteAnchorSlot: postDeleteSlot
+                    )
                     isApplyingProgrammaticText = true
                     drawingView.replaceCharacters(in: affectedCharRange, with: sanitized)
                     let newCaret = affectedCharRange.location + (sanitized as NSString).length
@@ -283,7 +311,18 @@ struct ProvenanceTextView: NSViewRepresentable {
                 return false
             }
             if !isApplyingProgrammaticText, !textView.hasMarkedText(), let replacementString {
-                pendingEdit = (textView.string, affectedCharRange, replacementString)
+                let drawingView = textView as? ProvenanceDrawingNSTextView
+                let insertionSlot = affectedCharRange.length == 0 ? drawingView?.caretAnchorSlot : nil
+                let postDeleteSlot: Int? = affectedCharRange.length > 0
+                    ? drawingView?.emptyAnchorCount(at: affectedCharRange.location)
+                    : nil
+                pendingEdit = PendingEdit(
+                    oldText: textView.string,
+                    range: affectedCharRange,
+                    replacement: replacementString,
+                    emptyAnchorInsertionIndex: insertionSlot,
+                    postDeleteAnchorSlot: postDeleteSlot
+                )
             } else {
                 pendingEdit = nil
             }
@@ -305,10 +344,24 @@ struct ProvenanceTextView: NSViewRepresentable {
             }
             if !textView.hasMarkedText() {
                 if let edit {
-                    parent.onTrackedEdit?(edit.oldText, edit.range, edit.replacement, newText)
+                    parent.onTrackedEdit?(
+                        edit.oldText,
+                        edit.range,
+                        edit.replacement,
+                        newText,
+                        edit.emptyAnchorInsertionIndex
+                    )
+                    if edit.range.length > 0 && edit.replacement.isEmpty {
+                        // Preserve which side of boundary empty anchors the deleted text was on,
+                        // so deleting & retyping keeps anchors in their original relative order.
+                        textView.caretAnchorSlot = edit.postDeleteAnchorSlot
+                    } else if edit.range.length == 0 && !edit.replacement.isEmpty {
+                        // Any anchors that shifted right now sit at the new caret starting at slot 0.
+                        textView.caretAnchorSlot = 0
+                    }
                 } else if newText != lastCommittedText {
                     let diff = Self.minimalUTF16Edit(from: lastCommittedText, to: newText)
-                    parent.onTrackedEdit?(lastCommittedText, diff.range, diff.replacement, newText)
+                    parent.onTrackedEdit?(lastCommittedText, diff.range, diff.replacement, newText, nil)
                 }
                 lastCommittedText = newText
             }
@@ -361,6 +414,27 @@ struct ProvenanceTextView: NSViewRepresentable {
             guard !isApplyingProgrammaticText,
                   !isConfirmingMention,
                   let textView = notification.object as? ProvenanceDrawingNSTextView else { return }
+            let selection = textView.selectedRange()
+            if selection.length > 0 {
+                textView.caretAnchorSlot = nil
+                pendingAnchorSlotSide = nil
+                lastCaretOffset = selection.location
+            } else {
+                let offset = selection.location
+                let anchorCount = textView.emptyAnchorCount(at: offset)
+                if let side = pendingAnchorSlotSide {
+                    pendingAnchorSlotSide = nil
+                    textView.caretAnchorSlot = (anchorCount > 0) ? (side == .before ? 0 : anchorCount) : nil
+                } else if lastCaretOffset != offset {
+                    textView.caretAnchorSlot = nil
+                } else if let existing = textView.caretAnchorSlot {
+                    textView.caretAnchorSlot = anchorCount > 0 ? min(max(0, existing), anchorCount) : nil
+                }
+                lastCaretOffset = offset
+            }
+            if parent.showsProvenanceOverlay {
+                textView.needsDisplay = true
+            }
             refreshInlineMentionPopover(in: textView)
         }
 
@@ -429,6 +503,41 @@ struct ProvenanceTextView: NSViewRepresentable {
                 }
                 closeMentionPopover(clearDismissedAnchor: false)
                 return true
+            }
+            // Arrow-key stepping across empty provenance anchors so the user can deliberately
+            // position the caret before, between, or after co-located empty anchors.
+            if parent.showsProvenanceOverlay,
+               !isMentionPopoverActive,
+               let drawingView = textView as? ProvenanceDrawingNSTextView {
+                let selection = drawingView.selectedRange()
+                if selection.length == 0 {
+                    let offset = selection.location
+                    let anchorCount = drawingView.emptyAnchorCount(at: offset)
+                    if commandSelector == #selector(NSResponder.moveRight(_:)) {
+                        if anchorCount > 0 {
+                            let currentSlot = min(max(0, drawingView.caretAnchorSlot ?? 0), anchorCount)
+                            if currentSlot < anchorCount {
+                                drawingView.caretAnchorSlot = currentSlot + 1
+                                drawingView.needsDisplay = true
+                                return true
+                            }
+                        }
+                        pendingAnchorSlotSide = .before
+                        return false
+                    }
+                    if commandSelector == #selector(NSResponder.moveLeft(_:)) {
+                        if anchorCount > 0 {
+                            let currentSlot = min(max(0, drawingView.caretAnchorSlot ?? 0), anchorCount)
+                            if currentSlot > 0 {
+                                drawingView.caretAnchorSlot = currentSlot - 1
+                                drawingView.needsDisplay = true
+                                return true
+                            }
+                        }
+                        pendingAnchorSlotSide = .after
+                        return false
+                    }
+                }
             }
             if commandSelector == #selector(NSResponder.insertNewline(_:)) {
                 if !parent.isSingleLine && NSEvent.modifierFlags.contains(.shift) {
@@ -856,6 +965,11 @@ struct ProvenanceTextView: NSViewRepresentable {
             isPointerInsidePopover = false
         }
 
+        func handleMoveSpan(_ spanID: UUID, toLocation location: Int) {
+            closePopover()
+            parent.onMoveSpan?(spanID, location, nil)
+        }
+
         private func showPopover(
             for span: VariableProvenanceSpan,
             at rect: NSRect,
@@ -863,10 +977,14 @@ struct ProvenanceTextView: NSViewRepresentable {
         ) {
             guard textView.window != nil, parent.showsProvenanceOverlay else { return }
             let staleness = parent.stalenessBySpanID[span.id] ?? .fresh
+            let caretLocation = textView.selectedRange().location
+            let canMoveToCaret = span.isEmptyAnchor && parent.onMoveSpan != nil && caretLocation != span.location
+            let canNudge = span.isEmptyAnchor && parent.onMoveSpan != nil
 
             let content = VariableProvenanceHoverCard(
                 span: span,
                 staleness: staleness,
+                canMoveToCaret: canMoveToCaret,
                 onHoverChanged: { [weak self] inside in
                     self?.isPointerInsidePopover = inside
                     if inside {
@@ -883,7 +1001,19 @@ struct ProvenanceTextView: NSViewRepresentable {
                 onDetach: { [weak self] in
                     self?.closePopover()
                     self?.parent.onDetachSpan?(span.id)
-                }
+                },
+                onMoveToCaret: canMoveToCaret ? { [weak self] in
+                    self?.closePopover()
+                    self?.parent.onMoveSpan?(span.id, caretLocation, nil)
+                } : nil,
+                onNudgeLeft: canNudge ? { [weak self] in
+                    self?.closePopover()
+                    self?.parent.onMoveSpan?(span.id, nil, -1)
+                } : nil,
+                onNudgeRight: canNudge ? { [weak self] in
+                    self?.closePopover()
+                    self?.parent.onMoveSpan?(span.id, nil, 1)
+                } : nil
             )
 
             let hosting = NSHostingController(rootView: content)
@@ -946,13 +1076,34 @@ final class ProvenanceDrawingNSTextView: NSTextView {
     private var stalenessBySpanID: [UUID: VariableSpanStaleness] = [:]
     private var hoveredSpanID: UUID?
     private var trackingAreaRef: NSTrackingArea?
+    /// Virtual caret position (`0...K`) among `K` co-located empty anchors at `selectedRange.location`.
+    var caretAnchorSlot: Int?
 
     private struct HitTarget {
         let span: VariableProvenanceSpan
+        let stackIndex: Int
         let hitRect: NSRect
         let popoverRect: NSRect
     }
     private var hitTargets: [HitTarget] = []
+
+    private struct EmptyAnchorDragState {
+        let span: VariableProvenanceSpan
+        let stackIndex: Int
+        let hitRect: NSRect
+        let startPoint: NSPoint
+        var isDragging: Bool = false
+        var dropUTF16Offset: Int
+    }
+    private var anchorDragState: EmptyAnchorDragState?
+
+    func emptyAnchorCount(at utf16Offset: Int) -> Int {
+        provenanceSpans.reduce(into: 0) { count, span in
+            if span.isEmptyAnchor && span.location == utf16Offset {
+                count += 1
+            }
+        }
+    }
 
     func updateOverlay(
         showsOverlay: Bool,
@@ -1037,9 +1188,95 @@ final class ProvenanceDrawingNSTextView: NSTextView {
         trackingAreaRef = area
     }
 
+    override func mouseDown(with event: NSEvent) {
+        if showsOverlay, !hitTargets.isEmpty {
+            let point = convert(event.locationInWindow, from: nil)
+            if let target = hitTargets.first(where: { $0.span.isEmptyAnchor && $0.hitRect.contains(point) }) {
+                anchorDragState = EmptyAnchorDragState(
+                    span: target.span,
+                    stackIndex: target.stackIndex,
+                    hitRect: target.hitRect,
+                    startPoint: point,
+                    isDragging: false,
+                    dropUTF16Offset: target.span.location
+                )
+                return
+            }
+        }
+        anchorDragState = nil
+        super.mouseDown(with: event)
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        if var drag = anchorDragState {
+            let point = convert(event.locationInWindow, from: nil)
+            if !drag.isDragging {
+                let distance = hypot(point.x - drag.startPoint.x, point.y - drag.startPoint.y)
+                if distance >= 4.0 {
+                    drag.isDragging = true
+                    provenanceCoordinator?.closePopover()
+                }
+            }
+            if drag.isDragging {
+                drag.dropUTF16Offset = utf16OffsetForDrop(at: point)
+                anchorDragState = drag
+                needsDisplay = true
+                return
+            }
+            anchorDragState = drag
+            return
+        }
+        super.mouseDragged(with: event)
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        if let drag = anchorDragState {
+            anchorDragState = nil
+            let point = convert(event.locationInWindow, from: nil)
+            if drag.isDragging {
+                let dropOffset = utf16OffsetForDrop(at: point)
+                needsDisplay = true
+                provenanceCoordinator?.handleMoveSpan(drag.span.id, toLocation: dropOffset)
+                return
+            }
+            // Quick click on an empty anchor: place the caret immediately before (left half)
+            // or after (right half) that anchor.
+            window?.makeFirstResponder(self)
+            setSelectedRange(NSRange(location: drag.span.location, length: 0))
+            let afterAnchor = point.x >= drag.hitRect.midX
+            caretAnchorSlot = afterAnchor ? (drag.stackIndex + 1) : drag.stackIndex
+            needsDisplay = true
+            return
+        }
+        super.mouseUp(with: event)
+    }
+
+    private func utf16OffsetForDrop(at point: NSPoint) -> Int {
+        let textLength = (string as NSString).length
+        guard textLength > 0, let layoutManager, let textContainer else { return 0 }
+        layoutManager.ensureLayout(for: textContainer)
+        let origin = textContainerOrigin
+        let containerPoint = NSPoint(x: point.x - origin.x, y: point.y - origin.y)
+        var fraction: CGFloat = 0
+        let charIndex = layoutManager.characterIndex(
+            for: containerPoint,
+            in: textContainer,
+            fractionOfDistanceBetweenInsertionPoints: &fraction
+        )
+        let rawOffset = min(textLength, max(0, charIndex + (fraction >= 0.5 ? 1 : 0)))
+        if rawOffset > 0 && rawOffset < textLength {
+            let ns = string as NSString
+            let composed = ns.rangeOfComposedCharacterSequence(at: rawOffset)
+            if composed.location < rawOffset {
+                return fraction >= 0.5 ? composed.location + composed.length : composed.location
+            }
+        }
+        return rawOffset
+    }
+
     override func mouseMoved(with event: NSEvent) {
         super.mouseMoved(with: event)
-        guard showsOverlay, !provenanceSpans.isEmpty else { return }
+        guard showsOverlay, !provenanceSpans.isEmpty, anchorDragState == nil else { return }
         let point = convert(event.locationInWindow, from: nil)
         if let target = hitTargets.first(where: { $0.hitRect.contains(point) }) {
             provenanceCoordinator?.handleHoverSpan(target.span, anchorRect: target.popoverRect, in: self)
@@ -1142,7 +1379,7 @@ final class ProvenanceDrawingNSTextView: NSTextView {
                     height: max(12.0, anchorMetrics.bottomY - anchorMetrics.topY)
                 )
                 let hitRect = popoverRect.insetBy(dx: -2.0, dy: -2.0)
-                newTargets.append(HitTarget(span: span, hitRect: hitRect, popoverRect: popoverRect))
+                newTargets.append(HitTarget(span: span, stackIndex: stackIndex, hitRect: hitRect, popoverRect: popoverRect))
             } else {
                 guard span.location >= 0, span.endLocation <= textLength else { continue }
                 let glyphRange = layoutManager.glyphRange(forCharacterRange: span.range, actualCharacterRange: nil)
@@ -1178,12 +1415,74 @@ final class ProvenanceDrawingNSTextView: NSTextView {
                     newTargets.append(
                         HitTarget(
                             span: span,
+                            stackIndex: 0,
                             hitRect: rect.insetBy(dx: -1.0, dy: -2.0),
                             popoverRect: rect
                         )
                     )
                 }
             }
+        }
+
+        // Visual indicator for virtual caret placement before / between / after empty anchors.
+        let selection = selectedRange()
+        if selection.length == 0,
+           window?.firstResponder === self,
+           let anchorCount = emptyOffsetCounts[selection.location],
+           anchorCount > 0,
+           let anchorMetrics = emptyAnchorMetrics(
+                atUTF16Offset: selection.location,
+                textLength: textLength,
+                layoutManager: layoutManager,
+                textContainer: textContainer,
+                origin: origin
+           ) {
+            let slot = min(max(0, caretAnchorSlot ?? 0), anchorCount)
+            let indicatorX: CGFloat = slot == 0
+                ? anchorMetrics.x - 4.8
+                : anchorMetrics.x + CGFloat(slot - 1) * 9.0 + 4.5
+            let barRect = NSRect(
+                x: indicatorX - 0.9,
+                y: anchorMetrics.topY + 1.0,
+                width: 1.8,
+                height: max(10.0, anchorMetrics.bottomY - anchorMetrics.topY - 2.0)
+            )
+            NSColor.controlAccentColor.withAlphaComponent(0.9).setFill()
+            NSBezierPath(roundedRect: barRect, xRadius: 0.9, yRadius: 0.9).fill()
+        }
+
+        // Live drop indicator while dragging an empty anchor to a new offset.
+        if let drag = anchorDragState, drag.isDragging,
+           let dropMetrics = emptyAnchorMetrics(
+                atUTF16Offset: drag.dropUTF16Offset,
+                textLength: textLength,
+                layoutManager: layoutManager,
+                textContainer: textContainer,
+                origin: origin
+           ) {
+            let dropLine = NSRect(
+                x: dropMetrics.x - 1.25,
+                y: dropMetrics.topY,
+                width: 2.5,
+                height: max(14.0, dropMetrics.bottomY - dropMetrics.topY)
+            )
+            NSColor.controlAccentColor.setFill()
+            NSBezierPath(roundedRect: dropLine, xRadius: 1.25, yRadius: 1.25).fill()
+
+            let label = drag.span.variableToken as NSString
+            let attrs: [NSAttributedString.Key: Any] = [
+                .font: NSFont.monospacedSystemFont(ofSize: 10, weight: .semibold),
+                .foregroundColor: NSColor.white,
+            ]
+            let size = label.size(withAttributes: attrs)
+            let pillWidth = size.width + 8
+            let pillHeight = size.height + 4
+            let pillX = min(max(4, dropMetrics.x - pillWidth / 2), max(4, bounds.width - pillWidth - 4))
+            let pillY = max(2, dropMetrics.topY - pillHeight - 2)
+            let pillRect = NSRect(x: pillX, y: pillY, width: pillWidth, height: pillHeight)
+            NSColor.controlAccentColor.setFill()
+            NSBezierPath(roundedRect: pillRect, xRadius: 4, yRadius: 4).fill()
+            label.draw(at: NSPoint(x: pillRect.minX + 4, y: pillRect.minY + 2), withAttributes: attrs)
         }
 
         hitTargets = newTargets
@@ -1290,9 +1589,13 @@ final class ProvenanceDrawingNSTextView: NSTextView {
 private struct VariableProvenanceHoverCard: View {
     let span: VariableProvenanceSpan
     let staleness: VariableSpanStaleness
+    var canMoveToCaret: Bool = false
     let onHoverChanged: (Bool) -> Void
     let onUpdate: () -> Void
     let onDetach: () -> Void
+    var onMoveToCaret: (() -> Void)? = nil
+    var onNudgeLeft: (() -> Void)? = nil
+    var onNudgeRight: (() -> Void)? = nil
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -1345,7 +1648,7 @@ private struct VariableProvenanceHoverCard: View {
             switch staleness {
             case .fresh:
                 if span.isEmptyAnchor {
-                    Text("Will expand here automatically when re-processed with data.")
+                    Text("Will expand here automatically when re-processed with data. Drag the anchor dot or use ←/→ arrow keys to type before or after it.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
@@ -1379,13 +1682,44 @@ private struct VariableProvenanceHoverCard: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
 
-            HStack(spacing: 8) {
+            HStack(spacing: 6) {
                 if staleness.isStale {
                     Button("Update") {
                         onUpdate()
                     }
                     .buttonStyle(.borderedProminent)
                     .controlSize(.small)
+                }
+
+                if span.isEmptyAnchor, let onNudgeLeft, let onNudgeRight {
+                    Button {
+                        onNudgeLeft()
+                    } label: {
+                        Image(systemName: "arrow.left")
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .help("Move anchor left (or swap order with previous anchor)")
+                    .accessibilityLabel("Move anchor left")
+
+                    Button {
+                        onNudgeRight()
+                    } label: {
+                        Image(systemName: "arrow.right")
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .help("Move anchor right (or swap order with next anchor)")
+                    .accessibilityLabel("Move anchor right")
+                }
+
+                if canMoveToCaret, let onMoveToCaret {
+                    Button("Move to Caret") {
+                        onMoveToCaret()
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .help("Move this empty anchor to the current text cursor position")
                 }
 
                 Button(span.isEmptyAnchor ? "Remove Anchor" : "Detach") {

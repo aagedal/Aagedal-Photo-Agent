@@ -7324,7 +7324,8 @@ final class MetadataViewModel {
         oldText: String,
         range: NSRange,
         replacement: String,
-        newText: String
+        newText: String,
+        emptyAnchorInsertionIndex: Int? = nil
     ) {
         guard selectedCount == 1,
               MetadataVariableProvenance.trackedFieldKeys.contains(fieldKey),
@@ -7332,7 +7333,13 @@ final class MetadataViewModel {
               var fieldProv = provenance.fieldProvenance(for: fieldKey) else {
             return
         }
-        fieldProv.applyEdit(in: oldText, range: range, replacement: replacement, newText: newText)
+        fieldProv.applyEdit(
+            in: oldText,
+            range: range,
+            replacement: replacement,
+            newText: newText,
+            emptyAnchorInsertionIndex: emptyAnchorInsertionIndex
+        )
         provenance.setFieldProvenance(fieldProv, for: fieldKey)
         variableProvenance = provenance.normalizedForPersistence
     }
@@ -7402,7 +7409,40 @@ final class MetadataViewModel {
         provenance.setFieldProvenance(fieldProv, for: fieldKey)
         let normalized = provenance.normalizedForPersistence
         variableProvenance = normalized
+        persistVariableProvenanceSidecar(normalized)
+    }
 
+    /// Relocates an empty variable anchor to a new UTF-16 offset (or swaps order with an adjacent
+    /// co-located anchor when `nudgeDirection != nil`) without modifying the field text, and
+    /// persists the updated provenance sidecar.
+    func moveProvenanceSpan(
+        id spanID: UUID,
+        toLocation location: Int? = nil,
+        nudgeDirection: Int? = nil,
+        in fieldKey: String
+    ) {
+        guard selectedCount == 1,
+              var provenance = variableProvenance,
+              var fieldProv = provenance.fieldProvenance(for: fieldKey) else {
+            return
+        }
+        let currentText = MetadataVariableProvenance.fieldText(for: fieldKey, in: editingMetadata)
+        let moved: Bool
+        if let nudgeDirection {
+            moved = fieldProv.nudgeEmptyAnchor(id: spanID, direction: nudgeDirection, in: currentText)
+        } else if let location {
+            moved = fieldProv.moveEmptyAnchor(id: spanID, toLocation: location, in: currentText)
+        } else {
+            moved = false
+        }
+        guard moved else { return }
+        provenance.setFieldProvenance(fieldProv, for: fieldKey)
+        let normalized = provenance.normalizedForPersistence
+        variableProvenance = normalized
+        persistVariableProvenanceSidecar(normalized)
+    }
+
+    private func persistVariableProvenanceSidecar(_ normalized: MetadataVariableProvenance?) {
         guard let imageURL = selectedURLs.first, let folderURL = currentFolderURL else { return }
         let loadID = metadataLoadRequestID
         let fallbackMeta = editingMetadata
