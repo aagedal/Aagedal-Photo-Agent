@@ -29,6 +29,10 @@ struct ProvenanceTextView: NSViewRepresentable {
     var onInlineMentionAccepted: ((InlineMentionMatch, InlineMentionConfirmAction, String) -> Void)? = nil
     /// Optional action invoked when the user clicks the Settings link in the missing-list hint popover.
     var onOpenMissingMentionListSettings: ((InlineMentionMissingListKind) -> Void)? = nil
+    /// Called whenever an inline mention query (`@` / `#`) becomes active, updates, or clears.
+    var onInlineMentionQueryChanged: ((InlineMentionQuery?) -> Void)? = nil
+    /// When true, configures the editor as a compact single-line field (used for Headline).
+    var isSingleLine: Bool = false
 
     func makeCoordinator() -> Coordinator {
         Coordinator(parent: self)
@@ -36,7 +40,7 @@ struct ProvenanceTextView: NSViewRepresentable {
 
     func makeNSView(context: Context) -> NSScrollView {
         let scrollView = NSScrollView()
-        scrollView.hasVerticalScroller = true
+        scrollView.hasVerticalScroller = !isSingleLine
         scrollView.hasHorizontalScroller = false
         scrollView.autohidesScrollers = true
         scrollView.drawsBackground = false
@@ -59,15 +63,31 @@ struct ProvenanceTextView: NSViewRepresentable {
         textView.isAutomaticQuoteSubstitutionEnabled = false
         textView.isAutomaticDashSubstitutionEnabled = false
         textView.isAutomaticTextReplacementEnabled = false
-        textView.isVerticallyResizable = true
-        textView.isHorizontallyResizable = false
-        textView.autoresizingMask = [.width]
-        textView.minSize = NSSize(width: 0, height: 0)
-        textView.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
-        textView.textContainerInset = NSSize(width: 3, height: 8)
-        textView.textContainer?.lineFragmentPadding = 5
-        textView.textContainer?.widthTracksTextView = true
-        textView.textContainer?.containerSize = NSSize(width: 0, height: CGFloat.greatestFiniteMagnitude)
+        if isSingleLine {
+            textView.isVerticallyResizable = false
+            textView.isHorizontallyResizable = true
+            textView.autoresizingMask = [.height]
+            textView.minSize = NSSize(width: 0, height: 22)
+            textView.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: 28)
+            textView.textContainerInset = NSSize(width: 3, height: 3)
+            textView.textContainer?.lineFragmentPadding = 5
+            textView.textContainer?.widthTracksTextView = false
+            textView.textContainer?.containerSize = NSSize(
+                width: CGFloat.greatestFiniteMagnitude,
+                height: CGFloat.greatestFiniteMagnitude
+            )
+            textView.textContainer?.maximumNumberOfLines = 1
+        } else {
+            textView.isVerticallyResizable = true
+            textView.isHorizontallyResizable = false
+            textView.autoresizingMask = [.width]
+            textView.minSize = NSSize(width: 0, height: 0)
+            textView.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
+            textView.textContainerInset = NSSize(width: 3, height: 8)
+            textView.textContainer?.lineFragmentPadding = 5
+            textView.textContainer?.widthTracksTextView = true
+            textView.textContainer?.containerSize = NSSize(width: 0, height: CGFloat.greatestFiniteMagnitude)
+        }
         textView.setAccessibilityLabel(placeholder)
         textView.setAccessibilityIdentifier(accessibilityIdentifier)
         textView.string = text
@@ -184,8 +204,15 @@ struct ProvenanceTextView: NSViewRepresentable {
         nonisolated(unsafe) private var mentionHostWindowObserver: NSObjectProtocol?
         private let mentionState = InlineMentionPopoverState()
         private var activeMentionQuery: InlineMentionQuery?
+        private var lastReportedMentionQuery: InlineMentionQuery?
         private var dismissedMentionAnchor: (location: Int, kind: InlineMentionTriggerKind)?
         private var isConfirmingMention = false
+
+        private func publishMentionQuery(_ query: InlineMentionQuery?) {
+            guard lastReportedMentionQuery != query else { return }
+            lastReportedMentionQuery = query
+            parent.onInlineMentionQueryChanged?(query)
+        }
 
         private var isMentionPopoverActive: Bool {
             mentionPopover?.isShown == true
@@ -236,6 +263,25 @@ struct ProvenanceTextView: NSViewRepresentable {
                (!active.query.isEmpty || mentionState.hasManuallyMovedSelection),
                let drawingView = textView as? ProvenanceDrawingNSTextView {
                 confirmMention(match, action: .space, in: drawingView)
+                return false
+            }
+            if parent.isSingleLine,
+               !isApplyingProgrammaticText,
+               !textView.hasMarkedText(),
+               let replacementString,
+               replacementString.contains(where: \.isNewline) {
+                let sanitized = replacementString
+                    .components(separatedBy: .newlines)
+                    .joined(separator: " ")
+                if let drawingView = textView as? ProvenanceDrawingNSTextView {
+                    pendingEdit = (textView.string, affectedCharRange, sanitized)
+                    isApplyingProgrammaticText = true
+                    drawingView.replaceCharacters(in: affectedCharRange, with: sanitized)
+                    let newCaret = affectedCharRange.location + (sanitized as NSString).length
+                    drawingView.setSelectedRange(NSRange(location: newCaret, length: 0))
+                    isApplyingProgrammaticText = false
+                    drawingView.didChangeText()
+                }
                 return false
             }
             if !isApplyingProgrammaticText, !textView.hasMarkedText(), let replacementString {
@@ -387,7 +433,7 @@ struct ProvenanceTextView: NSViewRepresentable {
                 return true
             }
             if commandSelector == #selector(NSResponder.insertNewline(_:)) {
-                if NSEvent.modifierFlags.contains(.shift) {
+                if !parent.isSingleLine && NSEvent.modifierFlags.contains(.shift) {
                     textView.insertNewlineIgnoringFieldEditor(nil)
                     return true
                 }
@@ -503,6 +549,7 @@ struct ProvenanceTextView: NSViewRepresentable {
                     || activeMentionQuery?.kind != query.kind
 
                 activeMentionQuery = query
+                publishMentionQuery(query)
                 mentionState.kind = query.kind
                 mentionState.query = query.query
                 mentionState.matches = matches
@@ -528,6 +575,7 @@ struct ProvenanceTextView: NSViewRepresentable {
                     && activeMentionQuery?.kind == query.kind
 
                 activeMentionQuery = query
+                publishMentionQuery(query)
                 mentionState.kind = query.kind
                 mentionState.query = query.query
                 mentionState.matches = []
@@ -702,6 +750,7 @@ struct ProvenanceTextView: NSViewRepresentable {
 
         func closeMentionPopover(clearDismissedAnchor: Bool) {
             activeMentionQuery = nil
+            publishMentionQuery(nil)
             mentionState.hasManuallyMovedSelection = false
             if clearDismissedAnchor {
                 dismissedMentionAnchor = nil

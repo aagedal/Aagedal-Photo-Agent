@@ -63,6 +63,53 @@ nonisolated enum CaptionConfirmedPersonOrdering {
     }
 }
 
+/// Deterministic formatting for confirmed left-to-right faces used by inline `@lr` / `@all`
+/// mentions and quick-insert actions in Caption Workspace and the Metadata inspector.
+nonisolated enum CaptionConfirmedPersonFormatter {
+    /// Returns unique names in first-seen left-to-right order (case- and diacritic-preserving
+    /// display names, deduplicated by canonical key).
+    static func uniqueLeftToRightNames(from people: [CaptionConfirmedPerson]) -> [String] {
+        var seen = Set<String>()
+        var names: [String] = []
+        for person in people {
+            let trimmed = person.name.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { continue }
+            let key = InlineMentionService.canonicalKey(trimmed)
+            if seen.insert(key).inserted {
+                names.append(trimmed)
+            }
+        }
+        return names
+    }
+
+    /// Formats confirmed people as natural prose (`"A, B og C"` / `"A, B and C"`), optionally
+    /// prefixed with `"Fra venstre: "` / `"Frå venstre: "` / `"From left: "` when two or more
+    /// distinct people are listed. Returns `nil` when `people` has no usable names.
+    static func format(
+        people: [CaptionConfirmedPerson],
+        language: DescriptionAssistantLanguage = .systemDefault(),
+        includeDirectionPrefix: Bool
+    ) -> String? {
+        let names = uniqueLeftToRightNames(from: people)
+        guard !names.isEmpty else { return nil }
+        let conjunction = language == .english ? "and" : "og"
+        let joined: String
+        if names.count == 1 {
+            joined = names[0]
+        } else {
+            joined = names.dropLast().joined(separator: ", ") + " \(conjunction) " + names.last!
+        }
+        guard includeDirectionPrefix, names.count >= 2 else {
+            return joined
+        }
+        switch language {
+        case .bokmal: return "Fra venstre: \(joined)"
+        case .nynorsk: return "Frå venstre: \(joined)"
+        case .english: return "From left: \(joined)"
+        }
+    }
+}
+
 nonisolated struct CaptionWorkspaceFieldLayout: Equatable, Sendable {
     let priority: [MetadataFieldID]
     let secondary: [MetadataFieldID]

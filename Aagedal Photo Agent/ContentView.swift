@@ -2938,10 +2938,11 @@ struct ContentView: View {
                     browserViewModel: browserViewModel
                 )
 
-                MetadataPanel(
-                    viewModel: metadataViewModel,
+                BrowserMetadataPanelHost(
+                    metadataViewModel: metadataViewModel,
                     browserViewModel: browserViewModel,
                     settingsViewModel: settingsViewModel,
+                    faceRecognitionViewModel: faceRecognitionViewModel,
                     onApplyTemplate: { isShowingTemplatePalette = true },
                     onSaveTemplate: { isShowingSaveTemplateName = true },
                     onPendingStatusChanged: {
@@ -6452,6 +6453,92 @@ private struct BrowserImageFacesSection: View {
             selectedImageURL: browserViewModel.lastClickedImageURL,
             selectedCount: browserViewModel.selectedImageCount
         )
+    }
+}
+
+/// Isolated host for the inspector's `MetadataPanel` so observing the single selected image's
+/// confirmed faces and previous-photo people never invalidates `ContentView.body`.
+private struct BrowserMetadataPanelHost: View {
+    let metadataViewModel: MetadataViewModel
+    let browserViewModel: BrowserViewModel
+    let settingsViewModel: SettingsViewModel
+    let faceRecognitionViewModel: FaceRecognitionViewModel
+    let onApplyTemplate: () -> Void
+    let onSaveTemplate: () -> Void
+    let onPendingStatusChanged: () -> Void
+    let onPendingStatusChangedForURLs: ([URL]) -> Void
+
+    @State private var confirmedPeople: [CaptionConfirmedPerson] = []
+    @State private var previousPhotoPeople: [String] = []
+
+    private var singleSelectedURL: URL? {
+        guard browserViewModel.selectedImageCount == 1 else { return nil }
+        return browserViewModel.lastClickedImageURL
+    }
+
+    private var previousVisibleImageURL: URL? {
+        guard let currentURL = singleSelectedURL?.standardizedFileURL else { return nil }
+        let visible = browserViewModel.visibleImages
+        guard let index = visible.firstIndex(where: { $0.url.standardizedFileURL == currentURL }),
+              index > 0 else { return nil }
+        return visible[index - 1].url
+    }
+
+    private struct SelectionLoadKey: Equatable {
+        let currentURL: URL?
+        let previousURL: URL?
+        let faceDataGroupsNames: [String?]
+        let faceDataFacesCount: Int
+    }
+
+    private var loadKey: SelectionLoadKey {
+        SelectionLoadKey(
+            currentURL: singleSelectedURL?.standardizedFileURL,
+            previousURL: previousVisibleImageURL?.standardizedFileURL,
+            faceDataGroupsNames: faceRecognitionViewModel.faceData?.groups.map(\.name) ?? [],
+            faceDataFacesCount: faceRecognitionViewModel.faceData?.faces.count ?? 0
+        )
+    }
+
+    var body: some View {
+        MetadataPanel(
+            viewModel: metadataViewModel,
+            browserViewModel: browserViewModel,
+            settingsViewModel: settingsViewModel,
+            onApplyTemplate: onApplyTemplate,
+            onSaveTemplate: onSaveTemplate,
+            onPendingStatusChanged: onPendingStatusChanged,
+            onPendingStatusChangedForURLs: onPendingStatusChangedForURLs,
+            confirmedPeople: confirmedPeople,
+            previousPhotoPeople: previousPhotoPeople
+        )
+        .task(id: loadKey) {
+            if let url = singleSelectedURL {
+                let image = browserViewModel.visibleImages.first {
+                    $0.url.standardizedFileURL == url.standardizedFileURL
+                }
+                let orientation = await FaceDisplayOrientation.resolved(
+                    for: url,
+                    modelDisplayOrientation: image?.exifOrientation ?? 1
+                )
+                guard !Task.isCancelled else { return }
+                confirmedPeople = CaptionConfirmedPersonOrdering.people(
+                    for: url,
+                    in: faceRecognitionViewModel.faceData,
+                    orientation: orientation
+                )
+            } else {
+                confirmedPeople = []
+            }
+
+            if let prevURL = previousVisibleImageURL {
+                let metadata = try? await metadataViewModel.loadCaptionCopyPreviousMetadata(for: prevURL)
+                guard !Task.isCancelled else { return }
+                previousPhotoPeople = metadata?.personShown ?? []
+            } else {
+                previousPhotoPeople = []
+            }
+        }
     }
 }
 
