@@ -123,11 +123,14 @@ final class FaceRecognitionViewModel {
         didSet {
             if !isScanning {
                 scanningIncludesJerseyNumbers = false
+                scanningOnlyJerseyNumbers = false
             }
         }
     }
     private(set) var isCancellingScan = false
     private(set) var scanningIncludesJerseyNumbers = false
+    /// True while jersey numbers are being added to photos whose faces are already scanned.
+    private(set) var scanningOnlyJerseyNumbers = false
     var scanProgress: String = ""
     private(set) var scanProcessedCount = 0
     private(set) var scanTotalCount = 0
@@ -853,6 +856,7 @@ final class FaceRecognitionViewModel {
     private let detectionService = FaceDetectionService()
     private let thumbnailRegenerator: (@Sendable (DetectedFace) async throws -> Data)?
     private let scanDetector: (@Sendable (URL, FaceDetectionService.DetectionConfig) async throws -> FaceDetectionService.DetectionResult)?
+    private let jerseyDetector: (@Sendable (URL, [DetectedFace]) async throws -> [JerseyReading])?
     /// Shared across off-main merge-suggestion recomputations so each face's feature print
     /// is unarchived once and reused, rather than allocating a fresh cache per call.
     /// FeaturePrintCache is thread-safe (`@unchecked Sendable`).
@@ -879,6 +883,7 @@ final class FaceRecognitionViewModel {
         folderLoadService: FaceDataFolderLoadService = .shared,
         fileSignatureService: FaceScanFileSignatureService = .shared,
         scanDetector: (@Sendable (URL, FaceDetectionService.DetectionConfig) async throws -> FaceDetectionService.DetectionResult)? = nil,
+        jerseyDetector: (@Sendable (URL, [DetectedFace]) async throws -> [JerseyReading])? = nil,
         thumbnailRegenerator: (@Sendable (DetectedFace) async throws -> Data)? = nil,
         fieldMutationWriter: (@Sendable (MetadataFieldMutationWriteRequest) async -> MetadataFieldMutationWriteResult)? = nil,
         fieldMutationModeResolver: @escaping @MainActor (Bool, Bool) -> MetadataWriteMode = {
@@ -896,6 +901,7 @@ final class FaceRecognitionViewModel {
         self.folderLoadService = folderLoadService
         self.fileSignatureService = fileSignatureService
         self.scanDetector = scanDetector
+        self.jerseyDetector = jerseyDetector
         self.thumbnailRegenerator = thumbnailRegenerator
         knownPeopleObserver = NotificationCenter.default.addObserver(
             forName: .knownPeopleDatabaseDidChange, object: nil, queue: .main
@@ -2635,6 +2641,201 @@ final class FaceRecognitionViewModel {
         return .scheduled(request)
     }
 
+    /// True when this folder's faces are already scanned, so jersey numbers can be added to them.
+    func canAddJerseyNumbers(to folderURL: URL?) -> Bool {
+        guard let folderURL, let data = faceData else { return false }
+        return data.folderURL.standardizedFileURL == folderURL.standardizedFileURL
+            && !(data.faces.isEmpty && data.scannedFiles.isEmpty)
+    }
+
+    /// Scan for jersey numbers only, keeping face groups, names and earlier number decisions.
+    /// New or changed photos get a normal incremental face scan first, so numbers in them have
+    /// faces to attach to and are not dropped by the next face scan.
+    @discardableResult
+    func addJerseyNumbers(imageURLs: [URL], folderURL: URL) -> Task<FaceScanCompletion?, Never> {
+        let faces = scheduleFolderScan(imageURLs: imageURLs, folderURL: folderURL)
+        return Task {
+            guard let completion = await faces.completion() else { return nil }
+            guard completion.persistenceError == nil else { return completion }
+            switch completion.outcome {
+            case .completed, .unchanged, .partial: break
+            case .cancelled, .refused: return completion
+            }
+            guard self.startJerseyPass(imageURLs: imageURLs, folderURL: folderURL.standardizedFileURL) else { return completion }
+            return await self.activeScanTask?.value
+        }
+    }
+
+    private func startJerseyPass(imageURLs: [URL], folderURL: URL) -> Bool {
+        guard !isScanning else {
+            errorMessage = "Jersey numbers were not scanned because another scan started. Try again when it has finished."
+            return false
+        }
+        guard renameQuiescenceFolderURL != folderURL else {
+            errorMessage = FaceFolderScanRefusal.renameInProgress.message
+            return false
+        }
+        faceDataLoadTask?.cancel()
+        faceDataLoadRequestID = UUID()
+        lensPrewarmTask?.cancel()
+
+        let config = detectionConfig
+        let service = detectionService
+        let detector: @Sendable (URL, [DetectedFace]) async throws -> [JerseyReading] = jerseyDetector
+            ?? { try await service.detectJerseyNumbers(in: $0, faces: $1, config: config) }
+
+        isScanning = true
+        isCancellingScan = false
+        scanningIncludesJerseyNumbers = true
+        scanningOnlyJerseyNumbers = true
+        resetLiveScanState()
+        scanningFolderURL = folderURL
+        scanProcessedCount = 0
+        scanTotalCount = imageURLs.count
+        scanProgress = "0/\(imageURLs.count)"
+        errorMessage = nil
+        scanningGroups = []
+        activeScanTask = Task(priority: .userInitiated) {
+            await self.runJerseyPass(imageURLs: imageURLs, folderURL: folderURL, detector: detector)
+        }
+        return true
+    }
+
+    private func runJerseyPass(
+        imageURLs: [URL], folderURL: URL,
+        detector: @escaping @Sendable (URL, [DetectedFace]) async throws -> [JerseyReading]
+    ) async -> FaceScanCompletion {
+        let path = folderURL.path
+        func finish() {
+            isScanning = false
+            isCancellingScan = false
+            resetLiveScanState()
+            scanProgress = ""
+            scanProcessedCount = 0
+            scanTotalCount = 0
+            scanningFolderURL = nil
+            activeScanTask = nil
+            replayDeferredFaceUpdates()
+        }
+
+        // Start from what is on disk, after any queued edit has reached it.
+        await waitForCurrentFaceDataPersistence()
+        let loadService = folderLoadService
+        let loaded = await Task.detached(priority: .userInitiated) {
+            try await loadService.loadWithFolderReservation(folderURL: folderURL, cleanupPolicy: .never)
+        }.result
+        guard case .success(.complete(let evidence)) = loaded, let original = evidence.faceData else {
+            let message: String
+            if case .failure(let error) = loaded { message = error.localizedDescription }
+            else { message = "The folder's face data could not be read." }
+            errorMessage = "Jersey numbers were not scanned. \(message)"
+            finish()
+            return FaceScanCompletion(folderURL: folderURL, outcome: .refused(.reservationFailed(message)))
+        }
+
+        // Edits made from here on land in this live copy (as in a face scan), so grouping and
+        // naming stay available while the numbers are read.
+        var live = original
+        live.activeLens = Self.defaultLensForScan(includeJerseyNumbers: true, existingLens: live.activeLens)
+        liveScanFolderData = live
+        liveScanThumbnailData = evidence.thumbnailData
+        if displayedFolderURL == folderURL { faceData = live }
+
+        let facesByPath = Dictionary(grouping: original.faces) { $0.imageURL.standardizedFileURL.path }
+        var readings: [URL: [JerseyReading]] = [:]
+        var processed = 0
+        var failures = 0
+        let limit = max(4, min(8, ProcessInfo.processInfo.activeProcessorCount))
+        await withTaskGroup(of: (URL, [JerseyReading]?).self) { group in
+            var remaining = imageURLs.makeIterator()
+            func addNext() {
+                guard !Task.isCancelled, let url = remaining.next() else { return }
+                let faces = facesByPath[url.standardizedFileURL.path] ?? []
+                group.addTask(priority: .utility) { @concurrent in
+                    guard !Task.isCancelled else { return (url, nil) }
+                    return (url, try? await detector(url, faces))
+                }
+            }
+            for _ in 0..<limit { addNext() }
+            for await (url, result) in group {
+                if let result {
+                    readings[url] = result
+                    processed += 1
+                } else if !Task.isCancelled {
+                    failures += 1
+                    processed += 1
+                }
+                if !isCancellingScan {
+                    scanProcessedCount = processed
+                    scanProgress = "\(processed)/\(imageURLs.count)"
+                }
+                addNext()
+            }
+        }
+        let wasCancelled = Task.isCancelled
+
+        // Save; repeat if the user edited while the save was running. A cancelled scan keeps the
+        // numbers it found, so the save must not inherit the cancellation.
+        var final = liveScanFolderData ?? live
+        var baseline = original
+        var persistenceError: String?
+        var persistence: [FaceDataPersistenceResult] = []
+        for attempt in 0..<6 {
+            final = liveScanFolderData ?? live
+            let found = readings.filter { !liveScanDeletedPhotoPaths.contains($0.key.standardizedFileURL.path) }
+            JerseyReadingMerger.merge(found, into: &final)
+            let deletions = liveScanPendingThumbnailDeletions
+            liveScanPendingThumbnailDeletions = []
+            liveScanHasPendingUserEdits = false
+            let document = final
+            let expected = baseline
+            let result = await Task.detached(priority: .utility) {
+                await loadService.persistWithFolderReservation(
+                    document, deletingThumbnailIDs: deletions, expectedSnapshot: expected)
+            }.value
+            persistence.append(result)
+            persistenceError = result.failureMessage
+            guard case .committed = result else { break }
+            baseline = document
+            let edited = liveScanHasPendingUserEdits || !liveScanPendingThumbnailDeletions.isEmpty
+            if !edited || attempt == 5 { break }
+        }
+        if let persistenceError {
+            errorMessage = "Failed to save jersey numbers: \(persistenceError)"
+        } else if failures > 0 {
+            errorMessage = "\(failures) photo\(failures == 1 ? "" : "s") couldn’t be read for jersey numbers."
+        }
+
+        warmFolderCache.removeValue(forKey: path)
+        warmFolderOrder.removeAll { $0 == path }
+        photoDeletionGenerations[path, default: 0] &+= 1
+        durableFaceSnapshots[path] = baseline
+        let isDisplayed = displayedFolderURL == folderURL
+        if isDisplayed {
+            faceData = final
+            scanComplete = evidence.scanCompleteWithThumbnails
+            hasCompletedLoadForDisplayedFolder = true
+        } else {
+            deferredPostprocessingFolders.insert(folderURL)
+        }
+        finish()
+        if isDisplayed {
+            updateMergeSuggestions()
+            scheduleMatchRosterLoad(for: folderURL, resolveAfterLoad: true)
+        }
+        activityHistory?.record(ActivityEntry(
+            kind: .faceScan, date: Date(), title: folderURL.lastPathComponent,
+            successCount: processed - failures, totalCount: imageURLs.count,
+            wasCancelled: wasCancelled, persistenceError: persistenceError, files: []
+        ))
+        return FaceScanCompletion(
+            folderURL: folderURL,
+            outcome: wasCancelled ? .cancelled : (failures == 0 ? .completed : .partial),
+            processedCount: processed, failureCount: failures,
+            persistenceError: persistenceError, documentPersistenceResults: persistence
+        )
+    }
+
     /// Internal native bridge only. The caller must separately establish consent and
     /// operation retention; this capability advertises no helper execution permission.
     func scheduleRetainedFolderScan(intents: MCPFaceScanIntentStore, id: UUID,
@@ -3805,13 +4006,23 @@ final class FaceRecognitionViewModel {
         let effectiveSide = match.effectiveMode == .event ? .home : side
         guard case .resolved(let player, _) = playerResolver.resolve(number: number, side: effectiveSide, match: match)
         else { return false }
+        nameGroup(groupID, from: player)
+        return true
+    }
+
+    /// The current match's team sheets for picking a name, or nil without a match setup.
+    func teamSheet() -> TeamSheet? {
+        matchRoster.map { TeamSheet(match: $0, displayName: resolvedDisplayName) }
+    }
+
+    /// Name a face group as a player picked from the team sheet.
+    func nameGroup(_ groupID: UUID, from player: RosterPlayer) {
         if let personID = player.knownPersonID {
             nameGroup(groupID, name: resolvedDisplayName(for: player), knownPersonID: personID)
             knownPersonMatchByGroup[groupID] = (personID: personID, confidence: 1.0)
         } else {
             nameGroup(groupID, name: resolvedDisplayName(for: player))
         }
-        return true
     }
 
     /// Manually assign a side to an ambiguous number, then re-resolve it. The claim still

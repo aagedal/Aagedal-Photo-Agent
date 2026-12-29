@@ -1294,3 +1294,40 @@ struct SportsReviewQueueGroupingTests {
         #expect(hidden[groupID]?.map(\.imageURL.lastPathComponent) == ["A.JPG", "B.JPG"])
     }
 }
+
+@Suite struct TeamSheetTests {
+    @Test func listsBothTeamsAndFindsByNumberOrName() {
+        var home = Team(name: "Norge", primaryColor: .init(r: 1, g: 0, b: 0))
+        home.roster = [RosterPlayer(number: 33, playerName: "Kari Ås"), RosterPlayer(number: 7, playerName: "Stine Skogrand")]
+        home.staff = [TeamStaffMember(name: "Ole Trener", role: "Head coach")]
+        var away = Team(name: "Spania", primaryColor: .init(r: 0, g: 0, b: 1))
+        away.roster = [RosterPlayer(number: 7, playerName: "Ana Ruiz")]
+        let sheet = TeamSheet(match: MatchRoster(
+            folderURL: URL(fileURLWithPath: "/tmp/match"), homeTeamSnapshot: home, awayTeamSnapshot: away))
+
+        #expect(sheet.columns.map(\.teamName) == ["Norge", "Spania"])
+        #expect(sheet.columns.first?.entries.map(\.name) == ["Stine Skogrand", "Kari Ås", "Ole Trener"])
+        #expect(sheet.matches("7").map(\.name) == ["Stine Skogrand", "Ana Ruiz"])
+        #expect(sheet.matches("3").isEmpty)
+        #expect(sheet.matches("#33").map(\.name) == ["Kari Ås"])
+        #expect(sheet.matches("as").map(\.name) == ["Kari Ås"])
+        #expect(sheet.matches("coach").map(\.name) == ["Ole Trener"])
+        #expect(sheet.matches(" ").isEmpty)
+    }
+}
+
+@MainActor
+@Suite struct FaceSelectionNumberTests {
+    @Test func numberAndFaceSelectionsAreExclusive() {
+        let state = FaceSelectionState()
+        let face = UUID(), number = UUID()
+        state.selectFace(face)
+        state.selectNumber(number)
+        #expect(state.selectedNumberID == number)
+        #expect(state.selectedFaceIDs.isEmpty)
+        #expect(state.previewTargetFaceID == nil)
+        state.toggleSelection(face, commandKey: true)
+        #expect(state.selectedNumberID == nil)
+        #expect(state.selectedFaceIDs == [face])
+    }
+}

@@ -56,6 +56,7 @@ final class FaceGroupCollectionView: NSCollectionView {
                 cardItem.cardView.updateFaceVisuals(
                     selectedIDs: selectedIDs,
                     focusedID: focusedID,
+                    selectedNumberID: controller.selectionState.selectedNumberID,
                     draggedIDs: draggedIDs
                 )
             }
@@ -369,6 +370,7 @@ final class FaceGroupCollectionView: NSCollectionView {
         if indexPathForItem(at: location) == nil {
             controller?.selectionState.selectedFaceIDs.removeAll()
             controller?.selectionState.focusedFaceID = nil
+            controller?.selectionState.selectNumber(nil)
             refreshVisibleSelections()
         }
         // Don't call super — let card views handle their own mouse events

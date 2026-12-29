@@ -1374,7 +1374,7 @@ struct SettingsView: View {
             }
 
             Section("Sports Tagging (Experimental)") {
-                Text("Face scans skip jersey-number OCR. Use the separate Faces + Jerseys action in the face bar when you need sports tagging. Detected numbers show in the full-screen face overlay (press F): orange beside a face, red for back-turned players.")
+                Text("Face scans skip jersey-number OCR. Turn on the jersey button next to Scan when you need sports tagging; it can also add numbers to faces you have already scanned. Detected numbers show in the full-screen face overlay (press F): orange beside a face, red for back-turned players.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }

@@ -4,6 +4,11 @@ All notable user-visible changes are documented here. Signed, notarized DMGs are
 
 ## Unreleased
 
+- The priority names above the face groups show which group a click will name, only act on a selected unnamed group, and offer Undo.
+- Jersey-number thumbnails in a face group can be selected by click or arrow keys, previewed with Space, removed with Delete, and corrected or moved to another person from their right-click menu.
+- "Name from Team Sheet" shows both full team sheets, including coaches, so you can click a name. Typing a number or part of a name still works.
+- Correcting a number in the jersey review queue always selects the current number, so you can type the new one straight away.
+- Jersey numbers can be added to a folder whose faces are already scanned, keeping face groups, names and earlier number decisions. Turn on the jersey button and press Scan, or choose "Scan Jerseys Only" from the scan menu.
 - Faces: a small "?" marks faces that only loosely fit their group or look more like another named person, and jersey numbers that were hard to read. Right-click a marked face and choose "This Match Is Right" to clear it.
 
 ## 3.0.0-rc.2 — 2026-12-28

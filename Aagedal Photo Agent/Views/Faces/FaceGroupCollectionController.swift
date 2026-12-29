@@ -226,6 +226,7 @@ final class FaceGroupCollectionController: NSViewController, NSCollectionViewDel
         withObservationTracking {
             _ = self.selectionState.selectedFaceIDs
             _ = self.selectionState.focusedFaceID
+            _ = self.selectionState.selectedNumberID
             _ = self.selectionState.draggedFaceIDs
         } onChange: { [weak self] in
             DispatchQueue.main.async {
@@ -411,13 +412,14 @@ final class FaceGroupCollectionController: NSViewController, NSCollectionViewDel
     // MARK: - Keyboard Navigation
 
     func navigateFace(direction: NavigationDirection, shift: Bool) {
-        let allFaces = allVisibleFaceIDs()
+        // Shift extends a selection of faces; plain arrows also step through number tiles.
+        let allFaces = shift ? allVisibleTiles().filter { !$0.isNumber }.map(\.id) : allVisibleTiles().map(\.id)
         guard !allFaces.isEmpty else { return }
 
         let fallbackFaceID = allFaces[0]
-        let currentFocusID = selectionState.focusedFaceID ?? selectionState.selectedFaceIDs.first ?? fallbackFaceID
+        let currentFocusID = selectionState.selectedNumberID ?? selectionState.focusedFaceID ?? selectionState.selectedFaceIDs.first ?? fallbackFaceID
         guard let currentIndex = allFaces.firstIndex(of: currentFocusID) else {
-            selectionState.selectFace(fallbackFaceID)
+            selectTile(fallbackFaceID)
             collectionView.refreshVisibleSelections()
             return
         }
@@ -436,7 +438,7 @@ final class FaceGroupCollectionController: NSViewController, NSCollectionViewDel
         if shift {
             selectionState.extendSelection(to: newFaceID, allFaces: allFaces)
         } else {
-            selectionState.selectFace(newFaceID)
+            selectTile(newFaceID)
         }
 
         // Update thumbnail replacement selection
@@ -448,13 +450,42 @@ final class FaceGroupCollectionController: NSViewController, NSCollectionViewDel
         scrollToFace(newFaceID)
     }
 
+    private func selectTile(_ id: UUID) {
+        if viewModel.face(byID: id) != nil {
+            selectionState.selectFace(id)
+        } else {
+            selectionState.selectNumber(id)
+        }
+    }
+
+    /// The selected number tile and the group card showing it.
+    private var selectedNumber: (number: NumberDetection, groupID: UUID)? {
+        guard let id = selectionState.selectedNumberID else { return nil }
+        for group in viewModel.sortedGroups {
+            if let number = viewModel.confirmedNumbers(in: group).first(where: { $0.id == id }) {
+                return (number, group.id)
+            }
+        }
+        return nil
+    }
+
     func openFullscreenForSelectedFace() {
+        if let selectedNumber {
+            callbacks.onOpenFullScreen?(selectedNumber.number.imageURL, nil)
+            return
+        }
         guard let faceID = selectionState.previewTargetFaceID,
               let face = viewModel.face(byID: faceID) else { return }
         callbacks.onOpenFullScreen?(face.imageURL, faceID)
     }
 
     func deleteSelectedFaces() {
+        if let selectedNumber {
+            // Same as "Remove" in its menu: the number leaves the group, no face data is deleted.
+            viewModel.rejectNumberClaim(selectedNumber.number.id)
+            selectionState.selectNumber(nil)
+            return
+        }
         guard !selectionState.selectedFaceIDs.isEmpty else { return }
         viewModel.deleteFaces(selectionState.selectedFaceIDs)
         selectionState.selectedFaceIDs.removeAll()
@@ -471,9 +502,9 @@ final class FaceGroupCollectionController: NSViewController, NSCollectionViewDel
     /// Starts inline name editing on the group owning the currently focused face.
     @discardableResult
     func beginEditingFocusedGroupName() -> Bool {
-        guard let faceID = selectionState.previewTargetFaceID,
-              let face = viewModel.face(byID: faceID),
-              let groupID = face.groupID,
+        let focusedGroupID = selectedNumber?.groupID
+            ?? selectionState.previewTargetFaceID.flatMap { viewModel.face(byID: $0)?.groupID }
+        guard let groupID = focusedGroupID,
               groupID != FaceRecognitionViewModel.unmatchedGroupID,
               let index = lastSnapshotGroupIDs.firstIndex(of: groupID) else { return false }
         let indexPath = IndexPath(item: index, section: 0)
@@ -528,22 +559,25 @@ final class FaceGroupCollectionController: NSViewController, NSCollectionViewDel
 
     // MARK: - Helpers
 
-    private func allVisibleFaceIDs() -> [UUID] {
-        var faceIDs: [UUID] = []
+    /// Every tile on screen or scrolled off it, in card order: a card's faces, then its numbers.
+    private func allVisibleTiles() -> [(id: UUID, isNumber: Bool)] {
+        var tiles: [(id: UUID, isNumber: Bool)] = []
         for group in viewModel.sortedGroups {
             let faces = viewModel.faces(in: group)
             let isUnmatched = group.id == FaceRecognitionViewModel.unmatchedGroupID
             let isExpanded = isUnmatched || expandedGroupIDs.contains(group.id)
             let visibleFaces = isExpanded ? faces : Array(faces.prefix(maxVisibleFaces))
-            faceIDs.append(contentsOf: visibleFaces.map(\.id))
+            tiles += visibleFaces.map { ($0.id, false) }
+            let numbers = viewModel.confirmedNumbers(in: group)
+            let visibleNumbers = isExpanded ? numbers : Array(numbers.prefix(max(0, maxVisibleFaces - visibleFaces.count)))
+            tiles += visibleNumbers.map { ($0.id, true) }
         }
-        return faceIDs
+        return tiles
     }
 
     private func scrollToFace(_ faceID: UUID) {
         // Find which group contains this face and scroll to that item
-        guard let face = viewModel.face(byID: faceID),
-              let groupID = face.groupID,
+        guard let groupID = viewModel.face(byID: faceID)?.groupID ?? selectedNumber?.groupID,
               let index = lastSnapshotGroupIDs.firstIndex(of: groupID) else { return }
         let indexPath = IndexPath(item: index, section: 0)
         collectionView.scrollToItems(at: [indexPath], scrollPosition: .centeredVertically)

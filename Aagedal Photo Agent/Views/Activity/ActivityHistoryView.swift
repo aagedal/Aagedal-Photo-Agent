@@ -25,7 +25,7 @@ struct ActivityHistoryButton: View {
     private var activeTaskSummaries: [String] {
         var summaries: [String] = []
         if faceViewModel.isScanning {
-            let title = faceViewModel.scanningIncludesJerseyNumbers ? "Face & Jersey Scan" : "Face Scan"
+            let title = faceViewModel.scanningOnlyJerseyNumbers ? "Jersey Scan" : faceViewModel.scanningIncludesJerseyNumbers ? "Face & Jersey Scan" : "Face Scan"
             summaries.append("\(title) \(faceViewModel.scanProgress)")
         }
         if transcriptionModel.isRunning {
@@ -49,7 +49,7 @@ struct ActivityHistoryButton: View {
                     if summaries.count > 1 {
                         Label("\(summaries.count) Active Tasks", systemImage: "arrow.trianglehead.2.clockwise.rotate.90")
                     } else if faceViewModel.isScanning {
-                        let title = faceViewModel.scanningIncludesJerseyNumbers ? "Face & Jersey Scan" : "Face Scan"
+                        let title = faceViewModel.scanningOnlyJerseyNumbers ? "Jersey Scan" : faceViewModel.scanningIncludesJerseyNumbers ? "Face & Jersey Scan" : "Face Scan"
                         Label("\(title) \(faceViewModel.scanProgress)", systemImage: "viewfinder")
                     } else if transcriptionModel.isRunning {
                         Label("Transcribing \(transcriptionModel.savedDraftImageURLs.count)/\(transcriptionModel.activeImageURLs.count)", systemImage: "waveform")
@@ -1124,6 +1124,9 @@ private struct ActiveFaceScanRow: View {
     @Bindable var viewModel: FaceRecognitionViewModel
 
     private var titleText: String {
+        if viewModel.scanningOnlyJerseyNumbers {
+            return viewModel.isCancellingScan ? "Cancelling jersey scan…" : "Scanning jerseys"
+        }
         if viewModel.isCancellingScan {
             return viewModel.scanningIncludesJerseyNumbers
                 ? "Cancelling face & jersey scan…"

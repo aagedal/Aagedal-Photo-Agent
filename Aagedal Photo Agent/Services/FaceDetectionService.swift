@@ -297,15 +297,7 @@ nonisolated struct FaceDetectionService: Sendable {
             }
 
             for raw in raws {
-                let center = CGPoint(x: raw.box.midX, y: raw.box.midY)
-                var bestIdx: Int?
-                var bestDist = CGFloat.greatestFiniteMagnitude
-                for (i, torso) in torsos.enumerated() {
-                    guard let torso, torso.contains(center) else { continue }
-                    let d = hypot(torso.midX - center.x, torso.midY - center.y)
-                    if d < bestDist { bestDist = d; bestIdx = i }
-                }
-                if let idx = bestIdx {
+                if let idx = JerseyReadingMerger.nearestTorso(to: raw.box, in: torsos) {
                     // Collapse into the face; keep the highest-confidence number. The loser is
                     // demoted to a standalone detection, NOT dropped — in packed group shots the
                     // estimated torsos overlap, so a face's torso routinely contains another
@@ -347,6 +339,25 @@ nonisolated struct FaceDetectionService: Sendable {
         }
 
         return DetectionResult(faces: results, standaloneNumbers: standaloneNumbers)
+    }
+
+    /// Read jersey numbers in a photo whose faces are already known, without detecting faces again.
+    func detectJerseyNumbers(
+        in imageURL: URL, faces: [DetectedFace], config: DetectionConfig
+    ) async throws -> [JerseyReading] {
+        guard let source = CGImageSourceCreateWithURL(imageURL as CFURL, nil),
+              let image = makeWorkingImage(from: source, imageURL: imageURL, highDetail: true) else {
+            throw NSError(domain: "FaceDetectionService", code: 2,
+                userInfo: [NSLocalizedDescriptionKey: "Failed to decode \(imageURL.lastPathComponent)"])
+        }
+        let imageSize = CGSize(width: image.width, height: image.height)
+        let raws = try await JerseyDetectionService().detectNumbers(
+            in: image,
+            imageSize: imageSize,
+            ocrConfidenceThreshold: config.sportsOCRConfidenceThreshold,
+            minHeightFraction: config.sportsNumberMinHeightFraction
+        )
+        return JerseyReadingMerger.associate(raws, faces: faces, imageSize: imageSize)
     }
 
     /// Detect jersey numbers in an image with no detectable faces — all results

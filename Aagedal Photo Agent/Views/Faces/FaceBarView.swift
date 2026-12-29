@@ -455,7 +455,12 @@ struct FaceBarView: View {
 
     private func triggerConfiguredScan() {
         guard let folderURL else { return }
-        if scanJerseysEnabled {
+        if scanJerseysEnabled, !scanFacesEnabled, viewModel.canAddJerseyNumbers(to: folderURL) {
+            viewModel.addJerseyNumbers(
+                imageURLs: imageURLs.filter { SupportedImageFormats.isSupported(url: $0) },
+                folderURL: folderURL
+            )
+        } else if scanJerseysEnabled {
             confirmFaceAndJerseyScan(viewModel: viewModel, imageURLs: imageURLs, folderURL: folderURL)
         } else if scanFacesEnabled {
             let forceFullScan = NSEvent.modifierFlags.contains(.option)
@@ -786,6 +791,11 @@ struct FaceBarView: View {
         if !scanFacesEnabled && !scanJerseysEnabled {
             return "Enable Faces or Jerseys next to Scan to start."
         }
+        if scanJerseysEnabled, viewModel.canAddJerseyNumbers(to: folderURL) {
+            return scanFacesEnabled
+                ? "Add jersey numbers to the scanned faces, or rescan everything (asks first)."
+                : "Scan for jersey numbers only. Your face groups and names are kept."
+        }
         if scanJerseysEnabled {
             return "Scan this folder for faces and jersey numbers (jersey OCR takes longer)."
         }
@@ -882,6 +892,11 @@ struct FaceBarView: View {
             viewModel.scanFolder(imageURLs: imageURLs.filter { SupportedImageFormats.isSupported(url: $0) }, folderURL: folderURL, forceFullScan: true)
         }
         .disabled(!hasImages || viewModel.isScanning)
+        Button("Scan Jerseys Only") {
+            guard let folderURL else { return }
+            viewModel.addJerseyNumbers(imageURLs: imageURLs.filter { SupportedImageFormats.isSupported(url: $0) }, folderURL: folderURL)
+        }
+        .disabled(viewModel.isScanning || !viewModel.canAddJerseyNumbers(to: folderURL))
         Button("Delete Face Data", role: .destructive) {
             guard let folderURL else { return }
             viewModel.deleteFaceData(for: folderURL)

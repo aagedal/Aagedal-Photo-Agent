@@ -98,7 +98,8 @@ final class FaceThumbnailSubview: NSView {
         layer?.addSublayer(selectionBorder)
 
         checkmarkLayer.contents = Self.checkmarkImage
-        checkmarkLayer.contentsGravity = .center
+        checkmarkLayer.contentsGravity = .resizeAspect
+        checkmarkLayer.contentsScale = 2
         checkmarkLayer.zPosition = 20
         checkmarkLayer.isHidden = true
         layer?.addSublayer(checkmarkLayer)
@@ -185,7 +186,7 @@ final class FaceThumbnailSubview: NSView {
         numberTag.stringValue = " #\(detection.number) "
         numberTag.isHidden = false
         needsLayout = true
-        toolTip = "\(detection.imageURL.lastPathComponent): tagged by jersey number. Double-click to open the photo, right-click to remove, or drag to another person."
+        toolTip = "\(detection.imageURL.lastPathComponent): tagged by jersey number. Double-click or press Space to open the photo, right-click for more, or drag to another person."
         setAccessibilityLabel("Jersey number \(detection.number), \(detection.imageURL.lastPathComponent)")
         setAccessibilityHelp("Press to open the photo")
         setAccessibilityValue(nil)
@@ -766,6 +767,7 @@ final class FaceGroupCardView: NSView {
             updateFaceVisuals(
                 selectedIDs: state.selectedFaceIDs,
                 focusedID: state.focusedFaceID,
+                selectedNumberID: state.selectedNumberID,
                 draggedIDs: state.draggedFaceIDs
             )
         }
@@ -825,8 +827,12 @@ final class FaceGroupCardView: NSView {
 
     // MARK: - Selection Visuals
 
-    func updateFaceVisuals(selectedIDs: Set<UUID>, focusedID: UUID?, draggedIDs: Set<UUID>) {
+    func updateFaceVisuals(selectedIDs: Set<UUID>, focusedID: UUID?, selectedNumberID: UUID?, draggedIDs: Set<UUID>) {
         for sub in faceSubviews {
+            if let number = sub.number {
+                sub.updateVisuals(isSelected: number.id == selectedNumberID, isFocused: false, isDragged: false)
+                continue
+            }
             guard let fid = sub.faceID else { continue }
             sub.updateVisuals(
                 isSelected: selectedIDs.contains(fid),
@@ -969,6 +975,7 @@ final class FaceGroupCardView: NSView {
         }
 
         if let number = mouseDownNumberTile?.number {
+            selectNumber(number.id)
             if clickCount == 2 { callbacks.onOpenFullScreen?(number.imageURL, nil) }
             return
         }
@@ -984,6 +991,14 @@ final class FaceGroupCardView: NSView {
         }
 
         selectFace(faceID, modifiers: modifiers)
+    }
+
+    private func selectNumber(_ detectionID: UUID) {
+        selectionState?.selectNumber(detectionID)
+        if let collectionView = enclosingScrollView?.documentView as? FaceGroupCollectionView {
+            window?.makeFirstResponder(collectionView)
+            collectionView.refreshVisibleSelections()
+        }
     }
 
     private func openPreview(for faceID: UUID) {
@@ -1041,6 +1056,7 @@ final class FaceGroupCardView: NSView {
     override func rightMouseDown(with event: NSEvent) {
         let containerPoint = faceContainer.convert(event.locationInWindow, from: nil)
         if let number = faceSubviews.first(where: { !$0.isHidden && $0.number != nil && $0.frame.contains(containerPoint) })?.number {
+            selectNumber(number.id)
             showNumberMenu(for: number, event: event)
             return
         }
@@ -1129,6 +1145,26 @@ final class FaceGroupCardView: NSView {
         previewItem.target = self
         menu.addItem(previewItem)
         menu.addItem(.separator())
+
+        let correctItem = NSMenuItem(title: "Correct Number…", action: #selector(numberMenuCorrect(_:)), keyEquivalent: "")
+        correctItem.representedObject = number
+        correctItem.target = self
+        menu.addItem(correctItem)
+
+        let others = (viewModel?.namedGroups ?? []).filter { $0.id != groupID }
+        if !others.isEmpty {
+            let moveItem = NSMenuItem(title: "Move to", action: nil, keyEquivalent: "")
+            let moveMenu = NSMenu()
+            for other in others {
+                let item = NSMenuItem(title: other.name ?? "", action: #selector(numberMenuMove(_:)), keyEquivalent: "")
+                item.representedObject = [number.id, other.id]
+                item.target = self
+                moveMenu.addItem(item)
+            }
+            moveItem.submenu = moveMenu
+            menu.addItem(moveItem)
+        }
+
         let removeItem = NSMenuItem(
             title: "Remove #\(number.number) from \(currentGroup?.name ?? "Group")",
             action: #selector(numberMenuRemove(_:)),
@@ -1143,6 +1179,28 @@ final class FaceGroupCardView: NSView {
     @objc private func numberMenuPreviewPhoto(_ sender: NSMenuItem) {
         guard let url = sender.representedObject as? URL else { return }
         callbacks.onOpenFullScreen?(url, nil)
+    }
+
+    @objc private func numberMenuCorrect(_ sender: NSMenuItem) {
+        guard let number = sender.representedObject as? NumberDetection, let viewModel else { return }
+        let alert = NSAlert()
+        alert.messageText = "Correct Number"
+        alert.informativeText = "Enter the number on the shirt in \(number.imageURL.lastPathComponent) (0–99). It goes back to the review queue with the matching player."
+        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 200, height: 24))
+        field.stringValue = "\(number.number)"
+        alert.accessoryView = field
+        alert.addButton(withTitle: "Correct")
+        alert.addButton(withTitle: "Cancel")
+        alert.window.initialFirstResponder = field
+        guard alert.runModal() == .alertFirstButtonReturn,
+              let corrected = Int(field.stringValue.trimmingCharacters(in: .whitespaces)),
+              (0...99).contains(corrected) else { return }
+        viewModel.correctNumber(number.id, to: corrected)
+    }
+
+    @objc private func numberMenuMove(_ sender: NSMenuItem) {
+        guard let ids = sender.representedObject as? [UUID], ids.count == 2 else { return }
+        viewModel?.bindNumberDetection(ids[0], toGroup: ids[1])
     }
 
     @objc private func numberMenuRemove(_ sender: NSMenuItem) {
