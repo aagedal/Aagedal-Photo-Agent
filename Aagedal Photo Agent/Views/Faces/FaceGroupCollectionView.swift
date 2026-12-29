@@ -130,16 +130,23 @@ final class FaceGroupCollectionView: NSCollectionView {
 
         let draggingItem = NSDraggingItem(pasteboardWriter: pasteboardItem)
 
-        // Use face thumbnail as drag image if available
+        // Center the 64×64 drag preview on the cursor in FaceGroupCollectionView coordinates.
         let iconSize = NSSize(width: 64, height: 64)
+        let cursorPoint = convert(event.locationInWindow, from: nil)
+        let dragFrame = NSRect(
+            x: cursorPoint.x - iconSize.width / 2,
+            y: cursorPoint.y - iconSize.height / 2,
+            width: iconSize.width,
+            height: iconSize.height
+        )
         if let firstID = faceIDs.first,
            let thumb = viewModel.thumbnailImage(for: firstID)?.copy() as? NSImage {
             thumb.size = iconSize
-            draggingItem.setDraggingFrame(NSRect(origin: .zero, size: iconSize), contents: thumb)
+            draggingItem.setDraggingFrame(dragFrame, contents: thumb)
         } else {
             let placeholder = NSImage(systemSymbolName: "person.fill", accessibilityDescription: nil) ?? NSImage()
             placeholder.size = iconSize
-            draggingItem.setDraggingFrame(NSRect(origin: .zero, size: iconSize), contents: placeholder)
+            draggingItem.setDraggingFrame(dragFrame, contents: placeholder)
         }
 
         beginDraggingSession(with: [draggingItem], event: event, source: self)
@@ -157,9 +164,16 @@ final class FaceGroupCollectionView: NSCollectionView {
 
         let draggingItem = NSDraggingItem(pasteboardWriter: pasteboardItem)
         let iconSize = NSSize(width: 64, height: 64)
+        let cursorPoint = convert(event.locationInWindow, from: nil)
+        let dragFrame = NSRect(
+            x: cursorPoint.x - iconSize.width / 2,
+            y: cursorPoint.y - iconSize.height / 2,
+            width: iconSize.width,
+            height: iconSize.height
+        )
         let icon = NSImage(systemSymbolName: "person.3.fill", accessibilityDescription: nil) ?? NSImage()
         icon.size = iconSize
-        draggingItem.setDraggingFrame(NSRect(origin: .zero, size: iconSize), contents: icon)
+        draggingItem.setDraggingFrame(dragFrame, contents: icon)
 
         beginDraggingSession(with: [draggingItem], event: event, source: self)
     }
