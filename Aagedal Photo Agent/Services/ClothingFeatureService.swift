@@ -164,6 +164,6 @@ nonisolated struct ClothingFeatureService: Sendable {
             height: normalizedRect.height * imageHeight
         )
 
-        return cgImage.cropping(to: pixelRect)
+        return JerseyDetectionService.materializeCrop(from: cgImage, pixelRect: pixelRect)?.image
     }
 }

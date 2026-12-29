@@ -560,6 +560,20 @@ struct SportsTaggingTests {
         #expect(color.b < 0.35)
     }
 
+    @Test("materializeCrop clamps out-of-bounds rects and produces a tightly-strided standalone tile")
+    func materializeCropProducesTightlyStridedTile() throws {
+        let parent = Self.solidImage(r: 0.2, g: 0.4, b: 0.8, size: 512)
+        // Bottom-right tile extending slightly past the parent bounds (the exact class of
+        // virtual CGImage.cropping(to:) sub-image that crashed CIImage SurfaceApplyPlaneBlock).
+        let bottomRightRect = CGRect(x: 380.4, y: 380.4, width: 140, height: 140)
+        let result = try #require(JerseyDetectionService.materializeCrop(from: parent, pixelRect: bottomRightRect))
+        #expect(result.clampedPixelRect == CGRect(x: 380, y: 380, width: 132, height: 132))
+        #expect(result.image.width == 132)
+        #expect(result.image.height == 132)
+        // Tight bitmap stride must be much smaller than the parent's 512*4 = 2048 bytesPerRow.
+        #expect(result.image.bytesPerRow < parent.bytesPerRow)
+    }
+
     private static func solidImage(r: Double, g: Double, b: Double, size: Int = 64) -> CGImage {
         let colorSpace = CGColorSpace(name: CGColorSpace.sRGB)!
         let context = CGContext(
