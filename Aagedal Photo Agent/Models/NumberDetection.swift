@@ -76,6 +76,10 @@ nonisolated struct NumberDetection: Codable, Identifiable, Sendable {
     /// queue existed; `nil` is treated as `.suggested`.
     var claimState: NumberClaimState?
 
+    /// Vision reports only coarse confidences (≈ 0.3 / 0.5 / 1.0), so this is a two-step answer:
+    /// clearly read, or worth checking against the photo.
+    var isUncertainReading: Bool { numberConfidence < 0.75 }
+
     /// The claim state, defaulting un-set (legacy) values to `.suggested`.
     var effectiveClaimState: NumberClaimState { claimState ?? .suggested }
 

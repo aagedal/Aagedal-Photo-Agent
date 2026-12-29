@@ -1262,6 +1262,18 @@ private struct SportsReviewPhotoGroupCard: View {
 /// One claim awaiting confirmation in the side bar: the number crop, the player it would name, and
 /// why it isn't auto-confirmed. The active row is accent-highlighted and shows its key hints next
 /// to each action. Confirm writes the name on Apply; reject removes it; drag binds it to a person.
+/// Subtle "double-check this" marker for a jersey number the text recognition was unsure about.
+private struct UncertainReadingMark: View {
+    var body: some View {
+        Image(systemName: "questionmark.circle.fill")
+            .symbolRenderingMode(.palette)
+            .foregroundStyle(.white, .orange)
+            .font(.system(size: 12))
+            .opacity(0.9)
+            .accessibilityLabel("Uncertain reading")
+    }
+}
+
 private struct SportsReviewSidebarRow: View {
     let item: FaceRecognitionViewModel.SportsReviewItem
     var siblingDetections: [NumberDetection] = []
@@ -1279,6 +1291,10 @@ private struct SportsReviewSidebarRow: View {
     @State private var hovering = false
 
     private var reasonText: String {
+        item.detection.isUncertainReading ? "Hard to read — check the number. " + claimText : claimText
+    }
+
+    private var claimText: String {
         switch item.reason {
         case .numberOnly: "number only — no face. Could be a supporter."
         case .unconfirmedFace: "face not yet identified — verify the number."
@@ -1293,6 +1309,11 @@ private struct SportsReviewSidebarRow: View {
                     onOpenFullScreen?(item.detection.imageURL, nil)
                 } label: {
                     ActiveNumberContextImage(detection: item.detection)
+                        .overlay(alignment: .bottomTrailing) {
+                            if item.detection.isUncertainReading {
+                                UncertainReadingMark().padding(5)
+                            }
+                        }
                 }
                 .buttonStyle(.plain)
                 .onHover { hovering = $0 }
@@ -1320,6 +1341,11 @@ private struct SportsReviewSidebarRow: View {
                         onOpenFullScreen?(item.detection.imageURL, nil)
                     } label: {
                         NumberCropThumbnail(detection: item.detection, size: 48)
+                            .overlay(alignment: .bottomTrailing) {
+                                if item.detection.isUncertainReading {
+                                    UncertainReadingMark().padding(2)
+                                }
+                            }
                     }
                     .buttonStyle(.plain)
                     .onHover { hovering = $0 }

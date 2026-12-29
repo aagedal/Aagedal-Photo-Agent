@@ -176,6 +176,7 @@ final class FaceGroupCollectionController: NSViewController, NSCollectionViewDel
                     _ = viewModel.sortedGroups
                     _ = viewModel.faceData
                     _ = viewModel.sortMode
+                    _ = viewModel.matchDoubts
                 }
                 guard !Task.isCancelled, let self, !self.isTornDown else { return }
                 self.applyDataUpdate()
@@ -340,6 +341,11 @@ final class FaceGroupCollectionController: NSViewController, NSCollectionViewDel
 
         lastSnapshotGroupIDs = newGroupIDs
         lastGroupStates = newStates
+
+        // Markers arrive after the cards; update them in place so nothing reloads or flickers.
+        for item in collectionView.visibleItems() {
+            (item as? FaceGroupCardItem)?.cardView.refreshMatchDoubts()
+        }
     }
 
     // MARK: - Waterfall Layout Sizing

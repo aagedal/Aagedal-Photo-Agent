@@ -44,6 +44,11 @@ nonisolated enum FaceRecognitionDefaults {
     /// Maximum cosine distance for two faces to be grouped as the same person.
     static let clusteringThreshold: Float = 0.70
 
+    /// Average cosine distance to the rest of its group from which a face is marked "uncertain" in
+    /// the face view. Midway between the typical same-person distance and the grouping limit is
+    /// ≈ 0.57; slightly above it keeps ordinary pose and lighting variation unmarked.
+    static let uncertainMatchDistance: Float = 0.60
+
     /// Minimum face quality score (0...1) to seed the first (high-quality) clustering pass.
     static let qualityGateThreshold: Float = 0.50
 

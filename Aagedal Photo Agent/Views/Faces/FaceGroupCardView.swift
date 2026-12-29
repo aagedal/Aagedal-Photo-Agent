@@ -40,9 +40,18 @@ final class FaceThumbnailSubview: NSView {
     private let selectionBorder = CALayer()
     private let checkmarkLayer = CALayer()
 
-    private static var checkmarkImage: CGImage? = {
-        let config = NSImage.SymbolConfiguration(pointSize: 14, weight: .regular)
-        guard let img = NSImage(systemSymbolName: "checkmark.circle.fill", accessibilityDescription: nil)?
+    /// Small "double-check this" marker on faces the app is unsure about.
+    private let doubtLayer = CALayer()
+    private var doubt: FaceMatchDoubt?
+
+    private static let checkmarkImage = badgeImage("checkmark.circle.fill", tint: nil)
+    private static let doubtImage = badgeImage("questionmark.circle.fill", tint: .systemOrange)
+
+    /// A 16 pt symbol on a white disc.
+    private static func badgeImage(_ symbolName: String, tint: NSColor?) -> CGImage? {
+        var config = NSImage.SymbolConfiguration(pointSize: 14, weight: .regular)
+        if let tint { config = config.applying(.init(paletteColors: [.white, tint])) }
+        guard let img = NSImage(systemSymbolName: symbolName, accessibilityDescription: nil)?
             .withSymbolConfiguration(config) else { return nil }
         let size = NSSize(width: 16, height: 16)
         guard let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(size.width * 2),
@@ -62,7 +71,7 @@ final class FaceThumbnailSubview: NSView {
         ctx.fillEllipse(in: CGRect(x: 1, y: 1, width: 14, height: 14))
         img.draw(in: CGRect(origin: .zero, size: size))
         return rep.cgImage
-    }()
+    }
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -94,6 +103,14 @@ final class FaceThumbnailSubview: NSView {
         checkmarkLayer.isHidden = true
         layer?.addSublayer(checkmarkLayer)
 
+        doubtLayer.contents = Self.doubtImage
+        doubtLayer.contentsGravity = .resizeAspect
+        doubtLayer.contentsScale = 2
+        doubtLayer.opacity = 0.9
+        doubtLayer.zPosition = 15
+        doubtLayer.isHidden = true
+        layer?.addSublayer(doubtLayer)
+
         numberTag.font = .monospacedDigitSystemFont(ofSize: 10, weight: .bold)
         numberTag.textColor = .white
         numberTag.drawsBackground = true
@@ -120,6 +137,7 @@ final class FaceThumbnailSubview: NSView {
         placeholderLayer.frame = bounds
         selectionBorder.frame = bounds
         checkmarkLayer.frame = CGRect(x: bounds.width - 18, y: 2, width: 16, height: 16)
+        doubtLayer.frame = CGRect(x: bounds.width - 16, y: bounds.height - 16, width: 13, height: 13)
         CATransaction.commit()
         let tagSize = numberTag.fittingSize
         numberTag.frame = CGRect(x: 4, y: bounds.height - tagSize.height - 4, width: tagSize.width, height: tagSize.height)
@@ -137,8 +155,24 @@ final class FaceThumbnailSubview: NSView {
         numberCGImage = nil
         onNumberAccessibilityPress = nil
         numberTag.isHidden = true
-        toolTip = "Double-click or press Space to preview photo"
-        setAccessibilityHelp("Press to select this face; double-click or press Space to preview photo; use arrow keys to move between faces")
+        updateFaceHelp()
+    }
+
+    func setDoubt(_ newDoubt: FaceMatchDoubt?) {
+        guard newDoubt != doubt else { return }
+        doubt = newDoubt
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        doubtLayer.isHidden = newDoubt == nil
+        CATransaction.commit()
+        if number == nil { updateFaceHelp() }
+    }
+
+    private func updateFaceHelp() {
+        let hint = "Double-click or press Space to preview photo"
+        toolTip = doubt.map { "\($0.explanation)\nRight-click if it’s right.\n\(hint)" } ?? hint
+        let help = "Press to select this face; double-click or press Space to preview photo; use arrow keys to move between faces"
+        setAccessibilityHelp(doubt.map { "\($0.explanation) \(help)" } ?? help)
     }
 
     /// Show a confirmed jersey number (a photo where the player's face wasn't found).
@@ -146,6 +180,7 @@ final class FaceThumbnailSubview: NSView {
         let isSame = number?.id == detection.id && number?.imageURL == detection.imageURL
         faceID = nil
         onAccessibilityPress = nil
+        setDoubt(nil)
         number = detection
         numberTag.stringValue = " #\(detection.number) "
         numberTag.isHidden = false
@@ -224,6 +259,7 @@ final class FaceThumbnailSubview: NSView {
 
     override func prepareForReuse() {
         clearNumber()
+        setDoubt(nil)
         faceID = nil
         onAccessibilityPress = nil
         setAccessibilityLabel(nil)
@@ -755,6 +791,7 @@ final class FaceGroupCardView: NSView {
             sub.isHidden = false
             let thumbnail = viewModel.thumbnailImage(for: face.id)
             sub.configure(faceID: face.id, ordinal: i + 1, image: thumbnail)
+            sub.setDoubt(viewModel.matchDoubts[face.id])
             sub.onAccessibilityPress = { [weak self] faceID in
                 self?.selectFace(faceID, modifiers: [])
             }
@@ -776,6 +813,14 @@ final class FaceGroupCardView: NSView {
         }
 
         needsLayout = true
+    }
+
+    func refreshMatchDoubts() {
+        guard let viewModel else { return }
+        for sub in faceSubviews {
+            guard let faceID = sub.faceID else { continue }
+            sub.setDoubt(viewModel.matchDoubts[faceID])
+        }
     }
 
     // MARK: - Selection Visuals
@@ -1021,6 +1066,16 @@ final class FaceGroupCardView: NSView {
             menu.addItem(previewItem)
         }
 
+        // Uncertain match: let the user vouch for it, which clears the marker
+        let doubtful = menuTargetFaceIDs(clicked: faceID).filter { viewModel.matchDoubts[$0] != nil }
+        if !doubtful.isEmpty {
+            let title = doubtful.count > 1 ? "These \(doubtful.count) Matches Are Right" : "This Match Is Right"
+            let confirmItem = NSMenuItem(title: title, action: #selector(faceMenuConfirmMatch(_:)), keyEquivalent: "")
+            confirmItem.representedObject = doubtful
+            confirmItem.target = self
+            menu.addItem(confirmItem)
+        }
+
         // Set as Key Art (only for real groups, not unmatched)
         let isUnmatched = groupID == FaceRecognitionViewModel.unmatchedGroupID
         if !isUnmatched, currentGroup?.representativeFaceID != faceID {
@@ -1099,6 +1154,11 @@ final class FaceGroupCardView: NSView {
         guard let faceID = sender.representedObject as? UUID else { return }
         selectFace(faceID, modifiers: [])
         openPreview(for: faceID)
+    }
+
+    @objc private func faceMenuConfirmMatch(_ sender: NSMenuItem) {
+        guard let faceIDs = sender.representedObject as? Set<UUID> else { return }
+        viewModel?.confirmMatches(faceIDs)
     }
 
     @objc private func faceMenuSetKeyArt(_ sender: NSMenuItem) {

@@ -793,6 +793,9 @@ final class FaceRecognitionViewModel {
     private(set) var sortedGroups: [FaceGroup] = []
     /// Confirmed jersey numbers to show inside a named player's face group (Sports lens only).
     private var confirmedNumbersByGroupID: [UUID: [NumberDetection]] = [:]
+    /// Faces whose place in their group is borderline, for the subtle "double-check" marker.
+    private(set) var matchDoubts: [UUID: FaceMatchDoubt] = [:]
+    @ObservationIgnored private(set) var matchDoubtsTask: Task<Void, Never>?
     private(set) var namedGroups: [FaceGroup] = []
     private(set) var unnamedGroups: [FaceGroup] = []
 
@@ -938,6 +941,8 @@ final class FaceRecognitionViewModel {
             groupLookup = [:]
             facesByImageURL = [:]
             confirmedNumbersByGroupID = [:]
+            matchDoubtsTask?.cancel()
+            if !matchDoubts.isEmpty { matchDoubts = [:] }
             return
         }
 
@@ -1036,6 +1041,48 @@ final class FaceRecognitionViewModel {
                 detections: faceData?.numberDetections ?? []
             )
             : [:]
+        updateMatchDoubts()
+    }
+
+    /// Recompute the uncertain-match markers off-main. Debounced, because face data changes many
+    /// times a second during a live scan.
+    private func updateMatchDoubts() {
+        matchDoubtsTask?.cancel()
+        guard let data = faceData, activeLens == .face || activeLens == .sports else {
+            matchDoubtsTask = nil
+            if !matchDoubts.isEmpty { matchDoubts = [:] }
+            return
+        }
+        let groups = data.groups
+        let faces = data.faces
+        let revision = faceDataRevision
+        let cache = mergeFeaturePrintCache
+        matchDoubtsTask = Task.detached(priority: .utility) { [weak self] in
+            try? await Task.sleep(for: .milliseconds(250))
+            guard !Task.isCancelled else { return }
+            let doubts = FaceMatchDoubtEvaluator.evaluate(
+                groups: groups, faces: faces, vector: { cache.getFeaturePrint(for: $0) }
+            )
+            await MainActor.run {
+                guard !Task.isCancelled, let self, self.faceDataRevision == revision,
+                      self.matchDoubts != doubts else { return }
+                self.matchDoubts = doubts
+            }
+        }
+    }
+
+    /// The user looked at these faces and says they belong where they are.
+    func confirmMatches(_ faceIDs: Set<UUID>) {
+        guard var data = faceData else { return }
+        var changed = false
+        for index in data.faces.indices where faceIDs.contains(data.faces[index].id) {
+            guard let groupID = data.faces[index].groupID,
+                  data.faces[index].confirmedGroupID != groupID else { continue }
+            data.faces[index].confirmedGroupID = groupID
+            changed = true
+        }
+        guard changed else { return }
+        commitFaceEdit(data)
     }
 
     /// Places confirmed jersey numbers with the face group of the same player, for photos where
@@ -3903,6 +3950,7 @@ final class FaceRecognitionViewModel {
         guard newNumber != detections[i].number else { return }
 
         detections[i].number = newNumber
+        detections[i].numberConfidence = 1 // read by a person, no longer an OCR guess
         if let faceID = detections[i].associatedFaceID,
            let fi = data.faces.firstIndex(where: { $0.id == faceID }) {
             data.faces[fi].jerseyNumber = newNumber
@@ -4886,6 +4934,7 @@ final class FaceRecognitionViewModel {
         // Add to target group
         data.groups[newTargetIndex].faceIDs.append(faceID)
         data.faces[faceIndex].groupID = targetGroupID
+        data.faces[faceIndex].confirmedGroupID = targetGroupID
 
         if commitFaceEdit(data), emptiedOldGroup,
            isScanning(folderURL: data.folderURL), !activeScanUsesRetainedAuthority {
@@ -4908,6 +4957,7 @@ final class FaceRecognitionViewModel {
             data.groups[targetIndex].faceIDs.append(faceID)
             if let fi = faceIdx[faceID] {
                 data.faces[fi].groupID = targetGroupID
+                data.faces[fi].confirmedGroupID = targetGroupID
             }
         }
 

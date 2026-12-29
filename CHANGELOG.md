@@ -4,6 +4,8 @@ All notable user-visible changes are documented here. Signed, notarized DMGs are
 
 ## Unreleased
 
+- Faces: a small "?" marks faces that only loosely fit their group or look more like another named person, and jersey numbers that were hard to read. Right-click a marked face and choose "This Match Is Right" to clear it.
+
 ## 3.0.0-rc.2 — 2026-12-28
 
 This second release candidate for 3.0.0 polishes Develop AI masking, metadata templates, Person Names, and inline caption mentions. See [known limitations](docs/limitations-3.0.md). Back up application data and test with copies of photos: this release candidate replaces the stable app and shares its data locations, and older versions may not understand data written by 3.0.
