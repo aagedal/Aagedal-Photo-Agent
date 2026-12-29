@@ -152,6 +152,27 @@ final class FaceGroupCollectionView: NSCollectionView {
         beginDraggingSession(with: [draggingItem], event: event, source: self)
     }
 
+    // MARK: - Number Drag
+
+    /// Drag a confirmed jersey number onto another person's group to reassign it.
+    func beginNumberDrag(detectionID: UUID, image: NSImage?, event: NSEvent) {
+        draggedFaceIDs = []
+        draggedGroupID = nil
+
+        let pasteboardItem = NSPasteboardItem()
+        pasteboardItem.setString("number:\(detectionID.uuidString)", forType: .string)
+        let draggingItem = NSDraggingItem(pasteboardWriter: pasteboardItem)
+        let iconSize = NSSize(width: 64, height: 64)
+        let cursorPoint = convert(event.locationInWindow, from: nil)
+        let icon = image ?? NSImage(systemSymbolName: "number", accessibilityDescription: nil) ?? NSImage()
+        icon.size = iconSize
+        draggingItem.setDraggingFrame(
+            NSRect(x: cursorPoint.x - 32, y: cursorPoint.y - 32, width: 64, height: 64),
+            contents: icon
+        )
+        beginDraggingSession(with: [draggingItem], event: event, source: self)
+    }
+
     // MARK: - Group Drag
 
     func beginGroupDrag(groupID: UUID, event: NSEvent, sourceView: NSView) {

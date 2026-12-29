@@ -939,7 +939,12 @@ private struct SportsReviewSidebar: View {
                 }
                 .onChange(of: focusedID) { _, id in
                     guard let id else { return }
-                    withAnimation(.easeOut(duration: 0.15)) { proxy.scrollTo(id, anchor: .center) }
+                    // Wait for the decided card to leave and the next one to grow into its large
+                    // layout; scrolling against the old row heights overshoots.
+                    DispatchQueue.main.async {
+                        guard focusedID == id else { return }
+                        withAnimation(.easeOut(duration: 0.15)) { proxy.scrollTo(id, anchor: .center) }
+                    }
                 }
             }
             if !review.isEmpty { legend }

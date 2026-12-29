@@ -27,7 +27,13 @@ final class FaceThumbnailSubview: NSView {
     override var isFlipped: Bool { true }
 
     var faceID: UUID?
+    /// Set instead of `faceID` when this tile shows a confirmed jersey number.
+    private(set) var number: NumberDetection?
     var onAccessibilityPress: ((UUID) -> Void)?
+    var onNumberAccessibilityPress: ((NumberDetection) -> Void)?
+    private var numberImageTask: Task<Void, Never>?
+    private var numberCGImage: CGImage?
+    private let numberTag = NSTextField(labelWithString: "")
 
     private let imageLayer = CALayer()
     private let placeholderLayer = CALayer()
@@ -87,6 +93,18 @@ final class FaceThumbnailSubview: NSView {
         checkmarkLayer.zPosition = 20
         checkmarkLayer.isHidden = true
         layer?.addSublayer(checkmarkLayer)
+
+        numberTag.font = .monospacedDigitSystemFont(ofSize: 10, weight: .bold)
+        numberTag.textColor = .white
+        numberTag.drawsBackground = true
+        numberTag.backgroundColor = NSColor.black.withAlphaComponent(0.65)
+        numberTag.wantsLayer = true
+        numberTag.layer?.cornerRadius = 3
+        numberTag.layer?.masksToBounds = true
+        numberTag.layer?.zPosition = 15
+        numberTag.isHidden = true
+        numberTag.setAccessibilityElement(false)
+        addSubview(numberTag)
     }
 
     @available(*, unavailable)
@@ -103,9 +121,69 @@ final class FaceThumbnailSubview: NSView {
         selectionBorder.frame = bounds
         checkmarkLayer.frame = CGRect(x: bounds.width - 18, y: 2, width: 16, height: 16)
         CATransaction.commit()
+        let tagSize = numberTag.fittingSize
+        numberTag.frame = CGRect(x: 4, y: bounds.height - tagSize.height - 4, width: tagSize.width, height: tagSize.height)
+    }
+
+    var numberDragImage: NSImage? {
+        numberCGImage.map { NSImage(cgImage: $0, size: NSSize(width: 64, height: 64)) }
+    }
+
+    private func clearNumber() {
+        guard number != nil else { return }
+        numberImageTask?.cancel()
+        numberImageTask = nil
+        number = nil
+        numberCGImage = nil
+        onNumberAccessibilityPress = nil
+        numberTag.isHidden = true
+        toolTip = "Double-click or press Space to preview photo"
+        setAccessibilityHelp("Press to select this face; double-click or press Space to preview photo; use arrow keys to move between faces")
+    }
+
+    /// Show a confirmed jersey number (a photo where the player's face wasn't found).
+    func configure(number detection: NumberDetection) {
+        let isSame = number?.id == detection.id && number?.imageURL == detection.imageURL
+        faceID = nil
+        onAccessibilityPress = nil
+        number = detection
+        numberTag.stringValue = " #\(detection.number) "
+        numberTag.isHidden = false
+        needsLayout = true
+        toolTip = "\(detection.imageURL.lastPathComponent): tagged by jersey number. Double-click to open the photo, right-click to remove, or drag to another person."
+        setAccessibilityLabel("Jersey number \(detection.number), \(detection.imageURL.lastPathComponent)")
+        setAccessibilityHelp("Press to open the photo")
+        setAccessibilityValue(nil)
+        setAccessibilityIdentifier("face.number.\(detection.id.uuidString.lowercased())")
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        selectionBorder.borderWidth = 0
+        checkmarkLayer.isHidden = true
+        layer?.opacity = 1
+        CATransaction.commit()
+        guard !isSame || numberCGImage == nil else { return }
+
+        showNumberImage(nil)
+        numberImageTask?.cancel()
+        numberImageTask = Task { [weak self] in
+            let image = await NumberCropCache.shared.tile(imageURL: detection.imageURL, box: detection.boundingBox)
+            guard !Task.isCancelled, let self, self.number?.id == detection.id, let image else { return }
+            self.showNumberImage(image)
+        }
+    }
+
+    private func showNumberImage(_ image: CGImage?) {
+        numberCGImage = image
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        imageLayer.contents = image
+        imageLayer.isHidden = image == nil
+        placeholderLayer.isHidden = image != nil
+        CATransaction.commit()
     }
 
     func configure(faceID: UUID, ordinal: Int, image: NSImage?) {
+        clearNumber()
         self.faceID = faceID
         setAccessibilityLabel("Face thumbnail \(ordinal)")
         setAccessibilityIdentifier("face.thumbnail.\(faceID.uuidString.lowercased())")
@@ -145,6 +223,7 @@ final class FaceThumbnailSubview: NSView {
     }
 
     override func prepareForReuse() {
+        clearNumber()
         faceID = nil
         onAccessibilityPress = nil
         setAccessibilityLabel(nil)
@@ -162,6 +241,10 @@ final class FaceThumbnailSubview: NSView {
     }
 
     override func accessibilityPerformPress() -> Bool {
+        if let number, let onNumberAccessibilityPress {
+            onNumberAccessibilityPress(number)
+            return true
+        }
         guard let faceID, let onAccessibilityPress else { return false }
         onAccessibilityPress(faceID)
         return true
@@ -349,6 +432,7 @@ final class FaceGroupCardView: NSView {
 
     private var mouseDownPoint: NSPoint?
     private var mouseDownFaceID: UUID?
+    private var mouseDownNumberTile: FaceThumbnailSubview?
     private var mouseDownClickCount: Int = 0
     private var mouseDownInHeader = false
 
@@ -611,20 +695,29 @@ final class FaceGroupCardView: NSView {
         }
 
         let allFaces = viewModel.faces(in: group)
-        countLabel.stringValue = "\(allFaces.count)"
+        // Photos tagged by jersey number only, listed after the faces.
+        let allNumbers = viewModel.confirmedNumbers(in: group)
+        let totalCount = allFaces.count + allNumbers.count
+        countLabel.stringValue = "\(totalCount)"
+        countBadge.toolTip = allNumbers.isEmpty
+            ? nil
+            : "\(allFaces.count) face\(allFaces.count == 1 ? "" : "s") and \(allNumbers.count) by jersey number only"
 
         // Faces
         let visibleFaces = isExpanded ? allFaces : Array(allFaces.prefix(maxVisibleFaces))
-        reconcileFaceSubviews(faces: visibleFaces, viewModel: viewModel)
+        let visibleNumbers = isExpanded
+            ? allNumbers
+            : Array(allNumbers.prefix(max(0, maxVisibleFaces - visibleFaces.count)))
+        reconcileFaceSubviews(faces: visibleFaces, numbers: visibleNumbers, viewModel: viewModel)
 
         // Expand button (hidden for the always-expanded unmatched group)
-        let hiddenCount = allFaces.count - visibleFaces.count
+        let hiddenCount = totalCount - visibleFaces.count - visibleNumbers.count
         if isUnmatched {
             expandButton.isHidden = true
         } else if hiddenCount > 0 {
             expandButton.title = "Show \(hiddenCount) more ▾"
             expandButton.isHidden = false
-        } else if isExpanded && allFaces.count > maxVisibleFaces {
+        } else if isExpanded && totalCount > maxVisibleFaces {
             expandButton.title = "Show less ▴"
             expandButton.isHidden = false
         } else {
@@ -648,9 +741,10 @@ final class FaceGroupCardView: NSView {
         }
     }
 
-    private func reconcileFaceSubviews(faces: [DetectedFace], viewModel: FaceRecognitionViewModel) {
+    private func reconcileFaceSubviews(faces: [DetectedFace], numbers: [NumberDetection], viewModel: FaceRecognitionViewModel) {
+        let tileCount = faces.count + numbers.count
         // Reuse or create subviews
-        while faceSubviews.count < faces.count {
+        while faceSubviews.count < tileCount {
             let sub = FaceThumbnailSubview(frame: NSRect(x: 0, y: 0, width: faceSize, height: faceSize))
             faceSubviews.append(sub)
             faceContainer.addSubview(sub)
@@ -666,8 +760,17 @@ final class FaceGroupCardView: NSView {
             }
         }
 
+        for (i, number) in numbers.enumerated() {
+            let sub = faceSubviews[faces.count + i]
+            sub.isHidden = false
+            sub.configure(number: number)
+            sub.onNumberAccessibilityPress = { [weak self] number in
+                self?.callbacks.onOpenFullScreen?(number.imageURL, nil)
+            }
+        }
+
         // Hide excess
-        for i in faces.count..<faceSubviews.count {
+        for i in tileCount..<faceSubviews.count {
             faceSubviews[i].prepareForReuse()
             faceSubviews[i].isHidden = true
         }
@@ -782,14 +885,20 @@ final class FaceGroupCardView: NSView {
         let point = convert(event.locationInWindow, from: nil)
         mouseDownPoint = point
         mouseDownFaceID = nil
+        mouseDownNumberTile = nil
         mouseDownClickCount = event.clickCount
         mouseDownInHeader = false
 
         // Check if click is on a face subview
         let containerPoint = faceContainer.convert(event.locationInWindow, from: nil)
         for sub in faceSubviews where !sub.isHidden {
-            if sub.frame.contains(containerPoint), let fid = sub.faceID {
+            guard sub.frame.contains(containerPoint) else { continue }
+            if let fid = sub.faceID {
                 mouseDownFaceID = fid
+                return
+            }
+            if sub.number != nil {
+                mouseDownNumberTile = sub
                 return
             }
         }
@@ -809,8 +918,14 @@ final class FaceGroupCardView: NSView {
         defer {
             mouseDownPoint = nil
             mouseDownFaceID = nil
+            mouseDownNumberTile = nil
             mouseDownClickCount = 0
             mouseDownInHeader = false
+        }
+
+        if let number = mouseDownNumberTile?.number {
+            if clickCount == 2 { callbacks.onOpenFullScreen?(number.imageURL, nil) }
+            return
         }
 
         // If we were dragging, the collection view handles it
@@ -867,6 +982,8 @@ final class FaceGroupCardView: NSView {
             let ids: Set<UUID> = selectionState.selectedFaceIDs.contains(faceID) ? selectionState.selectedFaceIDs : [faceID]
             selectionState.draggedFaceIDs = ids
             collectionView.beginFaceDrag(faceIDs: ids, event: event, sourceView: self, viewModel: viewModel)
+        } else if let tile = mouseDownNumberTile, let number = tile.number {
+            collectionView.beginNumberDrag(detectionID: number.id, image: tile.numberDragImage, event: event)
         } else if mouseDownInHeader, let groupID {
             // Group drag
             selectionState.draggedGroupID = groupID
@@ -878,6 +995,10 @@ final class FaceGroupCardView: NSView {
 
     override func rightMouseDown(with event: NSEvent) {
         let containerPoint = faceContainer.convert(event.locationInWindow, from: nil)
+        if let number = faceSubviews.first(where: { !$0.isHidden && $0.number != nil && $0.frame.contains(containerPoint) })?.number {
+            showNumberMenu(for: number, event: event)
+            return
+        }
         var clickedFaceID: UUID?
         for sub in faceSubviews where !sub.isHidden {
             if sub.frame.contains(containerPoint), let fid = sub.faceID {
@@ -944,6 +1065,34 @@ final class FaceGroupCardView: NSView {
         menu.addItem(deleteItem)
 
         NSMenu.popUpContextMenu(menu, with: event, for: self)
+    }
+
+    private func showNumberMenu(for number: NumberDetection, event: NSEvent) {
+        let menu = NSMenu()
+        let previewItem = NSMenuItem(title: "Preview Photo", action: #selector(numberMenuPreviewPhoto(_:)), keyEquivalent: "")
+        previewItem.representedObject = number.imageURL
+        previewItem.target = self
+        menu.addItem(previewItem)
+        menu.addItem(.separator())
+        let removeItem = NSMenuItem(
+            title: "Remove #\(number.number) from \(currentGroup?.name ?? "Group")",
+            action: #selector(numberMenuRemove(_:)),
+            keyEquivalent: ""
+        )
+        removeItem.representedObject = number.id
+        removeItem.target = self
+        menu.addItem(removeItem)
+        NSMenu.popUpContextMenu(menu, with: event, for: self)
+    }
+
+    @objc private func numberMenuPreviewPhoto(_ sender: NSMenuItem) {
+        guard let url = sender.representedObject as? URL else { return }
+        callbacks.onOpenFullScreen?(url, nil)
+    }
+
+    @objc private func numberMenuRemove(_ sender: NSMenuItem) {
+        guard let id = sender.representedObject as? UUID else { return }
+        viewModel?.rejectNumberClaim(id)
     }
 
     @objc private func faceMenuPreviewPhoto(_ sender: NSMenuItem) {

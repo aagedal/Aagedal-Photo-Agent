@@ -135,6 +135,8 @@ actor NumberCropCache {
     private let crops = NSCache<NSString, ImageBox>()
     private let contextCrops = NSCache<NSString, ContextualCropBox>()
     private let previews = NSCache<NSString, ImageBox>()
+    /// Small standalone bitmaps for face-group cards; unlike `crops` they don't retain the decode.
+    private let tiles = NSCache<NSString, ImageBox>()
     private let sources = NSCache<NSString, ImageBox>()
 
     init() {
@@ -146,6 +148,8 @@ actor NumberCropCache {
         contextCrops.totalCostLimit = 32 * 1024 * 1024
         previews.countLimit = 64
         previews.totalCostLimit = 32 * 1024 * 1024
+        tiles.countLimit = 512
+        tiles.totalCostLimit = 48 * 1024 * 1024
         sources.countLimit = 24
         sources.totalCostLimit = 64 * 1024 * 1024
     }
@@ -186,6 +190,31 @@ actor NumberCropCache {
         return image
     }
 
+    /// Square, card-sized picture of a number. Returns `nil` without decoding when the requesting
+    /// card has already scrolled away.
+    func tile(imageURL: URL, box: CGRect, side: Int = 180) -> CGImage? {
+        guard !Task.isCancelled else { return nil }
+        let tileKey = "\(key(url: imageURL, box: box))#tile\(side)" as NSString
+        if let hit = tiles.object(forKey: tileKey) { return hit.image }
+        guard let source = cachedSource(for: imageURL),
+              let cropped = NumberCropService.crop(image: source, box: box),
+              let context = CGContext(
+                data: nil, width: side, height: side, bitsPerComponent: 8, bytesPerRow: 0,
+                space: CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+              ) else { return nil }
+        let scale = max(CGFloat(side) / CGFloat(cropped.width), CGFloat(side) / CGFloat(cropped.height))
+        let size = CGSize(width: CGFloat(cropped.width) * scale, height: CGFloat(cropped.height) * scale)
+        context.interpolationQuality = .high
+        context.draw(cropped, in: CGRect(
+            x: (CGFloat(side) - size.width) / 2, y: (CGFloat(side) - size.height) / 2,
+            width: size.width, height: size.height
+        ))
+        guard let image = context.makeImage() else { return nil }
+        tiles.setObject(ImageBox(image), forKey: tileKey, cost: cost(of: image))
+        return image
+    }
+
     /// Wider contextual crop around a detected number for the active review queue card.
     func contextCrop(imageURL: URL, box: CGRect) -> NumberCropService.ContextualCrop? {
         let cropKey = "\(key(url: imageURL, box: box))#ctx" as NSString
@@ -209,6 +238,7 @@ actor NumberCropCache {
         crops.removeAllObjects()
         contextCrops.removeAllObjects()
         previews.removeAllObjects()
+        tiles.removeAllObjects()
         sources.removeAllObjects()
     }
 }

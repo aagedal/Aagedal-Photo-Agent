@@ -1036,6 +1036,12 @@ struct SportsReviewQueueGroupingTests {
 
         // Flat queue used by keyboard navigation matches grouped order so IMG_001's detections stay consecutive.
         #expect(model.sportsReviewItems.map(\.detection.number) == [7, 12, 9, 5])
+
+        // Deciding one claim must not reorder the rest: #12 stays next, ahead of IMG_003.
+        model.confirmNumberClaim(detA2.id)
+        #expect(model.sportsReviewItems.map(\.detection.number) == [12, 9, 5])
+        model.rejectNumberClaim(detA1.id)
+        #expect(model.sportsReviewItems.map(\.detection.number) == [9, 5])
     }
 
     @Test("rosterMatches resolves 0, 1, or 2 players by jersey number and quick-assigns face groups")
@@ -1246,5 +1252,45 @@ struct SportsReviewQueueGroupingTests {
         // An older mismatched selection stays visible rather than leaving the picker blank.
         #expect(MatchTeamFilter.options(from: all, opponent: norway, currentID: brann.id).map(\.name)
             == ["France", "Brann", "Unset"])
+    }
+
+    @Test("Confirmed numbers join the player's face group once per photo, only where no face is shown")
+    func confirmedNumbersJoinFaceGroup() {
+        let folder = URL(fileURLWithPath: "/synthetic-number-groups")
+        func url(_ name: String) -> URL { folder.appendingPathComponent(name) }
+        func number(_ file: String, _ name: String, _ state: NumberClaimState, confidence: Float = 0.9) -> NumberDetection {
+            NumberDetection(imageURL: url(file), number: 9, numberConfidence: confidence,
+                            boundingBox: CGRect(x: 0.4, y: 0.4, width: 0.1, height: 0.1),
+                            resolvedPlayerName: name, claimState: state)
+        }
+        let groupID = UUID(), otherID = UUID()
+        let face = DetectedFace(id: UUID(), imageURL: url("A.JPG"), faceRect: .zero, featurePrintData: Data(),
+                                groupID: groupID, detectedAt: Date())
+        let otherFace = DetectedFace(id: UUID(), imageURL: url("B.JPG"), faceRect: .zero, featurePrintData: Data(),
+                                     groupID: otherID, detectedAt: Date())
+        let group = FaceGroup(id: groupID, name: "Nora Mørk", representativeFaceID: face.id, faceIDs: [face.id])
+        let other = FaceGroup(id: otherID, name: "Kristin Venn", representativeFaceID: otherFace.id, faceIDs: [otherFace.id])
+
+        let best = number("B.JPG", "nora mørk", .confirmed, confidence: 0.95)
+        let detections = [
+            number("A.JPG", "Nora Mørk", .confirmed),       // face already shown for this photo
+            number("B.JPG", "Nora Mørk", .confirmed, confidence: 0.5), // weaker duplicate
+            best,                                            // another player's face doesn't cover it
+            number("C.JPG", "Nora Mørk", .suggested),
+            number("D.JPG", "Nora Mørk", .rejected),
+            number("E.JPG", "No Face Group", .confirmed),
+        ]
+
+        let result = FaceRecognitionViewModel.confirmedNumbersByGroup(
+            groups: [group, other], visibleFaces: [face, otherFace], detections: detections
+        )
+        #expect(result[groupID]?.map(\.id) == [best.id])
+        #expect(result[otherID] == nil)
+
+        // With the face hidden by the sharpness filter, the number stands in for it.
+        let hidden = FaceRecognitionViewModel.confirmedNumbersByGroup(
+            groups: [group, other], visibleFaces: [otherFace], detections: detections
+        )
+        #expect(hidden[groupID]?.map(\.imageURL.lastPathComponent) == ["A.JPG", "B.JPG"])
     }
 }

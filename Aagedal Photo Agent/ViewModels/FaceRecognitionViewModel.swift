@@ -354,12 +354,19 @@ final class FaceRecognitionViewModel {
                   let name = detection.resolvedPlayerName, !name.isEmpty else { continue }
             grouped[name, default: []].append(detection)
         }
+        // Count the photos where the player's face was recognised too, not just the numbers.
+        var facePhotosByName: [String: Set<URL>] = [:]
+        for group in faceData?.groups ?? [] where !group.isExcludedFromPersonShown {
+            guard let name = group.name.map({ normalizePersonName($0).lowercased() }), !name.isEmpty else { continue }
+            facePhotosByName[name, default: []].formUnion(group.faceIDs.compactMap { faceLookup[$0]?.imageURL })
+        }
         return grouped.map { name, dets in
-            SportsPlayerCard(
+            let facePhotos = facePhotosByName[normalizePersonName(name).lowercased()] ?? []
+            return SportsPlayerCard(
                 name: name,
                 representativeFaceID: dets.first(where: { $0.associatedFaceID != nil })?.associatedFaceID,
                 teamSide: dets.compactMap(\.teamSide).first,
-                imageCount: Set(dets.map(\.imageURL)).count,
+                imageCount: facePhotos.union(dets.map(\.imageURL)).count,
                 detectionIDs: dets.map(\.id)
             )
         }
@@ -392,8 +399,11 @@ final class FaceRecognitionViewModel {
     }
 
     /// Suggested (and ambiguous) claims grouped by source photo. Photos containing a
-    /// number-only claim surface first (highest risk of a wrong name), then ambiguous-side,
-    /// then unconfirmed-face, with ties broken by filename.
+    /// number-only claim surface first (highest risk of a wrong name), with ties broken by filename.
+    ///
+    /// The order must not depend on decisions already made: ranking by what is still pending
+    /// demoted a photo as soon as its number-only claim was confirmed, carrying the next focused
+    /// claim in that photo far down the queue.
     var sportsReviewPhotoGroups: [SportsReviewPhotoGroup] {
         let ambiguousIDs = Set(ambiguousNumberDetections.map(\.id))
         let items: [SportsReviewItem] = (faceData?.numberDetections ?? []).compactMap { det in
@@ -407,13 +417,20 @@ final class FaceRecognitionViewModel {
                 reason: det.associatedFaceID == nil ? .numberOnly : .unconfirmedFace
             )
         }
-        let order: [SportsReviewReason: Int] = [.numberOnly: 0, .ambiguousSide: 1, .unconfirmedFace: 2]
+        func rank(_ detection: NumberDetection) -> Int { detection.associatedFaceID == nil ? 0 : 1 }
+        var photoRank: [String: Int] = [:]
+        for det in faceData?.numberDetections ?? []
+        where det.resolvedPlayerName?.isEmpty == false || ambiguousIDs.contains(det.id) {
+            photoRank[det.imageURL.standardizedFileURL.path, default: 1] = min(
+                photoRank[det.imageURL.standardizedFileURL.path, default: 1], rank(det)
+            )
+        }
         let grouped = Dictionary(grouping: items) { $0.detection.imageURL.standardizedFileURL.path }
         return grouped.compactMap { _, groupItems -> SportsReviewPhotoGroup? in
             guard let firstURL = groupItems.first?.detection.imageURL else { return nil }
             let sortedItems = groupItems.sorted { lhs, rhs in
-                let lr = order[lhs.reason] ?? 9
-                let rr = order[rhs.reason] ?? 9
+                let lr = rank(lhs.detection)
+                let rr = rank(rhs.detection)
                 if lr != rr { return lr < rr }
                 if lhs.detection.boundingBox.minX != rhs.detection.boundingBox.minX {
                     return lhs.detection.boundingBox.minX < rhs.detection.boundingBox.minX
@@ -426,8 +443,8 @@ final class FaceRecognitionViewModel {
             return SportsReviewPhotoGroup(imageURL: firstURL, items: sortedItems)
         }
         .sorted { lhs, rhs in
-            let lPriority = lhs.items.map { order[$0.reason] ?? 9 }.min() ?? 9
-            let rPriority = rhs.items.map { order[$0.reason] ?? 9 }.min() ?? 9
+            let lPriority = photoRank[lhs.id] ?? 1
+            let rPriority = photoRank[rhs.id] ?? 1
             if lPriority != rPriority { return lPriority < rPriority }
             let nameOrder = lhs.imageURL.lastPathComponent.localizedStandardCompare(rhs.imageURL.lastPathComponent)
             if nameOrder != .orderedSame { return nameOrder == .orderedAscending }
@@ -774,6 +791,8 @@ final class FaceRecognitionViewModel {
 
     // Cached sorted groups (invalidated when faceData changes)
     private(set) var sortedGroups: [FaceGroup] = []
+    /// Confirmed jersey numbers to show inside a named player's face group (Sports lens only).
+    private var confirmedNumbersByGroupID: [UUID: [NumberDetection]] = [:]
     private(set) var namedGroups: [FaceGroup] = []
     private(set) var unnamedGroups: [FaceGroup] = []
 
@@ -918,6 +937,7 @@ final class FaceRecognitionViewModel {
             faceLookup = [:]
             groupLookup = [:]
             facesByImageURL = [:]
+            confirmedNumbersByGroupID = [:]
             return
         }
 
@@ -1006,6 +1026,60 @@ final class FaceRecognitionViewModel {
             for face in faces {
                 faceLookup[face.id] = face
                 facesByImageURL[face.imageURL, default: []].append(face)
+            }
+        }
+
+        confirmedNumbersByGroupID = activeLens == .sports
+            ? Self.confirmedNumbersByGroup(
+                groups: named,
+                visibleFaces: (faceData?.faces ?? []).filter { visibleFaceIDs.contains($0.id) },
+                detections: faceData?.numberDetections ?? []
+            )
+            : [:]
+    }
+
+    /// Places confirmed jersey numbers with the face group of the same player, for photos where
+    /// that player has no visible face — so a group shows every photo the person is tagged in,
+    /// once. Display only: the numbers never become group members, so face matching is unaffected.
+    nonisolated static func confirmedNumbersByGroup(
+        groups: [FaceGroup],
+        visibleFaces: [DetectedFace],
+        detections: [NumberDetection]
+    ) -> [UUID: [NumberDetection]] {
+        func key(_ name: String?) -> String {
+            (name ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        }
+        let confirmed = detections.filter { $0.effectiveClaimState == .confirmed && !key($0.resolvedPlayerName).isEmpty }
+        guard !confirmed.isEmpty else { return [:] }
+
+        // A player split over several groups gets the numbers once, on the largest of them.
+        var targetByName: [String: FaceGroup] = [:]
+        var nameByGroupID: [UUID: String] = [:]
+        for group in groups where !group.isExcludedFromPersonShown {
+            let name = key(group.name)
+            guard !name.isEmpty else { continue }
+            nameByGroupID[group.id] = name
+            if let current = targetByName[name], current.faceIDs.count >= group.faceIDs.count { continue }
+            targetByName[name] = group
+        }
+
+        var coveredPhotos: [String: Set<String>] = [:]
+        for face in visibleFaces {
+            guard let groupID = face.groupID, let name = nameByGroupID[groupID] else { continue }
+            coveredPhotos[name, default: []].insert(face.imageURL.standardizedFileURL.path)
+        }
+
+        var result: [UUID: [NumberDetection]] = [:]
+        for detection in confirmed.sorted(by: { $0.numberConfidence > $1.numberConfidence }) {
+            let name = key(detection.resolvedPlayerName)
+            guard let group = targetByName[name],
+                  coveredPhotos[name, default: []].insert(detection.imageURL.standardizedFileURL.path).inserted
+            else { continue }
+            result[group.id, default: []].append(detection)
+        }
+        return result.mapValues { numbers in
+            numbers.sorted {
+                $0.imageURL.lastPathComponent.localizedStandardCompare($1.imageURL.lastPathComponent) == .orderedAscending
             }
         }
     }
@@ -5281,6 +5355,11 @@ final class FaceRecognitionViewModel {
         // Use lookup dictionary for O(1) access per face instead of O(n).
         // Apply the live sharpness filter so blurry faces are hidden everywhere faces are shown.
         return group.faceIDs.compactMap { faceLookup[$0] }.filter(isVisibleByQuality)
+    }
+
+    /// Confirmed jersey numbers shown after the faces in `group`; see `confirmedNumbersByGroup`.
+    func confirmedNumbers(in group: FaceGroup) -> [NumberDetection] {
+        confirmedNumbersByGroupID[group.id] ?? []
     }
 
     /// Whether a face passes the live "minimum sharpness" filter. Faces with no capture-quality

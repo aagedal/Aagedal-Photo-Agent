@@ -39,6 +39,7 @@ final class FaceGroupCollectionController: NSViewController, NSCollectionViewDel
     private struct GroupState: Equatable {
         let name: String?
         let faceCount: Int
+        let numberIDs: [UUID]
         let representativeFaceID: UUID
     }
 
@@ -277,7 +278,7 @@ final class FaceGroupCollectionController: NSViewController, NSCollectionViewDel
         let newStates = Dictionary(uniqueKeysWithValues: groups.map { g in
             // Use the VISIBLE face count (after the live sharpness filter) so cards reconfigure
             // when the slider hides/shows faces, not just when the underlying group changes.
-            (g.id, GroupState(name: g.name, faceCount: viewModel.faces(in: g).count, representativeFaceID: g.representativeFaceID))
+            (g.id, GroupState(name: g.name, faceCount: viewModel.faces(in: g).count, numberIDs: viewModel.confirmedNumbers(in: g).map(\.id), representativeFaceID: g.representativeFaceID))
         })
 
         // Find changed groups (property changes requiring reconfigure).
@@ -298,7 +299,8 @@ final class FaceGroupCollectionController: NSViewController, NSCollectionViewDel
             if let old = lastGroupStates[group.id],
                old != newStates[group.id] {
                 if let activeCard = editingCardsByGroupID[group.id] {
-                    if old.faceCount != newStates[group.id]?.faceCount {
+                    if old.faceCount != newStates[group.id]?.faceCount
+                        || old.numberIDs.count != newStates[group.id]?.numberIDs.count {
                         inPlaceHeightChanged = true
                     }
                     var cardCallbacks = self.callbacks
@@ -348,7 +350,9 @@ final class FaceGroupCollectionController: NSViewController, NSCollectionViewDel
             return 120
         }
         let isUnmatched = groupID == FaceRecognitionViewModel.unmatchedGroupID
-        let faceCount = viewModel.group(byID: groupID).map { viewModel.faces(in: $0).count } ?? 0
+        let faceCount = viewModel.group(byID: groupID).map {
+            viewModel.faces(in: $0).count + viewModel.confirmedNumbers(in: $0).count
+        } ?? 0
         // Unmatched group is always expanded.
         let isExpanded = isUnmatched || expandedGroupIDs.contains(groupID)
         return FaceGroupCardView.computeHeight(
