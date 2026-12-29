@@ -258,9 +258,7 @@ struct ProvenanceTextView: NSViewRepresentable {
                replacementString == " ",
                affectedCharRange.length == 0,
                isMentionPopoverActive,
-               let active = activeMentionQuery,
                let match = mentionState.highlightedMatch,
-               (!active.query.isEmpty || mentionState.hasManuallyMovedSelection),
                let drawingView = textView as? ProvenanceDrawingNSTextView {
                 confirmMention(match, action: .space, in: drawingView)
                 return false
