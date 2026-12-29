@@ -2050,7 +2050,7 @@ struct FolderMissionPeopleQuickEditorPopover: View {
                     Image(systemName: "sportscourt")
                         .font(.caption2)
                         .foregroundStyle(.secondary)
-                    Text("\(rosterPeople.count) players from this folder’s Match Roster are also prioritized automatically.")
+                    Text("\(rosterPeople.count) people from this folder’s Match Roster are also prioritized automatically.")
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                 }

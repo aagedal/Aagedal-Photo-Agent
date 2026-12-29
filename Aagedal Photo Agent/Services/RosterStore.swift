@@ -290,6 +290,7 @@ actor RosterLibraryPersistenceService {
                 sport: team.sport,
                 taggingKey: team.effectiveTaggingKey,
                 roster: team.roster,
+                staff: team.staff,
                 createdAt: team.createdAt,
                 updatedAt: team.updatedAt
             )
@@ -368,6 +369,8 @@ actor RosterLibraryPersistenceService {
             sport: updatedTeam.sport ?? existing.sport,
             taggingKey: updatedTeam.effectiveTaggingKey ?? existing.effectiveTaggingKey,
             roster: mergedRoster,
+            // MCP proposals can't edit staff, so the stored list always wins.
+            staff: existing.staff,
             createdAt: existing.createdAt,
             updatedAt: now()
         )

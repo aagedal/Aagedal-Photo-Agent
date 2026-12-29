@@ -552,9 +552,9 @@ struct MetadataPanel: View {
                         }
                     }
                     if hasHeader, !prioritizedFolderSlots.isEmpty {
-                        let visibleLimit = isPriorityExpandedForMention ? 24 : 12
+                        let visibleSlots = FolderPrioritizedSlot.visible(prioritizedFolderSlots, limit: isPriorityExpandedForMention ? 24 : 12)
                         MissionFlowChipLayout(spacing: isPriorityExpandedForMention ? 6 : 4) {
-                            ForEach(prioritizedFolderSlots.prefix(visibleLimit)) { slot in
+                            ForEach(visibleSlots) { slot in
                                 let person = slot.person
                                 let isAlreadyAdded = existingNormalized.contains(ApprovedListService.normalize(person.name))
                                 let isExactCodeMatch = isPriorityExpandedForMention && slot.matchesCodeExactly(mentionQueryText)

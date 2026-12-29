@@ -117,8 +117,17 @@ enum RosterPDFExporter {
         draw(subtitle, font: subFont, color: subtle,
              in: CGRect(x: titleX, y: subY, width: width - (titleX - margin), height: subHeight))
 
+        // Coaches and staff on one line, when the team has any.
+        var headerBottom = subY
+        let staff = team.effectiveStaff.map { "\($0.displayRole): \($0.trimmedName)" }.joined(separator: "  ·  ")
+        if !staff.isEmpty {
+            headerBottom = subY - 4 - subHeight
+            draw(staff, font: subFont, color: subtle,
+                 in: CGRect(x: titleX, y: headerBottom, width: width - (titleX - margin), height: subHeight))
+        }
+
         // Divider under the header.
-        let lineY = subY - 14
+        let lineY = headerBottom - 14
         let line = NSBezierPath()
         line.move(to: CGPoint(x: margin, y: lineY))
         line.line(to: CGPoint(x: margin + width, y: lineY))

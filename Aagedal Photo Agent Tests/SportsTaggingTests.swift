@@ -1037,4 +1037,198 @@ struct SportsReviewQueueGroupingTests {
         // Flat queue used by keyboard navigation matches grouped order so IMG_001's detections stay consecutive.
         #expect(model.sportsReviewItems.map(\.detection.number) == [7, 12, 9, 5])
     }
+
+    @Test("rosterMatches resolves 0, 1, or 2 players by jersey number and quick-assigns face groups")
+    func rosterMatchesAndQuickAssign() {
+        let folder = URL(fileURLWithPath: "/synthetic-quick-assign")
+        let homeTeam = Team(
+            name: "Norway",
+            primaryColor: TeamKitColor(r: 0.8, g: 0.1, b: 0.1),
+            sport: .handball,
+            roster: [
+                RosterPlayer(number: 29, playerName: "Kristine Breistøl"),
+                RosterPlayer(number: 9, playerName: "Nora Mørk"),
+            ]
+        )
+        let awayTeam = Team(
+            name: "France",
+            primaryColor: TeamKitColor(r: 0.1, g: 0.1, b: 0.8),
+            sport: .handball,
+            roster: [
+                RosterPlayer(number: 9, playerName: "Laura Flippes"),
+                RosterPlayer(number: 15, playerName: "Estelle Nze Minko"),
+            ]
+        )
+
+        let groupID = UUID()
+        let faceID = UUID()
+        let face = DetectedFace(
+            id: faceID,
+            imageURL: folder.appendingPathComponent("IMG_001.JPG"),
+            faceRect: CGRect(x: 0.2, y: 0.2, width: 0.2, height: 0.2),
+            featurePrintData: Data(),
+            groupID: groupID,
+            detectedAt: Date(),
+            jerseyNumber: 29
+        )
+        let group = FaceGroup(id: groupID, name: nil, representativeFaceID: faceID, faceIDs: [faceID])
+
+        let model = FaceRecognitionViewModel(
+            readService: SwiftExifReadService(),
+            writeEngine: SwiftExifWriteEngine()
+        )
+        model.faceData = FolderFaceData(
+            folderURL: folder,
+            faces: [face],
+            groups: [group],
+            lastScanDate: Date(),
+            scanComplete: true,
+            activeLens: .sports
+        )
+        model.matchRoster = MatchRoster(
+            folderURL: folder,
+            homeTeamID: homeTeam.id,
+            awayTeamID: awayTeam.id,
+            homeTeamSnapshot: homeTeam,
+            awayTeamSnapshot: awayTeam,
+            mode: .team
+        )
+
+        // Single home match (#29)
+        let singleHome = model.rosterMatches(forNumber: 29)
+        #expect(singleHome.count == 1)
+        #expect(singleHome[0].side == .home)
+        #expect(singleHome[0].teamName == "Norway")
+        #expect(singleHome[0].playerName == "Kristine Breistøl")
+
+        // Single away match (#15)
+        let singleAway = model.rosterMatches(forNumber: 15)
+        #expect(singleAway.count == 1)
+        #expect(singleAway[0].side == .away)
+        #expect(singleAway[0].teamName == "France")
+        #expect(singleAway[0].playerName == "Estelle Nze Minko")
+
+        // Shared number on both teams (#9)
+        let bothTeams = model.rosterMatches(forNumber: 9)
+        #expect(bothTeams.count == 2)
+        #expect(bothTeams.map(\.side) == [.home, .away])
+        #expect(bothTeams.map(\.playerName) == ["Nora Mørk", "Laura Flippes"])
+
+        // Missing number (#88)
+        #expect(model.rosterMatches(forNumber: 88).isEmpty)
+
+        // Quick-assigning #29 names the group without leaking the number into group.name
+        let assigned = model.nameGroup(groupID, fromNumber: 29, side: singleHome[0].side)
+        #expect(assigned)
+        #expect(model.faceData?.groups.first(where: { $0.id == groupID })?.name == "Kristine Breistøl")
+
+        // Event mode uses startlist only (even if a stale away snapshot exists)
+        model.matchRoster = MatchRoster(
+            folderURL: folder,
+            homeTeamID: homeTeam.id,
+            awayTeamID: awayTeam.id,
+            homeTeamSnapshot: homeTeam,
+            awayTeamSnapshot: awayTeam,
+            mode: .event
+        )
+        let eventMatches = model.rosterMatches(forNumber: 9)
+        #expect(eventMatches.count == 1)
+        #expect(eventMatches[0].side == nil)
+        #expect(eventMatches[0].playerName == "Nora Mørk")
+        let eventAssigned = model.nameGroup(groupID, fromNumber: 9, side: eventMatches[0].side)
+        #expect(eventAssigned)
+        #expect(model.faceData?.groups.first(where: { $0.id == groupID })?.name == "Nora Mørk")
+    }
+
+    @Test("Switching team keeps the number, stays suggested, and survives re-resolution by colour")
+    func switchTeamIsSticky() {
+        let folder = URL(fileURLWithPath: "/synthetic-switch-team")
+        let red = TeamKitColor(r: 0.9, g: 0.1, b: 0.1)
+        let blue = TeamKitColor(r: 0.1, g: 0.1, b: 0.9)
+        let home = Team(name: "Norway", primaryColor: red, roster: [
+            RosterPlayer(number: 9, playerName: "Nora Mørk"),
+            RosterPlayer(number: 29, playerName: "Kristine Breistøl"),
+        ])
+        let away = Team(name: "France", primaryColor: blue, roster: [
+            RosterPlayer(number: 9, playerName: "Laura Flippes"),
+        ])
+        var shared = NumberDetection(
+            imageURL: folder.appendingPathComponent("A.JPG"), number: 9, numberConfidence: 1,
+            boundingBox: CGRect(x: 0.4, y: 0.4, width: 0.1, height: 0.1),
+            jerseyColorRGB: red.colorRGB
+        )
+        shared.teamSide = .home
+        shared.resolvedPlayerName = "Nora Mørk"
+        var homeOnly = shared
+        homeOnly = NumberDetection(imageURL: shared.imageURL, number: 29, numberConfidence: 1,
+                                   boundingBox: shared.boundingBox, teamSide: .home)
+
+        let model = FaceRecognitionViewModel(
+            readService: SwiftExifReadService(),
+            writeEngine: SwiftExifWriteEngine()
+        )
+        var data = FolderFaceData(folderURL: folder, faces: [], groups: [], lastScanDate: Date(),
+                                  scanComplete: true, activeLens: .sports)
+        data.numberDetections = [shared, homeOnly]
+        model.faceData = data
+        let match = MatchRoster(folderURL: folder, homeTeamID: home.id, awayTeamID: away.id,
+                                homeTeamSnapshot: home, awayTeamSnapshot: away, mode: .team)
+        model.matchRoster = match
+
+        #expect(model.otherTeamMatch(for: shared)?.playerName == "Laura Flippes")
+        #expect(model.otherTeamMatch(for: homeOnly) == nil)
+        #expect(!model.switchTeam(forNumberDetection: homeOnly.id))
+
+        #expect(model.switchTeam(forNumberDetection: shared.id))
+        let switched = model.faceData?.numberDetections?.first { $0.id == shared.id }
+        #expect(switched?.number == 9)
+        #expect(switched?.resolvedPlayerName == "Laura Flippes")
+        #expect(switched?.effectiveClaimState == .suggested)
+
+        // The sampled colour still says "home"; the hand-picked side must win.
+        let resolved = FaceRecognitionViewModel.reconcileNumberClaims(
+            faces: [], groups: [], existing: model.faceData?.numberDetections ?? [],
+            resolver: PlayerResolver(), match: match,
+            sideForColor: { _ in .home }, displayName: { $0.playerName }
+        )
+        #expect(resolved.numbers.first { $0.id == shared.id }?.resolvedPlayerName == "Laura Flippes")
+
+        // Switching again returns to the original player.
+        #expect(model.switchTeam(forNumberDetection: shared.id))
+        #expect(model.faceData?.numberDetections?.first { $0.id == shared.id }?.resolvedPlayerName == "Nora Mørk")
+    }
+
+    @Test("Team staff round-trips, survives sharing, and follows players in the priority slots")
+    func teamStaff() throws {
+        let kit = TeamKitColor(r: 0.9, g: 0.1, b: 0.1)
+        let home = Team(name: "Norway", primaryColor: kit, taggingKey: "no",
+                        roster: [RosterPlayer(number: 9, playerName: "Nora Mørk")],
+                        staff: [TeamStaffMember(name: "Test Trainer", role: "Head coach"),
+                                TeamStaffMember(name: "  ")])
+        // "ht" makes this team's player #1 "ht1", which must not be taken by the home coach.
+        let away = Team(name: "France", primaryColor: kit, taggingKey: "ht",
+                        roster: [RosterPlayer(number: 1, playerName: "Laura Glauser")])
+
+        let decoded = try JSONDecoder().decode(Team.self, from: JSONEncoder().encode(home))
+        #expect(decoded.effectiveStaff.map(\.name) == ["Test Trainer"])
+        let shared = try TeamLibraryBundle.decodeTeams(from: TeamLibraryBundle.exportData(for: [home]))
+        #expect(shared.first?.effectiveStaff.map(\.name) == ["Test Trainer"])
+
+        // Files written before staff existed still decode.
+        var object = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(home)) as? [String: Any])
+        object.removeValue(forKey: "staff")
+        let legacy = try JSONDecoder().decode(Team.self, from: JSONSerialization.data(withJSONObject: object))
+        #expect(legacy.effectiveStaff.isEmpty)
+        let merged = TeamLibraryBundle.prepareImport([legacy], existing: [home], strategy: .updateExistingPreservingFaces)
+        #expect(merged.first?.effectiveStaff.map(\.name) == ["Test Trainer"])
+
+        let match = MatchRoster(folderURL: URL(fileURLWithPath: "/synthetic-staff"),
+                                homeTeamSnapshot: home, awayTeamSnapshot: away, mode: .team)
+        let slots = FolderPrioritizedPeopleMerger.slots(missionPeople: [], matchRoster: match)
+        #expect(slots.map(\.person.name) == ["Nora Mørk", "Laura Glauser", "Test Trainer"])
+        let coach = try #require(slots.last)
+        #expect(coach.isStaff)
+        #expect(coach.shortcutCodes == ["3", "not1"])
+        #expect(coach.person.role == "Head coach Norway")
+    }
 }

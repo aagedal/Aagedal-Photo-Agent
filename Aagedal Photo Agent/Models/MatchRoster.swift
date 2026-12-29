@@ -125,4 +125,23 @@ nonisolated struct MatchRoster: Codable, Sendable {
         }
         return result
     }
+
+    /// Coaches and staff (home then away) with their `@` mention tags: the team prefix, `t`, and a
+    /// 1-based position, e.g. `ht1` or `vgt1`. A code that would shadow a player's tag is dropped.
+    func taggedStaff() -> [(member: TeamStaffMember, side: TeamSide, teamName: String, primaryTag: String?, allCodes: [String])] {
+        var result: [(member: TeamStaffMember, side: TeamSide, teamName: String, primaryTag: String?, allCodes: [String])] = []
+        var usedCodes = Set(taggedPlayers().flatMap(\.allCodes))
+        let sides: [TeamSide] = effectiveMode == .event ? [.home] : [.home, .away]
+        for side in sides {
+            guard let team = team(for: side) else { continue }
+            let teamName = team.name.trimmingCharacters(in: .whitespacesAndNewlines)
+            let fallbackPrefix = effectiveMode == .event ? "b" : (side == .home ? "h" : "a")
+            let prefixes = [team.effectiveTaggingKey, fallbackPrefix].compactMap { $0 }
+            for (index, member) in team.effectiveStaff.enumerated() {
+                let codes = prefixes.map { "\($0)t\(index + 1)" }.filter { usedCodes.insert($0).inserted }
+                result.append((member, side, teamName, codes.first, codes))
+            }
+        }
+        return result
+    }
 }

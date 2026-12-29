@@ -438,6 +438,7 @@ private struct TeamEditorView: View {
         let secondary: TeamKitColor?
         let goalkeeper: TeamKitColor?
         let roster: [RosterPlayer]
+        let staff: [TeamStaffMember]
     }
 
     @State private var loadedTeamID: UUID
@@ -451,6 +452,7 @@ private struct TeamEditorView: View {
     @State private var hasGoalkeeper: Bool
     @State private var goalkeeper: Color
     @State private var roster: [RosterPlayer]
+    @State private var staff: [TeamStaffMember]
     @State private var baselineSnapshot: EditorSnapshot
     @State private var isDirty = false
     @State private var activeFacePickerPlayerID: UUID?
@@ -493,6 +495,7 @@ private struct TeamEditorView: View {
         _hasGoalkeeper = State(initialValue: initialHasGoalkeeper)
         _goalkeeper = State(initialValue: initialGoalkeeper)
         _roster = State(initialValue: initialRoster)
+        _staff = State(initialValue: team.effectiveStaff)
         _baselineSnapshot = State(initialValue: EditorSnapshot(
             id: team.id,
             name: team.name,
@@ -501,7 +504,8 @@ private struct TeamEditorView: View {
             primary: initialPrimary.teamKitColor,
             secondary: initialHasSecondary ? initialSecondary.teamKitColor : nil,
             goalkeeper: initialHasGoalkeeper ? initialGoalkeeper.teamKitColor : nil,
-            roster: initialRoster
+            roster: initialRoster,
+            staff: team.effectiveStaff
         ))
     }
 
@@ -589,6 +593,20 @@ private struct TeamEditorView: View {
             } header: {
                 Text("Roster (\(roster.count))")
             }
+
+            Section {
+                ForEach($staff) { $member in
+                    staffRow(member: $member)
+                }
+                Button {
+                    staff.append(TeamStaffMember(
+                        name: "",
+                        role: staff.isEmpty ? TeamStaffMember.headCoachRole : TeamStaffMember.defaultRole
+                    ))
+                } label: { Label("Add coach or staff", systemImage: "plus") }
+            } header: {
+                Text("Coaches & Staff (\(staff.count))")
+            }
         }
         .formStyle(.grouped)
         .onChange(of: team.id) { _, _ in
@@ -607,6 +625,7 @@ private struct TeamEditorView: View {
         .onChange(of: hasGoalkeeper) { markDirtyAndScheduleSave() }
         .onChange(of: goalkeeper) { markDirtyAndScheduleSave() }
         .onChange(of: roster) { markDirtyAndScheduleSave() }
+        .onChange(of: staff) { markDirtyAndScheduleSave() }
         .onDisappear {
             saveTask?.cancel()
             exportTask?.cancel()
@@ -721,6 +740,30 @@ private struct TeamEditorView: View {
         }
     }
 
+    private func staffRow(member: Binding<TeamStaffMember>) -> some View {
+        let memberID = member.wrappedValue.id
+        return HStack(spacing: 10) {
+            TextField("Name", text: member.name, prompt: Text("Name"))
+                .labelsHidden()
+                .textFieldStyle(.roundedBorder)
+                .frame(maxWidth: .infinity)
+            TextField("Role", text: member.role, prompt: Text(TeamStaffMember.defaultRole))
+                .labelsHidden()
+                .textFieldStyle(.roundedBorder)
+                .frame(width: 160)
+            Button {
+                staff.removeAll { $0.id == memberID }
+            } label: {
+                Image(systemName: "minus.circle.fill")
+                    .foregroundStyle(.red)
+            }
+            .buttonStyle(.plain)
+            .frame(width: Self.removeColumnWidth)
+            .accessibilityLabel("Remove \(member.wrappedValue.trimmedName.isEmpty ? "staff member" : member.wrappedValue.trimmedName)")
+            .help("Remove from staff")
+        }
+    }
+
     private var pasteSheet: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("Paste one player per line, e.g. \"9 Berg\" or \"9, Berg\".")
@@ -754,7 +797,8 @@ private struct TeamEditorView: View {
             primary: primary.teamKitColor,
             secondary: hasSecondary ? secondary.teamKitColor : nil,
             goalkeeper: hasGoalkeeper ? goalkeeper.teamKitColor : nil,
-            roster: roster
+            roster: roster,
+            staff: staff
         )
     }
 
@@ -779,6 +823,7 @@ private struct TeamEditorView: View {
             && current.secondaryColor == incomingSecondary
             && current.goalkeeperColor == incomingGoalkeeper
             && current.roster == incomingRoster
+            && current.effectiveStaff == updatedTeam.effectiveStaff
         guard !persistedMatches else { return }
         loadFields(from: updatedTeam)
     }
@@ -805,6 +850,7 @@ private struct TeamEditorView: View {
         hasGoalkeeper = nextHasGoalkeeper
         goalkeeper = nextGoalkeeper
         roster = nextRoster
+        staff = nextTeam.effectiveStaff
         baselineSnapshot = EditorSnapshot(
             id: nextTeam.id,
             name: nextTeam.name,
@@ -813,7 +859,8 @@ private struct TeamEditorView: View {
             primary: nextPrimary.teamKitColor,
             secondary: nextHasSecondary ? nextSecondary.teamKitColor : nil,
             goalkeeper: nextHasGoalkeeper ? nextGoalkeeper.teamKitColor : nil,
-            roster: nextRoster
+            roster: nextRoster,
+            staff: nextTeam.effectiveStaff
         )
         isDirty = false
     }
@@ -897,6 +944,7 @@ private struct TeamEditorView: View {
             sport: sport,
             taggingKey: Team.sanitizedTaggingKey(taggingKey),
             roster: cleaned,
+            staff: staff.filter { !$0.trimmedName.isEmpty },
             createdAt: createdAt,
             updatedAt: Date()
         )

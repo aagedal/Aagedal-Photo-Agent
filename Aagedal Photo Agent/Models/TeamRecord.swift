@@ -26,6 +26,30 @@ nonisolated struct RosterPlayer: Codable, Identifiable, Sendable, Hashable {
     }
 }
 
+/// A coach, trainer, or other named person on a team sheet who wears no jersey number.
+nonisolated struct TeamStaffMember: Codable, Identifiable, Sendable, Hashable {
+    static let headCoachRole = "Head coach"
+    static let defaultRole = "Coach"
+
+    let id: UUID
+    var name: String
+    var role: String
+
+    init(id: UUID = UUID(), name: String, role: String = TeamStaffMember.defaultRole) {
+        self.id = id
+        self.name = name
+        self.role = role
+    }
+
+    var trimmedName: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    /// The role, defaulting blank values to "Coach".
+    var displayRole: String {
+        let trimmed = role.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? Self.defaultRole : trimmed
+    }
+}
+
 /// A configured team kit colour (sRGB, components 0...1).
 nonisolated struct TeamKitColor: Codable, Sendable, Equatable, Hashable {
     var r: Double
@@ -104,6 +128,9 @@ nonisolated struct Team: Codable, Equatable, Identifiable, Sendable {
     /// Requires 2–4 ASCII letters so it never overlaps single-letter `h`/`a` (home/away) or `f` (face).
     var taggingKey: String?
     var roster: [RosterPlayer]
+    /// Coaches, trainers and other staff. Optional for backwards compatibility with team files
+    /// written before staff existed; read through `effectiveStaff`.
+    var staff: [TeamStaffMember]?
     var createdAt: Date
     var updatedAt: Date
 
@@ -116,6 +143,7 @@ nonisolated struct Team: Codable, Equatable, Identifiable, Sendable {
         sport: TeamSport? = nil,
         taggingKey: String? = nil,
         roster: [RosterPlayer] = [],
+        staff: [TeamStaffMember]? = nil,
         createdAt: Date = Date(),
         updatedAt: Date = Date()
     ) {
@@ -127,12 +155,18 @@ nonisolated struct Team: Codable, Equatable, Identifiable, Sendable {
         self.sport = sport
         self.taggingKey = Self.sanitizedTaggingKey(taggingKey)
         self.roster = roster
+        self.staff = staff?.isEmpty == true ? nil : staff
         self.createdAt = createdAt
         self.updatedAt = updatedAt
     }
 
     /// The sport, defaulting legacy (un-set) teams to `.other`.
     var effectiveSport: TeamSport { sport ?? .other }
+
+    /// Named staff in display order; blank rows are dropped.
+    var effectiveStaff: [TeamStaffMember] {
+        (staff ?? []).filter { !$0.trimmedName.isEmpty }
+    }
 
     /// Sanitized custom tagging key (2–4 lowercase ASCII letters), or `nil` when unset/invalid.
     var effectiveTaggingKey: String? {

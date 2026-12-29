@@ -48,6 +48,21 @@ nonisolated struct InlineMatchTeamDraft: Equatable, Sendable {
     var taggingKey: String = ""
     var primaryColor: TeamKitColor = TeamKitColor(r: 0.2, g: 0.4, b: 0.9)
     var rosterText: String = ""
+    /// Comma-separated coach names; the first becomes head coach.
+    var staffText: String = ""
+
+    var parsedStaff: [TeamStaffMember] {
+        staffText.split(whereSeparator: { $0 == "," || $0.isNewline })
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
+            .enumerated()
+            .map { index, name in
+                TeamStaffMember(
+                    name: name,
+                    role: index == 0 ? TeamStaffMember.headCoachRole : TeamStaffMember.defaultRole
+                )
+            }
+    }
 
     var trimmedName: String {
         name.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -78,6 +93,7 @@ nonisolated struct InlineMatchTeamDraft: Equatable, Sendable {
             sport: sport,
             taggingKey: Team.sanitizedTaggingKey(taggingKey),
             roster: parsedRoster,
+            staff: parsedStaff,
             createdAt: now,
             updatedAt: now
         )
@@ -549,6 +565,22 @@ struct MatchSetupView: View {
                 }
                 .frame(minHeight: 110, maxHeight: 220)
             }
+
+            if !team.effectiveStaff.isEmpty {
+                Divider()
+                ForEach(team.effectiveStaff) { member in
+                    HStack(spacing: 6) {
+                        Text(member.trimmedName)
+                            .font(.caption)
+                            .lineLimit(1)
+                        Spacer(minLength: 4)
+                        Text(member.displayRole)
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                }
+            }
         }
     }
 
@@ -686,6 +718,18 @@ struct MatchSetupView: View {
                             .padding(.vertical, 6)
                             .allowsHitTesting(false)
                     }
+                }
+            }
+
+            if slot != .event {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Coaches (optional, comma-separated)")
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(.secondary)
+                    TextField("Coaches", text: $draft.staffText, prompt: Text("Head coach, assistant coach"))
+                        .labelsHidden()
+                        .textFieldStyle(.roundedBorder)
+                        .disabled(isSavingInlineTeam)
                 }
             }
 

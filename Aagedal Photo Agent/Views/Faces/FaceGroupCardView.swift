@@ -168,6 +168,128 @@ final class FaceThumbnailSubview: NSView {
     }
 }
 
+// MARK: - Jersey Number Quick-Assign Badge Button
+
+/// Compact rounded pill button displaying `#<number>` in a face group card header.
+/// Shows an accent highlight when clicking can quick-assign a matching roster player.
+private final class NumberBadgeButton: NSButton {
+
+    private var badgeText = ""
+    private var isActionable = false
+    private var isHovered = false
+    private var hoverTrackingArea: NSTrackingArea?
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        wantsLayer = true
+        isBordered = false
+        bezelStyle = .inline
+        alignment = .center
+        setButtonType(.momentaryChange)
+        (cell as? NSButtonCell)?.highlightsBy = []
+        layer?.cornerRadius = 5
+        layer?.borderWidth = 1
+        updateAppearance()
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError()
+    }
+
+    func configure(number: Int, actionable: Bool) {
+        badgeText = "#\(number)"
+        isActionable = actionable
+        updateAppearance()
+        invalidateIntrinsicContentSize()
+    }
+
+    func resetHoverState() {
+        guard isHovered else { return }
+        isHovered = false
+        updateAppearance()
+    }
+
+    override var intrinsicContentSize: NSSize {
+        let base = super.intrinsicContentSize
+        return NSSize(width: ceil(base.width) + 10, height: 20)
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let hoverTrackingArea {
+            removeTrackingArea(hoverTrackingArea)
+        }
+        let area = NSTrackingArea(
+            rect: .zero,
+            options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
+            owner: self,
+            userInfo: nil
+        )
+        addTrackingArea(area)
+        hoverTrackingArea = area
+    }
+
+    override func resetCursorRects() {
+        super.resetCursorRects()
+        addCursorRect(bounds, cursor: .pointingHand)
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        super.mouseEntered(with: event)
+        isHovered = true
+        updateAppearance()
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        super.mouseExited(with: event)
+        isHovered = false
+        updateAppearance()
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        updateAppearance()
+    }
+
+    private func updateAppearance() {
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            let textColor: NSColor
+            let bgColor: NSColor
+            let borderColor: NSColor
+
+            if isActionable {
+                textColor = .labelColor
+                bgColor = NSColor.controlAccentColor.withAlphaComponent(isHovered ? 0.30 : 0.18)
+                borderColor = NSColor.controlAccentColor.withAlphaComponent(isHovered ? 0.75 : 0.45)
+            } else {
+                textColor = isHovered ? .labelColor : .secondaryLabelColor
+                bgColor = NSColor.secondaryLabelColor.withAlphaComponent(isHovered ? 0.22 : 0.12)
+                borderColor = NSColor.secondaryLabelColor.withAlphaComponent(isHovered ? 0.38 : 0.20)
+            }
+
+            layer?.backgroundColor = bgColor.cgColor
+            layer?.borderColor = borderColor.cgColor
+
+            let paragraph = NSMutableParagraphStyle()
+            paragraph.alignment = .center
+            attributedTitle = NSAttributedString(
+                string: badgeText,
+                attributes: [
+                    .font: NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .semibold),
+                    .foregroundColor: textColor,
+                    .paragraphStyle: paragraph,
+                ]
+            )
+        }
+    }
+}
+
+private struct NumberQuickAssignChoice {
+    let number: Int
+    let side: TeamSide?
+}
+
 // MARK: - Face Group Card View
 
 final class FaceGroupCardView: NSView {
@@ -188,11 +310,15 @@ final class FaceGroupCardView: NSView {
 
     // MARK: - Header views
 
+    private let numberBadgeButton = NumberBadgeButton()
     private let nameLabel = NSTextField(labelWithString: "")
     private let nameEditor = FaceGroupNameTextField()
     private let countBadge = NSView()
     private let countLabel = NSTextField(labelWithString: "")
     private let menuButton = NSButton()
+    private var nameLabelLeadingToCard: NSLayoutConstraint?
+    private var nameLabelLeadingToNumber: NSLayoutConstraint?
+    private var currentNumber: Int?
 
     private var isAddingToKnownPeople = false
     private var isEditingName = false
@@ -270,6 +396,14 @@ final class FaceGroupCardView: NSView {
     }
 
     private func setupHeader() {
+        numberBadgeButton.isHidden = true
+        numberBadgeButton.target = self
+        numberBadgeButton.action = #selector(handleNumberBadgeClick(_:))
+        numberBadgeButton.translatesAutoresizingMaskIntoConstraints = false
+        numberBadgeButton.setContentHuggingPriority(.required, for: .horizontal)
+        numberBadgeButton.setContentCompressionResistancePriority(.required, for: .horizontal)
+        addSubview(numberBadgeButton)
+
         nameLabel.font = .systemFont(ofSize: 13, weight: .semibold)
         nameLabel.textColor = .secondaryLabelColor
         nameLabel.lineBreakMode = .byTruncatingTail
@@ -306,8 +440,17 @@ final class FaceGroupCardView: NSView {
         menuButton.translatesAutoresizingMaskIntoConstraints = false
         addSubview(menuButton)
 
+        let leadingToCard = nameLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12)
+        let leadingToNumber = nameLabel.leadingAnchor.constraint(equalTo: numberBadgeButton.trailingAnchor, constant: 6)
+        nameLabelLeadingToCard = leadingToCard
+        nameLabelLeadingToNumber = leadingToNumber
+
         NSLayoutConstraint.activate([
-            nameLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
+            numberBadgeButton.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
+            numberBadgeButton.centerYAnchor.constraint(equalTo: nameLabel.centerYAnchor),
+            numberBadgeButton.heightAnchor.constraint(equalToConstant: 20),
+
+            leadingToCard,
             nameLabel.topAnchor.constraint(equalTo: topAnchor, constant: 10),
             nameLabel.heightAnchor.constraint(equalToConstant: 20),
 
@@ -449,10 +592,12 @@ final class FaceGroupCardView: NSView {
         // Header
         let isUnmatched = group.id == FaceRecognitionViewModel.unmatchedGroupID
         let name = isUnmatched ? "Unmatched Faces" : (group.name ?? "Unnamed")
-        // Prefix the player's jersey number in sports mode (display only — the number is
-        // never folded into group.name, so it can't leak into Person Shown metadata).
+        // Show the player's jersey number as a clickable quick-assign pill in sports mode
+        // (display only — the number is never folded into group.name, so it can't leak into Person Shown).
         let number = isUnmatched ? nil : viewModel.groupNumber(group.id)
-        nameLabel.stringValue = number.map { "#\($0)  \(name)" } ?? name
+        currentNumber = number
+        updateNumberBadge(number: number, group: group, viewModel: viewModel)
+        nameLabel.stringValue = name
         nameLabel.textColor = isUnmatched ? .tertiaryLabelColor : (group.name != nil ? .labelColor : .secondaryLabelColor)
         nameLabel.font = .systemFont(ofSize: 13, weight: .semibold)
 
@@ -602,12 +747,18 @@ final class FaceGroupCardView: NSView {
     override func prepareForReuse() {
         groupID = nil
         currentGroup = nil
+        currentNumber = nil
         viewModel = nil
         selectionState = nil
         isHighlighted = false
         mouseDownPoint = nil
         mouseDownFaceID = nil
         mouseDownClickCount = 0
+
+        numberBadgeButton.isHidden = true
+        numberBadgeButton.resetHoverState()
+        nameLabelLeadingToNumber?.isActive = false
+        nameLabelLeadingToCard?.isActive = true
 
         for sub in faceSubviews {
             sub.prepareForReuse()
@@ -847,6 +998,7 @@ final class FaceGroupCardView: NSView {
         guard !isEditingName, let group = currentGroup else { return }
         isEditingName = true
         nameEditor.stringValue = group.name ?? ""
+        numberBadgeButton.isHidden = true
         nameLabel.isHidden = true
         countBadge.isHidden = true
         nameEditor.isHidden = false
@@ -875,6 +1027,7 @@ final class FaceGroupCardView: NSView {
         isEditingName = false
         nameEditor.stopObservingCandidates()
         nameEditor.dismissSuggestions()
+        numberBadgeButton.isHidden = (currentNumber == nil)
         nameLabel.isHidden = false
         countBadge.isHidden = false
         nameEditor.isHidden = true
@@ -894,6 +1047,134 @@ final class FaceGroupCardView: NSView {
         if let groupID, !trimmed.isEmpty {
             viewModel?.nameGroup(groupID, name: trimmed)
         }
+    }
+
+    // MARK: - Jersey Number Quick-Assign
+
+    private func updateNumberBadge(number: Int?, group: FaceGroup, viewModel: FaceRecognitionViewModel) {
+        guard let number else {
+            numberBadgeButton.isHidden = true
+            numberBadgeButton.resetHoverState()
+            nameLabelLeadingToNumber?.isActive = false
+            nameLabelLeadingToCard?.isActive = true
+            return
+        }
+
+        let matches = viewModel.rosterMatches(forNumber: number)
+        let isUnnamed = group.name?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true
+        let isActionable = isUnnamed && !matches.isEmpty
+        numberBadgeButton.configure(number: number, actionable: isActionable)
+        numberBadgeButton.isHidden = isEditingName
+        nameLabelLeadingToCard?.isActive = false
+        nameLabelLeadingToNumber?.isActive = true
+
+        let isTeamMode = viewModel.matchRoster?.effectiveMode == .team
+        if isUnnamed {
+            if matches.count == 1 {
+                let match = matches[0]
+                let teamSuffix = isTeamMode ? " (\(match.teamName))" : ""
+                numberBadgeButton.toolTip = "Click to assign #\(number) \(match.playerName)\(teamSuffix) (Option-click for options)"
+                numberBadgeButton.setAccessibilityLabel("Quick assign #\(number) \(match.playerName)")
+            } else if matches.count > 1 {
+                numberBadgeButton.toolTip = "Click to choose player for #\(number)"
+                numberBadgeButton.setAccessibilityLabel("Choose player for #\(number)")
+            } else if viewModel.matchRoster?.isReady == true {
+                numberBadgeButton.toolTip = "#\(number) is not on the current team sheet — click for options"
+                numberBadgeButton.setAccessibilityLabel("Jersey number #\(number) options")
+            } else {
+                numberBadgeButton.toolTip = "No team sheet configured — click for options"
+                numberBadgeButton.setAccessibilityLabel("Jersey number #\(number) options")
+            }
+        } else {
+            if matches.isEmpty {
+                numberBadgeButton.toolTip = "Click to change or clear jersey number #\(number)"
+            } else {
+                numberBadgeButton.toolTip = "Click to assign a player with #\(number) or change number"
+            }
+            numberBadgeButton.setAccessibilityLabel("Jersey number #\(number) options")
+        }
+    }
+
+    @objc private func handleNumberBadgeClick(_ sender: NSButton) {
+        guard let groupID, let group = currentGroup, let viewModel, let number = currentNumber else { return }
+        let matches = viewModel.rosterMatches(forNumber: number)
+        let isUnnamed = group.name?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true
+        let optionPressed = NSApp.currentEvent?.modifierFlags.contains(.option) == true
+
+        // Unnamed group with a single unambiguous roster match: 1-click quick assign.
+        if isUnnamed, matches.count == 1, !optionPressed {
+            viewModel.nameGroup(groupID, fromNumber: number, side: matches[0].side)
+            return
+        }
+
+        let menu = buildNumberQuickAssignMenu(number: number, matches: matches, group: group, viewModel: viewModel)
+        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: sender.bounds.height + 2), in: sender)
+    }
+
+    private func buildNumberQuickAssignMenu(
+        number: Int,
+        matches: [FaceRecognitionViewModel.RosterNumberMatch],
+        group: FaceGroup,
+        viewModel: FaceRecognitionViewModel
+    ) -> NSMenu {
+        let menu = NSMenu()
+        let isTeamMode = viewModel.matchRoster?.effectiveMode == .team
+        let currentName = group.name?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+
+        if !matches.isEmpty {
+            for match in matches {
+                let teamSuffix = isTeamMode ? " (\(match.teamName))" : ""
+                let item = NSMenuItem(
+                    title: "Assign #\(number) \(match.playerName)\(teamSuffix)",
+                    action: #selector(menuQuickAssignNumberMatch(_:)),
+                    keyEquivalent: ""
+                )
+                item.target = self
+                item.representedObject = NumberQuickAssignChoice(number: number, side: match.side)
+                if let currentName, currentName == match.playerName.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+                    item.state = .on
+                }
+                menu.addItem(item)
+            }
+        } else {
+            let message = viewModel.matchRoster?.isReady == true
+                ? "#\(number) is not on the current team sheet"
+                : "No team sheet configured for this folder"
+            let infoItem = NSMenuItem(title: message, action: nil, keyEquivalent: "")
+            infoItem.isEnabled = false
+            menu.addItem(infoItem)
+        }
+
+        menu.addItem(NSMenuItem.separator())
+
+        if viewModel.matchRoster?.isReady == true {
+            let fromSheetItem = NSMenuItem(title: "Name from Team Sheet…", action: #selector(menuNameFromTeamSheet), keyEquivalent: "")
+            fromSheetItem.target = self
+            menu.addItem(fromSheetItem)
+        }
+
+        let changeNumberItem = NSMenuItem(title: "Change Number…", action: #selector(menuAssignNumber), keyEquivalent: "")
+        changeNumberItem.target = self
+        menu.addItem(changeNumberItem)
+
+        if group.manualNumber != nil {
+            let clearItem = NSMenuItem(title: "Clear Manual Number", action: #selector(menuClearManualNumber), keyEquivalent: "")
+            clearItem.target = self
+            menu.addItem(clearItem)
+        }
+
+        return menu
+    }
+
+    @objc private func menuQuickAssignNumberMatch(_ sender: NSMenuItem) {
+        guard let groupID,
+              let choice = sender.representedObject as? NumberQuickAssignChoice else { return }
+        viewModel?.nameGroup(groupID, fromNumber: choice.number, side: choice.side)
+    }
+
+    @objc private func menuClearManualNumber() {
+        guard let groupID else { return }
+        viewModel?.setManualNumber(nil, forGroup: groupID)
     }
 
     // MARK: - Key Art
@@ -953,6 +1234,28 @@ final class FaceGroupCardView: NSView {
             let fromSheetItem = NSMenuItem(title: "Name from Team Sheet…", action: #selector(menuNameFromTeamSheet), keyEquivalent: "")
             fromSheetItem.target = self
             menu.addItem(fromSheetItem)
+        }
+
+        // Coaches and staff wear no number, so they're picked by name from the match's teams.
+        if let staff = viewModel?.matchRoster?.taggedStaff(), !staff.isEmpty {
+            let staffItem = NSMenuItem(title: "Name as Coach / Staff", action: nil, keyEquivalent: "")
+            let staffMenu = NSMenu()
+            for entry in staff {
+                let detail = entry.teamName.isEmpty
+                    ? entry.member.displayRole
+                    : "\(entry.member.displayRole), \(entry.teamName)"
+                let item = NSMenuItem(
+                    title: "\(entry.member.trimmedName) (\(detail))",
+                    action: #selector(menuNameAsStaff(_:)),
+                    keyEquivalent: ""
+                )
+                item.target = self
+                item.representedObject = entry.member.trimmedName
+                item.state = group.name == entry.member.trimmedName ? .on : .off
+                staffMenu.addItem(item)
+            }
+            staffItem.submenu = staffMenu
+            menu.addItem(staffItem)
         }
 
         // Sports lens: hand-assign the jersey number when OCR missed it and there's no
@@ -1024,6 +1327,11 @@ final class FaceGroupCardView: NSView {
         guard let groupID else { return }
         endEditing()
         viewModel?.resetGroupName(groupID)
+    }
+
+    @objc private func menuNameAsStaff(_ sender: NSMenuItem) {
+        guard let groupID, let name = sender.representedObject as? String else { return }
+        viewModel?.nameGroup(groupID, name: name)
     }
 
     @objc private func menuNameFromTeamSheet() {

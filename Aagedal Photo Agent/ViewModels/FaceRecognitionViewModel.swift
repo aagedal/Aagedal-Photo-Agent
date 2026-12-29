@@ -3373,6 +3373,9 @@ final class FaceRecognitionViewModel {
     func setMatchTeams(homeTeamID: UUID?, awayTeamID: UUID?, folderURL: URL) async -> Bool {
         var roster = matchRoster ?? MatchRoster(folderURL: folderURL)
         roster.folderURL = folderURL
+        if roster.effectiveMode != .team || roster.homeTeamID != homeTeamID || roster.awayTeamID != awayTeamID {
+            clearManualTeamSides()
+        }
         roster.mode = .team
         roster.homeTeamID = homeTeamID
         roster.awayTeamID = awayTeamID
@@ -3391,6 +3394,7 @@ final class FaceRecognitionViewModel {
     func setEventStartlist(teamID: UUID?, folderURL: URL) async -> Bool {
         var roster = matchRoster ?? MatchRoster(folderURL: folderURL)
         roster.folderURL = folderURL
+        clearManualTeamSides()
         roster.mode = .event
         roster.homeTeamID = teamID
         roster.awayTeamID = nil
@@ -3481,6 +3485,13 @@ final class FaceRecognitionViewModel {
             }
         }
 
+        // A hand-picked side outranks the sampled colour for the attached face too.
+        for detection in data.numberDetections ?? [] {
+            guard let side = detection.manualTeamSide, let faceID = detection.associatedFaceID,
+                  let index = data.faces.firstIndex(where: { $0.id == faceID }) else { continue }
+            data.faces[index].teamSide = side
+        }
+
         let result = Self.reconcileNumberClaims(
             faces: data.faces,
             groups: data.groups,
@@ -3537,7 +3548,11 @@ final class FaceRecognitionViewModel {
         // 2. Side + resolve + reconcile sticky state.
         var ambiguous: [NumberDetection] = []
         for i in numbers.indices {
-            if let c = numbers[i].jerseyColorRGB { numbers[i].teamSide = sideForColor(c) }
+            if let manual = numbers[i].manualTeamSide, match.effectiveMode == .team {
+                numbers[i].teamSide = manual
+            } else if let c = numbers[i].jerseyColorRGB {
+                numbers[i].teamSide = sideForColor(c)
+            }
             let previousName = numbers[i].resolvedPlayerName
             let previousState = numbers[i].effectiveClaimState
 
@@ -3605,11 +3620,57 @@ final class FaceRecognitionViewModel {
         return player.playerName
     }
 
+    /// A roster entry matching a jersey/bib number on the active match roster,
+    /// used to quick-assign a face group directly from its `#<number>` badge.
+    struct RosterNumberMatch: Identifiable, Equatable, Sendable {
+        let number: Int
+        let side: TeamSide?
+        let teamName: String
+        let playerName: String
+
+        var id: String {
+            "\(side?.rawValue ?? "event")-\(number)-\(playerName)"
+        }
+    }
+
+    /// All roster players wearing `number` on the current match roster (0, 1, or 2 in team mode;
+    /// 0 or 1 in event mode). Prefers each player's linked Known Person name when present.
+    func rosterMatches(forNumber number: Int) -> [RosterNumberMatch] {
+        guard let match = matchRoster else { return [] }
+        if match.effectiveMode == .event {
+            guard let startlist = match.eventStartlist,
+                  let player = startlist.player(forNumber: number) else { return [] }
+            let trimmedTeam = startlist.name.trimmingCharacters(in: .whitespacesAndNewlines)
+            return [RosterNumberMatch(
+                number: number,
+                side: nil,
+                teamName: trimmedTeam.isEmpty ? "Startlist" : trimmedTeam,
+                playerName: resolvedDisplayName(for: player)
+            )]
+        }
+
+        var matches: [RosterNumberMatch] = []
+        for side in [TeamSide.home, TeamSide.away] {
+            guard let team = match.team(for: side),
+                  let player = team.player(forNumber: number) else { continue }
+            let trimmedTeam = team.name.trimmingCharacters(in: .whitespacesAndNewlines)
+            let fallback = side == .home ? "Home" : "Away"
+            matches.append(RosterNumberMatch(
+                number: number,
+                side: side,
+                teamName: trimmedTeam.isEmpty ? fallback : trimmedTeam,
+                playerName: resolvedDisplayName(for: player)
+            ))
+        }
+        return matches
+    }
+
     /// The player name a (number, side) resolves to in the current match, for previewing the
     /// "Name from team sheet" action. `nil` if there's no match or the number is ambiguous/unknown.
     func rosterName(forNumber number: Int, side: TeamSide?) -> String? {
-        guard let match = matchRoster,
-              case .resolved(let player, _) = playerResolver.resolve(number: number, side: side, match: match)
+        guard let match = matchRoster else { return nil }
+        let effectiveSide = match.effectiveMode == .event ? .home : side
+        guard case .resolved(let player, _) = playerResolver.resolve(number: number, side: effectiveSide, match: match)
         else { return nil }
         return resolvedDisplayName(for: player)
     }
@@ -3619,8 +3680,9 @@ final class FaceRecognitionViewModel {
     /// photographer can't place by name. Records the Known-People link when the roster player has one.
     @discardableResult
     func nameGroup(_ groupID: UUID, fromNumber number: Int, side: TeamSide?) -> Bool {
-        guard let match = matchRoster,
-              case .resolved(let player, _) = playerResolver.resolve(number: number, side: side, match: match)
+        guard let match = matchRoster else { return false }
+        let effectiveSide = match.effectiveMode == .event ? .home : side
+        guard case .resolved(let player, _) = playerResolver.resolve(number: number, side: effectiveSide, match: match)
         else { return false }
         if let personID = player.knownPersonID {
             nameGroup(groupID, name: resolvedDisplayName(for: player), knownPersonID: personID)
@@ -3638,12 +3700,52 @@ final class FaceRecognitionViewModel {
         guard var data = faceData, let match = matchRoster, var detections = data.numberDetections,
               let i = detections.firstIndex(where: { $0.id == detectionID }) else { return }
         detections[i].teamSide = side
+        detections[i].manualTeamSide = side
+        if let faceID = detections[i].associatedFaceID,
+           let faceIndex = data.faces.firstIndex(where: { $0.id == faceID }) {
+            data.faces[faceIndex].teamSide = side
+        }
         if case .resolved(let player, _) = playerResolver.resolve(number: detections[i].number, side: side, match: match) {
             detections[i].resolvedPlayerName = resolvedDisplayName(for: player)
         }
         data.numberDetections = detections
         guard commitFaceEdit(data) else { return }
         ambiguousNumberDetections.removeAll { $0.id == detectionID }
+    }
+
+    /// The player wearing the same number on the *other* team — the alternative when the number was
+    /// read correctly but colour matching picked the wrong side. `nil` in event mode, when the
+    /// claim's side is still undecided, or when the other team has nobody with that number.
+    func otherTeamMatch(for detection: NumberDetection) -> RosterNumberMatch? {
+        guard let match = matchRoster, match.effectiveMode == .team else { return nil }
+        let currentSide: TeamSide
+        if let side = detection.teamSide {
+            currentSide = side
+        } else if case .resolved(_, let side) = playerResolver.resolve(number: detection.number, side: nil, match: match) {
+            currentSide = side
+        } else {
+            return nil
+        }
+        return rosterMatches(forNumber: detection.number).first { $0.side != nil && $0.side != currentSide }
+    }
+
+    /// Keep the number but move the claim to the other team's player. The claim stays suggested,
+    /// so the new name is still reviewed before anything is written.
+    @discardableResult
+    func switchTeam(forNumberDetection detectionID: UUID) -> Bool {
+        guard let detection = faceData?.numberDetections?.first(where: { $0.id == detectionID }),
+              let side = otherTeamMatch(for: detection)?.side else { return false }
+        assignSide(side, toNumberDetection: detectionID)
+        return true
+    }
+
+    /// Hand-picked sides refer to specific teams; drop them when the match-up changes.
+    private func clearManualTeamSides() {
+        guard var data = faceData, var detections = data.numberDetections,
+              detections.contains(where: { $0.manualTeamSide != nil }) else { return }
+        for index in detections.indices { detections[index].manualTeamSide = nil }
+        data.numberDetections = detections
+        commitFaceEdit(data)
     }
 
     /// Mutate a single number claim's confirmation state and persist. Confirmed claims (and only

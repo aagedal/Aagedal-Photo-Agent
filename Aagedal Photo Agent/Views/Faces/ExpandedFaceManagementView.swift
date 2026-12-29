@@ -325,7 +325,7 @@ struct ExpandedFaceManagementView: View {
                 .foregroundStyle(.secondary)
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 5) {
-                    ForEach(slots.prefix(20)) { slot in
+                    ForEach(FolderPrioritizedSlot.visible(slots, limit: 20)) { slot in
                         let isAssigned = assignedNames.contains(ApprovedListService.normalize(slot.person.name))
                         Button {
                             guard let targetGroup else { return }
@@ -824,7 +824,7 @@ private struct SportsPlayerCardView: View {
 
 /// The review queue as a dedicated right-side bar: a vertical, keyboard-drivable triage list.
 /// The active card is highlighted and shows its key hints inline — ↑↓ (or J/K) move, ⏎/Y confirm,
-/// ⌫/N reject, H/A pick a side for ambiguous numbers, O/Space open the photo. Each decision
+/// ⌫/N reject, H/A pick a side for ambiguous numbers, T switch to the other team's player, O/Space open the photo. Each decision
 /// auto-advances to the next card. Confirmed players stay in the bottom strip; this bar only holds
 /// what still needs a decision, plus numbers with no roster match ("not on a team sheet").
 private struct SportsReviewSidebar: View {
@@ -899,6 +899,7 @@ private struct SportsReviewSidebar: View {
                                     onConfirm: { confirm(item) },
                                     onReject: { reject(item) },
                                     onAssign: { side in assign(side, to: item) },
+                                    onSwitchTeam: { switchTeam(item) },
                                     onEndNumberEdit: restoreSidebarKeyboardFocus
                                 )
                                 .id(item.id)
@@ -914,6 +915,7 @@ private struct SportsReviewSidebar: View {
                                     onConfirm: { confirm($0) },
                                     onReject: { reject($0) },
                                     onAssign: { side, item in assign(side, to: item) },
+                                    onSwitchTeam: { switchTeam($0) },
                                     onEndNumberEdit: restoreSidebarKeyboardFocus
                                 )
                             }
@@ -1086,6 +1088,13 @@ private struct SportsReviewSidebar: View {
         focusedID = next
     }
 
+    /// Stays on the same card: the new name still needs a confirm.
+    private func switchTeam(_ item: FaceRecognitionViewModel.SportsReviewItem) {
+        viewModel.switchTeam(forNumberDetection: item.detection.id)
+        focusedID = item.id
+        keyboardFocused = true
+    }
+
     private func handleKey(_ press: KeyPress,
                            items: [FaceRecognitionViewModel.SportsReviewItem]) -> KeyPress.Result {
         guard editingNumberForID == nil else { return .ignored }
@@ -1117,6 +1126,7 @@ private struct SportsReviewSidebar: View {
         case "n": reject(current); return .handled
         case "h": if current.reason == .ambiguousSide { assign(.home, to: current) }; return .handled
         case "a": if current.reason == .ambiguousSide { assign(.away, to: current) }; return .handled
+        case "t": switchTeam(current); return .handled
         case "e", "c":
             editingNumberInitialText = nil
             editingNumberForID = current.id
@@ -1168,6 +1178,7 @@ private struct SportsReviewPhotoGroupCard: View {
     var onConfirm: (FaceRecognitionViewModel.SportsReviewItem) -> Void
     var onReject: (FaceRecognitionViewModel.SportsReviewItem) -> Void
     var onAssign: (TeamSide, FaceRecognitionViewModel.SportsReviewItem) -> Void
+    var onSwitchTeam: (FaceRecognitionViewModel.SportsReviewItem) -> Void
     var onEndNumberEdit: () -> Void
 
     var body: some View {
@@ -1226,6 +1237,7 @@ private struct SportsReviewPhotoGroupCard: View {
                     onConfirm: { onConfirm(item) },
                     onReject: { onReject(item) },
                     onAssign: { side in onAssign(side, item) },
+                    onSwitchTeam: { onSwitchTeam(item) },
                     onEndNumberEdit: onEndNumberEdit
                 )
                 .id(item.id)
@@ -1257,6 +1269,7 @@ private struct SportsReviewSidebarRow: View {
     var onConfirm: () -> Void
     var onReject: () -> Void
     var onAssign: (TeamSide) -> Void
+    var onSwitchTeam: () -> Void
     var onEndNumberEdit: () -> Void = {}
     @State private var hovering = false
 
@@ -1327,6 +1340,24 @@ private struct SportsReviewSidebarRow: View {
                 }
             }
 
+            let otherTeam = item.reason == .ambiguousSide ? nil : viewModel.otherTeamMatch(for: item.detection)
+            if isActive, let otherTeam {
+                Button(action: onSwitchTeam) {
+                    HStack(spacing: 4) {
+                        Image(systemName: "arrow.left.arrow.right")
+                        Text("\(otherTeam.teamName): \(otherTeam.playerName)")
+                            .font(.caption)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                        KeyCap("T")
+                    }
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .help("Right number, wrong team? Switch to #\(item.detection.number) \(otherTeam.playerName) (\(otherTeam.teamName))")
+                .accessibilityLabel("Switch team to \(otherTeam.teamName), \(otherTeam.playerName)")
+            }
+
             HStack(spacing: 6) {
                 if item.reason == .ambiguousSide {
                     actionButton(title: "Home", systemImage: nil, key: "H", prominent: false) { onAssign(.home) }
@@ -1336,6 +1367,15 @@ private struct SportsReviewSidebarRow: View {
                     actionButton(title: nil, systemImage: "xmark", key: "N", prominent: false, action: onReject)
                         .accessibilityLabel("Reject jersey match")
                         .help("Reject this jersey number match")
+                    if !isActive, let otherTeam {
+                        Button(action: onSwitchTeam) {
+                            Image(systemName: "arrow.left.arrow.right")
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                        .help("Switch to #\(item.detection.number) \(otherTeam.playerName) (\(otherTeam.teamName))")
+                        .accessibilityLabel("Switch team to \(otherTeam.teamName), \(otherTeam.playerName)")
+                    }
                 }
                 Spacer(minLength: 0)
                 NumberCorrectionButton(
@@ -1398,8 +1438,25 @@ private struct NameFromTeamSheetView: View {
     let groupID: UUID
     @Environment(\.dismiss) private var dismiss
 
-    @State private var numberText = ""
-    @State private var side: TeamSide = .home
+    @State private var numberText: String
+    @State private var side: TeamSide
+
+    init(viewModel: FaceRecognitionViewModel, groupID: UUID) {
+        self.viewModel = viewModel
+        self.groupID = groupID
+        if let existing = viewModel.groupNumber(groupID) {
+            _numberText = State(initialValue: "\(existing)")
+            let matches = viewModel.rosterMatches(forNumber: existing)
+            if matches.count == 1, let matchSide = matches[0].side {
+                _side = State(initialValue: matchSide)
+            } else {
+                _side = State(initialValue: .home)
+            }
+        } else {
+            _numberText = State(initialValue: "")
+            _side = State(initialValue: .home)
+        }
+    }
 
     private var isEvent: Bool { viewModel.matchRoster?.effectiveMode == .event }
     private var number: Int? {
@@ -1657,6 +1714,20 @@ private struct SportsUnmatchedCard: View {
             }
             .frame(maxWidth: 120, alignment: .leading)
             Spacer(minLength: 0)
+            // The number can be on the other team's sheet when kit colours were misread.
+            let switchable = detections.compactMap { det in
+                viewModel.otherTeamMatch(for: det).map { (id: det.id, match: $0) }
+            }
+            if let other = switchable.first?.match {
+                Button {
+                    for entry in switchable { viewModel.switchTeam(forNumberDetection: entry.id) }
+                } label: {
+                    Image(systemName: "arrow.left.arrow.right")
+                }
+                .controlSize(.small)
+                .help("Switch to #\(number) \(other.playerName) (\(other.teamName)) and review")
+                .accessibilityLabel("Switch team to \(other.teamName), \(other.playerName)")
+            }
             NumberCorrectionButton(current: number) { newNumber in
                 for det in detections { viewModel.correctNumber(det.id, to: newNumber) }
             }

@@ -576,6 +576,7 @@ nonisolated struct MCPTeamLibrary: Sendable {
             sport: patch.sport ?? existing.effectiveSport,
             taggingKey: existing.effectiveTaggingKey,
             roster: finalRoster,
+            staff: existing.staff,
             createdAt: existing.createdAt,
             updatedAt: Date()
         )
@@ -1131,6 +1132,7 @@ nonisolated struct MCPTeamReviewQueue: Sendable {
                 sport: team.effectiveSport,
                 taggingKey: team.effectiveTaggingKey,
                 roster: team.roster.map { RosterPlayer(id: $0.id, number: $0.number, playerName: $0.playerName, knownPersonID: nil) },
+                staff: team.staff,
                 createdAt: team.createdAt,
                 updatedAt: team.updatedAt
             )

@@ -60,6 +60,10 @@ nonisolated struct NumberDetection: Codable, Identifiable, Sendable {
     /// Team assignment, filled in after colour clustering. `nil` until resolved.
     var teamSide: TeamSide?
 
+    /// A side the photographer picked by hand (side choice or "switch team"). Wins over the
+    /// colour-derived side whenever claims are re-resolved. Optional for backwards compatibility.
+    var manualTeamSide: TeamSide?
+
     /// The detected face this number was attached to, or `nil` for a standalone
     /// (back-turned) detection.
     var associatedFaceID: UUID?

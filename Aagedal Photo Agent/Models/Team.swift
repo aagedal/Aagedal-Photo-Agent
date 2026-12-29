@@ -162,6 +162,7 @@ nonisolated struct TeamLibraryBundle: Codable, Sendable {
             sport: team.effectiveSport,
             taggingKey: team.effectiveTaggingKey,
             roster: portableRoster,
+            staff: team.staff,
             createdAt: team.createdAt,
             updatedAt: team.updatedAt
         )
@@ -254,6 +255,7 @@ nonisolated struct TeamLibraryBundle: Codable, Sendable {
                     sport: clean.effectiveSport,
                     taggingKey: clean.effectiveTaggingKey,
                     roster: clean.roster,
+                    staff: clean.staff,
                     createdAt: clean.createdAt,
                     updatedAt: now
                 )
@@ -272,6 +274,7 @@ nonisolated struct TeamLibraryBundle: Codable, Sendable {
                         sport: clean.effectiveSport,
                         taggingKey: clean.effectiveTaggingKey ?? match.effectiveTaggingKey,
                         roster: mergedRoster,
+                        staff: clean.staff ?? match.staff,
                         createdAt: match.createdAt,
                         updatedAt: now
                     )
@@ -293,6 +296,7 @@ nonisolated struct TeamLibraryBundle: Codable, Sendable {
                         sport: clean.effectiveSport,
                         taggingKey: clean.effectiveTaggingKey,
                         roster: clean.roster,
+                        staff: clean.staff,
                         createdAt: clean.createdAt,
                         updatedAt: now
                     )
@@ -314,6 +318,7 @@ nonisolated struct TeamLibraryBundle: Codable, Sendable {
                     sport: clean.effectiveSport,
                     taggingKey: clean.effectiveTaggingKey,
                     roster: copyRoster,
+                    staff: clean.staff,
                     createdAt: needsNewID ? now : clean.createdAt,
                     updatedAt: now
                 )
