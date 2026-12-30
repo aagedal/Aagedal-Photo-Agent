@@ -30,6 +30,12 @@ struct FaceReviewSidebar: View {
     @State private var namingItemID: String?
     @State private var cursorPushed = false
     @FocusState private var keyboardFocused: Bool
+    /// The height of the list of questions, and of the active card, to keep the card in view.
+    @State private var listHeight: CGFloat = 0
+    @State private var activeCardHeight: CGFloat = 0
+    /// Bumped whenever the active card changes size: when it grows into its large layout, and
+    /// when its pictures arrive.
+    @State private var activeCardResizes = 0
 
     private var widthRange: ClosedRange<Double> { isExpanded ? 560...1400 : 280...540 }
 
@@ -72,7 +78,10 @@ struct FaceReviewSidebar: View {
             }
             .onChange(of: focusedID) { _, id in
                 if namingItemID != id { namingItemID = nil }
-                if keyboardFocused { revealFocusedGroup() }
+                // Not while someone works in the grid, where a question moving on because its
+                // group changed shouldn't scroll the grid away. The queue's own focus flag can
+                // be stale after typing a name, so it isn't asked.
+                if selectionState.keyboardArea != .faces { revealFocusedGroup() }
             }
             .onChange(of: targetGroupID, initial: true) { _, groupID in
                 selectionState.reviewTargetGroupID = groupID
@@ -150,17 +159,20 @@ struct FaceReviewSidebar: View {
                                 }
                             )
                             .id(item.id)
+                            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
+                                guard item.id == focusedID else { return }
+                                activeCardHeight = height
+                                activeCardResizes &+= 1
+                            }
                         }
                     }
                     .padding(8)
                 }
-                .onChange(of: focusedID) { _, id in
-                    guard let id else { return }
-                    DispatchQueue.main.async {
-                        guard focusedID == id else { return }
-                        withAnimation(.easeOut(duration: 0.15)) { proxy.scrollTo(id, anchor: .center) }
-                    }
-                }
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { listHeight = $0 }
+                .onChange(of: focusedID) { _, id in scrollToActiveCard(proxy, id: id) }
+                // The card grows after it becomes active, and again when its pictures load, so
+                // a scroll worked out for its old size can leave part of it out of view.
+                .onChange(of: activeCardResizes) { _, _ in scrollToActiveCard(proxy, id: focusedID) }
             }
             if !items.isEmpty { legend.opacity(keyboardFocused ? 1 : 0.45) }
         }
@@ -287,6 +299,18 @@ struct FaceReviewSidebar: View {
     private func undoLast() {
         viewModel.undoLastFaceReviewStep()
         keyboardFocused = true
+        revealFocusedGroup()
+    }
+
+    /// Shows the whole active card: centred when it fits, else from its top, where the faces
+    /// and the question are.
+    private func scrollToActiveCard(_ proxy: ScrollViewProxy, id: String?) {
+        guard let id else { return }
+        DispatchQueue.main.async {
+            guard focusedID == id else { return }
+            let anchor: UnitPoint = activeCardHeight + 24 > listHeight ? .top : .center
+            withAnimation(.easeOut(duration: 0.15)) { proxy.scrollTo(id, anchor: anchor) }
+        }
     }
 
     private func startNaming(_ item: FaceRecognitionViewModel.FaceReviewItem) {
@@ -295,8 +319,10 @@ struct FaceReviewSidebar: View {
         namingItemID = item.id
     }
 
-    /// The name field had the keyboard; give it back once the field is gone.
+    /// The name field had the keyboard; give it back once the field is gone. The field stops
+    /// editing first, so the queue's focus flag doesn't end up out of step with the keyboard.
     private func refocusQueue() {
+        NSApp.keyWindow?.makeFirstResponder(nil)
         keyboardFocused = false
         DispatchQueue.main.async { keyboardFocused = true }
     }

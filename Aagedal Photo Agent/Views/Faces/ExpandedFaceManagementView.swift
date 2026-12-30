@@ -1082,7 +1082,8 @@ private struct SportsReviewSidebar: View {
                 if focused { revealFocusedGroup() }
             }
             .onChange(of: focusedID) { _, _ in
-                if keyboardFocused { revealFocusedGroup() }
+                // Not while someone works in the grid (see FaceReviewSidebar).
+                if selectionState.keyboardArea != .faces { revealFocusedGroup() }
             }
             .onChange(of: focusedGroupID, initial: true) { _, groupID in
                 selectionState.reviewTargetGroupID = groupID

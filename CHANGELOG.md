@@ -53,6 +53,7 @@ All notable user-visible changes are documented here. Signed, notarized DMGs are
 - The face review queue can name a face or group as you answer: press E or click "Name…" and type the name, with the same suggestions as on a group card. A face in an unnamed group stays there and the group gets the name; a name another group already has moves the face there, or merges the group into it; a new name gives the face a group of its own.
 - Moving through the face or jersey review queue scrolls the face groups on the left to the group the question is about, and marks that group with a yellow outline: the group a Yes puts the face in, merges it into or names.
 - While you type a name in the face review queue, the arrow keys move through the name suggestions instead of to the next question.
+- The active card in the face review queue now stays fully in view as you move up and down the queue. Before, it could end up partly scrolled out after growing into its large layout. Cards taller than the queue are shown from the top.
 
 ## 3.0.0-rc.2 — 2026-12-28
 
