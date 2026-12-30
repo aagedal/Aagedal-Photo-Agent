@@ -4280,16 +4280,26 @@ final class FaceRecognitionViewModel {
     /// read correctly but colour matching picked the wrong side. `nil` in event mode, when the
     /// claim's side is still undecided, or when the other team has nobody with that number.
     func otherTeamMatch(for detection: NumberDetection) -> RosterNumberMatch? {
-        guard let match = matchRoster, match.effectiveMode == .team else { return nil }
-        let currentSide: TeamSide
-        if let side = detection.teamSide {
-            currentSide = side
-        } else if case .resolved(_, let side) = playerResolver.resolve(number: detection.number, side: nil, match: match) {
-            currentSide = side
-        } else {
-            return nil
-        }
+        guard let currentSide = claimSide(for: detection) else { return nil }
         return rosterMatches(forNumber: detection.number).first { $0.side != nil && $0.side != currentSide }
+    }
+
+    /// The team a number claim is for, and the other team: shown on the review card so a wrong
+    /// team is easy to spot. `nil` in event mode or while the claim's side is undecided.
+    func claimTeams(for detection: NumberDetection) -> (current: Team, other: Team?)? {
+        guard let side = claimSide(for: detection), let match = matchRoster,
+              let current = match.team(for: side) else { return nil }
+        return (current, match.team(for: side == .home ? .away : .home))
+    }
+
+    /// The claim's side, or the side its number resolves to. `nil` in event mode.
+    private func claimSide(for detection: NumberDetection) -> TeamSide? {
+        guard let match = matchRoster, match.effectiveMode == .team else { return nil }
+        if let side = detection.teamSide { return side }
+        if case .resolved(_, let side) = playerResolver.resolve(number: detection.number, side: nil, match: match) {
+            return side
+        }
+        return nil
     }
 
     /// Keep the number but move the claim to the other team's player. The claim stays suggested,

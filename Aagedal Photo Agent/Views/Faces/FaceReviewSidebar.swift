@@ -770,6 +770,52 @@ private struct KnownPersonReviewThumbnail: View {
     }
 }
 
+/// A face with its surroundings, shown while the pointer rests on a face thumbnail, for a quick
+/// look at the hairline or shirt.
+struct FaceContextHoverPreview: View {
+    let imageURL: URL
+    let faceRect: CGRect
+    @State private var crop: NumberCropCache.FaceContextCrop?
+    @State private var image: NSImage?
+
+    private static let maxSize = CGSize(width: 300, height: 380)
+
+    var body: some View {
+        Group {
+            if let image, let crop {
+                let size = Self.fitted(CGSize(width: crop.image.width, height: crop.image.height))
+                Image(nsImage: image)
+                    .resizable()
+                    .frame(width: size.width, height: size.height)
+                    .overlay(alignment: .topLeading) {
+                        let box = crop.faceBox
+                        Rectangle()
+                            .strokeBorder(Color.yellow.opacity(0.8), lineWidth: 1.5)
+                            .frame(width: box.width * size.width, height: box.height * size.height)
+                            .offset(x: box.minX * size.width, y: box.minY * size.height)
+                    }
+                    .clipShape(RoundedRectangle(cornerRadius: 6))
+            } else {
+                ProgressView().controlSize(.small).frame(width: 200, height: 260)
+            }
+        }
+        .padding(6)
+        .task(id: imageURL) {
+            guard let result = await NumberCropCache.shared.faceContext(imageURL: imageURL, faceRect: faceRect)
+            else { return }
+            crop = result
+            image = NSImage(cgImage: result.image, size: NSSize(width: result.image.width, height: result.image.height))
+        }
+    }
+
+    /// Scaled up or down to fill the preview's bounds.
+    private static func fitted(_ size: CGSize) -> CGSize {
+        guard size.width > 0, size.height > 0 else { return maxSize }
+        let scale = min(maxSize.width / size.width, maxSize.height / size.height)
+        return CGSize(width: (size.width * scale).rounded(), height: (size.height * scale).rounded())
+    }
+}
+
 /// The whole photo, with the face in question boxed and the other faces in it outlined.
 struct FacePhotoContext: View {
     let viewModel: FaceRecognitionViewModel

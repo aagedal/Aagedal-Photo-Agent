@@ -1752,21 +1752,8 @@ private struct SportsReviewSidebarRow: View {
             }
 
             let otherTeam = item.reason == .ambiguousSide ? nil : viewModel.otherTeamMatch(for: item.detection)
-            if isActive, let otherTeam {
-                Button(action: onSwitchTeam) {
-                    HStack(spacing: 4) {
-                        Image(systemName: "arrow.left.arrow.right")
-                        Text("\(otherTeam.teamName): \(otherTeam.playerName)")
-                            .font(isLarge ? .body : .caption)
-                            .lineLimit(1)
-                            .truncationMode(.tail)
-                        KeyCap("T", size: keyCapSize)
-                    }
-                }
-                .buttonStyle(.bordered)
-                .controlSize(isLarge ? .large : .small)
-                .help("Right number, wrong team? Switch to #\(item.detection.number) \(otherTeam.playerName) (\(otherTeam.teamName))")
-                .accessibilityLabel("Switch team to \(otherTeam.teamName), \(otherTeam.playerName)")
+            if isActive, item.reason != .ambiguousSide, let teams = viewModel.claimTeams(for: item.detection) {
+                teamRow(current: teams.current, otherTeam: teams.other, otherPlayer: otherTeam)
             }
 
             HStack(spacing: 6) {
@@ -1809,6 +1796,53 @@ private struct SportsReviewSidebarRow: View {
                     viewModel.correctNumber(item.detection.id, to: newNumber)
                 }
             }
+        }
+    }
+
+    /// The team the number is read for, in its kit colour, and the switch to the other team's
+    /// player with the same number (T). Without such a player there is nobody to switch to, and
+    /// the row says so.
+    @ViewBuilder
+    private func teamRow(current: Team, otherTeam: Team?,
+                         otherPlayer: FaceRecognitionViewModel.RosterNumberMatch?) -> some View {
+        let font: Font = isLarge ? .body : .caption
+        let currentLabel = HStack(spacing: isLarge ? 6 : 4) {
+            Circle()
+                .fill(Color(red: current.primaryColor.r, green: current.primaryColor.g, blue: current.primaryColor.b))
+                .overlay { Circle().strokeBorder(Color.primary.opacity(0.3), lineWidth: 0.5) }
+                .frame(width: isLarge ? 12 : 9, height: isLarge ? 12 : 9)
+            Text(current.name).font(font.weight(.medium)).lineLimit(1)
+        }
+        if let otherPlayer {
+            Button(action: onSwitchTeam) {
+                HStack(spacing: isLarge ? 6 : 4) {
+                    currentLabel
+                    Image(systemName: "arrow.left.arrow.right").font(font).foregroundStyle(.secondary)
+                    Text("\(otherPlayer.teamName): \(otherPlayer.playerName)")
+                        .font(font)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                    KeyCap("T", size: keyCapSize).opacity(hasKeyboard ? 1 : 0.4)
+                }
+            }
+            .buttonStyle(.bordered)
+            .controlSize(isLarge ? .large : .small)
+            .help("Right number, wrong team? Switch to #\(item.detection.number) \(otherPlayer.playerName) (\(otherPlayer.teamName)) (T)")
+            .accessibilityLabel("Team \(current.name). Switch to \(otherPlayer.teamName), \(otherPlayer.playerName)")
+        } else {
+            HStack(spacing: isLarge ? 8 : 6) {
+                currentLabel
+                if let otherTeam {
+                    Text("\(otherTeam.name) has no #\(item.detection.number)")
+                        .font(isLarge ? .callout : .caption2)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+            }
+            .help(otherTeam.map {
+                "Read as \(current.name)'s #\(item.detection.number). Nobody on \($0.name)'s team sheet wears that number, so there is no one to switch to."
+            } ?? "Read as \(current.name)'s #\(item.detection.number).")
+            .accessibilityElement(children: .combine)
         }
     }
 

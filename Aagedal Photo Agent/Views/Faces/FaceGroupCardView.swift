@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 import os
 
 // MARK: - Flipped View Helper
@@ -951,13 +952,90 @@ final class FaceGroupCardView: NSView {
         keyArtButton.isHidden = true
         expandButton.isHidden = true
         endEditing(restoreCollectionFocus: false)
+        endHoverPreview()
 
         updateHighlightBorder()
+    }
+
+    // MARK: - Hover preview
+
+    /// Resting the pointer on a face shows it with its surroundings (hairline, shirt), for
+    /// checking whether it belongs with the others without opening the photo.
+    private var hoverTrackingArea: NSTrackingArea?
+    private var hoverCandidate: FaceThumbnailSubview?
+    private var hoverPreviewTask: Task<Void, Never>?
+    private var hoverPopover: NSPopover?
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let hoverTrackingArea { removeTrackingArea(hoverTrackingArea) }
+        let area = NSTrackingArea(
+            rect: .zero,
+            options: [.mouseEnteredAndExited, .mouseMoved, .activeInKeyWindow, .inVisibleRect],
+            owner: self,
+            userInfo: nil
+        )
+        addTrackingArea(area)
+        hoverTrackingArea = area
+    }
+
+    override func mouseMoved(with event: NSEvent) {
+        super.mouseMoved(with: event)
+        let containerPoint = faceContainer.convert(event.locationInWindow, from: nil)
+        let hovered = faceSubviews.first { !$0.isHidden && $0.faceID != nil && $0.frame.contains(containerPoint) }
+        guard hovered !== hoverCandidate else { return }
+        // Once a preview is open, moving to the next face shows its preview straight away.
+        let wasShowing = hoverPopover != nil
+        endHoverPreview()
+        guard let hovered, NSEvent.pressedMouseButtons == 0 else { return }
+        hoverCandidate = hovered
+        hoverPreviewTask = Task { @MainActor [weak self, weak hovered] in
+            if !wasShowing { try? await Task.sleep(for: .milliseconds(450)) }
+            guard !Task.isCancelled, let self, let hovered, self.hoverCandidate === hovered else { return }
+            self.showHoverPreview(for: hovered)
+        }
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        super.mouseExited(with: event)
+        endHoverPreview()
+    }
+
+    override func scrollWheel(with event: NSEvent) {
+        endHoverPreview()
+        super.scrollWheel(with: event)
+    }
+
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        if newWindow == nil { endHoverPreview() }
+        super.viewWillMove(toWindow: newWindow)
+    }
+
+    private func showHoverPreview(for thumbnail: FaceThumbnailSubview) {
+        guard let faceID = thumbnail.faceID, let face = viewModel?.face(byID: faceID),
+              window?.isKeyWindow == true, NSEvent.pressedMouseButtons == 0, !isEditingName else { return }
+        let host = NSHostingController(rootView: FaceContextHoverPreview(imageURL: face.imageURL, faceRect: face.faceRect))
+        host.sizingOptions = [.preferredContentSize]
+        let popover = NSPopover()
+        popover.behavior = .applicationDefined
+        popover.animates = false
+        popover.contentViewController = host
+        popover.show(relativeTo: thumbnail.bounds, of: thumbnail, preferredEdge: .maxX)
+        hoverPopover = popover
+    }
+
+    private func endHoverPreview() {
+        hoverPreviewTask?.cancel()
+        hoverPreviewTask = nil
+        hoverCandidate = nil
+        hoverPopover?.close()
+        hoverPopover = nil
     }
 
     // MARK: - Mouse Handling
 
     override func mouseDown(with event: NSEvent) {
+        endHoverPreview()
         let point = convert(event.locationInWindow, from: nil)
         mouseDownPoint = point
         mouseDownFaceID = nil

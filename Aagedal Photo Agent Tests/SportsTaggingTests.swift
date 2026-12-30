@@ -1298,12 +1298,16 @@ struct SportsReviewQueueGroupingTests {
         #expect(model.otherTeamMatch(for: shared)?.playerName == "Laura Flippes")
         #expect(model.otherTeamMatch(for: homeOnly) == nil)
         #expect(!model.switchTeam(forNumberDetection: homeOnly.id))
+        // The card shows the team either way, and which team has nobody to switch to.
+        #expect(model.claimTeams(for: homeOnly)?.current.name == "Norway")
+        #expect(model.claimTeams(for: homeOnly)?.other?.name == "France")
 
         #expect(model.switchTeam(forNumberDetection: shared.id))
         let switched = model.faceData?.numberDetections?.first { $0.id == shared.id }
         #expect(switched?.number == 9)
         #expect(switched?.resolvedPlayerName == "Laura Flippes")
         #expect(switched?.effectiveClaimState == .suggested)
+        #expect(switched.flatMap { model.claimTeams(for: $0)?.current.name } == "France")
 
         // The sampled colour still says "home"; the hand-picked side must win.
         let resolved = FaceRecognitionViewModel.reconcileNumberClaims(
