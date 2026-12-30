@@ -1420,14 +1420,19 @@ private struct LastReviewStepBar: View {
 /// is discoverable in place rather than hidden in a help string.
 struct KeyCap: View {
     let label: String
-    init(_ label: String) { self.label = label }
+    let size: CGFloat
+    init(_ label: String, size: CGFloat = 9) {
+        self.label = label
+        self.size = size
+    }
 
     var body: some View {
+        let corner = max(3, size / 3)
         Text(label)
-            .font(.system(size: 9, weight: .bold, design: .rounded))
-            .padding(.horizontal, 4).padding(.vertical, 1)
-            .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 3))
-            .overlay(RoundedRectangle(cornerRadius: 3).strokeBorder(.secondary.opacity(0.4), lineWidth: 0.5))
+            .font(.system(size: size, weight: .bold, design: .rounded))
+            .padding(.horizontal, max(4, size * 0.45)).padding(.vertical, max(1, size * 0.12))
+            .background(.thinMaterial, in: RoundedRectangle(cornerRadius: corner))
+            .overlay(RoundedRectangle(cornerRadius: corner).strokeBorder(.secondary.opacity(0.4), lineWidth: 0.5))
     }
 }
 
@@ -1570,6 +1575,11 @@ private struct SportsReviewSidebarRow: View {
         item.detection.isUncertainReading && item.reason != .notOnTeamSheet ? "Hard to read — check the number. " + claimText : claimText
     }
 
+    /// The active card of the expanded queue is read from further away: a big number badge and
+    /// large buttons with large key hints.
+    private var isLarge: Bool { isActive && isExpanded }
+    private var keyCapSize: CGFloat { isLarge ? 13 : 9 }
+
     private var titleText: String {
         item.reason == .notOnTeamSheet
             ? "#\(item.detection.number)"
@@ -1624,6 +1634,32 @@ private struct SportsReviewSidebarRow: View {
     /// In the expanded queue the whole frame sits beside the card, so hovering adds nothing.
     private var hoverPreview: Binding<Bool> { isExpanded ? .constant(false) : $hovering }
 
+    /// Expanded queue: the number as a big badge, with the player it would name below it.
+    private var largeTitle: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("#\(item.detection.number)")
+                .font(.system(size: 34, weight: .bold, design: .rounded).monospacedDigit())
+                .padding(.horizontal, 12)
+                .padding(.vertical, 2)
+                .background(Color.accentColor.opacity(0.18), in: RoundedRectangle(cornerRadius: 10))
+                .overlay {
+                    RoundedRectangle(cornerRadius: 10).strokeBorder(Color.accentColor.opacity(0.55), lineWidth: 1)
+                }
+                .accessibilityLabel("Number \(item.detection.number)")
+            if item.reason != .notOnTeamSheet {
+                Text(item.detection.resolvedPlayerName ?? "?")
+                    .font(.title2.weight(.semibold))
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Text(reasonText)
+                .font(.callout)
+                .foregroundStyle(item.reason == .numberOnly ? .orange : .secondary)
+                .lineLimit(3)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
     private var cardContent: some View {
         VStack(alignment: .leading, spacing: 8) {
             if isActive {
@@ -1647,15 +1683,19 @@ private struct SportsReviewSidebarRow: View {
                 }
                 .help("Detected number with surrounding context — hover for full frame, click to open the photo")
 
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(titleText)
-                        .font(.callout.weight(.semibold))
-                        .lineLimit(1)
-                    Text(reasonText)
-                        .font(.caption2)
-                        .foregroundStyle(item.reason == .numberOnly ? .orange : .secondary)
-                        .lineLimit(2)
-                        .fixedSize(horizontal: false, vertical: true)
+                if isLarge {
+                    largeTitle
+                } else {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(titleText)
+                            .font(.callout.weight(.semibold))
+                            .lineLimit(1)
+                        Text(reasonText)
+                            .font(.caption2)
+                            .foregroundStyle(item.reason == .numberOnly ? .orange : .secondary)
+                            .lineLimit(2)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                 }
             } else {
                 HStack(alignment: .top, spacing: 8) {
@@ -1699,14 +1739,14 @@ private struct SportsReviewSidebarRow: View {
                     HStack(spacing: 4) {
                         Image(systemName: "arrow.left.arrow.right")
                         Text("\(otherTeam.teamName): \(otherTeam.playerName)")
-                            .font(.caption)
+                            .font(isLarge ? .body : .caption)
                             .lineLimit(1)
                             .truncationMode(.tail)
-                        KeyCap("T")
+                        KeyCap("T", size: keyCapSize)
                     }
                 }
                 .buttonStyle(.bordered)
-                .controlSize(.small)
+                .controlSize(isLarge ? .large : .small)
                 .help("Right number, wrong team? Switch to #\(item.detection.number) \(otherTeam.playerName) (\(otherTeam.teamName))")
                 .accessibilityLabel("Switch team to \(otherTeam.teamName), \(otherTeam.playerName)")
             }
@@ -1743,6 +1783,7 @@ private struct SportsReviewSidebarRow: View {
                 NumberCorrectionButton(
                     current: item.detection.number,
                     keyHint: isActive ? (item.reason == .notOnTeamSheet ? "⏎" : "E") : nil,
+                    isLarge: isLarge,
                     externalPresented: $isEditingNumber,
                     initialText: initialNumberEditText,
                     onDismiss: onEndNumberEdit
@@ -1757,13 +1798,16 @@ private struct SportsReviewSidebarRow: View {
     private func actionButton(title: String?, systemImage: String?, key: String,
                               prominent: Bool, action: @escaping () -> Void) -> some View {
         let button = Button(action: action) {
-            HStack(spacing: 4) {
-                if let systemImage { Image(systemName: systemImage) }
-                if let title { Text(title).font(.caption) }
-                if isActive { KeyCap(key).opacity(hasKeyboard ? 1 : 0.4) }
+            HStack(spacing: isLarge ? 6 : 4) {
+                if let systemImage {
+                    Image(systemName: systemImage)
+                        .font(isLarge ? .body.weight(.semibold) : nil)
+                }
+                if let title { Text(title).font(isLarge ? .body : .caption) }
+                if isActive { KeyCap(key, size: keyCapSize).opacity(hasKeyboard ? 1 : 0.4) }
             }
         }
-        .controlSize(.small)
+        .controlSize(isLarge ? .large : .small)
 
         if prominent {
             button.buttonStyle(.borderedProminent)
@@ -2037,6 +2081,7 @@ private struct NumberContextPreview: View {
 private struct NumberCorrectionButton: View {
     let current: Int
     var keyHint: String? = nil
+    var isLarge = false
     var externalPresented: Binding<Bool>? = nil
     var initialText: String? = nil
     var onDismiss: (() -> Void)? = nil
@@ -2068,14 +2113,15 @@ private struct NumberCorrectionButton: View {
             text = "\(current)"
             isPresentedBinding.wrappedValue = true
         } label: {
-            HStack(spacing: 4) {
+            HStack(spacing: isLarge ? 6 : 4) {
                 Image(systemName: "pencil")
+                    .font(isLarge ? .body.weight(.semibold) : nil)
                 if let keyHint {
-                    KeyCap(keyHint)
+                    KeyCap(keyHint, size: isLarge ? 13 : 9)
                 }
             }
         }
-        .controlSize(.small)
+        .controlSize(isLarge ? .large : .small)
         .help(keyHint != nil ? "Correct the number (E, C, or type a digit)" : "Correct the number")
         .accessibilityLabel("Correct the number")
         .popover(isPresented: isPresentedBinding, arrowEdge: .bottom) {
