@@ -242,6 +242,67 @@ private func planar(_ degrees: Double) -> [Float] {
         // Kari was named in the same pass, Per already had a group.
         #expect(suggestion.alternatives.map(\.targetGroupID) == [kariGroup, perGroup])
     }
+
+    // MARK: Negative examples ("not this person")
+
+    private func person(_ name: String, _ degrees: [Double], not negatives: [Double]) -> KnownPeopleGroupMatcher.Person {
+        .init(id: UUID(), name: name, vectors: degrees.map(planar), negativeVectors: negatives.map(planar))
+    }
+
+    @Test func aLookAlikeTheUserRejectedIsNotOfferedAgain() {
+        // A teammate around 50° is close enough to Thale (around 0–10°) for a confident match.
+        let teammate = KnownPeopleGroupMatcher.Group(id: UUID(), faceVectors: [planar(50), planar(52), planar(54)])
+        let thale = person("Thale", [0, 5, 10])
+        #expect(KnownPeopleGroupMatcher.bestMatches(groups: [teammate], people: [thale], policy: policy)[teammate.id]?.isConfident == true)
+
+        // After "Not Thale" on one of the teammate's faces, the teammate is not offered as Thale.
+        let corrected = person("Thale", [0, 5, 10], not: [52])
+        #expect(KnownPeopleGroupMatcher.bestMatches(groups: [teammate], people: [corrected], policy: policy).isEmpty)
+    }
+
+    @Test func aFewRejectedLookingFacesOnlyDowngradeToASuggestion() throws {
+        let thale = person("Thale", [0, 5, 10], not: [52])
+        let group = KnownPeopleGroupMatcher.Group(id: UUID(), faceVectors: [planar(2), planar(4), planar(52)])
+        let match = try #require(KnownPeopleGroupMatcher.bestMatches(groups: [group], people: [thale], policy: policy)[group.id])
+        #expect(match.vetoedFaceCount == 1)
+        #expect(!match.isConfident)
+    }
+
+    @Test func negativesFarFromThePersonDoNotHurtRealMatches() throws {
+        let thale = person("Thale", [0, 5, 10], not: [52, 60])
+        let group = KnownPeopleGroupMatcher.Group(id: UUID(), faceVectors: [planar(2), planar(4), planar(6)])
+        let match = try #require(KnownPeopleGroupMatcher.bestMatches(groups: [group], people: [thale], policy: policy)[group.id])
+        #expect(match.vetoedFaceCount == 0)
+        #expect(match.isConfident)
+    }
+
+    @Test func mergedNegativesDropDuplicatesGallerySamplesAndTheOldest() {
+        let base = Date(timeIntervalSince1970: 1_000)
+        func example(_ byte: UInt8, _ seconds: Double, id: UUID = UUID()) -> KnownPersonNegativeExample {
+            .init(id: id, featurePrintData: Data([byte]), addedAt: base.addingTimeInterval(seconds))
+        }
+        let shared = example(1, 0)
+        let duplicateBytes = example(1, 5)
+        let inGallery = example(2, 10)
+        let old = example(3, 1)
+        let new = example(4, 20)
+        let merged = KnownPersonNegativeExample.merged(
+            [[shared, inGallery, old], [shared, duplicateBytes, new]],
+            excludingGalleryData: [Data([2])], limit: 2
+        )
+        #expect(merged.map(\.id) == [new.id, old.id])
+        let unlimited = KnownPersonNegativeExample.merged([[shared, inGallery, old], [shared, duplicateBytes, new]],
+                                                          excludingGalleryData: [Data([2])])
+        #expect(Set(unlimited.map(\.id)) == [shared.id, old.id, new.id])
+    }
+
+    @Test func recordsWithoutNegativesStayReadableAndKeyless() throws {
+        let person = KnownPerson(name: "Thale")
+        let data = try JSONEncoder().encode(person)
+        let json = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        #expect(json["negativeExamples"] == nil)
+        #expect(try JSONDecoder().decode(KnownPerson.self, from: data).negativeExamples == nil)
+    }
 }
 
 @Suite struct FaceClusteringRulesTests {

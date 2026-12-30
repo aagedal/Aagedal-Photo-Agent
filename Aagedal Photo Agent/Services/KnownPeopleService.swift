@@ -1699,8 +1699,17 @@ final class KnownPeopleService {
             createdAt: records.map(\.createdAt).min() ?? newest.createdAt,
             updatedAt: records.map(\.updatedAt).max() ?? newest.updatedAt,
             // Older app versions drop the note when they rewrite a record; keep any copy's.
-            personNamesLink: newest.personNamesLink ?? records.lazy.compactMap(\.personNamesLink).first
+            personNamesLink: newest.personNamesLink ?? records.lazy.compactMap(\.personNamesLink).first,
+            negativeExamples: Self.normalizedNegatives(
+                KnownPersonNegativeExample.merged(records.map { $0.negativeExamples ?? [] },
+                    excludingGalleryData: Set(merged.map(\.featurePrintData)))
+            )
         )
+    }
+
+    /// Nil instead of an empty list, so a record without negatives has no key for them.
+    nonisolated static func normalizedNegatives(_ examples: [KnownPersonNegativeExample]) -> [KnownPersonNegativeExample]? {
+        examples.isEmpty ? nil : examples
     }
 
     /// Drops embeddings whose `featurePrintData` duplicates an earlier one,
@@ -2444,6 +2453,9 @@ final class KnownPeopleService {
 
         try mutatePerson(id: personID) { person in
             person.embeddings.append(embedding)
+            // A face added to the gallery is no longer "not this person".
+            person.negativeExamples = Self.normalizedNegatives(
+                (person.negativeExamples ?? []).filter { $0.featurePrintData != embedding.featurePrintData })
             return true
         }
     }
@@ -2554,6 +2566,10 @@ final class KnownPeopleService {
             let added = embeddings.filter { !existingData.contains($0.featurePrintData) }
             guard !added.isEmpty else { return (person, true) }
             person.embeddings.append(contentsOf: added)
+            // Faces added to the gallery are no longer "not this person".
+            let addedData = Set(added.map(\.featurePrintData))
+            person.negativeExamples = Self.normalizedNegatives(
+                (person.negativeExamples ?? []).filter { !addedData.contains($0.featurePrintData) })
             person.updatedAt = Date()
             for embedding in added {
                 if let data = embeddingThumbnails[embedding.id] {
@@ -2629,6 +2645,10 @@ final class KnownPeopleService {
 
             addedEmbeddingIDs = Set(newEmbeddings.map(\.id))
             person.embeddings.append(contentsOf: newEmbeddings)
+            // Faces added to the gallery are no longer "not this person".
+            let added = Set(newEmbeddings.map(\.featurePrintData))
+            person.negativeExamples = Self.normalizedNegatives(
+                (person.negativeExamples ?? []).filter { !added.contains($0.featurePrintData) })
             return true
         }
 
@@ -2691,6 +2711,16 @@ final class KnownPeopleService {
             target.embeddings.append(contentsOf: newEmbeddings)
             target.updatedAt = Date()
         }
+        // Both people's "not this person" faces now describe the one person.
+        let mergedNegatives = Self.normalizedNegatives(KnownPersonNegativeExample.merged(
+            [target.negativeExamples ?? [], source.negativeExamples ?? []],
+            excludingGalleryData: Set(target.embeddings.map(\.featurePrintData))))
+        let negativesChanged = mergedNegatives != target.negativeExamples
+        if negativesChanged {
+            target.negativeExamples = mergedNegatives
+            target.updatedAt = Date()
+        }
+        let targetChanged = !newEmbeddings.isEmpty || negativesChanged
         // Include embeddings retained by an earlier partial merge, so retrying does not delete
         // thumbnails that the target already references.
         let keptEmbeddingIDs = Set(target.embeddings.map(\.id))
@@ -2703,7 +2733,7 @@ final class KnownPeopleService {
             embeddingThumbnailURL(for: $0.id)
         }
         reserveImportDestinations([source, target], root: root)
-        let result = await archiveService.mergePeople(target: newEmbeddings.isEmpty ? nil : target,
+        let result = await archiveService.mergePeople(target: targetChanged ? target : nil,
             targetURL: targetURL, sourceID: sourceID, sourceURL: sourceURL,
             markerURL: markerURL, thumbnailURLs: thumbnailURLs, deletionIO: Self.deletionIO)
         if result.targetWritten || result.sourceRemoved || result.markerRollbackFailed {
@@ -3371,7 +3401,8 @@ final class KnownPeopleService {
             let people = snapshot.people.map { person in
                 KnownPeopleGroupMatcher.Person(
                     id: person.id, name: person.name,
-                    vectors: Self.comparableVectors(of: person, queryProvenance: queryProvenance)
+                    vectors: Self.comparableVectors(of: person, queryProvenance: queryProvenance),
+                    negativeVectors: Self.comparableNegativeVectors(of: person, queryProvenance: queryProvenance)
                 )
             }
             return KnownPeopleGroupMatcher.bestMatches(groups: groups, people: people, policy: resolvedPolicy)
@@ -3389,6 +3420,46 @@ final class KnownPeopleService {
                 return nil
             }
             return EmbeddingCodec.decode(embedding.featurePrintData)
+        }
+    }
+
+    /// The person's "not this person" vectors that live in the same embedding space as the query.
+    /// Unlike gallery samples, a negative without provenance is never trusted.
+    nonisolated static func comparableNegativeVectors(
+        of person: KnownPerson, queryProvenance: FaceEmbeddingProvenance = .current
+    ) -> [[Float]] {
+        (person.negativeExamples ?? []).compactMap { example in
+            guard example.provenance == queryProvenance else { return nil }
+            return EmbeddingCodec.decode(example.featurePrintData)
+        }
+    }
+
+    // MARK: - Negative examples
+
+    /// Stores faces the user said are not this person. A face that is in the person's gallery
+    /// is not stored: the gallery sample is the stronger statement, and removing it is left to
+    /// the user in Known People (where such photos are flagged as possible outliers).
+    func recordNegativeExamples(_ examples: [KnownPersonNegativeExample], forPersonID personID: UUID) throws {
+        guard !examples.isEmpty else { return }
+        try mutatePerson(id: personID) { person in
+            let merged = Self.normalizedNegatives(KnownPersonNegativeExample.merged(
+                [person.negativeExamples ?? [], examples],
+                excludingGalleryData: Set(person.embeddings.map(\.featurePrintData))))
+            guard merged != person.negativeExamples else { return false }
+            person.negativeExamples = merged
+            return true
+        }
+    }
+
+    /// Forgets "not this person" faces (Known People's remove button, or undo in the review queue).
+    func removeNegativeExamples(_ exampleIDs: Set<UUID>, fromPersonID personID: UUID) throws {
+        guard !exampleIDs.isEmpty else { return }
+        try mutatePerson(id: personID) { person in
+            let before = person.negativeExamples ?? []
+            let after = before.filter { !exampleIDs.contains($0.id) }
+            guard after.count != before.count else { return false }
+            person.negativeExamples = Self.normalizedNegatives(after)
+            return true
         }
     }
 

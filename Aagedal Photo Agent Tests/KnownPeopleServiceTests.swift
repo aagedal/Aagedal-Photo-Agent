@@ -3120,6 +3120,60 @@ struct KnownPeopleServiceTests {
         #expect(merged.embeddings.map(\.id) == [e1.id, e2.id, e4.id])
     }
 
+    @Test("mergePersonRecords unions not-this-person faces and drops ones now in the gallery")
+    func samePersonMergeKeepsNegatives() {
+        let id = UUID()
+        let early = Date(timeIntervalSince1970: 1_000), late = Date(timeIntervalSince1970: 2_000)
+        let gallery = PersonEmbedding(featurePrintData: Data([5, 5, 5]))
+        let a = KnownPersonNegativeExample(featurePrintData: Data([1]))
+        let b = KnownPersonNegativeExample(featurePrintData: Data([2]))
+        let nowInGallery = KnownPersonNegativeExample(featurePrintData: Data([5, 5, 5]))
+        let older = KnownPerson(id: id, name: "Thale", embeddings: [], createdAt: early, updatedAt: early,
+                                negativeExamples: [a, nowInGallery])
+        let newer = KnownPerson(id: id, name: "Thale", embeddings: [gallery], createdAt: late, updatedAt: late,
+                                negativeExamples: [b])
+        let merged = KnownPeopleService.shared.mergePersonRecords([older, newer])
+        #expect(Set(merged.negativeExamples?.map(\.id) ?? []) == [a.id, b.id])
+
+        let none = KnownPeopleService.shared.mergePersonRecords([KnownPerson(id: id, name: "Thale")])
+        #expect(none.negativeExamples == nil)
+    }
+
+    @Test("not-this-person faces are stored, forgotten, and survive merging people")
+    func negativeExamplesRoundTrip() async throws {
+        let dir = makeTempDir()
+        defer { teardown(dir) }
+        activate(dir)
+        let service = KnownPeopleService.shared
+
+        let thale = try service.addPerson(name: "Thale", embeddings: [embedding(11)])
+        let duplicate = try service.addPerson(name: "Thale R.", embeddings: [embedding(12)])
+        let teammate = KnownPersonNegativeExample(featurePrintData: Data([40, 40, 40]), thumbnailData: Data([1, 2]),
+                                                  provenance: .current)
+        // A face in the gallery is not stored as a negative.
+        let galleryFace = KnownPersonNegativeExample(featurePrintData: embedding(11).featurePrintData)
+        try service.recordNegativeExamples([teammate, galleryFace], forPersonID: thale.id)
+        #expect(service.person(byID: thale.id)?.negativeExamples?.map(\.id) == [teammate.id])
+        #expect(service.person(byID: thale.id)?.embeddings.count == 1)
+
+        // Stored on disk, inline, in the person's own file.
+        KnownPeopleService.shared.reloadAfterStorageChange()
+        #expect(service.person(byID: thale.id)?.negativeExamples?.first?.thumbnailData == Data([1, 2]))
+
+        // Adding the face to the gallery later makes it a positive again.
+        try service.addEmbeddingsDeduped([PersonEmbedding(featurePrintData: teammate.featurePrintData)], toPersonID: thale.id)
+        #expect(service.person(byID: thale.id)?.negativeExamples == nil)
+
+        // Merging people keeps the source's negatives on the target.
+        let other = KnownPersonNegativeExample(featurePrintData: Data([41, 41, 41]))
+        try service.recordNegativeExamples([other], forPersonID: duplicate.id)
+        try await service.mergePeople(sourceID: duplicate.id, intoTargetID: thale.id)
+        #expect(service.person(byID: thale.id)?.negativeExamples?.map(\.id) == [other.id])
+
+        try service.removeNegativeExamples([other.id], fromPersonID: thale.id)
+        #expect(service.person(byID: thale.id)?.negativeExamples == nil)
+    }
+
     // MARK: - 4. Delete propagation / no resurrection
 
     @Test("removePerson tombstones the person and a peer copy can't resurrect it")

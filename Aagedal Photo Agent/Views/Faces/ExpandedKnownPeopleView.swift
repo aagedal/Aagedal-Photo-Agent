@@ -711,6 +711,14 @@ struct PersonContactCard: View {
                     .padding(.top, 8)
                     .frame(maxWidth: 400)
                 }
+
+                if !(person.negativeExamples ?? []).isEmpty {
+                    NegativeExamplesGridView(person: person) { exampleIDs in
+                        removeNegativeExamples(exampleIDs)
+                    }
+                    .padding(.top, 8)
+                    .frame(maxWidth: 400)
+                }
             }
             .frame(maxWidth: .infinity)
             .padding(.vertical, 24)
@@ -743,6 +751,14 @@ struct PersonContactCard: View {
             } catch {
                 knownPeopleViewLog.error("Failed to delete embedding: \(error.localizedDescription, privacy: .private)")
             }
+        }
+    }
+
+    private func removeNegativeExamples(_ exampleIDs: Set<UUID>) {
+        do {
+            try KnownPeopleService.shared.removeNegativeExamples(exampleIDs, fromPersonID: person.id)
+        } catch {
+            knownPeopleViewLog.error("Failed to remove not-this-person faces: \(error.localizedDescription, privacy: .private)")
         }
     }
 

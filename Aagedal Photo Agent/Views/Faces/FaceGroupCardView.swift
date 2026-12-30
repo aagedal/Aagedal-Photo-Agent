@@ -1263,6 +1263,26 @@ final class FaceGroupCardView: NSView {
             menu.addItem(confirmItem)
         }
 
+        // Not this person: the faces leave a named group (and Known People remembers them as not
+        // that person), or uncertain faces leave an unnamed one.
+        let isUnmatchedGroup = groupID == FaceRecognitionViewModel.unmatchedGroupID
+        if !isUnmatchedGroup, let group = currentGroup {
+            let name = group.name?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let targets: Set<UUID> = name.isEmpty ? doubtful : menuTargetFaceIDs(clicked: faceID)
+            if !targets.isEmpty {
+                let title: String
+                if name.isEmpty {
+                    title = targets.count > 1 ? "These \(targets.count) Are Someone Else" : "Not This Person"
+                } else {
+                    title = targets.count > 1 ? "These \(targets.count) Are Not \(name)" : "Not \(name)"
+                }
+                let rejectItem = NSMenuItem(title: title, action: #selector(faceMenuNotThisPerson(_:)), keyEquivalent: "")
+                rejectItem.representedObject = targets
+                rejectItem.target = self
+                menu.addItem(rejectItem)
+            }
+        }
+
         // Set as Key Art (only for real groups, not unmatched)
         let isUnmatched = groupID == FaceRecognitionViewModel.unmatchedGroupID
         if !isUnmatched, currentGroup?.representativeFaceID != faceID {
@@ -1388,6 +1408,12 @@ final class FaceGroupCardView: NSView {
     @objc private func faceMenuConfirmMatch(_ sender: NSMenuItem) {
         guard let faceIDs = sender.representedObject as? Set<UUID> else { return }
         viewModel?.confirmMatches(faceIDs)
+    }
+
+    @objc private func faceMenuNotThisPerson(_ sender: NSMenuItem) {
+        guard let faceIDs = sender.representedObject as? Set<UUID>, let groupID else { return }
+        viewModel?.rejectFaces(faceIDs, fromGroup: groupID)
+        selectionState?.selectedFaceIDs.subtract(faceIDs)
     }
 
     @objc private func faceMenuSetKeyArt(_ sender: NSMenuItem) {
