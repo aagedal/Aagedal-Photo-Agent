@@ -39,6 +39,9 @@ struct CleanFeedContentView: View {
         .onAppear { reloadFromSelection() }
         .onChange(of: ObjectIdentifier(browserViewModel)) { _, _ in reloadFromSelection() }
         .onChange(of: browserViewModel.firstSelectedImage?.url) { _, _ in reloadFromSelection() }
+        .onChange(of: controller.reviewPreviewURL) { _, _ in reloadFromSelection() }
+        .onChange(of: reviewPreviewImage?.cameraRawSettings) { _, _ in reloadFromSelection() }
+        .onChange(of: reviewPreviewImage?.developSettingsLoaded) { _, _ in reloadFromSelection() }
         .onChange(of: browserViewModel.firstSelectedImage?.cameraRawSettings) { _, _ in reloadFromSelection() }
         .onChange(of: browserViewModel.firstSelectedImage?.developSettingsLoaded) { _, _ in reloadFromSelection() }
         .onChange(of: browserViewModel.firstSelectedImage?.exifOrientation) { _, _ in reloadFromSelection() }
@@ -52,6 +55,18 @@ struct CleanFeedContentView: View {
         .onDisappear { cancelBrowseLoad() }
     }
 
+    /// The review queue's photo, when it is one of the browser's (its develop settings are
+    /// needed: an Anonymizer mask must never be shown unblurred).
+    private var reviewPreviewImage: ImageFile? {
+        guard let url = controller.reviewPreviewURL?.standardizedFileURL else { return nil }
+        return browserViewModel.images.first { $0.url.standardizedFileURL == url }
+    }
+
+    /// What the feed shows outside the edit workspace.
+    private var feedSourceImage: ImageFile? {
+        reviewPreviewImage ?? browserViewModel.firstSelectedImage
+    }
+
     /// Browse/cull mode: load the selected image, apply its committed edits + crop,
     /// and push the result into the controller as the feed still. No-op while the
     /// edit workspace owns the feed.
@@ -61,7 +76,7 @@ struct CleanFeedContentView: View {
         let requestID = UUID()
         loadRequestID = requestID
 
-        guard let image = browserViewModel.firstSelectedImage else {
+        guard let image = feedSourceImage else {
             loadRequestID = nil
             controller.feedImage = nil
             controller.useEditPipeline = false
@@ -104,7 +119,7 @@ struct CleanFeedContentView: View {
                   snapshot.requestID == requestID,
                   snapshot.imageURL == url,
                   snapshot.completion == .complete,
-                  browserViewModel.firstSelectedImage?.url == url,
+                  feedSourceImage?.url == url,
                   !controller.editModeActive else { return }
             controller.feedImage = snapshot.image
             // HDR when the file is natively HDR or the user enabled HDR edit mode —

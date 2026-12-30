@@ -266,7 +266,9 @@ struct ExpandedFaceManagementView: View {
                                 selectionState.requestKeyboardFocus(viewModel.sportsReviewItems.isEmpty ? .faces : .queue)
                             }
                         )
-                        Divider()
+                        if !viewModel.confirmedPlayerCards.isEmpty || selectionState.reviewNewPlayerName != nil {
+                            Divider()
+                        }
                     }
                     // Live sharpness filter — hides too-blurry faces from the set without re-scanning.
                     HStack(spacing: 8) {
@@ -736,7 +738,16 @@ struct ExpandedFaceManagementView: View {
 
             Spacer(minLength: 8)
 
+            if viewModel.activeLens == .sports {
+                matchSetupButton
+            }
+
             Menu {
+                if viewModel.activeLens == .sports, viewModel.matchRoster?.isReady == true {
+                    Button("Resolve Names") { viewModel.runSportsResolution() }
+                        .help("Resolve numbers into player names; nothing is written until you confirm each claim")
+                    Divider()
+                }
                 Button("Rescan Faces (Force Full)") {
                     guard let folderURL else { return }
                     viewModel.scanFolder(imageURLs: images.map(\.url).filter { SupportedImageFormats.isSupported(url: $0) }, folderURL: folderURL, forceFullScan: true)
@@ -776,6 +787,24 @@ struct ExpandedFaceManagementView: View {
         .padding(.horizontal)
         .padding(.vertical, 8)
         .background(.bar)
+    }
+
+    /// The match (or "Match Setup…" before there is one), opening the setup sheet.
+    @ViewBuilder
+    private var matchSetupButton: some View {
+        if let roster = viewModel.matchRoster, roster.isReady {
+            Button { showMatchSetup = true } label: {
+                Label(SportsAssistStrip.matchLabel(roster), systemImage: "sportscourt")
+                    .lineLimit(1)
+            }
+            .controlSize(.small)
+            .help("Match setup: teams, sheets and shirt colours")
+        } else {
+            Button("Match Setup…") { showMatchSetup = true }
+                .controlSize(.small)
+                .buttonStyle(.borderedProminent)
+                .help("Assign a team (or create one) to resolve jersey numbers into player names")
+        }
     }
 
     /// Counts over the lower left of the groups, like the image count in the browser.
@@ -870,7 +899,7 @@ struct SportsAssistStrip: View {
 
     /// Header label for the configured match/event: the startlist, "Home vs Away", or — when only
     /// one team is set up — just that team's name.
-    private func matchLabel(_ roster: MatchRoster) -> String {
+    static func matchLabel(_ roster: MatchRoster) -> String {
         if roster.effectiveMode == .event { return roster.eventStartlist?.name ?? "Startlist" }
         switch (roster.homeTeamSnapshot?.name, roster.awayTeamSnapshot?.name) {
         case let (home?, away?): return "\(home) vs \(away)"
@@ -882,49 +911,9 @@ struct SportsAssistStrip: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            HStack {
-                Text(FaceLens.sports.caption)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                Spacer()
-            }
-
-            // Match setup → number-to-player-name resolution.
-            HStack(spacing: 8) {
-                if let roster = viewModel.matchRoster, roster.isReady {
-                    Text(matchLabel(roster))
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                    Button("Resolve Names") {
-                        viewModel.runSportsResolution()
-                    }
-                    .controlSize(.small)
-                    .help("Resolve numbers into player names; nothing is written until you confirm each claim")
-                    Button("Match Setup…") { showMatchSetup = true }
-                        .controlSize(.small)
-                } else {
-                    Text(store.allTeams().isEmpty
-                         ? "Create a team and add it to this match to resolve jersey numbers into player names."
-                         : "Assign a team (or create a new one) to resolve jersey numbers into player names.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                    Button(store.allTeams().isEmpty ? "Set Up Match…" : "Match Setup…") {
-                        showMatchSetup = true
-                    }
-                    .controlSize(.small)
-                    .buttonStyle(.borderedProminent)
-                }
-                Spacer()
-            }
-
             // Confirmed players — the names that Apply will write.
             let cards = viewModel.confirmedPlayerCards
             if !cards.isEmpty || newPlayerName != nil {
-                Divider()
                 HStack(spacing: 6) {
                     Image(systemName: "checkmark.seal")
                         .font(.caption2)
@@ -947,7 +936,8 @@ struct SportsAssistStrip: View {
             }
         }
         .padding(.horizontal, 12)
-        .padding(.vertical, 6)
+        // Nothing to show before a player is confirmed: no empty band above the groups.
+        .padding(.vertical, viewModel.confirmedPlayerCards.isEmpty && newPlayerName == nil ? 0 : 6)
         .task(id: folderURL) {
             await store.loadIfNeeded()
             if let folderURL, viewModel.matchRoster == nil {
@@ -1159,7 +1149,14 @@ private struct SportsReviewSidebar: View {
                 keyboardFocused = false
                 DispatchQueue.main.async { keyboardFocused = true }
             }
-            .onDisappear { selectionState.queueDidClose() }
+            .onChange(of: review.first { $0.id == focusedID }?.detection.imageURL, initial: true) { _, url in
+                // The number's whole photo on the external clean feed.
+                CleanFeedController.shared.setReviewPreview(url, owner: "jerseyReview")
+            }
+            .onDisappear {
+                selectionState.queueDidClose()
+                CleanFeedController.shared.setReviewPreview(nil, owner: "jerseyReview")
+            }
         }
     }
 
@@ -2807,28 +2804,8 @@ struct SelectionActionsView: View {
     }
 
     var body: some View {
-        if let number = selectedNumber {
-            if let onOpenFullScreen {
-                Button {
-                    onOpenFullScreen(number.imageURL, number.id)
-                } label: {
-                    Label("Preview", systemImage: "eye")
-                }
-                .labelStyle(.iconOnly)
-                .help("Preview full photo with the number highlighted (Space or double-click)")
-            }
-        } else if !selectionState.selectedFaceIDs.isEmpty {
-            if let face = previewFace, let onOpenFullScreen {
-                Button {
-                    onOpenFullScreen(face.imageURL, face.id)
-                } label: {
-                    Label("Preview", systemImage: "eye")
-                }
-                .labelStyle(.iconOnly)
-                .help("Preview full photo with face highlighted (Space or double-click)")
-                .accessibilityIdentifier("faces.previewSelectedFace")
-            }
-
+        // Previewing is Space or double-click; no toolbar button for it.
+        if selectedNumber == nil, !selectionState.selectedFaceIDs.isEmpty {
             Button(role: .destructive) {
                 selectionState.isConfirmingFaceDeletion = true
             } label: {
