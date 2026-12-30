@@ -225,8 +225,9 @@ final class FaceRecognitionViewModel {
     // Known People suggestions (moderate-confidence matches requiring user confirmation)
     var knownPersonSuggestions: [KnownPersonSuggestion] = []
 
-    // Result summary from the last Known People check
-    var lastKnownPeopleCheckResult: KnownPeopleCheckResult?
+    @ObservationIgnored private var knownPeopleMatchTask: Task<Void, Never>?
+    /// Undoable face review decisions, newest last.
+    private(set) var faceReviewSteps: [FaceReviewStep] = []
 
     // Intermediate groups shown during active retained-authority scans
     var scanningGroups: [FaceGroup] = []
@@ -1133,6 +1134,7 @@ final class FaceRecognitionViewModel {
         matchRosterLoadTask?.cancel()
         missionContextLoadTask?.cancel()
         mergeSuggestionsTask?.cancel()
+        knownPeopleMatchTask?.cancel()
     }
 
     // MARK: - Cache Management
@@ -1143,7 +1145,6 @@ final class FaceRecognitionViewModel {
             knownPersonMatchByGroup.removeAll()
             mergeSuggestions.removeAll()
             knownPersonSuggestions.removeAll()
-            lastKnownPeopleCheckResult = nil
             sortedGroups = []
             namedGroups = []
             unnamedGroups = []
@@ -1164,16 +1165,23 @@ final class FaceRecognitionViewModel {
             knownPersonMatchByGroup.removeAll()
             mergeSuggestions.removeAll()
             knownPersonSuggestions.removeAll()
-            lastKnownPeopleCheckResult = nil
         } else {
             let validGroupIDs = Set(groups.map(\.id))
             let unnamedGroupIDs = Set(groups.filter { ($0.name ?? "").isEmpty }.map(\.id))
             knownPersonMatchByGroup = knownPersonMatchByGroup.filter { validGroupIDs.contains($0.key) }
-            knownPersonSuggestions.removeAll { !unnamedGroupIDs.contains($0.groupID) }
+            let groupsByID = Dictionary(groups.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+            knownPersonSuggestions = knownPersonSuggestions.compactMap { suggestion in
+                guard unnamedGroupIDs.contains(suggestion.groupID),
+                      !(groupsByID[suggestion.groupID]?.rejectedKnownPersonIDs ?? []).contains(suggestion.personID)
+                else { return nil }
+                guard let target = suggestion.targetGroupID, !validGroupIDs.contains(target) else { return suggestion }
+                var updated = suggestion
+                updated.targetGroupID = nil
+                return updated
+            }
             mergeSuggestions.removeAll {
-                !validGroupIDs.contains($0.group1ID)
-                    || !validGroupIDs.contains($0.group2ID)
-                    || $0.group1ID == $0.group2ID
+                guard let a = groupsByID[$0.group1ID], let b = groupsByID[$0.group2ID] else { return true }
+                return $0.group1ID == $0.group2ID || a.isMarkedDistinct(from: b)
             }
         }
 
@@ -3188,262 +3196,161 @@ final class FaceRecognitionViewModel {
     // MARK: - Known People Matching
 
     /// Match unnamed face groups against the Known People database.
-    /// Automatically names groups that match known people.
-    /// If multiple groups match the same known person, they are merged together.
-    /// Also records matches in knownPersonMatchByGroup for the "Replace Thumbnail" feature.
+    ///
+    /// Known People only labels groups: the best confident group for each person is named,
+    /// every other match becomes a suggestion in the face review queue. Groups are never merged
+    /// here — clustering already judged them to be different people, and a gallery match is
+    /// weaker evidence than that.
     private func applyKnownPeopleMatches() {
-        guard let data = faceData else { return }
-
-        let stats = KnownPeopleService.shared.getStatistics()
-        guard stats.peopleCount > 0 else { return }
-
-        // Batch-match all unnamed groups at once (single DB load)
-        let unnamedGroups = data.groups.filter { $0.name == nil && !$0.isExcludedFromPersonShown }
-        let facesToMatch = unnamedGroups.compactMap { group -> (id: UUID, featurePrintData: Data)? in
-            guard let face = faceLookup[group.representativeFaceID] else { return nil }
-            return (id: group.id, featurePrintData: face.featurePrintData)
-        }
-
-        let batchMatches = KnownPeopleService.shared.bestAutoMatches(facesToMatch)
-        applyKnownPeopleMatchResults(batchMatches)
-    }
-
-    private func applyKnownPeopleMatchResults(_ batchMatches: [UUID: KnownPersonMatch]) {
-        guard var data = faceData, !batchMatches.isEmpty else { return }
-
-        // Build a map: knownPersonID -> (name, [groupIDs that matched this person])
-        var matchesByPerson: [UUID: (name: String, groups: [(groupID: UUID, confidence: Float)])] = [:]
-
-        for (groupID, bestMatch) in batchMatches {
-            knownPersonMatchByGroup[groupID] = (personID: bestMatch.person.id, confidence: bestMatch.confidence)
-
-            if matchesByPerson[bestMatch.person.id] == nil {
-                matchesByPerson[bestMatch.person.id] = (name: bestMatch.person.name, groups: [])
-            }
-            matchesByPerson[bestMatch.person.id]?.groups.append((groupID: groupID, confidence: bestMatch.confidence))
-        }
-
-        // For each known person with matches, merge multiple groups and name them
-        // Index dicts are stable because removals are deferred to after the loop
-        let faceIdx = faceIndexMap(from: data)
-        let groupIdx = groupIndexMap(from: data)
-        var groupIDsToRemove: Set<UUID> = []
-
-        for (personID, personEntry) in matchesByPerson {
-            // Sort by confidence (highest first) - the best match becomes the target
-            let sorted = personEntry.groups.sorted { $0.confidence > $1.confidence }
-            guard let bestMatch = sorted.first else { continue }
-            let targetGroupID = bestMatch.groupID
-            guard let targetIndex = groupIdx[targetGroupID] else { continue }
-
-            // Name the target group
-            data.groups[targetIndex].name = personEntry.name
-            data.groups[targetIndex].knownPersonID = personID
-
-            // Merge other matching groups into the target
-            for match in sorted.dropFirst() {
-                guard let sourceIndex = groupIdx[match.groupID],
-                      sourceIndex != targetIndex else { continue }
-
-                // Move faces from source to target
-                let sourceFaceIDs = data.groups[sourceIndex].faceIDs
-                data.groups[targetIndex].faceIDs.append(contentsOf: sourceFaceIDs)
-                data.groups[targetIndex].inheritAppliedName(from: data.groups[sourceIndex])
-
-                // Update face groupIDs
-                for faceID in sourceFaceIDs {
-                    if let fi = faceIdx[faceID] {
-                        data.faces[fi].groupID = targetGroupID
-                    }
-                }
-
-                // Update match tracking to point to merged group
-                knownPersonMatchByGroup[match.groupID] = nil
-                knownPersonMatchByGroup[targetGroupID] = (personID: personID, confidence: bestMatch.confidence)
-
-                groupIDsToRemove.insert(match.groupID)
-            }
-        }
-
-        // Remove all merged source groups in one pass
-        data.groups.removeAll { groupIDsToRemove.contains($0.id) }
-
-        let savedRedirects = isScanning(folderURL: data.folderURL) && !activeScanUsesRetainedAuthority
-        var redirectPairs: [(UUID, UUID)] = []
-        if savedRedirects {
-            for (_, personEntry) in matchesByPerson {
-                let sorted = personEntry.groups.sorted { $0.confidence > $1.confidence }
-                guard let targetGroupID = sorted.first?.groupID else { continue }
-                for match in sorted.dropFirst() where groupIDsToRemove.contains(match.groupID) {
-                    redirectPairs.append((match.groupID, targetGroupID))
-                }
-            }
-        }
-
-        // Save updated data
-        if commitFaceEdit(data, reportsScanRefusal: false) {
-            for (sourceID, targetID) in redirectPairs {
-                liveScanGroupRedirects[sourceID] = targetID
-            }
+        knownPeopleMatchTask?.cancel()
+        knownPeopleMatchTask = Task { [weak self] in
+            await self?.matchKnownPeopleIntegrated()
         }
     }
 
-    /// Runs Known People matching off the main actor after scan completes, then publishes
-    /// matches only if the same folder is still displayed.
+    /// Runs Known People matching off the main actor, then publishes the result only if the same
+    /// folder is still displayed and nothing was edited meanwhile.
     private func matchKnownPeopleIntegrated() async {
         guard let data = faceData else { return }
         let expectedFolder = data.folderURL.standardizedFileURL
-        let unnamedGroups = data.groups.filter { $0.name == nil && !$0.isExcludedFromPersonShown }
-        let facesToMatch = unnamedGroups.compactMap { group -> (id: UUID, featurePrintData: Data)? in
-            guard let face = faceLookup[group.representativeFaceID] else { return nil }
-            return (id: group.id, featurePrintData: face.featurePrintData)
+        let expectedRevision = userEditRevision
+        let inputs = knownPeopleMatchInputs(for: data)
+        guard !inputs.isEmpty else {
+            knownPersonSuggestions = []
+            return
         }
-        guard !facesToMatch.isEmpty else { return }
-        let batchMatches = await KnownPeopleService.shared.bestAutoMatchesAsync(facesToMatch)
+        let matches = await KnownPeopleService.shared.groupMatchesAsync(inputs)
         guard !Task.isCancelled,
-              faceData?.folderURL.standardizedFileURL == expectedFolder else { return }
-        applyKnownPeopleMatchResults(batchMatches)
+              faceData?.folderURL.standardizedFileURL == expectedFolder,
+              userEditRevision == expectedRevision else { return }
+        applyKnownPeopleMatchResults(matches)
+    }
+
+    /// Unnamed groups with their best visible faces, best first.
+    private func knownPeopleMatchInputs(for data: FolderFaceData) -> [KnownPeopleGroupMatcher.Group] {
+        data.groups.compactMap { group -> KnownPeopleGroupMatcher.Group? in
+            guard group.name == nil, !group.isExcludedFromPersonShown else { return nil }
+            let faces = group.faceIDs.compactMap { faceLookup[$0] }
+            let visible = faces.filter(isVisibleByQuality)
+            let ranked = (visible.isEmpty ? faces : visible)
+                .sorted { ($0.qualityScore ?? 0) > ($1.qualityScore ?? 0) }
+                .prefix(KnownPeopleGroupMatcher.maxSampledFaces)
+            let vectors = ranked.compactMap { mergeFeaturePrintCache.getFeaturePrint(for: $0) }
+            guard !vectors.isEmpty else { return nil }
+            return KnownPeopleGroupMatcher.Group(
+                id: group.id, faceVectors: vectors,
+                rejectedPersonIDs: Set(group.rejectedKnownPersonIDs ?? [])
+            )
+        }
+    }
+
+    /// Groups in the folder that already stand for a known person, by link or by name.
+    private func existingGroupByKnownPerson(in data: FolderFaceData,
+                                            people: [UUID: String]) -> [UUID: UUID] {
+        var result: [UUID: UUID] = [:]
+        for group in data.groups {
+            guard let name = group.name, !name.isEmpty else { continue }
+            if let personID = group.knownPersonID, result[personID] == nil {
+                result[personID] = group.id
+            }
+        }
+        for (personID, personName) in people where result[personID] == nil {
+            if let group = data.groups.first(where: { $0.name.map { namesMatch($0, personName) } ?? false }) {
+                result[personID] = group.id
+            }
+        }
+        return result
+    }
+
+    private func applyKnownPeopleMatchResults(_ matches: [UUID: KnownPeopleGroupMatcher.Match]) {
+        guard var data = faceData else { return }
+        let people = Dictionary(matches.values.map { ($0.personID, $0.personName) },
+                                uniquingKeysWith: { first, _ in first })
+        let plan = KnownPeopleGroupMatcher.plan(
+            matches: matches,
+            existingGroupByPerson: existingGroupByKnownPerson(in: data, people: people)
+        )
+
+        // Only confident matches count as identifying the group (thumbnail replacement, roster
+        // lookups, the face check on "Add to Known People"); weaker ones are just suggestions.
+        for match in matches.values where match.isConfident {
+            knownPersonMatchByGroup[match.groupID] = (personID: match.personID, confidence: match.confidence)
+        }
+        knownPersonSuggestions = plan.suggestions
+
+        guard !plan.autoNames.isEmpty else { return }
+        let groupIdx = groupIndexMap(from: data)
+        for match in plan.autoNames {
+            guard let index = groupIdx[match.groupID], data.groups[index].name == nil else { continue }
+            data.groups[index].name = match.personName
+            data.groups[index].knownPersonID = match.personID
+            data.groups[index].autoNamedFromKnownPeople = true
+        }
+        commitFaceEdit(data, reportsScanRefusal: false)
     }
 
     func matchKnownPeople() {
         applyKnownPeopleMatches()
     }
 
-    /// Select up to `maxSamples` faces from a group for Known People matching.
-    /// Prioritizes higher quality faces. Always includes the representative face.
-    func sampleFaces(from group: FaceGroup, maxSamples: Int = 5) -> [DetectedFace] {
-        let allFaces = faces(in: group)
-        guard allFaces.count > maxSamples else { return allFaces }
-
-        var sorted = allFaces.sorted { ($0.qualityScore ?? 0) > ($1.qualityScore ?? 0) }
-
-        // Ensure representative face is included
-        if let repIndex = sorted.firstIndex(where: { $0.id == group.representativeFaceID }), repIndex >= maxSamples {
-            sorted.swapAt(0, repIndex)
-        }
-
-        return Array(sorted.prefix(maxSamples))
-    }
-
-    /// Check unnamed groups against Known People database.
-    /// Produces both auto-matches (applied immediately) and suggestions (for user review).
-    func checkKnownPeopleWithSuggestions(maxSamplesPerGroup: Int = 5) -> KnownPeopleCheckResult {
-        guard faceData != nil else {
-            return KnownPeopleCheckResult(autoMatchCount: 0, suggestionCount: 0, noMatchCount: 0, totalChecked: 0)
-        }
-
-        let policy = KnownPeopleService.shared.currentAutoMatchPolicy()
-        let suggestionMinConfidence: Float = max(policy.minConfidence - 0.15, 0.40)
-
-        let groupsToCheck = unnamedGroups.filter { !$0.isExcludedFromPersonShown }
-        guard !groupsToCheck.isEmpty else {
-            return KnownPeopleCheckResult(autoMatchCount: 0, suggestionCount: 0, noMatchCount: 0, totalChecked: 0)
-        }
-
-        // Build input: sample multiple faces per group
-        let groupInputs: [(groupID: UUID, faceEmbeddings: [(faceID: UUID, featurePrintData: Data)])] =
-            groupsToCheck.compactMap { group in
-                let sampled = sampleFaces(from: group, maxSamples: maxSamplesPerGroup)
-                guard !sampled.isEmpty else { return nil }
-                let embeddings = sampled.map { (faceID: $0.id, featurePrintData: $0.featurePrintData) }
-                return (groupID: group.id, faceEmbeddings: embeddings)
-            }
-
-        // Build lookup for sampled face counts per group (avoids O(N) scan in the loop below)
-        let sampledCountByGroup = Dictionary(uniqueKeysWithValues: groupInputs.map { ($0.groupID, $0.faceEmbeddings.count) })
-
-        // Batch match all groups
-        let allMatches = KnownPeopleService.shared.matchGroupsForSuggestions(groups: groupInputs)
-
-        var autoMatchCount = 0
-        var suggestionCount = 0
-        var noMatchCount = 0
-        var newSuggestions: [KnownPersonSuggestion] = []
-        var lastAutoMatchedGroupID: UUID?
-
-        var autoMatchedRenames: [(groupID: UUID, name: String, personID: UUID, confidence: Float)] = []
-
-        for group in groupsToCheck {
-            guard let matches = allMatches[group.id], let best = matches.first else {
-                noMatchCount += 1
-                continue
-            }
-
-            // Check if best match passes the strict auto-match policy
-            let passesAutoMatch: Bool
-            if best.match.confidence >= policy.minConfidence {
-                if matches.count >= 2 {
-                    passesAutoMatch = (best.match.confidence - matches[1].match.confidence) >= policy.minConfidenceGap
-                } else {
-                    passesAutoMatch = true
-                }
-            } else {
-                passesAutoMatch = false
-            }
-
-            if passesAutoMatch {
-                autoMatchedRenames.append((
-                    groupID: group.id,
-                    name: best.match.person.name,
-                    personID: best.match.person.id,
-                    confidence: best.match.confidence
-                ))
-                lastAutoMatchedGroupID = group.id
-                autoMatchCount += 1
-            } else if best.match.confidence >= suggestionMinConfidence {
-                let sampledCount = sampledCountByGroup[group.id] ?? 1
-                newSuggestions.append(KnownPersonSuggestion(
-                    groupID: group.id,
-                    personID: best.match.person.id,
-                    personName: best.match.person.name,
-                    confidence: best.match.confidence,
-                    sampledFaceCount: sampledCount,
-                    matchedFaceCount: best.matchedFaceCount
-                ))
-                suggestionCount += 1
-            } else {
-                noMatchCount += 1
-            }
-        }
-
-        if !autoMatchedRenames.isEmpty, var updated = faceData {
-            let groupIndex = groupIndexMap(from: updated)
-            for match in autoMatchedRenames {
-                if let idx = groupIndex[match.groupID] {
-                    updated.groups[idx].name = match.name
-                    updated.groups[idx].knownPersonID = match.personID
-                }
-                knownPersonMatchByGroup[match.groupID] = (personID: match.personID, confidence: match.confidence)
-            }
-            commitFaceEdit(updated)
-        }
-
-        knownPersonSuggestions = newSuggestions
-
-        let result = KnownPeopleCheckResult(
-            autoMatchCount: autoMatchCount,
-            suggestionCount: suggestionCount,
-            noMatchCount: noMatchCount,
-            totalChecked: groupsToCheck.count
-        )
-        lastKnownPeopleCheckResult = result
-
-        if lastAutoMatchedGroupID != nil {
-            selectGroupForThumbnailReplacement(lastAutoMatchedGroupID)
-        }
-
-        return result
-    }
-
+    /// "Yes, this group is that person": merges into the group that already carries the person,
+    /// or names the group when there is none.
     func acceptKnownPersonSuggestion(_ suggestion: KnownPersonSuggestion) {
+        knownPersonSuggestions.removeAll { $0.id == suggestion.id }
+        if let target = suggestion.targetGroupID, groupLookup[target] != nil, target != suggestion.groupID {
+            mergeGroups(sourceID: suggestion.groupID, into: target)
+            knownPersonSuggestions.removeAll { $0.groupID == suggestion.groupID }
+            return
+        }
         nameGroup(suggestion.groupID, name: suggestion.personName, knownPersonID: suggestion.personID)
         knownPersonMatchByGroup[suggestion.groupID] = (personID: suggestion.personID, confidence: suggestion.confidence)
-        knownPersonSuggestions.removeAll { $0.id == suggestion.id }
+        // Other groups suggested for the same person now have somewhere to merge into.
+        knownPersonSuggestions = knownPersonSuggestions.map { other in
+            guard other.personID == suggestion.personID, other.targetGroupID == nil else { return other }
+            var updated = other
+            updated.targetGroupID = suggestion.groupID
+            return updated
+        }
         selectGroupForThumbnailReplacement(suggestion.groupID)
     }
 
+    /// "No, this group is not that person": never suggested again for this group.
     func dismissKnownPersonSuggestion(_ suggestion: KnownPersonSuggestion) {
         knownPersonSuggestions.removeAll { $0.id == suggestion.id }
+        rejectKnownPerson(suggestion.personID, forGroup: suggestion.groupID)
+    }
+
+    private func rejectKnownPerson(_ personID: UUID, forGroup groupID: UUID) {
+        guard var data = faceData, let index = groupIndexMap(from: data)[groupID] else { return }
+        var rejected = data.groups[index].rejectedKnownPersonIDs ?? []
+        guard !rejected.contains(personID) else { return }
+        rejected.append(personID)
+        data.groups[index].rejectedKnownPersonIDs = rejected
+        commitFaceEdit(data)
+    }
+
+    /// The user agrees with a name Known People gave automatically.
+    func confirmAutoName(_ groupID: UUID) {
+        guard var data = faceData, let index = groupIndexMap(from: data)[groupID],
+              data.groups[index].isAutoNamedFromKnownPeople else { return }
+        data.groups[index].autoNamedFromKnownPeople = nil
+        commitFaceEdit(data)
+    }
+
+    /// The user says an automatic Known People name is wrong: the name goes, and that person is
+    /// never matched to this group again.
+    func rejectAutoName(_ groupID: UUID) {
+        guard var data = faceData, let index = groupIndexMap(from: data)[groupID] else { return }
+        if let personID = data.groups[index].knownPersonID {
+            var rejected = data.groups[index].rejectedKnownPersonIDs ?? []
+            if !rejected.contains(personID) { rejected.append(personID) }
+            data.groups[index].rejectedKnownPersonIDs = rejected
+        }
+        data.groups[index].name = nil
+        data.groups[index].knownPersonID = nil
+        data.groups[index].autoNamedFromKnownPeople = nil
+        knownPersonMatchByGroup[groupID] = nil
+        commitFaceEdit(data)
     }
 
     /// Match a specific group against Known People and track the match.
@@ -3502,10 +3409,11 @@ final class FaceRecognitionViewModel {
             throw AddToKnownPeopleError.groupNotFound
         }
 
-        let faces = faces(in: group)
-        guard !faces.isEmpty else {
+        let groupFaces = faces(in: group)
+        guard !groupFaces.isEmpty else {
             throw AddToKnownPeopleError.noFaces
         }
+        let faces = enrollmentFaces(groupFaces, group: group, name: name)
 
         let embeddings = faces.map { PersonEmbedding(detectedFace: $0) }
 
@@ -3540,7 +3448,7 @@ final class FaceRecognitionViewModel {
             throw CancellationError()
         }
 
-        let representativeFace = faces.first { $0.id == group.representativeFaceID } ?? faces.first
+        let representativeFace = groupFaces.first { $0.id == group.representativeFaceID } ?? faces.first
         let duplicateCheck: KnownPeopleService.DuplicateCheckResult
         if let repFace = representativeFace {
             let allowFaceMatch = shouldAllowFaceMatchForKnownPeopleAdd(groupID: groupID, name: name)
@@ -3587,6 +3495,30 @@ final class FaceRecognitionViewModel {
             name: name,
             personID: person.id
         )
+    }
+
+    /// The group's faces worth adding to a gallery: no uncertain matches or outliers (unless
+    /// vouched for), and at most a dozen, chosen to differ from the gallery and each other.
+    private func enrollmentFaces(_ faces: [DetectedFace], group: FaceGroup, name: String) -> [DetectedFace] {
+        let existingPerson = KnownPeopleService.shared.person(byName: name)
+            ?? knownPersonMatchByGroup[group.id].flatMap { match in
+                KnownPeopleService.shared.person(byID: match.personID).flatMap {
+                    namesMatch($0.name, name) ? $0 : nil
+                }
+            }
+        let existing = existingPerson.map { KnownPeopleService.comparableVectors(of: $0) } ?? []
+        let candidates = faces.compactMap { face -> KnownPeopleGalleryCurator.Candidate? in
+            guard let vector = mergeFeaturePrintCache.getFeaturePrint(for: face) else { return nil }
+            return KnownPeopleGalleryCurator.Candidate(
+                id: face.id, vector: vector, quality: face.qualityScore ?? 0,
+                isConfirmed: face.confirmedGroupID == group.id,
+                isDoubtful: matchDoubts[face.id] != nil
+            )
+        }
+        let chosen = KnownPeopleGalleryCurator.selectForEnrollment(candidates, existing: existing)
+        guard !chosen.isEmpty else { return faces }
+        let byID = Dictionary(faces.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        return chosen.compactMap { byID[$0] }
     }
 
     /// Select a group for thumbnail replacement. Only shows in suggestions panel if the group
@@ -3819,6 +3751,11 @@ final class FaceRecognitionViewModel {
         let newName: String? = name.isEmpty ? nil : name
         let previousName = data.groups[index].name
         data.groups[index].name = newName
+        // A name the user set (typed, picked or accepted) is no longer a guess. Committing the
+        // unchanged text field is not a confirmation.
+        if newName != previousName || knownPersonID != nil {
+            data.groups[index].autoNamedFromKnownPeople = nil
+        }
         if let knownPersonID {
             // A Known People pick (suggestion, auto-match, roster link) asserts the identity.
             data.groups[index].knownPersonID = knownPersonID
@@ -5240,6 +5177,7 @@ final class FaceRecognitionViewModel {
         }
 
         // Remove from old group
+        data.faces[faceIndex].noteRejected(oldGroupID)
         data.groups[groupIndex].faceIDs.removeAll { $0 == faceID }
 
         // If the representative was removed, pick a new one
@@ -5355,7 +5293,8 @@ final class FaceRecognitionViewModel {
                 // Already a singleton — just clear userCreated so it joins the unmatched pool
                 data.groups[groupIndex].userCreated = nil
             } else {
-                // Remove from old group
+                // Remove from old group, and remember it doesn't belong there
+                data.faces[faceIndex].noteRejected(oldGroupID)
                 data.groups[groupIndex].faceIDs.removeAll { $0 == faceID }
                 if data.groups[groupIndex].representativeFaceID == faceID,
                    let newRep = data.groups[groupIndex].faceIDs.first {
@@ -5391,6 +5330,9 @@ final class FaceRecognitionViewModel {
               oldGroupID != targetGroupID else { return }
 
         // Remove from old group
+        if data.groups[oldGroupIndex].faceIDs.count > 1 {
+            data.faces[faceIndex].noteRejected(oldGroupID)
+        }
         data.groups[oldGroupIndex].faceIDs.removeAll { $0 == faceID }
 
         // Clean up empty group or update representative
@@ -5411,6 +5353,7 @@ final class FaceRecognitionViewModel {
         data.groups[newTargetIndex].faceIDs.append(faceID)
         data.faces[faceIndex].groupID = targetGroupID
         data.faces[faceIndex].confirmedGroupID = targetGroupID
+        data.faces[faceIndex].clearRejection(of: targetGroupID)
 
         if commitFaceEdit(data), emptiedOldGroup,
            isScanning(folderURL: data.folderURL), !activeScanUsesRetainedAuthority {
@@ -5434,6 +5377,7 @@ final class FaceRecognitionViewModel {
             if let fi = faceIdx[faceID] {
                 data.faces[fi].groupID = targetGroupID
                 data.faces[fi].confirmedGroupID = targetGroupID
+                data.faces[fi].clearRejection(of: targetGroupID)
             }
         }
 
@@ -5577,6 +5521,10 @@ final class FaceRecognitionViewModel {
                   let oldGroupID = data.faces[faceIndex].groupID,
                   let oldGroupIndex = groupIdx[oldGroupID] else { continue }
 
+            // Taking a face out of a group it shared with others says it isn't that person.
+            if data.groups[oldGroupIndex].faceIDs.count > 1 {
+                data.faces[faceIndex].noteRejected(oldGroupID)
+            }
             data.groups[oldGroupIndex].faceIDs.removeAll { $0 == faceID }
 
             if !data.groups[oldGroupIndex].faceIDs.isEmpty,
@@ -6161,5 +6109,217 @@ nonisolated enum LiveFaceScanReconciler {
         }
 
         liveData.lastScanDate = Date()
+    }
+}
+
+// MARK: - Face review queue
+
+extension FaceRecognitionViewModel {
+    /// One question about faces for the photographer, like the jersey number review queue.
+    struct FaceReviewItem: Identifiable, Equatable {
+        enum Kind: Equatable {
+            /// A face whose place in its group is borderline (or an unmatched face that fits
+            /// a named person).
+            case uncertainFace(faceID: UUID, groupID: UUID, doubt: FaceMatchDoubt)
+            /// A group Known People named on its own, not yet confirmed.
+            case autoNamed(groupID: UUID, name: String)
+            /// A group that may be a known person.
+            case knownPerson(KnownPersonSuggestion)
+            /// Two groups that may be the same person.
+            case possibleMerge(groupID: UUID, otherGroupID: UUID, similarity: Float)
+        }
+
+        let kind: Kind
+
+        var id: String {
+            switch kind {
+            case .uncertainFace(let faceID, _, _): "face:\(faceID.uuidString)"
+            case .autoNamed(let groupID, _): "named:\(groupID.uuidString)"
+            case .knownPerson(let suggestion): "person:\(suggestion.id)"
+            case .possibleMerge(let a, let b, _): "merge:\(a.uuidString)-\(b.uuidString)"
+            }
+        }
+
+        /// The group the item is about (for a merge, the group that would be merged away).
+        var groupID: UUID {
+            switch kind {
+            case .uncertainFace(_, let groupID, _), .autoNamed(let groupID, _),
+                 .possibleMerge(let groupID, _, _): groupID
+            case .knownPerson(let suggestion): suggestion.groupID
+            }
+        }
+
+        /// The face whose crop and photo the queue shows.
+        func focusFaceID(in model: FaceRecognitionViewModel) -> UUID? {
+            if case .uncertainFace(let faceID, _, _) = kind { return faceID }
+            return model.group(byID: groupID)?.representativeFaceID
+        }
+    }
+
+    /// One undoable queue decision: the face data as it was before.
+    struct FaceReviewStep: Identifiable {
+        let id = UUID()
+        let summary: String
+        let before: FolderFaceData
+        let suggestionsBefore: [KnownPersonSuggestion]
+        let mergeSuggestionsBefore: [MergeSuggestion]
+        var revisionAfter: UInt64
+    }
+
+    /// Everything waiting for a decision, most consequential first: automatic names, then
+    /// Known People suggestions, then single faces, then possible merges.
+    var faceReviewItems: [FaceReviewItem] {
+        guard let data = faceData, activeLens.isPeopleLens else { return [] }
+        let groupOrder = Dictionary(sortedGroups.enumerated().map { ($1.id, $0) },
+                                    uniquingKeysWith: { first, _ in first })
+        func order(_ groupID: UUID) -> Int { groupOrder[groupID] ?? Int.max }
+
+        var items: [FaceReviewItem] = []
+        for group in data.groups where group.isAutoNamedFromKnownPeople && !group.isExcludedFromPersonShown {
+            guard let name = group.name, group.faceIDs.contains(where: { faceLookup[$0].map(isVisibleByQuality) ?? false })
+            else { continue }
+            items.append(FaceReviewItem(kind: .autoNamed(groupID: group.id, name: name)))
+        }
+        items.sort { order($0.groupID) < order($1.groupID) }
+
+        items += knownPersonSuggestions
+            .filter { groupLookup[$0.groupID].map { !$0.isExcludedFromPersonShown } ?? false }
+            .map { FaceReviewItem(kind: .knownPerson($0)) }
+
+        let faceItems: [(item: FaceReviewItem, rank: (Int, Int, Float))] = matchDoubts.compactMap { faceID, doubt in
+            guard let face = faceLookup[faceID], isVisibleByQuality(face), let groupID = face.groupID,
+                  let group = groupLookup[groupID], !group.isExcludedFromPersonShown else { return nil }
+            let kindRank: Int = switch doubt {
+            case .closerTo: 0
+            case .couldBe: 1
+            case .weakResemblance: 2
+            }
+            return (FaceReviewItem(kind: .uncertainFace(faceID: faceID, groupID: groupID, doubt: doubt)),
+                    (kindRank, order(groupID), -(face.qualityScore ?? 0)))
+        }
+        items += faceItems.sorted { $0.rank < $1.rank }.map(\.item)
+
+        if activeLens == .face {
+            for suggestion in mergeSuggestions {
+                guard let a = groupLookup[suggestion.group1ID], let b = groupLookup[suggestion.group2ID],
+                      !a.isExcludedFromPersonShown, !b.isExcludedFromPersonShown else { continue }
+                // A named group is the one the other would merge into.
+                let (target, source) = (a.name == nil && b.name != nil) ? (b, a) : (a, b)
+                items.append(FaceReviewItem(kind: .possibleMerge(
+                    groupID: source.id, otherGroupID: target.id, similarity: suggestion.similarity
+                )))
+            }
+        }
+        return items
+    }
+
+    /// "Yes" to an item: the face stays, the name is right, the groups are one person.
+    func acceptFaceReviewItem(_ item: FaceReviewItem) {
+        switch item.kind {
+        case .uncertainFace(let faceID, _, let doubt):
+            if case .couldBe(let candidates) = doubt, let first = candidates.first {
+                recordingFaceReviewStep("Moved face to \(first.name)") {
+                    moveFaces([faceID], toGroup: first.groupID)
+                }
+            } else {
+                recordingFaceReviewStep("Kept face in its group") { confirmMatches([faceID]) }
+            }
+        case .autoNamed(let groupID, let name):
+            recordingFaceReviewStep("Confirmed \(name)") { confirmAutoName(groupID) }
+        case .knownPerson(let suggestion):
+            recordingFaceReviewStep("Confirmed \(suggestion.personName)") {
+                acceptKnownPersonSuggestion(suggestion)
+            }
+        case .possibleMerge(let groupID, let otherGroupID, _):
+            recordingFaceReviewStep("Merged groups") {
+                mergeGroups(sourceID: groupID, into: otherGroupID)
+                mergeSuggestions.removeAll {
+                    Set([$0.group1ID, $0.group2ID]) == Set([groupID, otherGroupID])
+                }
+            }
+        }
+    }
+
+    /// "No" to an item: the face leaves the group, the name goes, the groups stay apart — and
+    /// the same question is not asked again.
+    func rejectFaceReviewItem(_ item: FaceReviewItem) {
+        switch item.kind {
+        case .uncertainFace(let faceID, _, let doubt):
+            if case .couldBe(let candidates) = doubt {
+                recordingFaceReviewStep("Left face unmatched") {
+                    rejectCandidates(candidates.map(\.groupID), forFace: faceID)
+                }
+            } else {
+                recordingFaceReviewStep("Moved face to Unmatched") { moveToUnmatched([faceID]) }
+            }
+        case .autoNamed(let groupID, let name):
+            recordingFaceReviewStep("Removed \(name)") { rejectAutoName(groupID) }
+        case .knownPerson(let suggestion):
+            recordingFaceReviewStep("Not \(suggestion.personName)") { dismissKnownPersonSuggestion(suggestion) }
+        case .possibleMerge(let groupID, let otherGroupID, _):
+            recordingFaceReviewStep("Kept groups apart") { markNotSamePerson(groupID, otherGroupID) }
+        }
+    }
+
+    /// Moves the item's face into another named group (the "looks more like" person, or the
+    /// second candidate for an unmatched face).
+    func moveFaceReviewItem(_ item: FaceReviewItem, toGroup groupID: UUID, name: String) {
+        guard case .uncertainFace(let faceID, _, _) = item.kind else { return }
+        recordingFaceReviewStep("Moved face to \(name)") { moveFaces([faceID], toGroup: groupID) }
+    }
+
+    /// The user says these groups show different people.
+    func markNotSamePerson(_ groupID: UUID, _ otherGroupID: UUID) {
+        guard var data = faceData else { return }
+        let groupIdx = groupIndexMap(from: data)
+        guard let a = groupIdx[groupID], let b = groupIdx[otherGroupID], a != b else { return }
+        func add(_ id: UUID, to index: Int) {
+            var ids = data.groups[index].notSamePersonAsGroupIDs ?? []
+            if !ids.contains(id) { ids.append(id) }
+            data.groups[index].notSamePersonAsGroupIDs = ids
+        }
+        add(otherGroupID, to: a)
+        add(groupID, to: b)
+        mergeSuggestions.removeAll { Set([$0.group1ID, $0.group2ID]) == Set([groupID, otherGroupID]) }
+        commitFaceEdit(data)
+    }
+
+    /// An unmatched face is none of these people.
+    private func rejectCandidates(_ groupIDs: [UUID], forFace faceID: UUID) {
+        guard var data = faceData, let index = faceIndexMap(from: data)[faceID] else { return }
+        for groupID in groupIDs { data.faces[index].noteRejected(groupID) }
+        commitFaceEdit(data)
+    }
+
+    // MARK: Undo
+
+    /// The latest queue decision that ⌘Z may still undo: only while it is the latest edit.
+    var lastFaceReviewStep: FaceReviewStep? {
+        guard let last = faceReviewSteps.last, last.revisionAfter == userEditRevision,
+              faceData?.folderURL.standardizedFileURL == last.before.folderURL.standardizedFileURL
+        else { return nil }
+        return last
+    }
+
+    func undoLastFaceReviewStep() {
+        guard let step = lastFaceReviewStep else { return }
+        faceReviewSteps.removeLast()
+        guard commitFaceEdit(step.before) else { return }
+        knownPersonSuggestions = step.suggestionsBefore
+        mergeSuggestions = step.mergeSuggestionsBefore
+    }
+
+    private func recordingFaceReviewStep(_ summary: String, _ edits: () -> Void) {
+        guard let before = faceData else { return edits() }
+        let suggestions = knownPersonSuggestions
+        let merges = mergeSuggestions
+        let revisionBefore = userEditRevision
+        edits()
+        guard userEditRevision != revisionBefore else { return }
+        faceReviewSteps.append(FaceReviewStep(
+            summary: summary, before: before, suggestionsBefore: suggestions,
+            mergeSuggestionsBefore: merges, revisionAfter: userEditRevision
+        ))
+        if faceReviewSteps.count > 50 { faceReviewSteps.removeFirst() }
     }
 }

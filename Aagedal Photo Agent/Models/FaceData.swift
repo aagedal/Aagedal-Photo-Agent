@@ -140,6 +140,9 @@ nonisolated struct DetectedFace: Codable, Identifiable {
     /// The group in which the user vouched for this face (moved it there, or marked it as right).
     /// Suppresses the "uncertain match" marker only while the face stays in that group.
     var confirmedGroupID: UUID? = nil
+    /// Groups the user took this face out of. Clustering, merge suggestions and the review queue
+    /// never put it back into one of them. Nil for older data and for faces never moved.
+    var rejectedGroupIDs: [UUID]? = nil
     let detectedAt: Date
 
     // Quality metrics (optional for backwards compatibility)
@@ -225,6 +228,31 @@ nonisolated struct DetectedFace: Codable, Identifiable {
     }
 }
 
+nonisolated extension DetectedFace {
+    /// Whether the user took this face out of `groupID` before.
+    func hasRejected(_ groupID: UUID) -> Bool {
+        (rejectedGroupIDs ?? []).contains(groupID)
+    }
+
+    /// Records that the user took this face out of `groupID`.
+    mutating func noteRejected(_ groupID: UUID) {
+        var ids = rejectedGroupIDs ?? []
+        guard !ids.contains(groupID) else { return }
+        ids.append(groupID)
+        rejectedGroupIDs = ids
+    }
+
+    /// The user put this face (back) into `groupID`, which overrides an earlier rejection.
+    mutating func clearRejection(of groupID: UUID) {
+        guard var ids = rejectedGroupIDs, let index = ids.firstIndex(of: groupID) else { return }
+        ids.remove(at: index)
+        rejectedGroupIDs = ids.isEmpty ? nil : ids
+    }
+
+    /// Photo identity for the "one person appears once per photo" rule.
+    var photoKey: String { imageURL.standardizedFileURL.path }
+}
+
 nonisolated struct FaceGroup: Codable, Identifiable {
     let id: UUID
     var name: String?
@@ -251,8 +279,23 @@ nonisolated struct FaceGroup: Codable, Identifiable {
     /// answered "Leave Photos Unchanged". An unanswered offer is re-offered on folder load; a
     /// declined one only again once the group's shown name changes. Nil for older data.
     var declinedPersonShownName: String? = nil
+    /// True while the name came from an automatic Known People match the user has not yet
+    /// confirmed. Such a name is a guess: it is listed in the face review queue and does not
+    /// earn the looser threshold that names typed by the user get. Cleared on confirm or rename.
+    var autoNamedFromKnownPeople: Bool? = nil
+    /// Known people the user said this group is not. Never matched or suggested again.
+    var rejectedKnownPersonIDs: [UUID]? = nil
+    /// Groups the user said show someone else. Never suggested as a merge again.
+    var notSamePersonAsGroupIDs: [UUID]? = nil
 
     var isExcludedFromPersonShown: Bool { excludedFromPersonShown ?? false }
+    var isAutoNamedFromKnownPeople: Bool { autoNamedFromKnownPeople ?? false }
+
+    /// Whether the user has said this group and `other` are different people.
+    func isMarkedDistinct(from other: FaceGroup) -> Bool {
+        (notSamePersonAsGroupIDs ?? []).contains(other.id)
+            || (other.notSamePersonAsGroupIDs ?? []).contains(id)
+    }
 
     /// The name this app wrote for this group into the photo with `filename`, if any.
     func appliedPersonShownName(forPhoto filename: String) -> String? {
@@ -392,22 +435,17 @@ nonisolated struct MergeSuggestion: Identifiable {
 
 /// A moderate-confidence match between a face group and a known person,
 /// requiring user confirmation (unlike auto-matches which are applied immediately).
-nonisolated struct KnownPersonSuggestion: Identifiable {
-    let id = UUID()
+nonisolated struct KnownPersonSuggestion: Identifiable, Equatable {
+    var id: String { "\(groupID.uuidString)-\(personID.uuidString)" }
     let groupID: UUID
     let personID: UUID
     let personName: String
-    let confidence: Float         // best confidence across sampled faces
+    let confidence: Float         // 1 - the group's typical distance to the person
     let sampledFaceCount: Int     // how many faces from the group were checked
     let matchedFaceCount: Int     // how many of those matched this person
-}
-
-/// Summary of a Known People check run, for UI feedback.
-nonisolated struct KnownPeopleCheckResult {
-    let autoMatchCount: Int       // groups auto-named (high confidence)
-    let suggestionCount: Int      // groups with suggestions (moderate confidence)
-    let noMatchCount: Int         // groups with no match at all
-    let totalChecked: Int         // total unnamed groups checked
+    /// The group in this folder that already carries this person, if any. Accepting the
+    /// suggestion merges into it; otherwise accepting names the suggested group.
+    var targetGroupID: UUID? = nil
 }
 
 nonisolated struct FolderFaceData: Codable {

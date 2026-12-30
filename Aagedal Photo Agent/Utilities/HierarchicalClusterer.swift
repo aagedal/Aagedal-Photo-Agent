@@ -3,9 +3,12 @@ import Foundation
 /// Deterministic average-linkage agglomerative clustering shared across face grouping
 /// and FaceLens clustering.
 nonisolated enum HierarchicalClusterer {
+    /// - Parameter conflictKey: items with the same key never end up in one cluster (for faces:
+    ///   one person appears once per photo). Nil disables the rule.
     static func cluster<T>(
         _ items: [T],
         threshold: Float,
+        conflictKey: ((T) -> String)? = nil,
         distance: (T, T) -> Float?
     ) -> [[T]] {
         guard !items.isEmpty else { return [] }
@@ -13,11 +16,22 @@ nonisolated enum HierarchicalClusterer {
         var clusters: [Int: [T]] = Dictionary(uniqueKeysWithValues: items.indices.map { ($0, [items[$0]]) })
         var activeIndices = Set(0..<items.count)
         var nextClusterID = items.count
+        // Keys per cluster. A conflict is permanent (key sets only grow), so a conflicting pair
+        // simply never gets a distance and can never be the closest pair.
+        var keys: [Int: Set<String>] = [:]
+        if let conflictKey {
+            for index in items.indices { keys[index] = [conflictKey(items[index])] }
+        }
+        func conflicts(_ a: Int, _ b: Int) -> Bool {
+            guard let ka = keys[a], let kb = keys[b] else { return false }
+            return !ka.isDisjoint(with: kb)
+        }
 
         var distanceMatrix: [Int64: Float] = [:]
         for i in 0..<items.count {
             if Task.isCancelled { break }
             for j in (i + 1)..<items.count {
+                if conflicts(i, j) { continue }
                 if let d = distance(items[i], items[j]) {
                     distanceMatrix[distanceKey(i, j)] = d
                 }
@@ -51,9 +65,15 @@ nonisolated enum HierarchicalClusterer {
             let mergedID = nextClusterID
             nextClusterID += 1
             clusters[mergedID] = merged
+            if conflictKey != nil {
+                keys[mergedID] = (keys[minI] ?? []).union(keys[minJ] ?? [])
+                keys[minI] = nil
+                keys[minJ] = nil
+            }
 
             for otherID in activeIndices {
                 guard let other = clusters[otherID] else { continue }
+                if conflicts(otherID, mergedID) { continue }
                 if let d = averageLinkage(merged, other, distance: distance) {
                     distanceMatrix[distanceKey(otherID, mergedID)] = d
                 }

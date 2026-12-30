@@ -805,7 +805,7 @@ struct FaceEmbeddingTests {
         func face(_ vector: [Float], groupID: UUID? = nil) -> DetectedFace {
             DetectedFace(
                 id: UUID(),
-                imageURL: URL(fileURLWithPath: "/tmp/centroid-test.jpg"),
+                imageURL: URL(fileURLWithPath: "/tmp/centroid-test-\(UUID().uuidString).jpg"),
                 faceRect: CGRect(x: 0.1, y: 0.1, width: 0.2, height: 0.2),
                 featurePrintData: EmbeddingCodec.encode(vector),
                 groupID: groupID,

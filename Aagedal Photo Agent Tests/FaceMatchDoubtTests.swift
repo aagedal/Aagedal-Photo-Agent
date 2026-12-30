@@ -31,10 +31,24 @@ import Testing
 
     @Test func namesTheOtherPersonAFaceResemblesMore() {
         let a = [face(0), face(5)], stray = face(50), b = [face(55), face(60)]
+        let kari = group("Kari", b)
         let doubts = FaceMatchDoubtEvaluator.evaluate(
-            groups: [group("Nora", a + [stray]), group("Kari", b)], faces: a + [stray] + b
+            groups: [group("Nora", a + [stray]), kari], faces: a + [stray] + b
         )
-        #expect(doubts == [stray.id: .closerTo(name: "Kari")])
+        #expect(doubts == [stray.id: .closerTo(name: "Kari", groupID: kari.id)])
+
+        // Not once the face was taken out of Kari's group, nor when Kari is already in that photo.
+        var rejected = stray
+        rejected.noteRejected(kari.id)
+        #expect(FaceMatchDoubtEvaluator.evaluate(
+            groups: [group("Nora", a + [rejected]), kari], faces: a + [rejected] + b
+        )[stray.id] != .closerTo(name: "Kari", groupID: kari.id))
+        let samePhoto = DetectedFace(id: UUID(), imageURL: stray.imageURL, faceRect: .zero,
+                                     featurePrintData: b[0].featurePrintData, detectedAt: .now)
+        let kariInPhoto = group("Kari", [samePhoto, b[1]])
+        #expect(FaceMatchDoubtEvaluator.evaluate(
+            groups: [group("Nora", a + [stray]), kariInPhoto], faces: a + [stray, samePhoto, b[1]]
+        )[stray.id] != .closerTo(name: "Kari", groupID: kariInPhoto.id))
 
         // The same person split over two groups is not a contradiction.
         let split = FaceMatchDoubtEvaluator.evaluate(
@@ -72,6 +86,52 @@ import Testing
         #expect(try JSONDecoder().decode(DetectedFace.self, from: older).confirmedGroupID == nil)
     }
 
+    @Test func unmatchedFaceOffersTheNamedPeopleItWouldFit() {
+        let noraFaces = [face(0), face(5)], kariFaces = [face(20), face(25)], olaFaces = [face(170), face(175)]
+        let nora = group("Nora", noraFaces), kari = group("Kari", kariFaces), ola = group("Ola", olaFaces)
+        let named = noraFaces + kariFaces + olaFaces
+        let loose = face(12)
+        let single = group(nil, [loose])
+
+        let doubts = FaceMatchDoubtEvaluator.evaluate(groups: [nora, kari, ola, single], faces: named + [loose])
+        #expect(doubts[loose.id] == .couldBe([
+            .init(name: "Nora", groupID: nora.id), .init(name: "Kari", groupID: kari.id)
+        ]))
+
+        // Rejected candidates are not offered again.
+        var rejected = loose
+        rejected.noteRejected(nora.id)
+        rejected.noteRejected(kari.id)
+        #expect(FaceMatchDoubtEvaluator.evaluate(
+            groups: [nora, kari, ola, single], faces: named + [rejected]
+        )[loose.id] == nil)
+
+        // A face the user made its own group is left alone.
+        var own = single
+        own.userCreated = true
+        #expect(FaceMatchDoubtEvaluator.evaluate(groups: [nora, kari, ola, own], faces: named + [loose])[loose.id] == nil)
+    }
+
+    @Test func rejectionsRoundTripAndOlderDataDecodes() throws {
+        var original = face(0)
+        let groupID = UUID()
+        original.noteRejected(groupID)
+        original.noteRejected(groupID)
+        #expect(original.rejectedGroupIDs == [groupID])
+        let decoded = try JSONDecoder().decode(DetectedFace.self, from: JSONEncoder().encode(original))
+        #expect(decoded.hasRejected(groupID))
+        original.clearRejection(of: groupID)
+        #expect(original.rejectedGroupIDs == nil)
+
+        let group = FaceGroup(id: UUID(), name: "Nora", representativeFaceID: UUID(), faceIDs: [])
+        var object = try #require(try JSONSerialization.jsonObject(with: JSONEncoder().encode(group)) as? [String: Any])
+        object["autoNamedFromKnownPeople"] = nil
+        object["rejectedKnownPersonIDs"] = nil
+        let older = try JSONDecoder().decode(FaceGroup.self, from: JSONSerialization.data(withJSONObject: object))
+        #expect(!older.isAutoNamedFromKnownPeople)
+        #expect(older.rejectedKnownPersonIDs == nil)
+    }
+
     @Test func coarseOCRConfidenceMarksUncertainReadings() {
         func number(_ confidence: Float) -> NumberDetection {
             NumberDetection(imageURL: URL(fileURLWithPath: "/tmp/a.jpg"), number: 7,
@@ -79,5 +139,298 @@ import Testing
         }
         #expect(number(0.5).isUncertainReading)
         #expect(!number(1).isUncertainReading)
+    }
+}
+
+/// Unit vector at `degrees` in a plane, so cosine distance = 1 - cos(angle between).
+private func planar(_ degrees: Double) -> [Float] {
+    let r = degrees * .pi / 180
+    return [Float(cos(r)), Float(sin(r))]
+}
+
+@Suite struct KnownPeopleGroupMatcherTests {
+    private let policy = KnownPeopleService.MatchPolicy(threshold: 0.68, minConfidence: 0.32, minConfidenceGap: 0.04)
+
+    private func person(_ name: String, _ degrees: [Double]) -> KnownPeopleGroupMatcher.Person {
+        .init(id: UUID(), name: name, vectors: degrees.map(planar))
+    }
+
+    @Test func oneStrayGalleryPhotoCannotCarryAMatch() {
+        // Ola's gallery is around 0°, plus one wrong photo at 150° — another photo of the
+        // stranger whose group sits at 90–94° (distance ≈ 0.5, a typical same-person distance).
+        let ola = person("Ola", [0, 5, 10, 150])
+        let stranger = KnownPeopleGroupMatcher.Group(id: UUID(), faceVectors: [planar(90), planar(92), planar(94)])
+        let matches = KnownPeopleGroupMatcher.bestMatches(groups: [stranger], people: [ola], policy: policy)
+        #expect(matches[stranger.id] == nil)
+        // The single closest gallery photo alone would have said "Ola".
+        #expect(KnownPeopleGroupMatcher.neighborDistance(from: planar(90), to: [planar(150)])! < policy.threshold)
+    }
+
+    @Test func mostFacesMustAgreeForAConfidentMatch() {
+        let ola = person("Ola", [0, 5, 10])
+        let mixed = KnownPeopleGroupMatcher.Group(
+            id: UUID(), faceVectors: [planar(2), planar(4), planar(80), planar(85), planar(90)]
+        )
+        let consistent = KnownPeopleGroupMatcher.Group(id: UUID(), faceVectors: [planar(2), planar(8), planar(15)])
+        let matches = KnownPeopleGroupMatcher.bestMatches(groups: [mixed, consistent], people: [ola], policy: policy)
+        #expect(matches[consistent.id]?.isConfident == true)
+        #expect(matches[mixed.id]?.isConfident != true)
+    }
+
+    @Test func rejectedPeopleAreNeverMatched() {
+        let ola = person("Ola", [0, 5, 10])
+        let group = KnownPeopleGroupMatcher.Group(id: UUID(), faceVectors: [planar(3)], rejectedPersonIDs: [ola.id])
+        #expect(KnownPeopleGroupMatcher.bestMatches(groups: [group], people: [ola], policy: policy).isEmpty)
+    }
+
+    @Test func onlyTheBestGroupIsNamedAndNothingIsMerged() {
+        let olaID = UUID()
+        func match(_ group: UUID, _ distance: Float, confident: Bool = true) -> KnownPeopleGroupMatcher.Match {
+            .init(groupID: group, personID: olaID, personName: "Ola", distance: distance,
+                  sampledFaceCount: 3, agreeingFaceCount: 3, isConfident: confident)
+        }
+        let best = UUID(), second = UUID(), weak = UUID()
+        let plan = KnownPeopleGroupMatcher.plan(
+            matches: [best: match(best, 0.3), second: match(second, 0.4), weak: match(weak, 0.72, confident: false)],
+            existingGroupByPerson: [:]
+        )
+        #expect(plan.autoNames.map(\.groupID) == [best])
+        #expect(Set(plan.suggestions.map(\.groupID)) == [second, weak])
+        #expect(plan.suggestions.allSatisfy { $0.targetGroupID == best })
+
+        // A folder that already has Ola gets suggestions only, pointing at that group.
+        let existing = UUID()
+        let withExisting = KnownPeopleGroupMatcher.plan(
+            matches: [best: match(best, 0.3)], existingGroupByPerson: [olaID: existing]
+        )
+        #expect(withExisting.autoNames.isEmpty)
+        #expect(withExisting.suggestions.map(\.targetGroupID) == [existing])
+    }
+}
+
+@Suite struct FaceClusteringRulesTests {
+    private func face(_ degrees: Double, photo: String, groupID: UUID? = nil, quality: Float = 0.9) -> DetectedFace {
+        DetectedFace(id: UUID(), imageURL: URL(fileURLWithPath: "/tmp/rules/\(photo).jpg"), faceRect: .zero,
+                     featurePrintData: EmbeddingCodec.encode(planar(degrees)), groupID: groupID,
+                     detectedAt: .now, qualityScore: quality)
+    }
+
+    @Test func twoFacesFromOnePhotoNeverShareAGroup() {
+        // A mirror: the same person twice in one photo, plus that person in another photo.
+        let a = face(0, photo: "mirror"), b = face(2, photo: "mirror"), c = face(1, photo: "other")
+        let groups = FaceDetectionService().clusterFacesWithAlgorithm(
+            [a, b, c], allFaces: [a, b, c], existingGroups: [], config: FaceDetectionService.DetectionConfig()
+        )
+        for group in groups {
+            let photos = group.faceIDs.compactMap { id in [a, b, c].first { $0.id == id }?.photoKey }
+            #expect(Set(photos).count == photos.count)
+        }
+        #expect(groups.count == 2)
+    }
+
+    @Test func newFaceSkipsAGroupAlreadyInItsPhoto() {
+        let groupID = UUID()
+        let member = face(0, photo: "p1", groupID: groupID)
+        let existing = FaceGroup(id: groupID, name: nil, representativeFaceID: member.id, faceIDs: [member.id])
+        let samePhoto = face(1, photo: "p1"), otherPhoto = face(1, photo: "p2")
+        let groups = FaceDetectionService().clusterFacesWithAlgorithm(
+            [samePhoto, otherPhoto], allFaces: [member, samePhoto, otherPhoto],
+            existingGroups: [existing], config: FaceDetectionService.DetectionConfig()
+        )
+        let joined = groups.first { $0.id == groupID }?.faceIDs ?? []
+        #expect(joined.contains(otherPhoto.id))
+        #expect(!joined.contains(samePhoto.id))
+    }
+
+    @Test func nearTieBetweenTwoNamedPeopleIsLeftOut() {
+        let noraID = UUID(), kariID = UUID()
+        let nora = face(0, photo: "n", groupID: noraID), kari = face(40, photo: "k", groupID: kariID)
+        let groups = [
+            FaceGroup(id: noraID, name: "Nora", representativeFaceID: nora.id, faceIDs: [nora.id]),
+            FaceGroup(id: kariID, name: "Kari", representativeFaceID: kari.id, faceIDs: [kari.id]),
+        ]
+        let between = face(20, photo: "x")
+        let result = FaceDetectionService().clusterFacesWithAlgorithm(
+            [between], allFaces: [nora, kari, between], existingGroups: groups,
+            config: FaceDetectionService.DetectionConfig()
+        )
+        #expect(!result.contains { $0.id == noraID && $0.faceIDs.contains(between.id) })
+        #expect(!result.contains { $0.id == kariID && $0.faceIDs.contains(between.id) })
+
+        // Two unnamed groups that close are probably one person split in two: no hold-back.
+        let unnamed = groups.map { var g = $0; g.name = nil; return g }
+        let joined = FaceDetectionService().clusterFacesWithAlgorithm(
+            [between], allFaces: [nora, kari, between], existingGroups: unnamed,
+            config: FaceDetectionService.DetectionConfig()
+        )
+        #expect(joined.contains { [noraID, kariID].contains($0.id) && $0.faceIDs.contains(between.id) })
+    }
+
+    @Test func rejectedPairsAreNotSuggestedAsMerges() {
+        let aID = UUID(), bID = UUID()
+        var a1 = face(0, photo: "a1", groupID: aID)
+        let b1 = face(50, photo: "b1", groupID: bID)
+        let a = FaceGroup(id: aID, name: nil, representativeFaceID: a1.id, faceIDs: [a1.id])
+        let b = FaceGroup(id: bID, name: nil, representativeFaceID: b1.id, faceIDs: [b1.id])
+        let service = FaceDetectionService()
+        // cos(50°) ≈ 0.64 → distance ≈ 0.36: inside a 0.33…0.38 suggestion window.
+        #expect(service.computeMergeSuggestions(groups: [a, b], faces: [a1, b1], threshold: 0.33).count == 1)
+
+        var marked = a
+        marked.notSamePersonAsGroupIDs = [bID]
+        #expect(service.computeMergeSuggestions(groups: [marked, b], faces: [a1, b1], threshold: 0.33).isEmpty)
+
+        a1.noteRejected(bID)
+        #expect(service.computeMergeSuggestions(groups: [a, b], faces: [a1, b1], threshold: 0.33).isEmpty)
+    }
+
+    @Test func autoNamedGroupsDoNotEarnTheLooserRefineThreshold() {
+        let namedID = UUID(), looseID = UUID()
+        let named = face(0, photo: "n", groupID: namedID), loose = face(48, photo: "l", groupID: looseID)
+        var namedGroup = FaceGroup(id: namedID, name: "Ola", representativeFaceID: named.id, faceIDs: [named.id])
+        let looseGroup = FaceGroup(id: looseID, name: nil, representativeFaceID: loose.id, faceIDs: [loose.id])
+        let service = FaceDetectionService()
+        // distance ≈ 0.33: outside 0.30, inside 0.30 × 1.15.
+        #expect(service.computeRefinementSuggestions(groups: [namedGroup, looseGroup], faces: [named, loose], threshold: 0.30).count == 1)
+        namedGroup.autoNamedFromKnownPeople = true
+        #expect(service.computeRefinementSuggestions(groups: [namedGroup, looseGroup], faces: [named, loose], threshold: 0.30).isEmpty)
+    }
+}
+
+@Suite struct KnownPeopleGalleryCuratorTests {
+    private func candidate(_ degrees: Double, quality: Float = 0.8, confirmed: Bool = false,
+                           doubtful: Bool = false) -> KnownPeopleGalleryCurator.Candidate {
+        .init(id: UUID(), vector: planar(degrees), quality: quality, isConfirmed: confirmed, isDoubtful: doubtful)
+    }
+
+    @Test func leavesOutDoubtfulFacesAndOutliersUnlessVouchedFor() {
+        let good = [0.0, 2, 4, 6, 8, 10].map { candidate($0) }
+        let doubtful = candidate(3, doubtful: true)
+        let outlier = candidate(120)
+        let vouched = candidate(125, confirmed: true)
+        let chosen = Set(KnownPeopleGalleryCurator.selectForEnrollment(
+            good + [doubtful, outlier, vouched], existing: [], outlierDistance: 0.60
+        ))
+        #expect(chosen.isSuperset(of: Set(good.map(\.id))))
+        #expect(!chosen.contains(doubtful.id))
+        #expect(!chosen.contains(outlier.id))
+        #expect(chosen.contains(vouched.id))
+    }
+
+    @Test func capsNewPhotosAndPrefersVariety() {
+        let nearDuplicates = (0..<20).map { candidate(Double($0) * 0.1) }
+        let distinct = candidate(30)
+        let chosen = KnownPeopleGalleryCurator.selectForEnrollment(
+            nearDuplicates + [distinct], existing: [planar(0)], maxNew: 3
+        )
+        #expect(chosen.count == 3)
+        #expect(chosen.first == distinct.id)
+    }
+
+    @Test func neverReturnsNothingForAGroupWithFaces() {
+        let only = candidate(0, doubtful: true)
+        #expect(KnownPeopleGalleryCurator.selectForEnrollment([only], existing: []) == [only.id])
+    }
+
+    @Test func flagsGalleryPhotosUnlikeTheRest() {
+        func example(_ degrees: Double) -> PersonEmbedding {
+            PersonEmbedding(featurePrintData: EmbeddingCodec.encode(planar(degrees)), sourceDescription: nil)
+        }
+        let stray = example(140)
+        let person = KnownPerson(name: "Ola", embeddings: [example(0), example(5), example(10), example(3), stray])
+        #expect(KnownPeopleGalleryCurator.outlierEmbeddingIDs(of: person) == [stray.id])
+    }
+}
+
+@MainActor
+@Suite struct FaceReviewQueueTests {
+    private let folder = URL(fileURLWithPath: "/synthetic-face-review")
+
+    private func face(_ degrees: Double, photo: String, groupID: UUID) -> DetectedFace {
+        DetectedFace(id: UUID(), imageURL: folder.appendingPathComponent("\(photo).jpg"), faceRect: .zero,
+                     featurePrintData: EmbeddingCodec.encode(planar(degrees)), groupID: groupID,
+                     detectedAt: .now, qualityScore: 0.9, captureQuality: 0.9)
+    }
+
+    private func model(groups: [FaceGroup], faces: [DetectedFace]) -> FaceRecognitionViewModel {
+        let model = FaceRecognitionViewModel(readService: SwiftExifReadService(), writeEngine: SwiftExifWriteEngine())
+        model.faceData = FolderFaceData(folderURL: folder, faces: faces, groups: groups,
+                                        lastScanDate: Date(), scanComplete: true)
+        return model
+    }
+
+    @Test func automaticNamesAreReviewedAndARejectedPersonStaysRejected() throws {
+        let groupID = UUID(), personID = UUID()
+        let f = face(0, photo: "a", groupID: groupID)
+        var group = FaceGroup(id: groupID, name: "Ola", representativeFaceID: f.id, faceIDs: [f.id])
+        group.knownPersonID = personID
+        group.autoNamedFromKnownPeople = true
+        let model = model(groups: [group], faces: [f])
+
+        let item = try #require(model.faceReviewItems.first)
+        #expect(item.kind == .autoNamed(groupID: groupID, name: "Ola"))
+
+        model.rejectFaceReviewItem(item)
+        let after = try #require(model.group(byID: groupID))
+        #expect(after.name == nil)
+        #expect(after.rejectedKnownPersonIDs == [personID])
+        #expect(model.faceReviewItems.isEmpty)
+
+        model.undoLastFaceReviewStep()
+        #expect(model.group(byID: groupID)?.name == "Ola")
+        #expect(model.group(byID: groupID)?.isAutoNamedFromKnownPeople == true)
+
+        model.acceptFaceReviewItem(item)
+        #expect(model.group(byID: groupID)?.isAutoNamedFromKnownPeople == false)
+        #expect(model.faceReviewItems.isEmpty)
+    }
+
+    @Test func takingAFaceOutRemembersTheGroup() throws {
+        let groupID = UUID()
+        let a = face(0, photo: "a", groupID: groupID), b = face(5, photo: "b", groupID: groupID)
+        let group = FaceGroup(id: groupID, name: nil, representativeFaceID: a.id, faceIDs: [a.id, b.id])
+        let model = model(groups: [group], faces: [a, b])
+        model.moveToUnmatched([b.id])
+        let moved = try #require(model.faceData?.faces.first { $0.id == b.id })
+        #expect(moved.hasRejected(groupID))
+        #expect(moved.groupID != groupID)
+    }
+
+    @Test func rejectedMergeIsRememberedOnBothGroups() throws {
+        let aID = UUID(), bID = UUID()
+        let a = face(0, photo: "a", groupID: aID), b = face(5, photo: "b", groupID: bID)
+        let groups = [
+            FaceGroup(id: aID, name: "Nora", representativeFaceID: a.id, faceIDs: [a.id]),
+            FaceGroup(id: bID, name: nil, representativeFaceID: b.id, faceIDs: [b.id], userCreated: true),
+        ]
+        let model = model(groups: groups, faces: [a, b])
+        model.mergeSuggestions = [MergeSuggestion(group1ID: aID, group2ID: bID, similarity: 0.5)]
+        let item = try #require(model.faceReviewItems.first {
+            if case .possibleMerge = $0.kind { true } else { false }
+        })
+        // The named group is the one the other would merge into.
+        #expect(item.kind == .possibleMerge(groupID: bID, otherGroupID: aID, similarity: 0.5))
+        model.rejectFaceReviewItem(item)
+        #expect(model.group(byID: aID)?.notSamePersonAsGroupIDs == [bID])
+        #expect(model.group(byID: bID)?.notSamePersonAsGroupIDs == [aID])
+        #expect(model.mergeSuggestions.isEmpty)
+    }
+
+    @Test func acceptingAKnownPersonSuggestionMergesIntoTheGroupThatHasThePerson() throws {
+        let olaGroupID = UUID(), otherID = UUID(), personID = UUID()
+        let a = face(0, photo: "a", groupID: olaGroupID), b = face(5, photo: "b", groupID: otherID)
+        var ola = FaceGroup(id: olaGroupID, name: "Ola", representativeFaceID: a.id, faceIDs: [a.id])
+        ola.knownPersonID = personID
+        let other = FaceGroup(id: otherID, name: nil, representativeFaceID: b.id, faceIDs: [b.id], userCreated: true)
+        let model = model(groups: [ola, other], faces: [a, b])
+        model.knownPersonSuggestions = [KnownPersonSuggestion(
+            groupID: otherID, personID: personID, personName: "Ola", confidence: 0.6,
+            sampledFaceCount: 1, matchedFaceCount: 1, targetGroupID: olaGroupID
+        )]
+        let item = try #require(model.faceReviewItems.first)
+        model.acceptFaceReviewItem(item)
+        #expect(model.group(byID: otherID) == nil)
+        #expect(Set(model.group(byID: olaGroupID)?.faceIDs ?? []) == [a.id, b.id])
+        #expect(model.knownPersonSuggestions.isEmpty)
     }
 }

@@ -68,6 +68,9 @@ nonisolated struct FaceDetectionService: Sendable {
         /// Minimum face quality score (0...1) to participate in the first clustering pass.
         var qualityGateThreshold: Float = FaceRecognitionDefaults.qualityGateThreshold
 
+        /// Near-tie margin between two known-distinct groups; see `FaceRecognitionDefaults`.
+        var ambiguousAssignmentMargin: Float = FaceRecognitionDefaults.ambiguousAssignmentMargin
+
         /// Retained only as stored metadata on `FolderFaceData`/`DetectedFace.embeddingMode`.
         /// The pipeline always uses the single CoreML face embedder; this is no longer a user choice.
         var recognitionMode: FaceRecognitionMode = .visionFeaturePrint
@@ -495,7 +498,8 @@ nonisolated struct FaceDetectionService: Sendable {
     /// Produces deterministic, order-independent results.
     private func clusterFacesHierarchical(_ faces: [DetectedFace], threshold: Float, cache: FeaturePrintCache? = nil) -> [FaceGroup] {
         let fpCache = cache ?? FeaturePrintCache()
-        let clusters = HierarchicalClusterer.cluster(faces, threshold: threshold) { a, b in
+        // One person appears once per photo: two faces from the same photo never share a group.
+        let clusters = HierarchicalClusterer.cluster(faces, threshold: threshold, conflictKey: \.photoKey) { a, b in
             guard let fp1 = fpCache.getFeaturePrint(for: a),
                   let fp2 = fpCache.getFeaturePrint(for: b) else { return nil }
             return computeDistanceCached(fp1, fp2)
@@ -548,6 +552,11 @@ nonisolated struct FaceDetectionService: Sendable {
             groups = []
         }
 
+        // Photos already represented in each group, for the once-per-photo rule.
+        var groupPhotos: [Set<String>] = groups.map { group in
+            Set(group.faceIDs.compactMap { highQualityByID[$0]?.photoKey })
+        }
+
         // Pass 2: Assign low-quality faces to nearest cluster or create singletons
         for face in lowQualityFaces {
             guard let faceFP = fpCache.getFeaturePrint(for: face) else {
@@ -558,6 +567,7 @@ nonisolated struct FaceDetectionService: Sendable {
                     representativeFaceID: face.id,
                     faceIDs: [face.id]
                 ))
+                groupPhotos.append([face.photoKey])
                 continue
             }
 
@@ -566,6 +576,7 @@ nonisolated struct FaceDetectionService: Sendable {
 
             // Find the best matching group
             for (index, group) in groups.enumerated() {
+                if groupPhotos[index].contains(face.photoKey) || face.hasRejected(group.id) { continue }
                 // Use the representative face for comparison (high-quality)
                 guard let repFace = highQualityByID[group.representativeFaceID],
                       let repFP = fpCache.getFeaturePrint(for: repFace),
@@ -580,6 +591,7 @@ nonisolated struct FaceDetectionService: Sendable {
             if let index = bestGroupIndex {
                 // Add to existing group (don't make it representative since it's low-quality)
                 groups[index].faceIDs.append(face.id)
+                groupPhotos[index].insert(face.photoKey)
             } else {
                 // Create singleton for unmatched low-quality face
                 groups.append(FaceGroup(
@@ -588,6 +600,7 @@ nonisolated struct FaceDetectionService: Sendable {
                     representativeFaceID: face.id,
                     faceIDs: [face.id]
                 ))
+                groupPhotos.append([face.photoKey])
             }
         }
 
@@ -646,17 +659,21 @@ nonisolated struct FaceDetectionService: Sendable {
         // average-cosine decision made by the previous member-by-member loop while changing
         // incremental assignment from O(new faces × all existing faces) to O(new faces × groups).
         var groupEmbeddings: [UUID: GroupEmbeddingAccumulator] = [:]
+        var groupPhotos: [UUID: Set<String>] = [:]
         groupEmbeddings.reserveCapacity(groups.count)
         for group in groups {
             var accumulator = GroupEmbeddingAccumulator()
+            var photos = Set<String>()
             for faceID in group.faceIDs {
-                guard let memberFace = faceLookup[faceID],
-                      let memberEmbedding = fpCache.getFeaturePrint(for: memberFace) else { continue }
+                guard let memberFace = faceLookup[faceID] else { continue }
+                photos.insert(memberFace.photoKey)
+                guard let memberEmbedding = fpCache.getFeaturePrint(for: memberFace) else { continue }
                 accumulator.add(memberEmbedding)
             }
             if accumulator.count > 0 {
                 groupEmbeddings[group.id] = accumulator
             }
+            groupPhotos[group.id] = photos
         }
 
         // First, try to assign new faces to existing groups by average cosine distance to members.
@@ -668,24 +685,39 @@ nonisolated struct FaceDetectionService: Sendable {
                 continue
             }
 
-            var bestGroupIndex: Int?
-            var bestDistance: Float = config.clusteringThreshold
+            var best: (index: Int, distance: Float)?
+            var runnerUp: (index: Int, distance: Float)?
 
             for (index, group) in groups.enumerated() {
-                guard let distance = groupEmbeddings[group.id]?.averageCosineDistance(to: faceFP) else { continue }
+                // One person appears once per photo, and a face the user took out stays out.
+                if groupPhotos[group.id]?.contains(face.photoKey) == true || face.hasRejected(group.id) { continue }
+                guard let distance = groupEmbeddings[group.id]?.averageCosineDistance(to: faceFP),
+                      distance < config.clusteringThreshold else { continue }
 
-                if distance < bestDistance {
-                    bestDistance = distance
-                    bestGroupIndex = index
+                if distance < best?.distance ?? .infinity {
+                    runnerUp = best
+                    best = (index, distance)
+                } else if distance < runnerUp?.distance ?? .infinity {
+                    runnerUp = (index, distance)
                 }
             }
 
-            if let index = bestGroupIndex {
+            // A near tie between two groups known to be different people is a guess either
+            // way: leave the face out of both, and let the review queue ask.
+            if let best, let runnerUp,
+               runnerUp.distance - best.distance < config.ambiguousAssignmentMargin,
+               Self.areKnownDistinct(groups[best.index], groups[runnerUp.index]) {
+                remainingFaces.append(face)
+                continue
+            }
+
+            if let index = best?.index {
                 let groupID = groups[index].id
                 groups[index].faceIDs.append(face.id)
                 var accumulator = groupEmbeddings[groupID] ?? GroupEmbeddingAccumulator()
                 accumulator.add(faceFP)
                 groupEmbeddings[groupID] = accumulator
+                groupPhotos[groupID, default: []].insert(face.photoKey)
             } else {
                 remainingFaces.append(face)
             }
@@ -700,6 +732,30 @@ nonisolated struct FaceDetectionService: Sendable {
         return groups
     }
 
+    /// Two groups the user has told apart: different names, or marked "not the same person".
+    nonisolated static func areKnownDistinct(_ a: FaceGroup, _ b: FaceGroup) -> Bool {
+        if a.isMarkedDistinct(from: b) { return true }
+        guard let nameA = normalizedName(a.name), let nameB = normalizedName(b.name) else { return false }
+        return nameA != nameB
+    }
+
+    private nonisolated static func normalizedName(_ name: String?) -> String? {
+        guard let trimmed = name?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+              !trimmed.isEmpty else { return nil }
+        return trimmed
+    }
+
+    /// Whether merging these groups was ruled out by the user: they were marked as different
+    /// people, or a face in one was taken out of the other.
+    nonisolated static func mergeIsRuledOut(
+        _ a: FaceGroup, _ b: FaceGroup, faceLookup: [UUID: DetectedFace]
+    ) -> Bool {
+        if a.isMarkedDistinct(from: b) { return true }
+        for faceID in a.faceIDs where faceLookup[faceID]?.hasRejected(b.id) == true { return true }
+        for faceID in b.faceIDs where faceLookup[faceID]?.hasRejected(a.id) == true { return true }
+        return false
+    }
+
     /// Compute merge suggestions for groups that are close to the clustering threshold.
     /// Returns pairs of groups that might be the same person but didn't quite meet the threshold.
     func computeMergeSuggestions(groups: [FaceGroup], faces: [DetectedFace], threshold: Float, marginPercent: Float = 0.15, cache: FeaturePrintCache? = nil) -> [MergeSuggestion] {
@@ -712,6 +768,8 @@ nonisolated struct FaceDetectionService: Sendable {
         // Check pairs of groups
         for i in 0..<groups.count {
             for j in (i + 1)..<groups.count {
+                if Self.areKnownDistinct(groups[i], groups[j])
+                    || Self.mergeIsRuledOut(groups[i], groups[j], faceLookup: faceLookup) { continue }
                 let group1Faces = groups[i].faceIDs.compactMap { faceLookup[$0] }
                 let group2Faces = groups[j].faceIDs.compactMap { faceLookup[$0] }
 
@@ -766,6 +824,7 @@ nonisolated struct FaceDetectionService: Sendable {
             var bestMatch: (namedGroup: FaceGroup, distance: Float)?
 
             for namedGroup in namedGroups {
+                if Self.mergeIsRuledOut(unnamedGroup, namedGroup, faceLookup: faceLookup) { continue }
                 let namedFaces = namedGroup.faceIDs.compactMap { faceLookup[$0] }
                 guard !namedFaces.isEmpty else { continue }
 
@@ -775,8 +834,10 @@ nonisolated struct FaceDetectionService: Sendable {
                     return computeDistanceCached(fp1, fp2)
                 } ?? .infinity
 
-                // Use a slightly relaxed threshold for refinement (user has provided context)
-                let refinementThreshold = threshold * 1.15
+                // A name the user gave is context, so it earns a slightly relaxed threshold. A
+                // name guessed by Known People is not, so it gets the normal one: otherwise a
+                // wrong guess would pull in even more faces.
+                let refinementThreshold = namedGroup.isAutoNamedFromKnownPeople ? threshold : threshold * 1.15
 
                 if avgDistance <= refinementThreshold {
                     if bestMatch.map({ avgDistance < $0.distance }) ?? true {
