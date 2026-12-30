@@ -309,7 +309,10 @@ struct FaceReviewSidebar: View {
     }
 
     private func handleKey(_ press: KeyPress, items: [FaceRecognitionViewModel.FaceReviewItem]) -> KeyPress.Result {
-        guard !items.isEmpty else { return .ignored }
+        // While a name is typed, every key belongs to the name field: the arrows move through
+        // its suggestions, Return picks one, and letters are part of the name. SwiftUI can
+        // still consider the queue focused then, so its keys would otherwise get here first.
+        guard !items.isEmpty, namingItemID == nil else { return .ignored }
         let index = items.firstIndex { $0.id == focusedID } ?? 0
         let current = items[index]
         switch press.key {
