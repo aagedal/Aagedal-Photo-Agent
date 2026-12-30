@@ -144,6 +144,7 @@ struct ExpandedFaceManagementView: View {
     @State private var showDeleteAllFaceDataAlert = false
     @State private var showingNameListFilePicker = false
     @State private var nameFromTeamSheetGroup: NamedGroupTarget?
+    @State private var showMatchSetup = false
     @State private var lastQuickNaming: (groupID: UUID, name: String)?
     @State private var nameListImportMessage: String?
     /// True while the review sidebar is being live-resized — freezes the grid layout so cards don't
@@ -182,7 +183,9 @@ struct ExpandedFaceManagementView: View {
                     HStack(spacing: 8) {
                         ProgressView()
                             .controlSize(.small)
-                        Text("Scanning faces (\(viewModel.scanProgress)) — you can name, merge, and organize groups while it runs.")
+                        Text(viewModel.scanningOnlyJerseyNumbers
+                             ? "Scanning jersey numbers (\(viewModel.scanProgress)) — you can review numbers and name groups while it runs."
+                             : "Scanning faces (\(viewModel.scanProgress)) — you can name, merge, and organize groups while it runs.")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                         Spacer()
@@ -204,7 +207,8 @@ struct ExpandedFaceManagementView: View {
                         Divider()
                     } else if viewModel.activeLens == .sports {
                         SportsAssistStrip(
-                            viewModel: viewModel, folderURL: folderURL, onOpenFullScreen: onOpenFullScreen,
+                            viewModel: viewModel, folderURL: folderURL, showMatchSetup: $showMatchSetup,
+                            onOpenFullScreen: onOpenFullScreen,
                             onMatchSetupClosed: {
                                 selectionState.requestKeyboardFocus(viewModel.sportsReviewItems.isEmpty ? .faces : .queue)
                             }
@@ -285,6 +289,7 @@ struct ExpandedFaceManagementView: View {
             if viewModel.activeLens == .sports {
                 SportsReviewSidebar(viewModel: viewModel,
                                     selectionState: selectionState,
+                                    onSetUpMatch: { showMatchSetup = true },
                                     onOpenFullScreen: onOpenFullScreen,
                                     acceptsUndoShortcut: !isFullScreenOpen && !editingPausedForScan,
                                     onResizingChanged: { sidebarResizing = $0 })
@@ -766,11 +771,11 @@ struct RedCarpetAssistStrip: View {
 struct SportsAssistStrip: View {
     @Bindable var viewModel: FaceRecognitionViewModel
     let folderURL: URL?
+    @Binding var showMatchSetup: Bool
     var onOpenFullScreen: ((URL, UUID?) -> Void)?
     var onMatchSetupClosed: () -> Void = {}
 
     @State private var store = RosterStore.shared
-    @State private var showMatchSetup = false
 
     /// Header label for the configured match/event: the startlist, "Home vs Away", or — when only
     /// one team is set up — just that team's name.
@@ -928,6 +933,7 @@ private struct SportsPlayerCardView: View {
 private struct SportsReviewSidebar: View {
     @Bindable var viewModel: FaceRecognitionViewModel
     let selectionState: FaceSelectionState
+    var onSetUpMatch: () -> Void
     var onOpenFullScreen: ((URL, UUID?) -> Void)?
     /// False while something else owns ⌘Z, such as the full-screen viewer.
     var acceptsUndoShortcut = true
@@ -945,12 +951,19 @@ private struct SportsReviewSidebar: View {
     private let minWidth: Double = 280
     private let maxWidth: Double = 540
 
+    private var isScanning: Bool { viewModel.isScanningCurrentFolderWithJerseys }
+
+    /// Numbers can't be matched to players before the teams are chosen.
+    private var needsMatch: Bool {
+        viewModel.matchRoster?.isReady != true && (viewModel.folderHasJerseyData || isScanning)
+    }
+
     var body: some View {
         let groups = viewModel.sportsReviewPhotoGroups
         let review = groups.flatMap(\.items)
         let lastStep = viewModel.lastReviewStep
         // Stays open after the last item, so that decision can still be checked and undone.
-        if !review.isEmpty || lastStep != nil {
+        if !review.isEmpty || lastStep != nil || needsMatch || isScanning {
             HStack(spacing: 0) {
                 resizeHandle
                 content(groups: groups, review: review)
@@ -971,7 +984,8 @@ private struct SportsReviewSidebar: View {
             }
             .onAppear {
                 if focusedID == nil { focusedID = review.first?.id }
-                keyboardFocused = true
+                // The queue can appear while someone is typing a name.
+                if !review.isEmpty, !(NSApp.keyWindow?.firstResponder is NSText) { keyboardFocused = true }
             }
             .onChange(of: keyboardFocused) { _, focused in
                 selectionState.keyboardAreaDidChange(.queue, isActive: focused)
@@ -998,6 +1012,7 @@ private struct SportsReviewSidebar: View {
             }
             header(reviewCount: review.count)
             Divider()
+            if review.isEmpty { emptyState }
             ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 6) {
@@ -1068,6 +1083,35 @@ private struct SportsReviewSidebar: View {
         .onKeyPress { handleKey($0, items: viewModel.sportsReviewItems) }
     }
 
+    @ViewBuilder
+    private var emptyState: some View {
+        if needsMatch {
+            let count = viewModel.jerseyNumberCount
+            VStack(spacing: 10) {
+                Image(systemName: "tshirt").font(.title2).foregroundStyle(.secondary)
+                Text("Set up the match to start reviewing").font(.callout.weight(.semibold))
+                Text((count == 0 ? "" : "\(count) jersey number\(count == 1 ? "" : "s") found\(isScanning ? " so far" : ""). ")
+                     + "Choose the teams, so the numbers can be matched to players."
+                     + (isScanning ? " You can do it while the scan runs." : ""))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Button("Set Up Match…", action: onSetUpMatch)
+                    .buttonStyle(.borderedProminent)
+            }
+            .multilineTextAlignment(.center)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(20)
+            .frame(maxWidth: .infinity)
+        } else if isScanning {
+            Text("Numbers appear here while the photos are scanned.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .padding(20)
+                .frame(maxWidth: .infinity)
+        }
+    }
+
     private func header(reviewCount: Int) -> some View {
         HStack(spacing: 6) {
             Image(systemName: "tray.full").font(.caption2).foregroundStyle(.secondary)
@@ -1075,6 +1119,12 @@ private struct SportsReviewSidebar: View {
             Text("nothing written until confirmed")
                 .font(.caption2).foregroundStyle(.tertiary).lineLimit(1)
             Spacer()
+            if isScanning {
+                ProgressView().controlSize(.mini)
+                Text(viewModel.scanProgress)
+                    .font(.caption2.monospacedDigit()).foregroundStyle(.secondary)
+                    .help("Still scanning. More numbers are added at the end.")
+            }
             if reviewCount > 0 {
                 Text("\(reviewCount)")
                     .font(.caption2.monospacedDigit().weight(.semibold))

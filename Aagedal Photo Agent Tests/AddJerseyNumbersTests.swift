@@ -91,4 +91,88 @@ import Testing
         }
         #expect(viewModel.activeLens == .sports)
     }
+
+    private actor Gate {
+        private var isOpen = false
+        func open() { isOpen = true }
+        /// Gives up after a while, so a failing test can't hang the run.
+        func wait() async {
+            for _ in 0..<1_000 where !isOpen { try? await Task.sleep(for: .milliseconds(10)) }
+        }
+    }
+
+    @MainActor
+    @Test func numbersCanBeReviewedWhileTheScanRuns() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("LiveJerseys-\(UUID())")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        // Named so that file order is the opposite of the order the numbers arrive in.
+        let early = folder.appendingPathComponent("z.jpg"), late = folder.appendingPathComponent("a.jpg")
+        for photo in [early, late] { try Data([1]).write(to: photo) }
+        let gate = Gate()
+        let viewModel = FaceRecognitionViewModel(
+            readService: SwiftExifReadService(), writeEngine: SwiftExifWriteEngine(),
+            faceModelAvailability: .available,
+            scanDetector: { url, _ in .init(faces: [(Self.face(url), Data([1]))]) },
+            jerseyDetector: { url, _ in
+                if url.lastPathComponent == "a.jpg" { await gate.wait() }
+                return [.init(raw: Self.raw(url.lastPathComponent == "a.jpg" ? 9 : 7, x: 0.8), faceID: nil)]
+            })
+        viewModel.loadFaceData(for: folder, cleanupPolicy: .never)
+        await viewModel.waitForCurrentFaceDataLoad()
+        _ = await viewModel.scheduleFolderScan(imageURLs: [early, late], folderURL: folder).completion()
+        viewModel.matchRoster = MatchRoster(
+            folderURL: folder,
+            homeTeamSnapshot: Team(name: "Home", primaryColor: TeamKitColor(r: 1, g: 0, b: 0), sport: .handball,
+                                   roster: [RosterPlayer(number: 7, playerName: "Seven"),
+                                            RosterPlayer(number: 9, playerName: "Nine")]),
+            awayTeamSnapshot: nil, mode: .team)
+
+        let scan = viewModel.addJerseyNumbers(imageURLs: [early, late], folderURL: folder)
+        for _ in 0..<500 where viewModel.sportsReviewItems.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(viewModel.isScanning)
+        let first = try #require(viewModel.sportsReviewItems.first)
+        #expect(viewModel.sportsReviewItems.count == 1)
+        #expect(first.detection.resolvedPlayerName == "Seven")
+        viewModel.confirmNumberClaim(first.id)
+        #expect(viewModel.undoLastReviewStep() == first.id)
+        #expect(viewModel.sportsReviewItems.map(\.id) == [first.id])
+        await viewModel.waitForCurrentFaceDataPersistence()
+        #expect(FaceDataStorageService().loadFaceData(for: folder)?.numberDetections?.isEmpty != false,
+                "edits during the scan are saved by the scan, not beside it")
+
+        await gate.open()
+        let completion = try #require(await scan.value)
+        #expect(completion.outcome == .completed)
+        #expect(completion.persistenceError == nil)
+        #expect(viewModel.sportsReviewItems.map(\.detection.number) == [7, 9], "the later photo joins the end")
+
+        viewModel.confirmNumberClaim(first.id)
+        await viewModel.waitForCurrentFaceDataPersistence()
+        let saved = try #require(FaceDataStorageService().loadFaceData(for: folder))
+        #expect(viewModel.errorMessage == nil)
+        #expect(saved.numberDetections?.count == 2)
+        #expect(saved.numberDetections?.first { $0.number == 7 }?.effectiveClaimState == .confirmed)
+        #expect(saved.numberDetections?.first { $0.number == 9 }?.effectiveClaimState == .suggested)
+    }
+
+    @Test func numberDraggedOntoAPersonKeepsThatName() {
+        let photo = URL(fileURLWithPath: "/tmp/a.jpg")
+        let groupID = UUID()
+        var face = Self.face(photo)
+        face.groupID = groupID
+        let group = FaceGroup(id: groupID, name: "Nora", representativeFaceID: face.id, faceIDs: [face.id])
+        let dragged = NumberDetection(imageURL: photo, number: 1, numberConfidence: 1, boundingBox: Self.raw(1, x: 0.1).box,
+                                      associatedFaceID: face.id, resolvedPlayerName: "Nora", claimState: .confirmed)
+        let match = MatchRoster(
+            folderURL: photo.deletingLastPathComponent(),
+            homeTeamSnapshot: Team(name: "Home", primaryColor: TeamKitColor(r: 1, g: 0, b: 0),
+                                   roster: [RosterPlayer(number: 11, playerName: "Nora")]),
+            awayTeamSnapshot: nil, mode: .team)
+        let result = FaceRecognitionViewModel.reconcileNumberClaims(
+            faces: [face], groups: [group], existing: [dragged], resolver: PlayerResolver(), match: match,
+            sideForColor: { _ in nil }, displayName: { $0.playerName })
+        #expect(result.numbers.first?.effectiveClaimState == .confirmed)
+        #expect(result.numbers.first?.resolvedPlayerName == "Nora")
+    }
 }

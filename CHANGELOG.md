@@ -8,6 +8,8 @@ All notable user-visible changes are documented here. Signed, notarized DMGs are
 - Face Management outlines the group a prioritized name goes to, and dims the selection in whichever of the faces and the jersey review queue isn't receiving keyboard shortcuts.
 - The jersey review queue's shortcuts work again right after closing Match Setup or full screen, and a click anywhere in the queue activates them.
 - The jersey scan button stays on when the face manager is expanded or collapsed.
+- Jersey numbers can be reviewed while the scan is still running. New ones join the end of the queue, and your decisions are saved along the way.
+- The jersey review queue tells you when a match has to be set up first, with a button to do it.
 - Numbers nobody on the team sheet wears now come last in the jersey review queue, so misread ones can be corrected and confirmed there. Repeated misreadings can be rejected together. This replaces the "Not on a team sheet" list.
 - Pressing Backspace with faces selected now asks before deleting them.
 - Backspace, right above Return, is now the shown shortcut for rejecting a jersey number. N still works.
