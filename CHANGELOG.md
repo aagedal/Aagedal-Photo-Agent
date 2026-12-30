@@ -10,6 +10,7 @@ All notable user-visible changes are documented here. Signed, notarized DMGs are
 - Faces in the same photo are never grouped together, and a face you take out of a group stays out of it. Groups you mark as different people, and people you reject for a group, are not suggested again.
 - A new face that is about as close to two differently named people is left unmatched instead of guessed, and the review queue asks.
 - "Add to Known People" leaves out uncertain faces and faces that don't look like the rest of the group, and adds at most 12 photos, chosen to differ from each other. Known People marks photos that don't look like the rest of a person's photos, so they can be removed.
+- Known People shows a person's face samples once, always open under the main picture, instead of twice with one copy collapsed.
 - Match Setup has a searchable team list showing each team's kit colour and sport.
 - Planning uses the same team list for a mission's match or startlist, and only offers opponents from the same sport.
 - Face Management outlines the group a prioritized name goes to, and dims the selection in whichever of the faces and the jersey review queue isn't receiving keyboard shortcuts.

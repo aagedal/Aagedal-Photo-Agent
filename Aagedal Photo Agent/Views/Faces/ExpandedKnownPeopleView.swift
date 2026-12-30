@@ -605,7 +605,6 @@ struct PersonListRow: View {
 struct PersonContactCard: View {
     let person: KnownPerson
     @State private var thumbnail: NSImage?
-    @State private var showSamples = false
 
     var body: some View {
         ScrollView {
@@ -679,20 +678,18 @@ struct PersonContactCard: View {
                 }
                 .padding(.top, 8)
 
-                // Face Samples (collapsible)
+                // Face samples, always shown
                 if !person.embeddings.isEmpty {
-                    DisclosureGroup("Face Samples (\(person.embeddings.count))", isExpanded: $showSamples) {
-                        EmbeddingGridView(
-                            person: person,
-                            onDeleteEmbedding: { embeddingID in
-                                deleteEmbedding(embeddingID)
-                            },
-                            onSetRepresentative: { embeddingID in
-                                setRepresentative(embeddingID)
-                            }
-                        )
-                        .padding(.top, 8)
-                    }
+                    EmbeddingGridView(
+                        person: person,
+                        onDeleteEmbedding: { embeddingID in
+                            deleteEmbedding(embeddingID)
+                        },
+                        onSetRepresentative: { embeddingID in
+                            setRepresentative(embeddingID)
+                        }
+                    )
+                    .padding(.top, 8)
                     .frame(maxWidth: 400)
                 }
             }
