@@ -264,6 +264,12 @@ nonisolated enum UserDefaultsKeys {
     // MARK: - Structured Keywords (PhotoMechanic-style tree)
     static let structuredKeywordsBookmark = "structuredKeywords.bookmark"
     static let structuredPersonShownCategoriesAsKeywords = "structuredPersonShown.categoriesAsKeywords"
+    /// "automatic" or a language code (`PersonNamesCategoryLanguage`) for categories the app
+    /// creates in Person Names, such as a team's sport when a team is added.
+    static let structuredPersonShownCategoryLanguage = "structuredPersonShown.categoryLanguage"
+    /// [TeamSport raw value: category path] where each sport's teams were last added in Person
+    /// Names, so the next team of that sport lands next to them. Kept out of the text file.
+    static let structuredPersonShownSportCategoryPaths = "structuredPersonShown.sportCategoryPaths"
 
     // MARK: - Keyword Lists Sync & Migration
     /// True when the user has opted in to syncing keyword lists via iCloud.

@@ -97,4 +97,78 @@ final class EditableStructuredKeyword: Identifiable {
     var hasChildren: Bool { !children.isEmpty }
     var isContainer: Bool { kind == .container }
     var isKeyword: Bool { kind == .keyword }
+
+    // MARK: - Moving
+
+    /// Whether this node can be moved, with everything under it, to the end of `target`'s
+    /// children. False when it is already there, when `target` is the node itself or one of its
+    /// descendants (which would make a cycle), or when the node is the synthetic root.
+    func canMove(into target: EditableStructuredKeyword) -> Bool {
+        guard parent != nil, self !== target, parent !== target else { return false }
+        var cursor: EditableStructuredKeyword? = target
+        while let current = cursor {
+            if current === self { return false }
+            cursor = current.parent
+        }
+        return true
+    }
+
+    /// Moves this node, with everything under it, to the end of `target`'s children.
+    @discardableResult
+    func move(into target: EditableStructuredKeyword) -> Bool {
+        guard canMove(into: target),
+              let oldParent = parent,
+              let index = oldParent.children.firstIndex(where: { $0 === self }) else { return false }
+        oldParent.children.remove(at: index)
+        parent = target
+        target.children.append(self)
+        return true
+    }
+
+    /// Names of the real (non-root) ancestors, outermost first.
+    var ancestorNames: [String] {
+        var names: [String] = []
+        var cursor = parent
+        while let current = cursor, current.parent != nil {
+            names.insert(current.name, at: 0)
+            cursor = current.parent
+        }
+        return names
+    }
+
+    /// Where `node` can go with Move to Category…, called on the synthetic root. The top level
+    /// comes first, then every category, plus every keyword that already has children, in tree
+    /// order. Places the node can't go (itself, its descendants, its current parent) are left out.
+    func moveDestinations(for node: EditableStructuredKeyword) -> [EditableStructuredKeywordMoveDestination] {
+        var destinations: [EditableStructuredKeywordMoveDestination] = []
+        if node.canMove(into: self) {
+            destinations.append(EditableStructuredKeywordMoveDestination(node: self, isTopLevel: true, path: []))
+        }
+        func walk(_ current: EditableStructuredKeyword, path: [String]) {
+            for child in current.children {
+                // A node's own subtree can never hold a destination for it.
+                guard child !== node else { continue }
+                if (child.isContainer || child.hasChildren), node.canMove(into: child) {
+                    destinations.append(EditableStructuredKeywordMoveDestination(node: child, isTopLevel: false, path: path))
+                }
+                walk(child, path: path + [child.name])
+            }
+        }
+        walk(self, path: [])
+        return destinations
+    }
+}
+
+/// One choice in the editor's Move to Category… list.
+struct EditableStructuredKeywordMoveDestination: Identifiable {
+    /// The node that becomes the new parent; the synthetic root for the top level.
+    let node: EditableStructuredKeyword
+    let isTopLevel: Bool
+    /// Names of the destination's ancestors, outermost first (empty at the top level).
+    let path: [String]
+
+    var id: UUID { node.id }
+    var name: String { node.name }
+    /// The full path including the destination itself, e.g. `["Sport", "Fotball"]`.
+    var fullPath: [String] { isTopLevel ? [] : path + [node.name] }
 }

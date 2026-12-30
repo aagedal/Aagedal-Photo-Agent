@@ -903,11 +903,8 @@ final class StructuredKeywordService {
                 source = try await self.resolveStorageURL(self.key)
             } catch {
                 guard !Task.isCancelled, self.loadRequestID == requestID else { return }
-                self.clearSnapshot()
                 let listTitle = self.key == .structuredPersonShown ? "Person Names" : "structured keywords"
-                self.loadError = "Could not resolve \(listTitle) storage."
-                self.hasReadFailure = true
-                self.loadedText = nil
+                self.installReadFailure("Could not resolve \(listTitle) storage.")
                 return
             }
             guard !Task.isCancelled, self.loadRequestID == requestID else { return }
@@ -920,7 +917,7 @@ final class StructuredKeywordService {
                 }
                 switch result {
                 case .loaded(_, _, let text): self.install(text: text)
-                case .missing: self.clearSnapshot()
+                case .missing: self.installMissing()
                 case .cancelled: break
                 }
             } catch {
@@ -929,16 +926,38 @@ final class StructuredKeywordService {
                     self.loadFromStore()
                     return
                 }
-                self.clearSnapshot()
                 let listTitle = self.key == .structuredPersonShown ? "Person Names" : "structured keywords"
-                self.loadError = "Could not read \(listTitle) file."
-                self.hasReadFailure = true
-                self.loadedText = nil
+                self.installReadFailure("Could not read \(listTitle) file.")
             }
         }
     }
 
+    // Editors reload from disk on every reload trigger, and Settings bumps that trigger on every
+    // version change. A reload that finds what is already installed must therefore not bump the
+    // version, or the editor and its host reload each other forever (the editor never leaves its
+    // loading state and shows an empty, disabled tree).
+
+    private func installMissing() {
+        if storedRoots.isEmpty, sourcePath == nil, loadedText == "", loadError == nil, !hasReadFailure {
+            return
+        }
+        clearSnapshot()
+    }
+
+    private func installReadFailure(_ message: String) {
+        if storedRoots.isEmpty, sourcePath == nil, loadedText == nil, hasReadFailure, loadError == message {
+            return
+        }
+        clearSnapshot()
+        loadError = message
+        hasReadFailure = true
+        loadedText = nil
+    }
+
     private func install(text: String) {
+        if !hasReadFailure, loadedText == text, sourcePath == storageURL(key).path {
+            return
+        }
         let parsed = StructuredKeywordParser.parseString(text)
         hasReadFailure = false
         storedRoots = parsed

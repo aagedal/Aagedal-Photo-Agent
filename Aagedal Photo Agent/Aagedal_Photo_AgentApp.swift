@@ -570,7 +570,7 @@ struct Aagedal_Photo_AgentApp: App {
         .defaultSize(width: 1060, height: 840)
 
         Window("Known People", id: KnownPeopleWindow.id) {
-            ExpandedKnownPeopleView()
+            ExpandedKnownPeopleView(settingsViewModel: settingsViewModel)
                 .environment(knownPeopleInterchangeController)
                 .frame(minWidth: 740, minHeight: 480)
         }

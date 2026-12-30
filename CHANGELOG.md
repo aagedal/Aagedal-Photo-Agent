@@ -4,6 +4,12 @@ All notable user-visible changes are documented here. Signed, notarized DMGs are
 
 ## Unreleased
 
+- Opening Person Names from a tagged name no longer shows an empty, greyed-out list.
+- Person Names: Move to Category… (Shift-Command-T, or right-click a row) moves a name or a whole category, with everything under it, into another category or a new one.
+- Known People shows where each person is in Person Names, and marks people who aren't there, seem to have moved, are listed under another name, or share their name with someone else. The person's sidebar can show them in Person Names, pick the right entry, or add them.
+- The team editor marks players and staff who aren't in Person Names. "Add to Person Names…", or a click on a marked name, adds them under the team's category (for example Sport › Fotball › Brann) after a preview of what will be added, moved or left alone. Coaches get their role as their title.
+- Sport categories are recognised in English, Norwegian, Swedish, Spanish, French, Chinese and Korean, and new ones follow the language already in your list. "New categories in" in the Person Names settings picks a fixed language instead.
+- With list sync off, keyword lists and Person Names edited in another app, such as a text editor or an AI tool, update in Photo Agent right away.
 - Known People no longer merges face groups. When several groups look like the same known person, only the best match is named, and the others are offered for you to confirm. Matching compares several faces of a group with several photos of the person, so one wrong photo in Known People no longer pulls strangers in.
 - Faces: a new face review queue next to the groups asks about names Known People gave on its own, groups that may be a known person, faces that may be in the wrong group, unmatched faces that look like a named person, and groups that may be the same person. Use Return for yes, Backspace for no, 2 for the other person, and Command-Z to undo. It can be hidden to a thin strip.
 - The face and jersey review queues can be widened (X, or the arrows button) to show the zoomed face or number next to the whole photo.

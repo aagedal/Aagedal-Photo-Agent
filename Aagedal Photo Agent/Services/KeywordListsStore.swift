@@ -311,6 +311,39 @@ final class KeywordListsStore {
         }
     }
 
+    /// Called by `KeywordListsLocalFileWatcher` when list files in the local Lists folder were
+    /// changed by another program (a text editor, an AI tool, Finder). Like the iCloud path, the
+    /// notifications carry no contents: readers reload the file, and unchanged text is ignored.
+    func notifyLocalFileChanges(at paths: Set<URL>, requiresFullRescan: Bool) {
+        let keys = Self.keysForLocalFileChanges(
+            paths: paths,
+            requiresFullRescan: requiresFullRescan,
+            root: currentRootURL
+        )
+        for key in keys {
+            notifyChanged(key)
+        }
+    }
+
+    /// The lists whose files are among `paths`, or every list when the batch lost detail.
+    /// FSEvents reports real paths, so both sides are compared with the folder's symlinks
+    /// resolved. Only the folder is resolved: a deleted or renamed-away file no longer exists.
+    nonisolated static func keysForLocalFileChanges(
+        paths: Set<URL>,
+        requiresFullRescan: Bool,
+        root: URL
+    ) -> [KeywordListKey] {
+        let all = allKnownKeys()
+        if requiresFullRescan { return all }
+        func comparable(_ url: URL) -> String {
+            let file = url.standardizedFileURL
+            return file.deletingLastPathComponent().resolvingSymlinksInPath()
+                .appendingPathComponent(file.lastPathComponent).path
+        }
+        let changed = Set(paths.map(comparable))
+        return all.filter { changed.contains(comparable(root.appendingPathComponent($0.relativePath))) }
+    }
+
     // MARK: - Migration
 
     @ObservationIgnored private var activeMigrationID: UUID?

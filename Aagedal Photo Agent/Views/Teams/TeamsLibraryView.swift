@@ -26,7 +26,7 @@ struct TeamsLibraryView: View {
         // Cap the height so a long roster scrolls inside the Form instead of
         // growing the sheet past the bottom of the screen. Sized to the visible
         // screen (minus the menu bar / margins) with a safe fallback.
-        .frame(minWidth: 740, minHeight: 480, maxHeight: Self.maxSheetHeight)
+        .frame(minWidth: 820, idealWidth: 900, minHeight: 480, maxHeight: Self.maxSheetHeight)
     }
 
     private static var maxSheetHeight: CGFloat {
@@ -464,6 +464,8 @@ private struct TeamEditorView: View {
     @State private var textImportTask: Task<Void, Never>?
     @State private var textImportRequestID: UUID?
     @State private var textImportErrorMessage: String?
+    @State private var personNamesLinks = PersonNamesLinks.shared
+    @State private var personNamesImport: PersonNamesTeamImportRequest?
 
     init(
         team: Team,
@@ -591,7 +593,28 @@ private struct TeamEditorView: View {
                     .disabled(roster.allSatisfy { $0.playerName.trimmingCharacters(in: .whitespaces).isEmpty })
                 }
             } header: {
-                Text("Roster (\(roster.count))")
+                // The Person Names action sits in the header, next to its count: the roster's own
+                // button row has no room left in the sheet's width.
+                HStack(spacing: 8) {
+                    let missing = rosterNamesMissingFromPersonNames
+                    if missing > 0 {
+                        Text("Roster (\(roster.count)) · \(missing) not in Person Names")
+                    } else {
+                        Text("Roster (\(roster.count))")
+                    }
+                    Spacer(minLength: 8)
+                    if personNamesLinks.canAddNames {
+                        Button("Add to Person Names…") {
+                            personNamesImport = PersonNamesTeamImportRequest(preselectedMemberID: nil)
+                        }
+                        .buttonStyle(.borderless)
+                        .controlSize(.small)
+                        .disabled(!canAddToPersonNames)
+                        .help(canAddToPersonNames
+                              ? "Add this team's players and staff to Person Names, under the team's category"
+                              : "Name the team and its players first")
+                    }
+                }
             }
 
             Section {
@@ -637,6 +660,15 @@ private struct TeamEditorView: View {
         .sheet(isPresented: $showPaste) {
             pasteSheet
         }
+        .sheet(item: $personNamesImport) { request in
+            PersonNamesTeamImportSheet(
+                teamName: name,
+                sport: sport,
+                members: PersonNamesTeamImport.members(roster: roster, staff: staff),
+                preselectedMemberID: request.preselectedMemberID,
+                onClose: { personNamesImport = nil }
+            )
+        }
         .alert(
             "Import Not Completed",
             isPresented: Binding(
@@ -677,6 +709,8 @@ private struct TeamEditorView: View {
                 .frame(maxWidth: .infinity, minHeight: Self.rowHeight, maxHeight: Self.rowHeight, alignment: .leading)
                 .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 8))
                 .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.primary.opacity(0.14), lineWidth: 1))
+
+            personNamesBadge(for: player.wrappedValue.playerName, memberID: playerID)
 
             if let key = Team.sanitizedTaggingKey(taggingKey) {
                 Text("@\(key)\(player.wrappedValue.number)")
@@ -747,6 +781,7 @@ private struct TeamEditorView: View {
                 .labelsHidden()
                 .textFieldStyle(.roundedBorder)
                 .frame(maxWidth: .infinity)
+            personNamesBadge(for: member.wrappedValue.name, memberID: memberID)
             TextField("Role", text: member.role, prompt: Text(TeamStaffMember.defaultRole))
                 .labelsHidden()
                 .textFieldStyle(.roundedBorder)
@@ -762,6 +797,59 @@ private struct TeamEditorView: View {
             .accessibilityLabel("Remove \(member.wrappedValue.trimmedName.isEmpty ? "staff member" : member.wrappedValue.trimmedName)")
             .help("Remove from staff")
         }
+    }
+
+    // MARK: - Person Names status
+
+    private var rosterNamesMissingFromPersonNames: Int {
+        roster.filter { personNamesLinks.status(forTeamMember: $0.playerName, teamName: name) == .notFound }.count
+    }
+
+    private var canAddToPersonNames: Bool {
+        !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && !PersonNamesTeamImport.members(roster: roster, staff: staff).isEmpty
+    }
+
+    /// A small marker after a name that needs attention in Person Names. Linked names get none,
+    /// so a fully listed roster stays clean. The column is kept only while Person Names is in use.
+    /// Missing and ambiguous names open the team import with just that person ticked.
+    @ViewBuilder
+    private func personNamesBadge(for memberName: String, memberID: UUID) -> some View {
+        if personNamesLinks.isActive {
+            Group {
+                switch personNamesLinks.status(forTeamMember: memberName, teamName: name) {
+                case .notFound:
+                    personNamesBadgeButton(memberID: memberID) {
+                        Image(systemName: "person.crop.circle.badge.questionmark")
+                            .foregroundStyle(.secondary)
+                    }
+                    .help("“\(memberName.trimmingCharacters(in: .whitespaces))” is not in Person Names. Click to add.")
+                case .ambiguous:
+                    personNamesBadgeButton(memberID: memberID) {
+                        Image(systemName: "person.2")
+                            .foregroundStyle(.orange)
+                    }
+                    .help("More than one “\(memberName.trimmingCharacters(in: .whitespaces))” in Person Names, and none under \(name.isEmpty ? "this team" : "“\(name)”"). Click to add one under the team.")
+                case .linkedViaSynonym(let entry):
+                    Image(systemName: "arrow.triangle.swap")
+                        .foregroundStyle(.blue)
+                        .help("Listed as “\(entry.name)” in Person Names")
+                case .linked, .moved, nil:
+                    Color.clear
+                }
+            }
+            .frame(width: 18)
+        }
+    }
+
+    private func personNamesBadgeButton(memberID: UUID, @ViewBuilder label: () -> some View) -> some View {
+        Button {
+            personNamesImport = PersonNamesTeamImportRequest(preselectedMemberID: memberID)
+        } label: {
+            label()
+        }
+        .buttonStyle(.plain)
+        .disabled(!canAddToPersonNames)
     }
 
     private var pasteSheet: some View {
