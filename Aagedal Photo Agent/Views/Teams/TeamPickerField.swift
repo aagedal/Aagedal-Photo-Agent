@@ -43,6 +43,7 @@ private struct TeamPickerLabel: View {
 
     var body: some View {
         HStack(spacing: 8) {
+            if let emblem = team.emblem { TeamEmblemView(emblem: emblem, height: 16) }
             TeamKitSwatch(team: team)
             Image(systemName: team.effectiveSport.symbolName)
                 .foregroundStyle(.secondary)

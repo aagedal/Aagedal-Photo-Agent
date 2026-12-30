@@ -401,11 +401,14 @@ struct MatchSetupView: View {
                                     .help("Use this if the shirts found in your photos are shown under the wrong team")
                                 }
                                 Spacer()
-                                Button(teams.isEmpty ? "Open Teams Library…" : "Manage All Teams…") {
+                                Button {
                                     openTeamsLibrary()
+                                } label: {
+                                    Label(teams.isEmpty ? "Open Teams Library…" : "Manage All Teams…",
+                                          systemImage: "person.3.sequence")
                                 }
-                                .buttonStyle(.link)
-                                .font(.caption)
+                                .controlSize(.small)
+                                .help("Edit rosters, kit colours and emblems, and review team imports")
                                 .disabled(isSavingInlineTeam || isSavingMatch)
                             }
 
@@ -627,10 +630,7 @@ struct MatchSetupView: View {
             // Card header: side title + player count + tag prefix
             HStack(spacing: 8) {
                 if slot == .event, let selectedTeam {
-                    Circle()
-                        .fill(Color(selectedTeam.primaryColor))
-                        .frame(width: 11, height: 11)
-                        .overlay(Circle().strokeBorder(.secondary.opacity(0.45), lineWidth: 1))
+                    TeamBadge(team: selectedTeam, height: 11)
                 } else {
                     Image(systemName: slot == .event ? "list.number" : "tshirt")
                         .font(.caption)

@@ -26,12 +26,17 @@ struct TeamsLibraryView: View {
         // Cap the height so a long roster scrolls inside the Form instead of
         // growing the sheet past the bottom of the screen. Sized to the visible
         // screen (minus the menu bar / margins) with a safe fallback.
-        .frame(minWidth: 820, idealWidth: 900, minHeight: 480, maxHeight: Self.maxSheetHeight)
+        // Most of the screen, so the team list and a long roster both have room; a fixed size was
+        // cramped on a laptop and small on a large display.
+        .frame(width: Self.sheetSize.width, height: Self.sheetSize.height)
     }
 
-    private static var maxSheetHeight: CGFloat {
-        guard let visible = NSScreen.main?.visibleFrame.height else { return 760 }
-        return max(480, visible - 80)
+    private static var sheetSize: CGSize {
+        guard let visible = (NSApp.keyWindow?.screen ?? NSScreen.main)?.visibleFrame.size else {
+            return CGSize(width: 1000, height: 720)
+        }
+        return CGSize(width: min(1400, max(820, visible.width * 0.85)),
+                      height: min(1100, max(480, visible.height * 0.88)))
     }
 }
 
@@ -42,6 +47,9 @@ struct TeamsLibraryContent: View {
     @State private var selection: UUID?
     @State private var showDeleteAlert = false
     @State private var showImportReview = false
+    /// Team imports and updates from AI clients still waiting for review. Another process adds
+    /// them, so the count is polled while the library is open.
+    @State private var pendingImportCount = 0
     @State private var showLibraryExportSheet = false
     @State private var pendingLibraryImport: [Team]?
     @State private var libraryTransferErrorMessage: String?
@@ -95,7 +103,15 @@ struct TeamsLibraryContent: View {
                 knownPeople = await KnownPeopleService.shared.personOptionsForLinking()
             }
         }
-        .sheet(isPresented: $showImportReview) { TeamImportReviewView() }
+        .sheet(isPresented: $showImportReview, onDismiss: { Task { await refreshPendingImportCount() } }) {
+            TeamImportReviewView()
+        }
+        .task {
+            while !Task.isCancelled {
+                await refreshPendingImportCount()
+                try? await Task.sleep(for: .seconds(5))
+            }
+        }
         .sheet(isPresented: $showLibraryExportSheet) {
             TeamLibraryExportSheet(
                 allTeams: store.allTeams(),
@@ -141,10 +157,44 @@ struct TeamsLibraryContent: View {
         }
     }
 
+    private func refreshPendingImportCount() async {
+        let count = await Task.detached(priority: .utility) {
+            (try? MCPTeamReviewQueue(directory: MCPTeamReviewQueue.defaultDirectory()).pendingProposals().count) ?? 0
+        }.value
+        if count != pendingImportCount { pendingImportCount = count }
+    }
+
+    /// Only while something waits: imports and updates from AI clients to review.
+    @ViewBuilder
+    private var pendingImportsBanner: some View {
+        if pendingImportCount > 0 {
+            Button { showImportReview = true } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: "tray.and.arrow.down.fill")
+                        .foregroundStyle(Color.accentColor)
+                    Text(pendingImportCount == 1 ? "1 team import to review" : "\(pendingImportCount) team imports to review")
+                        .font(.callout.weight(.medium))
+                        .lineLimit(1)
+                    Spacer(minLength: 4)
+                    Text("Review")
+                        .font(.callout.weight(.semibold))
+                        .foregroundStyle(Color.accentColor)
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 7)
+                .background(Color.accentColor.opacity(0.14), in: RoundedRectangle(cornerRadius: 7))
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .padding(.horizontal, 8)
+            .padding(.top, 8)
+            .help("Check teams and updates sent by an AI client before they are saved")
+        }
+    }
+
     private var teamList: some View {
         VStack(spacing: 0) {
-            Button("Review Imports", systemImage: "tray.and.arrow.down") { showImportReview = true }
-                .padding(.top, 8)
+            pendingImportsBanner
 
             // Search + sport filter + group-by-sport toggle
             VStack(spacing: 6) {
@@ -250,6 +300,25 @@ struct TeamsLibraryContent: View {
 
                 Spacer()
 
+                Button { showImportReview = true } label: {
+                    Image(systemName: pendingImportCount > 0 ? "tray.and.arrow.down.fill" : "tray.and.arrow.down")
+                        .foregroundStyle(pendingImportCount > 0 ? Color.accentColor : Color.primary)
+                        .overlay(alignment: .topTrailing) {
+                            if pendingImportCount > 0 {
+                                Text("\(pendingImportCount)")
+                                    .font(.system(size: 9, weight: .bold).monospacedDigit())
+                                    .foregroundStyle(.white)
+                                    .padding(.horizontal, 3)
+                                    .frame(minWidth: 13, minHeight: 13)
+                                    .background(Color.red, in: Capsule())
+                                    .offset(x: 8, y: -6)
+                            }
+                        }
+                }
+                .help(pendingImportCount > 0 ? "Review \(pendingImportCount) team import(s) from AI clients" : "Review team imports from AI clients")
+                .accessibilityLabel("Review imports")
+                .accessibilityValue(pendingImportCount > 0 ? "\(pendingImportCount) waiting" : "None waiting")
+
                 Button(action: beginLibraryImport) {
                     Image(systemName: "square.and.arrow.down")
                 }
@@ -310,10 +379,7 @@ struct TeamsLibraryContent: View {
 
     private func teamListRow(_ team: Team, showsSportNameInSubtitle: Bool) -> some View {
         HStack(spacing: 8) {
-            Circle()
-                .fill(Color(team.primaryColor))
-                .frame(width: 14, height: 14)
-                .overlay(Circle().strokeBorder(.secondary.opacity(0.4)))
+            TeamBadge(team: team, height: 14)
             VStack(alignment: .leading, spacing: 1) {
                 HStack(spacing: 5) {
                     Text(team.name.isEmpty ? "Untitled Team" : team.name)
@@ -437,8 +503,17 @@ private struct TeamEditorView: View {
         let primary: TeamKitColor
         let secondary: TeamKitColor?
         let goalkeeper: TeamKitColor?
+        let emblem: TeamEmblem?
         let roster: [RosterPlayer]
         let staff: [TeamStaffMember]
+    }
+
+    /// The colours an emblem starts from: its own, then the kit's, then white and black.
+    private static func emblemColorDefaults(for team: Team) -> [Color] {
+        let fallback = [team.primaryColor, TeamKitColor(r: 1, g: 1, b: 1),
+                        team.secondaryColor ?? TeamKitColor(r: 0, g: 0.13, b: 0.36)]
+        let own = team.emblem?.colors ?? []
+        return (0..<TeamEmblem.maxColors).map { Color($0 < own.count ? own[$0] : fallback[$0]) }
     }
 
     @State private var loadedTeamID: UUID
@@ -451,6 +526,9 @@ private struct TeamEditorView: View {
     @State private var secondary: Color
     @State private var hasGoalkeeper: Bool
     @State private var goalkeeper: Color
+    @State private var emblemLayout: TeamEmblem.Layout?
+    /// Always `TeamEmblem.maxColors` long; a layout uses the first `colorCount`.
+    @State private var emblemColors: [Color]
     @State private var roster: [RosterPlayer]
     @State private var staff: [TeamStaffMember]
     @State private var baselineSnapshot: EditorSnapshot
@@ -496,6 +574,9 @@ private struct TeamEditorView: View {
         _secondary = State(initialValue: initialSecondary)
         _hasGoalkeeper = State(initialValue: initialHasGoalkeeper)
         _goalkeeper = State(initialValue: initialGoalkeeper)
+        _emblemLayout = State(initialValue: team.emblem?.layout)
+        let initialEmblemColors = Self.emblemColorDefaults(for: team)
+        _emblemColors = State(initialValue: initialEmblemColors)
         _roster = State(initialValue: initialRoster)
         _staff = State(initialValue: team.effectiveStaff)
         _baselineSnapshot = State(initialValue: EditorSnapshot(
@@ -506,6 +587,7 @@ private struct TeamEditorView: View {
             primary: initialPrimary.teamKitColor,
             secondary: initialHasSecondary ? initialSecondary.teamKitColor : nil,
             goalkeeper: initialHasGoalkeeper ? initialGoalkeeper.teamKitColor : nil,
+            emblem: Self.emblem(team.emblem?.layout, initialEmblemColors),
             roster: initialRoster,
             staff: team.effectiveStaff
         ))
@@ -551,6 +633,8 @@ private struct TeamEditorView: View {
                     ColorPicker("Goalkeeper colour", selection: $goalkeeper, supportsOpacity: false)
                 }
             }
+
+            emblemSection
 
             Section {
                 VStack(alignment: .leading, spacing: 8) {
@@ -647,6 +731,8 @@ private struct TeamEditorView: View {
         .onChange(of: secondary) { markDirtyAndScheduleSave() }
         .onChange(of: hasGoalkeeper) { markDirtyAndScheduleSave() }
         .onChange(of: goalkeeper) { markDirtyAndScheduleSave() }
+        .onChange(of: emblemLayout) { markDirtyAndScheduleSave() }
+        .onChange(of: emblemColors) { markDirtyAndScheduleSave() }
         .onChange(of: roster) { markDirtyAndScheduleSave() }
         .onChange(of: staff) { markDirtyAndScheduleSave() }
         .onDisappear {
@@ -885,9 +971,70 @@ private struct TeamEditorView: View {
             primary: primary.teamKitColor,
             secondary: hasSecondary ? secondary.teamKitColor : nil,
             goalkeeper: hasGoalkeeper ? goalkeeper.teamKitColor : nil,
+            emblem: currentEmblem,
             roster: roster,
             staff: staff
         )
+    }
+
+    private static func emblem(_ layout: TeamEmblem.Layout?, _ colors: [Color]) -> TeamEmblem? {
+        layout.map { TeamEmblem(layout: $0, colors: colors.prefix($0.colorCount).map(\.teamKitColor)) }
+    }
+
+    private var currentEmblem: TeamEmblem? { Self.emblem(emblemLayout, emblemColors) }
+
+    /// A flag-like emblem from a layout and up to three colours, shown where the team is listed.
+    private var emblemSection: some View {
+        Section {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 46), spacing: 8)], alignment: .leading, spacing: 8) {
+                emblemTile(nil)
+                ForEach(TeamEmblem.Layout.allCases, id: \.self) { emblemTile($0) }
+            }
+            .padding(.vertical, 2)
+            if let layout = emblemLayout {
+                ForEach(Array(layout.colorRoles.enumerated()), id: \.offset) { index, role in
+                    ColorPicker(role, selection: $emblemColors[index], supportsOpacity: false)
+                }
+            }
+        } header: {
+            HStack(spacing: 8) {
+                Text("Emblem")
+                if let emblem = currentEmblem {
+                    TeamEmblemView(emblem: emblem, height: 14)
+                    Text(emblem.layout.displayName).foregroundStyle(.secondary)
+                }
+            }
+        } footer: {
+            Text("Shown wherever the team is listed. Shirt matching still uses the kit colours.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    private func emblemTile(_ layout: TeamEmblem.Layout?) -> some View {
+        let isSelected = emblemLayout == layout
+        return Button {
+            emblemLayout = layout
+        } label: {
+            Group {
+                if let layout, let emblem = Self.emblem(layout, emblemColors) {
+                    TeamEmblemView(emblem: emblem, height: 24)
+                } else {
+                    Circle()
+                        .fill(primary)
+                        .overlay(Circle().strokeBorder(.secondary.opacity(0.4)))
+                        .frame(width: 16, height: 16)
+                        .frame(width: 36, height: 24)
+                }
+            }
+            .padding(3)
+            .overlay(RoundedRectangle(cornerRadius: 5)
+                .strokeBorder(isSelected ? Color.accentColor : .clear, lineWidth: 2))
+        }
+        .buttonStyle(.plain)
+        .help(layout?.displayName ?? "No emblem: the kit colour as a dot")
+        .accessibilityLabel(layout?.displayName ?? "No emblem")
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 
     private func switchToTeam(_ nextTeam: Team) {
@@ -911,6 +1058,9 @@ private struct TeamEditorView: View {
             && sameColor(current.primaryColor, updatedTeam.primaryColor)
             && sameColor(current.secondaryColor, updatedTeam.secondaryColor)
             && sameColor(current.goalkeeperColor, updatedTeam.goalkeeperColor)
+            && current.emblem?.layout == updatedTeam.emblem?.layout
+            && (current.emblem?.colors.count ?? 0) == (updatedTeam.emblem?.colors.count ?? 0)
+            && zip(current.emblem?.colors ?? [], updatedTeam.emblem?.colors ?? []).allSatisfy { sameColor($0, $1) }
             && current.roster == incomingRoster
             && current.effectiveStaff == updatedTeam.effectiveStaff
         guard !persistedMatches else { return }
@@ -943,6 +1093,8 @@ private struct TeamEditorView: View {
         secondary = nextSecondary
         hasGoalkeeper = nextHasGoalkeeper
         goalkeeper = nextGoalkeeper
+        emblemLayout = nextTeam.emblem?.layout
+        emblemColors = Self.emblemColorDefaults(for: nextTeam)
         roster = nextRoster
         staff = nextTeam.effectiveStaff
         baselineSnapshot = EditorSnapshot(
@@ -953,6 +1105,7 @@ private struct TeamEditorView: View {
             primary: nextPrimary.teamKitColor,
             secondary: nextHasSecondary ? nextSecondary.teamKitColor : nil,
             goalkeeper: nextHasGoalkeeper ? nextGoalkeeper.teamKitColor : nil,
+            emblem: Self.emblem(nextTeam.emblem?.layout, emblemColors),
             roster: nextRoster,
             staff: nextTeam.effectiveStaff
         )
@@ -1039,6 +1192,7 @@ private struct TeamEditorView: View {
             taggingKey: Team.sanitizedTaggingKey(taggingKey),
             roster: cleaned,
             staff: staff.filter { !$0.trimmedName.isEmpty },
+            emblem: currentEmblem,
             createdAt: createdAt,
             updatedAt: Date()
         )
@@ -1431,10 +1585,7 @@ private struct TeamLibraryExportSheet: View {
                     }
                 )) {
                     HStack(spacing: 8) {
-                        Circle()
-                            .fill(Color(team.primaryColor))
-                            .frame(width: 12, height: 12)
-                            .overlay(Circle().strokeBorder(.secondary.opacity(0.4)))
+                        TeamBadge(team: team, height: 12)
                         Text(team.name.isEmpty ? "Untitled Team" : team.name)
                             .lineLimit(1)
                         Spacer()
@@ -1568,10 +1719,7 @@ private struct TeamLibraryImportSheet: View {
                     }
                 )) {
                     HStack(spacing: 8) {
-                        Circle()
-                            .fill(Color(team.primaryColor))
-                            .frame(width: 12, height: 12)
-                            .overlay(Circle().strokeBorder(.secondary.opacity(0.4)))
+                        TeamBadge(team: team, height: 12)
                         Text(team.name.isEmpty ? "Untitled Team" : team.name)
                             .lineLimit(1)
                         if hasConflict {

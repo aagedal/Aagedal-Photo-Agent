@@ -994,6 +994,56 @@ struct MCPServerCoreTests {
         }
     }
 
+    @Test("MCP sets, reads, keeps and clears a team emblem")
+    func managesTeamEmblem() throws {
+        let root = try temporaryTeamFolder()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let authorization = store()
+        var config = MCPAuthorizationConfiguration()
+        config.isEnabled = true
+        config.allowsTeamCreation = true
+        try authorization.save(config)
+        let library = MCPTeamLibrary(authorizationStore: authorization, resolveDirectory: { root })
+
+        let id = UUID()
+        var create = teamArguments(id: id)
+        create["emblem"] = .object([
+            "layout": .string("borderedNordicCross"),
+            "colors": .array([.string("#BA0C2F"), .string("#FFFFFF"), .object(["r": .number(0), "g": .number(0.125), "b": .number(0.357)])]),
+        ])
+        _ = try library.create(arguments: create)
+        func saved() throws -> TeamEmblem? {
+            try JSONDecoder().decode(Team.self, from: Data(contentsOf: root.appendingPathComponent("\(id.uuidString).json"))).emblem
+        }
+        #expect(try saved()?.layout == .borderedNordicCross)
+        #expect(try saved()?.colors.count == 3)
+        let read = try library.get(arguments: ["teamID": .string(id.uuidString)])["emblem"]?.objectValue
+        #expect(read?["layout"] == .string("borderedNordicCross"))
+
+        let teamID: MCPJSONValue = .string(id.uuidString)
+        _ = try library.update(arguments: ["teamID": teamID, "name": .string("Renamed")])
+        #expect(try saved()?.layout == .borderedNordicCross)
+        _ = try library.update(arguments: ["teamID": teamID, "emblem": .object([
+            "layout": .string("horizontalTribandWideCenter"), "colors": .array([.string("#AA151B"), .string("#F1BF00")]),
+        ])])
+        #expect(try saved()?.layout == .horizontalTribandWideCenter)
+        // A missing colour repeats the last one.
+        #expect(try saved()?.resolvedColors.count == 3)
+        _ = try library.update(arguments: ["teamID": teamID, "emblem": .null])
+        #expect(try saved() == nil)
+
+        for invalid: MCPJSONValue in [
+            .object(["layout": .string("hexagon"), "colors": .array([.string("#FFFFFF")])]),
+            .object(["layout": .string("solid"), "colors": .array([])]),
+            .object(["layout": .string("solid"), "colors": .array(Array(repeating: .string("#FFFFFF"), count: 4))]),
+            .object(["layout": .string("solid")]),
+        ] {
+            #expect(throws: MCPTeamLibrary.Failure.invalidArguments) {
+                try library.update(arguments: ["teamID": teamID, "emblem": invalid])
+            }
+        }
+    }
+
     @Test("Reviewed iCloud updates apply staff changes, and other proposals keep staff added meanwhile")
     @MainActor
     func cloudStaffUpdateReview() async throws {

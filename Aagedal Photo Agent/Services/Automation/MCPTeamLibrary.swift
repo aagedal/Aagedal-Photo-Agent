@@ -106,6 +106,40 @@ nonisolated struct MCPTeamLibrary: Sendable {
         ])
     }
 
+    private static var emblemObjectSchema: MCPJSONValue {
+        let roles = TeamEmblem.Layout.allCases
+            .map { "\($0.rawValue): \($0.colorRoles.joined(separator: ", "))" }
+            .joined(separator: "; ")
+        return .object([
+            "type": .string("object"), "additionalProperties": .bool(false),
+            "required": .array([.string("layout"), .string("colors")]),
+            "properties": .object([
+                "layout": .object([
+                    "type": .string("string"),
+                    "enum": .array(TeamEmblem.Layout.allCases.map { .string($0.rawValue) }),
+                ]),
+                "colors": .object([
+                    "type": .string("array"), "minItems": .integer(1), "maxItems": .integer(Int64(TeamEmblem.maxColors)),
+                    "items": colorSchema,
+                    "description": .string("The layout's colours in order (\(roles))."),
+                ]),
+            ]),
+        ])
+    }
+
+    private static let emblemDescription = "Optional flag-like emblem shown in place of the kit-colour dot: a layout and its colours, e.g. Norway = borderedNordicCross [#BA0C2F, #FFFFFF, #00205B], Spain = horizontalTribandWideCenter [#AA151B, #F1BF00, #AA151B]. Independent of the kit colours that shirt matching uses."
+
+    private static var emblemSchema: MCPJSONValue {
+        .object(["oneOf": .array([emblemObjectSchema]), "description": .string(emblemDescription)])
+    }
+
+    private static var nullableEmblemSchema: MCPJSONValue {
+        .object([
+            "oneOf": .array([emblemObjectSchema, .object(["type": .string("null")])]),
+            "description": .string(emblemDescription + " Pass null to remove it."),
+        ])
+    }
+
     private static var nameSchema: MCPJSONValue {
         .object(["type": .string("string"), "minLength": .integer(1), "maxLength": .integer(256)])
     }
@@ -158,6 +192,7 @@ nonisolated struct MCPTeamLibrary: Sendable {
             "goalkeeperColor": colorSchema,
             "roster": rosterArraySchema,
             "staff": staffArraySchema("Optional coaches, trainers and other staff without jersey numbers, in display order."),
+            "emblem": emblemSchema,
         ]
     }
 
@@ -183,6 +218,7 @@ nonisolated struct MCPTeamLibrary: Sendable {
             "primaryColor": colorSchema,
             "secondaryColor": nullableColorSchema,
             "goalkeeperColor": nullableColorSchema,
+            "emblem": nullableEmblemSchema,
             "roster": .object([
                 "type": .string("array"), "maxItems": .integer(1_000),
                 "description": .string("Complete replacement roster. Existing linked faces are preserved automatically by player name and jersey number. Cannot be combined with upsertPlayers or removeNumbers."),
@@ -232,6 +268,17 @@ nonisolated struct MCPTeamLibrary: Sendable {
             throw Failure.invalidArguments
         }
         return result
+    }
+
+    private static func parseEmblem(_ value: MCPJSONValue) throws -> TeamEmblem {
+        guard let object = value.objectValue, Set(object.keys) == ["layout", "colors"],
+              let layoutString = object["layout"]?.stringValue,
+              let layout = TeamEmblem.Layout(rawValue: layoutString),
+              case .array(let items) = object["colors"],
+              (1...TeamEmblem.maxColors).contains(items.count) else {
+            throw Failure.invalidArguments
+        }
+        return TeamEmblem(layout: layout, colors: try items.map { try parseColor($0) })
     }
 
     private static func parseColor(_ value: MCPJSONValue?) throws -> TeamKitColor {
@@ -319,7 +366,8 @@ nonisolated struct MCPTeamLibrary: Sendable {
                 try parseStaffRows(value).map {
                     TeamStaffMember(name: $0.name, role: $0.role ?? TeamStaffMember.defaultRole)
                 }
-            }
+            },
+            emblem: arguments["emblem"].map { try parseEmblem($0) }
         )
     }
 
@@ -463,6 +511,8 @@ nonisolated struct MCPTeamLibrary: Sendable {
         let primaryColor: TeamKitColor?
         let secondaryColor: OptionalColorPatch
         let goalkeeperColor: OptionalColorPatch
+        /// nil leaves the emblem alone; `.some(nil)` removes it.
+        let emblem: TeamEmblem??
         let rosterReplacement: [RosterPlayer]?
         let upsertPlayers: [RosterPlayer]?
         let removeNumbers: Set<Int>?
@@ -515,6 +565,10 @@ nonisolated struct MCPTeamLibrary: Sendable {
         }
         let secondaryColor = try parseOptionalColor("secondaryColor")
         let goalkeeperColor = try parseOptionalColor("goalkeeperColor")
+        let emblem: TeamEmblem?? = try arguments["emblem"].map { raw in
+            if case .null = raw { return nil }
+            return try parseEmblem(raw)
+        }
 
         let hasReplacement = arguments["roster"] != nil
         let hasIncremental = arguments["upsertPlayers"] != nil || arguments["removeNumbers"] != nil
@@ -556,6 +610,7 @@ nonisolated struct MCPTeamLibrary: Sendable {
         let hasAnyChange = name != nil || sport != nil || primaryColor != nil
             || !{ if case .unchanged = secondaryColor { true } else { false } }()
             || !{ if case .unchanged = goalkeeperColor { true } else { false } }()
+            || emblem != nil
             || rosterReplacement != nil || upsertPlayers != nil || removeNumbers != nil
             || staffReplacement != nil || upsertStaff != nil || removeStaff != nil
         guard hasAnyChange else { throw Failure.invalidArguments }
@@ -568,6 +623,7 @@ nonisolated struct MCPTeamLibrary: Sendable {
             primaryColor: primaryColor,
             secondaryColor: secondaryColor,
             goalkeeperColor: goalkeeperColor,
+            emblem: emblem,
             rosterReplacement: rosterReplacement,
             upsertPlayers: upsertPlayers,
             removeNumbers: removeNumbers,
@@ -707,6 +763,7 @@ nonisolated struct MCPTeamLibrary: Sendable {
             taggingKey: existing.effectiveTaggingKey,
             roster: finalRoster,
             staff: finalStaff,
+            emblem: patch.emblem ?? existing.emblem,
             createdAt: existing.createdAt,
             updatedAt: Date()
         )
@@ -991,6 +1048,10 @@ nonisolated struct MCPTeamLibrary: Sendable {
         .object(["r": .number(color.r), "g": .number(color.g), "b": .number(color.b)])
     }
 
+    private func emblemJSON(_ emblem: TeamEmblem) -> MCPJSONValue {
+        .object(["layout": .string(emblem.layout.rawValue), "colors": .array(emblem.colors.map(colorJSON))])
+    }
+
     private func summaryJSON(_ team: Team, revision: String) -> MCPJSONValue {
         var object: [String: MCPJSONValue] = [
             "teamID": .string(team.id.uuidString.lowercased()),
@@ -1032,6 +1093,7 @@ nonisolated struct MCPTeamLibrary: Sendable {
         ]
         if let secondary = team.secondaryColor { object["secondaryColor"] = colorJSON(secondary) }
         if let goalkeeper = team.goalkeeperColor { object["goalkeeperColor"] = colorJSON(goalkeeper) }
+        if let emblem = team.emblem { object["emblem"] = emblemJSON(emblem) }
         return object
     }
 
@@ -1270,6 +1332,7 @@ nonisolated struct MCPTeamReviewQueue: Sendable {
                 taggingKey: team.effectiveTaggingKey,
                 roster: team.roster.map { RosterPlayer(id: $0.id, number: $0.number, playerName: $0.playerName, knownPersonID: nil) },
                 staff: team.staff,
+                emblem: team.emblem,
                 createdAt: team.createdAt,
                 updatedAt: team.updatedAt
             )
