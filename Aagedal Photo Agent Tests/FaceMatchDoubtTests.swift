@@ -655,6 +655,25 @@ private func planar(_ degrees: Double) -> [Float] {
         #expect(model.group(byID: groupID)?.knownPersonID == olaID)
     }
 
+    @Test func theGridMarksTheGroupTheAnswerPointsTo() {
+        typealias Item = FaceRecognitionViewModel.FaceReviewItem
+        let faceID = UUID(), ownID = UUID(), noraID = UUID(), kariID = UUID(), personID = UUID()
+        // A face that may not belong stays in its own group with a Yes.
+        #expect(Item(kind: .uncertainFace(faceID: faceID, groupID: ownID, doubt: .weakResemblance)).targetGroupID == ownID)
+        #expect(Item(kind: .uncertainFace(faceID: faceID, groupID: ownID,
+                                          doubt: .closerTo(name: "Kari", groupID: kariID))).targetGroupID == ownID)
+        // An unmatched face goes to its best candidate.
+        #expect(Item(kind: .uncertainFace(faceID: faceID, groupID: ownID, doubt: .couldBe([
+            .init(name: "Nora", groupID: noraID), .init(name: "Kari", groupID: kariID),
+        ]))).targetGroupID == noraID)
+        // A group merges into the group that has the person, or is named itself.
+        let suggestion = KnownPersonSuggestion(groupID: ownID, personID: personID, personName: "Nora", confidence: 0.6,
+                                               sampledFaceCount: 1, matchedFaceCount: 1, targetGroupID: noraID)
+        #expect(Item(kind: .knownPerson(suggestion)).targetGroupID == noraID)
+        #expect(Item(kind: .autoNamed(groupID: ownID, name: "Nora")).targetGroupID == ownID)
+        #expect(Item(kind: .possibleMerge(groupID: ownID, otherGroupID: noraID, similarity: 0.5)).targetGroupID == noraID)
+    }
+
     @Test func twoUnnamedGroupsCanBeMergedAndNamedAtOnce() throws {
         let aID = UUID(), bID = UUID(), namedID = UUID()
         let a = face(0, photo: "a", groupID: aID), b = face(5, photo: "b", groupID: bID)

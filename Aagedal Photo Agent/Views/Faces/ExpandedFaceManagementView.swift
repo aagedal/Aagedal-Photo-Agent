@@ -56,6 +56,10 @@ final class FaceSelectionState {
         revealGroupID = groupID
         revealRequestToken &+= 1
     }
+
+    /// The group the open review question points to, which the grid marks: where a Yes puts the
+    /// face, or the group it merges into or names. Nil while no queue is open.
+    var reviewTargetGroupID: UUID?
     /// Incremented when returning from full-screen preview so the face grid reclaims Spacebar focus.
     private(set) var focusRequestToken: Int = 0
     /// The same for the jersey review queue.
@@ -80,6 +84,7 @@ final class FaceSelectionState {
     func queueDidClose() {
         keyboardAreaDidChange(.queue, isActive: false)
         lastKeyboardArea = .faces
+        reviewTargetGroupID = nil
     }
 
     /// Hands the keyboard to `area`, or back to the one that had it last.
@@ -1029,6 +1034,9 @@ private struct SportsReviewSidebar: View {
         let hiddenByFilter = viewModel.reviewPhotoScope == nil
             ? 0 : viewModel.allSportsReviewPhotoGroups.reduce(0) { $0 + $1.items.count } - review.count
         let lastStep = viewModel.lastReviewStep
+        // The group of the face the focused number is read for, marked in the grid.
+        let focusedGroupID = review.first { $0.id == focusedID }?.detection.associatedFaceID
+            .flatMap { viewModel.face(byID: $0)?.groupID }
         // Stays open after the last item, so that decision can still be checked and undone, and
         // while the browser's filters hide numbers, so it says so.
         if !review.isEmpty || lastStep != nil || needsMatch || isScanning || hiddenByFilter > 0 {
@@ -1075,6 +1083,9 @@ private struct SportsReviewSidebar: View {
             }
             .onChange(of: focusedID) { _, _ in
                 if keyboardFocused { revealFocusedGroup() }
+            }
+            .onChange(of: focusedGroupID, initial: true) { _, groupID in
+                selectionState.reviewTargetGroupID = groupID
             }
             .onChange(of: selectionState.queueFocusRequestToken) { _, _ in
                 // A sheet or full-screen viewer can take the keyboard without this state noticing,

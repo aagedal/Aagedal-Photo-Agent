@@ -468,6 +468,8 @@ final class FaceGroupCardView: NSView {
     private var isHighlighted = false
     private(set) var isActiveGroup = false
     private var isActiveGroupDimmed = false
+    /// The group a review queue's answer would put the face in (or merge or name).
+    private var isReviewTarget = false
 
     // MARK: - Mouse state
 
@@ -831,6 +833,7 @@ final class FaceGroupCardView: NSView {
         // Dimmed only while the review queue has the keyboard, so the two never look active at once.
         let isDimmed = state.keyboardArea == .queue
         updateActiveGroup(state, isDimmed: isDimmed)
+        updateReviewTarget(state)
         for sub in faceSubviews {
             if let number = sub.number {
                 sub.updateVisuals(isSelected: number.id == state.selectedNumberID, isFocused: false,
@@ -884,12 +887,33 @@ final class FaceGroupCardView: NSView {
         updateHighlightBorder()
     }
 
+    /// Marks the group the review queue's question points to, in the yellow that outlines the
+    /// face in the queue's photo. A face in a group of its own is shown in Unmatched, so that
+    /// card is marked for it.
+    private func updateReviewTarget(_ state: FaceSelectionState) {
+        let isTarget: Bool = {
+            guard let target = state.reviewTargetGroupID, let groupID else { return false }
+            if groupID == target { return true }
+            guard groupID == FaceRecognitionViewModel.unmatchedGroupID,
+                  let faceID = viewModel?.group(byID: target)?.faceIDs.first else { return false }
+            return currentGroup?.faceIDs.contains(faceID) ?? false
+        }()
+        guard isTarget != isReviewTarget else { return }
+        isReviewTarget = isTarget
+        updateHighlightBorder()
+    }
+
     private func updateHighlightBorder() {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
+        dashedBorder.strokeColor = (isReviewTarget ? NSColor.systemYellow : NSColor.tertiaryLabelColor).cgColor
+        dashedBorder.lineWidth = isReviewTarget ? 3 : 1.5
         if isHighlighted {
             highlightBorder.borderColor = NSColor.controlAccentColor.cgColor
             highlightBorder.borderWidth = 2
+        } else if isReviewTarget {
+            highlightBorder.borderColor = NSColor.systemYellow.cgColor
+            highlightBorder.borderWidth = 3
         } else if isActiveGroup {
             highlightBorder.borderColor = NSColor.controlAccentColor
                 .withAlphaComponent(isActiveGroupDimmed ? 0.35 : 0.8).cgColor
@@ -935,6 +959,8 @@ final class FaceGroupCardView: NSView {
         isHighlighted = false
         isActiveGroup = false
         isActiveGroupDimmed = false
+        isReviewTarget = false
+        updateHighlightBorder()
         mouseDownPoint = nil
         mouseDownFaceID = nil
         mouseDownClickCount = 0

@@ -6253,6 +6253,18 @@ extension FaceRecognitionViewModel {
             }
         }
 
+        /// The group the question points to: where a Yes puts the face (an unmatched face's best
+        /// candidate, else the group it is in), the group a Yes merges into, or the group named.
+        var targetGroupID: UUID {
+            switch kind {
+            case .uncertainFace(_, let groupID, let doubt):
+                if case .couldBe(let candidates) = doubt, let first = candidates.first { first.groupID } else { groupID }
+            case .autoNamed(let groupID, _): groupID
+            case .knownPerson(let suggestion): suggestion.targetGroupID ?? suggestion.groupID
+            case .possibleMerge(_, let otherGroupID, _): otherGroupID
+            }
+        }
+
         /// Whether the question is about one face rather than a whole group.
         var isAboutOneFace: Bool {
             if case .uncertainFace = kind { true } else { false }

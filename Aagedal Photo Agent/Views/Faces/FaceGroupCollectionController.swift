@@ -233,6 +233,7 @@ final class FaceGroupCollectionController: NSViewController, NSCollectionViewDel
             _ = self.selectionState.selectedNumberID
             _ = self.selectionState.draggedFaceIDs
             _ = self.selectionState.keyboardArea
+            _ = self.selectionState.reviewTargetGroupID
         } onChange: { [weak self] in
             DispatchQueue.main.async {
                 guard let self, !self.isTornDown else { return }

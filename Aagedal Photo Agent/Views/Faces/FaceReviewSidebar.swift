@@ -37,6 +37,8 @@ struct FaceReviewSidebar: View {
         let items = viewModel.faceReviewItems
         let hiddenByFilter = viewModel.reviewPhotoScope == nil ? 0 : viewModel.allFaceReviewItems.count - items.count
         let lastStep = viewModel.lastFaceReviewStep
+        // Where the focused question's answer points, marked in the grid.
+        let targetGroupID = items.first { $0.id == focusedID }?.targetGroupID
         // Stays open after the last item, so that decision can still be undone, and while the
         // browser's filters hide questions, so it says so.
         if isCollapsed, !items.isEmpty {
@@ -71,6 +73,9 @@ struct FaceReviewSidebar: View {
             .onChange(of: focusedID) { _, id in
                 if namingItemID != id { namingItemID = nil }
                 if keyboardFocused { revealFocusedGroup() }
+            }
+            .onChange(of: targetGroupID, initial: true) { _, groupID in
+                selectionState.reviewTargetGroupID = groupID
             }
             .onChange(of: keyboardFocused) { _, focused in
                 selectionState.keyboardAreaDidChange(.queue, isActive: focused)
@@ -296,10 +301,10 @@ struct FaceReviewSidebar: View {
         DispatchQueue.main.async { keyboardFocused = true }
     }
 
-    /// Scrolls the face groups on the left to the group the question is about.
+    /// Scrolls the face groups on the left to the group the answer points to, which is marked.
     private func revealFocusedGroup() {
         guard let item = viewModel.faceReviewItems.first(where: { $0.id == focusedID }) else { return }
-        selectionState.revealGroup(item.groupID)
+        selectionState.revealGroup(item.targetGroupID)
     }
 
     private func openFullScreen(_ item: FaceRecognitionViewModel.FaceReviewItem) {
