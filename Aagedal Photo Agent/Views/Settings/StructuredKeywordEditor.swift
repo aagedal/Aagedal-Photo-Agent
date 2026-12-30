@@ -1258,6 +1258,24 @@ struct StructuredKeywordEditor: View {
         return walk(node)
     }
 
+    /// The keyword named `name` (case and Unicode normalization ignored) whose ancestors are
+    /// exactly `path`.
+    private func findNode(named name: String, under path: [String]) -> EditableStructuredKeyword? {
+        func key(_ raw: String) -> String {
+            raw.trimmingCharacters(in: .whitespacesAndNewlines).precomposedStringWithCanonicalMapping.lowercased()
+        }
+        let wantedName = key(name)
+        let wantedPath = path.map(key)
+        func walk(_ current: EditableStructuredKeyword, ancestors: [String]) -> EditableStructuredKeyword? {
+            for child in current.children {
+                if child.isKeyword, key(child.name) == wantedName, ancestors == wantedPath { return child }
+                if let hit = walk(child, ancestors: ancestors + [key(child.name)]) { return hit }
+            }
+            return nil
+        }
+        return walk(root, ancestors: [])
+    }
+
     private func expandAncestors(of node: EditableStructuredKeyword) {
         var current = node.parent
         while let ancestor = current, ancestor !== root {
@@ -1272,8 +1290,12 @@ struct StructuredKeywordEditor: View {
         searchText = ""
         searchFieldFocused = false
         switch request.action {
-        case .show(let name):
-            if let match = findNode(matchingNameOrSynonym: name, in: root) {
+        case .show(let name), .showEntry(let name, _):
+            var match: EditableStructuredKeyword?
+            if case .showEntry(_, let path) = request.action {
+                match = findNode(named: name, under: path)
+            }
+            if let match = match ?? findNode(matchingNameOrSynonym: name, in: root) {
                 expandAncestors(of: match)
                 renamingID = nil
                 focusedID = match.id

@@ -464,6 +464,7 @@ private struct TeamEditorView: View {
     @State private var textImportTask: Task<Void, Never>?
     @State private var textImportRequestID: UUID?
     @State private var textImportErrorMessage: String?
+    @State private var personNamesLinks = PersonNamesLinks.shared
 
     init(
         team: Team,
@@ -591,7 +592,12 @@ private struct TeamEditorView: View {
                     .disabled(roster.allSatisfy { $0.playerName.trimmingCharacters(in: .whitespaces).isEmpty })
                 }
             } header: {
-                Text("Roster (\(roster.count))")
+                let missing = rosterNamesMissingFromPersonNames
+                if missing > 0 {
+                    Text("Roster (\(roster.count)) · \(missing) not in Person Names")
+                } else {
+                    Text("Roster (\(roster.count))")
+                }
             }
 
             Section {
@@ -678,6 +684,8 @@ private struct TeamEditorView: View {
                 .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 8))
                 .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.primary.opacity(0.14), lineWidth: 1))
 
+            personNamesBadge(for: player.wrappedValue.playerName)
+
             if let key = Team.sanitizedTaggingKey(taggingKey) {
                 Text("@\(key)\(player.wrappedValue.number)")
                     .font(.system(.caption, design: .monospaced).weight(.semibold))
@@ -747,6 +755,7 @@ private struct TeamEditorView: View {
                 .labelsHidden()
                 .textFieldStyle(.roundedBorder)
                 .frame(maxWidth: .infinity)
+            personNamesBadge(for: member.wrappedValue.name)
             TextField("Role", text: member.role, prompt: Text(TeamStaffMember.defaultRole))
                 .labelsHidden()
                 .textFieldStyle(.roundedBorder)
@@ -761,6 +770,39 @@ private struct TeamEditorView: View {
             .frame(width: Self.removeColumnWidth)
             .accessibilityLabel("Remove \(member.wrappedValue.trimmedName.isEmpty ? "staff member" : member.wrappedValue.trimmedName)")
             .help("Remove from staff")
+        }
+    }
+
+    // MARK: - Person Names status
+
+    private var rosterNamesMissingFromPersonNames: Int {
+        roster.filter { personNamesLinks.status(forTeamMember: $0.playerName, teamName: name) == .notFound }.count
+    }
+
+    /// A small marker after a name that needs attention in Person Names. Linked names get none,
+    /// so a fully listed roster stays clean. The column is kept only while Person Names is in use.
+    @ViewBuilder
+    private func personNamesBadge(for memberName: String) -> some View {
+        if personNamesLinks.isActive {
+            Group {
+                switch personNamesLinks.status(forTeamMember: memberName, teamName: name) {
+                case .notFound:
+                    Image(systemName: "person.crop.circle.badge.questionmark")
+                        .foregroundStyle(.secondary)
+                        .help("“\(memberName.trimmingCharacters(in: .whitespaces))” is not in Person Names")
+                case .ambiguous:
+                    Image(systemName: "person.2")
+                        .foregroundStyle(.orange)
+                        .help("More than one “\(memberName.trimmingCharacters(in: .whitespaces))” in Person Names, and none under \(name.isEmpty ? "this team" : "“\(name)”")")
+                case .linkedViaSynonym(let entry):
+                    Image(systemName: "arrow.triangle.swap")
+                        .foregroundStyle(.blue)
+                        .help("Listed as “\(entry.name)” in Person Names")
+                case .linked, .moved, nil:
+                    Color.clear
+                }
+            }
+            .frame(width: 18)
         }
     }
 

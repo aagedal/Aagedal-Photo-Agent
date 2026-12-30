@@ -31,9 +31,12 @@ enum KnownPeopleWindow {
 // MARK: - Expanded Known People View
 
 struct ExpandedKnownPeopleView: View {
+    let settingsViewModel: SettingsViewModel
     var onClose: (() -> Void)? = nil
 
     @Environment(KnownPeopleInterchangeController.self) private var interchangeController
+    @Environment(\.openSettings) private var openSettings
+    @State private var personNamesLinks = PersonNamesLinks.shared
     @State private var interchangePresenterID = UUID()
     @State private var people: [KnownPerson] = []
     @State private var selectedPersonIDs: Set<UUID> = []
@@ -101,6 +104,9 @@ struct ExpandedKnownPeopleView: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: .knownPeopleDatabaseDidChange)) { _ in
             loadPeople()
+        }
+        .onChange(of: StructuredKeywordService.personShown.version) { _, _ in
+            personNamesLinks.rememberQuietUpdates(for: people)
         }
         .onChange(of: interchangeController.isBusy) { wasBusy, isBusy in
             if wasBusy && !isBusy { loadPeople() }
@@ -277,6 +283,12 @@ struct ExpandedKnownPeopleView: View {
                     onDelete: {
                         personToDelete = binding.wrappedValue
                         showDeleteConfirmation = true
+                    },
+                    onShowInPersonNames: { action in
+                        settingsViewModel.requestedDestination = .structuredPersonShown(
+                            StructuredEditorNavigationRequest(action: action)
+                        )
+                        openSettings()
                     }
                 )
                 .frame(width: 320)
@@ -308,7 +320,8 @@ struct ExpandedKnownPeopleView: View {
                         ForEach(filteredPeople) { person in
                             PersonListRow(
                                 person: person,
-                                isSelected: selectedPersonIDs.contains(person.id)
+                                isSelected: selectedPersonIDs.contains(person.id),
+                                personNamesStatus: personNamesLinks.resolution(for: person)?.status
                             )
                             .onTapGesture {
                                 handlePersonTap(person)
@@ -373,6 +386,7 @@ struct ExpandedKnownPeopleView: View {
     private func loadPeople() {
         people = KnownPeopleService.shared.getAllPeople()
         selectedPersonIDs.formIntersection(Set(people.map(\.id)))
+        personNamesLinks.rememberQuietUpdates(for: people)
     }
 
     private func sortPeople(_ people: [KnownPerson]) -> [KnownPerson] {
@@ -532,6 +546,7 @@ struct ExpandedKnownPeopleView: View {
 struct PersonListRow: View {
     let person: KnownPerson
     let isSelected: Bool
+    var personNamesStatus: PersonNamesLinkStatus? = nil
     @State private var thumbnail: NSImage?
 
     var body: some View {
@@ -562,6 +577,10 @@ struct PersonListRow: View {
                 Text(person.name)
                     .font(.body)
                     .lineLimit(1)
+
+                if let personNamesStatus {
+                    PersonNamesStatusLine(personName: person.name, status: personNamesStatus)
+                }
 
                 if let subtitle = person.subtitle {
                     Text(subtitle)

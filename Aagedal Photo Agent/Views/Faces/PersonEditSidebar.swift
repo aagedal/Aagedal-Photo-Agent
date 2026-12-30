@@ -7,6 +7,7 @@ struct PersonEditSidebar: View {
     @Binding var person: KnownPerson
     let onSave: (KnownPerson) async throws -> Void
     let onDelete: () -> Void
+    let onShowInPersonNames: (StructuredEditorNavigationRequest.Action) -> Void
 
     @State private var editedName: String = ""
     @State private var editedRole: String = ""
@@ -37,6 +38,17 @@ struct PersonEditSidebar: View {
                         TextField("Role (optional)", text: $editedRole)
                             .textFieldStyle(.roundedBorder)
                     }
+
+                    Divider()
+                        .padding(.vertical, 8)
+
+                    sectionHeader("Person Names")
+
+                    PersonNamesLinkSection(
+                        person: person,
+                        onUseName: { editedName = $0 },
+                        onShowInPersonNames: onShowInPersonNames
+                    )
 
                     Divider()
                         .padding(.vertical, 8)

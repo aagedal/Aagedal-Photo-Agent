@@ -267,6 +267,9 @@ nonisolated enum DevelopSlider: String, CaseIterable, Identifiable, Sendable {
 nonisolated struct StructuredEditorNavigationRequest: Equatable, Sendable {
     enum Action: Equatable, Sendable {
         case show(name: String)
+        /// Shows the entry with this name under exactly these categories (outermost first), so
+        /// the right one of two namesakes is selected. Falls back to the name alone.
+        case showEntry(name: String, path: [String])
         case add(name: String)
     }
 
