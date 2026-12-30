@@ -639,6 +639,7 @@ private struct FaceReviewRow: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .top, spacing: 8) {
                 FaceReviewThumbnail(viewModel: viewModel, faceID: subjectFaceIDs.first, size: 48)
+                    .faceContextPreview(subjectFaceIDs.first.flatMap { viewModel.face(byID: $0) })
                 VStack(alignment: .leading, spacing: 2) {
                     Text(title)
                         .font(.callout.weight(.medium))
@@ -678,21 +679,11 @@ private struct FaceReviewRow: View {
         } else {
             VStack(alignment: .leading, spacing: 8) {
                 zoomedFaces(size: 96)
-                    .popover(isPresented: $hoveringFace, arrowEdge: .leading) {
-                        if let face = focusFace {
-                            FacePhotoContext(viewModel: viewModel, face: face, maxHeight: 380, jerseyMarks: jerseyMarks)
-                                .padding(8)
-                                .frame(width: 480)
-                        }
-                    }
-                    .onHover { hoveringFace = $0 }
                 text
                 actions
             }
         }
     }
-
-    @State private var hoveringFace = false
 
     /// The shirt numbers the card mentions, boxed in the photo with the player they point to.
     private var jerseyMarks: [FaceRecognitionViewModel.FaceReviewItem.JerseyHint] {
@@ -722,14 +713,28 @@ private struct FaceReviewRow: View {
         }
     }
 
+    /// The face in question. The narrow queue has no room for the photo, so resting the pointer
+    /// on the face shows it; the wide queue shows the photo beside the card already.
+    @ViewBuilder
     private func subjectFace(size: CGFloat) -> some View {
-        Button {
+        let button = Button {
             if let face = focusFace { onOpenFullScreen?(face.imageURL, face.id) }
         } label: {
-            FaceReviewThumbnail(viewModel: viewModel, faceID: subjectFaceIDs.first, size: size)
+            FaceFrameThumbnail(viewModel: viewModel, faceID: subjectFaceIDs.first, size: size)
         }
         .buttonStyle(.plain)
         .help("Open the photo (Space)")
+        if isExpanded {
+            button
+        } else {
+            button.hoverPreview {
+                if let face = focusFace {
+                    FacePhotoContext(viewModel: viewModel, face: face, maxHeight: 380, jerseyMarks: jerseyMarks)
+                        .padding(8)
+                        .frame(width: 480)
+                }
+            }
+        }
     }
 
     /// The shirt number under the face to show on the card: the one that agrees with the name
@@ -755,12 +760,14 @@ private struct FaceReviewRow: View {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Known People").font(.caption2).foregroundStyle(.secondary)
                         KnownPersonReviewThumbnail(personID: knownPersonID, size: size * 0.45)
+                            .hoverPreview { KnownPersonReviewThumbnail(personID: knownPersonID, size: 220).padding(6) }
                     }
                 }
                 ForEach(knownPersonAlternatives, id: \.personID) { alternative in
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Or \(alternative.personName)").font(.caption2).foregroundStyle(.secondary).lineLimit(1)
                         KnownPersonReviewThumbnail(personID: alternative.personID, size: size * 0.32)
+                            .hoverPreview { KnownPersonReviewThumbnail(personID: alternative.personID, size: 220).padding(6) }
                     }
                 }
             }
@@ -788,10 +795,13 @@ private struct FaceReviewRow: View {
         }
     }
 
+    /// Small faces; resting the pointer on one shows it larger with its surroundings, as in the
+    /// group grid, so both people can be compared without finding their groups.
     private func faceStrip(_ faceIDs: [UUID], size: CGFloat) -> some View {
         HStack(spacing: 3) {
             ForEach(faceIDs, id: \.self) { id in
                 FaceReviewThumbnail(viewModel: viewModel, faceID: id, size: size)
+                    .faceContextPreview(viewModel.face(byID: id))
             }
         }
     }
@@ -1118,6 +1128,33 @@ private struct FaceReviewThumbnail: View {
     }
 }
 
+/// The face in question with some room around it, to judge the hairline, ears and shirt too.
+/// The tight face crop stands in until the wider one is ready.
+private struct FaceFrameThumbnail: View {
+    let viewModel: FaceRecognitionViewModel
+    let faceID: UUID?
+    let size: CGFloat
+    @State private var frame: (faceID: UUID, image: NSImage)?
+
+    var body: some View {
+        Group {
+            if let frame, frame.faceID == faceID {
+                Image(nsImage: frame.image).resizable().scaledToFill()
+                    .frame(width: size, height: size)
+                    .clipShape(RoundedRectangle(cornerRadius: max(3, size * 0.08)))
+            } else {
+                FaceReviewThumbnail(viewModel: viewModel, faceID: faceID, size: size)
+            }
+        }
+        .task(id: faceID) {
+            guard let faceID, let face = viewModel.face(byID: faceID),
+                  let cg = await NumberCropCache.shared.faceFrame(imageURL: face.imageURL, faceRect: face.faceRect),
+                  !Task.isCancelled else { return }
+            frame = (faceID, NSImage(cgImage: cg, size: NSSize(width: cg.width, height: cg.height)))
+        }
+    }
+}
+
 /// The shirt number as read from the photo, so a misread ("6" for "8") is easy to spot.
 private struct JerseyNumberReviewThumbnail: View {
     let hint: FaceRecognitionViewModel.FaceReviewItem.JerseyHint
@@ -1163,6 +1200,18 @@ private struct KnownPersonReviewThumbnail: View {
         .frame(width: size, height: size)
         .clipShape(RoundedRectangle(cornerRadius: max(3, size * 0.08)))
         .task(id: personID) { image = await KnownPeopleService.shared.loadThumbnail(for: personID) }
+    }
+}
+
+extension View {
+    /// Resting the pointer on the view shows the face with its surroundings.
+    @ViewBuilder
+    func faceContextPreview(_ face: DetectedFace?) -> some View {
+        if let face {
+            hoverPreview { FaceContextHoverPreview(imageURL: face.imageURL, faceRect: face.faceRect) }
+        } else {
+            self
+        }
     }
 }
 

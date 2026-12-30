@@ -996,4 +996,51 @@ private func planar(_ degrees: Double) -> [Float] {
         model.faceData = data
         #expect(model.faceReviewItems.first?.alternatives.map(\.name) == ["Away Seven"])
     }
+
+    // MARK: Card face frame
+
+    /// A white 1000 px square photo with a red face at `top` pixels from its top.
+    private func photo(faceTop: Int) -> (image: CGImage, faceRect: CGRect) {
+        let context = CGContext(data: nil, width: 1000, height: 1000, bitsPerComponent: 8, bytesPerRow: 0,
+                                space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        context.setFillColor(red: 1, green: 1, blue: 1, alpha: 1)
+        context.fill(CGRect(x: 0, y: 0, width: 1000, height: 1000))
+        context.setFillColor(red: 1, green: 0, blue: 0, alpha: 1)
+        context.fill(CGRect(x: 450, y: 1000 - faceTop - 100, width: 100, height: 100))
+        // Vision: normalised, origin at the bottom left.
+        return (context.makeImage()!, CGRect(x: 0.45, y: Double(1000 - faceTop - 100) / 1000, width: 0.1, height: 0.1))
+    }
+
+    /// Whether the pixel `top` from the image's top is red rather than white.
+    private func isRed(_ image: CGImage, x: Int, top: Int) -> Bool {
+        let context = CGContext(data: nil, width: image.width, height: image.height, bitsPerComponent: 8,
+                                bytesPerRow: image.width * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+        let pixels = context.data!.assumingMemoryBound(to: UInt8.self)
+        let offset = top * image.width * 4 + x * 4
+        return pixels[offset] > 200 && pixels[offset + 1] < 60
+    }
+
+    @Test func theCardsFaceFrameLeavesRoomForHairEarsAndShirt() throws {
+        let (image, faceRect) = photo(faceTop: 300)
+        let frame = try #require(NumberCropService.faceFrame(image: image, faceRect: faceRect, side: 220))
+        #expect(frame.width == 220 && frame.height == 220)
+        // 2.2 face lengths across: the face sits in the middle, half a face below the top.
+        #expect(isRed(frame, x: 110, top: 100))
+        #expect(!isRed(frame, x: 110, top: 20))   // the hairline
+        #expect(!isRed(frame, x: 30, top: 100))   // an ear
+        #expect(!isRed(frame, x: 110, top: 200))  // the shirt
+    }
+
+    @Test func atThePhotosEdgeTheFrameSlidesRatherThanShrinks() throws {
+        let (image, faceRect) = photo(faceTop: 0)
+        let frame = try #require(NumberCropService.faceFrame(image: image, faceRect: faceRect, side: 220))
+        #expect(frame.width == 220 && frame.height == 220)
+        // No room above the face, so it starts at the top, still at full size.
+        #expect(isRed(frame, x: 110, top: 2))
+        #expect(isRed(frame, x: 110, top: 97))
+        #expect(!isRed(frame, x: 110, top: 104))
+    }
 }
