@@ -580,6 +580,54 @@ struct StructuredKeywordRoutePublicationTests {
         #expect(service.loadError == nil)
     }
 
+    @Test("Reloading unchanged content does not bump the version (Settings editor reload loop)")
+    func unchangedReloadKeepsVersion() async throws {
+        let source = URL(fileURLWithPath: "/virtual/person-names.txt")
+        let disk = ReloadLoopFakeDisk()
+        let service = StructuredKeywordService(
+            key: .structuredPersonShown,
+            includesAncestors: false,
+            persistenceService: KeywordListEditorPersistenceService(access: .init(
+                itemExists: { _ in disk.state.exists },
+                readData: { _ in
+                    let state = disk.state
+                    if state.failRead { throw CocoaError(.fileReadNoPermission) }
+                    return Data(state.text.utf8)
+                },
+                writeData: { _, _ in Issue.record("A load must not write") }
+            )),
+            storageURL: { _ in source }
+        )
+        await service.reload()
+        #expect(service.roots.map(\.name) == ["Ada Lovelace"])
+
+        // The embedded editor reloads whenever its host sees a version change; an unchanged
+        // reload that bumped the version would restart that cycle forever.
+        var version = service.version
+        await service.reload()
+        #expect(service.version == version)
+
+        disk.update { $0.text = "Ada Lovelace\nGrace Hopper\n" }
+        await service.reload()
+        #expect(service.version != version)
+        #expect(service.roots.map(\.name) == ["Ada Lovelace", "Grace Hopper"])
+
+        disk.update { $0.exists = false }
+        await service.reload()
+        #expect(service.roots.isEmpty)
+        version = service.version
+        await service.reload()
+        #expect(service.version == version)
+
+        disk.update { $0.exists = true; $0.failRead = true }
+        await service.reload()
+        #expect(service.hasReadFailure)
+        version = service.version
+        await service.reload()
+        #expect(service.version == version)
+        #expect(service.hasReadFailure)
+    }
+
     @Test("An import resolves the active destination after a suspended source read")
     func importFollowsRouteAfterSourceRead() async throws {
         let previous = URL(fileURLWithPath: "/virtual/previous.txt")
@@ -1040,5 +1088,23 @@ struct StructuredKeywordTypeaheadResolutionTests {
             #expect(service.activation(forName: "mål — sport")?.values == [nfdMaal])
             #expect(service.activation(forName: "mål — kafé")?.values == ["mål"])
         }
+    }
+}
+
+/// Mutable fake file state shared with the `@Sendable` persistence access closures.
+private nonisolated final class ReloadLoopFakeDisk: @unchecked Sendable {
+    struct State {
+        var text = "Ada Lovelace\n"
+        var exists = true
+        var failRead = false
+    }
+
+    private let lock = NSLock()
+    private var _state = State()
+
+    var state: State { lock.withLock { _state } }
+
+    func update(_ body: (inout State) -> Void) {
+        lock.withLock { body(&_state) }
     }
 }

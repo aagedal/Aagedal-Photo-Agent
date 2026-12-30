@@ -232,7 +232,7 @@ struct StructuredKeywordEditor: View {
             } label: {
                 Label("Add \(leafNoun)", systemImage: "tag")
             }
-            .help("Add a top-level \(leafNounLower) (\\u2318N)")
+            .help("Add a top-level \(leafNounLower) (⌘N)")
             .keyboardShortcut("n", modifiers: .command)
             Button {
                 addTopLevel(kind: .container)
@@ -376,7 +376,7 @@ struct StructuredKeywordEditor: View {
                 .foregroundStyle(.secondary)
             Text("No \(leafNounLower)s yet")
                 .font(.headline)
-            Text("Click **Add \(leafNoun)** above (or press \\u2318N) to start building your tree. Use Tab to indent a row as a child of the row above it.")
+            Text("Click **Add \(leafNoun)** above (or press ⌘N) to start building your tree. Use Tab to indent a row as a child of the row above it.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
