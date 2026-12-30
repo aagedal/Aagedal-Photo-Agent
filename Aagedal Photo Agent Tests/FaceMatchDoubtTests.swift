@@ -863,4 +863,137 @@ private func planar(_ degrees: Double) -> [Float] {
         model.undoLastFaceReviewStep()
         #expect(model.faceData?.faces.count == 2)
     }
+
+    // MARK: Jersey hints
+
+    private func number(_ value: Int, on face: DetectedFace? = nil, photo: String, x: Double = 0.5,
+                        name: String?, state: NumberClaimState? = nil) -> NumberDetection {
+        NumberDetection(imageURL: face?.imageURL ?? folder.appendingPathComponent("\(photo).jpg"), number: value,
+                        numberConfidence: 1, boundingBox: CGRect(x: x, y: 0.2, width: 0.05, height: 0.05),
+                        associatedFaceID: face?.id, resolvedPlayerName: name, claimState: state)
+    }
+
+    @Test func theNumberUnderTheFaceComesFirstThenLookAlikesThenThePhotosOtherNumbers() throws {
+        let groupID = UUID(), noraID = UUID(), otherID = UUID(), olaID = UUID(), perID = UUID()
+        let f = face(0, photo: "a", groupID: groupID)
+        let nora = face(40, photo: "a", groupID: noraID), other = face(80, photo: "a", groupID: otherID)
+        let groups = [
+            FaceGroup(id: groupID, name: nil, representativeFaceID: f.id, faceIDs: [f.id], userCreated: true),
+            FaceGroup(id: noraID, name: "Nora", representativeFaceID: nora.id, faceIDs: [nora.id]),
+            FaceGroup(id: otherID, name: nil, representativeFaceID: other.id, faceIDs: [other.id], userCreated: true),
+        ]
+        let model = model(groups: groups, faces: [f, nora, other])
+        model.faceData?.numberDetections = [
+            number(11, on: other, photo: "a", x: 0.1, name: "Silje"),
+            number(26, photo: "a", x: 0.8, name: "Ingrid"),
+            number(7, on: f, photo: "a", name: "Kari"),
+            // Nora is already named on her own face in the photo, so her number isn't offered.
+            number(10, photo: "a", x: 0.3, name: "Nora"),
+            // Numbers in other photos and numbers the photographer rejected say nothing.
+            number(9, photo: "b", name: "Mia"),
+            number(5, photo: "a", x: 0.2, name: "Tone", state: .rejected),
+        ]
+        model.knownPersonSuggestions = [KnownPersonSuggestion(
+            groupID: groupID, personID: olaID, personName: "Ola", confidence: 0.4,
+            sampledFaceCount: 1, matchedFaceCount: 0,
+            alternatives: [.init(personID: perID, personName: "Per", confidence: 0.38)]
+        )]
+
+        let item = try #require(model.faceReviewItems.first)
+        #expect(item.alternatives.map(\.name) == ["Kari", "Per", "Ingrid", "Silje"])
+        #expect(item.alternatives.map { $0.jersey?.number } == [7, nil, 26, 11])
+        #expect(item.jerseyHints.map(\.source) == [.subject, .photo, .otherFace])
+        #expect(item.jerseyAgreement == nil)
+
+        // Picking the player is the same as typing their name: the group is named and Ola is
+        // ruled out, in one undoable step.
+        let kari = try #require(item.alternatives.first)
+        model.chooseFaceReviewAlternative(kari, for: item)
+        let named = try #require(model.group(byID: groupID))
+        #expect(named.name == "Kari")
+        #expect(named.rejectedKnownPersonIDs == [olaID])
+        #expect(model.lastFaceReviewStep?.summary == "Named Kari")
+        model.undoLastFaceReviewStep()
+        #expect(model.group(byID: groupID)?.name == nil)
+        #expect(model.faceReviewItems.first?.alternatives.first?.name == "Kari")
+    }
+
+    @Test func aNumberThatNamesTheSuggestedPersonAgreesInsteadOfBeingOffered() throws {
+        let groupID = UUID(), olaID = UUID()
+        let f = face(0, photo: "a", groupID: groupID)
+        let group = FaceGroup(id: groupID, name: nil, representativeFaceID: f.id, faceIDs: [f.id], userCreated: true)
+        let model = model(groups: [group], faces: [f])
+        model.faceData?.numberDetections = [number(7, on: f, photo: "a", name: "ola")]
+        model.knownPersonSuggestions = [KnownPersonSuggestion(
+            groupID: groupID, personID: olaID, personName: "Ola", confidence: 0.6,
+            sampledFaceCount: 1, matchedFaceCount: 1
+        )]
+        let item = try #require(model.faceReviewItems.first)
+        #expect(item.jerseyAgreement?.number == 7)
+        #expect(item.jerseyAgreement?.source == .subject)
+        #expect(item.alternatives.isEmpty)
+    }
+
+    @Test func aPlayerWhoAlreadyHasAGroupGetsTheFaceMovedThere() throws {
+        let noraID = UUID(), kariID = UUID()
+        let a = face(0, photo: "a", groupID: noraID), b = face(5, photo: "b", groupID: noraID)
+        let stray = face(30, photo: "c", groupID: noraID), k = face(60, photo: "d", groupID: kariID)
+        let groups = [
+            FaceGroup(id: noraID, name: "Nora", representativeFaceID: a.id, faceIDs: [a.id, b.id, stray.id]),
+            FaceGroup(id: kariID, name: "Kari", representativeFaceID: k.id, faceIDs: [k.id]),
+        ]
+        let model = model(groups: groups, faces: [a, b, stray, k])
+        let item = FaceRecognitionViewModel.FaceReviewItem(kind: .uncertainFace(
+            faceID: stray.id, groupID: noraID, doubt: .weakResemblance
+        ))
+        model.chooseFaceReviewAlternative(.init(name: "Kari", target: .player), for: item)
+        #expect(model.face(byID: stray.id)?.groupID == kariID)
+        #expect(Set(model.group(byID: noraID)?.faceIDs ?? []) == [a.id, b.id])
+    }
+
+    @Test func aGroupRanksPlayersByHowManyOfItsFacesShowTheNumber() {
+        let faces = (0..<3).map { face(Double($0), photo: "p\($0)", groupID: UUID()) }
+        let numbers = [
+            number(9, on: faces[0], photo: "p0", name: "Per"),
+            number(7, on: faces[1], photo: "p1", name: "Kari"),
+            number(7, on: faces[2], photo: "p2", name: "Kari"),
+        ]
+        let index = FaceRecognitionViewModel.JerseyClaimIndex(faces: faces, numbers: numbers) { _, _, name in
+            name.map { [$0] } ?? []
+        }
+        let hints = FaceRecognitionViewModel.jerseyHints(
+            subjectFaceIDs: faces.map(\.id), focusPhotoKey: faces[0].photoKey, index: index
+        )
+        #expect(hints.map(\.playerName) == ["Kari", "Per"])
+        #expect(hints.map(\.faceCount) == [2, 1])
+        // Each hint shows the number where it was read, in the card's photo when it can.
+        #expect(hints.last?.imageURL == faces[0].imageURL)
+    }
+
+    @Test func numbersNotYetResolvedOrWornByBothTeamsNameEveryPlayerWhoWearsThem() throws {
+        let groupID = UUID(), olaID = UUID()
+        var f = face(0, photo: "a", groupID: groupID)
+        // Read under the face during the scan; sports resolution hasn't run yet.
+        f.jerseyNumber = 7
+        f.jerseyNumberBox = CGRect(x: 0.5, y: 0.2, width: 0.05, height: 0.05)
+        let group = FaceGroup(id: groupID, name: nil, representativeFaceID: f.id, faceIDs: [f.id], userCreated: true)
+        let model = model(groups: [group], faces: [f])
+        func team(_ name: String, _ player: String) -> Team {
+            Team(name: name, primaryColor: TeamKitColor(r: 1, g: 0, b: 0), sport: .handball,
+                 roster: [RosterPlayer(number: 7, playerName: player)])
+        }
+        model.matchRoster = MatchRoster(folderURL: folder, homeTeamSnapshot: team("Home", "Home Seven"),
+                                        awayTeamSnapshot: team("Away", "Away Seven"), mode: .team)
+        model.knownPersonSuggestions = [KnownPersonSuggestion(
+            groupID: groupID, personID: olaID, personName: "Ola", confidence: 0.4,
+            sampledFaceCount: 1, matchedFaceCount: 0
+        )]
+        #expect(model.faceReviewItems.first?.alternatives.map(\.name) == ["Home Seven", "Away Seven"])
+
+        // Once the side is known, only that team's player.
+        var data = try #require(model.faceData)
+        data.faces[0].teamSide = .away
+        model.faceData = data
+        #expect(model.faceReviewItems.first?.alternatives.map(\.name) == ["Away Seven"])
+    }
 }
