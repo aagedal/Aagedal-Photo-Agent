@@ -96,7 +96,7 @@ final class FaceGroupCollectionView: NSCollectionView {
             controller.deleteSelectedFaces()
         case 5: // G key
             if cmd {
-                controller.createGroupFromSelection()
+                controller.createGroupFromSelection(andName: shift)
             } else {
                 super.keyDown(with: event)
             }

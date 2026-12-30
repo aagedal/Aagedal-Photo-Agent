@@ -5586,8 +5586,10 @@ final class FaceRecognitionViewModel {
 
     /// Remove faces from their current groups and create a new group with them (single mutation + single save).
     /// The new group is inserted after the source groups to keep it visually close when in manual sort mode.
-    func createNewGroup(withFaces faceIDs: Set<UUID>) {
-        guard var data = faceData, !faceIDs.isEmpty else { return }
+    /// Returns the new group's ID, or nil when nothing was moved.
+    @discardableResult
+    func createNewGroup(withFaces faceIDs: Set<UUID>) -> UUID? {
+        guard var data = faceData, !faceIDs.isEmpty else { return nil }
 
         // Find source group IDs before removal (to determine insertion position)
         let preFaceIdx = faceIndexMap(from: data)
@@ -5610,7 +5612,7 @@ final class FaceRecognitionViewModel {
 
         // Create new group
         let faceIDArray = Array(faceIDs)
-        guard let representativeID = faceIDArray.first else { return }
+        guard let representativeID = faceIDArray.first else { return nil }
         let newGroup = FaceGroup(
             id: UUID(),
             name: nil,
@@ -5651,6 +5653,7 @@ final class FaceRecognitionViewModel {
                 liveScanGroupRedirects[sourceID] = newGroup.id
             }
         }
+        return newGroup.id
     }
 
     /// Place each given face into its own brand-new user-created group (one group per face).

@@ -46,6 +46,9 @@ final class FaceSelectionState {
 
     /// Set by the face bar when in expanded mode to scroll to a group.
     var scrollToGroupID: UUID?
+    /// A group whose name field the grid opens as soon as its card is shown ("Move to New Group
+    /// and Name…"). Cleared by the grid once editing has started.
+    var pendingNameEditGroupID: UUID?
     /// The group a review queue's question is about, which the grid scrolls into view without
     /// selecting anything or taking the keyboard.
     private(set) var revealGroupID: UUID?
