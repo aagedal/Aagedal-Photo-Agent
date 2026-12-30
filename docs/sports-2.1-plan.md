@@ -39,7 +39,8 @@ Pure, tested core: `FaceRecognitionViewModel.reconcileNumberClaims(...)` (noniso
 - **Review queue** — one row per suggested/ambiguous claim: number badge (click → full-screen to
   verify the digits), resolved name, reason (`number only — no face`, `face not yet identified`,
   `on both teams — pick a side`), and Confirm / Reject (or Home / Away for ambiguous).
-- **Not on a team sheet** — standalone numbers with no roster match.
+- Numbers with no roster match come last in the review queue (`notOnTeamSheet`), to be corrected
+  or rejected.
 
 View-model API: `confirmedPlayerCards`, `sportsReviewItems`, `confirmNumberClaim`,
 `rejectNumberClaim`, `detachNumberFromFace`, `assignSide`.

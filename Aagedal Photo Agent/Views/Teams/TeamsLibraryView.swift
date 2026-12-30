@@ -315,8 +315,18 @@ struct TeamsLibraryContent: View {
                 .frame(width: 14, height: 14)
                 .overlay(Circle().strokeBorder(.secondary.opacity(0.4)))
             VStack(alignment: .leading, spacing: 1) {
-                Text(team.name.isEmpty ? "Untitled Team" : team.name)
-                    .lineLimit(1)
+                HStack(spacing: 5) {
+                    Text(team.name.isEmpty ? "Untitled Team" : team.name)
+                        .lineLimit(1)
+                    if let key = team.effectiveTaggingKey {
+                        Text("@\(key)")
+                            .font(.system(.caption2, design: .monospaced).weight(.semibold))
+                            .foregroundStyle(Color.accentColor)
+                            .padding(.horizontal, 4)
+                            .padding(.vertical, 1)
+                            .background(Color.accentColor.opacity(0.12), in: Capsule())
+                    }
+                }
                 let countText = "\(team.roster.count) player\(team.roster.count == 1 ? "" : "s")"
                 Text(showsSportNameInSubtitle ? "\(team.effectiveSport.displayName) · \(countText)" : countText)
                     .font(.caption)
@@ -423,22 +433,26 @@ private struct TeamEditorView: View {
         let id: UUID
         let name: String
         let sport: TeamSport
+        let taggingKey: String?
         let primary: TeamKitColor
         let secondary: TeamKitColor?
         let goalkeeper: TeamKitColor?
         let roster: [RosterPlayer]
+        let staff: [TeamStaffMember]
     }
 
     @State private var loadedTeamID: UUID
     @State private var createdAt: Date
     @State private var name: String
     @State private var sport: TeamSport
+    @State private var taggingKey: String
     @State private var primary: Color
     @State private var hasSecondary: Bool
     @State private var secondary: Color
     @State private var hasGoalkeeper: Bool
     @State private var goalkeeper: Color
     @State private var roster: [RosterPlayer]
+    @State private var staff: [TeamStaffMember]
     @State private var baselineSnapshot: EditorSnapshot
     @State private var isDirty = false
     @State private var activeFacePickerPlayerID: UUID?
@@ -468,25 +482,30 @@ private struct TeamEditorView: View {
         let initialGoalkeeper = Color(team.goalkeeperColor ?? TeamKitColor(r: 0.9, g: 0.8, b: 0.1))
         let initialRoster = team.roster.sorted { $0.number < $1.number }
         let initialSport = team.effectiveSport
+        let initialTaggingKey = team.effectiveTaggingKey ?? ""
 
         _loadedTeamID = State(initialValue: team.id)
         _createdAt = State(initialValue: team.createdAt)
         _name = State(initialValue: team.name)
         _sport = State(initialValue: initialSport)
+        _taggingKey = State(initialValue: initialTaggingKey)
         _primary = State(initialValue: initialPrimary)
         _hasSecondary = State(initialValue: initialHasSecondary)
         _secondary = State(initialValue: initialSecondary)
         _hasGoalkeeper = State(initialValue: initialHasGoalkeeper)
         _goalkeeper = State(initialValue: initialGoalkeeper)
         _roster = State(initialValue: initialRoster)
+        _staff = State(initialValue: team.effectiveStaff)
         _baselineSnapshot = State(initialValue: EditorSnapshot(
             id: team.id,
             name: team.name,
             sport: initialSport,
+            taggingKey: Team.sanitizedTaggingKey(initialTaggingKey),
             primary: initialPrimary.teamKitColor,
             secondary: initialHasSecondary ? initialSecondary.teamKitColor : nil,
             goalkeeper: initialHasGoalkeeper ? initialGoalkeeper.teamKitColor : nil,
-            roster: initialRoster
+            roster: initialRoster,
+            staff: team.effectiveStaff
         ))
     }
 
@@ -504,6 +523,22 @@ private struct TeamEditorView: View {
                         Label(sport.displayName, systemImage: sport.symbolName).tag(sport)
                     }
                 }
+                HStack(spacing: 8) {
+                    TextField("Tagging key", text: $taggingKey, prompt: Text("e.g. vg (2–4 letters)"))
+                    if let effectiveKey = Team.sanitizedTaggingKey(taggingKey) {
+                        Text("@\(effectiveKey)7")
+                            .font(.system(.caption, design: .monospaced).weight(.semibold))
+                            .foregroundStyle(Color.accentColor)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(Color.accentColor.opacity(0.12), in: Capsule())
+                    } else if !taggingKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        Text("2–4 letters")
+                            .font(.caption2)
+                            .foregroundStyle(.orange)
+                    }
+                }
+                .help("Optional 2–4 letter prefix for @ mentions in captions (e.g. @vg7). Home and away teams always also work as @h7 and @a7.")
                 ColorPicker("Home kit colour", selection: $primary, supportsOpacity: false)
                 Toggle("Has an alternate (away) kit", isOn: $hasSecondary)
                 if hasSecondary {
@@ -558,6 +593,20 @@ private struct TeamEditorView: View {
             } header: {
                 Text("Roster (\(roster.count))")
             }
+
+            Section {
+                ForEach($staff) { $member in
+                    staffRow(member: $member)
+                }
+                Button {
+                    staff.append(TeamStaffMember(
+                        name: "",
+                        role: staff.isEmpty ? TeamStaffMember.headCoachRole : TeamStaffMember.defaultRole
+                    ))
+                } label: { Label("Add coach or staff", systemImage: "plus") }
+            } header: {
+                Text("Coaches & Staff (\(staff.count))")
+            }
         }
         .formStyle(.grouped)
         .onChange(of: team.id) { _, _ in
@@ -569,12 +618,14 @@ private struct TeamEditorView: View {
         }
         .onChange(of: name) { markDirtyAndScheduleSave() }
         .onChange(of: sport) { markDirtyAndScheduleSave() }
+        .onChange(of: taggingKey) { markDirtyAndScheduleSave() }
         .onChange(of: primary) { markDirtyAndScheduleSave() }
         .onChange(of: hasSecondary) { markDirtyAndScheduleSave() }
         .onChange(of: secondary) { markDirtyAndScheduleSave() }
         .onChange(of: hasGoalkeeper) { markDirtyAndScheduleSave() }
         .onChange(of: goalkeeper) { markDirtyAndScheduleSave() }
         .onChange(of: roster) { markDirtyAndScheduleSave() }
+        .onChange(of: staff) { markDirtyAndScheduleSave() }
         .onDisappear {
             saveTask?.cancel()
             exportTask?.cancel()
@@ -626,6 +677,16 @@ private struct TeamEditorView: View {
                 .frame(maxWidth: .infinity, minHeight: Self.rowHeight, maxHeight: Self.rowHeight, alignment: .leading)
                 .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 8))
                 .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.primary.opacity(0.14), lineWidth: 1))
+
+            if let key = Team.sanitizedTaggingKey(taggingKey) {
+                Text("@\(key)\(player.wrappedValue.number)")
+                    .font(.system(.caption, design: .monospaced).weight(.semibold))
+                    .foregroundStyle(Color.accentColor)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 3)
+                    .background(Color.accentColor.opacity(0.10), in: Capsule())
+                    .help("Type @\(key)\(player.wrappedValue.number) in a caption to insert this player")
+            }
 
             PlayerFaceTileButton(
                 personID: linkedID,
@@ -679,6 +740,30 @@ private struct TeamEditorView: View {
         }
     }
 
+    private func staffRow(member: Binding<TeamStaffMember>) -> some View {
+        let memberID = member.wrappedValue.id
+        return HStack(spacing: 10) {
+            TextField("Name", text: member.name, prompt: Text("Name"))
+                .labelsHidden()
+                .textFieldStyle(.roundedBorder)
+                .frame(maxWidth: .infinity)
+            TextField("Role", text: member.role, prompt: Text(TeamStaffMember.defaultRole))
+                .labelsHidden()
+                .textFieldStyle(.roundedBorder)
+                .frame(width: 160)
+            Button {
+                staff.removeAll { $0.id == memberID }
+            } label: {
+                Image(systemName: "minus.circle.fill")
+                    .foregroundStyle(.red)
+            }
+            .buttonStyle(.plain)
+            .frame(width: Self.removeColumnWidth)
+            .accessibilityLabel("Remove \(member.wrappedValue.trimmedName.isEmpty ? "staff member" : member.wrappedValue.trimmedName)")
+            .help("Remove from staff")
+        }
+    }
+
     private var pasteSheet: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("Paste one player per line, e.g. \"9 Berg\" or \"9, Berg\".")
@@ -708,10 +793,12 @@ private struct TeamEditorView: View {
             id: loadedTeamID,
             name: name,
             sport: sport,
+            taggingKey: Team.sanitizedTaggingKey(taggingKey),
             primary: primary.teamKitColor,
             secondary: hasSecondary ? secondary.teamKitColor : nil,
             goalkeeper: hasGoalkeeper ? goalkeeper.teamKitColor : nil,
-            roster: roster
+            roster: roster,
+            staff: staff
         )
     }
 
@@ -724,19 +811,27 @@ private struct TeamEditorView: View {
     private func applyExternalRefresh(_ updatedTeam: Team) {
         let current = currentTeam()
         let incomingRoster = updatedTeam.roster.sorted { $0.number < $1.number }
-        let incomingPrimary = Color(updatedTeam.primaryColor).teamKitColor
-        let incomingSecondary = updatedTeam.secondaryColor.map { Color($0).teamKitColor }
-        let incomingGoalkeeper = updatedTeam.goalkeeperColor.map { Color($0).teamKitColor }
+        func sameColor(_ a: TeamKitColor?, _ b: TeamKitColor?) -> Bool {
+            guard let a, let b else { return a == nil && b == nil }
+            return a.isSameColor(as: b)
+        }
 
         let persistedMatches = current.id == updatedTeam.id
             && current.name == updatedTeam.name
             && current.effectiveSport == updatedTeam.effectiveSport
-            && current.primaryColor == incomingPrimary
-            && current.secondaryColor == incomingSecondary
-            && current.goalkeeperColor == incomingGoalkeeper
+            && current.effectiveTaggingKey == updatedTeam.effectiveTaggingKey
+            && sameColor(current.primaryColor, updatedTeam.primaryColor)
+            && sameColor(current.secondaryColor, updatedTeam.secondaryColor)
+            && sameColor(current.goalkeeperColor, updatedTeam.goalkeeperColor)
             && current.roster == incomingRoster
+            && current.effectiveStaff == updatedTeam.effectiveStaff
         guard !persistedMatches else { return }
+        // Rows without a name are never saved, so a reload would remove one just added.
+        let unnamedPlayers = roster.filter { $0.playerName.trimmingCharacters(in: .whitespaces).isEmpty }
+        let unnamedStaff = staff.filter { $0.trimmedName.isEmpty }
         loadFields(from: updatedTeam)
+        roster += unnamedPlayers
+        staff += unnamedStaff
     }
 
     private func loadFields(from nextTeam: Team) {
@@ -747,26 +842,31 @@ private struct TeamEditorView: View {
         let nextGoalkeeper = Color(nextTeam.goalkeeperColor ?? TeamKitColor(r: 0.9, g: 0.8, b: 0.1))
         let nextRoster = nextTeam.roster.sorted { $0.number < $1.number }
         let nextSport = nextTeam.effectiveSport
+        let nextTaggingKey = nextTeam.effectiveTaggingKey ?? ""
 
         activeFacePickerPlayerID = nil
         loadedTeamID = nextTeam.id
         createdAt = nextTeam.createdAt
         name = nextTeam.name
         sport = nextSport
+        taggingKey = nextTaggingKey
         primary = nextPrimary
         hasSecondary = nextHasSecondary
         secondary = nextSecondary
         hasGoalkeeper = nextHasGoalkeeper
         goalkeeper = nextGoalkeeper
         roster = nextRoster
+        staff = nextTeam.effectiveStaff
         baselineSnapshot = EditorSnapshot(
             id: nextTeam.id,
             name: nextTeam.name,
             sport: nextSport,
+            taggingKey: Team.sanitizedTaggingKey(nextTaggingKey),
             primary: nextPrimary.teamKitColor,
             secondary: nextHasSecondary ? nextSecondary.teamKitColor : nil,
             goalkeeper: nextHasGoalkeeper ? nextGoalkeeper.teamKitColor : nil,
-            roster: nextRoster
+            roster: nextRoster,
+            staff: nextTeam.effectiveStaff
         )
         isDirty = false
     }
@@ -848,7 +948,9 @@ private struct TeamEditorView: View {
             secondaryColor: hasSecondary ? secondary.teamKitColor : nil,
             goalkeeperColor: hasGoalkeeper ? goalkeeper.teamKitColor : nil,
             sport: sport,
+            taggingKey: Team.sanitizedTaggingKey(taggingKey),
             roster: cleaned,
+            staff: staff.filter { !$0.trimmedName.isEmpty },
             createdAt: createdAt,
             updatedAt: Date()
         )

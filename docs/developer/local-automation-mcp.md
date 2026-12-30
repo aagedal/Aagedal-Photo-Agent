@@ -106,6 +106,11 @@ This page keeps the detailed tool contract that used to live in the README.
   never replaces existing teams, assigns teams to a match, or links players to Known People.
   Player numbers must be unique integers from 0 through 9999. Unknown names, numbers and colours
   should be verified from a reliable source before submission.
+  Coaches and other staff go in the optional `staff` list as `name` and `role` (default "Coach").
+- `update_team` corrects an existing team. For staff, `upsertStaff` adds people or changes their
+  role, `removeStaff` removes them by name, and `staff` replaces the whole list. Names match ignoring
+  case. With Teams iCloud sync on, staff changes are shown in **Teams → Review Imports** before they
+  apply; a proposal that does not mention staff never changes it. `get_team` returns the staff list.
 - **Settings → Transcription** selects **Apple Speech**, **Whisper** with embedded FFmpeg,
   or advanced **Custom FFmpeg Whisper**. Download Tiny, Base, Small, multilingual Turbo or Large v3 explicitly in the app;
   installed models are checked against pinned size/SHA-256 before use. Inference stays local,

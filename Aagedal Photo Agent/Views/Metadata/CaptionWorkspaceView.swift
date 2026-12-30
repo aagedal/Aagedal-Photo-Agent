@@ -72,6 +72,11 @@ struct CaptionWorkspaceView: View {
     /// `confirmedPeople` mapped into the rendered preview's (possibly cropped) frame; faces
     /// outside the crop are absent. The names readout and Faces toggle use the full list.
     @State private var confirmedFaceOverlays: [CaptionConfirmedPerson] = []
+    /// True when the rendered preview has an effective crop so `confirmedFaceOverlays` is
+    /// authoritative even if every face was cropped out.
+    @State private var hasActiveCropForOverlays = false
+    /// Person Shown names from `session.previousURL` for subtle quick-reuse UI.
+    @State private var previousPhotoPeople: [String] = []
     @State private var requestedFocusedField: MetadataFieldID?
     @State private var focusRequestToken = 0
     @State private var pendingWriteAndNextURL: URL?
@@ -97,6 +102,11 @@ struct CaptionWorkspaceView: View {
     private var currentImage: ImageFile? {
         guard let currentURL = session.currentURL else { return nil }
         return photoList.image(forStandardizedURL: currentURL)
+    }
+
+    /// Confirmed faces visible in the active frame (crop-aware when cropped), ordered left-to-right.
+    private var activeConfirmedPeople: [CaptionConfirmedPerson] {
+        hasActiveCropForOverlays ? confirmedFaceOverlays : confirmedPeople
     }
 
     private var validationProfile: MetadataValidationProfile {
@@ -241,7 +251,10 @@ struct CaptionWorkspaceView: View {
                             },
                             onTabTraversalRequested: { field, reverse in
                                 moveCaptionFocus(from: field, reverse: reverse)
-                            }
+                            },
+                            confirmedPeople: activeConfirmedPeople,
+                            previousPhotoPeople: previousPhotoPeople,
+                            onCopyPreviousPeople: { copyPreviousPeopleOnly() }
                         )
                         Divider()
                         HStack(spacing: 8) {
@@ -275,6 +288,12 @@ struct CaptionWorkspaceView: View {
             Divider()
             actionBar
                 .disabled(isEditorTransitioning)
+        }
+        .onChange(of: session.previousURL) { _, _ in
+            refreshPreviousPhotoPeople()
+        }
+        .onAppear {
+            refreshPreviousPhotoPeople()
         }
         .background(Color(nsColor: .windowBackgroundColor))
         .background(WorkspaceEventWindowReader(reference: captionKeyboardWindow))
@@ -764,18 +783,54 @@ struct CaptionWorkspaceView: View {
                     ))
                     .toggleStyle(.button)
                     .disabled(confirmedPeople.isEmpty)
-                    .help("Show only confirmed, named faces with valid geometry")
+                    .help("Show named faces and confirmed jersey numbers")
 
                     Spacer()
 
-                    if !confirmedPeople.isEmpty {
-                        Text(confirmedPeople.map(\.name).joined(separator: " · "))
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                            .help("Confirmed people, ordered left to right")
-                            .accessibilityLabel("Confirmed people left to right")
-                            .accessibilityValue(confirmedPeople.map(\.name).joined(separator: ", "))
+                    let visibleFaces = activeConfirmedPeople
+                    if !visibleFaces.isEmpty {
+                        HStack(spacing: 4) {
+                            ScrollView(.horizontal, showsIndicators: false) {
+                                HStack(spacing: 4) {
+                                    ForEach(Array(visibleFaces.enumerated()), id: \.element.id) { index, person in
+                                        Button {
+                                            insertConfirmedFace(atOneBasedIndex: index + 1)
+                                        } label: {
+                                            HStack(spacing: 3) {
+                                                Text("\(index + 1)")
+                                                    .font(.system(.caption2, design: .monospaced).weight(.bold))
+                                                    .foregroundStyle(Color.accentColor)
+                                                Text(person.name)
+                                                    .font(.caption2)
+                                                    .foregroundStyle(.secondary)
+                                                    .lineLimit(1)
+                                            }
+                                            .padding(.horizontal, 5)
+                                            .padding(.vertical, 2)
+                                            .background(Color.secondary.opacity(0.10), in: Capsule())
+                                        }
+                                        .buttonStyle(.plain)
+                                        .help("Insert \(person.name) (⌃⌥\(index + 1) or @f\(index + 1))")
+                                    }
+                                }
+                            }
+                            .frame(maxWidth: 340)
+
+                            Button {
+                                insertAllConfirmedFacesLeftToRight()
+                            } label: {
+                                Text("L→R")
+                                    .font(.caption2.weight(.semibold))
+                                    .padding(.horizontal, 5)
+                                    .padding(.vertical, 2)
+                                    .background(Color.accentColor.opacity(0.14), in: Capsule())
+                                    .foregroundStyle(Color.accentColor)
+                            }
+                            .buttonStyle(.plain)
+                            .help("Insert everyone recognized by face or jersey number, left to right (or type @lr)")
+                            .accessibilityLabel("Insert confirmed people left to right")
+                            .accessibilityValue(visibleFaces.map(\.name).joined(separator: ", "))
+                        }
                     }
                 }
                 .padding(.horizontal, 10)
@@ -900,6 +955,9 @@ struct CaptionWorkspaceView: View {
                 Menu("Copy Previous", systemImage: "doc.on.doc") {
                     Button("Replace Caption Fields") { copyPrevious(mode: .replace) }
                     Button("Append Caption Fields") { copyPrevious(mode: .append) }
+                    Divider()
+                    Button("Copy People Only (⌃⇧P)") { copyPreviousPeopleOnly() }
+                        .disabled(previousPhotoPeople.isEmpty)
                 }
                 .disabled(
                     session.previousURL == nil
@@ -1182,6 +1240,132 @@ struct CaptionWorkspaceView: View {
             } catch {
                 errorMessage = error.localizedDescription
             }
+        }
+    }
+
+    private func copyPreviousPeopleOnly() {
+        Task { @MainActor in
+            guard !flushCoordinator.isTransitioning else { return }
+            guard !isCopyingPrevious else { return }
+            isCopyingPrevious = true
+            defer { isCopyingPrevious = false }
+            guard let target = session.currentURL, await waitForEditor(describing: target),
+                  !flushCoordinator.isTransitioning else { return }
+
+            do {
+                let token = try flushCoordinator.reserveTransition()
+                var previousMetadata: IPTCMetadata?
+                var loadToken: CaptionLoadToken?
+                try await flushCoordinator.performReservedTransition(token, flush: {
+                    try await session.prepare(for: .copyPrevious) { try await flushCoordinator.flushAsync(owner: captionEditorOwner) }
+                    session.markCommitted()
+                    guard let previousURL = session.previousURL else {
+                        errorMessage = "There is no previous photo in the current order."
+                        return
+                    }
+                    guard let currentLoad = session.beginLoad() else { return }
+                    loadToken = currentLoad
+                    previousMetadata = try await metadataViewModel.loadCaptionCopyPreviousMetadata(
+                        for: originalBrowserURL(for: previousURL))
+                    await settleEditorLoad()
+                }, operation: {
+                    guard let previous = previousMetadata, let loadToken, session.accepts(load: loadToken) else { return }
+                    guard editorDescribesCurrentPhoto else {
+                        inlineNotice = "Not copied: the photo's metadata is still loading. Try again in a moment."
+                        return
+                    }
+                    let configuration = CaptionCopyPreviousConfiguration(
+                        selectedFields: [.persons],
+                        defaultMode: .append
+                    )
+                    let result = CaptionCopyPreviousService().copy(
+                        previous: previous,
+                        current: metadataViewModel.editingMetadata,
+                        configuration: configuration
+                    )
+                    guard result.status == .completed, let updated = result.metadata else {
+                        errorMessage = "The previous photo's people could not be copied."
+                        return
+                    }
+                    guard result.changed else {
+                        inlineNotice = "The previous photo has no additional people to copy."
+                        return
+                    }
+                    metadataViewModel.editingMetadata = updated
+                    metadataViewModel.hasChanges = true
+                    session.markCurrentDirty()
+                    updateReadiness()
+                })
+            } catch {
+                errorMessage = error.localizedDescription
+            }
+        }
+    }
+
+    private func refreshPreviousPhotoPeople() {
+        guard let previousURL = session.previousURL else {
+            previousPhotoPeople = []
+            return
+        }
+        let targetPrev = previousURL
+        let browserURL = originalBrowserURL(for: previousURL)
+        Task { @MainActor in
+            let metadata = try? await metadataViewModel.loadCaptionCopyPreviousMetadata(for: browserURL)
+            guard session.previousURL == targetPrev else { return }
+            previousPhotoPeople = metadata?.personShown ?? []
+        }
+    }
+
+    @discardableResult
+    private func insertTextAtActiveTextView(_ text: String) -> Bool {
+        guard let textView = NSApp.keyWindow?.firstResponder as? NSTextView,
+              textView.isEditable,
+              !textView.hasMarkedText() else {
+            return false
+        }
+        let range = textView.selectedRange()
+        guard textView.shouldChangeText(in: range, replacementString: text) else {
+            return false
+        }
+        textView.replaceCharacters(in: range, with: text)
+        let newCaret = range.location + (text as NSString).length
+        textView.setSelectedRange(NSRange(location: newCaret, length: 0))
+        textView.didChangeText()
+        return true
+    }
+
+    private func addPersonToMetadataWithStructuredExpansion(_ name: String) {
+        if let activation = StructuredKeywordService.personShown.activation(forName: name) {
+            _ = metadataViewModel.appendPersonShown(activation.values)
+        } else {
+            _ = metadataViewModel.appendPersonShown([name])
+        }
+        session.markCurrentDirty()
+        updateReadiness()
+    }
+
+    private func insertConfirmedFace(atOneBasedIndex index: Int) {
+        let uniqueNames = CaptionConfirmedPersonFormatter.uniqueLeftToRightNames(from: activeConfirmedPeople)
+        guard index >= 1, index <= uniqueNames.count else { return }
+        let name = uniqueNames[index - 1]
+        if activeEditorField == .headline || activeEditorField == .description || activeEditorField == .extendedDescription {
+            _ = insertTextAtActiveTextView(name)
+        }
+        addPersonToMetadataWithStructuredExpansion(name)
+    }
+
+    private func insertAllConfirmedFacesLeftToRight() {
+        let uniqueNames = CaptionConfirmedPersonFormatter.uniqueLeftToRightNames(from: activeConfirmedPeople)
+        guard !uniqueNames.isEmpty else { return }
+        if activeEditorField == .headline || activeEditorField == .description || activeEditorField == .extendedDescription,
+           let formatted = CaptionConfirmedPersonFormatter.format(
+            people: activeConfirmedPeople,
+            includeDirectionPrefix: true
+           ) {
+            _ = insertTextAtActiveTextView(formatted)
+        }
+        for name in uniqueNames {
+            addPersonToMetadataWithStructuredExpansion(name)
         }
     }
 
@@ -1481,6 +1665,40 @@ struct CaptionWorkspaceView: View {
             closeAfterFlush()
             return nil
         }
+        // People-only Copy Previous: ⌃⇧P works both inside and outside caption text editors.
+        if !inputState.imeHasMarkedText,
+           !event.isARepeat,
+           modifiers == [.control, .shift],
+           event.charactersIgnoringModifiers?.lowercased() == "p",
+           !isEditorTransientPresented,
+           !showingCodeReplacementSettings,
+           !showingCodeReplacementPreview {
+            guard session.previousURL != nil, !isEditorTransitioning, !isCopyingPrevious else { return nil }
+            copyPreviousPeopleOnly()
+            return nil
+        }
+        // Quick-insert confirmed face 1–9 (left to right):
+        // - ⌃⌥1–⌃⌥9 works everywhere including inside text fields (safe on Norwegian/Nordic layouts where ⌥2 types `@`).
+        // - ⌥1–⌥9 also works when no text editor owns input.
+        if !inputState.imeHasMarkedText,
+           !event.isARepeat,
+           !isEditorTransientPresented,
+           !showingCodeReplacementSettings,
+           !showingCodeReplacementPreview,
+           let rawKey = event.characters(byApplyingModifiers: []) ?? event.charactersIgnoringModifiers,
+           rawKey.count == 1,
+           let digit = Int(rawKey),
+           (1...9).contains(digit) {
+            let allowsFaceDigit = modifiers == [.control, .option]
+                || (modifiers == .option && !inputState.textEditorOwnsInput)
+            if allowsFaceDigit {
+                let uniqueCount = CaptionConfirmedPersonFormatter.uniqueLeftToRightNames(from: activeConfirmedPeople).count
+                if digit <= uniqueCount {
+                    insertConfirmedFace(atOneBasedIndex: digit)
+                    return nil
+                }
+            }
+        }
         guard let key = event.charactersIgnoringModifiers,
               let command = CaptionAdvanceShortcutRouter.resolve(
                 KeyboardShortcutRouteInput(
@@ -1620,6 +1838,7 @@ struct CaptionWorkspaceView: View {
             previewFailed = false
             confirmedPeople = []
             confirmedFaceOverlays = []
+            hasActiveCropForOverlays = false
             displayedPreview = nil
         }
         guard let maxPixelSize, let token = session.beginPreviewLoad() else { return }
@@ -1696,12 +1915,14 @@ struct CaptionWorkspaceView: View {
                 guard let rect = CaptionPreviewGeometry.croppedVisionRect(
                     person.normalizedFaceRect, crop: crop, displayOrientation: orientation,
                     renderedSize: loaded?.size ?? .zero) else { return nil }
-                return CaptionConfirmedPerson(id: person.id, name: person.name, normalizedFaceRect: rect)
+                return CaptionConfirmedPerson(id: person.id, name: person.name, normalizedFaceRect: rect,
+                                              isLocatedByNumber: person.isLocatedByNumber)
             }
         }
         guard !Task.isCancelled, session.acceptsPreview(load: token) else { return }
         confirmedPeople = people
         confirmedFaceOverlays = overlays
+        hasActiveCropForOverlays = (crop?.isEffectiveCrop == true && cgImage != nil)
     }
 }
 
@@ -1766,7 +1987,7 @@ private struct CaptionEditedPreview: View {
 
     @ViewBuilder
     private func faceOverlays(in imageRect: CGRect) -> some View {
-        ForEach(confirmedPeople) { person in
+        ForEach(Array(confirmedPeople.enumerated()), id: \.element.id) { index, person in
             let rect = CaptionPreviewGeometry.displayRect(
                 forVisionRect: person.normalizedFaceRect,
                 in: imageRect
@@ -1774,16 +1995,24 @@ private struct CaptionEditedPreview: View {
             ZStack(alignment: .topLeading) {
                 Rectangle()
                     .stroke(Color.yellow, lineWidth: 2)
-                Text(person.name)
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(.black)
-                    .padding(.horizontal, 4)
-                    .padding(.vertical, 2)
-                    .background(Color.yellow)
+                HStack(spacing: 4) {
+                    Text("\(index + 1)")
+                        .font(.system(.caption2, design: .monospaced).weight(.bold))
+                        .foregroundStyle(.yellow)
+                        .padding(.horizontal, 4)
+                        .padding(.vertical, 1)
+                        .background(Color.black.opacity(0.85), in: RoundedRectangle(cornerRadius: 2))
+                    Text(person.name)
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(.black)
+                }
+                .padding(.horizontal, 4)
+                .padding(.vertical, 2)
+                .background(Color.yellow)
             }
             .frame(width: rect.width, height: rect.height)
             .position(x: rect.midX, y: rect.midY)
-            .accessibilityLabel("Confirmed person: \(person.name)")
+            .accessibilityLabel("Confirmed person \(index + 1): \(person.name)")
         }
     }
 }

@@ -137,6 +137,9 @@ nonisolated struct DetectedFace: Codable, Identifiable {
     let embeddingProvenance: FaceEmbeddingProvenance?
 
     var groupID: UUID?
+    /// The group in which the user vouched for this face (moved it there, or marked it as right).
+    /// Suppresses the "uncertain match" marker only while the face stays in that group.
+    var confirmedGroupID: UUID? = nil
     let detectedAt: Date
 
     // Quality metrics (optional for backwards compatibility)

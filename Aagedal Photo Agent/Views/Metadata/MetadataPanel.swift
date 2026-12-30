@@ -180,7 +180,14 @@ struct MetadataPanel: View {
     var onFocusedFieldChanged: ((MetadataFieldID?) -> Void)?
     var onAutocompletePresentationChanged: ((Bool) -> Void)?
     var onTabTraversalRequested: ((MetadataFieldID, Bool) -> Void)?
+    /// Confirmed people on the current photo, placed by face or jersey number (ordered left-to-right, crop-aware in Caption Workspace).
+    var confirmedPeople: [CaptionConfirmedPerson] = []
+    /// Person Shown names from the previous photo in the current sequence, shown subtly for quick reuse.
+    var previousPhotoPeople: [String] = []
+    /// Copies all `previousPhotoPeople` into the current photo's Person Shown.
+    var onCopyPreviousPeople: (() -> Void)? = nil
 
+    @State private var activePersonMentionQuery: InlineMentionQuery? = nil
     @State private var isShowingDescriptionVariables = false
     @AppStorage(UserDefaultsKeys.showMetadataVariableProvenance) private var showVariableProvenance = false
     @State private var comparisonConflict: DescriptionConflict?
@@ -459,9 +466,9 @@ struct MetadataPanel: View {
     @ViewBuilder
     private var personShownEditor: some View {
         let quickList = settingsViewModel.loadPersonShownList()
-        let prioritizedFolderEntries = browserViewModel.prioritizedFolderPeople
-        let prioritizedForTypeahead: [(name: String, badge: String?)] = prioritizedFolderEntries.map {
-            ($0.person.name, $0.badge)
+        let prioritizedFolderSlots = browserViewModel.prioritizedFolderSlots
+        let prioritizedForTypeahead: [(name: String, badge: String?, codes: [String])] = prioritizedFolderSlots.map {
+            ($0.person.name, $0.slotBadge, $0.shortcutCodes)
         }
         // Global fallback candidates (quick list, structured Person Shown tree, Known People).
         let otherCandidates = personSuggestionMemo.merged([
@@ -477,32 +484,37 @@ struct MetadataPanel: View {
             ? { prefix in
                 ApprovedListService.prioritizedSuggestions(
                     prefix: prefix,
-                    prioritized: prioritizedForTypeahead,
+                    prioritizedWithCodes: prioritizedForTypeahead,
                     other: otherCandidates,
                     excludingNormalized: existingNormalized,
                     limit: 16
                 )
             }
             : nil
+        let isPriorityExpandedForMention = activePersonMentionQuery?.kind == .person
+        let mentionQueryText = activePersonMentionQuery?.query ?? ""
 
         VStack(alignment: .leading, spacing: 6) {
             if let folderURL = browserViewModel.activeFolderMissionContextOwnerURL ?? browserViewModel.currentFolderURL {
                 let missionContext = browserViewModel.activeFolderMissionContext
-                let remaining = prioritizedFolderEntries.filter {
-                    !existingNormalized.contains(ApprovedListService.normalize($0.person.name))
-                }
-                let hasHeader = !prioritizedFolderEntries.isEmpty || missionContext != nil
-                VStack(alignment: .leading, spacing: 4) {
+                let hasHeader = !prioritizedFolderSlots.isEmpty || missionContext != nil
+                VStack(alignment: .leading, spacing: isPriorityExpandedForMention ? 6 : 4) {
                     HStack(spacing: 6) {
                         if hasHeader {
                             if let missionContext {
                                 Text("Mission priority · \(missionContext.missionTitle)")
-                                    .font(.caption2.weight(.medium))
-                                    .foregroundStyle(.secondary)
+                                    .font(isPriorityExpandedForMention ? .caption.weight(.semibold) : .caption2.weight(.medium))
+                                    .foregroundStyle(isPriorityExpandedForMention ? Color.accentColor : .secondary)
                                     .lineLimit(1)
                             } else {
                                 Text("Match roster priority")
-                                    .font(.caption2.weight(.medium))
+                                    .font(isPriorityExpandedForMention ? .caption.weight(.semibold) : .caption2.weight(.medium))
+                                    .foregroundStyle(isPriorityExpandedForMention ? Color.accentColor : .secondary)
+                                    .lineLimit(1)
+                            }
+                            if isPriorityExpandedForMention {
+                                Text("Type @# or name")
+                                    .font(.caption2)
                                     .foregroundStyle(.secondary)
                                     .lineLimit(1)
                             }
@@ -539,12 +551,31 @@ struct MetadataPanel: View {
                             )
                         }
                     }
-                    if hasHeader, !remaining.isEmpty {
-                        MissionFlowChipLayout(spacing: 4) {
-                            ForEach(remaining.prefix(12), id: \.person.id) { entry in
-                                let person = entry.person
+                    if hasHeader, !prioritizedFolderSlots.isEmpty {
+                        let visibleSlots = FolderPrioritizedSlot.visible(prioritizedFolderSlots, limit: isPriorityExpandedForMention ? 24 : 12)
+                        MissionFlowChipLayout(spacing: isPriorityExpandedForMention ? 6 : 4) {
+                            ForEach(visibleSlots) { slot in
+                                let person = slot.person
+                                let isAlreadyAdded = existingNormalized.contains(ApprovedListService.normalize(person.name))
+                                let isExactCodeMatch = isPriorityExpandedForMention && slot.matchesCodeExactly(mentionQueryText)
+                                let isPartialMatch = isPriorityExpandedForMention && !mentionQueryText.isEmpty && slot.matchesQuery(mentionQueryText)
+                                let isDimmedForFilter = isPriorityExpandedForMention && !mentionQueryText.isEmpty && !isPartialMatch
+
                                 Button {
-                                    if let activation = StructuredKeywordService.personShown.activation(forName: person.name) {
+                                    if isAlreadyAdded {
+                                        applyPickAfterLoad {
+                                            let norm = ApprovedListService.normalize(person.name)
+                                            let beforeCount = viewModel.editingMetadata.personShown.count
+                                            viewModel.editingMetadata.personShown.removeAll {
+                                                ApprovedListService.normalize($0) == norm
+                                            }
+                                            if viewModel.editingMetadata.personShown.count != beforeCount {
+                                                viewModel.markChanged()
+                                                return true
+                                            }
+                                            return false
+                                        }
+                                    } else if let activation = StructuredKeywordService.personShown.activation(forName: person.name) {
                                         addStructuredPeople(activation.values, activation: activation)
                                     } else {
                                         applyPickAfterLoad {
@@ -552,26 +583,85 @@ struct MetadataPanel: View {
                                         }
                                     }
                                 } label: {
-                                    HStack(spacing: 3) {
-                                        Image(systemName: "plus")
-                                            .font(.system(size: 8, weight: .bold))
+                                    HStack(spacing: isPriorityExpandedForMention ? 5 : 4) {
+                                        Text("\(slot.slotNumber)")
+                                            .font(.system(isPriorityExpandedForMention ? .caption : .caption2, design: .monospaced).weight(.bold))
+                                            .foregroundStyle(
+                                                isExactCodeMatch
+                                                    ? Color.white
+                                                    : (isAlreadyAdded ? Color.secondary : Color.accentColor)
+                                            )
+                                            .padding(.horizontal, isPriorityExpandedForMention ? 5 : 4)
+                                            .padding(.vertical, 1)
+                                            .background(
+                                                isExactCodeMatch
+                                                    ? Color.accentColor
+                                                    : (isAlreadyAdded ? Color.secondary.opacity(0.14) : Color.accentColor.opacity(0.18)),
+                                                in: RoundedRectangle(cornerRadius: 3)
+                                            )
                                         Text(person.name)
-                                            .font(.caption2.weight(.medium))
+                                            .font(isPriorityExpandedForMention ? .callout.weight(.medium) : .caption2.weight(.medium))
+                                            .foregroundStyle(isAlreadyAdded ? .secondary : .primary)
                                             .lineLimit(1)
                                             .truncationMode(.tail)
+                                        if let rosterTag = slot.rosterTag {
+                                            Text("@\(rosterTag)")
+                                                .font(.system(.caption2, design: .monospaced))
+                                                .foregroundStyle(isAlreadyAdded ? Color.secondary.opacity(0.8) : Color.accentColor.opacity(0.85))
+                                                .lineLimit(1)
+                                        }
+                                        if isAlreadyAdded {
+                                            Image(systemName: "checkmark")
+                                                .font(.system(size: 8, weight: .bold))
+                                                .foregroundStyle(.secondary)
+                                        }
                                     }
-                                    .padding(.horizontal, 6)
-                                    .padding(.vertical, 2)
-                                    .background(Color.accentColor.opacity(0.12), in: RoundedRectangle(cornerRadius: 4))
-                                    .overlay(
-                                        RoundedRectangle(cornerRadius: 4)
-                                            .stroke(Color.accentColor.opacity(0.30), lineWidth: 1)
+                                    .padding(.horizontal, isPriorityExpandedForMention ? 7 : 5)
+                                    .padding(.vertical, isPriorityExpandedForMention ? 4 : 2)
+                                    .background(
+                                        isExactCodeMatch
+                                            ? Color.accentColor.opacity(0.24)
+                                            : (isPartialMatch
+                                                ? Color.accentColor.opacity(0.18)
+                                                : (isAlreadyAdded ? Color.secondary.opacity(0.08) : Color.accentColor.opacity(0.10))),
+                                        in: RoundedRectangle(cornerRadius: isPriorityExpandedForMention ? 6 : 4)
                                     )
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: isPriorityExpandedForMention ? 6 : 4)
+                                            .stroke(
+                                                isExactCodeMatch
+                                                    ? Color.accentColor
+                                                    : (isAlreadyAdded ? Color.secondary.opacity(0.22) : Color.accentColor.opacity(0.30)),
+                                                lineWidth: isExactCodeMatch ? 1.5 : 1
+                                            )
+                                    )
+                                    .opacity(isDimmedForFilter ? 0.35 : 1.0)
                                 }
                                 .buttonStyle(.plain)
-                                .help(person.displayLabel)
+                                .help(
+                                    {
+                                        let codes = slot.shortcutCodes.map { "@\($0)" }.joined(separator: ", ")
+                                        let action = isAlreadyAdded ? "Click to remove from Person Shown" : "Click to add to Person Shown"
+                                        return "\(person.displayLabel) · \(codes) · \(action)"
+                                    }()
+                                )
                             }
                         }
+                        .padding(isPriorityExpandedForMention ? 6 : 0)
+                        .background(
+                            isPriorityExpandedForMention
+                                ? Color.accentColor.opacity(0.06)
+                                : Color.clear,
+                            in: RoundedRectangle(cornerRadius: 7)
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 7)
+                                .stroke(
+                                    isPriorityExpandedForMention ? Color.accentColor.opacity(0.28) : Color.clear,
+                                    lineWidth: 1
+                                )
+                        )
+                        .animation(.easeOut(duration: 0.14), value: isPriorityExpandedForMention)
                     }
                 }
             }
@@ -674,6 +764,74 @@ struct MetadataPanel: View {
                     }
                 }
             )
+
+            if !previousPhotoPeople.isEmpty {
+                let missingFromCurrent = previousPhotoPeople.filter {
+                    !existingNormalized.contains(ApprovedListService.normalize($0))
+                }
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(spacing: 6) {
+                        Label("Previous photo", systemImage: "arrow.uturn.backward")
+                            .font(.caption2)
+                            .foregroundStyle(.tertiary)
+                        Spacer(minLength: 4)
+                        if !missingFromCurrent.isEmpty {
+                            Button {
+                                if let onCopyPreviousPeople {
+                                    onCopyPreviousPeople()
+                                } else {
+                                    applyPickAfterLoad {
+                                        viewModel.appendPersonShown(missingFromCurrent) > 0
+                                    }
+                                }
+                            } label: {
+                                Text("Copy all (⌃⇧P)")
+                                    .font(.caption2.weight(.medium))
+                                    .foregroundStyle(.secondary)
+                            }
+                            .buttonStyle(.borderless)
+                            .help("Add all people from the previous photo to Person Shown without changing other fields")
+                        }
+                    }
+                    MissionFlowChipLayout(spacing: 4) {
+                        ForEach(previousPhotoPeople, id: \.self) { name in
+                            let alreadyOnPhoto = existingNormalized.contains(ApprovedListService.normalize(name))
+                            Button {
+                                guard !alreadyOnPhoto else { return }
+                                if let activation = StructuredKeywordService.personShown.activation(forName: name) {
+                                    addStructuredPeople(activation.values, activation: activation)
+                                } else {
+                                    applyPickAfterLoad {
+                                        viewModel.appendPersonShown([name]) > 0
+                                    }
+                                }
+                            } label: {
+                                HStack(spacing: 3) {
+                                    Image(systemName: alreadyOnPhoto ? "checkmark" : "plus")
+                                        .font(.system(size: 8, weight: .semibold))
+                                    Text(name)
+                                        .font(.caption2)
+                                        .lineLimit(1)
+                                        .truncationMode(.tail)
+                                }
+                                .foregroundStyle(alreadyOnPhoto ? .tertiary : .secondary)
+                                .padding(.horizontal, 5)
+                                .padding(.vertical, 2)
+                                .background(
+                                    Color.secondary.opacity(alreadyOnPhoto ? 0.05 : 0.10),
+                                    in: RoundedRectangle(cornerRadius: 4)
+                                )
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(alreadyOnPhoto)
+                            .help(alreadyOnPhoto ? "\(name) is already in Person Shown" : "Add \(name) from the previous photo")
+                        }
+                    }
+                }
+                .padding(.top, 2)
+                .accessibilityElement(children: .contain)
+                .accessibilityLabel("People from previous photo")
+            }
         }
         .sheet(isPresented: $showingStructuredPersonShown) {
             StructuredKeywordsPicker(
@@ -1133,22 +1291,66 @@ struct MetadataPanel: View {
 
         switch kind {
         case .person:
+            let uniqueFaceNames = CaptionConfirmedPersonFormatter.uniqueLeftToRightNames(from: confirmedPeople)
+            if !uniqueFaceNames.isEmpty {
+                let numberedNames = Set(confirmedPeople.filter(\.isLocatedByNumber).map(\.name))
+                for (index, name) in uniqueFaceNames.enumerated() {
+                    let faceIndex = index + 1
+                    candidates.append(InlineMentionCandidate(
+                        kind: .person,
+                        canonicalValue: name,
+                        shortcutCodes: ["f\(faceIndex)"],
+                        slotBadge: "F\(faceIndex)",
+                        sourcePriority: 0,
+                        sourceLabel: numberedNames.contains(name) ? "Number · L→R" : "Face · L→R",
+                        originalOrder: order
+                    ))
+                    order += 1
+                }
+                if let leftToRightText = CaptionConfirmedPersonFormatter.format(
+                    people: confirmedPeople,
+                    includeDirectionPrefix: true
+                ) {
+                    candidates.append(InlineMentionCandidate(
+                        kind: .person,
+                        canonicalValue: leftToRightText,
+                        shortcutCodes: ["lr"],
+                        slotBadge: "L→R",
+                        metadataPersonNames: uniqueFaceNames,
+                        isCodeTriggeredOnly: true,
+                        sourcePriority: 0,
+                        sourceLabel: "\(uniqueFaceNames.count) \(uniqueFaceNames.count == 1 ? "person" : "people")",
+                        originalOrder: order
+                    ))
+                    order += 1
+                }
+            }
             for name in viewModel.editingMetadata.personShown {
                 candidates.append(InlineMentionCandidate(
                     kind: .person,
                     canonicalValue: name,
-                    sourcePriority: 0,
-                    sourceLabel: "On photo",
+                    sourcePriority: 1,
+                    sourceLabel: "In photo",
                     originalOrder: order
                 ))
                 order += 1
             }
-            for entry in browserViewModel.prioritizedFolderPeople {
+            if let everyone = InlineMentionService.everyoneInPhotoCandidate(
+                faceNames: uniqueFaceNames,
+                personShown: viewModel.editingMetadata.personShown,
+                originalOrder: order
+            ) {
+                candidates.append(everyone)
+                order += 1
+            }
+            for slot in browserViewModel.prioritizedFolderSlots {
                 candidates.append(InlineMentionCandidate(
                     kind: .person,
-                    canonicalValue: entry.person.name,
-                    sourcePriority: 1,
-                    sourceLabel: entry.badge.isEmpty ? "Mission" : entry.badge,
+                    canonicalValue: slot.person.name,
+                    shortcutCodes: slot.shortcutCodes,
+                    slotBadge: slot.slotBadge,
+                    sourcePriority: 2,
+                    sourceLabel: slot.badge.isEmpty ? "Mission" : slot.badge,
                     originalOrder: order
                 ))
                 order += 1
@@ -1164,7 +1366,7 @@ struct MetadataPanel: View {
                     expansionValues: node.expansionValues,
                     relatedKeywords: node.relatedKeywords,
                     categoryKeywords: node.categoryKeywords,
-                    sourcePriority: 2,
+                    sourcePriority: 3,
                     sourceLabel: "Person Names",
                     originalOrder: order
                 ))
@@ -1174,7 +1376,7 @@ struct MetadataPanel: View {
                 candidates.append(InlineMentionCandidate(
                     kind: .person,
                     canonicalValue: name,
-                    sourcePriority: 3,
+                    sourcePriority: 4,
                     sourceLabel: "Quick list",
                     originalOrder: order
                 ))
@@ -1184,7 +1386,7 @@ struct MetadataPanel: View {
                 candidates.append(InlineMentionCandidate(
                     kind: .person,
                     canonicalValue: name,
-                    sourcePriority: 4,
+                    sourcePriority: 5,
                     sourceLabel: "Known People",
                     originalOrder: order
                 ))
@@ -1245,7 +1447,7 @@ struct MetadataPanel: View {
                             kind: .keyword,
                             canonicalValue: keyword,
                             sourcePriority: 4,
-                            sourceLabel: "On photo",
+                            sourceLabel: "In photo",
                             originalOrder: order
                         ))
                         order += 1
@@ -1301,7 +1503,7 @@ struct MetadataPanel: View {
         action: InlineMentionConfirmAction,
         typedQuery: String
     ) {
-        if !typedQuery.isEmpty {
+        if !typedQuery.isEmpty && !match.matchedByCode {
             InlineMentionMemoryStore.shared.recordSelection(
                 kind: match.kind,
                 query: typedQuery,
@@ -1312,6 +1514,23 @@ struct MetadataPanel: View {
 
         switch match.kind {
         case .person:
+            if let multiNames = match.metadataPersonNames, !multiNames.isEmpty {
+                var allValues: [String] = []
+                var activations: [StructuredKeywordActivation] = []
+                for name in multiNames {
+                    if let activation = StructuredKeywordService.personShown.activation(forName: name) {
+                        allValues.append(contentsOf: activation.values)
+                        activations.append(activation)
+                    } else {
+                        allValues.append(name)
+                    }
+                }
+                _ = viewModel.appendPersonShown(allValues)
+                for activation in activations {
+                    _ = addStructuredPersonSideKeywords(for: activation)
+                }
+                return
+            }
             let values: [String]
             let sideActivation: StructuredKeywordActivation?
             if let expansionValues = match.expansionValues, !expansionValues.isEmpty {
@@ -2408,7 +2627,20 @@ struct MetadataPanel: View {
                     openVariableReference(for: .title)
                 },
                 focusKey: "title",
-                focusedField: $focusedField
+                focusedField: $focusedField,
+                onTabTraversalRequested: tabTraversal(from: .headline),
+                inlineMentionProvider: { kind, query in
+                    inlineMentionSuggestions(kind: kind, query: query)
+                },
+                onInlineMentionAccepted: { match, action, typedQuery in
+                    handleInlineMentionAccepted(match, action: action, typedQuery: typedQuery)
+                },
+                onOpenMissingMentionListSettings: { missingKind in
+                    openSettingsForMissingInlineMentionList(missingKind)
+                },
+                onInlineMentionQueryChanged: { query in
+                    activePersonMentionQuery = (query?.kind == .person) ? query : nil
+                }
             )
             .metadataField(.headline)
         }
@@ -2529,13 +2761,14 @@ struct MetadataPanel: View {
                     provenanceStalenessProvider: (!viewModel.isBatchEdit && showVariableProvenance)
                         ? { liveText in viewModel.provenanceStalenessBySpanID(for: "description", currentText: liveText) }
                         : nil,
-                    onTrackedEdit: viewModel.isBatchEdit ? nil : { oldText, range, replacement, newText in
+                    onTrackedEdit: viewModel.isBatchEdit ? nil : { oldText, range, replacement, newText, anchorInsertionIndex in
                         viewModel.applyTrackedTextEdit(
                             fieldKey: "description",
                             oldText: oldText,
                             range: range,
                             replacement: replacement,
-                            newText: newText
+                            newText: newText,
+                            emptyAnchorInsertionIndex: anchorInsertionIndex
                         )
                     },
                     onUpdateSpan: viewModel.isBatchEdit ? nil : { spanID in
@@ -2551,6 +2784,15 @@ struct MetadataPanel: View {
                     onDetachSpan: viewModel.isBatchEdit ? nil : { spanID in
                         flushBufferedFields()
                         viewModel.detachProvenanceSpan(id: spanID, in: "description")
+                    },
+                    onMoveSpan: viewModel.isBatchEdit ? nil : { spanID, targetLocation, nudgeDirection in
+                        flushBufferedFields()
+                        viewModel.moveProvenanceSpan(
+                            id: spanID,
+                            toLocation: targetLocation,
+                            nudgeDirection: nudgeDirection,
+                            in: "description"
+                        )
                     },
                     onTextFinished: { newValue in
                         if newValue != viewModel.editingMetadata.description {
@@ -2568,6 +2810,9 @@ struct MetadataPanel: View {
                     },
                     onOpenMissingMentionListSettings: { missingKind in
                         openSettingsForMissingInlineMentionList(missingKind)
+                    },
+                    onInlineMentionQueryChanged: { query in
+                        activePersonMentionQuery = (query?.kind == .person) ? query : nil
                     }
                 )
             }
@@ -2617,13 +2862,14 @@ struct MetadataPanel: View {
                         provenanceStalenessProvider: (!viewModel.isBatchEdit && showVariableProvenance)
                             ? { liveText in viewModel.provenanceStalenessBySpanID(for: "extendedDescription", currentText: liveText) }
                             : nil,
-                        onTrackedEdit: viewModel.isBatchEdit ? nil : { oldText, range, replacement, newText in
+                        onTrackedEdit: viewModel.isBatchEdit ? nil : { oldText, range, replacement, newText, anchorInsertionIndex in
                             viewModel.applyTrackedTextEdit(
                                 fieldKey: "extendedDescription",
                                 oldText: oldText,
                                 range: range,
                                 replacement: replacement,
-                                newText: newText
+                                newText: newText,
+                                emptyAnchorInsertionIndex: anchorInsertionIndex
                             )
                         },
                         onUpdateSpan: viewModel.isBatchEdit ? nil : { spanID in
@@ -2639,6 +2885,15 @@ struct MetadataPanel: View {
                         onDetachSpan: viewModel.isBatchEdit ? nil : { spanID in
                             flushBufferedFields()
                             viewModel.detachProvenanceSpan(id: spanID, in: "extendedDescription")
+                        },
+                        onMoveSpan: viewModel.isBatchEdit ? nil : { spanID, targetLocation, nudgeDirection in
+                            flushBufferedFields()
+                            viewModel.moveProvenanceSpan(
+                                id: spanID,
+                                toLocation: targetLocation,
+                                nudgeDirection: nudgeDirection,
+                                in: "extendedDescription"
+                            )
                         },
                         onTextFinished: { newValue in
                             if newValue != viewModel.editingMetadata.extendedDescription {
@@ -2656,6 +2911,9 @@ struct MetadataPanel: View {
                         },
                         onOpenMissingMentionListSettings: { missingKind in
                             openSettingsForMissingInlineMentionList(missingKind)
+                        },
+                        onInlineMentionQueryChanged: { query in
+                            activePersonMentionQuery = (query?.kind == .person) ? query : nil
                         }
                     )
                 }
@@ -4818,6 +5076,11 @@ struct EditableTextField: View {
     var onChooseListFile: (() -> Void)? = nil
     var focusKey: String? = nil
     var focusedField: FocusState<String?>.Binding? = nil
+    var onTabTraversalRequested: ((Bool) -> Void)? = nil
+    var inlineMentionProvider: ((InlineMentionTriggerKind, String) -> InlineMentionLookupResult)? = nil
+    var onInlineMentionAccepted: ((InlineMentionMatch, InlineMentionConfirmAction, String) -> Void)? = nil
+    var onOpenMissingMentionListSettings: ((InlineMentionMissingListKind) -> Void)? = nil
+    var onInlineMentionQueryChanged: ((InlineMentionQuery?) -> Void)? = nil
 
     @State private var localText: String = ""
     @State private var synchronizedModelText: String = ""
@@ -4965,11 +5228,45 @@ struct EditableTextField: View {
             }
             if let focusedField, let focusKey {
                 let isFocused = focusedField.wrappedValue == focusKey
-                TextField(placeholder, text: $localText)
-                    .accessibilityIdentifier("metadata.input.\(focusKey)")
-                    .textFieldStyle(.roundedBorder)
+                if inlineMentionProvider != nil {
+                    ZStack(alignment: .leading) {
+                        if localText.isEmpty {
+                            Text(placeholder)
+                                .foregroundStyle(.tertiary)
+                                .padding(.horizontal, 8)
+                                .allowsHitTesting(false)
+                                .accessibilityHidden(true)
+                        }
+                        ProvenanceTextView(
+                            text: $localText,
+                            placeholder: placeholder,
+                            accessibilityIdentifier: "metadata.input.\(focusKey)",
+                            focusedField: focusedField,
+                            focusKey: focusKey,
+                            showsProvenanceOverlay: false,
+                            spans: [],
+                            stalenessBySpanID: [:],
+                            onCommit: {
+                                flush()
+                                onCommit?()
+                            },
+                            onFocusLost: { flush() },
+                            onTabTraversalRequested: onTabTraversalRequested,
+                            inlineMentionProvider: inlineMentionProvider,
+                            onInlineMentionAccepted: onInlineMentionAccepted,
+                            onOpenMissingMentionListSettings: onOpenMissingMentionListSettings,
+                            onInlineMentionQueryChanged: onInlineMentionQueryChanged,
+                            isSingleLine: true
+                        )
+                    }
                     .font(.body)
-                    .focused(focusedField, equals: focusKey)
+                    .frame(height: 24)
+                    .background(.background, in: RoundedRectangle(cornerRadius: 5))
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 5)
+                            .strokeBorder(isFocused ? Color.accentColor : Color.primary.opacity(0.2))
+                            .allowsHitTesting(false)
+                    }
                     .onAppear { registerBuffer(key: focusKey) }
                     .onChange(of: bufferLoadID) { _, _ in registerBuffer(key: focusKey) }
                     .onDisappear { editorBuffers?.unregister(key: focusKey, owner: bufferOwner) }
@@ -4977,13 +5274,27 @@ struct EditableTextField: View {
                         if newValue != localText { localText = newValue }
                         synchronizedModelText = newValue
                     }
-                    .onChange(of: isFocused) { _, focused in
-                        if !focused { flush() }
-                    }
-                    .onSubmit {
-                        flush()
-                        onCommit?()
-                    }
+                } else {
+                    TextField(placeholder, text: $localText)
+                        .accessibilityIdentifier("metadata.input.\(focusKey)")
+                        .textFieldStyle(.roundedBorder)
+                        .font(.body)
+                        .focused(focusedField, equals: focusKey)
+                        .onAppear { registerBuffer(key: focusKey) }
+                        .onChange(of: bufferLoadID) { _, _ in registerBuffer(key: focusKey) }
+                        .onDisappear { editorBuffers?.unregister(key: focusKey, owner: bufferOwner) }
+                        .onChange(of: text) { _, newValue in
+                            if newValue != localText { localText = newValue }
+                            synchronizedModelText = newValue
+                        }
+                        .onChange(of: isFocused) { _, focused in
+                            if !focused { flush() }
+                        }
+                        .onSubmit {
+                            flush()
+                            onCommit?()
+                        }
+                }
             } else {
                 TextField(placeholder, text: $text)
                     .accessibilityIdentifier("metadata.input.\(focusKey ?? label)")
@@ -5044,15 +5355,17 @@ private struct BufferedTextEditor: View {
     var provenanceStalenessBySpanID: [UUID: VariableSpanStaleness] = [:]
     var provenanceSpansProvider: ((String) -> [VariableProvenanceSpan])? = nil
     var provenanceStalenessProvider: ((String) -> [UUID: VariableSpanStaleness])? = nil
-    var onTrackedEdit: ((String, NSRange, String, String) -> Void)? = nil
+    var onTrackedEdit: ((String, NSRange, String, String, Int?) -> Void)? = nil
     var onUpdateSpan: ((UUID) -> Void)? = nil
     var onDetachSpan: ((UUID) -> Void)? = nil
+    var onMoveSpan: ((UUID, Int?, Int?) -> Void)? = nil
     var onTextFinished: (String?) -> Void
     var onCommit: () -> Void
     var onTabTraversalRequested: ((Bool) -> Void)?
     var inlineMentionProvider: ((InlineMentionTriggerKind, String) -> InlineMentionLookupResult)? = nil
     var onInlineMentionAccepted: ((InlineMentionMatch, InlineMentionConfirmAction, String) -> Void)? = nil
     var onOpenMissingMentionListSettings: ((InlineMentionMissingListKind) -> Void)? = nil
+    var onInlineMentionQueryChanged: ((InlineMentionQuery?) -> Void)? = nil
 
     @State private var localText = ""
     @State private var synchronizedModelText = ""
@@ -5083,12 +5396,14 @@ private struct BufferedTextEditor: View {
                     onTrackedEdit: onTrackedEdit,
                     onUpdateSpan: onUpdateSpan,
                     onDetachSpan: onDetachSpan,
+                    onMoveSpan: onMoveSpan,
                     onCommit: onCommit,
                     onFocusLost: { flush() },
                     onTabTraversalRequested: onTabTraversalRequested,
                     inlineMentionProvider: inlineMentionProvider,
                     onInlineMentionAccepted: onInlineMentionAccepted,
-                    onOpenMissingMentionListSettings: onOpenMissingMentionListSettings
+                    onOpenMissingMentionListSettings: onOpenMissingMentionListSettings,
+                    onInlineMentionQueryChanged: onInlineMentionQueryChanged
                 )
             } else {
                 TextEditor(text: $localText)

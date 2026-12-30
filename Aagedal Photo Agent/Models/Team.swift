@@ -1,6 +1,6 @@
 import Foundation
 
-extension TeamKitColor {
+nonisolated extension TeamKitColor {
     /// Bridge to the colour type used by detection/clustering.
     var colorRGB: ColorRGB { ColorRGB(r: r, g: g, b: b) }
 
@@ -11,7 +11,7 @@ extension TeamKitColor {
     }
 }
 
-extension Team {
+nonisolated extension Team {
     /// All configured kit colours (primary, secondary, goalkeeper), used to match a sampled
     /// jersey colour to this team regardless of which kit they wore.
     var kitColors: [ColorRGB] {
@@ -160,7 +160,9 @@ nonisolated struct TeamLibraryBundle: Codable, Sendable {
             secondaryColor: team.secondaryColor,
             goalkeeperColor: team.goalkeeperColor,
             sport: team.effectiveSport,
+            taggingKey: team.effectiveTaggingKey,
             roster: portableRoster,
+            staff: team.staff,
             createdAt: team.createdAt,
             updatedAt: team.updatedAt
         )
@@ -251,7 +253,9 @@ nonisolated struct TeamLibraryBundle: Codable, Sendable {
                     secondaryColor: clean.secondaryColor,
                     goalkeeperColor: clean.goalkeeperColor,
                     sport: clean.effectiveSport,
+                    taggingKey: clean.effectiveTaggingKey,
                     roster: clean.roster,
+                    staff: clean.staff,
                     createdAt: clean.createdAt,
                     updatedAt: now
                 )
@@ -268,7 +272,9 @@ nonisolated struct TeamLibraryBundle: Codable, Sendable {
                         secondaryColor: clean.secondaryColor,
                         goalkeeperColor: clean.goalkeeperColor,
                         sport: clean.effectiveSport,
+                        taggingKey: clean.effectiveTaggingKey ?? match.effectiveTaggingKey,
                         roster: mergedRoster,
+                        staff: clean.staff ?? match.staff,
                         createdAt: match.createdAt,
                         updatedAt: now
                     )
@@ -288,7 +294,9 @@ nonisolated struct TeamLibraryBundle: Codable, Sendable {
                         secondaryColor: clean.secondaryColor,
                         goalkeeperColor: clean.goalkeeperColor,
                         sport: clean.effectiveSport,
+                        taggingKey: clean.effectiveTaggingKey,
                         roster: clean.roster,
+                        staff: clean.staff,
                         createdAt: clean.createdAt,
                         updatedAt: now
                     )
@@ -308,7 +316,9 @@ nonisolated struct TeamLibraryBundle: Codable, Sendable {
                     secondaryColor: clean.secondaryColor,
                     goalkeeperColor: clean.goalkeeperColor,
                     sport: clean.effectiveSport,
+                    taggingKey: clean.effectiveTaggingKey,
                     roster: copyRoster,
+                    staff: clean.staff,
                     createdAt: needsNewID ? now : clean.createdAt,
                     updatedAt: now
                 )

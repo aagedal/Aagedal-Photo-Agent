@@ -44,6 +44,9 @@ nonisolated enum RedactedFaceFilter {
         }
         guard !regions.isEmpty else { return people }
         return people.filter { person in
+            // The number's box says nothing about where that player's face is, so it can't be
+            // shown to be outside the blurred areas.
+            if person.isLocatedByNumber { return false }
             let face = topLeftRect(fromVision: person.normalizedFaceRect)
             return !regions.contains { $0.intersects(face) }
         }

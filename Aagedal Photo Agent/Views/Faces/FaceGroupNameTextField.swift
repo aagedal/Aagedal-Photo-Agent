@@ -8,7 +8,7 @@ final class FaceGroupNameTextField: NSTextField, NSTextFieldDelegate {
     var candidates: [String] = []
     /// Folder-linked prioritized people (Mission + Match Roster), kept pinned at the top and
     /// shown immediately on focus before the user starts typing.
-    var prioritizedCandidates: [(name: String, badge: String?)] = []
+    var prioritizedCandidates: [(name: String, badge: String?, codes: [String])] = []
     /// Normalized names already assigned to other face groups in this folder.
     var dimmedNormalizedNames: Set<String> = []
     var onCommit: ((String) -> Void)?
@@ -68,6 +68,18 @@ final class FaceGroupNameTextField: NSTextField, NSTextFieldDelegate {
         dimmed: @escaping @MainActor () -> Set<String>,
         other: @escaping @MainActor () -> [String]
     ) {
+        observeSuggestionsWithCodes(
+            prioritized: { prioritized().map { ($0.name, $0.badge, []) } },
+            dimmed: dimmed,
+            other: other
+        )
+    }
+
+    func observeSuggestionsWithCodes(
+        prioritized: @escaping @MainActor () -> [(name: String, badge: String?, codes: [String])],
+        dimmed: @escaping @MainActor () -> Set<String>,
+        other: @escaping @MainActor () -> [String]
+    ) {
         candidateObservationGeneration &+= 1
         suppressCandidateRefresh = false
         trackSuggestions(
@@ -83,7 +95,7 @@ final class FaceGroupNameTextField: NSTextField, NSTextFieldDelegate {
     }
 
     private func trackSuggestions(
-        prioritized: @escaping @MainActor () -> [(name: String, badge: String?)],
+        prioritized: @escaping @MainActor () -> [(name: String, badge: String?, codes: [String])],
         dimmed: @escaping @MainActor () -> Set<String>,
         other: @escaping @MainActor () -> [String],
         generation: Int
@@ -123,16 +135,26 @@ final class FaceGroupNameTextField: NSTextField, NSTextFieldDelegate {
         if !prioritizedCandidates.isEmpty {
             visibleSuggestions = ApprovedListService.prioritizedSuggestions(
                 prefix: text,
-                prioritized: prioritizedCandidates,
+                prioritizedWithCodes: prioritizedCandidates,
                 other: uniqueNames,
                 dimmedNormalized: dimmedNormalizedNames,
                 limit: 14
             )
+            // When the user types a slot number or jersey code (e.g. `3`, `@3`, `vg7`, `@h7`),
+            // auto-highlight row 0 so pressing Return commits that person's canonical name.
+            let strippedCode = text
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+                .lowercased()
+                .drop(while: { $0 == "@" })
+            let codeQuery = String(strippedCode)
+            let isExactCodeHit = !codeQuery.isEmpty && prioritizedCandidates.contains {
+                $0.codes.contains { $0.lowercased() == codeQuery }
+            }
+            highlightedIndex = (isExactCodeHit && !visibleSuggestions.isEmpty) ? 0 : nil
         } else {
             visibleSuggestions = ApprovedListService.suggestions(prefix: text, in: uniqueNames)
+            highlightedIndex = nil
         }
-        // A previous hover/arrow choice must never select a different row after typing.
-        highlightedIndex = nil
         updateSuggestionPanel()
     }
 

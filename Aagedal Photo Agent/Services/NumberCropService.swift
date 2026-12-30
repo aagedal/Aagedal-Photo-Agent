@@ -8,6 +8,14 @@ import ImageIO
 /// and memoised so scrolling the review queue doesn't re-decode.
 nonisolated enum NumberCropService {
 
+    /// Result of a wider context crop around a detected jersey number, along with the
+    /// detection's exact bounding box mapped into top-left normalized coordinates (`0...1`)
+    /// inside the returned crop image.
+    struct ContextualCrop: Sendable {
+        let image: CGImage
+        let highlightRect: CGRect
+    }
+
     /// Crop the number's box (with padding for context) from `imageURL`. `box` is a normalised
     /// Vision rect (origin bottom-left), matching `NumberDetection.boundingBox`. Returns `nil` if
     /// the image can't be decoded — callers fall back to showing the digit.
@@ -21,11 +29,12 @@ nonisolated enum NumberCropService {
         let padX = box.width * paddingFraction
         let padY = box.height * paddingFraction
         let padded = CGRect(
-            x: max(0, box.minX - padX),
-            y: max(0, box.minY - padY),
-            width: min(1, box.width + 2 * padX),
-            height: min(1, box.height + 2 * padY)
-        )
+            x: box.minX - padX,
+            y: box.minY - padY,
+            width: box.width + 2 * padX,
+            height: box.height + 2 * padY
+        ).intersection(CGRect(x: 0, y: 0, width: 1, height: 1))
+        guard !padded.isNull else { return cgImage }
 
         let w = CGFloat(cgImage.width)
         let h = CGFloat(cgImage.height)
@@ -35,9 +44,64 @@ nonisolated enum NumberCropService {
             y: (1 - padded.minY - padded.height) * h,
             width: padded.width * w,
             height: padded.height * h
-        ).integral
-        guard pixelRect.width >= 1, pixelRect.height >= 1 else { return cgImage }
+        ).integral.intersection(CGRect(x: 0, y: 0, width: w, height: h))
+        guard !pixelRect.isNull, pixelRect.width >= 1, pixelRect.height >= 1 else { return cgImage }
         return cgImage.cropping(to: pixelRect)
+    }
+
+    /// Produces a wider contextual crop around a jersey number for the active item in the review
+    /// queue — biasing extra headroom upward so the player's jersey name, shoulders/face, and
+    /// surroundings (court vs stands) are visible alongside the digits.
+    static func contextCrop(image cgImage: CGImage, box: CGRect) -> ContextualCrop? {
+        let w = CGFloat(cgImage.width)
+        let h = CGFloat(cgImage.height)
+        guard w > 0, h > 0 else { return nil }
+
+        // Generous padding around the detected digits, with extra space above (name & face).
+        let padLeft = max(box.width * 2.2, 0.11)
+        let padRight = max(box.width * 2.2, 0.11)
+        let padAbove = max(box.height * 2.8, 0.14)
+        let padBelow = max(box.height * 1.4, 0.07)
+
+        // Vision coordinates: y increases upward, so maxY is above the number and minY is below.
+        let rawVisionRect = CGRect(
+            x: box.minX - padLeft,
+            y: box.minY - padBelow,
+            width: box.width + padLeft + padRight,
+            height: box.height + padBelow + padAbove
+        )
+        let clampedVision = rawVisionRect.intersection(CGRect(x: 0, y: 0, width: 1, height: 1))
+        guard !clampedVision.isNull, clampedVision.width > 0.001, clampedVision.height > 0.001 else {
+            return nil
+        }
+
+        let pixelRect = CGRect(
+            x: clampedVision.minX * w,
+            y: (1 - clampedVision.maxY) * h,
+            width: clampedVision.width * w,
+            height: clampedVision.height * h
+        ).integral.intersection(CGRect(x: 0, y: 0, width: w, height: h))
+        guard !pixelRect.isNull, pixelRect.width >= 1, pixelRect.height >= 1,
+              let cropped = cgImage.cropping(to: pixelRect) else {
+            return nil
+        }
+
+        // Convert the actual pixel-snapped crop rect back to Vision coords so the highlight box
+        // aligns to the exact cropped pixels.
+        let actualVision = CGRect(
+            x: pixelRect.minX / w,
+            y: 1 - pixelRect.maxY / h,
+            width: pixelRect.width / w,
+            height: pixelRect.height / h
+        )
+        let relX = (box.minX - actualVision.minX) / actualVision.width
+        let relTop = (actualVision.maxY - box.maxY) / actualVision.height
+        let relW = box.width / actualVision.width
+        let relH = box.height / actualVision.height
+        let highlight = CGRect(x: relX, y: relTop, width: relW, height: relH)
+            .intersection(CGRect(x: 0, y: 0, width: 1, height: 1))
+
+        return ContextualCrop(image: cropped, highlightRect: highlight.isNull ? .zero : highlight)
     }
 
     /// A downsampled decode of the whole image (EXIF-oriented), for showing a number in context
@@ -63,8 +127,16 @@ actor NumberCropCache {
         init(_ image: CGImage) { self.image = image }
     }
 
+    private final class ContextualCropBox: NSObject {
+        let crop: NumberCropService.ContextualCrop
+        init(_ crop: NumberCropService.ContextualCrop) { self.crop = crop }
+    }
+
     private let crops = NSCache<NSString, ImageBox>()
+    private let contextCrops = NSCache<NSString, ContextualCropBox>()
     private let previews = NSCache<NSString, ImageBox>()
+    /// Small standalone bitmaps for face-group cards; unlike `crops` they don't retain the decode.
+    private let tiles = NSCache<NSString, ImageBox>()
     private let sources = NSCache<NSString, ImageBox>()
 
     init() {
@@ -72,8 +144,12 @@ actor NumberCropCache {
         // sports session to retain every decoded photograph it has ever displayed.
         crops.countLimit = 256
         crops.totalCostLimit = 32 * 1024 * 1024
+        contextCrops.countLimit = 128
+        contextCrops.totalCostLimit = 32 * 1024 * 1024
         previews.countLimit = 64
         previews.totalCostLimit = 32 * 1024 * 1024
+        tiles.countLimit = 512
+        tiles.totalCostLimit = 48 * 1024 * 1024
         sources.countLimit = 24
         sources.totalCostLimit = 64 * 1024 * 1024
     }
@@ -93,25 +169,60 @@ actor NumberCropCache {
         return overflow ? Int.max : bytes
     }
 
+    private func cachedSource(for imageURL: URL) -> CGImage? {
+        let sourceKey = fileVersionKey(imageURL) as NSString
+        if let hit = sources.object(forKey: sourceKey) {
+            return hit.image
+        }
+        guard let decoded = NumberCropService.thumbnail(imageURL: imageURL, maxDimension: 1400) else { return nil }
+        sources.setObject(ImageBox(decoded), forKey: sourceKey, cost: cost(of: decoded))
+        return decoded
+    }
+
     func crop(imageURL: URL, box: CGRect) -> CGImage? {
         let cropKey = key(url: imageURL, box: box) as NSString
         if let hit = crops.object(forKey: cropKey) { return hit.image }
-
-        let sourceKey = fileVersionKey(imageURL) as NSString
-        let source: CGImage
-        if let hit = sources.object(forKey: sourceKey) {
-            source = hit.image
-        } else {
-            guard let decoded = NumberCropService.thumbnail(imageURL: imageURL, maxDimension: 1400) else { return nil }
-            sources.setObject(ImageBox(decoded), forKey: sourceKey, cost: cost(of: decoded))
-            source = decoded
-        }
-
+        guard let source = cachedSource(for: imageURL) else { return nil }
         guard let image = NumberCropService.crop(image: source, box: box) else { return nil }
         // A cropped CGImage may retain its parent's provider, so charge the source
         // decode rather than only the crop's visible byte rectangle.
         crops.setObject(ImageBox(image), forKey: cropKey, cost: cost(of: source))
         return image
+    }
+
+    /// Square, card-sized picture of a number. Returns `nil` without decoding when the requesting
+    /// card has already scrolled away.
+    func tile(imageURL: URL, box: CGRect, side: Int = 180) -> CGImage? {
+        guard !Task.isCancelled else { return nil }
+        let tileKey = "\(key(url: imageURL, box: box))#tile\(side)" as NSString
+        if let hit = tiles.object(forKey: tileKey) { return hit.image }
+        guard let source = cachedSource(for: imageURL),
+              let cropped = NumberCropService.crop(image: source, box: box),
+              let context = CGContext(
+                data: nil, width: side, height: side, bitsPerComponent: 8, bytesPerRow: 0,
+                space: CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+              ) else { return nil }
+        let scale = max(CGFloat(side) / CGFloat(cropped.width), CGFloat(side) / CGFloat(cropped.height))
+        let size = CGSize(width: CGFloat(cropped.width) * scale, height: CGFloat(cropped.height) * scale)
+        context.interpolationQuality = .high
+        context.draw(cropped, in: CGRect(
+            x: (CGFloat(side) - size.width) / 2, y: (CGFloat(side) - size.height) / 2,
+            width: size.width, height: size.height
+        ))
+        guard let image = context.makeImage() else { return nil }
+        tiles.setObject(ImageBox(image), forKey: tileKey, cost: cost(of: image))
+        return image
+    }
+
+    /// Wider contextual crop around a detected number for the active review queue card.
+    func contextCrop(imageURL: URL, box: CGRect) -> NumberCropService.ContextualCrop? {
+        let cropKey = "\(key(url: imageURL, box: box))#ctx" as NSString
+        if let hit = contextCrops.object(forKey: cropKey) { return hit.crop }
+        guard let source = cachedSource(for: imageURL),
+              let result = NumberCropService.contextCrop(image: source, box: box) else { return nil }
+        contextCrops.setObject(ContextualCropBox(result), forKey: cropKey, cost: cost(of: source))
+        return result
     }
 
     /// Whole-image preview (downsampled), keyed by path.
@@ -125,7 +236,9 @@ actor NumberCropCache {
 
     func removeAll() {
         crops.removeAllObjects()
+        contextCrops.removeAllObjects()
         previews.removeAllObjects()
+        tiles.removeAllObjects()
         sources.removeAllObjects()
     }
 }

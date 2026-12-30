@@ -560,6 +560,70 @@ struct SportsTaggingTests {
         #expect(color.b < 0.35)
     }
 
+    @Test("materializeCrop clamps out-of-bounds rects and produces a tightly-strided standalone tile")
+    func materializeCropProducesTightlyStridedTile() throws {
+        let parent = Self.solidImage(r: 0.2, g: 0.4, b: 0.8, size: 512)
+        // Bottom-right tile extending slightly past the parent bounds (the exact class of
+        // virtual CGImage.cropping(to:) sub-image that crashed CIImage SurfaceApplyPlaneBlock).
+        let bottomRightRect = CGRect(x: 380.4, y: 380.4, width: 140, height: 140)
+        let result = try #require(JerseyDetectionService.materializeCrop(from: parent, pixelRect: bottomRightRect))
+        #expect(result.clampedPixelRect == CGRect(x: 380, y: 380, width: 132, height: 132))
+        #expect(result.image.width == 132)
+        #expect(result.image.height == 132)
+        // Tight bitmap stride must be much smaller than the parent's 512*4 = 2048 bytesPerRow.
+        #expect(result.image.bytesPerRow < parent.bytesPerRow)
+    }
+
+    @Test("Jersey-enabled scan defaults active lens to Sports while face-only scan preserves existing lens")
+    func defaultLensForScanSelectsSportsWhenJerseyEnabled() {
+        #expect(
+            FaceRecognitionViewModel.defaultLensForScan(
+                includeJerseyNumbers: true,
+                existingLens: nil,
+                sportsLensEnabled: true
+            ) == .sports
+        )
+        #expect(
+            FaceRecognitionViewModel.defaultLensForScan(
+                includeJerseyNumbers: true,
+                existingLens: .face,
+                sportsLensEnabled: true
+            ) == .sports
+        )
+        #expect(
+            FaceRecognitionViewModel.defaultLensForScan(
+                includeJerseyNumbers: false,
+                existingLens: .face,
+                sportsLensEnabled: true
+            ) == .face
+        )
+        #expect(
+            FaceRecognitionViewModel.defaultLensForScan(
+                includeJerseyNumbers: false,
+                existingLens: nil,
+                sportsLensEnabled: true
+            ) == nil
+        )
+    }
+
+    @Test("NumberCropService.contextCrop includes wider context around the number and accurate highlight rect")
+    func contextCropIncludesWiderContextAndHighlightRect() throws {
+        let image = Self.solidImage(r: 0.1, g: 0.2, b: 0.6, size: 1000)
+        let numberBox = CGRect(x: 0.45, y: 0.40, width: 0.06, height: 0.06)
+
+        let tight = try #require(NumberCropService.crop(image: image, box: numberBox))
+        let wide = try #require(NumberCropService.contextCrop(image: image, box: numberBox))
+
+        // Wider context crop must show substantially more surrounding jersey/body than the tight thumbnail.
+        #expect(wide.image.width > tight.width * 2)
+        #expect(wide.image.height > tight.height * 2)
+        // Highlight rect sits cleanly inside the returned crop, biased slightly below vertical centre
+        // because extra headroom is reserved above for player name & face.
+        #expect(wide.highlightRect.minX > 0 && wide.highlightRect.maxX < 1)
+        #expect(wide.highlightRect.minY > 0 && wide.highlightRect.maxY < 1)
+        #expect(wide.highlightRect.midY > 0.5)
+    }
+
     private static func solidImage(r: Double, g: Double, b: Double, size: Int = 64) -> CGImage {
         let colorSpace = CGColorSpace(name: CGColorSpace.sRGB)!
         let context = CGContext(
@@ -972,5 +1036,499 @@ struct SportsReviewQueueGroupingTests {
 
         // Flat queue used by keyboard navigation matches grouped order so IMG_001's detections stay consecutive.
         #expect(model.sportsReviewItems.map(\.detection.number) == [7, 12, 9, 5])
+
+        // Deciding one claim must not reorder the rest: #12 stays next, ahead of IMG_003.
+        model.confirmNumberClaim(detA2.id)
+        #expect(model.sportsReviewItems.map(\.detection.number) == [12, 9, 5])
+        model.rejectNumberClaim(detA1.id)
+        #expect(model.sportsReviewItems.map(\.detection.number) == [9, 5])
+    }
+
+    @Test("Review decisions undo one by one, a dismissed card in one step, and never after another edit")
+    func undoesReviewDecisions() throws {
+        let folder = URL(fileURLWithPath: "/synthetic-review-undo")
+        let photo = folder.appendingPathComponent("IMG_001.JPG")
+        func detection(_ number: Int, name: String?) -> NumberDetection {
+            NumberDetection(imageURL: photo, number: number, numberConfidence: 0.5,
+                            boundingBox: CGRect(x: Double(number) / 100, y: 0.2, width: 0.1, height: 0.1),
+                            resolvedPlayerName: name, claimState: .suggested)
+        }
+        func team(_ name: String, _ player: String) -> Team {
+            Team(name: name, primaryColor: TeamKitColor(r: 1, g: 0, b: 0), sport: .handball,
+                 roster: [RosterPlayer(number: 7, playerName: player)])
+        }
+        let seven = detection(7, name: nil), nine = detection(9, name: "Nine")
+        let strays = [detection(80, name: nil), detection(81, name: nil)]
+        let model = FaceRecognitionViewModel(readService: SwiftExifReadService(), writeEngine: SwiftExifWriteEngine())
+        model.faceData = FolderFaceData(folderURL: folder, faces: [], groups: [], lastScanDate: Date(),
+                                        scanComplete: true, numberDetections: [seven, nine] + strays)
+        model.matchRoster = MatchRoster(folderURL: folder, homeTeamSnapshot: team("Home", "Home Seven"),
+                                        awayTeamSnapshot: team("Away", "Away Seven"), mode: .team)
+        model.ambiguousNumberDetections = [seven]
+        func current(_ id: UUID) throws -> NumberDetection {
+            try #require(model.faceData?.numberDetections?.first { $0.id == id })
+        }
+        #expect(model.lastReviewStep == nil)
+        #expect(model.undoLastReviewStep() == nil)
+
+        model.assignSide(.home, toNumberDetection: seven.id)
+        model.confirmNumberClaim(seven.id)
+        model.correctNumber(nine.id, to: 7)
+        model.recordingReviewStep(.rejected, strays.map(\.id)) {
+            for stray in strays { model.rejectNumberClaim(stray.id) }
+        }
+        #expect(model.lastReviewStep?.changes.count == 2)
+
+        #expect(model.canUndoReviewStepWithKeyboard)
+        #expect(model.undoLastReviewStep() == strays[0].id)
+        #expect(try strays.allSatisfy { try current($0.id).effectiveClaimState == .suggested })
+        #expect(model.canUndoReviewStepWithKeyboard)
+        #expect(model.undoLastReviewStep() == nine.id)
+        #expect(try current(nine.id).number == 9)
+        #expect(try current(nine.id).resolvedPlayerName == "Nine")
+        #expect(try current(nine.id).isUncertainReading)
+        #expect(!model.ambiguousNumberDetections.contains { $0.id == nine.id })
+        #expect(model.undoLastReviewStep() == seven.id)
+        #expect(try current(seven.id).effectiveClaimState == .suggested)
+        #expect(try current(seven.id).resolvedPlayerName == "Home Seven")
+        #expect(model.undoLastReviewStep() == seven.id)
+        #expect(try current(seven.id).manualTeamSide == nil)
+        #expect(model.sportsReviewItems.first { $0.id == seven.id }?.reason == .ambiguousSide)
+        #expect(model.lastReviewStep == nil)
+
+        // Another kind of edit in between: the button still works, the shortcut does not.
+        model.confirmNumberClaim(nine.id)
+        model.detachNumberFromFace(strays[0].id)
+        #expect(model.lastReviewStep != nil)
+        #expect(!model.canUndoReviewStepWithKeyboard)
+        // A decision overtaken by a rescan is not offered at all.
+        model.faceData?.numberDetections?.removeAll { $0.id == nine.id }
+        #expect(model.lastReviewStep == nil)
+    }
+
+    @Test("Numbers nobody wears are reviewed last, and a corrected one joins the matched numbers")
+    func unlistedNumbersComeLast() {
+        let folder = URL(fileURLWithPath: "/synthetic-unlisted")
+        func detection(_ file: String, _ number: Int, name: String? = nil, face: UUID? = nil,
+                       _ state: NumberClaimState = .suggested) -> NumberDetection {
+            NumberDetection(imageURL: folder.appendingPathComponent(file), number: number, numberConfidence: 1,
+                            boundingBox: CGRect(x: 0.4, y: 0.2, width: 0.1, height: 0.1),
+                            associatedFaceID: face, resolvedPlayerName: name, claimState: state)
+        }
+        func face(_ group: UUID) -> DetectedFace {
+            DetectedFace(id: UUID(), imageURL: folder.appendingPathComponent("A.JPG"), faceRect: .zero,
+                         featurePrintData: Data(), groupID: group, detectedAt: Date())
+        }
+        let namedID = UUID(), unnamedID = UUID()
+        let namedFace = face(namedID), unnamedFace = face(unnamedID)
+        let misread = detection("A.JPG", 1), matched = detection("B.JPG", 7, name: "Home Seven")
+        let logos = [detection("B.JPG", 0), detection("C.JPG", 0)]
+        let onUnnamed = detection("D.JPG", 55, face: unnamedFace.id)
+        let model = FaceRecognitionViewModel(readService: SwiftExifReadService(), writeEngine: SwiftExifWriteEngine())
+        model.faceData = FolderFaceData(
+            folderURL: folder, faces: [namedFace, unnamedFace],
+            groups: [FaceGroup(id: namedID, name: "Known", representativeFaceID: namedFace.id, faceIDs: [namedFace.id]),
+                     FaceGroup(id: unnamedID, name: nil, representativeFaceID: unnamedFace.id, faceIDs: [unnamedFace.id])],
+            lastScanDate: Date(), scanComplete: true,
+            numberDetections: [misread, matched, onUnnamed, detection("D.JPG", 56, face: namedFace.id),
+                               detection("D.JPG", 57, .rejected)] + logos)
+        #expect(model.sportsReviewItems.map(\.id) == [matched.id], "without teams no number could match")
+
+        model.matchRoster = MatchRoster(
+            folderURL: folder,
+            homeTeamSnapshot: Team(name: "Home", primaryColor: TeamKitColor(r: 1, g: 0, b: 0), sport: .handball,
+                                   roster: [RosterPlayer(number: 7, playerName: "Home Seven"),
+                                            RosterPlayer(number: 11, playerName: "Home Eleven")]),
+            awayTeamSnapshot: nil, mode: .team)
+        #expect(model.sportsReviewItems.map(\.id) == [matched.id, misread.id, logos[0].id, logos[1].id, onUnnamed.id])
+        #expect(model.sportsReviewItems.dropFirst().allSatisfy { $0.reason == .notOnTeamSheet && !$0.canConfirm })
+        #expect(Set(model.sportsReviewPhotoGroups.map(\.id)).count == model.sportsReviewPhotoGroups.count)
+        #expect(model.unlistedNumberCounts == [1: 1, 0: 2, 55: 1])
+
+        model.rejectUnlistedNumbers(0)
+        #expect(model.sportsReviewItems.map(\.id) == [matched.id, misread.id, onUnnamed.id])
+        #expect(model.lastReviewStep?.changes.count == 2)
+        #expect(model.undoLastReviewStep() == logos[0].id)
+        #expect(model.unlistedNumberCounts[0] == 2)
+
+        model.correctNumber(misread.id, to: 11)
+        let corrected = model.sportsReviewItems.first { $0.id == misread.id }
+        #expect(corrected?.detection.resolvedPlayerName == "Home Eleven")
+        #expect(corrected?.canConfirm == true)
+        #expect(model.sportsReviewItems.prefix(2).map(\.id) == [misread.id, matched.id])
+    }
+
+    @Test("rosterMatches resolves 0, 1, or 2 players by jersey number and quick-assigns face groups")
+    func rosterMatchesAndQuickAssign() {
+        let folder = URL(fileURLWithPath: "/synthetic-quick-assign")
+        let homeTeam = Team(
+            name: "Norway",
+            primaryColor: TeamKitColor(r: 0.8, g: 0.1, b: 0.1),
+            sport: .handball,
+            roster: [
+                RosterPlayer(number: 29, playerName: "Kristine Breistøl"),
+                RosterPlayer(number: 9, playerName: "Nora Mørk"),
+            ]
+        )
+        let awayTeam = Team(
+            name: "France",
+            primaryColor: TeamKitColor(r: 0.1, g: 0.1, b: 0.8),
+            sport: .handball,
+            roster: [
+                RosterPlayer(number: 9, playerName: "Laura Flippes"),
+                RosterPlayer(number: 15, playerName: "Estelle Nze Minko"),
+            ]
+        )
+
+        let groupID = UUID()
+        let faceID = UUID()
+        let face = DetectedFace(
+            id: faceID,
+            imageURL: folder.appendingPathComponent("IMG_001.JPG"),
+            faceRect: CGRect(x: 0.2, y: 0.2, width: 0.2, height: 0.2),
+            featurePrintData: Data(),
+            groupID: groupID,
+            detectedAt: Date(),
+            jerseyNumber: 29
+        )
+        let group = FaceGroup(id: groupID, name: nil, representativeFaceID: faceID, faceIDs: [faceID])
+
+        let model = FaceRecognitionViewModel(
+            readService: SwiftExifReadService(),
+            writeEngine: SwiftExifWriteEngine()
+        )
+        model.faceData = FolderFaceData(
+            folderURL: folder,
+            faces: [face],
+            groups: [group],
+            lastScanDate: Date(),
+            scanComplete: true,
+            activeLens: .sports
+        )
+        model.matchRoster = MatchRoster(
+            folderURL: folder,
+            homeTeamID: homeTeam.id,
+            awayTeamID: awayTeam.id,
+            homeTeamSnapshot: homeTeam,
+            awayTeamSnapshot: awayTeam,
+            mode: .team
+        )
+
+        // Single home match (#29)
+        let singleHome = model.rosterMatches(forNumber: 29)
+        #expect(singleHome.count == 1)
+        #expect(singleHome[0].side == .home)
+        #expect(singleHome[0].teamName == "Norway")
+        #expect(singleHome[0].playerName == "Kristine Breistøl")
+
+        // Single away match (#15)
+        let singleAway = model.rosterMatches(forNumber: 15)
+        #expect(singleAway.count == 1)
+        #expect(singleAway[0].side == .away)
+        #expect(singleAway[0].teamName == "France")
+        #expect(singleAway[0].playerName == "Estelle Nze Minko")
+
+        // Shared number on both teams (#9)
+        let bothTeams = model.rosterMatches(forNumber: 9)
+        #expect(bothTeams.count == 2)
+        #expect(bothTeams.map(\.side) == [.home, .away])
+        #expect(bothTeams.map(\.playerName) == ["Nora Mørk", "Laura Flippes"])
+
+        // Missing number (#88)
+        #expect(model.rosterMatches(forNumber: 88).isEmpty)
+
+        // Quick-assigning #29 names the group without leaking the number into group.name
+        let assigned = model.nameGroup(groupID, fromNumber: 29, side: singleHome[0].side)
+        #expect(assigned)
+        #expect(model.faceData?.groups.first(where: { $0.id == groupID })?.name == "Kristine Breistøl")
+
+        // Event mode uses startlist only (even if a stale away snapshot exists)
+        model.matchRoster = MatchRoster(
+            folderURL: folder,
+            homeTeamID: homeTeam.id,
+            awayTeamID: awayTeam.id,
+            homeTeamSnapshot: homeTeam,
+            awayTeamSnapshot: awayTeam,
+            mode: .event
+        )
+        let eventMatches = model.rosterMatches(forNumber: 9)
+        #expect(eventMatches.count == 1)
+        #expect(eventMatches[0].side == nil)
+        #expect(eventMatches[0].playerName == "Nora Mørk")
+        let eventAssigned = model.nameGroup(groupID, fromNumber: 9, side: eventMatches[0].side)
+        #expect(eventAssigned)
+        #expect(model.faceData?.groups.first(where: { $0.id == groupID })?.name == "Nora Mørk")
+    }
+
+    @Test("Switching team keeps the number, stays suggested, and survives re-resolution by colour")
+    func switchTeamIsSticky() {
+        let folder = URL(fileURLWithPath: "/synthetic-switch-team")
+        let red = TeamKitColor(r: 0.9, g: 0.1, b: 0.1)
+        let blue = TeamKitColor(r: 0.1, g: 0.1, b: 0.9)
+        let home = Team(name: "Norway", primaryColor: red, roster: [
+            RosterPlayer(number: 9, playerName: "Nora Mørk"),
+            RosterPlayer(number: 29, playerName: "Kristine Breistøl"),
+        ])
+        let away = Team(name: "France", primaryColor: blue, roster: [
+            RosterPlayer(number: 9, playerName: "Laura Flippes"),
+        ])
+        var shared = NumberDetection(
+            imageURL: folder.appendingPathComponent("A.JPG"), number: 9, numberConfidence: 1,
+            boundingBox: CGRect(x: 0.4, y: 0.4, width: 0.1, height: 0.1),
+            jerseyColorRGB: red.colorRGB
+        )
+        shared.teamSide = .home
+        shared.resolvedPlayerName = "Nora Mørk"
+        var homeOnly = shared
+        homeOnly = NumberDetection(imageURL: shared.imageURL, number: 29, numberConfidence: 1,
+                                   boundingBox: shared.boundingBox, teamSide: .home)
+
+        let model = FaceRecognitionViewModel(
+            readService: SwiftExifReadService(),
+            writeEngine: SwiftExifWriteEngine()
+        )
+        var data = FolderFaceData(folderURL: folder, faces: [], groups: [], lastScanDate: Date(),
+                                  scanComplete: true, activeLens: .sports)
+        data.numberDetections = [shared, homeOnly]
+        model.faceData = data
+        let match = MatchRoster(folderURL: folder, homeTeamID: home.id, awayTeamID: away.id,
+                                homeTeamSnapshot: home, awayTeamSnapshot: away, mode: .team)
+        model.matchRoster = match
+
+        #expect(model.otherTeamMatch(for: shared)?.playerName == "Laura Flippes")
+        #expect(model.otherTeamMatch(for: homeOnly) == nil)
+        #expect(!model.switchTeam(forNumberDetection: homeOnly.id))
+
+        #expect(model.switchTeam(forNumberDetection: shared.id))
+        let switched = model.faceData?.numberDetections?.first { $0.id == shared.id }
+        #expect(switched?.number == 9)
+        #expect(switched?.resolvedPlayerName == "Laura Flippes")
+        #expect(switched?.effectiveClaimState == .suggested)
+
+        // The sampled colour still says "home"; the hand-picked side must win.
+        let resolved = FaceRecognitionViewModel.reconcileNumberClaims(
+            faces: [], groups: [], existing: model.faceData?.numberDetections ?? [],
+            resolver: PlayerResolver(), match: match,
+            sideForColor: { _ in .home }, displayName: { $0.playerName }
+        )
+        #expect(resolved.numbers.first { $0.id == shared.id }?.resolvedPlayerName == "Laura Flippes")
+
+        // Switching again returns to the original player.
+        #expect(model.switchTeam(forNumberDetection: shared.id))
+        #expect(model.faceData?.numberDetections?.first { $0.id == shared.id }?.resolvedPlayerName == "Nora Mørk")
+    }
+
+    @Test("Team staff round-trips, survives sharing, and follows players in the priority slots")
+    func teamStaff() throws {
+        let kit = TeamKitColor(r: 0.9, g: 0.1, b: 0.1)
+        let home = Team(name: "Norway", primaryColor: kit, taggingKey: "no",
+                        roster: [RosterPlayer(number: 9, playerName: "Nora Mørk")],
+                        staff: [TeamStaffMember(name: "Test Trainer", role: "Head coach"),
+                                TeamStaffMember(name: "  ")])
+        // "ht" makes this team's player #1 "ht1", which must not be taken by the home coach.
+        let away = Team(name: "France", primaryColor: kit, taggingKey: "ht",
+                        roster: [RosterPlayer(number: 1, playerName: "Laura Glauser")])
+
+        let decoded = try JSONDecoder().decode(Team.self, from: JSONEncoder().encode(home))
+        #expect(decoded.effectiveStaff.map(\.name) == ["Test Trainer"])
+        let shared = try TeamLibraryBundle.decodeTeams(from: TeamLibraryBundle.exportData(for: [home]))
+        #expect(shared.first?.effectiveStaff.map(\.name) == ["Test Trainer"])
+
+        // Files written before staff existed still decode.
+        var object = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(home)) as? [String: Any])
+        object.removeValue(forKey: "staff")
+        let legacy = try JSONDecoder().decode(Team.self, from: JSONSerialization.data(withJSONObject: object))
+        #expect(legacy.effectiveStaff.isEmpty)
+        let merged = TeamLibraryBundle.prepareImport([legacy], existing: [home], strategy: .updateExistingPreservingFaces)
+        #expect(merged.first?.effectiveStaff.map(\.name) == ["Test Trainer"])
+
+        let match = MatchRoster(folderURL: URL(fileURLWithPath: "/synthetic-staff"),
+                                homeTeamSnapshot: home, awayTeamSnapshot: away, mode: .team)
+        let slots = FolderPrioritizedPeopleMerger.slots(missionPeople: [], matchRoster: match)
+        #expect(slots.map(\.person.name) == ["Nora Mørk", "Laura Glauser", "Test Trainer"])
+        let coach = try #require(slots.last)
+        #expect(coach.isStaff)
+        #expect(coach.shortcutCodes == ["3", "not1"])
+        #expect(coach.person.role == "Head coach Norway")
+    }
+
+    @Test("Match Setup only offers opponents from the same sport")
+    func matchTeamFilter() {
+        let kit = TeamKitColor(r: 1, g: 0, b: 0)
+        let norway = Team(name: "Norway", primaryColor: kit, sport: .handball)
+        let france = Team(name: "France", primaryColor: kit, sport: .handball)
+        let brann = Team(name: "Brann", primaryColor: kit, sport: .football)
+        let unset = Team(name: "Unset", primaryColor: kit)
+        let all = [norway, france, brann, unset]
+
+        #expect(MatchTeamFilter.options(from: all, opponent: nil, currentID: nil).count == 4)
+        #expect(MatchTeamFilter.options(from: all, opponent: norway, currentID: nil).map(\.name) == ["France", "Unset"])
+        // An older mismatched selection stays visible rather than leaving the picker blank.
+        #expect(MatchTeamFilter.options(from: all, opponent: norway, currentID: brann.id).map(\.name)
+            == ["France", "Brann", "Unset"])
+
+        // Filtering by sport works before any team is chosen, and combines with the opponent.
+        #expect(MatchTeamFilter.sports(in: all) == [.football, .handball, .other])
+        #expect(MatchTeamFilter.options(from: all, sport: .handball, opponent: nil, currentID: nil).map(\.name)
+            == ["Norway", "France"])
+        #expect(MatchTeamFilter.options(from: all, sport: .handball, opponent: norway, currentID: nil).map(\.name)
+            == ["France"])
+    }
+
+    @Test("Team search matches words in the name or sport, ignoring accents")
+    func teamSearch() {
+        let color = TeamKitColor(r: 1, g: 0, b: 0)
+        let teams = [
+            Team(name: "Bodø/Glimt", primaryColor: color, sport: .football),
+            Team(name: "Håndball Norge", primaryColor: color, sport: .handball),
+            Team(name: "Norge", primaryColor: color, sport: .football),
+            Team(name: "Norge", primaryColor: color, sport: .handball),
+        ]
+        #expect(MatchTeamFilter.search(teams, query: "  ") == teams)
+        #expect(MatchTeamFilter.search(teams, query: "norge") == [teams[2], teams[3], teams[1]])
+        #expect(MatchTeamFilter.search(teams, query: "norge handball") == [teams[1], teams[3]])
+        #expect(MatchTeamFilter.search(teams, query: "GLIMT foot") == [teams[0]])
+        #expect(MatchTeamFilter.search(teams, query: "sverige").isEmpty)
+    }
+
+    @Test("Confirmed numbers join the player's face group once per photo, only where no face is shown")
+    func confirmedNumbersJoinFaceGroup() {
+        let folder = URL(fileURLWithPath: "/synthetic-number-groups")
+        func url(_ name: String) -> URL { folder.appendingPathComponent(name) }
+        func number(_ file: String, _ name: String, _ state: NumberClaimState, confidence: Float = 0.9) -> NumberDetection {
+            NumberDetection(imageURL: url(file), number: 9, numberConfidence: confidence,
+                            boundingBox: CGRect(x: 0.4, y: 0.4, width: 0.1, height: 0.1),
+                            resolvedPlayerName: name, claimState: state)
+        }
+        let groupID = UUID(), otherID = UUID()
+        let face = DetectedFace(id: UUID(), imageURL: url("A.JPG"), faceRect: .zero, featurePrintData: Data(),
+                                groupID: groupID, detectedAt: Date())
+        let otherFace = DetectedFace(id: UUID(), imageURL: url("B.JPG"), faceRect: .zero, featurePrintData: Data(),
+                                     groupID: otherID, detectedAt: Date())
+        let group = FaceGroup(id: groupID, name: "Nora Mørk", representativeFaceID: face.id, faceIDs: [face.id])
+        let other = FaceGroup(id: otherID, name: "Kristin Venn", representativeFaceID: otherFace.id, faceIDs: [otherFace.id])
+
+        let best = number("B.JPG", "nora mørk", .confirmed, confidence: 0.95)
+        let detections = [
+            number("A.JPG", "Nora Mørk", .confirmed),       // face already shown for this photo
+            number("B.JPG", "Nora Mørk", .confirmed, confidence: 0.5), // weaker duplicate
+            best,                                            // another player's face doesn't cover it
+            number("C.JPG", "Nora Mørk", .suggested),
+            number("D.JPG", "Nora Mørk", .rejected),
+            number("E.JPG", "No Face Group", .confirmed),
+        ]
+
+        let result = FaceRecognitionViewModel.confirmedNumbersByGroup(
+            groups: [group, other], visibleFaces: [face, otherFace], detections: detections
+        )
+        #expect(result[groupID]?.map(\.id) == [best.id])
+        #expect(result[otherID] == nil)
+
+        // With the face hidden by the sharpness filter, the number stands in for it.
+        let hidden = FaceRecognitionViewModel.confirmedNumbersByGroup(
+            groups: [group, other], visibleFaces: [otherFace], detections: detections
+        )
+        #expect(hidden[groupID]?.map(\.imageURL.lastPathComponent) == ["A.JPG", "B.JPG"])
+    }
+
+    @Test("Full screen steps through a group's faces and jersey numbers, once per photo")
+    func fullScreenStepsThroughFacesAndNumbers() {
+        let folder = URL(fileURLWithPath: "/synthetic-number-navigation")
+        func url(_ name: String) -> URL { folder.appendingPathComponent(name) }
+        func number(_ file: String, _ name: String, _ state: NumberClaimState = .confirmed) -> NumberDetection {
+            NumberDetection(imageURL: url(file), number: 9, numberConfidence: 1,
+                            boundingBox: CGRect(x: 0.4, y: 0.4, width: 0.1, height: 0.1),
+                            resolvedPlayerName: name, claimState: state)
+        }
+        let groupID = UUID()
+        let faces = ["A.JPG", "A.JPG", "B.JPG"].map {
+            DetectedFace(id: UUID(), imageURL: url($0), faceRect: .zero, featurePrintData: Data(),
+                         groupID: groupID, detectedAt: Date())
+        }
+        let group = FaceGroup(id: groupID, name: "Nora Mørk", representativeFaceID: faces[0].id, faceIDs: faces.map(\.id))
+        let c = number("C.JPG", "Nora Mørk"), d = number("D.JPG", "Nora Mørk")
+        let pending = number("E.JPG", "Nora Mørk", .suggested)
+        let model = FaceRecognitionViewModel(readService: SwiftExifReadService(), writeEngine: SwiftExifWriteEngine())
+        model.faceData = FolderFaceData(folderURL: folder, faces: faces, groups: [group], lastScanDate: Date(),
+                                        scanComplete: true, numberDetections: [c, d, pending], activeLens: .sports)
+
+        let fromNumber = model.fullScreenNavigationItems(opening: d.id, in: d.imageURL)
+        #expect(fromNumber?.map(\.faceID) == [faces[0].id, faces[2].id, c.id, d.id])
+        #expect(fromNumber?.map(\.imageURL.lastPathComponent) == ["A.JPG", "B.JPG", "C.JPG", "D.JPG"])
+        // The opened face represents its photo, and numbers follow the faces.
+        #expect(model.fullScreenNavigationItems(opening: faces[1].id, in: url("A.JPG"))?.map(\.faceID)
+            == [faces[1].id, faces[2].id, c.id, d.id])
+        #expect(model.fullScreenNavigationItems(opening: pending.id, in: pending.imageURL) == nil)
+    }
+}
+
+@Suite struct TeamSheetTests {
+    @Test func listsBothTeamsAndFindsByNumberOrName() {
+        var home = Team(name: "Norge", primaryColor: .init(r: 1, g: 0, b: 0))
+        home.roster = [RosterPlayer(number: 33, playerName: "Kari Ås"), RosterPlayer(number: 7, playerName: "Stine Skogrand")]
+        home.staff = [TeamStaffMember(name: "Ole Trener", role: "Head coach")]
+        var away = Team(name: "Spania", primaryColor: .init(r: 0, g: 0, b: 1))
+        away.roster = [RosterPlayer(number: 7, playerName: "Ana Ruiz")]
+        let sheet = TeamSheet(match: MatchRoster(
+            folderURL: URL(fileURLWithPath: "/tmp/match"), homeTeamSnapshot: home, awayTeamSnapshot: away))
+
+        #expect(sheet.columns.map(\.teamName) == ["Norge", "Spania"])
+        #expect(sheet.columns.first?.entries.map(\.name) == ["Stine Skogrand", "Kari Ås", "Ole Trener"])
+        #expect(sheet.matches("7").map(\.name) == ["Stine Skogrand", "Ana Ruiz"])
+        #expect(sheet.matches("3").isEmpty)
+        #expect(sheet.matches("#33").map(\.name) == ["Kari Ås"])
+        #expect(sheet.matches("as").map(\.name) == ["Kari Ås"])
+        #expect(sheet.matches("coach").map(\.name) == ["Ole Trener"])
+        #expect(sheet.matches(" ").isEmpty)
+    }
+}
+
+@MainActor
+@Suite struct FaceSelectionNumberTests {
+    @Test("Keyboard focus returns to whichever of the faces and the review queue had it last")
+    func keyboardFocusReturns() {
+        let state = FaceSelectionState()
+        state.keyboardAreaDidChange(.faces, isActive: true)
+        state.requestKeyboardFocus()
+        #expect(state.focusRequestToken == 1)
+        #expect(state.queueFocusRequestToken == 0)
+
+        // SwiftUI may report the queue's gain before or after the grid's loss.
+        state.keyboardAreaDidChange(.queue, isActive: true)
+        state.keyboardAreaDidChange(.faces, isActive: false)
+        #expect(state.keyboardArea == .queue)
+
+        // A full-screen viewer takes the keyboard, then closes.
+        state.keyboardAreaDidChange(.queue, isActive: false)
+        #expect(state.keyboardArea == nil)
+        state.requestKeyboardFocus()
+        #expect(state.focusRequestToken == 1)
+        #expect(state.queueFocusRequestToken == 1)
+
+        state.queueDidClose()
+        state.requestKeyboardFocus()
+        #expect(state.focusRequestToken == 2)
+        #expect(state.queueFocusRequestToken == 1)
+    }
+
+    @Test func numberAndFaceSelectionsAreExclusive() {
+        let state = FaceSelectionState()
+        let face = UUID(), number = UUID()
+        state.selectFace(face)
+        state.selectNumber(number)
+        #expect(state.selectedNumberID == number)
+        #expect(state.selectedFaceIDs.isEmpty)
+        #expect(state.previewTargetFaceID == nil)
+        state.toggleSelection(face, commandKey: true)
+        #expect(state.selectedNumberID == nil)
+        #expect(state.selectedFaceIDs == [face])
+    }
+}
+
+@Suite struct TeamKitColorTests {
+    @Test func conversionDriftIsNotAColorChange() {
+        let saved = TeamKitColor(r: 0.2, g: 0.4, b: 0.9)
+        #expect(saved.isSameColor(as: TeamKitColor(r: 0.19999994, g: 0.39999995, b: 0.89999998)))
+        #expect(!saved.isSameColor(as: TeamKitColor(r: 0.21, g: 0.4, b: 0.9)))
     }
 }

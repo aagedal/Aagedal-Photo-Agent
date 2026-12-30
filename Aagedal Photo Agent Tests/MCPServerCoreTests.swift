@@ -923,6 +923,128 @@ struct MCPServerCoreTests {
         }
     }
 
+    private func staffRow(_ name: String, _ role: String? = nil) -> MCPJSONValue {
+        var row: [String: MCPJSONValue] = ["name": .string(name)]
+        if let role { row["role"] = .string(role) }
+        return .object(row)
+    }
+
+    @Test("MCP creates, reads, changes and removes coaches and staff")
+    func managesTeamStaff() throws {
+        let root = try temporaryTeamFolder()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let authorization = store()
+        var config = MCPAuthorizationConfiguration()
+        config.isEnabled = true
+        config.allowsTeamCreation = true
+        try authorization.save(config)
+        let library = MCPTeamLibrary(authorizationStore: authorization, resolveDirectory: { root })
+
+        let id = UUID()
+        var create = teamArguments(id: id)
+        create["staff"] = .array([staffRow(" Kari Coach ", "Head coach"), staffRow("Per Physio")])
+        #expect(try library.create(arguments: create)["staffCount"] == .integer(2))
+        #expect(try library.create(arguments: create)["created"] == .bool(false))
+        var changed = create
+        changed["staff"] = .array([staffRow("Someone Else")])
+        #expect(throws: MCPTeamLibrary.Failure.teamAlreadyExists) { try library.create(arguments: changed) }
+
+        func saved() throws -> [TeamStaffMember] {
+            try JSONDecoder().decode(Team.self, from: Data(contentsOf: root.appendingPathComponent("\(id.uuidString).json"))).effectiveStaff
+        }
+        let original = try saved()
+        #expect(original.map(\.name) == ["Kari Coach", "Per Physio"])
+        #expect(original.map(\.role) == ["Head coach", TeamStaffMember.defaultRole])
+        #expect(try library.get(arguments: ["teamID": .string(id.uuidString)])["staff"]?.arrayValue?.first
+            == staffRow("Kari Coach", "Head coach"))
+
+        // Adding someone, re-roling another, and leaving out a role that must be kept.
+        let teamID: MCPJSONValue = .string(id.uuidString)
+        let updated = try library.update(arguments: ["teamID": teamID, "upsertStaff": .array([
+            staffRow("per physio", "Physio"), staffRow("Kari Coach"), staffRow("Ola Assistant", "Assistant coach"),
+        ])])
+        let changes = updated["changes"]?.objectValue
+        #expect(changes?["staffAdded"] == .integer(1))
+        #expect(changes?["staffUpdated"] == .integer(1))
+        #expect(changes?["staffRemoved"] == .integer(0))
+        #expect(try saved().map(\.role) == ["Head coach", "Physio", "Assistant coach"])
+        #expect(try saved().prefix(2).map(\.id) == original.map(\.id))
+
+        // Other updates leave staff alone.
+        _ = try library.update(arguments: ["teamID": teamID, "name": .string("Renamed")])
+        #expect(try saved().count == 3)
+        _ = try library.update(arguments: ["teamID": teamID, "removeStaff": .array([.string("OLA ASSISTANT")])])
+        #expect(try saved().map(\.name) == ["Kari Coach", "per physio"])
+        _ = try library.update(arguments: ["teamID": teamID, "staff": .array([])])
+        #expect(try saved().isEmpty)
+
+        for invalid: [String: MCPJSONValue] in [
+            ["staff": .array([]), "upsertStaff": .array([staffRow("A")])],
+            ["staff": .array([]), "removeStaff": .array([.string("A")])],
+            ["upsertStaff": .array([staffRow("A"), staffRow("a")])],
+            ["upsertStaff": .array([staffRow(" ")])],
+            ["upsertStaff": .array([staffRow("A", "")])],
+            ["upsertStaff": .array([.object(["name": .string("A"), "number": .integer(1)])])],
+            ["staff": .array((0...100).map { staffRow("Person \($0)") })],
+            ["removeStaff": .array([.integer(1)])],
+        ] {
+            var arguments = invalid
+            arguments["teamID"] = teamID
+            #expect(throws: MCPTeamLibrary.Failure.invalidArguments) { try library.update(arguments: arguments) }
+        }
+    }
+
+    @Test("Reviewed iCloud updates apply staff changes, and other proposals keep staff added meanwhile")
+    @MainActor
+    func cloudStaffUpdateReview() async throws {
+        let root = try temporaryTeamFolder()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let authorization = store()
+        var config = MCPAuthorizationConfiguration()
+        config.isEnabled = true
+        config.allowsTeamCreation = true
+        try authorization.save(config)
+        let destination = root.appendingPathComponent("cloud-library", isDirectory: true)
+        let teamsDir = destination.appendingPathComponent("teams", isDirectory: true)
+        let reviewRoot = root.appendingPathComponent("reviews", isDirectory: true)
+        let appStore = RosterStore(storageRoot: destination)
+        let id = UUID()
+        try await appStore.upsert(Team(id: id, name: "Brann", primaryColor: TeamKitColor(r: 1, g: 0, b: 0),
+                                       sport: .football, roster: [RosterPlayer(number: 7, playerName: "Seven")]))
+        let library = MCPTeamLibrary(
+            authorizationStore: authorization,
+            resolveDirectory: { throw MCPTeamLibrary.Failure.cloudLibraryUnavailable },
+            resolveReadDirectory: { (teamsDir, "icloud") },
+            resolveReviewDirectory: { reviewRoot }
+        )
+        let queue = MCPTeamReviewQueue(directory: reviewRoot)
+        func approve() async throws {
+            let proposal = try #require(queue.pendingProposals().first)
+            try await TeamImportReviewCoordinator().decide(
+                proposal, accepted: true, destination: destination, cloudEnabled: true,
+                queue: queue, store: appStore, authorizationStore: authorization)
+        }
+
+        let addCoach: [String: MCPJSONValue] = [
+            "teamID": .string(id.uuidString), "upsertStaff": .array([staffRow("Kari Coach", "Head coach")]),
+        ]
+        #expect(try library.update(arguments: addCoach)["status"] == .string("awaiting_confirmation"))
+        #expect(appStore.team(byID: id)?.effectiveStaff.isEmpty == true)
+        try await approve()
+        #expect(appStore.team(byID: id)?.effectiveStaff.map(\.name) == ["Kari Coach"])
+        #expect(try library.update(arguments: addCoach)["status"] == .string("accepted"))
+
+        // A player-only proposal must not undo a coach added in the app while it waited.
+        _ = try library.update(arguments: ["teamID": .string(id.uuidString), "upsertPlayers": .array([
+            .object(["number": .integer(8), "playerName": .string("Eight")])])])
+        var edited = try #require(appStore.team(byID: id))
+        edited.staff = edited.effectiveStaff + [TeamStaffMember(name: "Added In App")]
+        try await appStore.upsert(edited)
+        try await approve()
+        #expect(appStore.team(byID: id)?.effectiveStaff.map(\.name) == ["Kari Coach", "Added In App"])
+        #expect(appStore.team(byID: id)?.roster.count == 2)
+    }
+
     @Test("MCP local incremental update preserves face links on jersey change without misassigning reassigned numbers")
     func localIncrementalUpdateFaceLinkPreservation() throws {
         let root = try temporaryTeamFolder()

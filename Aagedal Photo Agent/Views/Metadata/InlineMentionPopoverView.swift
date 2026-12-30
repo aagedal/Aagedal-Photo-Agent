@@ -47,15 +47,28 @@ struct InlineMentionPopoverView: View {
         } label: {
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
-                    Image(systemName: match.kind == .person ? "person.fill" : "number")
-                        .font(.caption2)
-                        .foregroundStyle(isHighlighted ? Color.accentColor : .secondary)
-                        .frame(width: 12)
+                    if let slotBadge = match.slotBadge, !slotBadge.isEmpty {
+                        Text(slotBadge)
+                            .font(.system(.caption2, design: .monospaced).weight(.semibold))
+                            .foregroundStyle(isHighlighted ? Color.accentColor : .secondary)
+                            .padding(.horizontal, 4)
+                            .padding(.vertical, 1)
+                            .background(
+                                (isHighlighted ? Color.accentColor : Color.secondary).opacity(0.14),
+                                in: RoundedRectangle(cornerRadius: 3)
+                            )
+                            .lineLimit(1)
+                    } else {
+                        Image(systemName: match.kind == .person ? "person.fill" : "number")
+                            .font(.caption2)
+                            .foregroundStyle(isHighlighted ? Color.accentColor : .secondary)
+                            .frame(width: 12)
+                    }
 
                     Text(match.canonicalValue)
                         .font(.callout)
                         .foregroundStyle(.primary)
-                        .lineLimit(1)
+                        .lineLimit(match.metadataPersonNames == nil ? 1 : 2)
                         .truncationMode(.tail)
 
                     if let title = match.title, !title.isEmpty {
@@ -109,7 +122,9 @@ struct InlineMentionPopoverView: View {
     private var footerHint: some View {
         Group {
             if state.kind == .person {
-                if let selected = state.highlightedMatch, selected.title != nil {
+                if let selected = state.highlightedMatch, selected.metadataPersonNames != nil {
+                    Text("Space text · ↵ text+tag all · → keep @")
+                } else if let selected = state.highlightedMatch, selected.title != nil {
                     Text("Space name · ↵ title+tag · ⇥ title · → keep @")
                 } else {
                     Text("Space name · ↵ name+tag · → keep @")

@@ -517,17 +517,43 @@ final class ApprovedListService {
         dimmedNormalized: Set<String> = [],
         limit: Int = 12
     ) -> [ApprovedListSuggestion] {
+        prioritizedSuggestions(
+            prefix: prefix,
+            prioritizedWithCodes: prioritized.map { ($0.name, $0.badge, []) },
+            other: other,
+            excludingNormalized: excludingNormalized,
+            dimmedNormalized: dimmedNormalized,
+            limit: limit
+        )
+    }
+
+    /// Priority-preserving suggestions with optional shortcut codes (1-based slot numbers such as
+    /// `"1"` or roster tags like `"vg7"` / `"h7"`). Supports optional leading `@` (e.g. `@3`, `@vg7`).
+    static func prioritizedSuggestions(
+        prefix: String,
+        prioritizedWithCodes prioritized: [(name: String, badge: String?, codes: [String])],
+        other: [String],
+        excludingNormalized: Set<String> = [],
+        dimmedNormalized: Set<String> = [],
+        limit: Int = 12
+    ) -> [ApprovedListSuggestion] {
         guard limit > 0 else { return [] }
         let p = normalize(prefix)
+        let codeNeedle = prefix
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased()
+            .drop(while: { $0 == "@" })
+        let codeQuery = String(codeNeedle)
 
         var seen = Set<String>()
-        var uniquePrioritized: [(name: String, normalized: String, badge: String?, isDimmed: Bool)] = []
+        var uniquePrioritized: [(name: String, normalized: String, badge: String?, codes: [String], isDimmed: Bool)] = []
         for entry in prioritized {
             let trimmed = entry.name.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !trimmed.isEmpty else { continue }
             let norm = normalize(trimmed)
             guard !excludingNormalized.contains(norm), seen.insert(norm).inserted else { continue }
-            uniquePrioritized.append((trimmed, norm, entry.badge, dimmedNormalized.contains(norm)))
+            let cleanCodes = entry.codes.map { $0.lowercased() }.filter { !$0.isEmpty }
+            uniquePrioritized.append((trimmed, norm, entry.badge, cleanCodes, dimmedNormalized.contains(norm)))
         }
 
         if p.isEmpty {
@@ -543,13 +569,29 @@ final class ApprovedListService {
             }
         }
 
+        var exactCodeMatches: [ApprovedListSuggestion] = []
+        var prefixCodeMatches: [ApprovedListSuggestion] = []
         var prioritizedPrefix: [ApprovedListSuggestion] = []
         var prioritizedSubstring: [ApprovedListSuggestion] = []
         var prioritizedDimmedPrefix: [ApprovedListSuggestion] = []
         var prioritizedDimmedSubstring: [ApprovedListSuggestion] = []
 
         for entry in uniquePrioritized {
-            if entry.normalized.hasPrefix(p) {
+            if !codeQuery.isEmpty, entry.codes.contains(codeQuery) {
+                exactCodeMatches.append(ApprovedListSuggestion(
+                    canonical: entry.name,
+                    matchKind: .prioritized,
+                    badge: entry.badge,
+                    isDimmed: entry.isDimmed
+                ))
+            } else if !codeQuery.isEmpty, entry.codes.contains(where: { $0.hasPrefix(codeQuery) }) {
+                prefixCodeMatches.append(ApprovedListSuggestion(
+                    canonical: entry.name,
+                    matchKind: .prioritized,
+                    badge: entry.badge,
+                    isDimmed: entry.isDimmed
+                ))
+            } else if entry.normalized.hasPrefix(p) {
                 let sug = ApprovedListSuggestion(
                     canonical: entry.name,
                     matchKind: .prefix,
@@ -568,7 +610,9 @@ final class ApprovedListService {
             }
         }
 
-        let prioritizedMatches = prioritizedPrefix + prioritizedDimmedPrefix + prioritizedSubstring + prioritizedDimmedSubstring
+        let prioritizedMatches = exactCodeMatches + prefixCodeMatches
+            + prioritizedPrefix + prioritizedDimmedPrefix
+            + prioritizedSubstring + prioritizedDimmedSubstring
         var results = Array(prioritizedMatches.prefix(limit))
         let remaining = limit - results.count
         guard remaining > 0 else { return results }

@@ -746,18 +746,22 @@ struct MissionEditorPanelView: View {
                                 .font(.caption2)
                                 .foregroundStyle(.secondary)
                         } else if config.mode == .team {
+                            let home = missionTeam(config.homeTeamID, snapshot: config.homeTeamSnapshot)
+                            let away = missionTeam(config.awayTeamID, snapshot: config.awayTeamSnapshot)
                             HStack(spacing: 8) {
-                                teamPicker(label: "Home", selection: homeTeamBinding)
+                                teamPicker(label: "Home team", selected: home, opponent: away, selection: homeTeamBinding)
                                 Text("vs")
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
-                                teamPicker(label: "Away", selection: awayTeamBinding)
+                                teamPicker(label: "Away team", selected: away, opponent: home, selection: awayTeamBinding)
                             }
                             Text("When accepted on ingest, writes `.face_data/match_roster.json` so jersey OCR is ready immediately.")
                                 .font(.caption2)
                                 .foregroundStyle(.secondary)
                         } else {
-                            teamPicker(label: "Startlist", selection: homeTeamBinding)
+                            teamPicker(label: "Startlist",
+                                       selected: missionTeam(config.homeTeamID, snapshot: config.homeTeamSnapshot),
+                                       selection: homeTeamBinding)
                             Text("Bib numbers resolve directly to athlete names after ingest.")
                                 .font(.caption2)
                                 .foregroundStyle(.secondary)
@@ -1039,21 +1043,22 @@ struct MissionEditorPanelView: View {
         )
     }
 
-    private func teamPicker(label: String, selection: Binding<UUID?>) -> some View {
-        Picker(label, selection: selection) {
-            Text("Choose \(label)…").tag(Optional<UUID>.none)
-            ForEach(teams) { team in
-                HStack(spacing: 6) {
-                    Circle()
-                        .fill(Color(team.primaryColor))
-                        .frame(width: 8, height: 8)
-                    Text(team.name)
-                }
-                .tag(Optional<UUID>.some(team.id))
-            }
-        }
-        .labelsHidden()
-        .controlSize(.small)
+    /// The library's team, or the copy saved with the mission when the team has since been deleted.
+    private func missionTeam(_ id: UUID?, snapshot: Team?) -> Team? {
+        guard let id else { return nil }
+        return teams.first { $0.id == id } ?? (snapshot?.id == id ? snapshot : nil)
+    }
+
+    private func teamPicker(label: String, selected: Team?, opponent: Team? = nil, selection: Binding<UUID?>) -> some View {
+        var available = teams
+        if let selected, !available.contains(where: { $0.id == selected.id }) { available.append(selected) }
+        return TeamPickerField(
+            title: label,
+            teams: MatchTeamFilter.options(from: available, opponent: opponent, currentID: selected?.id),
+            selection: selection,
+            placeholder: "Choose \(label.lowercased())…"
+        )
+        .frame(maxWidth: .infinity)
     }
 
     private func variableInsertMenu(onInsert: @escaping (String) -> Void) -> some View {
@@ -2050,7 +2055,7 @@ struct FolderMissionPeopleQuickEditorPopover: View {
                     Image(systemName: "sportscourt")
                         .font(.caption2)
                         .foregroundStyle(.secondary)
-                    Text("\(rosterPeople.count) players from this folder’s Match Roster are also prioritized automatically.")
+                    Text("\(rosterPeople.count) people from this folder’s Match Roster are also prioritized automatically.")
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                 }

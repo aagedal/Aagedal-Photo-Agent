@@ -201,6 +201,9 @@ nonisolated enum UserDefaultsKeys {
     static let creatorInitials = "creatorInitials"
     static let variableAffixRules = "variableAffixRules"
     static let variableListSeparators = "variableListSeparators"
+    /// The photographer's own words for left-to-right name lists; empty follows the caption language.
+    static let captionDirectionPhrase = "captionNameList.directionPhrase"
+    static let captionNameConjunction = "captionNameList.conjunction"
     static let inlineMentionMemory = "inlineMentionMemory"
     static let showMetadataVariableProvenance = "showMetadataVariableProvenance"
 

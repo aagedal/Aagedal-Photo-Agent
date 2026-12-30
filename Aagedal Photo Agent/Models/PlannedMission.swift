@@ -296,6 +296,12 @@ nonisolated enum FolderPrioritizedPeopleMerger {
                 ))
             }
         }
+        for team in teams {
+            let teamLabel = team.name.trimmingCharacters(in: .whitespacesAndNewlines)
+            for member in team.effectiveStaff where seen.insert(normalizedKey(member.trimmedName)).inserted {
+                result.append(staffPerson(member, teamName: teamLabel))
+            }
+        }
         return result
     }
 
@@ -320,9 +326,175 @@ nonisolated enum FolderPrioritizedPeopleMerger {
         return merged
     }
 
-    private static func normalizedKey(_ value: String) -> String {
+    private static func staffPerson(_ member: TeamStaffMember, teamName: String) -> MissionPerson {
+        MissionPerson(
+            name: member.trimmedName,
+            role: teamName.isEmpty ? member.displayRole : "\(member.displayRole) \(teamName)",
+            category: teamName.isEmpty ? nil : teamName
+        )
+    }
+
+    static func normalizedKey(_ value: String) -> String {
         value.trimmingCharacters(in: .whitespacesAndNewlines)
             .folding(options: [.caseInsensitive, .diacriticInsensitive], locale: .current)
+    }
+
+    /// Builds stable 1-based prioritized slots from Mission people followed by Match/Event Roster
+    /// players, then coaches/staff (last, so adding one never renumbers a player). When a Mission person also appears on the Match Roster, their Mission slot keeps
+    /// its position and inherits the roster jersey `@` tag codes (e.g. `vg7`, `h7`).
+    static func slots(
+        missionPeople: [MissionPerson],
+        matchRoster: MatchRoster?
+    ) -> [FolderPrioritizedSlot] {
+        let rosterEntries = matchRoster?.taggedPlayers() ?? []
+        let staffEntries = matchRoster?.taggedStaff() ?? []
+        var rosterByName: [String: (primaryTag: String?, allCodes: [String])] = [:]
+        for entry in rosterEntries {
+            let trimmed = entry.player.playerName.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { continue }
+            let key = normalizedKey(trimmed)
+            if rosterByName[key] == nil {
+                rosterByName[key] = (entry.primaryTag, entry.allCodes)
+            }
+        }
+        for entry in staffEntries {
+            let key = normalizedKey(entry.member.trimmedName)
+            if rosterByName[key] == nil {
+                rosterByName[key] = (entry.primaryTag, entry.allCodes)
+            }
+        }
+
+        var seen = Set<String>()
+        var result: [FolderPrioritizedSlot] = []
+
+        func appendEntry(person: MissionPerson, badge: String, rosterTag: String?, extraCodes: [String]) {
+            let slotNumber = result.count + 1
+            var codes = ["\(slotNumber)"]
+            for code in extraCodes where !codes.contains(code) {
+                codes.append(code)
+            }
+            result.append(FolderPrioritizedSlot(
+                slotNumber: slotNumber,
+                person: person,
+                badge: badge,
+                rosterTag: rosterTag,
+                shortcutCodes: codes
+            ))
+        }
+
+        for person in missionPeople {
+            let trimmed = person.name.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { continue }
+            let key = normalizedKey(trimmed)
+            guard seen.insert(key).inserted else { continue }
+            let rosterMatch = rosterByName[key]
+            appendEntry(
+                person: person,
+                badge: "Mission",
+                rosterTag: rosterMatch?.primaryTag,
+                extraCodes: rosterMatch?.allCodes ?? []
+            )
+        }
+
+        for entry in rosterEntries {
+            let trimmed = entry.player.playerName.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { continue }
+            let key = normalizedKey(trimmed)
+            guard seen.insert(key).inserted else { continue }
+            let roleText = entry.teamName.isEmpty
+                ? "#\(entry.player.number)"
+                : "#\(entry.player.number) \(entry.teamName)"
+            let person = MissionPerson(
+                name: trimmed,
+                role: roleText,
+                category: entry.teamName.isEmpty ? nil : entry.teamName,
+                knownPersonID: entry.player.knownPersonID
+            )
+            appendEntry(
+                person: person,
+                badge: "Roster",
+                rosterTag: entry.primaryTag,
+                extraCodes: entry.allCodes
+            )
+        }
+
+        for entry in staffEntries where seen.insert(normalizedKey(entry.member.trimmedName)).inserted {
+            appendEntry(
+                person: staffPerson(entry.member, teamName: entry.teamName),
+                badge: FolderPrioritizedSlot.staffBadge,
+                rosterTag: entry.primaryTag,
+                extraCodes: entry.allCodes
+            )
+        }
+
+        return result
+    }
+}
+
+/// Stable 1-based entry in a folder's priority list (Mission + Match/Event Roster),
+/// carrying both its slot number and any roster `@` mention codes (e.g. `vg7`, `h7`).
+nonisolated struct FolderPrioritizedSlot: Identifiable, Hashable, Sendable {
+    static let staffBadge = "Staff"
+
+    var id: UUID { person.id }
+    var isStaff: Bool { badge == Self.staffBadge }
+
+    /// The first `limit` slots plus any staff beyond them: staff sort after every player, so a
+    /// plain cut-off would always hide them.
+    static func visible(_ slots: [FolderPrioritizedSlot], limit: Int) -> [FolderPrioritizedSlot] {
+        slots.prefix(limit) + slots.dropFirst(limit).filter(\.isStaff)
+    }
+
+    let slotNumber: Int
+    let person: MissionPerson
+    let badge: String
+    /// Primary jersey tag when backed by a Match/Event Roster (e.g. `"vg7"`, `"h7"`, `"b101"`).
+    let rosterTag: String?
+    /// All `@` mention codes resolving to this entry: `["<slotNumber>"]` plus roster codes.
+    let shortcutCodes: [String]
+
+    var slotBadge: String {
+        if let rosterTag, !rosterTag.isEmpty {
+            return "\(slotNumber) · \(rosterTag)"
+        }
+        return "\(slotNumber)"
+    }
+
+    /// True when `rawQuery` (with optional leading `@`) matches this slot's number or roster tag.
+    func matchesQuery(_ rawQuery: String) -> Bool {
+        let stripped = rawQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased()
+            .drop(while: { $0 == "@" })
+        guard !stripped.isEmpty else { return false }
+        let query = String(stripped)
+        if shortcutCodes.contains(where: { $0 == query || $0.hasPrefix(query) }) {
+            return true
+        }
+        let normName = Self.searchFolded(person.name)
+        let normQuery = Self.searchFolded(query)
+        return !normQuery.isEmpty && normName.contains(normQuery)
+    }
+
+    private static func searchFolded(_ value: String) -> String {
+        value.trimmingCharacters(in: .whitespacesAndNewlines)
+            .precomposedStringWithCanonicalMapping
+            .folding(options: [.caseInsensitive, .diacriticInsensitive], locale: Locale(identifier: "en_US_POSIX"))
+            .replacingOccurrences(of: "ø", with: "o")
+            .replacingOccurrences(of: "æ", with: "ae")
+            .replacingOccurrences(of: "œ", with: "oe")
+            .replacingOccurrences(of: "ß", with: "ss")
+            .replacingOccurrences(of: "đ", with: "d")
+            .replacingOccurrences(of: "ð", with: "d")
+            .replacingOccurrences(of: "ł", with: "l")
+    }
+
+    /// True when `rawQuery` is an exact match for this slot's number or one of its roster codes.
+    func matchesCodeExactly(_ rawQuery: String) -> Bool {
+        let stripped = rawQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased()
+            .drop(while: { $0 == "@" })
+        guard !stripped.isEmpty else { return false }
+        return shortcutCodes.contains(String(stripped))
     }
 }
 

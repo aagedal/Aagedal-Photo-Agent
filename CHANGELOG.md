@@ -4,6 +4,34 @@ All notable user-visible changes are documented here. Signed, notarized DMGs are
 
 ## Unreleased
 
+- Match Setup has a searchable team list showing each team's kit colour and sport.
+- Planning uses the same team list for a mission's match or startlist, and only offers opponents from the same sport.
+- Face Management outlines the group a prioritized name goes to, and dims the selection in whichever of the faces and the jersey review queue isn't receiving keyboard shortcuts.
+- The jersey review queue's shortcuts work again right after closing Match Setup or full screen, and a click anywhere in the queue activates them.
+- The jersey scan button stays on when the face manager is expanded or collapsed.
+- Jersey numbers can be reviewed while the scan is still running. New ones join the end of the queue, and your decisions are saved along the way.
+- The jersey review queue tells you when a match has to be set up first, with a button to do it.
+- Numbers nobody on the team sheet wears now come last in the jersey review queue, so misread ones can be corrected and confirmed there. Repeated misreadings can be rejected together. This replaces the "Not on a team sheet" list.
+- Photos that list the same person twice in Person Shown no longer fail with "The file couldn't be opened because it isn't in the correct format" when names are saved. The repeat is removed instead.
+- Pressing Backspace with faces selected now asks before deleting them.
+- Backspace, right above Return, is now the shown shortcut for rejecting a jersey number. N still works.
+- Naming a face in full screen opens the name field next to that face and outlines it, instead of in the middle of the photo.
+- Jersey numbers opened in full screen are outlined like faces, and the arrow keys step through all of the group's photos, both faces and numbers.
+- Left-to-right names (@lr) now include players recognized only by a confirmed jersey number, placed by where the number is in the photo.
+- The "From left:" phrase follows the caption language you chose in the Description Assistant, and you can write your own under Settings > Metadata > Variables.
+- Typing @ in a caption offers everyone in the photo as one "All" row, even without recognized faces. Typing @all does the same.
+- Teams: a newly added coach, staff or player row no longer disappears before you have typed a name.
+- The jersey review queue shows your latest decision at the top, and Command-Z or Undo takes it back. Press it again to go further back.
+- Match Setup shows each team's kit colour across the top of its card, with a note on whether it matches the shirts in the photos, and lets you correct it there. This replaces the separate "Confirm team colours" step.
+- Local automation (MCP) can add, change and remove coaches and staff on a team, and includes them when reading one.
+- Match Setup can filter teams by sport before any team is chosen.
+- The priority names above the face groups show which group a click will name, only act on a selected unnamed group, and offer Undo.
+- Jersey-number thumbnails in a face group can be selected by click or arrow keys, previewed with Space, removed with Delete, and corrected or moved to another person from their right-click menu.
+- "Name from Team Sheet" shows both full team sheets, including coaches, so you can click a name. Typing a number or part of a name still works.
+- Correcting a number in the jersey review queue always selects the current number, so you can type the new one straight away.
+- Jersey numbers can be added to a folder whose faces are already scanned, keeping face groups, names and earlier number decisions. Turn on the jersey button and press Scan, or choose "Scan Jerseys Only" from the scan menu.
+- Faces: a small "?" marks faces that only loosely fit their group or look more like another named person, and jersey numbers that were hard to read. Right-click a marked face and choose "This Match Is Right" to clear it.
+
 ## 3.0.0-rc.2 — 2026-12-28
 
 This second release candidate for 3.0.0 polishes Develop AI masking, metadata templates, Person Names, and inline caption mentions. See [known limitations](docs/limitations-3.0.md). Back up application data and test with copies of photos: this release candidate replaces the stable app and shares its data locations, and older versions may not understand data written by 3.0.

@@ -1618,7 +1618,7 @@ struct ContentView: View {
                     if mainViewMode == .browser {
                         browserViewModel.shouldRestoreGridFocus = true
                     } else if mainViewMode == .faceManagement {
-                        faceSelectionState.focusRequestToken &+= 1
+                        faceSelectionState.requestKeyboardFocus()
                     }
                 }
             )
@@ -1990,46 +1990,14 @@ struct ContentView: View {
                     onPhotosDeleted: { trashedURLs in
                         browserViewModel.removeDeletedImages(trashedURLs)
                     },
+                    isFullScreenOpen: browserViewModel.isFullScreen,
                     onOpenFullScreen: { imageURL, highlightedFaceID in
                         browserViewModel.selectedImageIDs = [imageURL]
                         browserViewModel.lastClickedImageURL = imageURL
 
-                        let navigationItems: [BrowserViewModel.FullScreenFaceNavigationItem]? = {
-                            guard let highlightedFaceID,
-                                  let selectedFace = faceRecognitionViewModel.face(byID: highlightedFaceID),
-                                  let groupID = selectedFace.groupID,
-                                  let group = faceRecognitionViewModel.group(byID: groupID) else {
-                                return nil
-                            }
-
-                            var orderedItems: [BrowserViewModel.FullScreenFaceNavigationItem] = []
-                            var indexByImageURL: [URL: Int] = [:]
-
-                            for face in faceRecognitionViewModel.faces(in: group) {
-                                if let existingIndex = indexByImageURL[face.imageURL] {
-                                    if face.id == highlightedFaceID {
-                                        orderedItems[existingIndex] = BrowserViewModel.FullScreenFaceNavigationItem(
-                                            imageURL: face.imageURL,
-                                            faceID: face.id
-                                        )
-                                    }
-                                    continue
-                                }
-                                indexByImageURL[face.imageURL] = orderedItems.count
-                                orderedItems.append(BrowserViewModel.FullScreenFaceNavigationItem(
-                                    imageURL: face.imageURL,
-                                    faceID: face.id
-                                ))
-                            }
-
-                            if !orderedItems.contains(where: { $0.imageURL == imageURL }) {
-                                orderedItems.insert(BrowserViewModel.FullScreenFaceNavigationItem(
-                                    imageURL: imageURL,
-                                    faceID: highlightedFaceID
-                                ), at: 0)
-                            }
-                            return orderedItems.isEmpty ? nil : orderedItems
-                        }()
+                        let navigationItems = highlightedFaceID.flatMap {
+                            faceRecognitionViewModel.fullScreenNavigationItems(opening: $0, in: imageURL)
+                        }
 
                         browserViewModel.fullScreenFaceContext = BrowserViewModel.FullScreenFaceContext(
                             faceRecognitionViewModel: faceRecognitionViewModel,
@@ -2037,7 +2005,11 @@ struct ContentView: View {
                             navigationItems: navigationItems,
                             onNavigateToFace: { faceID in
                                 guard let faceID else { return }
-                                faceSelectionState.selectFace(faceID)
+                                if faceRecognitionViewModel.face(byID: faceID) != nil {
+                                    faceSelectionState.selectFace(faceID)
+                                } else {
+                                    faceSelectionState.selectNumber(faceID)
+                                }
                             }
                         )
                         browserViewModel.isFullScreen = true
@@ -2938,10 +2910,11 @@ struct ContentView: View {
                     browserViewModel: browserViewModel
                 )
 
-                MetadataPanel(
-                    viewModel: metadataViewModel,
+                BrowserMetadataPanelHost(
+                    metadataViewModel: metadataViewModel,
                     browserViewModel: browserViewModel,
                     settingsViewModel: settingsViewModel,
+                    faceRecognitionViewModel: faceRecognitionViewModel,
                     onApplyTemplate: { isShowingTemplatePalette = true },
                     onSaveTemplate: { isShowingSaveTemplateName = true },
                     onPendingStatusChanged: {
@@ -6452,6 +6425,101 @@ private struct BrowserImageFacesSection: View {
             selectedImageURL: browserViewModel.lastClickedImageURL,
             selectedCount: browserViewModel.selectedImageCount
         )
+    }
+}
+
+/// Isolated host for the inspector's `MetadataPanel` so observing the single selected image's
+/// confirmed faces and previous-photo people never invalidates `ContentView.body`.
+private struct BrowserMetadataPanelHost: View {
+    let metadataViewModel: MetadataViewModel
+    let browserViewModel: BrowserViewModel
+    let settingsViewModel: SettingsViewModel
+    let faceRecognitionViewModel: FaceRecognitionViewModel
+    let onApplyTemplate: () -> Void
+    let onSaveTemplate: () -> Void
+    let onPendingStatusChanged: () -> Void
+    let onPendingStatusChangedForURLs: ([URL]) -> Void
+
+    @State private var confirmedPeople: [CaptionConfirmedPerson] = []
+    @State private var previousPhotoPeople: [String] = []
+
+    private var singleSelectedURL: URL? {
+        guard browserViewModel.selectedImageCount == 1 else { return nil }
+        return browserViewModel.lastClickedImageURL
+    }
+
+    private var previousVisibleImageURL: URL? {
+        guard let currentURL = singleSelectedURL?.standardizedFileURL else { return nil }
+        let visible = browserViewModel.visibleImages
+        guard let index = visible.firstIndex(where: { $0.url.standardizedFileURL == currentURL }),
+              index > 0 else { return nil }
+        return visible[index - 1].url
+    }
+
+    private struct SelectionLoadKey: Equatable {
+        let currentURL: URL?
+        let previousURL: URL?
+        let faceDataGroupsNames: [String?]
+        let faceDataFacesCount: Int
+        let confirmedNumbers: [ConfirmedNumber]
+    }
+
+    private struct ConfirmedNumber: Equatable {
+        let id: UUID
+        let name: String?
+    }
+
+    private var loadKey: SelectionLoadKey {
+        SelectionLoadKey(
+            currentURL: singleSelectedURL?.standardizedFileURL,
+            previousURL: previousVisibleImageURL?.standardizedFileURL,
+            faceDataGroupsNames: faceRecognitionViewModel.faceData?.groups.map(\.name) ?? [],
+            faceDataFacesCount: faceRecognitionViewModel.faceData?.faces.count ?? 0,
+            confirmedNumbers: (faceRecognitionViewModel.faceData?.numberDetections ?? [])
+                .filter { $0.effectiveClaimState == .confirmed }
+                .map { ConfirmedNumber(id: $0.id, name: $0.resolvedPlayerName) }
+        )
+    }
+
+    var body: some View {
+        MetadataPanel(
+            viewModel: metadataViewModel,
+            browserViewModel: browserViewModel,
+            settingsViewModel: settingsViewModel,
+            onApplyTemplate: onApplyTemplate,
+            onSaveTemplate: onSaveTemplate,
+            onPendingStatusChanged: onPendingStatusChanged,
+            onPendingStatusChangedForURLs: onPendingStatusChangedForURLs,
+            confirmedPeople: confirmedPeople,
+            previousPhotoPeople: previousPhotoPeople
+        )
+        .task(id: loadKey) {
+            if let url = singleSelectedURL {
+                let image = browserViewModel.visibleImages.first {
+                    $0.url.standardizedFileURL == url.standardizedFileURL
+                }
+                let orientation = await FaceDisplayOrientation.resolved(
+                    for: url,
+                    modelDisplayOrientation: image?.exifOrientation ?? 1
+                )
+                guard !Task.isCancelled else { return }
+                confirmedPeople = CaptionConfirmedPersonOrdering.people(
+                    for: url,
+                    in: faceRecognitionViewModel.faceData,
+                    orientation: orientation
+                )
+            } else {
+                confirmedPeople = []
+            }
+
+            if let prevURL = previousVisibleImageURL {
+                let metadata = try? await metadataViewModel.loadCaptionCopyPreviousMetadata(for: prevURL)
+                guard !Task.isCancelled else { return }
+                previousPhotoPeople = metadata?.personShown ?? []
+            } else {
+                previousPhotoPeople = []
+            }
+        }
     }
 }
 

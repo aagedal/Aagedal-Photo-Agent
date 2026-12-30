@@ -35,8 +35,10 @@ struct FaceBarView: View {
     @State private var isHoveringCollapsedBar = false
     @State private var isHoveringExpandBar = false
     @State private var isHoveringHideBar = false
-    @State private var scanFacesEnabled = true
-    @State private var scanJerseysEnabled = false
+
+    // Kept on the view model: this bar is rebuilt when the face manager expands or collapses.
+    private var scanFacesEnabled: Bool { viewModel.scanFacesEnabled }
+    private var scanJerseysEnabled: Bool { viewModel.scanJerseysEnabled }
 
     /// Compact height of the face bar strip
     private var barHeight: CGFloat { isExpanded ? 96 : 80 }
@@ -346,6 +348,12 @@ struct FaceBarView: View {
                     if viewModel.canShowExpandedFaceManagement {
                         Button {
                             selectedGroup = nil
+                            if !isExpanded,
+                               scanJerseysEnabled,
+                               viewModel.faceData?.activeLens == nil,
+                               viewModel.availableLenses.contains(.sports) {
+                                viewModel.activeLens = .sports
+                            }
                             onToggleExpanded?()
                         } label: {
                             HStack(spacing: 4) {
@@ -405,7 +413,7 @@ struct FaceBarView: View {
     private var scanTargetToggles: some View {
         VStack(spacing: 4) {
             Button {
-                scanFacesEnabled.toggle()
+                viewModel.scanFacesEnabled.toggle()
             } label: {
                 Image(systemName: "person.crop.circle")
                     .font(.system(size: 12, weight: .medium))
@@ -423,7 +431,7 @@ struct FaceBarView: View {
             .accessibilityValue(scanFacesEnabled ? "On" : "Off")
 
             Button {
-                scanJerseysEnabled.toggle()
+                viewModel.scanJerseysEnabled.toggle()
             } label: {
                 Image(systemName: "tshirt")
                     .font(.system(size: 11, weight: .medium))
@@ -449,7 +457,12 @@ struct FaceBarView: View {
 
     private func triggerConfiguredScan() {
         guard let folderURL else { return }
-        if scanJerseysEnabled {
+        if scanJerseysEnabled, !scanFacesEnabled, viewModel.canAddJerseyNumbers(to: folderURL) {
+            viewModel.addJerseyNumbers(
+                imageURLs: imageURLs.filter { SupportedImageFormats.isSupported(url: $0) },
+                folderURL: folderURL
+            )
+        } else if scanJerseysEnabled {
             confirmFaceAndJerseyScan(viewModel: viewModel, imageURLs: imageURLs, folderURL: folderURL)
         } else if scanFacesEnabled {
             let forceFullScan = NSEvent.modifierFlags.contains(.option)
@@ -780,6 +793,11 @@ struct FaceBarView: View {
         if !scanFacesEnabled && !scanJerseysEnabled {
             return "Enable Faces or Jerseys next to Scan to start."
         }
+        if scanJerseysEnabled, viewModel.canAddJerseyNumbers(to: folderURL) {
+            return scanFacesEnabled
+                ? "Add jersey numbers to the scanned faces, or rescan everything (asks first)."
+                : "Scan for jersey numbers only. Your face groups and names are kept."
+        }
         if scanJerseysEnabled {
             return "Scan this folder for faces and jersey numbers (jersey OCR takes longer)."
         }
@@ -876,6 +894,11 @@ struct FaceBarView: View {
             viewModel.scanFolder(imageURLs: imageURLs.filter { SupportedImageFormats.isSupported(url: $0) }, folderURL: folderURL, forceFullScan: true)
         }
         .disabled(!hasImages || viewModel.isScanning)
+        Button("Scan Jerseys Only") {
+            guard let folderURL else { return }
+            viewModel.addJerseyNumbers(imageURLs: imageURLs.filter { SupportedImageFormats.isSupported(url: $0) }, folderURL: folderURL)
+        }
+        .disabled(viewModel.isScanning || !viewModel.canAddJerseyNumbers(to: folderURL))
         Button("Delete Face Data", role: .destructive) {
             guard let folderURL else { return }
             viewModel.deleteFaceData(for: folderURL)

@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 import Testing
 @testable import Aagedal_Photo_Agent
@@ -35,7 +36,7 @@ struct InlineMentionServiceTests {
     func rankingNamesBeforeTitlesAndMerging() {
         let candidates = [
             // Already on photo (no title attached on this source)
-            InlineMentionCandidate(kind: .person, canonicalValue: "Jonas Gahr Støre", sourcePriority: 0, sourceLabel: "On photo", originalOrder: 0),
+            InlineMentionCandidate(kind: .person, canonicalValue: "Jonas Gahr Støre", sourcePriority: 0, sourceLabel: "In photo", originalOrder: 0),
             // Structured people carries title & synonym for Jonas, plus another person whose title starts with "st"
             InlineMentionCandidate(kind: .person, canonicalValue: "Jonas Gahr Støre", title: "statsminister", synonyms: ["Store"], sourcePriority: 2, sourceLabel: "Structured", originalOrder: 1),
             InlineMentionCandidate(kind: .person, canonicalValue: "Ola Nordmann", title: "statssekretær", sourcePriority: 2, sourceLabel: "Structured", originalOrder: 2),
@@ -45,7 +46,7 @@ struct InlineMentionServiceTests {
         // Query "st": full-name prefix ("Stian Hansen") and word-prefix ("Jonas Gahr Støre") MUST come before title-only ("Ola Nordmann").
         let stResults = InlineMentionService.rank(kind: .person, query: "st", candidates: candidates)
         #expect(stResults.map(\.canonicalValue) == ["Stian Hansen", "Jonas Gahr Støre", "Ola Nordmann"])
-        #expect(stResults[1].sourceLabel == "On photo")
+        #expect(stResults[1].sourceLabel == "In photo")
         #expect(stResults[1].title == "statsminister")
         #expect(!stResults[1].matchedByTitle)
         #expect(stResults[2].matchedByTitle)
@@ -64,11 +65,11 @@ struct InlineMentionServiceTests {
 
         let memory = InlineMentionMemoryStore(store: defaults)
         let candidates = [
-            InlineMentionCandidate(kind: .person, canonicalValue: "Jonas Gahr Støre", title: "statsminister", sourcePriority: 0, sourceLabel: "On photo", originalOrder: 0),
+            InlineMentionCandidate(kind: .person, canonicalValue: "Jonas Gahr Støre", title: "statsminister", sourcePriority: 0, sourceLabel: "In photo", originalOrder: 0),
             InlineMentionCandidate(kind: .person, canonicalValue: "Jørgen Oksvold", title: "innsatsleder", sourcePriority: 2, sourceLabel: "Structured", originalOrder: 1),
         ]
 
-        // Before memory: Jonas wins via sourcePriority ("On photo" < "Structured")
+        // Before memory: Jonas wins via sourcePriority ("In photo" < "Structured")
         let before = InlineMentionService.rank(kind: .person, query: "j", candidates: candidates, memoryScores: memory.scores(for: .person, query: "j"))
         #expect(before.map(\.canonicalValue) == ["Jonas Gahr Støre", "Jørgen Oksvold"])
 
@@ -240,7 +241,7 @@ struct InlineMentionServiceTests {
                 kind: .person,
                 canonicalValue: "Jonas Gahr Støre",
                 sourcePriority: 0,
-                sourceLabel: "On photo",
+                sourceLabel: "In photo",
                 originalOrder: 0
             ),
             InlineMentionCandidate(
@@ -448,5 +449,220 @@ struct InlineMentionServiceTests {
         } else {
             Issue.record("Expected .matches for matching query against populated list")
         }
+    }
+
+    @Test("@<number> matches prioritized slot numbers with exact match first and numeric prefix ordering")
+    func numericSlotCodesRankExactFirstThenNumerically() {
+        let names = (1...12).map { "Person \($0)" }
+        let candidates = names.enumerated().map { index, name in
+            InlineMentionCandidate(
+                kind: .person,
+                canonicalValue: name,
+                shortcutCodes: ["\(index + 1)"],
+                slotBadge: "\(index + 1)",
+                sourcePriority: 2,
+                sourceLabel: "Mission",
+                originalOrder: index
+            )
+        }
+
+        let matchesForOne = InlineMentionService.rank(kind: .person, query: "1", candidates: candidates, limit: 8)
+        #expect(matchesForOne.map(\.canonicalValue) == ["Person 1", "Person 10", "Person 11", "Person 12"])
+        #expect(matchesForOne[0].matchedByCode == true)
+        #expect(matchesForOne[0].slotBadge == "1")
+
+        let matchesForTwelve = InlineMentionService.rank(kind: .person, query: "12", candidates: candidates, limit: 8)
+        #expect(matchesForTwelve.map(\.canonicalValue) == ["Person 12"])
+    }
+
+    @Test("Confirmed face mentions support @f1/@f2, @lr, and @all without crowding @a name prefix")
+    func confirmedFaceMentionsAndLeftToRightMacros() {
+        let people = [
+            CaptionConfirmedPerson(id: UUID(), name: "Anders Bakke", normalizedFaceRect: CGRect(x: 0.1, y: 0.2, width: 0.1, height: 0.1)),
+            CaptionConfirmedPerson(id: UUID(), name: "Kari Hansen", normalizedFaceRect: CGRect(x: 0.5, y: 0.2, width: 0.1, height: 0.1)),
+            CaptionConfirmedPerson(id: UUID(), name: "Per Olsen", normalizedFaceRect: CGRect(x: 0.8, y: 0.2, width: 0.1, height: 0.1)),
+        ]
+
+        #expect(
+            CaptionConfirmedPersonFormatter.format(people: people, style: .init(language: .bokmal), includeDirectionPrefix: true)
+            == "Fra venstre: Anders Bakke, Kari Hansen og Per Olsen"
+        )
+        #expect(
+            CaptionConfirmedPersonFormatter.format(people: people, style: .init(language: .nynorsk), includeDirectionPrefix: true)
+            == "Frå venstre: Anders Bakke, Kari Hansen og Per Olsen"
+        )
+        #expect(
+            CaptionConfirmedPersonFormatter.format(people: people, style: .init(language: .english), includeDirectionPrefix: true)
+            == "From left: Anders Bakke, Kari Hansen and Per Olsen"
+        )
+        #expect(
+            CaptionConfirmedPersonFormatter.format(people: people, style: .init(language: .bokmal), includeDirectionPrefix: false)
+            == "Anders Bakke, Kari Hansen og Per Olsen"
+        )
+        #expect(
+            CaptionConfirmedPersonFormatter.format(people: [people[0]], style: .init(language: .bokmal), includeDirectionPrefix: true)
+            == "Anders Bakke"
+        )
+
+        let swedish = CaptionNameListStyle(
+            language: .english, customDirectionPhrase: " Från vänster: ", customConjunction: "och")
+        #expect(
+            CaptionConfirmedPersonFormatter.format(people: people, style: swedish, includeDirectionPrefix: true)
+                == "Från vänster: Anders Bakke, Kari Hansen och Per Olsen"
+        )
+        #expect(CaptionNameListStyle(language: .bokmal, customDirectionPhrase: "  ", customConjunction: "")
+            == CaptionNameListStyle(language: .bokmal), "empty fields follow the language")
+
+        let uniqueNames = CaptionConfirmedPersonFormatter.uniqueLeftToRightNames(from: people)
+        let candidates: [InlineMentionCandidate] = [
+            InlineMentionCandidate(kind: .person, canonicalValue: "Anders Bakke", shortcutCodes: ["f1"], slotBadge: "F1", sourcePriority: 0, sourceLabel: "Face · L→R", originalOrder: 0),
+            InlineMentionCandidate(kind: .person, canonicalValue: "Kari Hansen", shortcutCodes: ["f2"], slotBadge: "F2", sourcePriority: 0, sourceLabel: "Face · L→R", originalOrder: 1),
+            InlineMentionCandidate(kind: .person, canonicalValue: "Per Olsen", shortcutCodes: ["f3"], slotBadge: "F3", sourcePriority: 0, sourceLabel: "Face · L→R", originalOrder: 2),
+            InlineMentionCandidate(
+                kind: .person,
+                canonicalValue: "Fra venstre: Anders Bakke, Kari Hansen og Per Olsen",
+                shortcutCodes: ["lr"],
+                slotBadge: "L→R",
+                metadataPersonNames: uniqueNames,
+                isCodeTriggeredOnly: true,
+                sourcePriority: 0,
+                sourceLabel: "3 faces",
+                originalOrder: 3
+            ),
+            InlineMentionCandidate(
+                kind: .person,
+                canonicalValue: "Anders Bakke, Kari Hansen og Per Olsen",
+                shortcutCodes: ["all"],
+                slotBadge: "All",
+                metadataPersonNames: uniqueNames,
+                isCodeTriggeredOnly: true,
+                sourcePriority: 0,
+                sourceLabel: "3 faces",
+                originalOrder: 4
+            ),
+        ]
+
+        // Empty `@` surfaces individual confirmed faces first, hiding code-only macros (`@lr` / `@all`).
+        let emptyMatches = InlineMentionService.rank(kind: .person, query: "", candidates: candidates)
+        #expect(emptyMatches.map(\.canonicalValue) == ["Anders Bakke", "Kari Hansen", "Per Olsen"])
+
+        // `@f2` picks face #2; `@f` lists faces 1, 2, 3 in order.
+        #expect(InlineMentionService.rank(kind: .person, query: "f2", candidates: candidates).first?.canonicalValue == "Kari Hansen")
+        #expect(InlineMentionService.rank(kind: .person, query: "f", candidates: candidates).map(\.canonicalValue) == ["Anders Bakke", "Kari Hansen", "Per Olsen"])
+
+        // `@a` keeps "Anders Bakke" first so `@all` doesn't hijack single-letter name typing,
+        // while exact `@all` and `@lr` jump directly to #1 with all names for Person Shown tagging.
+        #expect(InlineMentionService.rank(kind: .person, query: "a", candidates: candidates).first?.canonicalValue == "Anders Bakke")
+
+        let allMatch = InlineMentionService.rank(kind: .person, query: "all", candidates: candidates).first
+        #expect(allMatch?.canonicalValue == "Anders Bakke, Kari Hansen og Per Olsen")
+        #expect(allMatch?.metadataPersonNames == uniqueNames)
+
+        let lrMatch = InlineMentionService.rank(kind: .person, query: "lr", candidates: candidates).first
+        #expect(lrMatch?.canonicalValue == "Fra venstre: Anders Bakke, Kari Hansen og Per Olsen")
+        #expect(lrMatch?.metadataPersonNames == uniqueNames)
+        #expect(lrMatch?.insertionText(for: .enter) == "Fra venstre: Anders Bakke, Kari Hansen og Per Olsen")
+    }
+
+    @Test("Everyone in the photo is offered as one row, with or without confirmed faces")
+    func everyoneInPhoto() throws {
+        func row(_ faces: [String], _ shown: [String]) -> InlineMentionCandidate? {
+            InlineMentionService.everyoneInPhotoCandidate(
+                faceNames: faces, personShown: shown, style: .init(language: .bokmal), originalOrder: 50)
+        }
+        #expect(row([], []) == nil)
+        #expect(row([], ["Kari Dale"]) == nil)
+        // Without faces, Person Shown is enough.
+        let shown = try #require(row([], ["Ingvild Bakkerud", "Kari Dale", "Stine Skogrand"]))
+        #expect(shown.canonicalValue == "Ingvild Bakkerud, Kari Dale og Stine Skogrand")
+        #expect(shown.sourceLabel == "3 in photo")
+        // Faces first in their left-to-right order, then the rest, each once.
+        #expect(row(["Kari Dale", "Nora Mørk"], ["Ingvild Bakkerud", "kari dale"])?.metadataPersonNames
+            == ["Kari Dale", "Nora Mørk", "Ingvild Bakkerud"])
+
+        func people(_ count: Int) -> [InlineMentionCandidate] {
+            (0..<count).map { InlineMentionCandidate(kind: .person, canonicalValue: "Person \($0)", sourcePriority: 1,
+                                                     sourceLabel: "In photo", originalOrder: $0) }
+        }
+        let mission = InlineMentionCandidate(kind: .person, canonicalValue: "Mission", sourcePriority: 2,
+                                             sourceLabel: "Mission", originalOrder: 60)
+        // Listed after the individual people, and never pushed out by many of them.
+        #expect(InlineMentionService.rank(kind: .person, query: "", candidates: people(2) + [shown, mission])
+            .map(\.canonicalValue) == ["Person 0", "Person 1", shown.canonicalValue, "Mission"])
+        let crowded = InlineMentionService.rank(kind: .person, query: "", candidates: people(12) + [shown])
+        #expect(crowded.count == 8)
+        #expect(crowded.last?.canonicalValue == shown.canonicalValue)
+        // Typing a name finds that person, not the whole group.
+        #expect(InlineMentionService.rank(kind: .person, query: "ingvild", candidates: [shown]).isEmpty)
+        #expect(InlineMentionService.rank(kind: .person, query: "all", candidates: people(2) + [shown])
+            .first?.canonicalValue == shown.canonicalValue)
+    }
+
+    @Test("Team custom tagging key sanitization, MatchRoster tags, and FolderPrioritizedPeopleMerger slots")
+    func teamTaggingKeyAndPrioritizedSlots() {
+        #expect(Team.sanitizedTaggingKey("VG") == "vg")
+        #expect(Team.sanitizedTaggingKey(" rbk ") == "rbk")
+        #expect(Team.sanitizedTaggingKey("v") == nil) // 1 letter rejected to avoid h/a/f overlap
+        #expect(Team.sanitizedTaggingKey("a1-b2-c3-d4-e5") == "abcd")
+
+        let homeTeam = Team(
+            name: "Vålerenga",
+            primaryColor: TeamKitColor(r: 0.1, g: 0.2, b: 0.8),
+            sport: .football,
+            taggingKey: "VG",
+            roster: [
+                RosterPlayer(number: 7, playerName: "Henrik Bjørdal"),
+                RosterPlayer(number: 10, playerName: "Petter Strand"),
+            ]
+        )
+        let awayTeam = Team(
+            name: "Brann",
+            primaryColor: TeamKitColor(r: 0.8, g: 0.1, b: 0.1),
+            sport: .football,
+            taggingKey: nil,
+            roster: [
+                RosterPlayer(number: 9, playerName: "Bård Finne"),
+            ]
+        )
+
+        #expect(TeamLibraryBundle.sanitizedForSharing(homeTeam).effectiveTaggingKey == "vg")
+
+        let roster = MatchRoster(
+            folderURL: URL(fileURLWithPath: "/tmp/match"),
+            homeTeamID: homeTeam.id,
+            awayTeamID: awayTeam.id,
+            homeTeamSnapshot: homeTeam,
+            awayTeamSnapshot: awayTeam,
+            mode: .team
+        )
+
+        let homeTags = roster.mentionTags(forNumber: 7, side: .home)
+        #expect(homeTags.primary == "vg7")
+        #expect(homeTags.allCodes == ["vg7", "h7"])
+
+        let awayTags = roster.mentionTags(forNumber: 9, side: .away)
+        #expect(awayTags.primary == "a9")
+        #expect(awayTags.allCodes == ["a9"])
+
+        // When a Mission person is also on the Match Roster, their Mission slot stays #1 and inherits jersey codes.
+        let slots = FolderPrioritizedPeopleMerger.slots(
+            missionPeople: [MissionPerson(name: "Henrik Bjørdal")],
+            matchRoster: roster
+        )
+        #expect(slots.count == 3)
+        #expect(slots[0].slotNumber == 1)
+        #expect(slots[0].person.name == "Henrik Bjørdal")
+        #expect(slots[0].rosterTag == "vg7")
+        #expect(slots[0].shortcutCodes == ["1", "vg7", "h7"])
+        #expect(slots[1].slotNumber == 2)
+        #expect(slots[1].shortcutCodes == ["2", "vg10", "h10"])
+        #expect(slots[2].slotNumber == 3)
+        #expect(slots[2].shortcutCodes == ["3", "a9"])
+
+        // Person Shown / Face Group typeahead resolves slot numbers and jersey tags (with or without `@`).
+        let prioritized = slots.map { ($0.person.name, Optional($0.slotBadge), $0.shortcutCodes) }
+        #expect(ApprovedListService.prioritizedSuggestions(prefix: "@vg7", prioritizedWithCodes: prioritized, other: []).first?.canonical == "Henrik Bjørdal")
+        #expect(ApprovedListService.prioritizedSuggestions(prefix: "h10", prioritizedWithCodes: prioritized, other: []).first?.canonical == "Petter Strand")
+        #expect(ApprovedListService.prioritizedSuggestions(prefix: "3", prioritizedWithCodes: prioritized, other: []).first?.canonical == "Bård Finne")
     }
 }

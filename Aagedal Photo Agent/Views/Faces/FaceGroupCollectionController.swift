@@ -39,6 +39,7 @@ final class FaceGroupCollectionController: NSViewController, NSCollectionViewDel
     private struct GroupState: Equatable {
         let name: String?
         let faceCount: Int
+        let numberIDs: [UUID]
         let representativeFaceID: UUID
     }
 
@@ -175,6 +176,7 @@ final class FaceGroupCollectionController: NSViewController, NSCollectionViewDel
                     _ = viewModel.sortedGroups
                     _ = viewModel.faceData
                     _ = viewModel.sortMode
+                    _ = viewModel.matchDoubts
                 }
                 guard !Task.isCancelled, let self, !self.isTornDown else { return }
                 self.applyDataUpdate()
@@ -224,7 +226,9 @@ final class FaceGroupCollectionController: NSViewController, NSCollectionViewDel
         withObservationTracking {
             _ = self.selectionState.selectedFaceIDs
             _ = self.selectionState.focusedFaceID
+            _ = self.selectionState.selectedNumberID
             _ = self.selectionState.draggedFaceIDs
+            _ = self.selectionState.keyboardArea
         } onChange: { [weak self] in
             DispatchQueue.main.async {
                 guard let self, !self.isTornDown else { return }
@@ -277,7 +281,7 @@ final class FaceGroupCollectionController: NSViewController, NSCollectionViewDel
         let newStates = Dictionary(uniqueKeysWithValues: groups.map { g in
             // Use the VISIBLE face count (after the live sharpness filter) so cards reconfigure
             // when the slider hides/shows faces, not just when the underlying group changes.
-            (g.id, GroupState(name: g.name, faceCount: viewModel.faces(in: g).count, representativeFaceID: g.representativeFaceID))
+            (g.id, GroupState(name: g.name, faceCount: viewModel.faces(in: g).count, numberIDs: viewModel.confirmedNumbers(in: g).map(\.id), representativeFaceID: g.representativeFaceID))
         })
 
         // Find changed groups (property changes requiring reconfigure).
@@ -298,7 +302,8 @@ final class FaceGroupCollectionController: NSViewController, NSCollectionViewDel
             if let old = lastGroupStates[group.id],
                old != newStates[group.id] {
                 if let activeCard = editingCardsByGroupID[group.id] {
-                    if old.faceCount != newStates[group.id]?.faceCount {
+                    if old.faceCount != newStates[group.id]?.faceCount
+                        || old.numberIDs.count != newStates[group.id]?.numberIDs.count {
                         inPlaceHeightChanged = true
                     }
                     var cardCallbacks = self.callbacks
@@ -338,6 +343,11 @@ final class FaceGroupCollectionController: NSViewController, NSCollectionViewDel
 
         lastSnapshotGroupIDs = newGroupIDs
         lastGroupStates = newStates
+
+        // Markers arrive after the cards; update them in place so nothing reloads or flickers.
+        for item in collectionView.visibleItems() {
+            (item as? FaceGroupCardItem)?.cardView.refreshMatchDoubts()
+        }
     }
 
     // MARK: - Waterfall Layout Sizing
@@ -348,7 +358,9 @@ final class FaceGroupCollectionController: NSViewController, NSCollectionViewDel
             return 120
         }
         let isUnmatched = groupID == FaceRecognitionViewModel.unmatchedGroupID
-        let faceCount = viewModel.group(byID: groupID).map { viewModel.faces(in: $0).count } ?? 0
+        let faceCount = viewModel.group(byID: groupID).map {
+            viewModel.faces(in: $0).count + viewModel.confirmedNumbers(in: $0).count
+        } ?? 0
         // Unmatched group is always expanded.
         let isExpanded = isUnmatched || expandedGroupIDs.contains(groupID)
         return FaceGroupCardView.computeHeight(
@@ -401,13 +413,14 @@ final class FaceGroupCollectionController: NSViewController, NSCollectionViewDel
     // MARK: - Keyboard Navigation
 
     func navigateFace(direction: NavigationDirection, shift: Bool) {
-        let allFaces = allVisibleFaceIDs()
+        // Shift extends a selection of faces; plain arrows also step through number tiles.
+        let allFaces = shift ? allVisibleTiles().filter { !$0.isNumber }.map(\.id) : allVisibleTiles().map(\.id)
         guard !allFaces.isEmpty else { return }
 
         let fallbackFaceID = allFaces[0]
-        let currentFocusID = selectionState.focusedFaceID ?? selectionState.selectedFaceIDs.first ?? fallbackFaceID
+        let currentFocusID = selectionState.selectedNumberID ?? selectionState.focusedFaceID ?? selectionState.selectedFaceIDs.first ?? fallbackFaceID
         guard let currentIndex = allFaces.firstIndex(of: currentFocusID) else {
-            selectionState.selectFace(fallbackFaceID)
+            selectTile(fallbackFaceID)
             collectionView.refreshVisibleSelections()
             return
         }
@@ -426,7 +439,7 @@ final class FaceGroupCollectionController: NSViewController, NSCollectionViewDel
         if shift {
             selectionState.extendSelection(to: newFaceID, allFaces: allFaces)
         } else {
-            selectionState.selectFace(newFaceID)
+            selectTile(newFaceID)
         }
 
         // Update thumbnail replacement selection
@@ -438,17 +451,44 @@ final class FaceGroupCollectionController: NSViewController, NSCollectionViewDel
         scrollToFace(newFaceID)
     }
 
+    private func selectTile(_ id: UUID) {
+        if viewModel.face(byID: id) != nil {
+            selectionState.selectFace(id)
+        } else {
+            selectionState.selectNumber(id)
+        }
+    }
+
+    /// The selected number tile and the group card showing it.
+    private var selectedNumber: (number: NumberDetection, groupID: UUID)? {
+        guard let id = selectionState.selectedNumberID else { return nil }
+        for group in viewModel.sortedGroups {
+            if let number = viewModel.confirmedNumbers(in: group).first(where: { $0.id == id }) {
+                return (number, group.id)
+            }
+        }
+        return nil
+    }
+
     func openFullscreenForSelectedFace() {
+        if let selectedNumber {
+            callbacks.onOpenFullScreen?(selectedNumber.number.imageURL, selectedNumber.number.id)
+            return
+        }
         guard let faceID = selectionState.previewTargetFaceID,
               let face = viewModel.face(byID: faceID) else { return }
         callbacks.onOpenFullScreen?(face.imageURL, faceID)
     }
 
     func deleteSelectedFaces() {
+        if let selectedNumber {
+            // Same as "Remove" in its menu: the number leaves the group, no face data is deleted.
+            viewModel.rejectNumberClaim(selectedNumber.number.id)
+            selectionState.selectNumber(nil)
+            return
+        }
         guard !selectionState.selectedFaceIDs.isEmpty else { return }
-        viewModel.deleteFaces(selectionState.selectedFaceIDs)
-        selectionState.selectedFaceIDs.removeAll()
-        selectionState.focusedFaceID = nil
+        selectionState.isConfirmingFaceDeletion = true
     }
 
     func createGroupFromSelection() {
@@ -458,24 +498,85 @@ final class FaceGroupCollectionController: NSViewController, NSCollectionViewDel
         selectionState.focusedFaceID = nil
     }
 
+    /// Starts inline name editing on the group owning the currently focused face.
+    @discardableResult
+    func beginEditingFocusedGroupName() -> Bool {
+        let focusedGroupID = selectedNumber?.groupID
+            ?? selectionState.previewTargetFaceID.flatMap { viewModel.face(byID: $0)?.groupID }
+        guard let groupID = focusedGroupID,
+              groupID != FaceRecognitionViewModel.unmatchedGroupID,
+              let index = lastSnapshotGroupIDs.firstIndex(of: groupID) else { return false }
+        let indexPath = IndexPath(item: index, section: 0)
+        collectionView.scrollToItems(at: [indexPath], scrollPosition: .centeredVertically)
+        if let cardItem = collectionView.item(at: indexPath) as? FaceGroupCardItem {
+            cardItem.cardView.beginNameEditing()
+            return true
+        }
+        return false
+    }
+
+    /// Assigns the 1-based Folder Priority slot (`1`–`9`) to the currently focused *unnamed* group,
+    /// then advances selection to the next unnamed group for rapid mouse-less triage.
+    @discardableResult
+    func assignPrioritySlotToFocusedUnnamedGroup(_ oneBasedSlot: Int) -> Bool {
+        let slots = viewModel.prioritizedPeopleSlots
+        guard oneBasedSlot >= 1, oneBasedSlot <= slots.count else { return false }
+        guard let faceID = selectionState.previewTargetFaceID,
+              let face = viewModel.face(byID: faceID),
+              let groupID = face.groupID,
+              groupID != FaceRecognitionViewModel.unmatchedGroupID,
+              let group = viewModel.group(byID: groupID) else { return false }
+        let existingName = group.name?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        guard existingName.isEmpty else { return false }
+
+        let nextUnnamedGroupID = nextUnnamedGroup(after: groupID)
+        let targetName = slots[oneBasedSlot - 1].person.name
+        viewModel.nameGroup(groupID, name: targetName)
+
+        if let nextUnnamedGroupID {
+            DispatchQueue.main.async { [weak self] in
+                self?.scrollToGroup(nextUnnamedGroupID)
+            }
+        }
+        return true
+    }
+
+    private func nextUnnamedGroup(after groupID: UUID) -> UUID? {
+        let groups = viewModel.sortedGroups.filter { $0.id != FaceRecognitionViewModel.unmatchedGroupID }
+        let unnamed = groups.filter { ($0.name?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "").isEmpty }
+        guard let currentIndex = unnamed.firstIndex(where: { $0.id == groupID }) else {
+            return unnamed.first?.id
+        }
+        if currentIndex + 1 < unnamed.count {
+            return unnamed[currentIndex + 1].id
+        }
+        if currentIndex > 0 {
+            return unnamed[0].id
+        }
+        return nil
+    }
+
     // MARK: - Helpers
 
-    private func allVisibleFaceIDs() -> [UUID] {
-        var faceIDs: [UUID] = []
+    /// Every tile on screen or scrolled off it, in card order: a card's faces, then its numbers.
+    private func allVisibleTiles() -> [(id: UUID, isNumber: Bool)] {
+        var tiles: [(id: UUID, isNumber: Bool)] = []
         for group in viewModel.sortedGroups {
             let faces = viewModel.faces(in: group)
             let isUnmatched = group.id == FaceRecognitionViewModel.unmatchedGroupID
             let isExpanded = isUnmatched || expandedGroupIDs.contains(group.id)
             let visibleFaces = isExpanded ? faces : Array(faces.prefix(maxVisibleFaces))
-            faceIDs.append(contentsOf: visibleFaces.map(\.id))
+            tiles += visibleFaces.map { ($0.id, false) }
+            let numbers = viewModel.confirmedNumbers(in: group)
+            let visibleNumbers = isExpanded ? numbers : Array(numbers.prefix(max(0, maxVisibleFaces - visibleFaces.count)))
+            tiles += visibleNumbers.map { ($0.id, true) }
         }
-        return faceIDs
+        return tiles
     }
 
     private func scrollToFace(_ faceID: UUID) {
         // Find which group contains this face and scroll to that item
-        guard let face = viewModel.face(byID: faceID),
-              let groupID = face.groupID,
+        guard let groupID = viewModel.face(byID: faceID)?.groupID ?? selectedNumber?.groupID,
               let index = lastSnapshotGroupIDs.firstIndex(of: groupID) else { return }
         let indexPath = IndexPath(item: index, section: 0)
         collectionView.scrollToItems(at: [indexPath], scrollPosition: .centeredVertically)

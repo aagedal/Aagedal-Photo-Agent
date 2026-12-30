@@ -111,8 +111,8 @@ archive. Cancelling is cooperative; an already saved draft is verified rather th
 Physical metadata publication remains a separate normal-editor action.
 
 Team creation has a separate, default-off **Allow team creation** setting. When enabled together
-with local automation, `create_team` can add team names, kit colours and numbered player rosters
-to the local Teams library without photo-folder grants. With Teams iCloud sync on, the helper stores
+with local automation, `create_team` can add team names, kit colours, numbered player rosters
+and coach or staff names and roles to the local Teams library without photo-folder grants. With Teams iCloud sync on, the helper stores
 proposals and review decisions locally under `Automation/TeamImports` in Photo Agent’s Application
 Support folder. They remain there for retry tracking. Only clicking Add Team in the app’s Teams →
 Review Imports screen writes the reviewed roster to the selected library, which may sync via iCloud.

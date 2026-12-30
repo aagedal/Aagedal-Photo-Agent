@@ -36,28 +36,24 @@ final class FaceGroupCollectionView: NSCollectionView {
     override var acceptsFirstResponder: Bool { true }
 
     override func becomeFirstResponder() -> Bool {
-        super.becomeFirstResponder()
+        let accepted = super.becomeFirstResponder()
+        if accepted { controller?.selectionState.keyboardAreaDidChange(.faces, isActive: true) }
+        return accepted
     }
 
     override func resignFirstResponder() -> Bool {
-        super.resignFirstResponder()
+        let accepted = super.resignFirstResponder()
+        if accepted { controller?.selectionState.keyboardAreaDidChange(.faces, isActive: false) }
+        return accepted
     }
 
     // MARK: - Immediate Selection Refresh
 
     func refreshVisibleSelections() {
         guard let controller else { return }
-        let selectedIDs = controller.selectionState.selectedFaceIDs
-        let focusedID = controller.selectionState.focusedFaceID
-        let draggedIDs = controller.selectionState.draggedFaceIDs
-
         for item in visibleItems() {
             if let cardItem = item as? FaceGroupCardItem {
-                cardItem.cardView.updateFaceVisuals(
-                    selectedIDs: selectedIDs,
-                    focusedID: focusedID,
-                    draggedIDs: draggedIDs
-                )
+                cardItem.cardView.updateFaceVisuals(controller.selectionState)
             }
         }
     }
@@ -78,6 +74,7 @@ final class FaceGroupCollectionView: NSCollectionView {
 
         let shift = event.modifierFlags.contains(.shift)
         let cmd = event.modifierFlags.contains(.command)
+        let bareModifiers = event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty
 
         switch Int(event.keyCode) {
         case 123: // Left
@@ -90,6 +87,11 @@ final class FaceGroupCollectionView: NSCollectionView {
             controller.navigateFace(direction: .up, shift: shift)
         case 49: // Space
             controller.openFullscreenForSelectedFace()
+        case 36, 76: // Return / Enter
+            if bareModifiers && controller.beginEditingFocusedGroupName() {
+                return
+            }
+            super.keyDown(with: event)
         case 51, 117: // Delete / Forward Delete
             controller.deleteSelectedFaces()
         case 5: // G key
@@ -99,6 +101,15 @@ final class FaceGroupCollectionView: NSCollectionView {
                 super.keyDown(with: event)
             }
         default:
+            if bareModifiers,
+               !event.isARepeat,
+               let chars = event.charactersIgnoringModifiers,
+               chars.count == 1,
+               let digit = Int(chars),
+               (1...9).contains(digit),
+               controller.assignPrioritySlotToFocusedUnnamedGroup(digit) {
+                return
+            }
             super.keyDown(with: event)
         }
     }
@@ -115,18 +126,46 @@ final class FaceGroupCollectionView: NSCollectionView {
 
         let draggingItem = NSDraggingItem(pasteboardWriter: pasteboardItem)
 
-        // Use face thumbnail as drag image if available
+        // Center the 64×64 drag preview on the cursor in FaceGroupCollectionView coordinates.
         let iconSize = NSSize(width: 64, height: 64)
+        let cursorPoint = convert(event.locationInWindow, from: nil)
+        let dragFrame = NSRect(
+            x: cursorPoint.x - iconSize.width / 2,
+            y: cursorPoint.y - iconSize.height / 2,
+            width: iconSize.width,
+            height: iconSize.height
+        )
         if let firstID = faceIDs.first,
            let thumb = viewModel.thumbnailImage(for: firstID)?.copy() as? NSImage {
             thumb.size = iconSize
-            draggingItem.setDraggingFrame(NSRect(origin: .zero, size: iconSize), contents: thumb)
+            draggingItem.setDraggingFrame(dragFrame, contents: thumb)
         } else {
             let placeholder = NSImage(systemSymbolName: "person.fill", accessibilityDescription: nil) ?? NSImage()
             placeholder.size = iconSize
-            draggingItem.setDraggingFrame(NSRect(origin: .zero, size: iconSize), contents: placeholder)
+            draggingItem.setDraggingFrame(dragFrame, contents: placeholder)
         }
 
+        beginDraggingSession(with: [draggingItem], event: event, source: self)
+    }
+
+    // MARK: - Number Drag
+
+    /// Drag a confirmed jersey number onto another person's group to reassign it.
+    func beginNumberDrag(detectionID: UUID, image: NSImage?, event: NSEvent) {
+        draggedFaceIDs = []
+        draggedGroupID = nil
+
+        let pasteboardItem = NSPasteboardItem()
+        pasteboardItem.setString("number:\(detectionID.uuidString)", forType: .string)
+        let draggingItem = NSDraggingItem(pasteboardWriter: pasteboardItem)
+        let iconSize = NSSize(width: 64, height: 64)
+        let cursorPoint = convert(event.locationInWindow, from: nil)
+        let icon = image ?? NSImage(systemSymbolName: "number", accessibilityDescription: nil) ?? NSImage()
+        icon.size = iconSize
+        draggingItem.setDraggingFrame(
+            NSRect(x: cursorPoint.x - 32, y: cursorPoint.y - 32, width: 64, height: 64),
+            contents: icon
+        )
         beginDraggingSession(with: [draggingItem], event: event, source: self)
     }
 
@@ -142,9 +181,16 @@ final class FaceGroupCollectionView: NSCollectionView {
 
         let draggingItem = NSDraggingItem(pasteboardWriter: pasteboardItem)
         let iconSize = NSSize(width: 64, height: 64)
+        let cursorPoint = convert(event.locationInWindow, from: nil)
+        let dragFrame = NSRect(
+            x: cursorPoint.x - iconSize.width / 2,
+            y: cursorPoint.y - iconSize.height / 2,
+            width: iconSize.width,
+            height: iconSize.height
+        )
         let icon = NSImage(systemSymbolName: "person.3.fill", accessibilityDescription: nil) ?? NSImage()
         icon.size = iconSize
-        draggingItem.setDraggingFrame(NSRect(origin: .zero, size: iconSize), contents: icon)
+        draggingItem.setDraggingFrame(dragFrame, contents: icon)
 
         beginDraggingSession(with: [draggingItem], event: event, source: self)
     }
@@ -319,6 +365,7 @@ final class FaceGroupCollectionView: NSCollectionView {
         if indexPathForItem(at: location) == nil {
             controller?.selectionState.selectedFaceIDs.removeAll()
             controller?.selectionState.focusedFaceID = nil
+            controller?.selectionState.selectNumber(nil)
             refreshVisibleSelections()
         }
         // Don't call super — let card views handle their own mouse events

@@ -61,6 +61,8 @@ final class PreferencesSyncService {
         UserDefaultsKeys.multiSelectPersonShownMode,
         UserDefaultsKeys.addJobIdToKeywords,
         UserDefaultsKeys.variableListSeparators,
+        UserDefaultsKeys.captionDirectionPhrase,
+        UserDefaultsKeys.captionNameConjunction,
         UserDefaultsKeys.variableAffixRules,
         UserDefaultsKeys.structuredPersonShownCategoriesAsKeywords,
         UserDefaultsKeys.hiddenIPTCMetadataFields,

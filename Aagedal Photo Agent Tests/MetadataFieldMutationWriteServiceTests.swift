@@ -326,6 +326,28 @@ struct MetadataFieldMutationWriteServiceTests {
         #expect(result.installedSidecar?.pendingChanges == true)
     }
 
+    @Test("Names listed twice in the photo are saved once", arguments: [
+        MetadataPhysicalFieldMutation.addPersons(["Kari"]), .addPersons(["Nora"]),
+        .replacePersons([.init(old: "Ola", new: "Nora", keepsOld: false)]),
+    ])
+    func duplicateNamesInPhoto(mutation: MetadataPhysicalFieldMutation) async throws {
+        let (folder, image, _) = try await fixture()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        var physical = try ImageMetadata.read(from: image)
+        if physical.xmp == nil { physical.xmp = XMPData() }
+        physical.xmp?.setValue(.array(["Kari", "Kari", "Ola"]), namespace: XMPNamespace.iptcExt, property: "PersonInImage")
+        try physical.write(to: image)
+        try #require(try ImageMetadata.read(from: image).xmp?.personInImage == ["Kari", "Kari", "Ola"])
+
+        let result = await worker().write(request(image, mutation: mutation))
+        #expect(result.failure == nil)
+        #expect(result.completed)
+        #expect(result.installedSidecar?.pendingChanges == false)
+        let expected = mutation.persons(applyingTo: ["Kari", "Ola"])
+        #expect(try ImageMetadata.read(from: image).xmp?.personInImage == expected)
+        #expect(result.installedSidecar?.metadata.personShown == expected)
+    }
+
     @Test("Person replacement rewrites only the exact applied name, embedded and in a RAW sidecar")
     func exactPersonReplacement() async throws {
         let (folder, image, embedded) = try await fixture()

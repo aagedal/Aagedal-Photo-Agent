@@ -60,6 +60,10 @@ nonisolated struct NumberDetection: Codable, Identifiable, Sendable {
     /// Team assignment, filled in after colour clustering. `nil` until resolved.
     var teamSide: TeamSide?
 
+    /// A side the photographer picked by hand (side choice or "switch team"). Wins over the
+    /// colour-derived side whenever claims are re-resolved. Optional for backwards compatibility.
+    var manualTeamSide: TeamSide?
+
     /// The detected face this number was attached to, or `nil` for a standalone
     /// (back-turned) detection.
     var associatedFaceID: UUID?
@@ -71,6 +75,10 @@ nonisolated struct NumberDetection: Codable, Identifiable, Sendable {
     /// backwards compatibility with `face_data.json` written before the review
     /// queue existed; `nil` is treated as `.suggested`.
     var claimState: NumberClaimState?
+
+    /// Vision reports only coarse confidences (≈ 0.3 / 0.5 / 1.0), so this is a two-step answer:
+    /// clearly read, or worth checking against the photo.
+    var isUncertainReading: Bool { numberConfidence < 0.75 }
 
     /// The claim state, defaulting un-set (legacy) values to `.suggested`.
     var effectiveClaimState: NumberClaimState { claimState ?? .suggested }

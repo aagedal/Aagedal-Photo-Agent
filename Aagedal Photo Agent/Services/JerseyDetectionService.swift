@@ -56,19 +56,27 @@ nonisolated struct JerseyDetectionService: Sendable {
         // Overlapping tiles at two scales. Vision's text detector is framing-sensitive on
         // isolated digits: empirically (5k sports frames) a 3×3 grid finds chest numbers a
         // 4×4 misses and vice versa, so both run and the merge step deduplicates.
+        let imageWidth = CGFloat(cgImage.width)
+        let imageHeight = CGFloat(cgImage.height)
         for grid in [3, 4] {
             for region in Self.tileRegions(grid: grid) {
                 guard !Task.isCancelled else { break }
                 let pixelRect = CGRect(
-                    x: region.origin.x * CGFloat(cgImage.width),
-                    y: (1 - region.origin.y - region.height) * CGFloat(cgImage.height),
-                    width: region.width * CGFloat(cgImage.width),
-                    height: region.height * CGFloat(cgImage.height)
+                    x: region.origin.x * imageWidth,
+                    y: (1 - region.origin.y - region.height) * imageHeight,
+                    width: region.width * imageWidth,
+                    height: region.height * imageHeight
                 )
-                guard let tile = cgImage.cropping(to: pixelRect.integral) else { continue }
+                guard let (tile, clampedPixelRect) = Self.materializeCrop(from: cgImage, pixelRect: pixelRect) else { continue }
+                let mappedRegion = CGRect(
+                    x: clampedPixelRect.minX / imageWidth,
+                    y: 1 - clampedPixelRect.maxY / imageHeight,
+                    width: clampedPixelRect.width / imageWidth,
+                    height: clampedPixelRect.height / imageHeight
+                )
                 candidates += try await recognizeNumbers(
                     in: tile,
-                    mappedTo: region,
+                    mappedTo: mappedRegion,
                     ocrConfidenceThreshold: ocrConfidenceThreshold
                 )
             }
@@ -156,6 +164,48 @@ nonisolated struct JerseyDetectionService: Sendable {
             }
         }
         return regions
+    }
+
+    /// Clamps `pixelRect` inside `cgImage`'s bounds and copies the tile into a tightly packed
+    /// `CGContext` bitmap. Passing a virtual `CGImage.cropping(to:)` sub-image directly into
+    /// `VNImageRequestHandler` / `CIImage(cgImage:)` can crash inside `SurfaceApplyPlaneBlock`
+    /// (`_platform_memmove`) on bottom/right tiles because the sub-image retains the parent
+    /// image's `bytesPerRow` stride and can read past the end of the parent's mapped raster pages.
+    static func materializeCrop(
+        from cgImage: CGImage,
+        pixelRect: CGRect
+    ) -> (image: CGImage, clampedPixelRect: CGRect)? {
+        let imageBounds = CGRect(x: 0, y: 0, width: cgImage.width, height: cgImage.height)
+        let clamped = pixelRect.integral.intersection(imageBounds)
+        let width = Int(clamped.width)
+        let height = Int(clamped.height)
+        guard !clamped.isNull, width > 0, height > 0 else { return nil }
+        guard let subImage = cgImage.cropping(to: clamped) else { return nil }
+
+        let fallbackSpace = CGColorSpaceCreateDeviceRGB()
+        let preferredSpace = cgImage.colorSpace ?? fallbackSpace
+        guard let context = CGContext(
+            data: nil,
+            width: width,
+            height: height,
+            bitsPerComponent: 8,
+            bytesPerRow: 0,
+            space: preferredSpace,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) ?? CGContext(
+            data: nil,
+            width: width,
+            height: height,
+            bitsPerComponent: 8,
+            bytesPerRow: 0,
+            space: fallbackSpace,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else {
+            return nil
+        }
+        context.draw(subImage, in: CGRect(x: 0, y: 0, width: width, height: height))
+        guard let materialized = context.makeImage() else { return nil }
+        return (materialized, clamped)
     }
 
     /// Merge detections from overlapping passes. Candidates whose boxes coincide (IoU > 0.3

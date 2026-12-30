@@ -35,6 +35,9 @@ struct SettingsView: View {
     @State private var settingsViewModel: SettingsViewModel
     @AppStorage(UserDefaultsKeys.creatorInitials) private var creatorInitials = ""
     @State private var variableAffixRules: [VariableAffixRule] = VariableAffixSettingsStore.loadRules()
+    @AppStorage(UserDefaultsKeys.captionDirectionPhrase) private var captionDirectionPhrase = ""
+    @AppStorage(UserDefaultsKeys.captionNameConjunction) private var captionNameConjunction = ""
+    @AppStorage(UserDefaultsKeys.descriptionAssistantLanguage) private var captionLanguage: DescriptionAssistantLanguage = .systemDefault()
     @State private var variableListSeparators: VariableListSeparatorSettings = VariableListSeparatorSettingsStore.load()
     @State private var ftpViewModel = FTPViewModel()
     @AppStorage(UserDefaultsKeys.ftpAlwaysRenderRAW) private var ftpAlwaysRenderRAW = true
@@ -277,7 +280,7 @@ struct SettingsView: View {
             case .descriptionModels: ["Download models", "Local language model", "GGUF", "MLX folder", "Models Already on This Mac", "Remove Downloaded Model"] + DescriptionAssistantDownloadModel.allCases.map(\.title)
             case .developControls:
                 Self.developSlidersSubtabTerms + (AIMaskEngine.samExperimentEnabled ? Self.developMaskingModelsSubtabTerms : [])
-            case .metadata: ["Multi-Select Behavior", "Visible and required fields", "Write Behavior", "Simple", "Professional", "Custom", "Standard Images", "RAW Images", "XMP sidecars", "C2PA-Protected Images", "Variable Processing", "Initials", "List Variable Separators", "Separator", "Before last item", "Title After", "Conditional Prefixes", "Conditional Suffixes", "Prefix", "Suffix", "Reverse Geocoding", "Place-name language", "Work offline", "Metadata Fields", "Headline minimum length", "Description minimum length", "Reset Layout to Defaults"] + MetadataFieldID.userSelectable.map(\.displayName) + StructuredEditorialSection.allCases.map(\.displayName)
+            case .metadata: ["Multi-Select Behavior", "Visible and required fields", "Write Behavior", "Simple", "Professional", "Custom", "Standard Images", "RAW Images", "XMP sidecars", "C2PA-Protected Images", "Variable Processing", "Initials", "List Variable Separators", "Left-to-Right Names", "From left", "Fra venstre", "Phrase", "Separator", "Before last item", "Title After", "Conditional Prefixes", "Conditional Suffixes", "Prefix", "Suffix", "Reverse Geocoding", "Place-name language", "Work offline", "Metadata Fields", "Headline minimum length", "Description minimum length", "Reset Layout to Defaults"] + MetadataFieldID.userSelectable.map(\.displayName) + StructuredEditorialSection.allCases.map(\.displayName)
             case .keywordLists: Self.structuredKeywordsSubtabTerms + Self.approvedKeywordsSubtabTerms + Self.backupKeywordsSubtabTerms
             case .structuredPersonShown: ["Person Names", "Person Shown", "Title", "Add category names as keywords", "Alternate spellings", "Related keywords", "Import from File", "Export to File", "Clear"]
             case .quickLists: ["Quick Lists", "Metadata autocomplete", "Import / Export"]
@@ -382,6 +385,10 @@ struct SettingsView: View {
             "Prefix",
             "Suffix",
             "List Variable Separators",
+            "Left-to-Right Names",
+            "From left",
+            "Fra venstre",
+            "Phrase",
             "Separator",
             "Before last item",
             "Title After"
@@ -1374,7 +1381,7 @@ struct SettingsView: View {
             }
 
             Section("Sports Tagging (Experimental)") {
-                Text("Face scans skip jersey-number OCR. Use the separate Faces + Jerseys action in the face bar when you need sports tagging. Detected numbers show in the full-screen face overlay (press F): orange beside a face, red for back-turned players.")
+                Text("Face scans skip jersey-number OCR. Turn on the jersey button next to Scan when you need sports tagging; it can also add numbers to faces you have already scanned. Detected numbers show in the full-screen face overlay (press F): orange beside a face, red for back-turned players.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -2151,6 +2158,23 @@ struct SettingsView: View {
                 .onReceive(NotificationCenter.default.publisher(for: PreferencesSyncService.didChangeRemotely)) { _ in
                     variableListSeparators = VariableListSeparatorSettingsStore.load()
                 }
+            }
+
+            Section("Left-to-Right Names") {
+                let standard = CaptionNameListStyle(language: captionLanguage)
+                let style = CaptionNameListStyle(
+                    language: captionLanguage,
+                    customDirectionPhrase: captionDirectionPhrase,
+                    customConjunction: captionNameConjunction
+                )
+                TextField("Phrase", text: $captionDirectionPhrase, prompt: Text(standard.directionPhrase))
+                TextField("Before last name", text: $captionNameConjunction, prompt: Text(standard.conjunction))
+                LabeledContent("Example") {
+                    Text("\(style.directionPhrase) Kari Hansen, Per Olsen \(style.conjunction) Anders Bakke")
+                }
+                Text("Used when you type @lr in a caption and by the Description Assistant. Leave the fields empty to follow the assistant's caption language, now \(captionLanguage.rawValue).")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
 
             Section("Conditional Prefixes & Suffixes") {

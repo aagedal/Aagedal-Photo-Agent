@@ -191,27 +191,17 @@ final class BrowserViewModel {
     @ObservationIgnored private var missionContextLoadTask: Task<Void, Never>?
 
     /// Prioritized people for this folder: explicit mission people first, then Match/Event
-    /// Roster players, deduplicated case- and diacritic-insensitively.
+    /// Roster players, deduplicated case- and diacritic-insensitively with stable 1-based slots
+    /// and roster jersey `@` mention tags.
+    var prioritizedFolderSlots: [FolderPrioritizedSlot] {
+        FolderPrioritizedPeopleMerger.slots(
+            missionPeople: activeFolderMissionContext?.prioritizedPeople ?? [],
+            matchRoster: activeFolderMatchRoster
+        )
+    }
+
     var prioritizedFolderPeople: [(person: MissionPerson, badge: String)] {
-        var seen = Set<String>()
-        var result: [(person: MissionPerson, badge: String)] = []
-        if let missionPeople = activeFolderMissionContext?.prioritizedPeople {
-            for person in missionPeople {
-                let key = person.name
-                    .trimmingCharacters(in: .whitespacesAndNewlines)
-                    .folding(options: [.caseInsensitive, .diacriticInsensitive], locale: .current)
-                guard !key.isEmpty, seen.insert(key).inserted else { continue }
-                result.append((person, "Mission"))
-            }
-        }
-        for player in FolderPrioritizedPeopleMerger.people(fromRoster: activeFolderMatchRoster) {
-            let key = player.name
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-                .folding(options: [.caseInsensitive, .diacriticInsensitive], locale: .current)
-            guard !key.isEmpty, seen.insert(key).inserted else { continue }
-            result.append((player, "Roster"))
-        }
-        return result
+        prioritizedFolderSlots.map { ($0.person, $0.badge) }
     }
 
     func refreshFolderMissionContext() {
@@ -308,11 +298,13 @@ final class BrowserViewModel {
 
     struct FullScreenFaceNavigationItem {
         let imageURL: URL
+        /// A face, or a jersey number (`NumberDetection.id`) in a photo without the face.
         let faceID: UUID
     }
 
     struct FullScreenFaceContext {
         let faceRecognitionViewModel: FaceRecognitionViewModel
+        /// The face or jersey number to emphasize.
         var highlightedFaceID: UUID?
         let navigationItems: [FullScreenFaceNavigationItem]?
         let onNavigateToFace: ((UUID?) -> Void)?

@@ -53,7 +53,9 @@ nonisolated struct DescriptionAssistantFaceContext: Sendable {
         guard FileSignature.storedFacesAreCurrent(stored: data.scannedFiles[imageURL.path], current: currentSignature) else {
             return Self(people: [], notice: "Face data is missing or out of date. Scan this photo again to include names.")
         }
+        let excludedFaceIDs = Set(data.groups.filter(\.isExcludedFromPersonShown).flatMap(\.faceIDs))
         data.groups.removeAll { $0.isExcludedFromPersonShown }
+        data.numberDetections?.removeAll { $0.associatedFaceID.map(excludedFaceIDs.contains) ?? false }
         let named = CaptionConfirmedPersonOrdering.people(for: imageURL, in: data, orientation: orientation)
         // Privacy: a person the photographer blurred must not be named in the caption.
         let people = RedactedFaceFilter.people(

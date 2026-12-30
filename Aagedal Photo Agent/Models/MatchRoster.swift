@@ -11,7 +11,7 @@ nonisolated enum TeamSide: String, Codable, Sendable, CaseIterable {
 ///
 /// - `team`: two teams that may share a number, told apart by kit colour (football etc.).
 /// - `event`: one startlist where a bib number maps directly to an athlete, no team colour
-///   (athletics, cycling, marathon). Colour clustering and the home/away confirm step are skipped.
+///   (athletics, cycling, marathon). Colour clustering is skipped.
 nonisolated enum MatchMode: String, Codable, Sendable, CaseIterable {
     case team
     case event
@@ -34,8 +34,7 @@ nonisolated struct MatchRoster: Codable, Sendable {
     /// backwards compatibility with rosters written before bib mode existed; `nil` ⇒ `.team`.
     var mode: MatchMode?
 
-    /// Whether the photographer has confirmed the colour-cluster → side mapping.
-    /// Until confirmed, resolution pauses and surfaces the confirm/flip prompt.
+    /// Whether `clusterFlipped` is the photographer's decision for the current teams.
     var clusterMappingConfirmed: Bool
     /// The photographer's confirmed flip choice (swaps which colour cluster maps
     /// to home vs away). Persisted so re-scans reuse the decision.
@@ -64,6 +63,9 @@ nonisolated struct MatchRoster: Codable, Sendable {
         self.lastUpdated = lastUpdated
     }
 
+    /// Whether the photographer swapped which shirt colour belongs to which team.
+    var swapsShirtColors: Bool { clusterMappingConfirmed && clusterFlipped }
+
     /// The mode, defaulting legacy (un-set) rosters to a two-team match.
     var effectiveMode: MatchMode { mode ?? .team }
 
@@ -90,5 +92,58 @@ nonisolated struct MatchRoster: Codable, Sendable {
     /// Whether both sides are configured — the case where kit-colour clustering is meaningful.
     var hasBothTeams: Bool {
         homeTeamSnapshot != nil && awayTeamSnapshot != nil
+    }
+
+    /// Returns the preferred display tag and all `@` mention shortcut codes for a roster player.
+    /// Always keeps the side fallback (`h<N>` / `a<N>` in team mode, `b<N>` in event mode)
+    /// alongside any custom `Team.effectiveTaggingKey` (`<key><N>`).
+    func mentionTags(forNumber number: Int, side: TeamSide) -> (primary: String, allCodes: [String]) {
+        let team = team(for: side)
+        let fallbackPrefix: String
+        switch (effectiveMode, side) {
+        case (.event, _): fallbackPrefix = "b"
+        case (.team, .home): fallbackPrefix = "h"
+        case (.team, .away): fallbackPrefix = "a"
+        }
+        let fallbackCode = "\(fallbackPrefix)\(number)"
+        if let custom = team?.effectiveTaggingKey {
+            let customCode = "\(custom)\(number)"
+            return (primary: customCode, allCodes: [customCode, fallbackCode])
+        }
+        return (primary: fallbackCode, allCodes: [fallbackCode])
+    }
+
+    /// Deterministic roster entries (home then away) annotated with their `@` mention tags.
+    func taggedPlayers() -> [(player: RosterPlayer, side: TeamSide, teamName: String, primaryTag: String, allCodes: [String])] {
+        var result: [(player: RosterPlayer, side: TeamSide, teamName: String, primaryTag: String, allCodes: [String])] = []
+        let sides: [TeamSide] = effectiveMode == .event ? [.home] : [.home, .away]
+        for side in sides {
+            guard let team = team(for: side) else { continue }
+            let teamName = team.name.trimmingCharacters(in: .whitespacesAndNewlines)
+            for player in team.roster.sorted(by: { ($0.number, $0.playerName) < ($1.number, $1.playerName) }) {
+                let tags = mentionTags(forNumber: player.number, side: side)
+                result.append((player, side, teamName, tags.primary, tags.allCodes))
+            }
+        }
+        return result
+    }
+
+    /// Coaches and staff (home then away) with their `@` mention tags: the team prefix, `t`, and a
+    /// 1-based position, e.g. `ht1` or `vgt1`. A code that would shadow a player's tag is dropped.
+    func taggedStaff() -> [(member: TeamStaffMember, side: TeamSide, teamName: String, primaryTag: String?, allCodes: [String])] {
+        var result: [(member: TeamStaffMember, side: TeamSide, teamName: String, primaryTag: String?, allCodes: [String])] = []
+        var usedCodes = Set(taggedPlayers().flatMap(\.allCodes))
+        let sides: [TeamSide] = effectiveMode == .event ? [.home] : [.home, .away]
+        for side in sides {
+            guard let team = team(for: side) else { continue }
+            let teamName = team.name.trimmingCharacters(in: .whitespacesAndNewlines)
+            let fallbackPrefix = effectiveMode == .event ? "b" : (side == .home ? "h" : "a")
+            let prefixes = [team.effectiveTaggingKey, fallbackPrefix].compactMap { $0 }
+            for (index, member) in team.effectiveStaff.enumerated() {
+                let codes = prefixes.map { "\($0)t\(index + 1)" }.filter { usedCodes.insert($0).inserted }
+                result.append((member, side, teamName, codes.first, codes))
+            }
+        }
+        return result
     }
 }

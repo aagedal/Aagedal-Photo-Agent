@@ -90,6 +90,9 @@ nonisolated struct FaceGroupDeletionResult: Sendable, Equatable {
 final class FaceRecognitionViewModel {
     /// Stable ID for the synthetic "Unmatched Faces" group (singletons with no match)
     static let unmatchedGroupID = UUID(uuidString: "00000000-0000-0000-0000-000000000001")!
+    /// What the Scan button looks for.
+    var scanFacesEnabled = true
+    var scanJerseysEnabled = false
     var faceData: FolderFaceData? {
         didSet {
             previousFaceDataSnapshot = oldValue
@@ -123,11 +126,14 @@ final class FaceRecognitionViewModel {
         didSet {
             if !isScanning {
                 scanningIncludesJerseyNumbers = false
+                scanningOnlyJerseyNumbers = false
             }
         }
     }
     private(set) var isCancellingScan = false
     private(set) var scanningIncludesJerseyNumbers = false
+    /// True while jersey numbers are being added to photos whose faces are already scanned.
+    private(set) var scanningOnlyJerseyNumbers = false
     var scanProgress: String = ""
     private(set) var scanProcessedCount = 0
     private(set) var scanTotalCount = 0
@@ -246,6 +252,52 @@ final class FaceRecognitionViewModel {
     /// Set whenever the user modifies groups during a live scan so the next checkpoint saves it.
     @ObservationIgnored private var liveScanHasPendingUserEdits = false
 
+    /// The order in which a scan found photos with numbers, by path. New photos join the end of
+    /// the review queue instead of pushing in front of the card being reviewed.
+    @ObservationIgnored private var numberArrivals: [String: Int] = [:]
+    @ObservationIgnored private var numberArrivalWave = 1
+    @ObservationIgnored private var nextLiveNumberUpdate = ContinuousClock.now
+
+    private func startLiveNumbers(existing: [NumberDetection], folderURL: URL) {
+        numberArrivals = Dictionary(existing.map { ($0.imageURL.standardizedFileURL.path, 0) }, uniquingKeysWith: { a, _ in a })
+        numberArrivalWave = 1
+        nextLiveNumberUpdate = .now
+        if matchRoster == nil, displayedFolderURL == folderURL.standardizedFileURL {
+            scheduleMatchRosterLoad(for: folderURL, resolveAfterLoad: false)
+        }
+    }
+
+    private func noteNumbersArrived(in urls: [URL]) {
+        for url in urls {
+            let path = url.standardizedFileURL.path
+            if numberArrivals[path] == nil { numberArrivals[path] = numberArrivalWave }
+        }
+    }
+
+    /// Names the numbers found so far, so they can be reviewed while the scan continues.
+    private func resolveLiveNumbers() {
+        guard liveScanFolderData != nil, !activeScanUsesRetainedAuthority,
+              isScanning(folderURL: displayedFolderURL) else { return }
+        let start = ContinuousClock.now
+        runSportsResolution(isAutomatic: true)
+        numberArrivalWave += 1
+        // Large folders take longer to go through; keep that a small share of the time.
+        let now = ContinuousClock.now
+        nextLiveNumberUpdate = now + max(.seconds(2), (now - start) * 20)
+    }
+
+    private func arrival(of group: SportsReviewPhotoGroup) -> Int {
+        numberArrivals[group.imageURL.standardizedFileURL.path] ?? 0
+    }
+
+    /// Every jersey number found in this folder, matched to a player or not.
+    var jerseyNumberCount: Int {
+        guard let data = faceData else { return 0 }
+        let claimed = Set((data.numberDetections ?? []).compactMap(\.associatedFaceID))
+        return (data.numberDetections?.count ?? 0)
+            + data.faces.count { $0.jerseyNumber != nil && !claimed.contains($0.id) }
+    }
+
     private func resetLiveScanState() {
         activeScanUsesRetainedAuthority = false
         liveScanFolderData = nil
@@ -282,20 +334,37 @@ final class FaceRecognitionViewModel {
         }
     }
 
-    /// Lenses offered in the switcher for this folder. Sports only appears when the scan
-    /// produced jersey data (sports tagging enabled and numbers found).
+    /// True while the currently displayed folder is actively being scanned with jersey OCR enabled.
+    var isScanningCurrentFolderWithJerseys: Bool {
+        scanningIncludesJerseyNumbers && isScanning(folderURL: displayedFolderURL)
+    }
+
+    /// Default lens to apply when starting or finalizing a folder scan. Enabling jersey OCR
+    /// selects Sports mode by default; ordinary face-only scans keep any existing lens choice.
+    nonisolated static func defaultLensForScan(
+        includeJerseyNumbers: Bool,
+        existingLens: FaceLens?,
+        sportsLensEnabled: Bool = FaceRecognitionDefaults.sportsLensEnabled
+    ) -> FaceLens? {
+        if includeJerseyNumbers && sportsLensEnabled {
+            return .sports
+        }
+        return existingLens
+    }
+
+    /// Lenses offered in the switcher for this folder. Sports appears when the folder has
+    /// jersey data or is actively being scanned with jersey OCR enabled.
     var availableLenses: [FaceLens] {
-        // Sports ships independently of the other secondary lenses (which stay gated behind
-        // multiLensEnabled until their thresholds are calibrated). It appears only when this
-        // folder actually produced jersey data.
+        let sportsAvailable = FaceRecognitionDefaults.sportsLensEnabled
+            && (folderHasJerseyData || isScanningCurrentFolderWithJerseys)
         if !FaceRecognitionDefaults.multiLensEnabled {
             var lenses: [FaceLens] = [.face]
-            if FaceRecognitionDefaults.sportsLensEnabled, folderHasJerseyData { lenses.append(.sports) }
+            if sportsAvailable { lenses.append(.sports) }
             return lenses
         }
         return FaceLens.allCases.filter {
             switch $0 {
-            case .sports: return FaceRecognitionDefaults.sportsLensEnabled && folderHasJerseyData
+            case .sports: return sportsAvailable
             default: return true
             }
         }
@@ -305,15 +374,6 @@ final class FaceRecognitionViewModel {
         guard let data = faceData else { return false }
         if data.numberDetections?.isEmpty == false { return true }
         return data.faces.contains { $0.jerseyNumber != nil }
-    }
-
-    /// Stored number detections with no associated face (back-turned players), excluding ones the
-    /// photographer has rejected — the "unmatched numbers" shown in the Sports lens. The stored
-    /// array also holds face-attached claims after resolution, so this filters to standalone.
-    var standaloneNumberDetections: [NumberDetection] {
-        (faceData?.numberDetections ?? []).filter {
-            $0.associatedFaceID == nil && $0.effectiveClaimState != .rejected
-        }
     }
 
     /// One confirmed player, aggregating every confirmed number claim that resolved to them — the
@@ -336,12 +396,19 @@ final class FaceRecognitionViewModel {
                   let name = detection.resolvedPlayerName, !name.isEmpty else { continue }
             grouped[name, default: []].append(detection)
         }
+        // Count the photos where the player's face was recognised too, not just the numbers.
+        var facePhotosByName: [String: Set<URL>] = [:]
+        for group in faceData?.groups ?? [] where !group.isExcludedFromPersonShown {
+            guard let name = group.name.map({ normalizePersonName($0).lowercased() }), !name.isEmpty else { continue }
+            facePhotosByName[name, default: []].formUnion(group.faceIDs.compactMap { faceLookup[$0]?.imageURL })
+        }
         return grouped.map { name, dets in
-            SportsPlayerCard(
+            let facePhotos = facePhotosByName[normalizePersonName(name).lowercased()] ?? []
+            return SportsPlayerCard(
                 name: name,
                 representativeFaceID: dets.first(where: { $0.associatedFaceID != nil })?.associatedFaceID,
                 teamSide: dets.compactMap(\.teamSide).first,
-                imageCount: Set(dets.map(\.imageURL)).count,
+                imageCount: facePhotos.union(dets.map(\.imageURL)).count,
                 detectionIDs: dets.map(\.id)
             )
         }
@@ -356,6 +423,8 @@ final class FaceRecognitionViewModel {
         case unconfirmedFace
         /// The number exists on both teams and needs a side.
         case ambiguousSide
+        /// Nobody on the team sheets wears this number, so it was probably misread.
+        case notOnTeamSheet
     }
 
     /// One claim awaiting the photographer's decision.
@@ -363,20 +432,184 @@ final class FaceRecognitionViewModel {
         var id: UUID { detection.id }
         let detection: NumberDetection
         let reason: SportsReviewReason
+
+        /// Whether there is one name to accept as it stands.
+        var canConfirm: Bool { reason == .numberOnly || reason == .unconfirmedFace }
     }
 
     /// Pending jersey review items grouped by source photo so multiple detections in the same
     /// frame always appear together in the review queue.
     struct SportsReviewPhotoGroup: Identifiable {
-        var id: String { imageURL.standardizedFileURL.path }
+        /// A photo can be listed twice: with its matched numbers, and later with the others.
+        var id: String { (isOnTeamSheet ? "" : "unlisted:") + imageURL.standardizedFileURL.path }
         let imageURL: URL
         let items: [SportsReviewItem]
+        var isOnTeamSheet = true
+    }
+
+    /// One undoable decision about jersey numbers. Dismissing a whole card is a single step.
+    struct SportsReviewStep: Identifiable {
+        enum Action { case confirmed, rejected, pickedTeam, switchedTeam, corrected }
+
+        struct Change {
+            let before: NumberDetection
+            let after: NumberDetection
+            let faceSide: TeamSide?
+            let faceNumber: Int?
+            let wasAmbiguous: Bool
+        }
+
+        let id = UUID()
+        let action: Action
+        let changes: [Change]
+        let revisionBefore: UInt64
+        var revisionAfter: UInt64
+    }
+
+    /// The latest decision still in effect. Decisions overtaken by something else, such as new
+    /// teams or a rescan, no longer count.
+    var lastReviewStep: SportsReviewStep? {
+        guard !reviewSteps.isEmpty, let detections = faceData?.numberDetections else { return nil }
+        let byID = Dictionary(detections.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        return reviewSteps.last { step in
+            step.changes.allSatisfy { change in
+                byID[change.after.id].map { Self.isSameClaim($0, change.after) } ?? false
+            }
+        }
+    }
+
+    /// Whether ⌘Z may undo the latest decision: only while it is the latest edit of any kind, so
+    /// the shortcut never reverts an old number after, say, a group was renamed.
+    var canUndoReviewStepWithKeyboard: Bool {
+        lastReviewStep.map { $0.revisionAfter == userEditRevision } ?? false
+    }
+
+    private static func isSameClaim(_ lhs: NumberDetection, _ rhs: NumberDetection) -> Bool {
+        lhs.number == rhs.number && lhs.effectiveClaimState == rhs.effectiveClaimState
+            && lhs.resolvedPlayerName == rhs.resolvedPlayerName && lhs.manualTeamSide == rhs.manualTeamSide
+    }
+
+    /// Runs number edits and records them as one step. Calls made inside `edits` join that step.
+    func recordingReviewStep(_ action: SportsReviewStep.Action, _ detectionIDs: [UUID], edits: () -> Void) {
+        guard !isRecordingReviewStep, let before = faceData else { return edits() }
+        let ids = Set(detectionIDs)
+        let ambiguousIDs = Set(ambiguousNumberDetections.map(\.id))
+        let revisionBefore = userEditRevision
+        isRecordingReviewStep = true
+        edits()
+        isRecordingReviewStep = false
+
+        let after = Dictionary((faceData?.numberDetections ?? []).map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let changes = (before.numberDetections ?? []).compactMap { old -> SportsReviewStep.Change? in
+            guard ids.contains(old.id), let new = after[old.id], !Self.isSameClaim(old, new) else { return nil }
+            let face = old.associatedFaceID.flatMap { id in before.faces.first { $0.id == id } }
+            return SportsReviewStep.Change(before: old, after: new, faceSide: face?.teamSide,
+                                           faceNumber: face?.jerseyNumber, wasAmbiguous: ambiguousIDs.contains(old.id))
+        }
+        guard !changes.isEmpty else { return }
+        reviewSteps.append(SportsReviewStep(action: action, changes: changes,
+                                            revisionBefore: revisionBefore, revisionAfter: userEditRevision))
+        if reviewSteps.count > 100 { reviewSteps.removeFirst() }
+    }
+
+    /// Puts the numbers of the latest decision back as they were. Returns the first of them.
+    @discardableResult
+    func undoLastReviewStep() -> UUID? {
+        guard let step = lastReviewStep, var data = faceData, var detections = data.numberDetections else { return nil }
+        for change in step.changes {
+            guard let index = detections.firstIndex(where: { $0.id == change.before.id }) else { continue }
+            let old = change.before
+            detections[index].number = old.number
+            detections[index].numberConfidence = old.numberConfidence
+            detections[index].teamSide = old.teamSide
+            detections[index].manualTeamSide = old.manualTeamSide
+            detections[index].resolvedPlayerName = old.resolvedPlayerName
+            detections[index].claimState = old.claimState
+            if let faceID = old.associatedFaceID, let face = data.faces.firstIndex(where: { $0.id == faceID }) {
+                data.faces[face].teamSide = change.faceSide
+                data.faces[face].jerseyNumber = change.faceNumber
+            }
+        }
+        data.numberDetections = detections
+        guard commitFaceEdit(data) else { return nil }
+        for change in step.changes {
+            ambiguousNumberDetections.removeAll { $0.id == change.before.id }
+            if change.wasAmbiguous { ambiguousNumberDetections.append(change.before) }
+        }
+        // Later steps were overtaken, so they go too.
+        if let index = reviewSteps.firstIndex(where: { $0.id == step.id }) { reviewSteps.removeSubrange(index...) }
+        // The state is again what the previous step left, so ⌘Z can continue with that one.
+        if let last = reviewSteps.indices.last, reviewSteps[last].revisionAfter == step.revisionBefore {
+            reviewSteps[last].revisionAfter = userEditRevision
+        }
+        return step.changes.first?.before.id
+    }
+
+    /// Everything to review: numbers that match a player first, then the ones nobody wears.
+    var sportsReviewPhotoGroups: [SportsReviewPhotoGroup] {
+        matchedReviewPhotoGroups + unlistedReviewPhotoGroups
+    }
+
+    /// Numbers with no player on the team sheets, by photo. Often a misread number of someone who
+    /// is on them, so they are reviewed too. Skipped when the face already has a name, and before
+    /// any team is set up, when no number could match.
+    private var unlistedReviewPhotoGroups: [SportsReviewPhotoGroup] {
+        guard matchRoster?.isReady == true else { return [] }
+        let ambiguousIDs = Set(ambiguousNumberDetections.map(\.id))
+        let items = (faceData?.numberDetections ?? []).compactMap { det -> SportsReviewItem? in
+            guard det.effectiveClaimState == .suggested, det.resolvedPlayerName?.isEmpty != false,
+                  !ambiguousIDs.contains(det.id) else { return nil }
+            if let groupID = det.associatedFaceID.flatMap({ faceLookup[$0]?.groupID }),
+               groupLookup[groupID]?.name?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false {
+                return nil
+            }
+            return SportsReviewItem(detection: det, reason: .notOnTeamSheet)
+        }
+        return Dictionary(grouping: items) { $0.detection.imageURL.standardizedFileURL.path }.values
+            .map { photoItems in
+                SportsReviewPhotoGroup(
+                    imageURL: photoItems[0].detection.imageURL,
+                    items: photoItems.sorted {
+                        ($0.detection.boundingBox.minX, $0.detection.id.uuidString)
+                            < ($1.detection.boundingBox.minX, $1.detection.id.uuidString)
+                    },
+                    isOnTeamSheet: false
+                )
+            }
+            .sorted { lhs, rhs in
+                let (lhsArrival, rhsArrival) = (arrival(of: lhs), arrival(of: rhs))
+                if lhsArrival != rhsArrival { return lhsArrival < rhsArrival }
+                let order = lhs.imageURL.lastPathComponent.localizedStandardCompare(rhs.imageURL.lastPathComponent)
+                return order == .orderedSame ? lhs.id < rhs.id : order == .orderedAscending
+            }
+    }
+
+    /// How often each number nobody wears was found, for rejecting a repeated misread at once.
+    var unlistedNumberCounts: [Int: Int] {
+        Dictionary(unlistedReviewPhotoGroups.flatMap(\.items).map { ($0.detection.number, 1) }, uniquingKeysWith: +)
+    }
+
+    /// Rejects every unlisted reading of `number`, such as a digit in a sponsor logo, as one step.
+    func rejectUnlistedNumbers(_ number: Int) {
+        let ids = unlistedReviewPhotoGroups.flatMap(\.items).filter { $0.detection.number == number }.map(\.id)
+        recordingReviewStep(.rejected, ids) {
+            guard var data = faceData, var detections = data.numberDetections else { return }
+            let rejected = Set(ids)
+            for index in detections.indices where rejected.contains(detections[index].id) {
+                detections[index].claimState = .rejected
+            }
+            data.numberDetections = detections
+            commitFaceEdit(data)
+        }
     }
 
     /// Suggested (and ambiguous) claims grouped by source photo. Photos containing a
-    /// number-only claim surface first (highest risk of a wrong name), then ambiguous-side,
-    /// then unconfirmed-face, with ties broken by filename.
-    var sportsReviewPhotoGroups: [SportsReviewPhotoGroup] {
+    /// number-only claim surface first (highest risk of a wrong name), with ties broken by filename.
+    ///
+    /// The order must not depend on decisions already made: ranking by what is still pending
+    /// demoted a photo as soon as its number-only claim was confirmed, carrying the next focused
+    /// claim in that photo far down the queue.
+    private var matchedReviewPhotoGroups: [SportsReviewPhotoGroup] {
         let ambiguousIDs = Set(ambiguousNumberDetections.map(\.id))
         let items: [SportsReviewItem] = (faceData?.numberDetections ?? []).compactMap { det in
             guard det.effectiveClaimState == .suggested else { return nil }
@@ -389,13 +622,20 @@ final class FaceRecognitionViewModel {
                 reason: det.associatedFaceID == nil ? .numberOnly : .unconfirmedFace
             )
         }
-        let order: [SportsReviewReason: Int] = [.numberOnly: 0, .ambiguousSide: 1, .unconfirmedFace: 2]
+        func rank(_ detection: NumberDetection) -> Int { detection.associatedFaceID == nil ? 0 : 1 }
+        var photoRank: [String: Int] = [:]
+        for det in faceData?.numberDetections ?? []
+        where det.resolvedPlayerName?.isEmpty == false || ambiguousIDs.contains(det.id) {
+            photoRank[det.imageURL.standardizedFileURL.path, default: 1] = min(
+                photoRank[det.imageURL.standardizedFileURL.path, default: 1], rank(det)
+            )
+        }
         let grouped = Dictionary(grouping: items) { $0.detection.imageURL.standardizedFileURL.path }
         return grouped.compactMap { _, groupItems -> SportsReviewPhotoGroup? in
             guard let firstURL = groupItems.first?.detection.imageURL else { return nil }
             let sortedItems = groupItems.sorted { lhs, rhs in
-                let lr = order[lhs.reason] ?? 9
-                let rr = order[rhs.reason] ?? 9
+                let lr = rank(lhs.detection)
+                let rr = rank(rhs.detection)
                 if lr != rr { return lr < rr }
                 if lhs.detection.boundingBox.minX != rhs.detection.boundingBox.minX {
                     return lhs.detection.boundingBox.minX < rhs.detection.boundingBox.minX
@@ -408,8 +648,10 @@ final class FaceRecognitionViewModel {
             return SportsReviewPhotoGroup(imageURL: firstURL, items: sortedItems)
         }
         .sorted { lhs, rhs in
-            let lPriority = lhs.items.map { order[$0.reason] ?? 9 }.min() ?? 9
-            let rPriority = rhs.items.map { order[$0.reason] ?? 9 }.min() ?? 9
+            let (lhsArrival, rhsArrival) = (arrival(of: lhs), arrival(of: rhs))
+            if lhsArrival != rhsArrival { return lhsArrival < rhsArrival }
+            let lPriority = photoRank[lhs.id] ?? 1
+            let rPriority = photoRank[rhs.id] ?? 1
             if lPriority != rPriority { return lPriority < rPriority }
             let nameOrder = lhs.imageURL.lastPathComponent.localizedStandardCompare(rhs.imageURL.lastPathComponent)
             if nameOrder != .orderedSame { return nameOrder == .orderedAscending }
@@ -686,12 +928,13 @@ final class FaceRecognitionViewModel {
         didSet { matchRosterRevision &+= 1 }
     }
     @ObservationIgnored private var matchRosterRevision: UInt64 = 0
-    /// When set, the colour-cluster → team mapping needs the photographer to
-    /// confirm (or flip) before names are written. Drives the confirm UI.
-    var pendingColorClusterConfirmation: TeamColorClusterer.ClusterResult?
     /// Standalone numbers that couldn't be resolved unambiguously (same number on
     /// both teams with unknown side, etc.) — surfaced for manual assignment.
     var ambiguousNumberDetections: [NumberDetection] = []
+
+    /// Recent jersey-number decisions, oldest first, so an accidental one can be undone.
+    private var reviewSteps: [SportsReviewStep] = []
+    @ObservationIgnored private var isRecordingReviewStep = false
 
     @ObservationIgnored private let matchRosterService = MatchRosterService.shared
     @ObservationIgnored private var matchRosterLoadTask: Task<Void, Never>?
@@ -700,24 +943,17 @@ final class FaceRecognitionViewModel {
     var folderMissionContext: FolderMissionContext?
     @ObservationIgnored private var missionContextLoadTask: Task<Void, Never>?
 
-    /// Prioritized people for face-group naming in this folder: explicit mission people first,
-    /// followed by Match/Event Roster players (deduplicated).
+    /// Prioritized people for face-group naming in this folder with stable 1-based slots and
+    /// roster jersey tags: explicit mission people first, followed by Match/Event Roster players.
+    var prioritizedPeopleSlots: [FolderPrioritizedSlot] {
+        FolderPrioritizedPeopleMerger.slots(
+            missionPeople: folderMissionContext?.prioritizedPeople ?? [],
+            matchRoster: matchRoster
+        )
+    }
+
     var prioritizedPeopleSuggestions: [(name: String, badge: String?)] {
-        var seen = Set<String>()
-        var result: [(name: String, badge: String?)] = []
-        if let missionPeople = folderMissionContext?.prioritizedPeople {
-            for person in missionPeople {
-                let norm = ApprovedListService.normalize(person.name)
-                guard !norm.isEmpty, seen.insert(norm).inserted else { continue }
-                result.append((person.name, "Mission"))
-            }
-        }
-        for player in FolderPrioritizedPeopleMerger.people(fromRoster: matchRoster) {
-            let norm = ApprovedListService.normalize(player.name)
-            guard !norm.isEmpty, seen.insert(norm).inserted else { continue }
-            result.append((player.name, "Roster"))
-        }
-        return result
+        prioritizedPeopleSlots.map { ($0.person.name, $0.slotBadge) }
     }
 
     /// Normalized names already assigned to *other* face groups in the current folder so
@@ -763,6 +999,11 @@ final class FaceRecognitionViewModel {
 
     // Cached sorted groups (invalidated when faceData changes)
     private(set) var sortedGroups: [FaceGroup] = []
+    /// Confirmed jersey numbers to show inside a named player's face group (Sports lens only).
+    private var confirmedNumbersByGroupID: [UUID: [NumberDetection]] = [:]
+    /// Faces whose place in their group is borderline, for the subtle "double-check" marker.
+    private(set) var matchDoubts: [UUID: FaceMatchDoubt] = [:]
+    @ObservationIgnored private(set) var matchDoubtsTask: Task<Void, Never>?
     private(set) var namedGroups: [FaceGroup] = []
     private(set) var unnamedGroups: [FaceGroup] = []
 
@@ -820,6 +1061,7 @@ final class FaceRecognitionViewModel {
     private let detectionService = FaceDetectionService()
     private let thumbnailRegenerator: (@Sendable (DetectedFace) async throws -> Data)?
     private let scanDetector: (@Sendable (URL, FaceDetectionService.DetectionConfig) async throws -> FaceDetectionService.DetectionResult)?
+    private let jerseyDetector: (@Sendable (URL, [DetectedFace]) async throws -> [JerseyReading])?
     /// Shared across off-main merge-suggestion recomputations so each face's feature print
     /// is unarchived once and reused, rather than allocating a fresh cache per call.
     /// FeaturePrintCache is thread-safe (`@unchecked Sendable`).
@@ -846,6 +1088,7 @@ final class FaceRecognitionViewModel {
         folderLoadService: FaceDataFolderLoadService = .shared,
         fileSignatureService: FaceScanFileSignatureService = .shared,
         scanDetector: (@Sendable (URL, FaceDetectionService.DetectionConfig) async throws -> FaceDetectionService.DetectionResult)? = nil,
+        jerseyDetector: (@Sendable (URL, [DetectedFace]) async throws -> [JerseyReading])? = nil,
         thumbnailRegenerator: (@Sendable (DetectedFace) async throws -> Data)? = nil,
         fieldMutationWriter: (@Sendable (MetadataFieldMutationWriteRequest) async -> MetadataFieldMutationWriteResult)? = nil,
         fieldMutationModeResolver: @escaping @MainActor (Bool, Bool) -> MetadataWriteMode = {
@@ -863,6 +1106,7 @@ final class FaceRecognitionViewModel {
         self.folderLoadService = folderLoadService
         self.fileSignatureService = fileSignatureService
         self.scanDetector = scanDetector
+        self.jerseyDetector = jerseyDetector
         self.thumbnailRegenerator = thumbnailRegenerator
         knownPeopleObserver = NotificationCenter.default.addObserver(
             forName: .knownPeopleDatabaseDidChange, object: nil, queue: .main
@@ -907,6 +1151,9 @@ final class FaceRecognitionViewModel {
             faceLookup = [:]
             groupLookup = [:]
             facesByImageURL = [:]
+            confirmedNumbersByGroupID = [:]
+            matchDoubtsTask?.cancel()
+            if !matchDoubts.isEmpty { matchDoubts = [:] }
             return
         }
 
@@ -995,6 +1242,102 @@ final class FaceRecognitionViewModel {
             for face in faces {
                 faceLookup[face.id] = face
                 facesByImageURL[face.imageURL, default: []].append(face)
+            }
+        }
+
+        confirmedNumbersByGroupID = activeLens == .sports
+            ? Self.confirmedNumbersByGroup(
+                groups: named,
+                visibleFaces: (faceData?.faces ?? []).filter { visibleFaceIDs.contains($0.id) },
+                detections: faceData?.numberDetections ?? []
+            )
+            : [:]
+        updateMatchDoubts()
+    }
+
+    /// Recompute the uncertain-match markers off-main. Debounced, because face data changes many
+    /// times a second during a live scan.
+    private func updateMatchDoubts() {
+        matchDoubtsTask?.cancel()
+        guard let data = faceData, activeLens == .face || activeLens == .sports else {
+            matchDoubtsTask = nil
+            if !matchDoubts.isEmpty { matchDoubts = [:] }
+            return
+        }
+        let groups = data.groups
+        let faces = data.faces
+        let revision = faceDataRevision
+        let cache = mergeFeaturePrintCache
+        matchDoubtsTask = Task.detached(priority: .utility) { [weak self] in
+            try? await Task.sleep(for: .milliseconds(250))
+            guard !Task.isCancelled else { return }
+            let doubts = FaceMatchDoubtEvaluator.evaluate(
+                groups: groups, faces: faces, vector: { cache.getFeaturePrint(for: $0) }
+            )
+            await MainActor.run {
+                guard !Task.isCancelled, let self, self.faceDataRevision == revision,
+                      self.matchDoubts != doubts else { return }
+                self.matchDoubts = doubts
+            }
+        }
+    }
+
+    /// The user looked at these faces and says they belong where they are.
+    func confirmMatches(_ faceIDs: Set<UUID>) {
+        guard var data = faceData else { return }
+        var changed = false
+        for index in data.faces.indices where faceIDs.contains(data.faces[index].id) {
+            guard let groupID = data.faces[index].groupID,
+                  data.faces[index].confirmedGroupID != groupID else { continue }
+            data.faces[index].confirmedGroupID = groupID
+            changed = true
+        }
+        guard changed else { return }
+        commitFaceEdit(data)
+    }
+
+    /// Places confirmed jersey numbers with the face group of the same player, for photos where
+    /// that player has no visible face — so a group shows every photo the person is tagged in,
+    /// once. Display only: the numbers never become group members, so face matching is unaffected.
+    nonisolated static func confirmedNumbersByGroup(
+        groups: [FaceGroup],
+        visibleFaces: [DetectedFace],
+        detections: [NumberDetection]
+    ) -> [UUID: [NumberDetection]] {
+        func key(_ name: String?) -> String {
+            (name ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        }
+        let confirmed = detections.filter { $0.effectiveClaimState == .confirmed && !key($0.resolvedPlayerName).isEmpty }
+        guard !confirmed.isEmpty else { return [:] }
+
+        // A player split over several groups gets the numbers once, on the largest of them.
+        var targetByName: [String: FaceGroup] = [:]
+        var nameByGroupID: [UUID: String] = [:]
+        for group in groups where !group.isExcludedFromPersonShown {
+            let name = key(group.name)
+            guard !name.isEmpty else { continue }
+            nameByGroupID[group.id] = name
+            if let current = targetByName[name], current.faceIDs.count >= group.faceIDs.count { continue }
+            targetByName[name] = group
+        }
+
+        var coveredPhotos: [String: Set<String>] = [:]
+        for face in visibleFaces {
+            guard let groupID = face.groupID, let name = nameByGroupID[groupID] else { continue }
+            coveredPhotos[name, default: []].insert(face.imageURL.standardizedFileURL.path)
+        }
+
+        var result: [UUID: [NumberDetection]] = [:]
+        for detection in confirmed.sorted(by: { $0.numberConfidence > $1.numberConfidence }) {
+            let name = key(detection.resolvedPlayerName)
+            guard let group = targetByName[name],
+                  coveredPhotos[name, default: []].insert(detection.imageURL.standardizedFileURL.path).inserted
+            else { continue }
+            result[group.id, default: []].append(detection)
+        }
+        return result.mapValues { numbers in
+            numbers.sorted {
+                $0.imageURL.lastPathComponent.localizedStandardCompare($1.imageURL.lastPathComponent) == .orderedAscending
             }
         }
     }
@@ -1389,7 +1732,8 @@ final class FaceRecognitionViewModel {
     /// A scan in another folder remains visible in Activity without taking over this folder's UI.
     func isScanning(folderURL: URL?) -> Bool {
         guard isScanning, let folderURL, let scanningFolderURL else { return false }
-        return folderURL.standardizedFileURL == scanningFolderURL
+        // By path: one of the two may have a trailing slash, depending on where it came from.
+        return folderURL.standardizedFileURL.path == scanningFolderURL.standardizedFileURL.path
     }
 
     // MARK: - Scan Folder
@@ -1470,6 +1814,7 @@ final class FaceRecognitionViewModel {
         resetLiveScanState()
         activeScanUsesRetainedAuthority = retainedAuthority != nil
         scanningFolderURL = folderURL.standardizedFileURL
+        if includeJerseyNumbers, retainedAuthority == nil { startLiveNumbers(existing: [], folderURL: folderURL) }
         scanProcessedCount = 0
         scanTotalCount = imageURLs.count
         scanProgress = "0/\(imageURLs.count)"
@@ -1749,6 +2094,10 @@ final class FaceRecognitionViewModel {
                     let filteredNumbers = deletedPaths.isEmpty
                         ? initialNumbers
                         : initialNumbers.filter { !deletedPaths.contains($0.imageURL.standardizedFileURL.path) }
+                    let targetLens = Self.defaultLensForScan(
+                        includeJerseyNumbers: includeJerseyNumbers,
+                        existingLens: existingData?.activeLens
+                    )
                     let seed = FolderFaceData(
                         folderURL: folderURL,
                         faces: filteredFaces,
@@ -1758,7 +2107,7 @@ final class FaceRecognitionViewModel {
                         scannedFiles: filteredScannedFiles,
                         embeddingVersion: FaceRecognitionDefaults.embeddingVersion,
                         numberDetections: filteredNumbers,
-                        activeLens: existingData?.activeLens,
+                        activeLens: targetLens,
                         lensStates: existingData?.lensStates
                     )
                     self.liveScanFolderData = seed
@@ -1850,6 +2199,11 @@ final class FaceRecognitionViewModel {
                 self.liveScanFolderData = live
                 if self.displayedFolderURL == folderURL.standardizedFileURL {
                     self.faceData = live
+                }
+                if includeJerseyNumbers {
+                    self.noteNumbersArrived(in: delta.newNumbers.map(\.imageURL)
+                        + delta.newFaces.filter { $0.jerseyNumber != nil }.map(\.imageURL))
+                    if ContinuousClock.now >= self.nextLiveNumberUpdate { self.resolveLiveNumbers() }
                 }
             }
             let takeLiveCheckpointPayload: @MainActor @Sendable () -> (data: FolderFaceData?, pendingDeletions: [UUID], hadUserEdits: Bool) = { [self] in
@@ -2110,7 +2464,12 @@ final class FaceRecognitionViewModel {
                                     scanComplete: false,
                                     scannedFiles: scannedFiles,
                                     embeddingVersion: FaceRecognitionDefaults.embeddingVersion,
-                                    numberDetections: allNumbers
+                                    numberDetections: allNumbers,
+                                    activeLens: Self.defaultLensForScan(
+                                        includeJerseyNumbers: includeJerseyNumbers,
+                                        existingLens: existingData?.activeLens
+                                    ),
+                                    lensStates: existingData?.lensStates
                                 )
                             }
                             deletingThumbnails = checkpoint.pendingDeletions
@@ -2123,7 +2482,12 @@ final class FaceRecognitionViewModel {
                                 scanComplete: false,
                                 scannedFiles: scannedFiles,
                                 embeddingVersion: FaceRecognitionDefaults.embeddingVersion,
-                                numberDetections: allNumbers
+                                numberDetections: allNumbers,
+                                activeLens: Self.defaultLensForScan(
+                                    includeJerseyNumbers: includeJerseyNumbers,
+                                    existingLens: existingData?.activeLens
+                                ),
+                                lensStates: existingData?.lensStates
                             )
                             deletingThumbnails = []
                         }
@@ -2324,7 +2688,12 @@ final class FaceRecognitionViewModel {
                         scanComplete: scanSucceeded,
                         scannedFiles: result.scannedFiles,
                         embeddingVersion: FaceRecognitionDefaults.embeddingVersion,
-                        numberDetections: result.numbers
+                        numberDetections: result.numbers,
+                        activeLens: Self.defaultLensForScan(
+                            includeJerseyNumbers: includeJerseyNumbers,
+                            existingLens: existingData?.activeLens
+                        ),
+                        lensStates: existingData?.lensStates
                     )
                     finalThumbnailDeletions = []
                 }
@@ -2482,6 +2851,240 @@ final class FaceRecognitionViewModel {
             )
         }
         return .scheduled(request)
+    }
+
+    /// True when this folder's faces are already scanned, so jersey numbers can be added to them.
+    func canAddJerseyNumbers(to folderURL: URL?) -> Bool {
+        guard let folderURL, let data = faceData else { return false }
+        return data.folderURL.standardizedFileURL == folderURL.standardizedFileURL
+            && !(data.faces.isEmpty && data.scannedFiles.isEmpty)
+    }
+
+    /// Scan for jersey numbers only, keeping face groups, names and earlier number decisions.
+    /// New or changed photos get a normal incremental face scan first, so numbers in them have
+    /// faces to attach to and are not dropped by the next face scan.
+    @discardableResult
+    func addJerseyNumbers(imageURLs: [URL], folderURL: URL) -> Task<FaceScanCompletion?, Never> {
+        let faces = scheduleFolderScan(imageURLs: imageURLs, folderURL: folderURL)
+        return Task {
+            guard let completion = await faces.completion() else { return nil }
+            guard completion.persistenceError == nil else { return completion }
+            switch completion.outcome {
+            case .completed, .unchanged, .partial: break
+            case .cancelled, .refused: return completion
+            }
+            guard self.startJerseyPass(imageURLs: imageURLs, folderURL: folderURL.standardizedFileURL) else { return completion }
+            return await self.activeScanTask?.value
+        }
+    }
+
+    private func startJerseyPass(imageURLs: [URL], folderURL: URL) -> Bool {
+        guard !isScanning else {
+            errorMessage = "Jersey numbers were not scanned because another scan started. Try again when it has finished."
+            return false
+        }
+        guard renameQuiescenceFolderURL != folderURL else {
+            errorMessage = FaceFolderScanRefusal.renameInProgress.message
+            return false
+        }
+        faceDataLoadTask?.cancel()
+        faceDataLoadRequestID = UUID()
+        lensPrewarmTask?.cancel()
+
+        let config = detectionConfig
+        let service = detectionService
+        let detector: @Sendable (URL, [DetectedFace]) async throws -> [JerseyReading] = jerseyDetector
+            ?? { try await service.detectJerseyNumbers(in: $0, faces: $1, config: config) }
+
+        isScanning = true
+        isCancellingScan = false
+        scanningIncludesJerseyNumbers = true
+        scanningOnlyJerseyNumbers = true
+        resetLiveScanState()
+        scanningFolderURL = folderURL
+        scanProcessedCount = 0
+        scanTotalCount = imageURLs.count
+        scanProgress = "0/\(imageURLs.count)"
+        errorMessage = nil
+        scanningGroups = []
+        activeScanTask = Task(priority: .userInitiated) {
+            await self.runJerseyPass(imageURLs: imageURLs, folderURL: folderURL, detector: detector)
+        }
+        return true
+    }
+
+    private func runJerseyPass(
+        imageURLs: [URL], folderURL: URL,
+        detector: @escaping @Sendable (URL, [DetectedFace]) async throws -> [JerseyReading]
+    ) async -> FaceScanCompletion {
+        let path = folderURL.path
+        func finish() {
+            isScanning = false
+            isCancellingScan = false
+            resetLiveScanState()
+            scanProgress = ""
+            scanProcessedCount = 0
+            scanTotalCount = 0
+            scanningFolderURL = nil
+            activeScanTask = nil
+            replayDeferredFaceUpdates()
+        }
+
+        // Start from what is on disk, after any queued edit has reached it.
+        await waitForCurrentFaceDataPersistence()
+        let loadService = folderLoadService
+        let loaded = await Task.detached(priority: .userInitiated) {
+            try await loadService.loadWithFolderReservation(folderURL: folderURL, cleanupPolicy: .never)
+        }.result
+        guard case .success(.complete(let evidence)) = loaded, let original = evidence.faceData else {
+            let message: String
+            if case .failure(let error) = loaded { message = error.localizedDescription }
+            else { message = "The folder's face data could not be read." }
+            errorMessage = "Jersey numbers were not scanned. \(message)"
+            finish()
+            return FaceScanCompletion(folderURL: folderURL, outcome: .refused(.reservationFailed(message)))
+        }
+
+        // Edits made from here on land in this live copy (as in a face scan), so grouping and
+        // naming stay available while the numbers are read.
+        var live = original
+        live.folderURL = folderURL
+        live.activeLens = Self.defaultLensForScan(includeJerseyNumbers: true, existingLens: live.activeLens)
+        liveScanFolderData = live
+        liveScanThumbnailData = evidence.thumbnailData
+        if displayedFolderURL == folderURL { faceData = live }
+        startLiveNumbers(existing: original.numberDetections ?? [], folderURL: folderURL)
+
+        let facesByPath = Dictionary(grouping: original.faces) { $0.imageURL.standardizedFileURL.path }
+        var pendingReadings: [URL: [JerseyReading]] = [:]
+        var processed = 0
+        var failures = 0
+        var baseline = original
+        var persistence: [FaceDataPersistenceResult] = []
+        var hasUnsavedNumbers = false
+        var lastSave = Date()
+
+        /// Adds the numbers read since the last call to the live data and the review queue.
+        func publishReadings() {
+            let found = pendingReadings.filter {
+                !$0.value.isEmpty && !liveScanDeletedPhotoPaths.contains($0.key.standardizedFileURL.path)
+            }
+            pendingReadings = [:]
+            guard !found.isEmpty else { return }
+            var data = liveScanFolderData ?? live
+            JerseyReadingMerger.merge(found, into: &data)
+            liveScanFolderData = data
+            if displayedFolderURL == folderURL { faceData = data }
+            hasUnsavedNumbers = true
+            noteNumbersArrived(in: Array(found.keys))
+            resolveLiveNumbers()
+        }
+
+        /// Saves what has been found and edited so far. The save must not inherit a cancellation:
+        /// a cancelled scan keeps its numbers.
+        func save() async -> FaceDataPersistenceResult {
+            let document = liveScanFolderData ?? live
+            let deletions = liveScanPendingThumbnailDeletions
+            let expected = baseline
+            liveScanPendingThumbnailDeletions = []
+            liveScanHasPendingUserEdits = false
+            hasUnsavedNumbers = false
+            let result = await Task.detached(priority: .utility) {
+                await loadService.persistWithFolderReservation(
+                    document, deletingThumbnailIDs: deletions, expectedSnapshot: expected)
+            }.value
+            persistence.append(result)
+            if case .committed = result {
+                baseline = document
+            } else {
+                liveScanPendingThumbnailDeletions.append(contentsOf: deletions)
+                liveScanHasPendingUserEdits = true
+            }
+            lastSave = Date()
+            return result
+        }
+        let limit = max(4, min(8, ProcessInfo.processInfo.activeProcessorCount))
+        await withTaskGroup(of: (URL, [JerseyReading]?).self) { group in
+            var remaining = imageURLs.makeIterator()
+            func addNext() {
+                guard !Task.isCancelled, let url = remaining.next() else { return }
+                let faces = facesByPath[url.standardizedFileURL.path] ?? []
+                group.addTask(priority: .utility) { @concurrent in
+                    guard !Task.isCancelled else { return (url, nil) }
+                    return (url, try? await detector(url, faces))
+                }
+            }
+            for _ in 0..<limit { addNext() }
+            for await (url, result) in group {
+                if let result {
+                    pendingReadings[url] = result
+                    processed += 1
+                } else if !Task.isCancelled {
+                    failures += 1
+                    processed += 1
+                }
+                if !isCancellingScan {
+                    scanProcessedCount = processed
+                    scanProgress = "\(processed)/\(imageURLs.count)"
+                }
+                addNext()
+                guard !Task.isCancelled else { continue }
+                if ContinuousClock.now >= nextLiveNumberUpdate { publishReadings() }
+                // Decisions made meanwhile are saved soon; numbers alone can wait a little.
+                let sinceSave = Date().timeIntervalSince(lastSave)
+                // After a failed save, the one at the end tries again and reports it.
+                if persistence.last?.failureMessage == nil,
+                   (liveScanHasPendingUserEdits && sinceSave >= 5) || (hasUnsavedNumbers && sinceSave >= 15) {
+                    _ = await save()
+                }
+            }
+        }
+        let wasCancelled = Task.isCancelled
+
+        publishReadings()
+        // Repeat if the user edited while the save was running.
+        var persistenceError: String?
+        for _ in 0..<6 {
+            let result = await save()
+            persistenceError = result.failureMessage
+            guard case .committed = result,
+                  liveScanHasPendingUserEdits || !liveScanPendingThumbnailDeletions.isEmpty else { break }
+        }
+        let final = liveScanFolderData ?? live
+        if let persistenceError {
+            errorMessage = "Failed to save jersey numbers: \(persistenceError)"
+        } else if failures > 0 {
+            errorMessage = "\(failures) photo\(failures == 1 ? "" : "s") couldn’t be read for jersey numbers."
+        }
+
+        warmFolderCache.removeValue(forKey: path)
+        warmFolderOrder.removeAll { $0 == path }
+        photoDeletionGenerations[path, default: 0] &+= 1
+        durableFaceSnapshots[path] = baseline
+        let isDisplayed = displayedFolderURL == folderURL
+        if isDisplayed {
+            faceData = final
+            scanComplete = evidence.scanCompleteWithThumbnails
+            hasCompletedLoadForDisplayedFolder = true
+        } else {
+            deferredPostprocessingFolders.insert(folderURL)
+        }
+        finish()
+        if isDisplayed {
+            updateMergeSuggestions()
+            scheduleMatchRosterLoad(for: folderURL, resolveAfterLoad: true)
+        }
+        activityHistory?.record(ActivityEntry(
+            kind: .faceScan, date: Date(), title: folderURL.lastPathComponent,
+            successCount: processed - failures, totalCount: imageURLs.count,
+            wasCancelled: wasCancelled, persistenceError: persistenceError, files: []
+        ))
+        return FaceScanCompletion(
+            folderURL: folderURL,
+            outcome: wasCancelled ? .cancelled : (failures == 0 ? .completed : .partial),
+            processedCount: processed, failureCount: failures,
+            persistenceError: persistenceError, documentPersistenceResults: persistence
+        )
     }
 
     /// Internal native bridge only. The caller must separately establish consent and
@@ -3316,7 +3919,15 @@ final class FaceRecognitionViewModel {
             _ = await self.loadMatchRoster(for: folderURL)
             guard !Task.isCancelled,
                   self.displayedFolderURL == folderURL.standardizedFileURL else { return }
-            if resolveAfterLoad { self.runSportsResolution() }
+            if resolveAfterLoad {
+                // Finishing a scan is no edit of the photographer's: ⌘Z still takes back their
+                // latest decision.
+                let undoable = self.canUndoReviewStepWithKeyboard ? self.lastReviewStep?.id : nil
+                self.runSportsResolution()
+                if let undoable, let index = self.reviewSteps.firstIndex(where: { $0.id == undoable }) {
+                    self.reviewSteps[index].revisionAfter = self.userEditRevision
+                }
+            }
             self.matchRosterLoadTask = nil
         }
     }
@@ -3338,101 +3949,71 @@ final class FaceRecognitionViewModel {
     }
 
     /// Set the two teams for this folder, embedding current library snapshots.
-    /// Changing teams invalidates any previous colour-mapping confirmation.
+    /// `swapsShirtColors` reverses which shirt colour in the photos belongs to which team.
     @discardableResult
-    func setMatchTeams(homeTeamID: UUID?, awayTeamID: UUID?, folderURL: URL) async -> Bool {
+    func setMatchTeams(homeTeamID: UUID?, awayTeamID: UUID?, swapsShirtColors: Bool = false,
+                       folderURL: URL) async -> Bool {
         var roster = matchRoster ?? MatchRoster(folderURL: folderURL)
         roster.folderURL = folderURL
+        if roster.effectiveMode != .team || roster.homeTeamID != homeTeamID || roster.awayTeamID != awayTeamID {
+            clearManualTeamSides()
+        }
         roster.mode = .team
         roster.homeTeamID = homeTeamID
         roster.awayTeamID = awayTeamID
         roster.homeTeamSnapshot = homeTeamID.flatMap { RosterStore.shared.team(byID: $0) }
         roster.awayTeamSnapshot = awayTeamID.flatMap { RosterStore.shared.team(byID: $0) }
-        roster.clusterMappingConfirmed = false
-        pendingColorClusterConfirmation = nil
+        roster.clusterMappingConfirmed = swapsShirtColors
+        roster.clusterFlipped = swapsShirtColors
         matchRoster = roster
         return await persistMatchRoster(roster)
     }
 
     /// Set a single startlist for an individual-sport event (bib mode). Bib numbers resolve
-    /// directly to athletes — no team colour, no home/away confirm step. The startlist is held
+    /// directly to athletes — no team colour. The startlist is held
     /// in the home slot; away stays empty.
     @discardableResult
     func setEventStartlist(teamID: UUID?, folderURL: URL) async -> Bool {
         var roster = matchRoster ?? MatchRoster(folderURL: folderURL)
         roster.folderURL = folderURL
+        clearManualTeamSides()
         roster.mode = .event
         roster.homeTeamID = teamID
         roster.awayTeamID = nil
         roster.homeTeamSnapshot = teamID.flatMap { RosterStore.shared.team(byID: $0) }
         roster.awayTeamSnapshot = nil
-        // No colour clustering in event mode — nothing to confirm.
+        // No colour clustering in event mode.
         roster.clusterMappingConfirmed = true
         roster.clusterFlipped = false
-        pendingColorClusterConfirmation = nil
         matchRoster = roster
         return await persistMatchRoster(roster)
     }
 
-    /// Cluster sampled jersey colours into the two teams. If the mapping is
-    /// already confirmed (and trustworthy), assign sides and resolve names; else
-    /// surface the confirm/flip prompt and stop.
-    func runSportsResolution() {
-        guard let data = faceData, let match = matchRoster, match.isReady else {
-            pendingColorClusterConfirmation = nil
-            return
-        }
+    /// The two shirt colours seen in this folder, mapped to the given teams by their kit colours.
+    /// Nil until a scan has read at least two shirts.
+    func shirtColorCluster(home: Team, away: Team) -> TeamColorClusterer.ClusterResult? {
+        guard let data = faceData else { return nil }
+        let colors = data.faces.compactMap(\.jerseyColorRGB)
+            + (data.numberDetections ?? []).compactMap(\.jerseyColorRGB)
+        return colorClusterer.cluster(colors: colors, homeKits: home.kitColors, awayKits: away.kitColors)
+    }
+
+    /// Assign detections to the two teams by shirt colour and resolve their names. Match Setup
+    /// shows how well the kit colours fit; every resolved name still waits for review.
+    func runSportsResolution(isAutomatic: Bool = false) {
+        guard faceData != nil, let match = matchRoster, match.isReady else { return }
 
         // No colour clustering when there's nothing to tell apart: an individual event (bib →
         // athlete) or a match with only one team configured. Each claim resolves by number alone
         // against the single roster; numbers not on it stay unmatched.
         guard match.effectiveMode == .team, match.hasBothTeams,
               let home = match.homeTeamSnapshot, let away = match.awayTeamSnapshot else {
-            pendingColorClusterConfirmation = nil
-            applyResolution(cluster: nil, flipped: false)
+            applyResolution(cluster: nil, flipped: false, isAutomatic: isAutomatic)
             return
         }
-
-        var colors: [ColorRGB] = []
-        for face in data.faces { if let c = face.jerseyColorRGB { colors.append(c) } }
-        for number in data.numberDetections ?? [] { if let c = number.jerseyColorRGB { colors.append(c) } }
-
-        let cluster = colorClusterer.cluster(
-            colors: colors,
-            homeKits: home.kitColors,
-            awayKits: away.kitColors
-        )
-
         // No usable colours → resolve by number alone (side unknown).
-        guard let cluster else {
-            pendingColorClusterConfirmation = nil
-            applyResolution(cluster: nil, flipped: false)
-            return
-        }
-
-        if match.clusterMappingConfirmed {
-            pendingColorClusterConfirmation = nil
-            applyResolution(cluster: cluster, flipped: match.clusterFlipped)
-        } else {
-            // First time (or teams changed): always confirm. Low confidence makes
-            // the confirm step doubly important.
-            pendingColorClusterConfirmation = cluster
-        }
-    }
-
-    /// Apply the photographer's confirm/flip choice, persist it, and resolve.
-    @discardableResult
-    func confirmClusterMapping(flip: Bool) async -> Bool {
-        guard var roster = matchRoster else { return false }
-        roster.clusterMappingConfirmed = true
-        roster.clusterFlipped = flip
-        matchRoster = roster
-        let saved = await persistMatchRoster(roster)
-
-        let cluster = pendingColorClusterConfirmation
-        pendingColorClusterConfirmation = nil
-        applyResolution(cluster: cluster, flipped: flip)
-        return saved
+        applyResolution(cluster: shirtColorCluster(home: home, away: away), flipped: match.swapsShirtColors,
+                        isAutomatic: isAutomatic)
     }
 
     /// Turn detected numbers into resolved player *claims* without ever renaming a
@@ -3441,7 +4022,7 @@ final class FaceRecognitionViewModel {
     /// then waits for confirmation, except claims that corroborate an independently
     /// recognised face naming the same player, which auto-confirm. Ambiguous numbers
     /// are bucketed for manual side assignment.
-    private func applyResolution(cluster: TeamColorClusterer.ClusterResult?, flipped: Bool) {
+    private func applyResolution(cluster: TeamColorClusterer.ClusterResult?, flipped: Bool, isAutomatic: Bool) {
         guard var data = faceData, let match = matchRoster else { return }
 
         // Assign team sides from sampled colours (faces keep a side for the overlay).
@@ -3449,6 +4030,13 @@ final class FaceRecognitionViewModel {
             if let c = data.faces[i].jerseyColorRGB, let cluster {
                 data.faces[i].teamSide = colorClusterer.side(for: c, in: cluster, flipped: flipped)
             }
+        }
+
+        // A hand-picked side outranks the sampled colour for the attached face too.
+        for detection in data.numberDetections ?? [] {
+            guard let side = detection.manualTeamSide, let faceID = detection.associatedFaceID,
+                  let index = data.faces.firstIndex(where: { $0.id == faceID }) else { continue }
+            data.faces[index].teamSide = side
         }
 
         let result = Self.reconcileNumberClaims(
@@ -3466,7 +4054,7 @@ final class FaceRecognitionViewModel {
 
         data.numberDetections = result.numbers
         guard commitFaceEdit(data, failurePrefix: "Failed to save sports resolution",
-                             reportsScanRefusal: false) else { return }
+                             reportsScanRefusal: false, isUserEdit: !isAutomatic) else { return }
         ambiguousNumberDetections = result.ambiguous
     }
 
@@ -3506,10 +4094,26 @@ final class FaceRecognitionViewModel {
 
         // 2. Side + resolve + reconcile sticky state.
         var ambiguous: [NumberDetection] = []
+        let groupNames = Dictionary(groups.compactMap { group in group.name.map { (group.id, $0) } },
+                                    uniquingKeysWith: { first, _ in first })
+        let nameByFaceID = Dictionary(faces.compactMap { face in
+            face.groupID.flatMap { groupNames[$0] }.map { (face.id, $0) }
+        }, uniquingKeysWith: { first, _ in first })
         for i in numbers.indices {
-            if let c = numbers[i].jerseyColorRGB { numbers[i].teamSide = sideForColor(c) }
+            if let manual = numbers[i].manualTeamSide, match.effectiveMode == .team {
+                numbers[i].teamSide = manual
+            } else if let c = numbers[i].jerseyColorRGB {
+                numbers[i].teamSide = sideForColor(c)
+            }
             let previousName = numbers[i].resolvedPlayerName
             let previousState = numbers[i].effectiveClaimState
+
+            // Dragged onto a person: the photographer said who it is, whatever the number reads.
+            if previousState == .confirmed, let previousName,
+               let faceName = numbers[i].associatedFaceID.flatMap({ nameByFaceID[$0] }),
+               faceName.trimmingCharacters(in: .whitespacesAndNewlines) == previousName {
+                continue
+            }
 
             switch resolver.resolve(number: numbers[i].number, side: numbers[i].teamSide, match: match) {
             case .resolved(let player, _):
@@ -3575,11 +4179,57 @@ final class FaceRecognitionViewModel {
         return player.playerName
     }
 
+    /// A roster entry matching a jersey/bib number on the active match roster,
+    /// used to quick-assign a face group directly from its `#<number>` badge.
+    struct RosterNumberMatch: Identifiable, Equatable, Sendable {
+        let number: Int
+        let side: TeamSide?
+        let teamName: String
+        let playerName: String
+
+        var id: String {
+            "\(side?.rawValue ?? "event")-\(number)-\(playerName)"
+        }
+    }
+
+    /// All roster players wearing `number` on the current match roster (0, 1, or 2 in team mode;
+    /// 0 or 1 in event mode). Prefers each player's linked Known Person name when present.
+    func rosterMatches(forNumber number: Int) -> [RosterNumberMatch] {
+        guard let match = matchRoster else { return [] }
+        if match.effectiveMode == .event {
+            guard let startlist = match.eventStartlist,
+                  let player = startlist.player(forNumber: number) else { return [] }
+            let trimmedTeam = startlist.name.trimmingCharacters(in: .whitespacesAndNewlines)
+            return [RosterNumberMatch(
+                number: number,
+                side: nil,
+                teamName: trimmedTeam.isEmpty ? "Startlist" : trimmedTeam,
+                playerName: resolvedDisplayName(for: player)
+            )]
+        }
+
+        var matches: [RosterNumberMatch] = []
+        for side in [TeamSide.home, TeamSide.away] {
+            guard let team = match.team(for: side),
+                  let player = team.player(forNumber: number) else { continue }
+            let trimmedTeam = team.name.trimmingCharacters(in: .whitespacesAndNewlines)
+            let fallback = side == .home ? "Home" : "Away"
+            matches.append(RosterNumberMatch(
+                number: number,
+                side: side,
+                teamName: trimmedTeam.isEmpty ? fallback : trimmedTeam,
+                playerName: resolvedDisplayName(for: player)
+            ))
+        }
+        return matches
+    }
+
     /// The player name a (number, side) resolves to in the current match, for previewing the
     /// "Name from team sheet" action. `nil` if there's no match or the number is ambiguous/unknown.
     func rosterName(forNumber number: Int, side: TeamSide?) -> String? {
-        guard let match = matchRoster,
-              case .resolved(let player, _) = playerResolver.resolve(number: number, side: side, match: match)
+        guard let match = matchRoster else { return nil }
+        let effectiveSide = match.effectiveMode == .event ? .home : side
+        guard case .resolved(let player, _) = playerResolver.resolve(number: number, side: effectiveSide, match: match)
         else { return nil }
         return resolvedDisplayName(for: player)
     }
@@ -3589,25 +4239,45 @@ final class FaceRecognitionViewModel {
     /// photographer can't place by name. Records the Known-People link when the roster player has one.
     @discardableResult
     func nameGroup(_ groupID: UUID, fromNumber number: Int, side: TeamSide?) -> Bool {
-        guard let match = matchRoster,
-              case .resolved(let player, _) = playerResolver.resolve(number: number, side: side, match: match)
+        guard let match = matchRoster else { return false }
+        let effectiveSide = match.effectiveMode == .event ? .home : side
+        guard case .resolved(let player, _) = playerResolver.resolve(number: number, side: effectiveSide, match: match)
         else { return false }
+        nameGroup(groupID, from: player)
+        return true
+    }
+
+    /// The current match's team sheets for picking a name, or nil without a match setup.
+    func teamSheet() -> TeamSheet? {
+        matchRoster.map { TeamSheet(match: $0, displayName: resolvedDisplayName) }
+    }
+
+    /// Name a face group as a player picked from the team sheet.
+    func nameGroup(_ groupID: UUID, from player: RosterPlayer) {
         if let personID = player.knownPersonID {
             nameGroup(groupID, name: resolvedDisplayName(for: player), knownPersonID: personID)
             knownPersonMatchByGroup[groupID] = (personID: personID, confidence: 1.0)
         } else {
             nameGroup(groupID, name: resolvedDisplayName(for: player))
         }
-        return true
     }
 
     /// Manually assign a side to an ambiguous number, then re-resolve it. The claim still
     /// needs confirmation afterwards — picking a side disambiguates the team, it doesn't
     /// assert the player is actually in the frame.
     func assignSide(_ side: TeamSide, toNumberDetection detectionID: UUID) {
+        recordingReviewStep(.pickedTeam, [detectionID]) { applySide(side, toNumberDetection: detectionID) }
+    }
+
+    private func applySide(_ side: TeamSide, toNumberDetection detectionID: UUID) {
         guard var data = faceData, let match = matchRoster, var detections = data.numberDetections,
               let i = detections.firstIndex(where: { $0.id == detectionID }) else { return }
         detections[i].teamSide = side
+        detections[i].manualTeamSide = side
+        if let faceID = detections[i].associatedFaceID,
+           let faceIndex = data.faces.firstIndex(where: { $0.id == faceID }) {
+            data.faces[faceIndex].teamSide = side
+        }
         if case .resolved(let player, _) = playerResolver.resolve(number: detections[i].number, side: side, match: match) {
             detections[i].resolvedPlayerName = resolvedDisplayName(for: player)
         }
@@ -3616,28 +4286,76 @@ final class FaceRecognitionViewModel {
         ambiguousNumberDetections.removeAll { $0.id == detectionID }
     }
 
+    /// The player wearing the same number on the *other* team — the alternative when the number was
+    /// read correctly but colour matching picked the wrong side. `nil` in event mode, when the
+    /// claim's side is still undecided, or when the other team has nobody with that number.
+    func otherTeamMatch(for detection: NumberDetection) -> RosterNumberMatch? {
+        guard let match = matchRoster, match.effectiveMode == .team else { return nil }
+        let currentSide: TeamSide
+        if let side = detection.teamSide {
+            currentSide = side
+        } else if case .resolved(_, let side) = playerResolver.resolve(number: detection.number, side: nil, match: match) {
+            currentSide = side
+        } else {
+            return nil
+        }
+        return rosterMatches(forNumber: detection.number).first { $0.side != nil && $0.side != currentSide }
+    }
+
+    /// Keep the number but move the claim to the other team's player. The claim stays suggested,
+    /// so the new name is still reviewed before anything is written.
+    @discardableResult
+    func switchTeam(forNumberDetection detectionID: UUID) -> Bool {
+        guard let detection = faceData?.numberDetections?.first(where: { $0.id == detectionID }),
+              let side = otherTeamMatch(for: detection)?.side else { return false }
+        recordingReviewStep(.switchedTeam, [detectionID]) { applySide(side, toNumberDetection: detectionID) }
+        return true
+    }
+
+    /// Hand-picked sides refer to specific teams; drop them when the match-up changes.
+    private func clearManualTeamSides() {
+        guard var data = faceData, var detections = data.numberDetections,
+              detections.contains(where: { $0.manualTeamSide != nil }) else { return }
+        for index in detections.indices { detections[index].manualTeamSide = nil }
+        data.numberDetections = detections
+        commitFaceEdit(data)
+    }
+
     /// Mutate a single number claim's confirmation state and persist. Confirmed claims (and only
     /// confirmed claims) write their resolved player name to metadata on Apply.
     private func setClaimState(_ state: NumberClaimState, forNumberDetection detectionID: UUID) {
         guard var data = faceData, var detections = data.numberDetections,
               let i = detections.firstIndex(where: { $0.id == detectionID }) else { return }
         detections[i].claimState = state
+        // A confirmed name must not change when more photos shift which shirt colour is which team.
+        if state == .confirmed, detections[i].manualTeamSide == nil,
+           let match = matchRoster, match.effectiveMode == .team,
+           case .resolved(let player, let side) = playerResolver.resolve(
+            number: detections[i].number, side: detections[i].teamSide, match: match),
+           resolvedDisplayName(for: player) == detections[i].resolvedPlayerName {
+            detections[i].teamSide = side
+            detections[i].manualTeamSide = side
+        }
         data.numberDetections = detections
         commitFaceEdit(data)
     }
 
     /// Accept a number → player claim: its name will be written on Apply.
     func confirmNumberClaim(_ detectionID: UUID) {
-        setClaimState(.confirmed, forNumberDetection: detectionID)
-        ambiguousNumberDetections.removeAll { $0.id == detectionID }
+        recordingReviewStep(.confirmed, [detectionID]) {
+            setClaimState(.confirmed, forNumberDetection: detectionID)
+            ambiguousNumberDetections.removeAll { $0.id == detectionID }
+        }
     }
 
     /// Reject a number → player claim (wrong number, opposing team, a supporter, an OCR misread).
     /// The detection is kept — so re-resolution won't resurrect it — but its name is never written
     /// and it drops off the player's card. This is also "remove this number from the group".
     func rejectNumberClaim(_ detectionID: UUID) {
-        setClaimState(.rejected, forNumberDetection: detectionID)
-        ambiguousNumberDetections.removeAll { $0.id == detectionID }
+        recordingReviewStep(.rejected, [detectionID]) {
+            setClaimState(.rejected, forNumberDetection: detectionID)
+            ambiguousNumberDetections.removeAll { $0.id == detectionID }
+        }
     }
 
     /// Manually bind a number claim to a face group — the photographer dragging a number onto a
@@ -3692,11 +4410,16 @@ final class FaceRecognitionViewModel {
     /// denormalised face hint, re-resolves against the roster with the current side, and resets the
     /// claim to `suggested` so the corrected identity is reviewed before it's written.
     func correctNumber(_ detectionID: UUID, to newNumber: Int) {
+        recordingReviewStep(.corrected, [detectionID]) { applyCorrection(newNumber, toNumberDetection: detectionID) }
+    }
+
+    private func applyCorrection(_ newNumber: Int, toNumberDetection detectionID: UUID) {
         guard var data = faceData, let match = matchRoster, var detections = data.numberDetections,
               let i = detections.firstIndex(where: { $0.id == detectionID }) else { return }
         guard newNumber != detections[i].number else { return }
 
         detections[i].number = newNumber
+        detections[i].numberConfidence = 1 // read by a person, no longer an OCR guess
         if let faceID = detections[i].associatedFaceID,
            let fi = data.faces.firstIndex(where: { $0.id == faceID }) {
             data.faces[fi].jerseyNumber = newNumber
@@ -4250,14 +4973,21 @@ final class FaceRecognitionViewModel {
     /// during retained-authority scans, otherwise published, persisted, and checked for Person Shown updates.
     @discardableResult
     private func commitFaceEdit(_ data: FolderFaceData, failurePrefix: String = "Failed to save face data",
-                                reportsScanRefusal: Bool = true) -> Bool {
+                                reportsScanRefusal: Bool = true, isUserEdit: Bool = true) -> Bool {
         guard !refuseFaceEditDuringScan(data.folderURL, reports: reportsScanRefusal) else { return false }
+        // A running scan naming the numbers it found: not an edit to save early, ask about, or
+        // let stand between the photographer and ⌘Z.
+        if !isUserEdit, isScanning(folderURL: data.folderURL) {
+            liveScanFolderData = data
+            faceData = data
+            return true
+        }
         let before = faceData
         userEditRevision &+= 1
         if isScanning(folderURL: data.folderURL), !activeScanUsesRetainedAuthority {
             liveScanFolderData = data
             liveScanHasPendingUserEdits = true
-            if displayedFolderURL == data.folderURL.standardizedFileURL
+            if displayedFolderURL?.path == data.folderURL.standardizedFileURL.path
                 || (displayedFolderURL == nil && faceData?.folderURL.standardizedFileURL == data.folderURL.standardizedFileURL) {
                 faceData = data
             }
@@ -4680,6 +5410,7 @@ final class FaceRecognitionViewModel {
         // Add to target group
         data.groups[newTargetIndex].faceIDs.append(faceID)
         data.faces[faceIndex].groupID = targetGroupID
+        data.faces[faceIndex].confirmedGroupID = targetGroupID
 
         if commitFaceEdit(data), emptiedOldGroup,
            isScanning(folderURL: data.folderURL), !activeScanUsesRetainedAuthority {
@@ -4702,6 +5433,7 @@ final class FaceRecognitionViewModel {
             data.groups[targetIndex].faceIDs.append(faceID)
             if let fi = faceIdx[faceID] {
                 data.faces[fi].groupID = targetGroupID
+                data.faces[fi].confirmedGroupID = targetGroupID
             }
         }
 
@@ -5149,6 +5881,44 @@ final class FaceRecognitionViewModel {
         // Use lookup dictionary for O(1) access per face instead of O(n).
         // Apply the live sharpness filter so blurry faces are hidden everywhere faces are shown.
         return group.faceIDs.compactMap { faceLookup[$0] }.filter(isVisibleByQuality)
+    }
+
+    /// Confirmed jersey numbers shown after the faces in `group`; see `confirmedNumbersByGroup`.
+    func confirmedNumbers(in group: FaceGroup) -> [NumberDetection] {
+        confirmedNumbersByGroupID[group.id] ?? []
+    }
+
+    /// The photos arrow keys step through when a face or jersey number is opened in full screen:
+    /// its group's photos in the order the group card shows them, once each. Nil for a number
+    /// that isn't shown in a group, where the arrow keys follow the folder.
+    func fullScreenNavigationItems(
+        opening id: UUID,
+        in imageURL: URL
+    ) -> [BrowserViewModel.FullScreenFaceNavigationItem]? {
+        let group: FaceGroup? = if let face = face(byID: id) {
+            face.groupID.flatMap { self.group(byID: $0) }
+        } else {
+            confirmedNumbersByGroupID.first { $0.value.contains { $0.id == id } }
+                .flatMap { self.group(byID: $0.key) }
+        }
+        guard let group else { return nil }
+
+        let tiles = faces(in: group).map { (url: $0.imageURL, id: $0.id) }
+            + confirmedNumbers(in: group).map { (url: $0.imageURL, id: $0.id) }
+        var items: [BrowserViewModel.FullScreenFaceNavigationItem] = []
+        var indexByImageURL: [URL: Int] = [:]
+        for tile in tiles {
+            if let existing = indexByImageURL[tile.url] {
+                if tile.id == id { items[existing] = .init(imageURL: tile.url, faceID: tile.id) }
+                continue
+            }
+            indexByImageURL[tile.url] = items.count
+            items.append(.init(imageURL: tile.url, faceID: tile.id))
+        }
+        if indexByImageURL[imageURL] == nil {
+            items.insert(.init(imageURL: imageURL, faceID: id), at: 0)
+        }
+        return items
     }
 
     /// Whether a face passes the live "minimum sharpness" filter. Faces with no capture-quality
