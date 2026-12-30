@@ -239,10 +239,12 @@ struct ExpandedFaceManagementView: View {
                             .font(.caption.monospacedDigit())
                             .foregroundStyle(.secondary)
                             .frame(width: 30, alignment: .trailing)
-                        Spacer()
-                        Text("Double-click or press Space to preview a face")
+                        Spacer(minLength: 8)
+                        Text("Hover a face for more of the photo · double-click or Space to open it")
                             .font(.caption2)
                             .foregroundStyle(.tertiary)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
                     }
                     .padding(.horizontal, 12)
                     .padding(.vertical, 6)
@@ -270,6 +272,7 @@ struct ExpandedFaceManagementView: View {
                         ),
                         isResizing: sidebarResizing
                     )
+                    .overlay(alignment: .bottomLeading) { countOverlay }
                 } else {
                     // Expression: appearance-based collections, separate from the people
                     // grouping. Select faces and label the underlying photos.
@@ -644,10 +647,9 @@ struct ExpandedFaceManagementView: View {
                 } label: {
                     Label("New Group", systemImage: "plus")
                 }
+                .labelStyle(.iconOnly)
+                .help("New group from the selected faces")
                 .disabled(selectionState.selectedFaceIDs.isEmpty)
-
-                Divider()
-                    .frame(height: 16)
 
                 Menu {
                     ForEach(FaceGroupSortMode.allCases, id: \.self) { mode in
@@ -665,29 +667,20 @@ struct ExpandedFaceManagementView: View {
                     }
                 } label: {
                     Label("Sort", systemImage: "arrow.up.arrow.down")
+                        .labelStyle(.iconOnly)
                 }
                 .menuStyle(.borderlessButton)
                 .fixedSize()
-
-                Divider()
-                    .frame(height: 16)
+                .help("Sort groups (\(viewModel.sortMode.rawValue))")
             }
 
-            if let faceData = viewModel.faceData {
-                // Sports shows the Face lens's own groups, so it has no stored grouping to count.
-                let groupCount = faceData.groups(for: viewModel.activeLens == .sports ? .face : viewModel.activeLens).count
-                Text("\(faceData.faces.count) faces in \(groupCount) groups")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-
-            Spacer()
-
-            SelectionInfoView(
+            SelectionActionsView(
                 selectionState: selectionState,
                 viewModel: viewModel,
                 onOpenFullScreen: onOpenFullScreen
             )
+
+            Spacer(minLength: 8)
 
             Menu {
                 Button("Rescan Faces (Force Full)") {
@@ -711,9 +704,11 @@ struct ExpandedFaceManagementView: View {
                 .disabled(viewModel.isScanning)
             } label: {
                 Label("More", systemImage: "ellipsis.circle")
+                    .labelStyle(.iconOnly)
             }
             .menuStyle(.borderlessButton)
             .fixedSize()
+            .help("Rescan, scan jerseys, or delete face data")
             .disabled(folderURL == nil)
 
             Button {
@@ -721,10 +716,41 @@ struct ExpandedFaceManagementView: View {
             } label: {
                 Label("Close", systemImage: "xmark")
             }
+            .labelStyle(.iconOnly)
+            .help("Close face management")
         }
         .padding(.horizontal)
         .padding(.vertical, 8)
         .background(.bar)
+    }
+
+    /// Counts over the lower left of the groups, like the image count in the browser.
+    @ViewBuilder
+    private var countOverlay: some View {
+        if let faceData = viewModel.faceData {
+            // Sports shows the Face lens's own groups, so it has no stored grouping to count.
+            let groupCount = faceData.groups(for: viewModel.activeLens == .sports ? .face : viewModel.activeLens).count
+            let selectedFaces = selectionState.selectedFaceIDs.count
+            let selectedNumber = selectionState.selectedNumberID.flatMap { id in
+                faceData.numberDetections?.first { $0.id == id }
+            }
+            HStack(spacing: 8) {
+                Text("\(faceData.faces.count) faces in \(groupCount) groups")
+                if let selectedNumber {
+                    Text("Jersey #\(selectedNumber.number) selected")
+                } else if selectedFaces > 0 {
+                    Text("\(selectedFaces) face\(selectedFaces == 1 ? "" : "s") selected")
+                }
+            }
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .lineLimit(1)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 6))
+            .padding(10)
+            .allowsHitTesting(false)
+        }
     }
 }
 
@@ -804,15 +830,9 @@ struct SportsAssistStrip: View {
                 Text(FaceLens.sports.caption)
                     .font(.caption)
                     .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
                 Spacer()
-                let mergeCount = viewModel.jerseyMergeCandidateCount
-                if mergeCount > 0 {
-                    Button("Merge \(mergeCount) split group\(mergeCount == 1 ? "" : "s")") {
-                        viewModel.lastJerseyMergeCount = viewModel.applyJerseyNumberMerges()
-                    }
-                    .controlSize(.small)
-                    .help("The same player was split into separate face groups that share one jersey number and kit colour — merge them into one group.")
-                }
             }
 
             // Match setup → number-to-player-name resolution.
@@ -821,6 +841,8 @@ struct SportsAssistStrip: View {
                     Text(matchLabel(roster))
                         .font(.caption.weight(.medium))
                         .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
                     Button("Resolve Names") {
                         viewModel.runSportsResolution()
                     }
@@ -2615,7 +2637,9 @@ struct ExpressionLensView: View {
 
 // MARK: - Selection Info View (isolated to prevent toolbar re-renders)
 
-struct SelectionInfoView: View {
+/// Preview and delete for the selected faces or jersey number, as icon buttons. The counts are
+/// in the overlay over the groups.
+struct SelectionActionsView: View {
     @Bindable var selectionState: FaceSelectionState
     let viewModel: FaceRecognitionViewModel
     var onOpenFullScreen: ((URL, UUID?) -> Void)?
@@ -2638,13 +2662,9 @@ struct SelectionInfoView: View {
                 } label: {
                     Label("Preview", systemImage: "eye")
                 }
+                .labelStyle(.iconOnly)
                 .help("Preview full photo with the number highlighted (Space or double-click)")
             }
-            Text("Jersey #\(number.number) selected")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-
-            Spacer()
         } else if !selectionState.selectedFaceIDs.isEmpty {
             if let face = previewFace, let onOpenFullScreen {
                 Button {
@@ -2652,6 +2672,7 @@ struct SelectionInfoView: View {
                 } label: {
                     Label("Preview", systemImage: "eye")
                 }
+                .labelStyle(.iconOnly)
                 .help("Preview full photo with face highlighted (Space or double-click)")
                 .accessibilityIdentifier("faces.previewSelectedFace")
             }
@@ -2661,6 +2682,8 @@ struct SelectionInfoView: View {
             } label: {
                 Label("Delete \(selectionState.selectedFaceIDs.count)", systemImage: "trash")
             }
+            .labelStyle(.iconOnly)
+            .help("Delete the \(selectionState.selectedFaceIDs.count) selected face\(selectionState.selectedFaceIDs.count == 1 ? "" : "s") from the face data")
             .alert(
                 "Delete \(selectionState.selectedFaceIDs.count) Face\(selectionState.selectedFaceIDs.count == 1 ? "" : "s")?",
                 isPresented: $selectionState.isConfirmingFaceDeletion
@@ -2674,12 +2697,6 @@ struct SelectionInfoView: View {
             } message: {
                 Text("This permanently removes the selected face detections from this folder's face data. Photos are not deleted.")
             }
-
-            Text("\(selectionState.selectedFaceIDs.count) face\(selectionState.selectedFaceIDs.count == 1 ? "" : "s") selected")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-
-            Spacer()
         }
     }
 }

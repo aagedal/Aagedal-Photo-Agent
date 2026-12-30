@@ -49,6 +49,7 @@ All notable user-visible changes are documented here. Signed, notarized DMGs are
 - Face management shows the star, colour label and filter menu in the toolbar, and the face and jersey review queues only ask about photos that pass these filters. Rate or label your selects, filter to them, and review just those. A filter icon in the queue's header shows when this is on.
 - The active jersey review card shows which team a number was read for, in the team's kit colour. Click it or press T to switch to the other team's player with the same number. When the other team has nobody with that number, the card says so.
 - Resting the pointer on a face in a face group shows more of the photo around it, such as the hairline and shirt, without opening the photo.
+- Face management's top bar uses icon buttons, so it no longer wraps when the review queue is wide. The face, group and selection counts are in an overlay at the lower left of the groups, as in the browser. The "Merge split groups" button is gone.
 
 ## 3.0.0-rc.2 — 2026-12-28
 
