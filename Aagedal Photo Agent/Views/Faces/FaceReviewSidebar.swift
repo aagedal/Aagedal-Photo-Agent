@@ -94,8 +94,21 @@ struct FaceReviewSidebar: View {
                 keyboardFocused = false
                 DispatchQueue.main.async { keyboardFocused = true }
             }
-            .onDisappear { selectionState.queueDidClose() }
+            .onChange(of: cleanFeedURL(items: items), initial: true) { _, url in
+                CleanFeedController.shared.setReviewPreview(url, owner: "faceReview")
+            }
+            .onDisappear {
+                selectionState.queueDidClose()
+                CleanFeedController.shared.setReviewPreview(nil, owner: "faceReview")
+            }
         }
+    }
+
+    /// The focused question's photo for the external clean feed.
+    private func cleanFeedURL(items: [FaceRecognitionViewModel.FaceReviewItem]) -> URL? {
+        guard let item = items.first(where: { $0.id == focusedID }),
+              let faceID = item.focusFaceID(in: viewModel) else { return nil }
+        return viewModel.face(byID: faceID)?.imageURL
     }
 
     private func content(items: [FaceRecognitionViewModel.FaceReviewItem],

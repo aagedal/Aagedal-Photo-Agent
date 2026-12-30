@@ -1148,7 +1148,14 @@ private struct SportsReviewSidebar: View {
                 keyboardFocused = false
                 DispatchQueue.main.async { keyboardFocused = true }
             }
-            .onDisappear { selectionState.queueDidClose() }
+            .onChange(of: review.first { $0.id == focusedID }?.detection.imageURL, initial: true) { _, url in
+                // The number's whole photo on the external clean feed.
+                CleanFeedController.shared.setReviewPreview(url, owner: "jerseyReview")
+            }
+            .onDisappear {
+                selectionState.queueDidClose()
+                CleanFeedController.shared.setReviewPreview(nil, owner: "jerseyReview")
+            }
         }
     }
 

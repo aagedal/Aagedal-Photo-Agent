@@ -83,6 +83,22 @@ final class CleanFeedHooks: @unchecked Sendable {
 final class CleanFeedController {
     static let shared = CleanFeedController()
 
+    /// The photo a face or jersey review queue is asking about. While set, the browse feed shows
+    /// it instead of the browser's selection, so the full frame is on the external monitor.
+    private(set) var reviewPreviewURL: URL?
+    @ObservationIgnored private var reviewPreviewOwner: String?
+
+    /// `owner` names the queue, so one queue closing doesn't clear the other's photo.
+    func setReviewPreview(_ url: URL?, owner: String) {
+        if let url {
+            reviewPreviewOwner = owner
+            if reviewPreviewURL != url { reviewPreviewURL = url }
+        } else if reviewPreviewOwner == owner {
+            reviewPreviewOwner = nil
+            reviewPreviewURL = nil
+        }
+    }
+
     /// Menu-driven on/off. Forced back off if no external display is available.
     var isEnabled = false {
         didSet {
