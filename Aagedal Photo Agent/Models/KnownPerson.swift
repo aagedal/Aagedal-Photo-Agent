@@ -45,6 +45,9 @@ nonisolated struct KnownPerson: Codable, Identifiable, Sendable {
     var representativeThumbnailID: UUID?
     var createdAt: Date
     var updatedAt: Date
+    /// Where this person was found in Person Names last time (name + categories). Optional so
+    /// records from older versions decode; see `PersonNamesLinkResolver`.
+    var personNamesLink: PersonNamesLinkNote?
 
     init(
         id: UUID = UUID(),
@@ -54,7 +57,8 @@ nonisolated struct KnownPerson: Codable, Identifiable, Sendable {
         embeddings: [PersonEmbedding] = [],
         representativeThumbnailID: UUID? = nil,
         createdAt: Date = Date(),
-        updatedAt: Date = Date()
+        updatedAt: Date = Date(),
+        personNamesLink: PersonNamesLinkNote? = nil
     ) {
         self.id = id
         self.name = name
@@ -64,6 +68,7 @@ nonisolated struct KnownPerson: Codable, Identifiable, Sendable {
         self.representativeThumbnailID = representativeThumbnailID
         self.createdAt = createdAt
         self.updatedAt = updatedAt
+        self.personNamesLink = personNamesLink
     }
 
     /// Display subtitle combining role and notes

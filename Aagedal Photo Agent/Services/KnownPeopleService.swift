@@ -1697,7 +1697,9 @@ final class KnownPeopleService {
             embeddings: merged,
             representativeThumbnailID: newest.representativeThumbnailID,
             createdAt: records.map(\.createdAt).min() ?? newest.createdAt,
-            updatedAt: records.map(\.updatedAt).max() ?? newest.updatedAt
+            updatedAt: records.map(\.updatedAt).max() ?? newest.updatedAt,
+            // Older app versions drop the note when they rewrite a record; keep any copy's.
+            personNamesLink: newest.personNamesLink ?? records.lazy.compactMap(\.personNamesLink).first
         )
     }
 
@@ -2259,6 +2261,7 @@ final class KnownPeopleService {
             existing.notes = person.notes
             existing.embeddings = person.embeddings
             existing.representativeThumbnailID = person.representativeThumbnailID
+            existing.personNamesLink = person.personNamesLink
             return true
         }
     }
@@ -2273,6 +2276,19 @@ final class KnownPeopleService {
         }
     }
 
+    /// Stores where the person was found in Person Names. A quiet update (the link resolved on
+    /// its own) leaves `updatedAt` alone, so it neither reorders "Date Updated" nor wins an
+    /// iCloud conflict against a real edit made on another Mac. A choice the user made does
+    /// count as an edit.
+    func updatePersonNamesLinkInBackground(
+        _ note: PersonNamesLinkNote?, for personID: UUID, userConfirmed: Bool
+    ) async throws {
+        guard let current = durablePerson(byID: personID), current.personNamesLink != note else { return }
+        try await persistPersonEditInBackground(id: personID, touchesUpdatedAt: userConfirmed) { person in
+            person.personNamesLink = note
+        }
+    }
+
     func updateRepresentativeInBackground(_ embeddingID: UUID, for personID: UUID) async throws {
         try await persistPersonEditInBackground(id: personID) { current in
             guard current.embeddings.contains(where: { $0.id == embeddingID }) else {
@@ -2284,7 +2300,7 @@ final class KnownPeopleService {
     }
 
     private func persistPersonEditInBackground(
-        id: UUID, edit: (inout KnownPerson) throws -> Void
+        id: UUID, touchesUpdatedAt: Bool = true, edit: (inout KnownPerson) throws -> Void
     ) async throws {
         let revision = storageRevision
         await beginImport()
@@ -2298,7 +2314,7 @@ final class KnownPeopleService {
         }
         let originalName = current.name
         try edit(&current)
-        current.updatedAt = Date()
+        if touchesUpdatedAt { current.updatedAt = Date() }
         // Linked folder face groups follow a rename (FaceRecognitionViewModel listens).
         let identityChange: [String: Any]? = current.name != originalName
             ? KnownPeopleIdentityChange.renamed(personID: id, newName: current.name).userInfo : nil
