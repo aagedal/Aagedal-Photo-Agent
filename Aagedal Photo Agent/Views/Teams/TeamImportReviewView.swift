@@ -118,6 +118,9 @@ struct TeamImportReviewView: View {
                             }
                         }
                         HStack {
+                            if let emblem = team.emblem {
+                                TeamEmblemView(emblem: emblem, height: 18).help("Emblem: \(emblem.layout.displayName)")
+                            }
                             kit("Primary", team.primaryColor)
                             if let color = team.secondaryColor { kit("Alternate", color) }
                             if let color = team.goalkeeperColor { kit("Goalkeeper", color) }

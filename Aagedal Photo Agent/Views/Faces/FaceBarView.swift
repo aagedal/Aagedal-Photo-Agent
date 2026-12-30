@@ -21,6 +21,7 @@ struct FaceBarView: View {
     @State private var selectedGroup: FaceGroup?
     @State private var nativeFaceReview: MCPNativeFaceScanReviewModel?
     @State private var showsNativeFaceReview = false
+    @State private var showDeleteJerseyDataAlert = false
     @State private var nativeFaceReviewFolder: URL?
     @State private var multiSelectedGroupIDs: Set<UUID> = []
     @State private var isApplyingAllNames = false
@@ -92,6 +93,7 @@ struct FaceBarView: View {
                 }.padding(20).frame(width: 640, height: 600)
             }
         }
+        .deleteJerseyDataAlert(isPresented: $showDeleteJerseyDataAlert, viewModel: viewModel, folderURL: folderURL)
         // Keep operation notices active even when the browse bar is hidden.
         .onChange(of: viewModel.errorMessage) { _, message in
             guard let message, !message.isEmpty else { return }
@@ -457,15 +459,16 @@ struct FaceBarView: View {
 
     private func triggerConfiguredScan() {
         guard let folderURL else { return }
+        let forceFullScan = NSEvent.modifierFlags.contains(.option)
         if scanJerseysEnabled, !scanFacesEnabled, viewModel.canAddJerseyNumbers(to: folderURL) {
             viewModel.addJerseyNumbers(
                 imageURLs: imageURLs.filter { SupportedImageFormats.isSupported(url: $0) },
                 folderURL: folderURL
             )
         } else if scanJerseysEnabled {
-            confirmFaceAndJerseyScan(viewModel: viewModel, imageURLs: imageURLs, folderURL: folderURL)
+            startFaceAndJerseyScan(viewModel: viewModel, imageURLs: imageURLs, folderURL: folderURL,
+                                   forceFullScan: forceFullScan)
         } else if scanFacesEnabled {
-            let forceFullScan = NSEvent.modifierFlags.contains(.option)
             viewModel.scanFolder(
                 imageURLs: imageURLs.filter { SupportedImageFormats.isSupported(url: $0) },
                 folderURL: folderURL,
@@ -795,11 +798,11 @@ struct FaceBarView: View {
         }
         if scanJerseysEnabled, viewModel.canAddJerseyNumbers(to: folderURL) {
             return scanFacesEnabled
-                ? "Add jersey numbers to the scanned faces, or rescan everything (asks first)."
+                ? "Scan new photos for faces and add jersey numbers, keeping your face groups and names. Option+click to rescan everything."
                 : "Scan for jersey numbers only. Your face groups and names are kept."
         }
         if scanJerseysEnabled {
-            return "Scan this folder for faces and jersey numbers (jersey OCR takes longer)."
+            return "Scan this folder for faces and jersey numbers (jersey OCR takes longer). Option+click to force a full rescan."
         }
         return "Scan faces in new images. Option+click to force a full face rescan."
     }
@@ -899,7 +902,17 @@ struct FaceBarView: View {
             viewModel.addJerseyNumbers(imageURLs: imageURLs.filter { SupportedImageFormats.isSupported(url: $0) }, folderURL: folderURL)
         }
         .disabled(viewModel.isScanning || !viewModel.canAddJerseyNumbers(to: folderURL))
-        Button("Delete Face Data", role: .destructive) {
+        Button("Rescan Faces + Jerseys (Force Full)") {
+            guard let folderURL else { return }
+            startFaceAndJerseyScan(viewModel: viewModel, imageURLs: imageURLs, folderURL: folderURL, forceFullScan: true)
+        }
+        .disabled(!hasImages || viewModel.isScanning)
+        Divider()
+        Button("Delete Jersey Data…", role: .destructive) {
+            showDeleteJerseyDataAlert = true
+        }
+        .disabled(viewModel.isScanning || !viewModel.folderHasJerseyData)
+        Button(viewModel.folderHasJerseyData ? "Delete Face & Jersey Data" : "Delete Face Data", role: .destructive) {
             guard let folderURL else { return }
             viewModel.deleteFaceData(for: folderURL)
         }

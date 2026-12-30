@@ -137,6 +137,8 @@ nonisolated struct Team: Codable, Equatable, Identifiable, Sendable {
     /// Coaches, trainers and other staff. Optional for backwards compatibility with team files
     /// written before staff existed; read through `effectiveStaff`.
     var staff: [TeamStaffMember]?
+    /// Optional flag-like emblem shown in place of the kit-colour dot. Absent in older team files.
+    var emblem: TeamEmblem?
     var createdAt: Date
     var updatedAt: Date
 
@@ -150,6 +152,7 @@ nonisolated struct Team: Codable, Equatable, Identifiable, Sendable {
         taggingKey: String? = nil,
         roster: [RosterPlayer] = [],
         staff: [TeamStaffMember]? = nil,
+        emblem: TeamEmblem? = nil,
         createdAt: Date = Date(),
         updatedAt: Date = Date()
     ) {
@@ -162,6 +165,7 @@ nonisolated struct Team: Codable, Equatable, Identifiable, Sendable {
         self.taggingKey = Self.sanitizedTaggingKey(taggingKey)
         self.roster = roster
         self.staff = staff?.isEmpty == true ? nil : staff
+        self.emblem = emblem
         self.createdAt = createdAt
         self.updatedAt = updatedAt
     }

@@ -259,6 +259,7 @@
 		D3C016000000000000000002 /* PrimaryDevelopWriteServiceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D3C016000000000000000001 /* PrimaryDevelopWriteServiceTests.swift */; };
 		D4A700000000000000000002 /* MetadataReviewValidationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D4A700000000000000000001 /* MetadataReviewValidationTests.swift */; };
 		D92000000000000000000000 /* Aagedal Photo Agent/Models/TeamRecord.swift in Sources */ = {isa = PBXBuildFile; fileRef = D91000000000000000000000 /* Aagedal Photo Agent/Models/TeamRecord.swift */; };
+		D920000000000000000000E1 /* Aagedal Photo Agent/Models/TeamEmblem.swift in Sources */ = {isa = PBXBuildFile; fileRef = D910000000000000000000E1 /* Aagedal Photo Agent/Models/TeamEmblem.swift */; };
 		D92000000000000000000001 /* Aagedal Photo Agent/Services/Automation/MCPTeamLibrary.swift in Sources */ = {isa = PBXBuildFile; fileRef = D91000000000000000000001 /* Aagedal Photo Agent/Services/Automation/MCPTeamLibrary.swift */; };
 		D92000000000000000000010 /* Aagedal Photo Agent/Models/MatchRoster.swift in Sources */ = {isa = PBXBuildFile; fileRef = D91000000000000000000010 /* Aagedal Photo Agent/Models/MatchRoster.swift */; };
 		D92000000000000000000011 /* Aagedal Photo Agent/Models/PlannedMission.swift in Sources */ = {isa = PBXBuildFile; fileRef = D91000000000000000000011 /* Aagedal Photo Agent/Models/PlannedMission.swift */; };
@@ -604,6 +605,7 @@
 		D3C016000000000000000001 /* PrimaryDevelopWriteServiceTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = PrimaryDevelopWriteServiceTests.swift; sourceTree = "<group>"; };
 		D4A700000000000000000001 /* MetadataReviewValidationTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = MetadataReviewValidationTests.swift; sourceTree = "<group>"; };
 		D91000000000000000000000 /* Aagedal Photo Agent/Models/TeamRecord.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Aagedal Photo Agent/Models/TeamRecord.swift"; sourceTree = SOURCE_ROOT; };
+		D910000000000000000000E1 /* Aagedal Photo Agent/Models/TeamEmblem.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Aagedal Photo Agent/Models/TeamEmblem.swift"; sourceTree = SOURCE_ROOT; };
 		D91000000000000000000001 /* Aagedal Photo Agent/Services/Automation/MCPTeamLibrary.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Aagedal Photo Agent/Services/Automation/MCPTeamLibrary.swift"; sourceTree = SOURCE_ROOT; };
 		D91000000000000000000010 /* Aagedal Photo Agent/Models/MatchRoster.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Aagedal Photo Agent/Models/MatchRoster.swift"; sourceTree = SOURCE_ROOT; };
 		D91000000000000000000011 /* Aagedal Photo Agent/Models/PlannedMission.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Aagedal Photo Agent/Models/PlannedMission.swift"; sourceTree = SOURCE_ROOT; };
@@ -1008,6 +1010,7 @@
 				C12200000000000000000101 /* UITestNativeInvocationConfiguration.swift */,
 				D91000000000000000000001 /* Aagedal Photo Agent/Services/Automation/MCPTeamLibrary.swift */,
 				D91000000000000000000000 /* Aagedal Photo Agent/Models/TeamRecord.swift */,
+				D910000000000000000000E1 /* Aagedal Photo Agent/Models/TeamEmblem.swift */,
 				D91000000000000000000010 /* Aagedal Photo Agent/Models/MatchRoster.swift */,
 				D91000000000000000000011 /* Aagedal Photo Agent/Models/PlannedMission.swift */,
 				D91000000000000000000012 /* Aagedal Photo Agent/Models/ExportFormat.swift */,
@@ -1526,6 +1529,7 @@
 				C12200000000000000000102 /* UITestNativeInvocationConfiguration.swift in Sources */,
 				D92000000000000000000001 /* Aagedal Photo Agent/Services/Automation/MCPTeamLibrary.swift in Sources */,
 				D92000000000000000000000 /* Aagedal Photo Agent/Models/TeamRecord.swift in Sources */,
+				D920000000000000000000E1 /* Aagedal Photo Agent/Models/TeamEmblem.swift in Sources */,
 				D92000000000000000000010 /* Aagedal Photo Agent/Models/MatchRoster.swift in Sources */,
 				D92000000000000000000011 /* Aagedal Photo Agent/Models/PlannedMission.swift in Sources */,
 				D92000000000000000000012 /* Aagedal Photo Agent/Models/ExportFormat.swift in Sources */,

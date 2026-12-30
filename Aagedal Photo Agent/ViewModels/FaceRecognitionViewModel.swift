@@ -469,6 +469,52 @@ final class FaceRecognitionViewModel {
         let imageURL: URL
         let items: [SportsReviewItem]
         var isOnTeamSheet = true
+
+        /// The order of a queue as it was shown, without the items' contents.
+        struct Layout: Equatable {
+            let imageURL: URL
+            let isOnTeamSheet: Bool
+            let itemIDs: [UUID]
+        }
+
+        static func layout(of groups: [SportsReviewPhotoGroup]) -> [Layout] {
+            groups.map { Layout(imageURL: $0.imageURL, isOnTeamSheet: $0.isOnTeamSheet, itemIDs: $0.items.map(\.id)) }
+        }
+
+        /// `live` in the order of `held`: every item stays in the group and place it had, with its
+        /// current contents, even if a correction now sorts it elsewhere. Decided items drop out;
+        /// items `held` doesn't know go before the held group they now sort ahead of.
+        static func arranged(_ live: [SportsReviewPhotoGroup], holding held: [Layout]) -> [SportsReviewPhotoGroup] {
+            let liveItems = Dictionary(live.flatMap(\.items).map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+            var placed = Set<UUID>()
+            var result: [SportsReviewPhotoGroup] = held.compactMap { group in
+                let items = group.itemIDs.compactMap { liveItems[$0] }
+                guard !items.isEmpty else { return nil }
+                placed.formUnion(items.map(\.id))
+                return SportsReviewPhotoGroup(imageURL: group.imageURL, items: items, isOnTeamSheet: group.isOnTeamSheet)
+            }
+            let resultIndex = Dictionary(result.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { first, _ in first })
+            var insertBefore: [String: [SportsReviewPhotoGroup]] = [:]
+            var pending: [SportsReviewPhotoGroup] = []
+            for group in live {
+                let extra = group.items.filter { !placed.contains($0.id) }
+                if let index = resultIndex[group.id] {
+                    if !extra.isEmpty {
+                        let existing = result[index]
+                        result[index] = SportsReviewPhotoGroup(imageURL: existing.imageURL, items: existing.items + extra,
+                                                               isOnTeamSheet: existing.isOnTeamSheet)
+                    }
+                    if !pending.isEmpty {
+                        insertBefore[group.id, default: []] += pending
+                        pending = []
+                    }
+                } else if !extra.isEmpty {
+                    pending.append(SportsReviewPhotoGroup(imageURL: group.imageURL, items: extra,
+                                                          isOnTeamSheet: group.isOnTeamSheet))
+                }
+            }
+            return result.flatMap { (insertBefore[$0.id] ?? []) + [$0] } + pending
+        }
     }
 
     /// One undoable decision about jersey numbers. Dismissing a whole card is a single step.
@@ -969,7 +1015,10 @@ final class FaceRecognitionViewModel {
     // MARK: - Sports tagging
     /// Per-folder match setup (home/away teams). Drives number→player resolution.
     var matchRoster: MatchRoster? {
-        didSet { matchRosterRevision &+= 1 }
+        didSet {
+            matchRosterRevision &+= 1
+            rematchKnownPeopleIfPrioritiesChanged(roster: oldValue, mission: folderMissionContext)
+        }
     }
     @ObservationIgnored private var matchRosterRevision: UInt64 = 0
     /// Standalone numbers that couldn't be resolved unambiguously (same number on
@@ -986,7 +1035,9 @@ final class FaceRecognitionViewModel {
     @ObservationIgnored private var matchRosterLoadTask: Task<Void, Never>?
     @ObservationIgnored private var matchRosterLoadRequestID = UUID()
     /// Per-folder private mission context (prioritized people, notes) loaded alongside face data.
-    var folderMissionContext: FolderMissionContext?
+    var folderMissionContext: FolderMissionContext? {
+        didSet { rematchKnownPeopleIfPrioritiesChanged(roster: matchRoster, mission: oldValue) }
+    }
     @ObservationIgnored private var missionContextLoadTask: Task<Void, Never>?
 
     /// Prioritized people for face-group naming in this folder with stable 1-based slots and
@@ -3320,13 +3371,38 @@ final class FaceRecognitionViewModel {
         return result
     }
 
-    private func applyKnownPeopleMatchResults(_ matches: [UUID: KnownPeopleGroupMatcher.Match]) {
+    /// Known People matches put the folder's own people first (see `prioritizedPersonPredicate`),
+    /// and the team sheets often load after the matching ran, or change.
+    private func rematchKnownPeopleIfPrioritiesChanged(roster: MatchRoster?, mission: FolderMissionContext?) {
+        func people(_ roster: MatchRoster?, _ mission: FolderMissionContext?) -> [String] {
+            FolderPrioritizedPeopleMerger.slots(missionPeople: mission?.prioritizedPeople ?? [], matchRoster: roster)
+                .map { "\($0.person.knownPersonID?.uuidString ?? "")|\($0.person.name)" }
+        }
+        // A scan matches when it finishes.
+        guard faceData != nil, !isScanning,
+              people(roster, mission) != people(matchRoster, folderMissionContext) else { return }
+        applyKnownPeopleMatches()
+    }
+
+    /// The folder's own people, the team sheets' and the mission's, by Known People link and by
+    /// name: Known People matches put them first.
+    private func prioritizedPersonPredicate() -> (UUID, String) -> Bool {
+        let slots = prioritizedPeopleSlots
+        let ids = Set(slots.compactMap(\.person.knownPersonID))
+        let names = Set(slots.map { ApprovedListService.normalize($0.person.name) })
+        return { id, name in ids.contains(id) || names.contains(ApprovedListService.normalize(name)) }
+    }
+
+    private func applyKnownPeopleMatchResults(_ rawMatches: [UUID: KnownPeopleGroupMatcher.Match]) {
         guard var data = faceData else { return }
+        let isPrioritized = prioritizedPersonPredicate()
+        let matches = KnownPeopleGroupMatcher.preferring(rawMatches, isPrioritized: isPrioritized)
         let people = Dictionary(matches.values.map { ($0.personID, $0.personName) },
                                 uniquingKeysWith: { first, _ in first })
         let plan = KnownPeopleGroupMatcher.plan(
             matches: matches,
-            existingGroupByPerson: existingGroupByKnownPerson(in: data, people: people)
+            existingGroupByPerson: existingGroupByKnownPerson(in: data, people: people),
+            isPrioritized: isPrioritized
         )
 
         // Only confident matches count as identifying the group (thumbnail replacement, roster
@@ -4429,6 +4505,44 @@ final class FaceRecognitionViewModel {
             return side
         }
         return nil
+    }
+
+    /// The team a number nobody wears would be added to: the side it was read for, else home.
+    func teamSheetSideForNewPlayer(_ detection: NumberDetection) -> TeamSide {
+        claimSide(for: detection) ?? .home
+    }
+
+    /// Adds a player the team sheet was missing, wearing `number`, to the team in Teams and to
+    /// this match, then re-resolves the numbers: every reading of it now names them, still
+    /// waiting for review. Refuses a number someone on that sheet already wears.
+    @discardableResult
+    func addPlayerToTeamSheet(name: String, number: Int, side: TeamSide) async -> Bool {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, let match = matchRoster,
+              let teamID = side == .home ? match.homeTeamID : match.awayTeamID,
+              var team = RosterStore.shared.team(byID: teamID) ?? match.team(for: side) else { return false }
+        if let wearer = team.roster.first(where: { $0.number == number }) {
+            errorMessage = "\(wearer.playerName) already wears #\(number) on \(team.name)'s team sheet."
+            return false
+        }
+        let folder = match.folderURL.standardizedFileURL
+        team.roster.append(RosterPlayer(number: number, playerName: trimmed))
+        team.roster.sort { $0.number < $1.number }
+        do {
+            try await RosterStore.shared.upsert(team)
+        } catch {
+            errorMessage = "\(trimmed) couldn't be added to \(team.name)'s team sheet. \(UserFacingErrorCause.sentence(for: error))"
+            return false
+        }
+        // The folder may have changed while the team was saved.
+        guard var current = matchRoster, current.folderURL.standardizedFileURL == folder else { return false }
+        let updated = RosterStore.shared.team(byID: teamID) ?? team
+        if current.homeTeamID == teamID { current.homeTeamSnapshot = updated }
+        if current.awayTeamID == teamID { current.awayTeamSnapshot = updated }
+        matchRoster = current
+        await persistMatchRoster(current)
+        runSportsResolution()
+        return true
     }
 
     /// Keep the number but move the claim to the other team's player. The claim stays suggested,
@@ -6125,6 +6239,41 @@ final class FaceRecognitionViewModel {
             faceDataLoadRequestID = UUID()
         }
         scheduleFaceDataDeletion(for: folderURL)
+    }
+
+    /// Removes every jersey number and number decision from the folder, keeping faces, groups,
+    /// names, hand-typed group numbers and the match setup, so jerseys can be scanned afresh.
+    /// Person Shown already written to photos is left alone.
+    func deleteJerseyData(for folderURL: URL) {
+        guard let data = faceData,
+              data.folderURL.standardizedFileURL.path == folderURL.standardizedFileURL.path else { return }
+        if isScanning(folderURL: folderURL) {
+            errorMessage = Self.scanInProgressEditRefusal
+            return
+        }
+        let wasSports = activeLens == .sports
+        guard commitFaceEdit(Self.removingJerseyData(from: data),
+                             failurePrefix: "Failed to delete jersey data") else { return }
+        ambiguousNumberDetections = []
+        reviewSteps = []
+        if wasSports { lensDidChange(to: .face) }
+    }
+
+    /// `data` without jersey numbers: standalone and face-attached numbers, their claims and
+    /// team sides, and the Sports lens choice (which marks a folder as jersey-scanned).
+    nonisolated static func removingJerseyData(from data: FolderFaceData) -> FolderFaceData {
+        var data = data
+        data.numberDetections = nil
+        for index in data.faces.indices {
+            data.faces[index].jerseyNumber = nil
+            data.faces[index].numberConfidence = nil
+            data.faces[index].jerseyNumberBox = nil
+            data.faces[index].jerseyColorRGB = nil
+            data.faces[index].teamSide = nil
+        }
+        if data.activeLens == .sports { data.activeLens = nil }
+        data.lensStates?.removeValue(forKey: FaceLens.sports.rawValue)
+        return data
     }
 
     // MARK: - Index Helpers

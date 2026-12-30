@@ -291,6 +291,7 @@ actor RosterLibraryPersistenceService {
                 taggingKey: team.effectiveTaggingKey,
                 roster: team.roster,
                 staff: team.staff,
+                emblem: team.emblem,
                 createdAt: team.createdAt,
                 updatedAt: team.updatedAt
             )
@@ -372,6 +373,7 @@ actor RosterLibraryPersistenceService {
             roster: mergedRoster,
             // Unless the proposal changes staff, keep anyone added while it was waiting.
             staff: changesStaff ? updatedTeam.staff : existing.staff,
+            emblem: updatedTeam.emblem,
             createdAt: existing.createdAt,
             updatedAt: now()
         )
