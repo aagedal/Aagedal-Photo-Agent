@@ -21,7 +21,15 @@ Status: proposal, 2026-12-30.
   writes, turned on and off by `KeywordListsCloudCoordinator.refresh()`). Not yet tried in
   the running app.
 - [ ] Phase 2 — Full-entry apply for faces and jersey numbers
-- [ ] Phase 3 — Team import and category language
+- [x] Phase 3 — Team import and category language (2026-12-30), done ahead of Phase 2
+  because the team editor showed missing names with no way to add them.
+  `PersonNamesTeamImport` (pure: members, proposed destination, row states, apply) +
+  `PersonNamesTeamImportTests`; `PersonNamesCategoryVocabulary` (top level and sport names in
+  en/nb/sv/es/fr/zh/ko, detection); "New categories in" setting (Automatic or a language) in
+  the Person Names pane and the preview sheet; remembered category per sport in app settings.
+  Entry points: "Add to Person Names…" in the roster, and clicking a missing or ambiguous
+  name's badge (opens the preview with just that person ticked). Not yet done: offering it
+  right after a team sheet import. Not yet tried in the running app.
 - [ ] Phase 4 — Renames
 - [ ] Phase 5 — Role move and removal
 
@@ -341,13 +349,16 @@ marked *Move here*:
 ```
 [Sport]
 	[Fotball]
+		[Viking]
 		[Brann]
 			Kari Nordmann
 			Ole Olsen
 			Per Hansen
 				@Head coach
-		[Viking]
 ```
+
+New categories and names are added after what's already there, in roster order (players,
+then staff). Nothing is re-sorted.
 
 **Writing:** one `saveTree(expectedText:)` against the text the preview was built from. If the
 file changed in the meantime, the preview is rebuilt and shown again instead of overwriting.

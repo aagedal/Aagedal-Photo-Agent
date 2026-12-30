@@ -65,6 +65,8 @@ final class PreferencesSyncService {
         UserDefaultsKeys.captionNameConjunction,
         UserDefaultsKeys.variableAffixRules,
         UserDefaultsKeys.structuredPersonShownCategoriesAsKeywords,
+        UserDefaultsKeys.structuredPersonShownCategoryLanguage,
+        UserDefaultsKeys.structuredPersonShownSportCategoryPaths,
         UserDefaultsKeys.hiddenIPTCMetadataFields,
         UserDefaultsKeys.hiddenStructuredEditorialSections,
         UserDefaultsKeys.iptcMetadataFieldOrder,

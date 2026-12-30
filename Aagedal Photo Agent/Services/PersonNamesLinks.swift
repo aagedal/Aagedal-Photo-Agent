@@ -35,6 +35,12 @@ final class PersonNamesLinks {
             && !resolver.entries.isEmpty
     }
 
+    /// Whether names can be added right now: the list loaded from where it really lives. Unlike
+    /// `isActive`, an empty list counts, so the first team can fill it.
+    var canAddNames: Bool {
+        !service.isLoading && !service.hasReadFailure && !service.isCloudStorageUnavailable
+    }
+
     func resolution(for person: KnownPerson) -> PersonNamesLinkResolution? {
         guard isActive else { return nil }
         return resolver.resolve(name: person.name, note: person.personNamesLink)

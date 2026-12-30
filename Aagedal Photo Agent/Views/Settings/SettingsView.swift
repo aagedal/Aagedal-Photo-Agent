@@ -2398,6 +2398,9 @@ struct SettingsView: View {
                         .controlSize(.small)
                         .help("When picking a person from Person Names, also add the parent category path as Keywords.")
 
+                    PersonNamesCategoryLanguagePicker(roots: service.roots, label: "New categories in")
+                        .controlSize(.small)
+
                     Spacer(minLength: 8)
 
                     if isLoaded {
