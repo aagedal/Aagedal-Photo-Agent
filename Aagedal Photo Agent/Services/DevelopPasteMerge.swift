@@ -61,10 +61,12 @@ extension CameraRawSettings {
     nonisolated static func pastedIntoEditorResult(
         _ source: CameraRawSettings,
         onto existing: CameraRawSettings?,
-        includeCrop: Bool
+        includeCrop: Bool,
+        targetUsesIncrementalWhiteBalance: Bool? = nil
     ) -> DevelopLayerAppendResult {
         pastedResult(source, onto: existing, includeCrop: includeCrop,
-                     maskIdentity: .fresh, watermarkIdentity: .keepUnlessTaken)
+                     maskIdentity: .fresh, watermarkIdentity: .keepUnlessTaken,
+                     targetUsesIncrementalWhiteBalance: targetUsesIncrementalWhiteBalance)
     }
 }
 
@@ -112,7 +114,8 @@ extension XMPSidecarService {
                 )
                 let result = CameraRawSettings.pastedResult(
                     source, onto: displayed, includeCrop: includeCrop,
-                    maskIdentity: .keepUnlessTaken, watermarkIdentity: .keepUnlessTaken
+                    maskIdentity: .keepUnlessTaken, watermarkIdentity: .keepUnlessTaken,
+                    targetUsesIncrementalWhiteBalance: !SupportedImageFormats.isRaw(url: imageURL)
                 )
                 skipped.withLock { $0 = result.skippedLayerCount }
                 return result.settings

@@ -11838,7 +11838,8 @@ struct EditWorkspaceView: View {
         // copied ones are appended), with fresh mask IDs so pasted masks are independent of the
         // source's.
         let result = CameraRawSettings.pastedIntoEditorResult(
-            source, onto: metadataViewModel.editingMetadata.cameraRaw, includeCrop: includeCrop
+            source, onto: metadataViewModel.editingMetadata.cameraRaw, includeCrop: includeCrop,
+            targetUsesIncrementalWhiteBalance: usesIncrementalWhiteBalance
         )
         updateCameraRaw(actionName: "Paste Settings") { cameraRaw in
             cameraRaw = result.settings
@@ -11849,7 +11850,8 @@ struct EditWorkspaceView: View {
 
     private func applyDevelopTemplate(_ template: DevelopTemplate) {
         let current = metadataViewModel.editingMetadata.cameraRaw
-        let result = template.applicationResult(preserving: current)
+        let result = template.applicationResult(
+            preserving: current, targetUsesIncrementalWhiteBalance: usesIncrementalWhiteBalance)
 
         resetCropZoom()
         selectedLayer = .global
@@ -11889,7 +11891,8 @@ struct EditWorkspaceView: View {
             previousState[url] = (image.cameraRawSettings, image.hasDevelopEdits, image.hasCropEdits)
             let result = CameraRawSettings.pastedResult(
                 cameraRaw, onto: image.cameraRawSettings, includeCrop: includeCrop,
-                maskIdentity: .keepUnlessTaken, watermarkIdentity: .keepUnlessTaken
+                maskIdentity: .keepUnlessTaken, watermarkIdentity: .keepUnlessTaken,
+                targetUsesIncrementalWhiteBalance: !SupportedImageFormats.isRaw(url: url)
             )
             skippedLayers += result.skippedLayerCount
             image.cameraRawSettings = result.settings

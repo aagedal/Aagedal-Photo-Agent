@@ -177,11 +177,28 @@ final class DevelopWhiteBalanceSessionCoordinator {
         return Double(settings?.tint ?? Int(asShotTint.rounded()))
     }
 
+    /// A photo carries one white-balance form: absolute Kelvin (RAW) or incremental (non-RAW).
+    /// Values of the other form (e.g. a RAW template applied to a JPEG) take priority in the
+    /// renderer and would make the visible sliders inert, so editing one form drops the other.
+    private static func clearForeignWhiteBalance(
+        usesIncrementalWhiteBalance: Bool,
+        in settings: inout CameraRawSettings
+    ) {
+        if usesIncrementalWhiteBalance {
+            settings.temperature = nil
+            settings.tint = nil
+        } else {
+            settings.incrementalTemperature = nil
+            settings.incrementalTint = nil
+        }
+    }
+
     func setDisplayedTemperature(
         _ value: Double,
         usesIncrementalWhiteBalance: Bool,
         in settings: inout CameraRawSettings
     ) -> DevelopWhiteBalancePersistenceIntent {
+        Self.clearForeignWhiteBalance(usesIncrementalWhiteBalance: usesIncrementalWhiteBalance, in: &settings)
         settings.whiteBalance = "Custom"
         if usesIncrementalWhiteBalance {
             settings.incrementalTemperature = Int(value.rounded())
@@ -197,6 +214,7 @@ final class DevelopWhiteBalanceSessionCoordinator {
         usesIncrementalWhiteBalance: Bool,
         in settings: inout CameraRawSettings
     ) -> DevelopWhiteBalancePersistenceIntent {
+        Self.clearForeignWhiteBalance(usesIncrementalWhiteBalance: usesIncrementalWhiteBalance, in: &settings)
         settings.whiteBalance = "Custom"
         if usesIncrementalWhiteBalance {
             settings.incrementalTint = Int(value.rounded())
@@ -213,6 +231,7 @@ final class DevelopWhiteBalanceSessionCoordinator {
         usesIncrementalWhiteBalance: Bool,
         in settings: inout CameraRawSettings
     ) {
+        Self.clearForeignWhiteBalance(usesIncrementalWhiteBalance: usesIncrementalWhiteBalance, in: &settings)
         if usesIncrementalWhiteBalance {
             settings.incrementalTemperature = nil
         } else {
@@ -225,6 +244,7 @@ final class DevelopWhiteBalanceSessionCoordinator {
         usesIncrementalWhiteBalance: Bool,
         in settings: inout CameraRawSettings
     ) {
+        Self.clearForeignWhiteBalance(usesIncrementalWhiteBalance: usesIncrementalWhiteBalance, in: &settings)
         if usesIncrementalWhiteBalance {
             settings.incrementalTint = nil
         } else {
@@ -257,6 +277,7 @@ final class DevelopWhiteBalanceSessionCoordinator {
         usesIncrementalWhiteBalance: Bool,
         in settings: inout CameraRawSettings
     ) -> DevelopWhiteBalancePersistenceIntent {
+        Self.clearForeignWhiteBalance(usesIncrementalWhiteBalance: usesIncrementalWhiteBalance, in: &settings)
         settings.whiteBalance = "Custom"
         let clampedTint = min(max(tint, Self.tintRange.lowerBound), Self.tintRange.upperBound)
         if usesIncrementalWhiteBalance {
