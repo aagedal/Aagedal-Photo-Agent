@@ -896,7 +896,7 @@ private struct FaceReviewRow: View {
                 Text(title)
                     .font(isLarge ? .body : .caption)
                     .lineLimit(1)
-                if isActive { KeyCap(key, size: keyCapSize).opacity(hasKeyboard ? 1 : 0.4) }
+                if isActive { KeyCap(key, size: keyCapSize, dimmed: !hasKeyboard) }
             }
         }
         .controlSize(isLarge ? .large : .small)

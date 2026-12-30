@@ -1668,27 +1668,40 @@ private struct LastReviewStepBar: View {
 struct KeyCap: View {
     let label: String
     let size: CGFloat
+    /// Faded, for a shortcut that works once the list has keyboard focus.
+    let dimmed: Bool
     /// Increased inside a prominent (accent-filled) button.
     @Environment(\.backgroundProminence) private var prominence
 
-    init(_ label: String, size: CGFloat = 9) {
+    init(_ label: String, size: CGFloat = 9, dimmed: Bool = false) {
         self.label = label
         self.size = size
+        self.dimmed = dimmed
     }
 
     var body: some View {
-        let corner = max(3, size / 3)
         let prominent = prominence == .increased
+        // Never `.opacity` on a prominent button: the faded layer is blended with the button's
+        // vibrant label and parts of the glyph vanish. Fade the colours instead.
+        if prominent {
+            cap(prominent: true).foregroundStyle(Color.white.opacity(dimmed ? 0.55 : 1))
+        } else {
+            cap(prominent: false).opacity(dimmed ? 0.4 : 1)
+        }
+    }
+
+    private func cap(prominent: Bool) -> some View {
+        let corner = max(3, size / 3)
         // The ⏎ character draws past its own bounds, which a button can clip.
-        (label == "⏎" ? Text(Image(systemName: "return")) : Text(label))
+        return (label == "⏎" ? Text(Image(systemName: "return")) : Text(label))
             .font(.system(size: size, weight: .bold, design: .rounded))
             .padding(.horizontal, max(4, size * 0.45)).padding(.vertical, max(1, size * 0.12))
             // A plain fill, not a material: over a material the label is drawn vibrantly, and on a
             // prominent button that blending erased parts of the glyph.
-            .background(prominent ? AnyShapeStyle(Color.white.opacity(0.2)) : AnyShapeStyle(Color.primary.opacity(0.08)),
+            .background(prominent ? AnyShapeStyle(Color.white.opacity(dimmed ? 0.1 : 0.2)) : AnyShapeStyle(Color.primary.opacity(0.08)),
                         in: RoundedRectangle(cornerRadius: corner))
             .overlay(RoundedRectangle(cornerRadius: corner)
-                .strokeBorder(prominent ? AnyShapeStyle(Color.white.opacity(0.45)) : AnyShapeStyle(.secondary.opacity(0.4)),
+                .strokeBorder(prominent ? AnyShapeStyle(Color.white.opacity(dimmed ? 0.25 : 0.45)) : AnyShapeStyle(.secondary.opacity(0.4)),
                               lineWidth: 0.5))
             .compositingGroup()
     }
@@ -2100,7 +2113,7 @@ private struct SportsReviewSidebarRow: View {
                         .font(font)
                         .lineLimit(1)
                         .truncationMode(.tail)
-                    KeyCap("T", size: keyCapSize).opacity(hasKeyboard ? 1 : 0.4)
+                    KeyCap("T", size: keyCapSize, dimmed: !hasKeyboard)
                 }
             }
             .buttonStyle(.bordered)
@@ -2134,7 +2147,7 @@ private struct SportsReviewSidebarRow: View {
                         .font(isLarge ? .body.weight(.semibold) : nil)
                 }
                 if let title { Text(title).font(isLarge ? .body : .caption) }
-                if isActive { KeyCap(key, size: keyCapSize).opacity(hasKeyboard ? 1 : 0.4) }
+                if isActive { KeyCap(key, size: keyCapSize, dimmed: !hasKeyboard) }
             }
         }
         .controlSize(isLarge ? .large : .small)
@@ -2549,7 +2562,7 @@ private struct PlayerNamingButton: View {
                 Image(systemName: "person.badge.plus")
                     .font(isLarge ? .body.weight(.semibold) : nil)
                 Text("Name player…").font(isLarge ? .body : .caption)
-                if let keyHint { KeyCap(keyHint, size: isLarge ? 13 : 9).opacity(hasKeyboard ? 1 : 0.4) }
+                if let keyHint { KeyCap(keyHint, size: isLarge ? 13 : 9, dimmed: !hasKeyboard) }
             }
         }
         .buttonStyle(.bordered)
