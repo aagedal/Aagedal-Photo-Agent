@@ -957,10 +957,31 @@ private struct SportsReviewSidebar: View {
     @State private var editingNumberForID: UUID?
     @State private var editingNumberInitialText: String?
     @State private var cursorPushed = false
+    /// Set when the match's teams change: the queue re-sorts (matched numbers first), and maybe
+    /// again once names resolve, so the top item stays selected until the user clicks or types.
+    @State private var followsTopAfterMatchSetup = false
     @FocusState private var keyboardFocused: Bool
 
     private let minWidth: Double = 280
     private let maxWidth: Double = 540
+
+    /// What the queue's order depends on in the match setup: the teams, their sheets, and sides.
+    private struct MatchSetupKey: Equatable {
+        let homeTeamID: UUID?
+        let awayTeamID: UUID?
+        let homeUpdated: Date?
+        let awayUpdated: Date?
+        let flipped: Bool
+    }
+
+    private var matchSetupKey: MatchSetupKey {
+        let roster = viewModel.matchRoster
+        return MatchSetupKey(
+            homeTeamID: roster?.homeTeamID, awayTeamID: roster?.awayTeamID,
+            homeUpdated: roster?.homeTeamSnapshot?.updatedAt, awayUpdated: roster?.awayTeamSnapshot?.updatedAt,
+            flipped: roster?.clusterFlipped ?? false
+        )
+    }
 
     private var isScanning: Bool { viewModel.isScanningCurrentFolderWithJerseys }
 
@@ -995,9 +1016,17 @@ private struct SportsReviewSidebar: View {
                 )
             }
             .onChange(of: review.map(\.id)) { _, ids in
-                if focusedID == nil || !ids.contains(focusedID!) {
+                if followsTopAfterMatchSetup, let first = ids.first {
+                    focusedID = first
+                } else if focusedID == nil || !ids.contains(focusedID!) {
                     focusedID = ids.first
                 }
+            }
+            .onChange(of: matchSetupKey) { _, _ in
+                // Without this, the item selected before the setup stays selected and the list
+                // scrolls to wherever the re-sort put it, often the middle.
+                followsTopAfterMatchSetup = true
+                focusedID = viewModel.sportsReviewPhotoGroups.first?.items.first?.id
             }
             .onAppear {
                 if focusedID == nil { focusedID = review.first?.id }
@@ -1093,11 +1122,17 @@ private struct SportsReviewSidebar: View {
         .background(.background)
         // A click anywhere in the queue hands it the keyboard, not only one on a card.
         .contentShape(Rectangle())
-        .simultaneousGesture(TapGesture().onEnded { keyboardFocused = true })
+        .simultaneousGesture(TapGesture().onEnded {
+            followsTopAfterMatchSetup = false
+            keyboardFocused = true
+        })
         .focusable()
         .focusEffectDisabled()
         .focused($keyboardFocused)
-        .onKeyPress { handleKey($0, items: viewModel.sportsReviewItems) }
+        .onKeyPress { press in
+            followsTopAfterMatchSetup = false
+            return handleKey(press, items: viewModel.sportsReviewItems)
+        }
     }
 
     @ViewBuilder
