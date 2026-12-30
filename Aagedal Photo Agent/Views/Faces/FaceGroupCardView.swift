@@ -934,7 +934,7 @@ final class FaceGroupCardView: NSView {
             reviewNoteLabel.stringValue = note ?? ""
             reviewNoteBadge.isHidden = note == nil
             countBeforeReviewNote?.isActive = note != nil
-            reviewNoteBadge.toolTip = note.map { _ in "What confirming the review queue's number does to this group" }
+            reviewNoteBadge.toolTip = note.map { _ in "What a Yes in the review queue does to this group" }
         }
         guard isTarget != isReviewTarget else { return }
         isReviewTarget = isTarget

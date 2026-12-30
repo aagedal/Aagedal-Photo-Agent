@@ -26,6 +26,9 @@ struct FaceReviewSidebar: View {
     @AppStorage("faceReviewSidebarCollapsed") private var isCollapsed = false
     @State private var dragStartWidth: Double?
     @State private var focusedID: String?
+    /// Questions put off with "Decide later" (L), in that order: they wait at the end of the queue.
+    /// Only for this session; nothing about them is stored.
+    @State private var deferredIDs: [String] = []
     /// The item whose name field is open.
     @State private var namingItemID: String?
     @State private var cursorPushed = false
@@ -40,11 +43,11 @@ struct FaceReviewSidebar: View {
     private var widthRange: ClosedRange<Double> { isExpanded ? 560...1400 : 280...540 }
 
     var body: some View {
-        let items = viewModel.faceReviewItems
+        let items = ordered(viewModel.faceReviewItems)
         let hiddenByFilter = viewModel.reviewPhotoScope == nil ? 0 : viewModel.allFaceReviewItems.count - items.count
         let lastStep = viewModel.lastFaceReviewStep
-        // Where the focused question's answer points, marked in the grid.
-        let targetGroupID = items.first { $0.id == focusedID }?.targetGroupID
+        // Where the focused question's answer points, marked in the grid with what a Yes does.
+        let reviewTarget = items.first { $0.id == focusedID }.map(Self.reviewTarget(for:))
         // Stays open after the last item, so that decision can still be undone, and while the
         // browser's filters hide questions, so it says so.
         if isCollapsed, !items.isEmpty {
@@ -70,8 +73,17 @@ struct FaceReviewSidebar: View {
                     onRedo: {}
                 )
             }
-            .onChange(of: items.map(\.id)) { _, ids in
-                if focusedID == nil || !ids.contains(focusedID!) { focusedID = ids.first }
+            .onChange(of: items.map(\.id)) { oldIDs, ids in
+                deferredIDs.removeAll { !ids.contains($0) }
+                // A decision can rebuild the queue (a merge, a name, a new Known People match) so
+                // the question after it is gone too. Stay where the user was, not back at the top.
+                guard let focusedID, !ids.contains(focusedID) else {
+                    if focusedID == nil { self.focusedID = ids.first }
+                    return
+                }
+                let start = (oldIDs.firstIndex(of: focusedID) ?? 0) + 1
+                let survivor = oldIDs.dropFirst(start).first { ids.contains($0) }
+                self.focusedID = survivor ?? ids.last
             }
             .onAppear {
                 if focusedID == nil { focusedID = items.first?.id }
@@ -83,8 +95,8 @@ struct FaceReviewSidebar: View {
                 // be stale after typing a name, so it isn't asked.
                 if selectionState.keyboardArea != .faces { revealFocusedGroup() }
             }
-            .onChange(of: targetGroupID, initial: true) { _, groupID in
-                selectionState.reviewTarget = groupID.map { .group($0) }
+            .onChange(of: reviewTarget, initial: true) { _, target in
+                selectionState.reviewTarget = target
             }
             .onChange(of: keyboardFocused) { _, focused in
                 selectionState.keyboardAreaDidChange(.queue, isActive: focused)
@@ -154,6 +166,7 @@ struct FaceReviewSidebar: View {
                                 onOpenFullScreen: onOpenFullScreen,
                                 onActivate: { focusedID = item.id; keyboardFocused = true },
                                 onAccept: { decide(item, viewModel.acceptFaceReviewItem) },
+                                onLater: { decideLater(item) },
                                 onDecline: { decide(item, decline) },
                                 onUnmatched: { decide(item, viewModel.rejectFaceReviewItem) },
                                 onAlternative: { alternative in
@@ -195,7 +208,7 @@ struct FaceReviewSidebar: View {
         .focusable()
         .focusEffectDisabled()
         .focused($keyboardFocused)
-        .onKeyPress { handleKey($0, items: viewModel.faceReviewItems) }
+        .onKeyPress { handleKey($0, items: ordered(viewModel.faceReviewItems)) }
     }
 
     /// The queue tucked away: a thin strip with the number of open questions.
@@ -269,6 +282,7 @@ struct FaceReviewSidebar: View {
                 legendItem("2 3", "others")
                 legendItem("E", "name")
                 legendItem("U", "unmatched")
+                legendItem("L", "later")
                 legendItem("X", "expand")
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -295,12 +309,31 @@ struct FaceReviewSidebar: View {
         }
     }
 
+    /// The queue as shown: questions put off with "Decide later" wait at the end.
+    private func ordered(_ items: [FaceRecognitionViewModel.FaceReviewItem]) -> [FaceRecognitionViewModel.FaceReviewItem] {
+        guard !deferredIDs.isEmpty else { return items }
+        let deferred = Set(deferredIDs)
+        let byID = Dictionary(items.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        return items.filter { !deferred.contains($0.id) } + deferredIDs.compactMap { byID[$0] }
+    }
+
+    /// L: puts the question at the end of the queue and moves on to the one that takes its place.
+    private func decideLater(_ item: FaceRecognitionViewModel.FaceReviewItem) {
+        let items = ordered(viewModel.faceReviewItems)
+        guard let index = items.firstIndex(where: { $0.id == item.id }), items.count > 1 else { return }
+        deferredIDs.removeAll { $0 == item.id }
+        deferredIDs.append(item.id)
+        let after = ordered(viewModel.faceReviewItems)
+        focusedID = after[min(index, after.count - 1)].id
+        keyboardFocused = true
+    }
+
     private func decide(_ item: FaceRecognitionViewModel.FaceReviewItem,
                         _ action: (FaceRecognitionViewModel.FaceReviewItem) -> Void) {
-        let items = viewModel.faceReviewItems
+        let items = ordered(viewModel.faceReviewItems)
         let index = items.firstIndex { $0.id == item.id }
         action(item)
-        let remaining = viewModel.faceReviewItems
+        let remaining = ordered(viewModel.faceReviewItems)
         if let index, !remaining.isEmpty {
             focusedID = remaining[min(index, remaining.count - 1)].id
         } else {
@@ -338,6 +371,20 @@ struct FaceReviewSidebar: View {
         NSApp.keyWindow?.makeFirstResponder(nil)
         keyboardFocused = false
         DispatchQueue.main.async { keyboardFocused = true }
+    }
+
+    /// The group a Yes puts the face in, merges into or names, with a note on what it does there,
+    /// as the jersey queue marks its target.
+    static func reviewTarget(for item: FaceRecognitionViewModel.FaceReviewItem) -> FaceSelectionState.ReviewTarget {
+        let note: String = switch item.kind {
+        case .uncertainFace(_, _, .couldBe): "+ this face"
+        case .uncertainFace: "keeps this face"
+        case .autoNamed(_, let name): "✓ \(name)"
+        case .knownPerson(let suggestion):
+            suggestion.targetGroupID == nil ? "→ \(suggestion.personName)" : "+ merges a group"
+        case .possibleMerge: "+ merges a group"
+        }
+        return .group(item.targetGroupID, note: note)
     }
 
     /// Scrolls the face groups on the left to the group the answer points to, which is marked.
@@ -385,6 +432,7 @@ struct FaceReviewSidebar: View {
             }
             return .handled
         case "e": startNaming(current); return .handled
+        case "l": decideLater(current); return .handled
         case "o": openFullScreen(current); return .handled
         case "x": isExpanded.toggle(); return .handled
         default: return .ignored
@@ -406,6 +454,8 @@ private struct FaceReviewRow: View {
     var onOpenFullScreen: ((URL, UUID?) -> Void)?
     var onActivate: () -> Void
     var onAccept: () -> Void
+    /// L: the question waits at the end of the queue.
+    var onLater: () -> Void = {}
     /// ⌫: a face becomes a new person; a group keeps its own way.
     var onDecline: () -> Void
     /// U: a face goes to (or stays in) Unmatched.
@@ -826,6 +876,11 @@ private struct FaceReviewRow: View {
                 actionButton(unmatchedLabel, systemImage: "person.fill.questionmark", key: "U",
                              prominent: false, action: onUnmatched)
                     .help(unmatchedHelp)
+            }
+            if isActive {
+                actionButton("Decide later", systemImage: "clock.arrow.circlepath", key: "L",
+                             prominent: false, action: onLater)
+                    .help("Not sure yet: move this question to the end of the queue (L)")
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
