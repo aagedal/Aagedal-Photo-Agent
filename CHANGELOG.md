@@ -14,7 +14,7 @@ This third release candidate for 3.0.0 reworks face review around a new review q
 - Known People no longer merges face groups. Only the best match is named, the rest are offered for review, and faces from the same photo are never grouped together.
 - Person Names now works with Known People and team sheets: see where each person is, add missing players and staff from a team under its sport category, and move names between categories.
 - Jersey review: confirmed numbers place the face in the face groups, numbers can be reviewed while scanning, and the queues follow the browser's star, label and filter settings.
-- The AuraFace face recognition model is now downloaded from Hugging Face on first use instead of being bundled, making the app about 130 MB smaller.
+- The AuraFace face recognition model is now downloaded from Hugging Face on first use instead of being bundled, making the download over 100 MB smaller.
 
 ### Changes since 3.0.0-rc.2
 
