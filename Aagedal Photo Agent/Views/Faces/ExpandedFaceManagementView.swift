@@ -1690,10 +1690,16 @@ struct KeyCap: View {
         }
     }
 
+    /// ⏎ as an SF Symbol image, never text: the ⏎ character draws past its own bounds, and
+    /// `Text(Image(…))` next to a "Yes" label inside a Button lost part of the glyph (a SwiftUI
+    /// text-rendering quirk that longer labels didn't trigger).
+    @ViewBuilder private var glyph: some View {
+        if label == "⏎" { Image(systemName: "return") } else { Text(label) }
+    }
+
     private func cap(prominent: Bool) -> some View {
         let corner = max(3, size / 3)
-        // The ⏎ character draws past its own bounds, which a button can clip.
-        return (label == "⏎" ? Text(Image(systemName: "return")) : Text(label))
+        return glyph
             .font(.system(size: size, weight: .bold, design: .rounded))
             .padding(.horizontal, max(4, size * 0.45)).padding(.vertical, max(1, size * 0.12))
             // A plain fill, not a material: over a material the label is drawn vibrantly, and on a
@@ -1704,6 +1710,7 @@ struct KeyCap: View {
                 .strokeBorder(prominent ? AnyShapeStyle(Color.white.opacity(dimmed ? 0.25 : 0.45)) : AnyShapeStyle(.secondary.opacity(0.4)),
                               lineWidth: 0.5))
             .compositingGroup()
+            .fixedSize()
     }
 }
 
