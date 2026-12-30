@@ -393,23 +393,43 @@ private struct FaceReviewRow: View {
             if isActive { activeCard } else { compactRow }
         }
         .padding(8)
+        // Same card styling as the jersey review queue.
         .background(
-            RoundedRectangle(cornerRadius: 8)
-                .fill(isActive ? Color.accentColor.opacity(hasKeyboard ? 0.12 : 0.06) : Color.primary.opacity(0.04))
+            isActive ? AnyShapeStyle(Color.accentColor.opacity(hasKeyboard ? 0.15 : 0.05)) : AnyShapeStyle(.quaternary.opacity(0.4)),
+            in: RoundedRectangle(cornerRadius: 8)
         )
-        .overlay(
-            RoundedRectangle(cornerRadius: 8)
-                .strokeBorder(isActive ? Color.accentColor.opacity(hasKeyboard ? 0.6 : 0.25) : .clear, lineWidth: 1)
-        )
+        .overlay {
+            if isActive {
+                RoundedRectangle(cornerRadius: 8)
+                    .strokeBorder(Color.accentColor.opacity(hasKeyboard ? 1 : 0.35), lineWidth: 1.5)
+            }
+        }
         .contentShape(Rectangle())
         .onTapGesture(perform: onActivate)
     }
 
+    /// The active card of the expanded queue is read from further away: a large question and
+    /// large buttons with large key hints, as in the jersey review queue.
+    private var isLarge: Bool { isActive && isExpanded }
+    private var keyCapSize: CGFloat { isLarge ? 13 : 9 }
+
     private var compactRow: some View {
-        HStack(spacing: 8) {
-            FaceReviewThumbnail(viewModel: viewModel, faceID: subjectFaceIDs.first, size: 32)
-            Text(title).font(.caption).lineLimit(1)
-            Spacer(minLength: 0)
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .top, spacing: 8) {
+                FaceReviewThumbnail(viewModel: viewModel, faceID: subjectFaceIDs.first, size: 48)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title)
+                        .font(.callout.weight(.medium))
+                        .lineLimit(1)
+                    Text(explanation)
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 0)
+            }
+            actions
         }
     }
 
@@ -490,9 +510,14 @@ private struct FaceReviewRow: View {
     }
 
     private var text: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(title).font(.callout.weight(.semibold)).fixedSize(horizontal: false, vertical: true)
-            Text(explanation).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        VStack(alignment: .leading, spacing: isLarge ? 6 : 2) {
+            Text(title)
+                .font(isLarge ? .title2.weight(.semibold) : .callout.weight(.semibold))
+                .fixedSize(horizontal: false, vertical: true)
+            Text(explanation)
+                .font(isLarge ? .callout : .caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 
@@ -519,23 +544,41 @@ private struct FaceReviewRow: View {
         }
     }
 
+    /// Yes is the prominent choice, with a checkmark, as Confirm is in the jersey queue. The active
+    /// card shows each action's key, dimmed while the keyboard is elsewhere.
     private var actions: some View {
         HStack(spacing: 6) {
-            Button(action: onAccept) {
-                HStack(spacing: 4) { Text(acceptLabel).lineLimit(1); if hasKeyboard { KeyCap("⏎") } }
-            }
-            .controlSize(.small)
+            actionButton(acceptLabel, systemImage: "checkmark", key: "⏎", prominent: true, action: onAccept)
             if let other = Self.alternative(for: item) {
-                Button { onMove(other.groupID, other.name) } label: {
-                    HStack(spacing: 4) { Text(alternativeLabel(other)).lineLimit(1); if hasKeyboard { KeyCap("2") } }
+                actionButton(alternativeLabel(other), systemImage: "arrow.right", key: "2", prominent: false) {
+                    onMove(other.groupID, other.name)
                 }
-                .controlSize(.small)
             }
-            Button(action: onReject) {
-                HStack(spacing: 4) { Text(rejectLabel).lineLimit(1); if hasKeyboard { KeyCap("⌫") } }
+            actionButton(rejectLabel, systemImage: "xmark", key: "⌫", prominent: false, action: onReject)
+                .help(rejectHelp)
+            Spacer(minLength: 0)
+        }
+    }
+
+    @ViewBuilder
+    private func actionButton(_ title: String, systemImage: String, key: String, prominent: Bool,
+                              action: @escaping () -> Void) -> some View {
+        let button = Button(action: action) {
+            HStack(spacing: isLarge ? 6 : 4) {
+                Image(systemName: systemImage)
+                    .font(isLarge ? .body.weight(.semibold) : nil)
+                Text(title)
+                    .font(isLarge ? .body : .caption)
+                    .lineLimit(1)
+                if isActive { KeyCap(key, size: keyCapSize).opacity(hasKeyboard ? 1 : 0.4) }
             }
-            .controlSize(.small)
-            .help(rejectHelp)
+        }
+        .controlSize(isLarge ? .large : .small)
+
+        if prominent {
+            button.buttonStyle(.borderedProminent)
+        } else {
+            button.buttonStyle(.bordered)
         }
     }
 
