@@ -42,6 +42,8 @@ struct PersonNamesTeamImportSheet: View {
 
             destinationSection
 
+            selectionBar
+
             rowList
 
             if let notice {
@@ -145,6 +147,32 @@ struct PersonNamesTeamImportSheet: View {
     }
 
     // MARK: - Rows
+
+    private var newRows: [PersonNamesTeamImport.Row] {
+        rows.filter { $0.state == .new }
+    }
+
+    /// One checkbox for every new name: shows a dash when only some are ticked, and ticks or
+    /// clears them all when clicked.
+    @ViewBuilder
+    private var selectionBar: some View {
+        let newRows = newRows
+        if newRows.count > 1 {
+            HStack(spacing: 8) {
+                Toggle(sources: newRows.map(addBinding(for:)), isOn: \.self) {
+                    Text("All new names")
+                }
+                .toggleStyle(.checkbox)
+                .help("Tick or clear every new name")
+                Spacer()
+                let ticked = newRows.filter { (decisions[$0.id] ?? $0.defaultDecision) == .add }.count
+                Text("\(ticked) of \(newRows.count) new names ticked")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            .padding(.leading, 9)
+        }
+    }
 
     private var rowList: some View {
         List {
