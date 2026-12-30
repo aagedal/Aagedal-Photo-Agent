@@ -1,0 +1,740 @@
+import SwiftUI
+import AppKit
+
+/// Shared by the face and jersey review queues: whether the active card shows the zoomed crop
+/// and the whole photo side by side in a wider queue.
+let reviewQueueExpandedKey = "reviewQueueExpanded"
+
+// MARK: - Face review sidebar
+
+/// The face review queue: one question at a time about names Known People gave on its own,
+/// groups that may be a known person, faces that may be in the wrong group, and groups that may
+/// be the same person. Keyboard-driven like the jersey number queue.
+struct FaceReviewSidebar: View {
+    @Bindable var viewModel: FaceRecognitionViewModel
+    let selectionState: FaceSelectionState
+    var onOpenFullScreen: ((URL, UUID?) -> Void)?
+    /// False while something else owns ⌘Z, such as the full-screen viewer.
+    var acceptsUndoShortcut = true
+    var onResizingChanged: (Bool) -> Void = { _ in }
+
+    @AppStorage("faceReviewSidebarWidth") private var width: Double = 340
+    @AppStorage("reviewQueueExpandedWidth") private var expandedWidth: Double = 760
+    @AppStorage(reviewQueueExpandedKey) private var isExpanded = false
+    @AppStorage("faceReviewSidebarCollapsed") private var isCollapsed = false
+    @State private var dragStartWidth: Double?
+    @State private var focusedID: String?
+    @State private var cursorPushed = false
+    @FocusState private var keyboardFocused: Bool
+
+    private var widthRange: ClosedRange<Double> { isExpanded ? 560...1400 : 280...540 }
+
+    var body: some View {
+        let items = viewModel.faceReviewItems
+        let lastStep = viewModel.lastFaceReviewStep
+        // Stays open after the last item, so that decision can still be undone.
+        if isCollapsed, !items.isEmpty {
+            collapsedStrip(count: items.count)
+        } else if !items.isEmpty || lastStep != nil {
+            HStack(spacing: 0) {
+                ReviewQueueResizeHandle(
+                    width: isExpanded ? $expandedWidth : $width,
+                    range: widthRange,
+                    dragStartWidth: $dragStartWidth,
+                    cursorPushed: $cursorPushed,
+                    onResizingChanged: onResizingChanged
+                )
+                content(items: items, lastStep: lastStep)
+                    .frame(width: isExpanded ? expandedWidth : width)
+            }
+            .background {
+                UndoShortcutView(
+                    canUndo: acceptsUndoShortcut && viewModel.lastFaceReviewStep != nil,
+                    canRedo: false,
+                    onUndo: undoLast,
+                    onRedo: {}
+                )
+            }
+            .onChange(of: items.map(\.id)) { _, ids in
+                if focusedID == nil || !ids.contains(focusedID!) { focusedID = ids.first }
+            }
+            .onAppear {
+                if focusedID == nil { focusedID = items.first?.id }
+            }
+            .onChange(of: keyboardFocused) { _, focused in
+                selectionState.keyboardAreaDidChange(.queue, isActive: focused)
+            }
+            .onChange(of: selectionState.queueFocusRequestToken) { _, _ in
+                keyboardFocused = false
+                DispatchQueue.main.async { keyboardFocused = true }
+            }
+            .onDisappear { selectionState.queueDidClose() }
+        }
+    }
+
+    private func content(items: [FaceRecognitionViewModel.FaceReviewItem],
+                         lastStep: FaceRecognitionViewModel.FaceReviewStep?) -> some View {
+        VStack(spacing: 0) {
+            if let lastStep {
+                HStack(spacing: 8) {
+                    Image(systemName: "checkmark.circle.fill").foregroundStyle(.green).font(.caption)
+                    Text(lastStep.summary).font(.caption.weight(.medium)).lineLimit(1)
+                    Spacer(minLength: 4)
+                    Button("Undo", action: undoLast)
+                        .controlSize(.small)
+                        .help("Undo this decision (⌘Z)")
+                }
+                .padding(.horizontal, 10).padding(.vertical, 6)
+                .id(lastStep.id)
+                Divider()
+            }
+            header(count: items.count)
+            Divider()
+            if items.isEmpty {
+                Text("Nothing left to review.")
+                    .font(.caption).foregroundStyle(.secondary)
+                    .padding(20).frame(maxWidth: .infinity)
+            }
+            ScrollViewReader { proxy in
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 6) {
+                        ForEach(items) { item in
+                            FaceReviewRow(
+                                item: item,
+                                viewModel: viewModel,
+                                isActive: item.id == focusedID,
+                                hasKeyboard: keyboardFocused,
+                                isExpanded: isExpanded,
+                                onOpenFullScreen: onOpenFullScreen,
+                                onActivate: { focusedID = item.id; keyboardFocused = true },
+                                onAccept: { decide(item, viewModel.acceptFaceReviewItem) },
+                                onReject: { decide(item, viewModel.rejectFaceReviewItem) },
+                                onMove: { groupID, name in
+                                    decide(item) { viewModel.moveFaceReviewItem($0, toGroup: groupID, name: name) }
+                                }
+                            )
+                            .id(item.id)
+                        }
+                    }
+                    .padding(8)
+                }
+                .onChange(of: focusedID) { _, id in
+                    guard let id else { return }
+                    DispatchQueue.main.async {
+                        guard focusedID == id else { return }
+                        withAnimation(.easeOut(duration: 0.15)) { proxy.scrollTo(id, anchor: .center) }
+                    }
+                }
+            }
+            if !items.isEmpty { legend.opacity(keyboardFocused ? 1 : 0.45) }
+        }
+        .background(.background)
+        .contentShape(Rectangle())
+        .simultaneousGesture(TapGesture().onEnded { keyboardFocused = true })
+        .focusable()
+        .focusEffectDisabled()
+        .focused($keyboardFocused)
+        .onKeyPress { handleKey($0, items: viewModel.faceReviewItems) }
+    }
+
+    /// The queue tucked away: a thin strip with the number of open questions.
+    private func collapsedStrip(count: Int) -> some View {
+        HStack(spacing: 0) {
+            Divider()
+            Button {
+                isCollapsed = false
+            } label: {
+                VStack(spacing: 6) {
+                    Image(systemName: "person.crop.square.badge.camera")
+                    Text("\(count)")
+                        .font(.caption2.monospacedDigit().weight(.semibold))
+                        .padding(.horizontal, 5).padding(.vertical, 1)
+                        .background(.tint, in: Capsule())
+                        .foregroundStyle(.white)
+                    Spacer()
+                }
+                .padding(.top, 10)
+                .frame(width: 30)
+                .frame(maxHeight: .infinity)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help("Show the face review queue (\(count) to check)")
+            .accessibilityLabel("Show face review queue, \(count) to check")
+        }
+        .background(.bar)
+    }
+
+    private func header(count: Int) -> some View {
+        HStack(spacing: 6) {
+            Image(systemName: "person.crop.square.badge.camera").font(.caption2).foregroundStyle(.secondary)
+            Text("Face review").font(.caption.weight(.semibold))
+            Text("names and groups to check")
+                .font(.caption2).foregroundStyle(.tertiary).lineLimit(1)
+            Spacer()
+            if count > 0 {
+                Text("\(count)")
+                    .font(.caption2.monospacedDigit().weight(.semibold))
+                    .padding(.horizontal, 6).padding(.vertical, 1)
+                    .background(.tint, in: Capsule())
+                    .foregroundStyle(.white)
+            }
+            ReviewQueueExpandButton(isExpanded: $isExpanded)
+            Button {
+                isCollapsed = true
+            } label: {
+                Image(systemName: "sidebar.trailing")
+            }
+            .buttonStyle(.borderless)
+            .controlSize(.small)
+            .help("Hide the face review queue")
+            .accessibilityLabel("Hide face review queue")
+        }
+        .padding(.horizontal, 10).padding(.vertical, 8)
+        .background(.bar)
+    }
+
+    private var legend: some View {
+        VStack(spacing: 0) {
+            Divider()
+            HStack(spacing: 8) {
+                legendItem("↑↓", "move")
+                legendItem("⏎", "yes")
+                legendItem("⌫", "no")
+                legendItem("2", "other")
+                legendItem("X", "expand")
+                Spacer()
+            }
+            .padding(.horizontal, 10).padding(.vertical, 6)
+        }
+    }
+
+    private func legendItem(_ key: String, _ label: String) -> some View {
+        HStack(spacing: 3) {
+            KeyCap(key)
+            Text(label).font(.system(size: 10)).foregroundStyle(.secondary)
+        }
+    }
+
+    // MARK: Actions (each moves on to the next item)
+
+    private func decide(_ item: FaceRecognitionViewModel.FaceReviewItem,
+                        _ action: (FaceRecognitionViewModel.FaceReviewItem) -> Void) {
+        let items = viewModel.faceReviewItems
+        let index = items.firstIndex { $0.id == item.id }
+        action(item)
+        let remaining = viewModel.faceReviewItems
+        if let index, !remaining.isEmpty {
+            focusedID = remaining[min(index, remaining.count - 1)].id
+        } else {
+            focusedID = remaining.first?.id
+        }
+        keyboardFocused = true
+    }
+
+    private func undoLast() {
+        viewModel.undoLastFaceReviewStep()
+        keyboardFocused = true
+    }
+
+    private func openFullScreen(_ item: FaceRecognitionViewModel.FaceReviewItem) {
+        guard let faceID = item.focusFaceID(in: viewModel),
+              let face = viewModel.faceData?.faces.first(where: { $0.id == faceID }) else { return }
+        onOpenFullScreen?(face.imageURL, faceID)
+    }
+
+    private func handleKey(_ press: KeyPress, items: [FaceRecognitionViewModel.FaceReviewItem]) -> KeyPress.Result {
+        guard !items.isEmpty else { return .ignored }
+        let index = items.firstIndex { $0.id == focusedID } ?? 0
+        let current = items[index]
+        switch press.key {
+        case .upArrow: focusedID = items[max(0, index - 1)].id; return .handled
+        case .downArrow: focusedID = items[min(items.count - 1, index + 1)].id; return .handled
+        case .return: decide(current, viewModel.acceptFaceReviewItem); return .handled
+        // The Backspace key sends U+007F, while SwiftUI's `.delete` is U+0008.
+        case .delete, .deleteForward, KeyEquivalent("\u{7F}"):
+            decide(current, viewModel.rejectFaceReviewItem); return .handled
+        case .space: openFullScreen(current); return .handled
+        default: break
+        }
+        switch press.characters.lowercased() {
+        case "k": focusedID = items[max(0, index - 1)].id; return .handled
+        case "j": focusedID = items[min(items.count - 1, index + 1)].id; return .handled
+        case "y", "1": decide(current, viewModel.acceptFaceReviewItem); return .handled
+        case "n": decide(current, viewModel.rejectFaceReviewItem); return .handled
+        case "2":
+            if let other = FaceReviewRow.alternative(for: current) {
+                decide(current) { viewModel.moveFaceReviewItem($0, toGroup: other.groupID, name: other.name) }
+            }
+            return .handled
+        case "o": openFullScreen(current); return .handled
+        case "x": isExpanded.toggle(); return .handled
+        default: return .ignored
+        }
+    }
+}
+
+// MARK: - Row
+
+private struct FaceReviewRow: View {
+    let item: FaceRecognitionViewModel.FaceReviewItem
+    @Bindable var viewModel: FaceRecognitionViewModel
+    let isActive: Bool
+    let hasKeyboard: Bool
+    let isExpanded: Bool
+    var onOpenFullScreen: ((URL, UUID?) -> Void)?
+    var onActivate: () -> Void
+    var onAccept: () -> Void
+    var onReject: () -> Void
+    var onMove: (UUID, String) -> Void
+
+    /// The second choice the "2" key picks: the person a face looks more like, or the second
+    /// candidate for an unmatched face.
+    static func alternative(for item: FaceRecognitionViewModel.FaceReviewItem) -> FaceMatchDoubt.Candidate? {
+        guard case .uncertainFace(_, _, let doubt) = item.kind else { return nil }
+        switch doubt {
+        case .closerTo(let name, let groupID): return .init(name: name, groupID: groupID)
+        case .couldBe(let candidates): return candidates.count > 1 ? candidates[1] : nil
+        case .weakResemblance: return nil
+        }
+    }
+
+    private func groupName(_ groupID: UUID) -> String {
+        viewModel.group(byID: groupID)?.name ?? "this unnamed group"
+    }
+
+    private var title: String {
+        switch item.kind {
+        case .autoNamed(_, let name): "Is this \(name)?"
+        case .knownPerson(let suggestion): "Is this \(suggestion.personName)?"
+        case .possibleMerge(_, let other, _):
+            viewModel.group(byID: other)?.name.map { "Is this also \($0)?" } ?? "Same person?"
+        case .uncertainFace(_, let groupID, let doubt):
+            switch doubt {
+            case .weakResemblance: "Does this face belong in \(groupName(groupID))?"
+            case .closerTo(let name, _): "\(groupName(groupID).capitalizedFirst) or \(name)?"
+            case .couldBe(let candidates):
+                candidates.count > 1 ? "\(candidates[0].name) or \(candidates[1].name)?" : "Is this \(candidates[0].name)?"
+            }
+        }
+    }
+
+    private var explanation: String {
+        switch item.kind {
+        case .autoNamed:
+            "Named automatically from Known People. Confirm it, or say no and the name is removed."
+        case .knownPerson(let suggestion):
+            suggestion.targetGroupID == nil
+                ? "Looks like this person in Known People (\(suggestion.matchedFaceCount) of \(suggestion.sampledFaceCount) faces agree)."
+                : "Looks like this person in Known People, who already has a group here. Yes merges the groups."
+        case .possibleMerge:
+            "These groups look alike, but not enough to group them automatically."
+        case .uncertainFace(_, _, let doubt):
+            switch doubt {
+            case .weakResemblance: "This face only loosely resembles the others in the group."
+            case .closerTo: "This face looks more like another named person than the group it is in."
+            case .couldBe: "This face was left unmatched, but it looks like a named person."
+            }
+        }
+    }
+
+    /// Faces on the left: the one in question, or a group's best faces.
+    private var subjectFaceIDs: [UUID] {
+        switch item.kind {
+        case .uncertainFace(let faceID, _, _): [faceID]
+        default: sampleFaceIDs(item.groupID, excluding: nil)
+        }
+    }
+
+    /// Who the subject is compared with: label and faces.
+    private var comparisons: [(label: String, faceIDs: [UUID])] {
+        switch item.kind {
+        case .autoNamed, .knownPerson:
+            return []
+        case .possibleMerge(_, let other, _):
+            return [(groupName(other).capitalizedFirst, sampleFaceIDs(other, excluding: nil))]
+        case .uncertainFace(let faceID, let groupID, let doubt):
+            switch doubt {
+            case .weakResemblance:
+                return [(groupName(groupID).capitalizedFirst, sampleFaceIDs(groupID, excluding: faceID))]
+            case .closerTo(let name, let other):
+                return [(groupName(groupID).capitalizedFirst, sampleFaceIDs(groupID, excluding: faceID)),
+                        (name, sampleFaceIDs(other, excluding: nil))]
+            case .couldBe(let candidates):
+                return candidates.map { ($0.name, sampleFaceIDs($0.groupID, excluding: nil)) }
+            }
+        }
+    }
+
+    private var knownPersonID: UUID? {
+        switch item.kind {
+        case .autoNamed(let groupID, _): viewModel.group(byID: groupID)?.knownPersonID
+        case .knownPerson(let suggestion): suggestion.personID
+        default: nil
+        }
+    }
+
+    private func sampleFaceIDs(_ groupID: UUID, excluding faceID: UUID?, limit: Int = 4) -> [UUID] {
+        guard let group = viewModel.group(byID: groupID) else { return [] }
+        return viewModel.faces(in: group)
+            .filter { $0.id != faceID }
+            .sorted { ($0.qualityScore ?? 0) > ($1.qualityScore ?? 0) }
+            .prefix(limit)
+            .map(\.id)
+    }
+
+    private var focusFace: DetectedFace? {
+        guard let id = item.focusFaceID(in: viewModel) else { return nil }
+        return viewModel.faceData?.faces.first { $0.id == id }
+    }
+
+    var body: some View {
+        Group {
+            if isActive { activeCard } else { compactRow }
+        }
+        .padding(8)
+        .background(
+            RoundedRectangle(cornerRadius: 8)
+                .fill(isActive ? Color.accentColor.opacity(hasKeyboard ? 0.12 : 0.06) : Color.primary.opacity(0.04))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 8)
+                .strokeBorder(isActive ? Color.accentColor.opacity(hasKeyboard ? 0.6 : 0.25) : .clear, lineWidth: 1)
+        )
+        .contentShape(Rectangle())
+        .onTapGesture(perform: onActivate)
+    }
+
+    private var compactRow: some View {
+        HStack(spacing: 8) {
+            FaceReviewThumbnail(viewModel: viewModel, faceID: subjectFaceIDs.first, size: 32)
+            Text(title).font(.caption).lineLimit(1)
+            Spacer(minLength: 0)
+        }
+    }
+
+    @ViewBuilder
+    private var activeCard: some View {
+        if isExpanded {
+            HStack(alignment: .top, spacing: 12) {
+                VStack(alignment: .leading, spacing: 8) {
+                    zoomedFaces(size: 150)
+                    text
+                    actions
+                }
+                .frame(width: 280, alignment: .leading)
+                if let face = focusFace {
+                    FacePhotoContext(viewModel: viewModel, face: face, maxHeight: 420)
+                        .frame(maxWidth: .infinity)
+                        .onTapGesture(count: 2) { onOpenFullScreen?(face.imageURL, face.id) }
+                        .help("Double-click to open the photo")
+                }
+            }
+        } else {
+            VStack(alignment: .leading, spacing: 8) {
+                zoomedFaces(size: 96)
+                    .popover(isPresented: $hoveringFace, arrowEdge: .leading) {
+                        if let face = focusFace {
+                            FacePhotoContext(viewModel: viewModel, face: face, maxHeight: 380).padding(8)
+                                .frame(width: 480)
+                        }
+                    }
+                    .onHover { hoveringFace = $0 }
+                text
+                actions
+            }
+        }
+    }
+
+    @State private var hoveringFace = false
+
+    private func zoomedFaces(size: CGFloat) -> some View {
+        HStack(alignment: .top, spacing: 10) {
+            Button {
+                if let face = focusFace { onOpenFullScreen?(face.imageURL, face.id) }
+            } label: {
+                FaceReviewThumbnail(viewModel: viewModel, faceID: subjectFaceIDs.first, size: size)
+            }
+            .buttonStyle(.plain)
+            .help("Open the photo (Space)")
+
+            VStack(alignment: .leading, spacing: 6) {
+                if let knownPersonID {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Known People").font(.caption2).foregroundStyle(.secondary)
+                        KnownPersonReviewThumbnail(personID: knownPersonID, size: size * 0.45)
+                    }
+                }
+                if subjectFaceIDs.count > 1 {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("More from this group").font(.caption2).foregroundStyle(.secondary)
+                        faceStrip(Array(subjectFaceIDs.dropFirst()), size: size * 0.32)
+                    }
+                }
+                ForEach(Array(comparisons.enumerated()), id: \.offset) { _, comparison in
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(comparison.label).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                        faceStrip(comparison.faceIDs, size: size * 0.32)
+                    }
+                }
+            }
+        }
+    }
+
+    private func faceStrip(_ faceIDs: [UUID], size: CGFloat) -> some View {
+        HStack(spacing: 3) {
+            ForEach(faceIDs, id: \.self) { id in
+                FaceReviewThumbnail(viewModel: viewModel, faceID: id, size: size)
+            }
+        }
+    }
+
+    private var text: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title).font(.callout.weight(.semibold)).fixedSize(horizontal: false, vertical: true)
+            Text(explanation).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private var acceptLabel: String {
+        switch item.kind {
+        case .autoNamed: "Yes"
+        case .knownPerson(let suggestion): suggestion.targetGroupID == nil ? "Yes, name it" : "Yes, merge"
+        case .possibleMerge: "Yes, merge"
+        case .uncertainFace(_, _, let doubt):
+            switch doubt {
+            case .couldBe(let candidates): candidates[0].name
+            case .closerTo: "Keep here"
+            case .weakResemblance: "Belongs here"
+            }
+        }
+    }
+
+    private var rejectLabel: String {
+        switch item.kind {
+        case .possibleMerge: "Different people"
+        case .uncertainFace(_, _, let doubt):
+            if case .couldBe = doubt { "Neither" } else { "Not this person" }
+        default: "No"
+        }
+    }
+
+    private var actions: some View {
+        HStack(spacing: 6) {
+            Button(action: onAccept) {
+                HStack(spacing: 4) { Text(acceptLabel).lineLimit(1); if hasKeyboard { KeyCap("⏎") } }
+            }
+            .controlSize(.small)
+            if let other = Self.alternative(for: item) {
+                Button { onMove(other.groupID, other.name) } label: {
+                    HStack(spacing: 4) { Text(alternativeLabel(other)).lineLimit(1); if hasKeyboard { KeyCap("2") } }
+                }
+                .controlSize(.small)
+            }
+            Button(action: onReject) {
+                HStack(spacing: 4) { Text(rejectLabel).lineLimit(1); if hasKeyboard { KeyCap("⌫") } }
+            }
+            .controlSize(.small)
+            .help(rejectHelp)
+        }
+    }
+
+    private func alternativeLabel(_ other: FaceMatchDoubt.Candidate) -> String {
+        if case .uncertainFace(_, _, .closerTo) = item.kind { return "Move to \(other.name)" }
+        return other.name
+    }
+
+    private var rejectHelp: String {
+        switch item.kind {
+        case .uncertainFace(_, _, .couldBe): "Leave the face unmatched. It won't be suggested for these people again."
+        case .uncertainFace: "Move the face to Unmatched. It won't be put back in this group."
+        case .autoNamed: "Remove the name. This person won't be matched to this group again."
+        case .knownPerson: "This person won't be suggested for this group again."
+        case .possibleMerge: "Keep the groups apart. They won't be suggested together again."
+        }
+    }
+}
+
+// MARK: - Pieces
+
+/// A face crop from the scan's stored thumbnails.
+private struct FaceReviewThumbnail: View {
+    let viewModel: FaceRecognitionViewModel
+    let faceID: UUID?
+    let size: CGFloat
+
+    var body: some View {
+        Group {
+            if let faceID, let image = viewModel.thumbnailImage(for: faceID) {
+                Image(nsImage: image).resizable().scaledToFill()
+            } else {
+                Color.primary.opacity(0.06)
+                    .overlay { Image(systemName: "person.fill").foregroundStyle(.tertiary) }
+            }
+        }
+        .frame(width: size, height: size)
+        .clipShape(RoundedRectangle(cornerRadius: max(3, size * 0.08)))
+    }
+}
+
+private struct KnownPersonReviewThumbnail: View {
+    let personID: UUID
+    let size: CGFloat
+    @State private var image: NSImage?
+
+    var body: some View {
+        Group {
+            if let image {
+                Image(nsImage: image).resizable().scaledToFill()
+            } else {
+                Color.primary.opacity(0.06)
+                    .overlay { Image(systemName: "person.crop.circle").foregroundStyle(.tertiary) }
+            }
+        }
+        .frame(width: size, height: size)
+        .clipShape(RoundedRectangle(cornerRadius: max(3, size * 0.08)))
+        .task(id: personID) { image = await KnownPeopleService.shared.loadThumbnail(for: personID) }
+    }
+}
+
+/// The whole photo, with the face in question boxed and the other faces in it outlined.
+struct FacePhotoContext: View {
+    let viewModel: FaceRecognitionViewModel
+    let face: DetectedFace
+    var maxHeight: CGFloat = 380
+    @State private var image: NSImage?
+    @State private var aspect: CGFloat = 1.5
+
+    var body: some View {
+        GeometryReader { proxy in
+            let size = fitted(in: proxy.size)
+            ZStack {
+                if let image {
+                    Image(nsImage: image)
+                        .resizable()
+                        .frame(width: size.width, height: size.height)
+                        .overlay { boxes(in: size) }
+                        .clipShape(RoundedRectangle(cornerRadius: 8))
+                } else {
+                    ProgressView().controlSize(.small)
+                }
+            }
+            .frame(width: proxy.size.width, height: proxy.size.height)
+        }
+        .aspectRatio(aspect, contentMode: .fit)
+        .frame(maxHeight: maxHeight)
+        .task(id: face.id) {
+            if let cg = await NumberCropCache.shared.preview(imageURL: face.imageURL) {
+                aspect = CGFloat(cg.width) / CGFloat(max(cg.height, 1))
+                image = NSImage(cgImage: cg, size: NSSize(width: cg.width, height: cg.height))
+            }
+        }
+    }
+
+    private func fitted(in container: CGSize) -> CGSize {
+        guard container.width > 0, container.height > 0 else { return .zero }
+        var width = container.width, height = width / aspect
+        if height > container.height { height = container.height; width = height * aspect }
+        return CGSize(width: width, height: height)
+    }
+
+    /// Face boxes are normalised with the origin at the bottom left (Vision), so y is flipped.
+    @ViewBuilder
+    private func boxes(in size: CGSize) -> some View {
+        let others = viewModel.facesForImage(face.imageURL).filter { $0.id != face.id }
+        ForEach(others, id: \.id) { other in
+            let rect = other.faceRect
+            ZStack(alignment: .topLeading) {
+                Rectangle().strokeBorder(Color.black.opacity(0.5), lineWidth: 3)
+                Rectangle().strokeBorder(Color.white.opacity(0.7), style: StrokeStyle(lineWidth: 1.5, dash: [4, 3]))
+            }
+            .frame(width: max(rect.width * size.width, 8), height: max(rect.height * size.height, 8))
+            .overlay(alignment: .top) {
+                if let name = other.groupID.flatMap({ viewModel.groupName($0) }) {
+                    Text(name)
+                        .font(.system(size: 9, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 4).padding(.vertical, 1)
+                        .background(.black.opacity(0.65), in: Capsule())
+                        .fixedSize()
+                        .offset(y: -16)
+                }
+            }
+            .position(x: rect.midX * size.width, y: (1 - rect.midY) * size.height)
+        }
+        let rect = face.faceRect
+        ZStack {
+            Rectangle().strokeBorder(Color.black.opacity(0.7), lineWidth: 4)
+            Rectangle().strokeBorder(Color.yellow, lineWidth: 2)
+        }
+        .frame(width: max(rect.width * size.width, 10), height: max(rect.height * size.height, 10))
+        .position(x: rect.midX * size.width, y: (1 - rect.midY) * size.height)
+    }
+}
+
+/// Toggles the wide, side-by-side layout of a review queue.
+struct ReviewQueueExpandButton: View {
+    @Binding var isExpanded: Bool
+
+    var body: some View {
+        Button {
+            isExpanded.toggle()
+        } label: {
+            Image(systemName: isExpanded ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
+        }
+        .buttonStyle(.borderless)
+        .controlSize(.small)
+        .help(isExpanded ? "Narrow the queue (X)" : "Widen the queue to show the zoomed crop next to the whole photo (X)")
+        .accessibilityLabel(isExpanded ? "Narrow review queue" : "Widen review queue")
+    }
+}
+
+/// The drag handle on the left edge of a review queue.
+struct ReviewQueueResizeHandle: View {
+    @Binding var width: Double
+    let range: ClosedRange<Double>
+    @Binding var dragStartWidth: Double?
+    @Binding var cursorPushed: Bool
+    var onResizingChanged: (Bool) -> Void
+
+    var body: some View {
+        let dragging = dragStartWidth != nil
+        Rectangle()
+            .fill(dragging ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(Color(nsColor: .separatorColor)))
+            .frame(width: dragging ? 2 : 1)
+            .frame(maxWidth: 10, maxHeight: .infinity)
+            .contentShape(Rectangle())
+            .onHover { inside in
+                if inside && !cursorPushed {
+                    NSCursor.resizeLeftRight.push()
+                    cursorPushed = true
+                } else if !inside && cursorPushed {
+                    NSCursor.pop()
+                    cursorPushed = false
+                }
+            }
+            .onDisappear {
+                if cursorPushed { NSCursor.pop(); cursorPushed = false }
+                if dragStartWidth != nil { dragStartWidth = nil; onResizingChanged(false) }
+            }
+            .gesture(
+                DragGesture(minimumDistance: 1, coordinateSpace: .global)
+                    .onChanged { value in
+                        if dragStartWidth == nil {
+                            dragStartWidth = width
+                            onResizingChanged(true)
+                        }
+                        let start = dragStartWidth ?? width
+                        width = min(range.upperBound, max(range.lowerBound, start - Double(value.translation.width)))
+                    }
+                    .onEnded { _ in
+                        dragStartWidth = nil
+                        onResizingChanged(false)
+                    }
+            )
+    }
+}
+
+private extension String {
+    var capitalizedFirst: String { prefix(1).uppercased() + dropFirst() }
+}

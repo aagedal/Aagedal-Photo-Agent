@@ -1,11 +1,5 @@
 import SwiftUI
 import AppKit
-import os.log
-
-nonisolated private let knownPeopleSidebarLog = Logger(
-    subsystem: Bundle.main.bundleIdentifier ?? "AagedalPhotoAgent",
-    category: "PersonEditSidebar"
-)
 
 // MARK: - Person Edit Sidebar
 
@@ -75,21 +69,6 @@ struct PersonEditSidebar: View {
                         infoRow("Updated", value: person.updatedAt.formatted(date: .abbreviated, time: .shortened))
                     }
 
-                    // Face samples
-                    if !person.embeddings.isEmpty {
-                        Divider()
-                            .padding(.vertical, 8)
-
-                        EmbeddingGridView(
-                            person: person,
-                            onDeleteEmbedding: { embeddingID in
-                                deleteEmbedding(embeddingID)
-                            },
-                            onSetRepresentative: { embeddingID in
-                                setRepresentative(embeddingID)
-                            }
-                        )
-                    }
                 }
                 .padding()
             }
@@ -216,57 +195,6 @@ struct PersonEditSidebar: View {
                 guard saveRequestID == requestID, person.id == edited.id else { return }
                 saveErrorMessage = error.localizedDescription
                 checkForChanges()
-            }
-        }
-    }
-
-    private func deleteEmbedding(_ embeddingID: UUID) {
-        let personID = person.id
-        Task {
-            do {
-                try await KnownPeopleService.shared.removeEmbedding(
-                    embeddingID,
-                    fromPersonID: personID
-                )
-                guard person.id == personID, !Task.isCancelled else { return }
-                if let updated = KnownPeopleService.shared.person(byID: personID) {
-                    person = updated
-                }
-            } catch {
-                knownPeopleSidebarLog.error("Failed to delete embedding: \(error.localizedDescription, privacy: .private)")
-            }
-        }
-    }
-
-    private func setRepresentative(_ embeddingID: UUID) {
-        let personID = person.id
-        Task {
-            do {
-                let embeddingThumbnail = await KnownPeopleService.shared.loadEmbeddingThumbnail(
-                    for: embeddingID
-                )
-                guard person.id == personID, !Task.isCancelled else { return }
-                if let embeddingThumbnail,
-                   let tiffData = embeddingThumbnail.tiffRepresentation,
-                   let bitmap = NSBitmapImageRep(data: tiffData),
-                   let jpegData = bitmap.representation(
-                    using: .jpeg,
-                    properties: [.compressionFactor: 0.85]
-                   ) {
-                    try await KnownPeopleService.shared.replaceThumbnail(
-                        for: personID,
-                        newThumbnailData: jpegData
-                    )
-                }
-                guard person.id == personID, !Task.isCancelled,
-                      let updated = KnownPeopleService.shared.person(byID: personID),
-                      updated.embeddings.contains(where: { $0.id == embeddingID }) else { return }
-                try await KnownPeopleService.shared.updateRepresentativeInBackground(embeddingID, for: personID)
-                guard person.id == personID, !Task.isCancelled else { return }
-                if let current = KnownPeopleService.shared.person(byID: personID) { person = current }
-                await loadThumbnail()
-            } catch {
-                knownPeopleSidebarLog.error("Failed to set representative: \(error.localizedDescription, privacy: .private)")
             }
         }
     }

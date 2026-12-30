@@ -3314,18 +3314,7 @@ final class KnownPeopleService {
     ) async -> [UUID: KnownPersonMatch] {
         guard !faces.isEmpty else { return [:] }
         let resolvedPolicy = policy ?? currentAutoMatchPolicy()
-        let snapshot: KnownPeopleDatabase
-        if let cached = database {
-            snapshot = cached
-        } else if let root = try? await resolveDirectoryInBackground(),
-                  !Self.isReservedDestination(root),
-                  (AppDefaults.store.object(forKey: UserDefaultsKeys.knownPeopleEmbeddingVersion) as? Int)
-                      == FaceRecognitionDefaults.embeddingVersion,
-                  case .clean(let cleanDB) = await KnownPeopleDatabaseSnapshotReader.read(root: root) {
-            snapshot = cleanDB
-        } else {
-            snapshot = loadDatabase()
-        }
+        let snapshot = await matchingSnapshot()
         guard !snapshot.people.isEmpty else { return [:] }
 
         return await Task.detached(priority: .utility) {
@@ -3336,6 +3325,55 @@ final class KnownPeopleService {
                 policy: resolvedPolicy
             )
         }.value
+    }
+
+    /// A database snapshot for matching, read off the main actor when no repair is needed.
+    private func matchingSnapshot() async -> KnownPeopleDatabase {
+        if let cached = database { return cached }
+        if let root = try? await resolveDirectoryInBackground(),
+           !Self.isReservedDestination(root),
+           (AppDefaults.store.object(forKey: UserDefaultsKeys.knownPeopleEmbeddingVersion) as? Int)
+               == FaceRecognitionDefaults.embeddingVersion,
+           case .clean(let cleanDB) = await KnownPeopleDatabaseSnapshotReader.read(root: root) {
+            return cleanDB
+        }
+        return loadDatabase()
+    }
+
+    /// Matches whole face groups against Known People off the main actor. See
+    /// `KnownPeopleGroupMatcher` for how a group is scored.
+    func groupMatchesAsync(
+        _ groups: [KnownPeopleGroupMatcher.Group],
+        queryProvenance: FaceEmbeddingProvenance = .current,
+        policy: MatchPolicy? = nil
+    ) async -> [UUID: KnownPeopleGroupMatcher.Match] {
+        guard !groups.isEmpty else { return [:] }
+        let resolvedPolicy = policy ?? currentAutoMatchPolicy()
+        let snapshot = await matchingSnapshot()
+        guard !snapshot.people.isEmpty else { return [:] }
+        return await Task.detached(priority: .utility) {
+            let people = snapshot.people.map { person in
+                KnownPeopleGroupMatcher.Person(
+                    id: person.id, name: person.name,
+                    vectors: Self.comparableVectors(of: person, queryProvenance: queryProvenance)
+                )
+            }
+            return KnownPeopleGroupMatcher.bestMatches(groups: groups, people: people, policy: resolvedPolicy)
+        }.value
+    }
+
+    /// The person's gallery vectors that live in the same embedding space as the query.
+    nonisolated static func comparableVectors(
+        of person: KnownPerson, queryProvenance: FaceEmbeddingProvenance = .current
+    ) -> [[Float]] {
+        person.embeddings.compactMap { embedding in
+            if let provenance = embedding.provenance {
+                guard provenance == queryProvenance else { return nil }
+            } else if queryProvenance != .current || FaceRecognitionDefaults.embeddingVersion != 3 {
+                return nil
+            }
+            return EmbeddingCodec.decode(embedding.featurePrintData)
+        }
     }
 
     private nonisolated static func computeBestAutoMatches(

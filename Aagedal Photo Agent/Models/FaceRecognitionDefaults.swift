@@ -72,6 +72,27 @@ nonisolated enum FaceRecognitionDefaults {
     /// Required confidence gap between the best and second-best candidate (ambiguity guard).
     static let knownPeopleMinConfidenceGap: Float = 0.04
 
+    /// Groups up to this distance from a known person are offered in the review queue ("Is this
+    /// Ola?") even when they don't clear the auto-match policy. A little past the match limit,
+    /// because the user decides.
+    static let knownPeopleSuggestionThreshold: Float = 0.74
+
+    /// Most photos one "Add to Known People" adds to a person. The new photos that differ most
+    /// from the gallery (and from each other) are kept, so a big group doesn't flood the
+    /// gallery with near-duplicates that make chance matches with strangers more likely.
+    static let knownPeopleMaxNewExamplesPerAdd = 12
+
+    /// A gallery photo whose average distance to the rest of that person's gallery is at least
+    /// this is flagged in Known People as possibly someone else.
+    static let knownPeopleGalleryOutlierDistance: Float = 0.62
+
+    // MARK: - Assignment during clustering
+
+    /// When a new face is about as close to two groups known to be different people (two
+    /// different names, or marked "not the same person"), it is left out of both instead of
+    /// guessing. "About as close" = average distances within this margin.
+    static let ambiguousAssignmentMargin: Float = 0.03
+
     // MARK: - Expression lens (VNFeaturePrint distance, 0...~2)
     //
     // Appearance vectors come from `VNGenerateImageFeaturePrintRequest` on the stored face
