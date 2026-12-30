@@ -1362,6 +1362,36 @@ struct SportsReviewQueueGroupingTests {
         )
         #expect(hidden[groupID]?.map(\.imageURL.lastPathComponent) == ["A.JPG", "B.JPG"])
     }
+
+    @Test("Full screen steps through a group's faces and jersey numbers, once per photo")
+    func fullScreenStepsThroughFacesAndNumbers() {
+        let folder = URL(fileURLWithPath: "/synthetic-number-navigation")
+        func url(_ name: String) -> URL { folder.appendingPathComponent(name) }
+        func number(_ file: String, _ name: String, _ state: NumberClaimState = .confirmed) -> NumberDetection {
+            NumberDetection(imageURL: url(file), number: 9, numberConfidence: 1,
+                            boundingBox: CGRect(x: 0.4, y: 0.4, width: 0.1, height: 0.1),
+                            resolvedPlayerName: name, claimState: state)
+        }
+        let groupID = UUID()
+        let faces = ["A.JPG", "A.JPG", "B.JPG"].map {
+            DetectedFace(id: UUID(), imageURL: url($0), faceRect: .zero, featurePrintData: Data(),
+                         groupID: groupID, detectedAt: Date())
+        }
+        let group = FaceGroup(id: groupID, name: "Nora Mørk", representativeFaceID: faces[0].id, faceIDs: faces.map(\.id))
+        let c = number("C.JPG", "Nora Mørk"), d = number("D.JPG", "Nora Mørk")
+        let pending = number("E.JPG", "Nora Mørk", .suggested)
+        let model = FaceRecognitionViewModel(readService: SwiftExifReadService(), writeEngine: SwiftExifWriteEngine())
+        model.faceData = FolderFaceData(folderURL: folder, faces: faces, groups: [group], lastScanDate: Date(),
+                                        scanComplete: true, numberDetections: [c, d, pending], activeLens: .sports)
+
+        let fromNumber = model.fullScreenNavigationItems(opening: d.id, in: d.imageURL)
+        #expect(fromNumber?.map(\.faceID) == [faces[0].id, faces[2].id, c.id, d.id])
+        #expect(fromNumber?.map(\.imageURL.lastPathComponent) == ["A.JPG", "B.JPG", "C.JPG", "D.JPG"])
+        // The opened face represents its photo, and numbers follow the faces.
+        #expect(model.fullScreenNavigationItems(opening: faces[1].id, in: url("A.JPG"))?.map(\.faceID)
+            == [faces[1].id, faces[2].id, c.id, d.id])
+        #expect(model.fullScreenNavigationItems(opening: pending.id, in: pending.imageURL) == nil)
+    }
 }
 
 @Suite struct TeamSheetTests {

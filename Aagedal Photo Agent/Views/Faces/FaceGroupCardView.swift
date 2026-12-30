@@ -804,7 +804,7 @@ final class FaceGroupCardView: NSView {
             sub.isHidden = false
             sub.configure(number: number)
             sub.onNumberAccessibilityPress = { [weak self] number in
-                self?.callbacks.onOpenFullScreen?(number.imageURL, nil)
+                self?.callbacks.onOpenFullScreen?(number.imageURL, number.id)
             }
         }
 
@@ -976,7 +976,7 @@ final class FaceGroupCardView: NSView {
 
         if let number = mouseDownNumberTile?.number {
             selectNumber(number.id)
-            if clickCount == 2 { callbacks.onOpenFullScreen?(number.imageURL, nil) }
+            if clickCount == 2 { callbacks.onOpenFullScreen?(number.imageURL, number.id) }
             return
         }
 
@@ -1141,7 +1141,7 @@ final class FaceGroupCardView: NSView {
     private func showNumberMenu(for number: NumberDetection, event: NSEvent) {
         let menu = NSMenu()
         let previewItem = NSMenuItem(title: "Preview Photo", action: #selector(numberMenuPreviewPhoto(_:)), keyEquivalent: "")
-        previewItem.representedObject = number.imageURL
+        previewItem.representedObject = number
         previewItem.target = self
         menu.addItem(previewItem)
         menu.addItem(.separator())
@@ -1177,8 +1177,8 @@ final class FaceGroupCardView: NSView {
     }
 
     @objc private func numberMenuPreviewPhoto(_ sender: NSMenuItem) {
-        guard let url = sender.representedObject as? URL else { return }
-        callbacks.onOpenFullScreen?(url, nil)
+        guard let number = sender.representedObject as? NumberDetection else { return }
+        callbacks.onOpenFullScreen?(number.imageURL, number.id)
     }
 
     @objc private func numberMenuCorrect(_ sender: NSMenuItem) {

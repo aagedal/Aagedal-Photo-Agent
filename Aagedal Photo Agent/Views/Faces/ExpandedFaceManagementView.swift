@@ -1198,7 +1198,7 @@ private struct SportsReviewSidebar: View {
         case .delete, .deleteForward:
             reject(current); return .handled
         case .space:
-            onOpenFullScreen?(current.detection.imageURL, nil); return .handled
+            onOpenFullScreen?(current.detection.imageURL, current.detection.id); return .handled
         default:
             break
         }
@@ -1216,7 +1216,7 @@ private struct SportsReviewSidebar: View {
             editingNumberInitialText = nil
             editingNumberForID = current.id
             return .handled
-        case "o": onOpenFullScreen?(current.detection.imageURL, nil); return .handled
+        case "o": onOpenFullScreen?(current.detection.imageURL, current.detection.id); return .handled
         default:
             if press.modifiers.isEmpty,
                lower.count == 1,
@@ -1255,7 +1255,7 @@ private struct LastReviewStepBar: View {
             let name = detection.resolvedPlayerName.map { " \($0)" } ?? ""
             let count = step.changes.count > 1 ? " ×\(step.changes.count)" : ""
             HStack(spacing: 8) {
-                Button { onOpenFullScreen?(detection.imageURL, nil) } label: {
+                Button { onOpenFullScreen?(detection.imageURL, detection.id) } label: {
                     NumberCropThumbnail(detection: detection, size: 32)
                 }
                 .buttonStyle(.plain)
@@ -1434,7 +1434,7 @@ private struct SportsReviewSidebarRow: View {
         VStack(alignment: .leading, spacing: 8) {
             if isActive {
                 Button {
-                    onOpenFullScreen?(item.detection.imageURL, nil)
+                    onOpenFullScreen?(item.detection.imageURL, item.detection.id)
                 } label: {
                     ActiveNumberContextImage(detection: item.detection)
                         .overlay(alignment: .bottomTrailing) {
@@ -1466,7 +1466,7 @@ private struct SportsReviewSidebarRow: View {
             } else {
                 HStack(alignment: .top, spacing: 8) {
                     Button {
-                        onOpenFullScreen?(item.detection.imageURL, nil)
+                        onOpenFullScreen?(item.detection.imageURL, item.detection.id)
                     } label: {
                         NumberCropThumbnail(detection: item.detection, size: 48)
                             .overlay(alignment: .bottomTrailing) {
@@ -2011,7 +2011,7 @@ private struct SportsUnmatchedCard: View {
     var body: some View {
         HStack(spacing: 8) {
             if let first = detections.first {
-                Button { onOpenFullScreen?(first.imageURL, nil) } label: {
+                Button { onOpenFullScreen?(first.imageURL, first.id) } label: {
                     NumberCropThumbnail(detection: first, size: 40)
                 }
                 .buttonStyle(.plain)
@@ -2418,11 +2418,11 @@ struct SelectionInfoView: View {
         if let number = selectedNumber {
             if let onOpenFullScreen {
                 Button {
-                    onOpenFullScreen(number.imageURL, nil)
+                    onOpenFullScreen(number.imageURL, number.id)
                 } label: {
                     Label("Preview", systemImage: "eye")
                 }
-                .help("Preview full photo (Space or double-click)")
+                .help("Preview full photo with the number highlighted (Space or double-click)")
             }
             Text("Jersey #\(number.number) selected")
                 .font(.caption)

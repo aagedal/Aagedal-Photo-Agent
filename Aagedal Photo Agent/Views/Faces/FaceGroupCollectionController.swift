@@ -471,7 +471,7 @@ final class FaceGroupCollectionController: NSViewController, NSCollectionViewDel
 
     func openFullscreenForSelectedFace() {
         if let selectedNumber {
-            callbacks.onOpenFullScreen?(selectedNumber.number.imageURL, nil)
+            callbacks.onOpenFullScreen?(selectedNumber.number.imageURL, selectedNumber.number.id)
             return
         }
         guard let faceID = selectionState.previewTargetFaceID,

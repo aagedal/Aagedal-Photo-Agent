@@ -298,11 +298,13 @@ final class BrowserViewModel {
 
     struct FullScreenFaceNavigationItem {
         let imageURL: URL
+        /// A face, or a jersey number (`NumberDetection.id`) in a photo without the face.
         let faceID: UUID
     }
 
     struct FullScreenFaceContext {
         let faceRecognitionViewModel: FaceRecognitionViewModel
+        /// The face or jersey number to emphasize.
         var highlightedFaceID: UUID?
         let navigationItems: [FullScreenFaceNavigationItem]?
         let onNavigateToFace: ((UUID?) -> Void)?

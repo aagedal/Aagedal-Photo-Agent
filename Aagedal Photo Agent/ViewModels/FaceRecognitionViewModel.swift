@@ -5699,6 +5699,39 @@ final class FaceRecognitionViewModel {
         confirmedNumbersByGroupID[group.id] ?? []
     }
 
+    /// The photos arrow keys step through when a face or jersey number is opened in full screen:
+    /// its group's photos in the order the group card shows them, once each. Nil for a number
+    /// that isn't shown in a group, where the arrow keys follow the folder.
+    func fullScreenNavigationItems(
+        opening id: UUID,
+        in imageURL: URL
+    ) -> [BrowserViewModel.FullScreenFaceNavigationItem]? {
+        let group: FaceGroup? = if let face = face(byID: id) {
+            face.groupID.flatMap { self.group(byID: $0) }
+        } else {
+            confirmedNumbersByGroupID.first { $0.value.contains { $0.id == id } }
+                .flatMap { self.group(byID: $0.key) }
+        }
+        guard let group else { return nil }
+
+        let tiles = faces(in: group).map { (url: $0.imageURL, id: $0.id) }
+            + confirmedNumbers(in: group).map { (url: $0.imageURL, id: $0.id) }
+        var items: [BrowserViewModel.FullScreenFaceNavigationItem] = []
+        var indexByImageURL: [URL: Int] = [:]
+        for tile in tiles {
+            if let existing = indexByImageURL[tile.url] {
+                if tile.id == id { items[existing] = .init(imageURL: tile.url, faceID: tile.id) }
+                continue
+            }
+            indexByImageURL[tile.url] = items.count
+            items.append(.init(imageURL: tile.url, faceID: tile.id))
+        }
+        if indexByImageURL[imageURL] == nil {
+            items.insert(.init(imageURL: imageURL, faceID: id), at: 0)
+        }
+        return items
+    }
+
     /// Whether a face passes the live "minimum sharpness" filter. Faces with no capture-quality
     /// (scanned before the metric existed) always pass, so older data isn't hidden.
     func isVisibleByQuality(_ face: DetectedFace) -> Bool {

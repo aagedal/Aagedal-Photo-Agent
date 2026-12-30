@@ -1995,42 +1995,9 @@ struct ContentView: View {
                         browserViewModel.selectedImageIDs = [imageURL]
                         browserViewModel.lastClickedImageURL = imageURL
 
-                        let navigationItems: [BrowserViewModel.FullScreenFaceNavigationItem]? = {
-                            guard let highlightedFaceID,
-                                  let selectedFace = faceRecognitionViewModel.face(byID: highlightedFaceID),
-                                  let groupID = selectedFace.groupID,
-                                  let group = faceRecognitionViewModel.group(byID: groupID) else {
-                                return nil
-                            }
-
-                            var orderedItems: [BrowserViewModel.FullScreenFaceNavigationItem] = []
-                            var indexByImageURL: [URL: Int] = [:]
-
-                            for face in faceRecognitionViewModel.faces(in: group) {
-                                if let existingIndex = indexByImageURL[face.imageURL] {
-                                    if face.id == highlightedFaceID {
-                                        orderedItems[existingIndex] = BrowserViewModel.FullScreenFaceNavigationItem(
-                                            imageURL: face.imageURL,
-                                            faceID: face.id
-                                        )
-                                    }
-                                    continue
-                                }
-                                indexByImageURL[face.imageURL] = orderedItems.count
-                                orderedItems.append(BrowserViewModel.FullScreenFaceNavigationItem(
-                                    imageURL: face.imageURL,
-                                    faceID: face.id
-                                ))
-                            }
-
-                            if !orderedItems.contains(where: { $0.imageURL == imageURL }) {
-                                orderedItems.insert(BrowserViewModel.FullScreenFaceNavigationItem(
-                                    imageURL: imageURL,
-                                    faceID: highlightedFaceID
-                                ), at: 0)
-                            }
-                            return orderedItems.isEmpty ? nil : orderedItems
-                        }()
+                        let navigationItems = highlightedFaceID.flatMap {
+                            faceRecognitionViewModel.fullScreenNavigationItems(opening: $0, in: imageURL)
+                        }
 
                         browserViewModel.fullScreenFaceContext = BrowserViewModel.FullScreenFaceContext(
                             faceRecognitionViewModel: faceRecognitionViewModel,
@@ -2038,7 +2005,11 @@ struct ContentView: View {
                             navigationItems: navigationItems,
                             onNavigateToFace: { faceID in
                                 guard let faceID else { return }
-                                faceSelectionState.selectFace(faceID)
+                                if faceRecognitionViewModel.face(byID: faceID) != nil {
+                                    faceSelectionState.selectFace(faceID)
+                                } else {
+                                    faceSelectionState.selectNumber(faceID)
+                                }
                             }
                         )
                         browserViewModel.isFullScreen = true

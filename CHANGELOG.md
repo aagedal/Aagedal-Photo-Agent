@@ -4,6 +4,7 @@ All notable user-visible changes are documented here. Signed, notarized DMGs are
 
 ## Unreleased
 
+- Jersey numbers opened in full screen are outlined like faces, and the arrow keys step through all of the group's photos, both faces and numbers.
 - Left-to-right names (@lr) now include players recognized only by a confirmed jersey number, placed by where the number is in the photo.
 - The "From left:" phrase follows the caption language you chose in the Description Assistant, and you can write your own under Settings > Metadata > Variables.
 - Typing @ in a caption offers everyone in the photo as one "All" row, even without recognized faces. Typing @all does the same.

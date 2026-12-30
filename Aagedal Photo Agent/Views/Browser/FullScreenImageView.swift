@@ -4379,8 +4379,9 @@ struct FullScreenImageView: View {
             let shown: (CGRect) -> CGRect = { faceOrientation?.displayRect(forFileRect: $0) ?? $0 }
             let facesInImage = faceOrientation == nil ? [] : faceVM.facesForImage(url)
             let showsSportsNumbers = faceVM.activeLens == .sports
-            let standaloneNumbers = showsSportsNumbers && faceOrientation != nil
-                ? faceVM.numberDetectionsForImage(url) : []
+            // A number opened from its tile is marked in every lens, like an opened face.
+            let shownNumbers = faceOrientation == nil ? [] : faceVM.numberDetectionsForImage(url)
+                .filter { showsSportsNumbers || $0.id == highlightedFaceID }
             // Follow the crop/straighten geometry baked into the rendered image so the
             // boxes stay glued to faces and numbers after a rotated crop (including while D
             // mutes develop adjustments and keeps the crop).
@@ -4423,16 +4424,19 @@ struct FullScreenImageView: View {
                                 imageDisplayRect: imageDisplayRect
                             )
                         }
-                        for detection in standaloneNumbers {
-                            drawNumberBox(
-                                context: context,
-                                corners: detectionCorners(shown(detection.boundingBox), crop: displayCrop, imageSize: imageSize, in: imageDisplayRect),
-                                number: detection.number,
-                                confidence: detection.numberConfidence,
-                                color: .red,
-                                imageDisplayRect: imageDisplayRect
-                            )
-                        }
+                    }
+                    for detection in shownNumbers {
+                        let isHighlighted = detection.id == highlightedFaceID
+                        drawNumberBox(
+                            context: context,
+                            corners: detectionCorners(shown(detection.boundingBox), crop: displayCrop, imageSize: imageSize, in: imageDisplayRect),
+                            number: detection.number,
+                            confidence: detection.numberConfidence,
+                            color: .red,
+                            imageDisplayRect: imageDisplayRect,
+                            name: isHighlighted ? detection.resolvedPlayerName : nil,
+                            isHighlighted: isHighlighted
+                        )
                     }
                 }
                 .allowsHitTesting(false)
@@ -4489,10 +4493,14 @@ struct FullScreenImageView: View {
         number: Int,
         confidence: Float?,
         color: Color,
-        imageDisplayRect: CGRect
+        imageDisplayRect: CGRect,
+        name: String? = nil,
+        isHighlighted: Bool = false
     ) {
-        context.stroke(quadPath(corners), with: .color(color.opacity(0.9)), lineWidth: 2)
+        context.stroke(quadPath(corners), with: .color(color.opacity(isHighlighted ? 1 : 0.9)),
+                       lineWidth: isHighlighted ? 4 : 2)
         var label = "#\(number)"
+        if let name, !name.isEmpty { label += " \(name)" }
         // Vision reports only coarse confidences (≈0.3/0.5/1.0); a full-confidence tag is
         // pure noise, so only flag the uncertain ones.
         if let confidence, confidence < 0.99 {
