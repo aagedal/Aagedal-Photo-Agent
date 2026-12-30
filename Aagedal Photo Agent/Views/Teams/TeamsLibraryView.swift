@@ -26,7 +26,7 @@ struct TeamsLibraryView: View {
         // Cap the height so a long roster scrolls inside the Form instead of
         // growing the sheet past the bottom of the screen. Sized to the visible
         // screen (minus the menu bar / margins) with a safe fallback.
-        .frame(minWidth: 740, minHeight: 480, maxHeight: Self.maxSheetHeight)
+        .frame(minWidth: 820, idealWidth: 900, minHeight: 480, maxHeight: Self.maxSheetHeight)
     }
 
     private static var maxSheetHeight: CGFloat {
@@ -579,16 +579,6 @@ private struct TeamEditorView: View {
                         roster.append(RosterPlayer(number: nextNumber(), playerName: ""))
                     } label: { Label("Add player", systemImage: "plus") }
                     Spacer()
-                    if personNamesLinks.canAddNames {
-                        Button {
-                            personNamesImport = PersonNamesTeamImportRequest(preselectedMemberID: nil)
-                        } label: { Label("Add to Person Names…", systemImage: "person.text.rectangle") }
-                        .fixedSize()
-                        .disabled(!canAddToPersonNames)
-                        .help(canAddToPersonNames
-                              ? "Add this team's players and staff to Person Names, under the team's category"
-                              : "Name the team and its players first")
-                    }
                     Menu {
                         Button("From file…") { importTextFile() }
                         Button("Paste…") { showPaste = true }
@@ -603,11 +593,27 @@ private struct TeamEditorView: View {
                     .disabled(roster.allSatisfy { $0.playerName.trimmingCharacters(in: .whitespaces).isEmpty })
                 }
             } header: {
-                let missing = rosterNamesMissingFromPersonNames
-                if missing > 0 {
-                    Text("Roster (\(roster.count)) · \(missing) not in Person Names")
-                } else {
-                    Text("Roster (\(roster.count))")
+                // The Person Names action sits in the header, next to its count: the roster's own
+                // button row has no room left in the sheet's width.
+                HStack(spacing: 8) {
+                    let missing = rosterNamesMissingFromPersonNames
+                    if missing > 0 {
+                        Text("Roster (\(roster.count)) · \(missing) not in Person Names")
+                    } else {
+                        Text("Roster (\(roster.count))")
+                    }
+                    Spacer(minLength: 8)
+                    if personNamesLinks.canAddNames {
+                        Button("Add to Person Names…") {
+                            personNamesImport = PersonNamesTeamImportRequest(preselectedMemberID: nil)
+                        }
+                        .buttonStyle(.borderless)
+                        .controlSize(.small)
+                        .disabled(!canAddToPersonNames)
+                        .help(canAddToPersonNames
+                              ? "Add this team's players and staff to Person Names, under the team's category"
+                              : "Name the team and its players first")
+                    }
                 }
             }
 
