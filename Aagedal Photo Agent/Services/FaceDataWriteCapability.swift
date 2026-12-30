@@ -218,7 +218,10 @@ nonisolated final class FaceDataWriteCapability: @unchecked Sendable {
             names.append(childName)
             try Task.checkCancellation()
         }
-        for childName in names.sorted() {
+        // The folder's match setup and legacy mission plan share `.face_data`; a face reset
+        // (delete to rescan) keeps them, and with them the directory.
+        let kept = depth == 0 ? names.filter(Self.keptOnReset.contains) : []
+        for childName in names.sorted() where !kept.contains(childName) {
             try Task.checkCancellation()
             var info = stat()
             guard fstatat(directory.descriptor, childName, &info, AT_SYMLINK_NOFOLLOW) == 0 else {
@@ -245,9 +248,13 @@ nonisolated final class FaceDataWriteCapability: @unchecked Sendable {
             default: throw Failure.unsafeDirectory
             }
         }
+        guard kept.isEmpty else { return }
         removals.append(.init(parent: parent, name: name, path: path, identity: directory.identity,
                               lineage: lineage, directory: true, file: nil))
     }
+
+    /// Top-level `.face_data` entries that aren't face data.
+    nonisolated static let keptOnReset: Set<String> = ["match_roster.json", "mission_context.json"]
 
     private var originalDevice: dev_t { ancestors.last!.identity.st_dev }
 

@@ -4523,7 +4523,9 @@ final class FaceRecognitionViewModel {
     }
 
     private func applyCorrection(_ newNumber: Int, toNumberDetection detectionID: UUID) {
-        guard var data = faceData, let match = matchRoster, var detections = data.numberDetections,
+        // No roster guard: the queue lists numbers by their stored names even when the folder's
+        // match setup is gone, and a correction must still be kept (it just can't be resolved).
+        guard var data = faceData, var detections = data.numberDetections,
               let i = detections.firstIndex(where: { $0.id == detectionID }) else { return }
         guard newNumber != detections[i].number else { return }
 
@@ -4536,13 +4538,18 @@ final class FaceRecognitionViewModel {
 
         let side = detections[i].teamSide
         ambiguousNumberDetections.removeAll { $0.id == detectionID }
-        switch playerResolver.resolve(number: newNumber, side: side, match: match) {
-        case .resolved(let player, _):
-            detections[i].resolvedPlayerName = resolvedDisplayName(for: player)
-        case .ambiguous:
-            detections[i].resolvedPlayerName = nil
-            ambiguousNumberDetections.append(detections[i])
-        case .notFound:
+        if let match = matchRoster, match.isReady {
+            switch playerResolver.resolve(number: newNumber, side: side, match: match) {
+            case .resolved(let player, _):
+                detections[i].resolvedPlayerName = resolvedDisplayName(for: player)
+            case .ambiguous:
+                detections[i].resolvedPlayerName = nil
+                ambiguousNumberDetections.append(detections[i])
+            case .notFound:
+                detections[i].resolvedPlayerName = nil
+            }
+        } else {
+            // The old number's player is no longer who this is.
             detections[i].resolvedPlayerName = nil
         }
         detections[i].claimState = .suggested
