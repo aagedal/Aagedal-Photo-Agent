@@ -1828,6 +1828,37 @@ struct MetadataPanel: View {
         viewModel.markChanged()
     }
 
+    /// Puts dictated text into the description: at the cursor the description had when the mic
+    /// was clicked (if the text has not changed since), else at the end, with a space between it
+    /// and the neighbouring words.
+    private func insertDictatedDescription(_ dictated: String, source: DescriptionTranscriptionSource) -> Bool {
+        guard flushBufferedFields(), !viewModel.isLoading, !viewModel.isBatchEdit,
+              viewModel.selectedURLs.count == 1,
+              viewModel.selectedURLs.first?.standardizedFileURL == source.imageURL.standardizedFileURL,
+              viewModel.editorBufferLoadID == source.editorLoadID else { return false }
+        let target = VariableInsertTarget.description
+        let current = fieldValue(for: target)
+        let length = current.utf16.count
+        let requested = current == source.originalDescription ? source.insertionRange : nil
+        let selection = clampedSelection(requested ?? NSRange(location: length, length: 0), maxLength: length)
+        let insertion = DictationInsertion.spaced(dictated, into: current, at: selection)
+        let (updated, newSelection) = insertText(insertion, into: current, selection: selection)
+        viewModel.applyTrackedTextEdit(fieldKey: target.focusKey, oldText: current, range: selection,
+                                       replacement: insertion, newText: updated)
+        setFieldValue(updated, for: target)
+        fieldSelections[target.focusKey] = newSelection
+        viewModel.markChanged()
+        commitEdits()
+        let key = target.focusKey
+        DispatchQueue.main.async {
+            guard focusedField == key,
+                  let editor = NSApp.keyWindow?.firstResponder as? NSTextView,
+                  editor.string == updated else { return }
+            editor.selectedRange = clampedSelection(newSelection, maxLength: (editor.string as NSString).length)
+        }
+        return true
+    }
+
     private func fieldValue(for target: VariableInsertTarget) -> String {
         switch target {
         case .title: return viewModel.editingMetadata.title ?? ""
@@ -2694,9 +2725,17 @@ struct MetadataPanel: View {
 
                     Button {
                         guard flushBufferedFields(), let imageURL = viewModel.selectedURLs.first else { return }
+                        let current = viewModel.editingMetadata.description ?? ""
+                        // The cursor, when the description is being edited; otherwise append.
+                        var insertionRange: NSRange?
+                        if focusedField == VariableInsertTarget.description.focusKey,
+                           let editor = NSApp.keyWindow?.firstResponder as? NSTextView,
+                           editor.string == current {
+                            insertionRange = editor.selectedRange()
+                        }
                         descriptionTranscriptionSource = DescriptionTranscriptionSource(
                             imageURL: imageURL, editorLoadID: viewModel.editorBufferLoadID,
-                            originalDescription: viewModel.editingMetadata.description ?? "")
+                            originalDescription: current, insertionRange: insertionRange)
                     } label: {
                         Image(systemName: "mic")
                             .font(.caption)
@@ -2706,19 +2745,9 @@ struct MetadataPanel: View {
                     .help("Record and transcribe a description")
                     .accessibilityLabel("Transcribe description")
                     .accessibilityIdentifier("metadata.description.transcribe")
-                    .popover(item: $descriptionTranscriptionSource, arrowEdge: .trailing) { source in
-                        DescriptionTranscriptionView(source: source, compact: true) { text in
-                            guard flushBufferedFields(), !viewModel.isLoading, !viewModel.isBatchEdit,
-                                  viewModel.selectedURLs.count == 1,
-                                  viewModel.selectedURLs.first?.standardizedFileURL == source.imageURL.standardizedFileURL,
-                                  viewModel.editorBufferLoadID == source.editorLoadID,
-                                  (viewModel.editingMetadata.description ?? "") == source.originalDescription else { return false }
-                            let previousText = viewModel.editingMetadata.description ?? ""
-                            viewModel.applyTrackedTextChange(fieldKey: "description", oldText: previousText, newText: text)
-                            viewModel.editingMetadata.description = text
-                            viewModel.markChanged()
-                            commitEdits()
-                            return true
+                    .popover(item: $descriptionTranscriptionSource, arrowEdge: .top) { source in
+                        DescriptionTranscriptionView(source: source) { text in
+                            insertDictatedDescription(text, source: source)
                         }
                     }
 
