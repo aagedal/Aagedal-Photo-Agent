@@ -243,6 +243,40 @@ private func planar(_ degrees: Double) -> [Float] {
         #expect(suggestion.alternatives.map(\.targetGroupID) == [kariGroup, perGroup])
     }
 
+    @Test func teamSheetPlayersAreAskedAboutFirst() throws {
+        let martinID = UUID(), noraID = UUID(), siljeID = UUID()
+        let unsure = UUID(), other = UUID(), confident = UUID()
+        // Closest to Martin, but Nora (on the team sheet) is a close runner-up.
+        let unsureMatch = KnownPeopleGroupMatcher.Match(
+            groupID: unsure, personID: martinID, personName: "Martin", distance: 0.40,
+            sampledFaceCount: 3, agreeingFaceCount: 3, isConfident: true,
+            alternatives: [.init(personID: noraID, personName: "Nora", distance: 0.43, agreeingFaceCount: 2)]
+        )
+        let otherMatch = KnownPeopleGroupMatcher.Match(
+            groupID: other, personID: martinID, personName: "Martin", distance: 0.30,
+            sampledFaceCount: 3, agreeingFaceCount: 3, isConfident: false
+        )
+        let siljeMatch = KnownPeopleGroupMatcher.Match(
+            groupID: confident, personID: siljeID, personName: "Silje", distance: 0.5,
+            sampledFaceCount: 3, agreeingFaceCount: 2, isConfident: false
+        )
+        let onSheet: (UUID, String) -> Bool = { id, name in id == siljeID || name == "Nora" }
+        let preferred = KnownPeopleGroupMatcher.preferring(
+            [unsure: unsureMatch, other: otherMatch, confident: siljeMatch], isPrioritized: onSheet
+        )
+        let promoted = try #require(preferred[unsure])
+        #expect(promoted.personID == noraID)
+        #expect(promoted.agreeingFaceCount == 2)
+        #expect(!promoted.isConfident)
+        #expect(promoted.alternatives.map(\.personName) == ["Martin"])
+        #expect(preferred[other] == otherMatch)
+
+        let plan = KnownPeopleGroupMatcher.plan(matches: preferred, existingGroupByPerson: [:], isPrioritized: onSheet)
+        #expect(plan.autoNames.isEmpty)
+        // Team-sheet people first, though Martin's other group is the closest match.
+        #expect(plan.suggestions.map(\.personName) == ["Nora", "Silje", "Martin"])
+    }
+
     // MARK: Negative examples ("not this person")
 
     private func person(_ name: String, _ degrees: [Double], not negatives: [Double]) -> KnownPeopleGroupMatcher.Person {

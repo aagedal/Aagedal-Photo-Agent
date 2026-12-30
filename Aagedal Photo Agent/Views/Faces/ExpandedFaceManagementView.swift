@@ -262,12 +262,9 @@ struct ExpandedFaceManagementView: View {
                         Divider()
                     } else if viewModel.activeLens == .sports {
                         SportsAssistStrip(
-                            viewModel: viewModel, folderURL: folderURL, showMatchSetup: $showMatchSetup,
+                            viewModel: viewModel, folderURL: folderURL,
                             newPlayerName: selectionState.reviewNewPlayerName,
-                            onOpenFullScreen: onOpenFullScreen,
-                            onMatchSetupClosed: {
-                                selectionState.requestKeyboardFocus(viewModel.sportsReviewItems.isEmpty ? .faces : .queue)
-                            }
+                            onOpenFullScreen: onOpenFullScreen
                         )
                         if !viewModel.confirmedPlayerCards.isEmpty || selectionState.reviewNewPlayerName != nil {
                             Divider()
@@ -372,6 +369,19 @@ struct ExpandedFaceManagementView: View {
         }
         .sheet(item: $nameFromTeamSheetGroup, onDismiss: { selectionState.requestKeyboardFocus(.faces) }) { target in
             NameFromTeamSheetView(viewModel: viewModel, groupID: target.id)
+        }
+        .sheet(isPresented: $showMatchSetup, onDismiss: {
+            let toQueue = viewModel.activeLens == .sports && !viewModel.sportsReviewItems.isEmpty
+            selectionState.requestKeyboardFocus(toQueue ? .queue : .faces)
+        }) {
+            MatchSetupView(viewModel: viewModel, folderURL: folderURL)
+        }
+        // The match button shows in every people lens, so the roster loads for each.
+        .task(id: folderURL) {
+            await RosterStore.shared.loadIfNeeded()
+            if let folderURL, viewModel.matchRoster == nil {
+                await viewModel.loadMatchRoster(for: folderURL)
+            }
         }
         .alert(
             "Delete All Face Data?",
@@ -741,7 +751,8 @@ struct ExpandedFaceManagementView: View {
 
             Spacer(minLength: 8)
 
-            if viewModel.activeLens == .sports {
+            // The team sheets also name faces (the 1–9 slots), so the setup is in the Face lens too.
+            if viewModel.activeLens.isPeopleLens {
                 matchSetupButton
             }
 
@@ -802,11 +813,16 @@ struct ExpandedFaceManagementView: View {
             }
             .controlSize(.small)
             .help("Match setup: teams, sheets and shirt colours")
-        } else {
+        } else if viewModel.activeLens == .sports {
             Button("Match Setup…") { showMatchSetup = true }
                 .controlSize(.small)
                 .buttonStyle(.borderedProminent)
                 .help("Assign a team (or create one) to resolve jersey numbers into player names")
+        } else {
+            // Most Face-lens folders are no match; no call to action there.
+            Button("Match Setup…") { showMatchSetup = true }
+                .controlSize(.small)
+                .help("Choose the teams: their players come first when naming faces")
         }
     }
 
@@ -892,13 +908,9 @@ struct RedCarpetAssistStrip: View {
 struct SportsAssistStrip: View {
     @Bindable var viewModel: FaceRecognitionViewModel
     let folderURL: URL?
-    @Binding var showMatchSetup: Bool
     /// The player confirming the jersey queue's number would add, when they have no face group.
     var newPlayerName: String? = nil
     var onOpenFullScreen: ((URL, UUID?) -> Void)?
-    var onMatchSetupClosed: () -> Void = {}
-
-    @State private var store = RosterStore.shared
 
     /// Header label for the configured match/event: the startlist, "Home vs Away", or — when only
     /// one team is set up — just that team's name.
@@ -941,15 +953,6 @@ struct SportsAssistStrip: View {
         .padding(.horizontal, 12)
         // Nothing to show before a player is confirmed: no empty band above the groups.
         .padding(.vertical, viewModel.confirmedPlayerCards.isEmpty && newPlayerName == nil ? 0 : 6)
-        .task(id: folderURL) {
-            await store.loadIfNeeded()
-            if let folderURL, viewModel.matchRoster == nil {
-                await viewModel.loadMatchRoster(for: folderURL)
-            }
-        }
-        .sheet(isPresented: $showMatchSetup, onDismiss: onMatchSetupClosed) {
-            MatchSetupView(viewModel: viewModel, folderURL: folderURL)
-        }
     }
 }
 
@@ -1033,8 +1036,8 @@ private struct SportsPlayerCardView: View {
 /// The active card is highlighted and shows its key hints inline — ↑↓ (or J/K) move, ⏎/Y confirm,
 /// ⌫/N reject, H/A pick a side for ambiguous numbers, T switch to the other team's player, O/Space open the photo. Each decision
 /// auto-advances to the next card. Confirmed players stay in the bottom strip; this bar only holds
-/// what still needs a decision. Numbers nobody on the team sheets wears come last: ⏎ corrects
-/// them, ⇧⌫ rejects every reading of the same number.
+/// what still needs a decision. Numbers nobody on the team sheets wears come last: ⏎ corrects them,
+/// P names a player the sheet is missing, and ⇧⌫ rejects every reading of the same number.
 private struct SportsReviewSidebar: View {
     @Bindable var viewModel: FaceRecognitionViewModel
     let selectionState: FaceSelectionState
@@ -1052,11 +1055,40 @@ private struct SportsReviewSidebar: View {
     @State private var focusedID: UUID?
     @State private var editingNumberForID: UUID?
     @State private var editingNumberInitialText: String?
+    /// The card whose missing player is being named for the team sheet.
+    @State private var namingPlayerForID: UUID?
     @State private var cursorPushed = false
     /// Set when the match's teams change: the queue re-sorts (matched numbers first), and maybe
     /// again once names resolve, so the top item stays selected until the user clicks or types.
     @State private var followsTopAfterMatchSetup = false
+    /// The queue's order when the active card got focus, kept while it stays active: correcting
+    /// a number or switching its team can sort the card into another section, and the list
+    /// moving under the card being worked on is confusing. It re-sorts once the focus moves on.
+    @State private var heldLayout: HeldLayout?
     @FocusState private var keyboardFocused: Bool
+
+    private struct HeldLayout {
+        let focusID: UUID
+        let groups: [FaceRecognitionViewModel.SportsReviewPhotoGroup.Layout]
+    }
+
+    /// The review queue in the order shown; see `heldLayout`.
+    private var displayedGroups: [FaceRecognitionViewModel.SportsReviewPhotoGroup] {
+        let live = viewModel.sportsReviewPhotoGroups
+        // After a match setup the queue follows the re-sort to the top item.
+        guard !followsTopAfterMatchSetup, let heldLayout, heldLayout.focusID == focusedID else { return live }
+        return FaceRecognitionViewModel.SportsReviewPhotoGroup.arranged(live, holding: heldLayout.groups)
+    }
+
+    private var displayedItems: [FaceRecognitionViewModel.SportsReviewItem] {
+        displayedGroups.flatMap(\.items)
+    }
+
+    private func holdLayout() {
+        heldLayout = focusedID.map {
+            HeldLayout(focusID: $0, groups: FaceRecognitionViewModel.SportsReviewPhotoGroup.layout(of: viewModel.sportsReviewPhotoGroups))
+        }
+    }
 
     private let minWidth: Double = 280
     private let maxWidth: Double = 540
@@ -1087,7 +1119,7 @@ private struct SportsReviewSidebar: View {
     }
 
     var body: some View {
-        let groups = viewModel.sportsReviewPhotoGroups
+        let groups = displayedGroups
         let review = groups.flatMap(\.items)
         let hiddenByFilter = viewModel.reviewPhotoScope == nil
             ? 0 : viewModel.allSportsReviewPhotoGroups.reduce(0) { $0 + $1.items.count } - review.count
@@ -1120,6 +1152,7 @@ private struct SportsReviewSidebar: View {
                 // A list refresh mustn't move the card whose number is being typed.
                 if followsTopAfterMatchSetup, editingNumberForID == nil, let first = ids.first {
                     focusedID = first
+                    holdLayout()
                 } else if focusedID == nil || !ids.contains(focusedID!) {
                     focusedID = ids.first
                 }
@@ -1143,6 +1176,7 @@ private struct SportsReviewSidebar: View {
                 // Not while someone works in the grid (see FaceReviewSidebar).
                 if selectionState.keyboardArea != .faces { revealFocusedGroup() }
             }
+            .onChange(of: focusedID, initial: true) { _, _ in holdLayout() }
             .onChange(of: reviewTarget, initial: true) { _, target in
                 selectionState.reviewTarget = target
             }
@@ -1189,6 +1223,7 @@ private struct SportsReviewSidebar: View {
                                     hasKeyboard: keyboardFocused,
                                     isEditingNumber: editingNumberBinding(for: item.id),
                                     initialNumberEditText: editingNumberForID == item.id ? editingNumberInitialText : nil,
+                                    isNamingPlayer: namingPlayerBinding(for: item.id),
                                     viewModel: viewModel,
                                     onOpenFullScreen: onOpenFullScreen,
                                     onActivate: { focusedID = item.id; keyboardFocused = true },
@@ -1208,6 +1243,7 @@ private struct SportsReviewSidebar: View {
                                     hasKeyboard: keyboardFocused,
                                     editingNumberForID: $editingNumberForID,
                                     editingNumberInitialText: editingNumberInitialText,
+                                    namingPlayerForID: $namingPlayerForID,
                                     viewModel: viewModel,
                                     onOpenFullScreen: onOpenFullScreen,
                                     onActivate: { id in focusedID = id; keyboardFocused = true },
@@ -1224,7 +1260,7 @@ private struct SportsReviewSidebar: View {
                     }
                     .padding(8)
                 }
-                // A corrected number moves up among the matched ones; follow it there.
+                // Keeps the active card in view as the cards above it come and go.
                 .onChange(of: FocusedPosition(id: focusedID, index: review.firstIndex { $0.id == focusedID })) { _, position in
                     guard let id = position.id else { return }
                     // Wait for the decided card to leave and the next one to grow into its large
@@ -1249,7 +1285,7 @@ private struct SportsReviewSidebar: View {
         .focused($keyboardFocused)
         .onKeyPress { press in
             followsTopAfterMatchSetup = false
-            return handleKey(press, items: viewModel.sportsReviewItems)
+            return handleKey(press, items: displayedItems)
         }
     }
 
@@ -1382,9 +1418,24 @@ private struct SportsReviewSidebar: View {
         )
     }
 
+    private func namingPlayerBinding(for itemID: UUID) -> Binding<Bool> {
+        Binding(
+            get: { namingPlayerForID == itemID },
+            set: { isPresented in
+                if isPresented {
+                    focusedID = itemID
+                    namingPlayerForID = itemID
+                } else if namingPlayerForID == itemID {
+                    namingPlayerForID = nil
+                }
+            }
+        )
+    }
+
     private func restoreSidebarKeyboardFocus() {
         editingNumberForID = nil
         editingNumberInitialText = nil
+        namingPlayerForID = nil
         DispatchQueue.main.async {
             keyboardFocused = true
         }
@@ -1413,14 +1464,14 @@ private struct SportsReviewSidebar: View {
     }
 
     private func confirm(_ item: FaceRecognitionViewModel.SportsReviewItem) {
-        let next = nextFocus(after: item, in: viewModel.sportsReviewItems)
+        let next = nextFocus(after: item, in: displayedItems)
         viewModel.confirmNumberClaim(item.detection.id)
         focusedID = next
         keyboardFocused = true
     }
 
     private func reject(_ item: FaceRecognitionViewModel.SportsReviewItem) {
-        let next = nextFocus(after: item, in: viewModel.sportsReviewItems)
+        let next = nextFocus(after: item, in: displayedItems)
         viewModel.rejectNumberClaim(item.detection.id)
         focusedID = next
         keyboardFocused = true
@@ -1429,7 +1480,7 @@ private struct SportsReviewSidebar: View {
     /// Rejects this and every other unlisted reading of the same number.
     private func rejectSameNumber(_ item: FaceRecognitionViewModel.SportsReviewItem) {
         guard item.reason == .notOnTeamSheet else { return }
-        let items = viewModel.sportsReviewItems
+        let items = displayedItems
         let others = items.filter {
             $0.id == item.id || $0.reason != .notOnTeamSheet || $0.detection.number != item.detection.number
         }
@@ -1440,7 +1491,7 @@ private struct SportsReviewSidebar: View {
     }
 
     private func assign(_ side: TeamSide, to item: FaceRecognitionViewModel.SportsReviewItem) {
-        let next = nextFocus(after: item, in: viewModel.sportsReviewItems)
+        let next = nextFocus(after: item, in: displayedItems)
         viewModel.assignSide(side, toNumberDetection: item.detection.id)
         focusedID = next
         keyboardFocused = true
@@ -1470,7 +1521,7 @@ private struct SportsReviewSidebar: View {
 
     private func handleKey(_ press: KeyPress,
                            items: [FaceRecognitionViewModel.SportsReviewItem]) -> KeyPress.Result {
-        guard editingNumberForID == nil else { return .ignored }
+        guard editingNumberForID == nil, namingPlayerForID == nil else { return .ignored }
         guard !items.isEmpty else { return .ignored }
         let idx = items.firstIndex { $0.id == focusedID } ?? 0
         let current = items[idx]
@@ -1507,6 +1558,11 @@ private struct SportsReviewSidebar: View {
         case "h": if current.reason == .ambiguousSide { assign(.home, to: current) }; return .handled
         case "a": if current.reason == .ambiguousSide { assign(.away, to: current) }; return .handled
         case "t": switchTeam(current); return .handled
+        case "p":
+            if current.reason == .notOnTeamSheet, viewModel.matchRoster?.isReady == true {
+                namingPlayerForID = current.id
+            }
+            return .handled
         case "e", "c":
             editingNumberInitialText = nil
             editingNumberForID = current.id
@@ -1582,6 +1638,9 @@ private struct LastReviewStepBar: View {
 struct KeyCap: View {
     let label: String
     let size: CGFloat
+    /// Increased inside a prominent (accent-filled) button.
+    @Environment(\.backgroundProminence) private var prominence
+
     init(_ label: String, size: CGFloat = 9) {
         self.label = label
         self.size = size
@@ -1589,11 +1648,19 @@ struct KeyCap: View {
 
     var body: some View {
         let corner = max(3, size / 3)
-        Text(label)
+        let prominent = prominence == .increased
+        // The ⏎ character draws past its own bounds, which a button can clip.
+        (label == "⏎" ? Text(Image(systemName: "return")) : Text(label))
             .font(.system(size: size, weight: .bold, design: .rounded))
             .padding(.horizontal, max(4, size * 0.45)).padding(.vertical, max(1, size * 0.12))
-            .background(.thinMaterial, in: RoundedRectangle(cornerRadius: corner))
-            .overlay(RoundedRectangle(cornerRadius: corner).strokeBorder(.secondary.opacity(0.4), lineWidth: 0.5))
+            // A plain fill, not a material: over a material the label is drawn vibrantly, and on a
+            // prominent button that blending erased parts of the glyph.
+            .background(prominent ? AnyShapeStyle(Color.white.opacity(0.2)) : AnyShapeStyle(Color.primary.opacity(0.08)),
+                        in: RoundedRectangle(cornerRadius: corner))
+            .overlay(RoundedRectangle(cornerRadius: corner)
+                .strokeBorder(prominent ? AnyShapeStyle(Color.white.opacity(0.45)) : AnyShapeStyle(.secondary.opacity(0.4)),
+                              lineWidth: 0.5))
+            .compositingGroup()
     }
 }
 
@@ -1607,6 +1674,7 @@ private struct SportsReviewPhotoGroupCard: View {
     let hasKeyboard: Bool
     @Binding var editingNumberForID: UUID?
     let editingNumberInitialText: String?
+    @Binding var namingPlayerForID: UUID?
     @Bindable var viewModel: FaceRecognitionViewModel
     var onOpenFullScreen: ((URL, UUID?) -> Void)?
     var onActivate: (UUID) -> Void
@@ -1669,6 +1737,17 @@ private struct SportsReviewPhotoGroupCard: View {
                         }
                     ),
                     initialNumberEditText: editingNumberForID == item.id ? editingNumberInitialText : nil,
+                    isNamingPlayer: Binding(
+                        get: { namingPlayerForID == item.id },
+                        set: { isPresented in
+                            if isPresented {
+                                onActivate(item.id)
+                                namingPlayerForID = item.id
+                            } else if namingPlayerForID == item.id {
+                                onEndNumberEdit()
+                            }
+                        }
+                    ),
                     viewModel: viewModel,
                     onOpenFullScreen: onOpenFullScreen,
                     onActivate: { onActivate(item.id) },
@@ -1717,6 +1796,7 @@ private struct SportsReviewSidebarRow: View {
     let hasKeyboard: Bool
     @Binding var isEditingNumber: Bool
     var initialNumberEditText: String? = nil
+    var isNamingPlayer: Binding<Bool> = .constant(false)
     @Bindable var viewModel: FaceRecognitionViewModel
     var onOpenFullScreen: ((URL, UUID?) -> Void)?
     var onActivate: () -> Void
@@ -1898,6 +1978,21 @@ private struct SportsReviewSidebarRow: View {
             if isActive, item.reason != .ambiguousSide, let teams = viewModel.claimTeams(for: item.detection) {
                 teamRow(current: teams.current, otherTeam: teams.other, otherPlayer: otherTeam)
             }
+            // Someone the team sheet is missing: name them, and every reading of the number follows.
+            if isActive, item.reason == .notOnTeamSheet, let match = viewModel.matchRoster, match.isReady {
+                PlayerNamingButton(
+                    number: item.detection.number,
+                    teams: [TeamSide.home, .away].compactMap { side in match.team(for: side).map { (side, $0) } },
+                    initialSide: viewModel.teamSheetSideForNewPlayer(item.detection),
+                    keyHint: "P",
+                    hasKeyboard: hasKeyboard,
+                    isLarge: isLarge,
+                    isPresented: isNamingPlayer,
+                    onDismiss: onEndNumberEdit
+                ) { name, side in
+                    Task { await viewModel.addPlayerToTeamSheet(name: name, number: item.detection.number, side: side) }
+                }
+            }
 
             HStack(spacing: 6) {
                 if item.reason == .ambiguousSide {
@@ -1907,8 +2002,14 @@ private struct SportsReviewSidebarRow: View {
                     actionButton(title: "Reject", systemImage: "xmark", key: "⌫", prominent: false, action: onReject)
                         .help("Not a player's number. It won't come back. (Backspace or N)")
                     if isActive, sameNumberCount > 1 {
-                        actionButton(title: "All \(sameNumberCount) × #\(item.detection.number)", systemImage: nil,
-                                     key: "⇧⌫", prominent: false, action: onRejectSameNumber)
+                        // The expanded queue's large buttons don't fit the full title beside the others.
+                        ViewThatFits(in: .horizontal) {
+                            actionButton(title: "All \(sameNumberCount) × #\(item.detection.number)", systemImage: nil,
+                                         key: "⇧⌫", prominent: false, action: onRejectSameNumber)
+                            actionButton(title: "All \(sameNumberCount)", systemImage: nil,
+                                         key: "⇧⌫", prominent: false, action: onRejectSameNumber)
+                        }
+                        .layoutPriority(1)
                             .help("Reject every #\(item.detection.number) that nobody on the team sheet wears (Shift-Backspace or Shift-N)")
                             .accessibilityLabel("Reject all \(sameNumberCount) readings of number \(item.detection.number)")
                     }
@@ -1950,10 +2051,14 @@ private struct SportsReviewSidebarRow: View {
                          otherPlayer: FaceRecognitionViewModel.RosterNumberMatch?) -> some View {
         let font: Font = isLarge ? .body : .caption
         let currentLabel = HStack(spacing: isLarge ? 6 : 4) {
-            Circle()
-                .fill(Color(red: current.primaryColor.r, green: current.primaryColor.g, blue: current.primaryColor.b))
-                .overlay { Circle().strokeBorder(Color.primary.opacity(0.3), lineWidth: 0.5) }
-                .frame(width: isLarge ? 12 : 9, height: isLarge ? 12 : 9)
+            if let emblem = current.emblem {
+                TeamEmblemView(emblem: emblem, height: isLarge ? 12 : 9)
+            } else {
+                Circle()
+                    .fill(Color(red: current.primaryColor.r, green: current.primaryColor.g, blue: current.primaryColor.b))
+                    .overlay { Circle().strokeBorder(Color.primary.opacity(0.3), lineWidth: 0.5) }
+                    .frame(width: isLarge ? 12 : 9, height: isLarge ? 12 : 9)
+            }
             Text(current.name).font(font.weight(.medium)).lineLimit(1)
         }
         if let otherPlayer {
@@ -2003,6 +2108,8 @@ private struct SportsReviewSidebarRow: View {
             }
         }
         .controlSize(isLarge ? .large : .small)
+        // Truncation would hide the key hint first.
+        .fixedSize()
 
         if prominent {
             button.buttonStyle(.borderedProminent)
@@ -2364,6 +2471,103 @@ private struct NumberCorrectionButton: View {
             .onDisappear {
                 onDismiss?()
             }
+        }
+    }
+}
+
+/// "Name player…" for a number nobody on the team sheets wears → popover to add who it is to a
+/// team sheet, on the team the number was read for unless another is picked.
+private struct PlayerNamingButton: View {
+    let number: Int
+    let teams: [(side: TeamSide, team: Team)]
+    let initialSide: TeamSide
+    var keyHint: String? = nil
+    var hasKeyboard = true
+    var isLarge = false
+    @Binding var isPresented: Bool
+    var onDismiss: (() -> Void)? = nil
+    let onAdd: (String, TeamSide) -> Void
+    @State private var text = ""
+    @State private var side: TeamSide?
+    @State private var field = NumberEntryField.Reference()
+
+    private var chosenSide: TeamSide {
+        let side = side ?? initialSide
+        return teams.contains { $0.side == side } ? side : (teams.first?.side ?? .home)
+    }
+
+    private var name: String {
+        (field.view?.stringValue ?? text).trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private func commit() {
+        guard !name.isEmpty else { return }
+        onAdd(name, chosenSide)
+        close()
+    }
+
+    private func close() {
+        isPresented = false
+        onDismiss?()
+    }
+
+    var body: some View {
+        Button {
+            isPresented = true
+        } label: {
+            HStack(spacing: isLarge ? 6 : 4) {
+                Image(systemName: "person.badge.plus")
+                    .font(isLarge ? .body.weight(.semibold) : nil)
+                Text("Name player…").font(isLarge ? .body : .caption)
+                if let keyHint { KeyCap(keyHint, size: isLarge ? 13 : 9).opacity(hasKeyboard ? 1 : 0.4) }
+            }
+        }
+        .buttonStyle(.bordered)
+        .controlSize(isLarge ? .large : .small)
+        .fixedSize()
+        .help("Add who wears #\(number) to the team sheet\(keyHint.map { " (\($0))" } ?? "")")
+        .popover(isPresented: $isPresented, arrowEdge: .bottom) {
+            VStack(alignment: .leading, spacing: isLarge ? 12 : 8) {
+                Text("Add #\(number) to the team sheet")
+                    .font(isLarge ? .title3.weight(.semibold) : .caption.weight(.medium))
+                if teams.count > 1 {
+                    Picker("Team", selection: Binding(get: { chosenSide }, set: { side = $0 })) {
+                        ForEach(teams, id: \.side) { entry in
+                            Text(entry.team.name).tag(entry.side)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .fixedSize()
+                }
+                HStack(spacing: isLarge ? 10 : 6) {
+                    NumberEntryField(
+                        initialText: "",
+                        selectsAll: true,
+                        placeholder: "Player name",
+                        fontSize: nil,
+                        reference: field,
+                        text: $text,
+                        onSubmit: commit,
+                        onCancel: close
+                    )
+                    .frame(width: isLarge ? 240 : 180)
+                    Button("Add", action: commit)
+                        .keyboardShortcut(.defaultAction)
+                        .controlSize(isLarge ? .large : .regular)
+                        .disabled(text.trimmingCharacters(in: .whitespaces).isEmpty)
+                }
+                if let team = teams.first(where: { $0.side == chosenSide })?.team {
+                    Text("Every #\(number) read for \(team.name) then names this player, still for you to confirm.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(width: isLarge ? 320 : 240, alignment: .leading)
+                }
+            }
+            .padding(isLarge ? 18 : 12)
+            .onAppear { side = nil }
+            .onDisappear { onDismiss?() }
         }
     }
 }

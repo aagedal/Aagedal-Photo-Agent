@@ -308,6 +308,75 @@ struct SportsTaggingTests {
         #expect(decoded.effectiveMode == .team)
     }
 
+    // MARK: - Team emblem
+
+    @Test("Team emblems round-trip, and teams without one encode exactly as before")
+    func teamEmblemCoding() throws {
+        let plain = Team(name: "Norge", primaryColor: TeamKitColor(r: 0.7, g: 0.1, b: 0.2))
+        let plainJSON = try #require(String(data: JSONEncoder().encode(plain), encoding: .utf8))
+        #expect(!plainJSON.contains("emblem"))
+        #expect(try JSONDecoder().decode(Team.self, from: Data(plainJSON.utf8)).emblem == nil)
+
+        var flagged = plain
+        flagged.emblem = TeamEmblem(layout: .borderedNordicCross, colors: [
+            TeamKitColor(r: 0.73, g: 0.05, b: 0.18), TeamKitColor(r: 1, g: 1, b: 1), TeamKitColor(r: 0, g: 0.13, b: 0.36),
+        ])
+        let decoded = try JSONDecoder().decode(Team.self, from: JSONEncoder().encode(flagged))
+        #expect(decoded.emblem == flagged.emblem)
+        // Sharing keeps it.
+        #expect(TeamLibraryBundle.sanitizedForSharing(flagged).emblem == flagged.emblem)
+    }
+
+    @Test("Every emblem layout paints with the colours it declares")
+    func emblemLayoutsUseTheirColours() {
+        for layout in TeamEmblem.Layout.allCases {
+            let emblem = TeamEmblem(layout: layout, colors: [TeamKitColor(r: 1, g: 0, b: 0)])
+            #expect(emblem.resolvedColors.count == layout.colorCount)
+            let used = Set(emblem.shapes.map(\.colorIndex))
+            #expect(used == Set(0..<layout.colorCount), "\(layout)")
+            // The first shape covers the whole flag, so no corner is ever left unpainted.
+            if case .rect(0, 0, 1, 1) = emblem.shapes.first?.shape {} else { Issue.record("\(layout) has no background") }
+        }
+        // More than three colours are dropped.
+        #expect(TeamEmblem(layout: .solid, colors: Array(repeating: TeamKitColor(r: 0, g: 0, b: 0), count: 5)).colors.count == 3)
+    }
+
+    // MARK: - Review queue held order
+
+    @MainActor
+    @Test("Held review order keeps a re-sorted card in place, drops decided ones, slots new ones in")
+    func heldReviewOrder() {
+        typealias Group = FaceRecognitionViewModel.SportsReviewPhotoGroup
+        func item(_ n: Int, _ url: String, _ reason: FaceRecognitionViewModel.SportsReviewReason = .numberOnly)
+            -> FaceRecognitionViewModel.SportsReviewItem {
+            .init(detection: standaloneNumber(n, url: url, side: .home), reason: reason)
+        }
+        let a = item(7, "/tmp/a.jpg"), b = item(9, "/tmp/b.jpg"), c = item(1, "/tmp/c.jpg", .notOnTeamSheet)
+        let before = [Group(imageURL: a.detection.imageURL, items: [a]),
+                      Group(imageURL: b.detection.imageURL, items: [b]),
+                      Group(imageURL: c.detection.imageURL, items: [c], isOnTeamSheet: false)]
+        let held = Group.layout(of: before)
+
+        // a was corrected to a number nobody wears, so the live queue sorts it after c.
+        var corrected = a.detection
+        corrected.number = 37
+        let a2 = FaceRecognitionViewModel.SportsReviewItem(detection: corrected, reason: .notOnTeamSheet)
+        let live = [Group(imageURL: b.detection.imageURL, items: [b]),
+                    Group(imageURL: c.detection.imageURL, items: [c], isOnTeamSheet: false),
+                    Group(imageURL: a.detection.imageURL, items: [a2], isOnTeamSheet: false)]
+        let shown = Group.arranged(live, holding: held)
+        #expect(shown.flatMap(\.items).map(\.id) == [a.id, b.id, c.id])
+        #expect(shown.first?.items.first?.detection.number == 37)
+        #expect(Set(shown.map(\.id)).count == shown.count)
+
+        // b decided, and a new number arrived in d, which sorts ahead of c.
+        let d = item(4, "/tmp/d.jpg")
+        let later = [Group(imageURL: d.detection.imageURL, items: [d]),
+                     Group(imageURL: c.detection.imageURL, items: [c], isOnTeamSheet: false),
+                     Group(imageURL: a.detection.imageURL, items: [a2], isOnTeamSheet: false)]
+        #expect(Group.arranged(later, holding: held).flatMap(\.items).map(\.id) == [a.id, d.id, c.id])
+    }
+
     // MARK: - Jersey OCR parsing & dedup
 
     @Test("Jersey OCR parsing tolerates one junk character, rejects boards and dates")

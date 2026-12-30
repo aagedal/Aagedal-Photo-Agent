@@ -64,6 +64,7 @@ nonisolated enum KnownPeopleGroupMatcher {
         let personID: UUID
         let personName: String
         let distance: Float
+        var agreeingFaceCount = 0
 
         var confidence: Float { max(0, 1 - distance) }
     }
@@ -133,7 +134,10 @@ nonisolated enum KnownPeopleGroupMatcher {
             let alternatives = scored.dropFirst()
                 .prefix { $0.distance - best.distance <= alternativeMargin }
                 .prefix(maxAlternatives)
-                .map { Alternative(personID: $0.person.id, personName: $0.person.name, distance: $0.distance) }
+                .map {
+                    Alternative(personID: $0.person.id, personName: $0.person.name, distance: $0.distance,
+                                agreeingFaceCount: $0.agreeing)
+                }
 
             results[group.id] = Match(
                 groupID: group.id, personID: best.person.id, personName: best.person.name,
@@ -143,6 +147,27 @@ nonisolated enum KnownPeopleGroupMatcher {
             )
         }
         return results
+    }
+
+    /// Puts the folder's own people (the match's team sheets, the mission's people) ahead of
+    /// everyone else in Known People: when a group's best match is someone else and one of them is
+    /// a close runner-up, the group is asked about them first, with the best match kept as the
+    /// first runner-up. Such a group is never named on its own: the face alone said otherwise.
+    static func preferring(_ matches: [UUID: Match],
+                           isPrioritized: (_ personID: UUID, _ name: String) -> Bool) -> [UUID: Match] {
+        matches.mapValues { match in
+            guard !isPrioritized(match.personID, match.personName),
+                  let preferred = match.alternatives.first(where: { isPrioritized($0.personID, $0.personName) })
+            else { return match }
+            let demoted = Alternative(personID: match.personID, personName: match.personName,
+                                      distance: match.distance, agreeingFaceCount: match.agreeingFaceCount)
+            return Match(
+                groupID: match.groupID, personID: preferred.personID, personName: preferred.personName,
+                distance: preferred.distance, sampledFaceCount: match.sampledFaceCount,
+                agreeingFaceCount: preferred.agreeingFaceCount, isConfident: false,
+                alternatives: [demoted] + match.alternatives.filter { $0.personID != preferred.personID }
+            )
+        }
     }
 
     /// What to do with a set of matches in one folder.
@@ -158,7 +183,9 @@ nonisolated enum KnownPeopleGroupMatcher {
     /// the person when there is one. A suggestion's runner-up people point at their groups too.
     ///
     /// - Parameter existingGroupByPerson: groups in the folder already identified as a person.
-    static func plan(matches: [UUID: Match], existingGroupByPerson: [UUID: UUID]) -> Plan {
+    /// - Parameter isPrioritized: the folder's own people, whose questions come first.
+    static func plan(matches: [UUID: Match], existingGroupByPerson: [UUID: UUID],
+                     isPrioritized: (_ personID: UUID, _ name: String) -> Bool = { _, _ in false }) -> Plan {
         var plan = Plan()
         let byPerson = Dictionary(grouping: matches.values, by: \.personID)
         let people = byPerson.keys.sorted(by: { $0.uuidString < $1.uuidString })
@@ -193,7 +220,12 @@ nonisolated enum KnownPeopleGroupMatcher {
                 ))
             }
         }
-        plan.suggestions.sort { $0.confidence > $1.confidence }
+        let prioritizedPeople = Set(plan.suggestions
+            .filter { isPrioritized($0.personID, $0.personName) }.map(\.personID))
+        plan.suggestions.sort {
+            let (lhsFirst, rhsFirst) = (prioritizedPeople.contains($0.personID), prioritizedPeople.contains($1.personID))
+            return lhsFirst != rhsFirst ? lhsFirst : $0.confidence > $1.confidence
+        }
         return plan
     }
 
