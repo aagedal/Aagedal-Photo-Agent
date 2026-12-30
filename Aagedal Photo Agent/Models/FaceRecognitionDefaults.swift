@@ -90,6 +90,14 @@ nonisolated enum FaceRecognitionDefaults {
     /// this is flagged in Known People as possibly someone else.
     static let knownPeopleGalleryOutlierDistance: Float = 0.62
 
+    /// Most "not this person" faces kept per known person; the oldest go first.
+    static let knownPeopleMaxNegativeExamples = 40
+
+    /// Most faces of one group stored as "not this person" when the user rejects a Known People
+    /// name or suggestion for the whole group. The group's best faces, so one "No" does not
+    /// flood the person's list.
+    static let knownPeopleNegativeExamplesPerGroupRejection = 3
+
     // MARK: - Assignment during clustering
 
     /// When a new face is about as close to two groups known to be different people (two

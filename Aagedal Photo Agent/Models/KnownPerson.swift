@@ -48,6 +48,11 @@ nonisolated struct KnownPerson: Codable, Identifiable, Sendable {
     /// Where this person was found in Person Names last time (name + categories). Optional so
     /// records from older versions decode; see `PersonNamesLinkResolver`.
     var personNamesLink: PersonNamesLinkNote?
+    /// Faces the user said are **not** this person ("Not Thale", "No" to "Is this Ola?"). They
+    /// veto matches that look more like a rejected face than like the gallery, which is what
+    /// keeps look-alikes (teammates with the same hair and kit) from being named as this person.
+    /// Nil when there are none, so records stay readable by older versions.
+    var negativeExamples: [KnownPersonNegativeExample]?
 
     init(
         id: UUID = UUID(),
@@ -58,7 +63,8 @@ nonisolated struct KnownPerson: Codable, Identifiable, Sendable {
         representativeThumbnailID: UUID? = nil,
         createdAt: Date = Date(),
         updatedAt: Date = Date(),
-        personNamesLink: PersonNamesLinkNote? = nil
+        personNamesLink: PersonNamesLinkNote? = nil,
+        negativeExamples: [KnownPersonNegativeExample]? = nil
     ) {
         self.id = id
         self.name = name
@@ -69,6 +75,7 @@ nonisolated struct KnownPerson: Codable, Identifiable, Sendable {
         self.createdAt = createdAt
         self.updatedAt = updatedAt
         self.personNamesLink = personNamesLink
+        self.negativeExamples = negativeExamples
     }
 
     /// Display subtitle combining role and notes
@@ -155,6 +162,58 @@ nonisolated struct PersonEmbedding: Codable, Identifiable, Sendable {
             recognitionMode: detectedFace.embeddingMode,
             provenance: detectedFace.embeddingProvenance
         )
+    }
+}
+
+// MARK: - Negative Example
+
+/// A face the user said is not a known person. Unlike gallery samples, its small JPEG crop is
+/// stored inline: the store's file layout (and the iCloud/package snapshots built from it)
+/// only allows thumbnails that belong to gallery samples.
+nonisolated struct KnownPersonNegativeExample: Codable, Identifiable, Sendable, Equatable {
+    let id: UUID
+    /// The face's embedding, in the same encoding as `PersonEmbedding.featurePrintData`.
+    let featurePrintData: Data
+    /// An ~80 px JPEG of the face, for showing it in Known People.
+    let thumbnailData: Data?
+    let sourceDescription: String?
+    let addedAt: Date
+    let provenance: FaceEmbeddingProvenance?
+
+    init(
+        id: UUID = UUID(),
+        featurePrintData: Data,
+        thumbnailData: Data? = nil,
+        sourceDescription: String? = nil,
+        addedAt: Date = Date(),
+        provenance: FaceEmbeddingProvenance? = nil
+    ) {
+        self.id = id
+        self.featurePrintData = featurePrintData
+        self.thumbnailData = thumbnailData
+        self.sourceDescription = sourceDescription
+        self.addedAt = addedAt
+        self.provenance = provenance
+    }
+
+    /// Unions several lists (iCloud conflict copies, merged people): first occurrence by id
+    /// wins, duplicates by embedding bytes are dropped, faces that are also in the person's
+    /// gallery are dropped (a gallery sample is the stronger statement), and only the newest
+    /// `limit` are kept.
+    static func merged(
+        _ lists: [[KnownPersonNegativeExample]],
+        excludingGalleryData gallery: Set<Data> = [],
+        limit: Int = FaceRecognitionDefaults.knownPeopleMaxNegativeExamples
+    ) -> [KnownPersonNegativeExample] {
+        var seenIDs = Set<UUID>()
+        var seenData = gallery
+        var result: [KnownPersonNegativeExample] = []
+        for example in lists.joined() where seenIDs.insert(example.id).inserted {
+            guard seenData.insert(example.featurePrintData).inserted else { continue }
+            result.append(example)
+        }
+        guard result.count > limit else { return result }
+        return Array(result.sorted { ($0.addedAt, $0.id.uuidString) > ($1.addedAt, $1.id.uuidString) }.prefix(limit))
     }
 }
 

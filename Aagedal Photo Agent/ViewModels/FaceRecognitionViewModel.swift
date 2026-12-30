@@ -3385,9 +3385,13 @@ final class FaceRecognitionViewModel {
         selectGroupForThumbnailReplacement(suggestion.groupID)
     }
 
-    /// "No, this group is not that person": never suggested again for this group.
+    /// "No, this group is not that person": never suggested again for this group, and the
+    /// group's best faces are remembered in Known People as not that person.
     func dismissKnownPersonSuggestion(_ suggestion: KnownPersonSuggestion) {
         knownPersonSuggestions.removeAll { $0.id == suggestion.id }
+        if let group = groupLookup[suggestion.groupID] {
+            recordNegativeExamples(faceIDs: bestFaceIDsForNegatives(in: group), personID: suggestion.personID)
+        }
         rejectKnownPerson(suggestion.personID, forGroup: suggestion.groupID)
     }
 
@@ -3398,6 +3402,110 @@ final class FaceRecognitionViewModel {
         rejected.append(personID)
         data.groups[index].rejectedKnownPersonIDs = rejected
         commitFaceEdit(data)
+    }
+
+    // MARK: - Not this person (Known People negative examples)
+
+    /// The known person a group stands for: its link, else a known person with the group's name.
+    func knownPersonID(forGroup groupID: UUID) -> UUID? {
+        guard let group = groupLookup[groupID],
+              let name = group.name.map(normalizePersonName), !name.isEmpty else { return nil }
+        let service = KnownPeopleService.shared
+        if let linked = group.knownPersonID, let person = service.person(byID: linked),
+           namesMatch(person.name, name) {
+            return linked
+        }
+        return service.person(byName: name)?.id
+    }
+
+    /// "Not this person": the faces leave the group and stay out of it, and when the group is a
+    /// known person, Known People remembers them as not that person. When every face of a named
+    /// group is rejected, the group keeps its faces together and loses its name instead.
+    func rejectFaces(_ faceIDs: Set<UUID>, fromGroup groupID: UUID) {
+        guard var data = faceData, let groupIndex = groupIndexMap(from: data)[groupID] else { return }
+        let members = faceIDs.filter { data.groups[groupIndex].faceIDs.contains($0) }
+        guard !members.isEmpty else { return }
+        if let personID = knownPersonID(forGroup: groupID) {
+            recordNegativeExamples(faceIDs: Array(members), personID: personID)
+        }
+        if data.groups[groupIndex].faceIDs.count == members.count, data.groups[groupIndex].name != nil {
+            // The whole group: take the name (and its known person) off instead.
+            if let personID = data.groups[groupIndex].knownPersonID {
+                var rejected = data.groups[groupIndex].rejectedKnownPersonIDs ?? []
+                if !rejected.contains(personID) { rejected.append(personID) }
+                data.groups[groupIndex].rejectedKnownPersonIDs = rejected
+            }
+            data.groups[groupIndex].name = nil
+            data.groups[groupIndex].knownPersonID = nil
+            data.groups[groupIndex].autoNamedFromKnownPeople = nil
+            knownPersonMatchByGroup[groupID] = nil
+            commitFaceEdit(data)
+            return
+        }
+        moveToUnmatched(members)
+    }
+
+    /// A group's best faces, the ones stored when the user rejects a person for the whole group.
+    private func bestFaceIDsForNegatives(in group: FaceGroup) -> [UUID] {
+        let faces = group.faceIDs.compactMap { faceLookup[$0] }
+        let visible = faces.filter(isVisibleByQuality)
+        return (visible.isEmpty ? faces : visible)
+            .sorted { ($0.qualityScore ?? 0) > ($1.qualityScore ?? 0) }
+            .prefix(FaceRecognitionDefaults.knownPeopleNegativeExamplesPerGroupRejection)
+            .map(\.id)
+    }
+
+    /// Negative examples stored during the review step being recorded, for its undo.
+    @ObservationIgnored private var negativeExamplesRecordedInStep: [NegativeExampleRef] = []
+    /// Negative examples undone before their (asynchronous) write finished.
+    @ObservationIgnored private var forgottenNegativeExampleIDs: Set<UUID> = []
+
+    /// Stores faces in Known People as not the given person. The IDs are fixed now, so an undo
+    /// that arrives before the write can still find (or prevent) it.
+    private func recordNegativeExamples(faceIDs: [UUID], personID: UUID) {
+        let faces = faceIDs.compactMap { faceLookup[$0] }.filter { !$0.featurePrintData.isEmpty }
+        guard !faces.isEmpty else { return }
+        let refs = faces.map { _ in NegativeExampleRef(personID: personID, exampleID: UUID()) }
+        negativeExamplesRecordedInStep.append(contentsOf: refs)
+        Task { [weak self] in
+            guard let self else { return }
+            var sources: [UUID: Data] = [:]
+            for (face, ref) in zip(faces, refs) {
+                if let data = await self.loadThumbnailData(for: face.id) { sources[ref.exampleID] = data }
+            }
+            let thumbnails = (try? await KnownPeopleAdditionThumbnailService.shared.prepare(
+                embeddingSources: sources, representativeSource: nil
+            ))?.embeddings ?? [:]
+            let examples = zip(faces, refs)
+                .filter { !self.forgottenNegativeExampleIDs.contains($0.1.exampleID) }
+                .map { face, ref in
+                    KnownPersonNegativeExample(
+                        id: ref.exampleID, featurePrintData: face.featurePrintData,
+                        thumbnailData: thumbnails[ref.exampleID],
+                        sourceDescription: face.imageURL.lastPathComponent,
+                        provenance: face.embeddingProvenance
+                    )
+                }
+            do {
+                try KnownPeopleService.shared.recordNegativeExamples(examples, forPersonID: personID)
+            } catch {
+                self.logger.error("Could not store a not-this-person face in Known People: \(error.localizedDescription, privacy: .private)")
+            }
+        }
+    }
+
+    /// Undo of a review step: Known People forgets the faces it stored as not a person.
+    private func forgetNegativeExamples(_ refs: [NegativeExampleRef]) {
+        guard !refs.isEmpty else { return }
+        forgottenNegativeExampleIDs.formUnion(refs.map(\.exampleID))
+        for (personID, personRefs) in Dictionary(grouping: refs, by: \.personID) {
+            do {
+                try KnownPeopleService.shared.removeNegativeExamples(
+                    Set(personRefs.map(\.exampleID)), fromPersonID: personID)
+            } catch {
+                logger.error("Could not forget a not-this-person face in Known People: \(error.localizedDescription, privacy: .private)")
+            }
+        }
     }
 
     /// The user agrees with a name Known People gave automatically.
@@ -3413,6 +3521,7 @@ final class FaceRecognitionViewModel {
     func rejectAutoName(_ groupID: UUID) {
         guard var data = faceData, let index = groupIndexMap(from: data)[groupID] else { return }
         if let personID = data.groups[index].knownPersonID {
+            recordNegativeExamples(faceIDs: bestFaceIDsForNegatives(in: data.groups[index]), personID: personID)
             var rejected = data.groups[index].rejectedKnownPersonIDs ?? []
             if !rejected.contains(personID) { rejected.append(personID) }
             data.groups[index].rejectedKnownPersonIDs = rejected
@@ -6415,6 +6524,14 @@ extension FaceRecognitionViewModel {
         /// `faceDataRevision` right after the step. Scan results change the face data without
         /// counting as a user edit, and undoing past them would drop them.
         var faceDataRevisionAfter: UInt64
+        /// "Not this person" faces the step stored in Known People, which undo forgets again.
+        var negativeExamples: [NegativeExampleRef] = []
+    }
+
+    /// One "not this person" face stored in Known People.
+    struct NegativeExampleRef: Hashable, Sendable {
+        let personID: UUID
+        let exampleID: UUID
     }
 
     /// Everything waiting for a decision in the photos the browser's filters let through. A
@@ -6510,13 +6627,13 @@ extension FaceRecognitionViewModel {
     /// the same question is not asked again.
     func rejectFaceReviewItem(_ item: FaceReviewItem) {
         switch item.kind {
-        case .uncertainFace(let faceID, _, let doubt):
+        case .uncertainFace(let faceID, let groupID, let doubt):
             if case .couldBe(let candidates) = doubt {
                 recordingFaceReviewStep("Left face unmatched") {
                     rejectCandidates(candidates.map(\.groupID), forFace: faceID)
                 }
             } else {
-                recordingFaceReviewStep("Moved face to Unmatched") { moveToUnmatched([faceID]) }
+                recordingFaceReviewStep("Moved face to Unmatched") { rejectFaces([faceID], fromGroup: groupID) }
             }
         case .autoNamed(let groupID, let name):
             recordingFaceReviewStep("Removed \(name)") { rejectAutoName(groupID) }
@@ -6748,7 +6865,12 @@ extension FaceRecognitionViewModel {
     /// An unmatched face is none of these people.
     private func rejectCandidates(_ groupIDs: [UUID], forFace faceID: UUID) {
         guard var data = faceData, let index = faceIndexMap(from: data)[faceID] else { return }
-        for groupID in groupIDs { data.faces[index].noteRejected(groupID) }
+        for groupID in groupIDs {
+            data.faces[index].noteRejected(groupID)
+            if let personID = knownPersonID(forGroup: groupID) {
+                recordNegativeExamples(faceIDs: [faceID], personID: personID)
+            }
+        }
         commitFaceEdit(data)
     }
 
@@ -6768,6 +6890,7 @@ extension FaceRecognitionViewModel {
         guard let step = lastFaceReviewStep else { return }
         faceReviewSteps.removeLast()
         guard commitFaceEdit(step.before) else { return }
+        forgetNegativeExamples(step.negativeExamples)
         knownPersonSuggestions = step.suggestionsBefore
         mergeSuggestions = step.mergeSuggestionsBefore
         knownPersonMatchByGroup = step.knownPersonMatchesBefore
@@ -6779,12 +6902,16 @@ extension FaceRecognitionViewModel {
         let merges = mergeSuggestions
         let matches = knownPersonMatchByGroup
         let revisionBefore = userEditRevision
+        negativeExamplesRecordedInStep = []
         edits()
+        let negatives = negativeExamplesRecordedInStep
+        negativeExamplesRecordedInStep = []
         guard userEditRevision != revisionBefore else { return }
         faceReviewSteps.append(FaceReviewStep(
             summary: summary, before: before, suggestionsBefore: suggestions,
             mergeSuggestionsBefore: merges, knownPersonMatchesBefore: matches,
-            revisionAfter: userEditRevision, faceDataRevisionAfter: faceDataRevision
+            revisionAfter: userEditRevision, faceDataRevisionAfter: faceDataRevision,
+            negativeExamples: negatives
         ))
         if faceReviewSteps.count > 50 { faceReviewSteps.removeFirst() }
     }

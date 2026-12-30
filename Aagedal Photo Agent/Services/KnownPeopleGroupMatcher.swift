@@ -14,12 +14,20 @@ import Accelerate
 /// - each face is compared with the average of its closest few gallery photos, so one bad
 ///   gallery photo cannot carry a match on its own;
 /// - the group's distance is the median over those faces, and most of them must agree.
+///
+/// Faces the user said are *not* a person ("negative examples") veto that person: a sampled face
+/// that is at least as close to one of them as to the closest gallery photo counts against the
+/// match. When
+/// most sampled faces are vetoed the person is not offered at all; when any is, the match can
+/// only be a suggestion.
 nonisolated enum KnownPeopleGroupMatcher {
     /// One known person, with the gallery vectors that are comparable with the query space.
     struct Person: Sendable {
         let id: UUID
         let name: String
         let vectors: [[Float]]
+        /// Faces the user said are not this person, in the same space.
+        var negativeVectors: [[Float]] = []
     }
 
     /// One face group to match. `faceVectors` should already be the group's best faces.
@@ -39,6 +47,9 @@ nonisolated enum KnownPeopleGroupMatcher {
         let sampledFaceCount: Int
         /// Sampled faces whose own distance is inside the match threshold.
         let agreeingFaceCount: Int
+        /// Sampled faces that look at least as much like a face the user rejected for this
+        /// person as like the person's gallery.
+        var vetoedFaceCount: Int = 0
         /// Clears the auto-match policy: confident, most faces agree, and no close runner-up.
         let isConfident: Bool
         /// Other people the group is nearly as close to, best first: the review queue offers
@@ -81,14 +92,27 @@ nonisolated enum KnownPeopleGroupMatcher {
             let faces = Array(group.faceVectors.filter { !$0.isEmpty }.prefix(maxSampledFaces))
             guard !faces.isEmpty else { continue }
 
-            var scored: [(person: Person, distance: Float, agreeing: Int)] = []
+            var scored: [(person: Person, distance: Float, agreeing: Int, vetoed: Int)] = []
             for person in people where !group.rejectedPersonIDs.contains(person.id) {
-                let perFace = faces.compactMap { neighborDistance(from: $0, to: person.vectors) }
+                var perFace: [Float] = []
+                var vetoed = 0
+                for face in faces {
+                    guard let distance = neighborDistance(from: face, to: person.vectors) else { continue }
+                    perFace.append(distance)
+                    // Closer to a rejected face than to any gallery photo.
+                    if let negative = nearestDistance(from: face, to: person.negativeVectors),
+                       let nearestGallery = nearestDistance(from: face, to: person.vectors),
+                       negative <= nearestGallery {
+                        vetoed += 1
+                    }
+                }
                 guard !perFace.isEmpty else { continue }
+                // Most of the group looks like faces the user already said are not this person.
+                guard vetoed * 2 <= perFace.count else { continue }
                 let distance = median(perFace)
                 guard distance < suggestionThreshold else { continue }
                 let agreeing = perFace.filter { $0 < policy.threshold }.count
-                scored.append((person, distance, agreeing))
+                scored.append((person, distance, agreeing, vetoed))
             }
             scored.sort { ($0.distance, $0.person.name) < ($1.distance, $1.person.name) }
             guard let best = scored.first else { continue }
@@ -103,6 +127,7 @@ nonisolated enum KnownPeopleGroupMatcher {
                 && confidence >= policy.minConfidence
                 && majority
                 && clearOfRunnerUp
+                && best.vetoed == 0
 
             // Runner-ups only count as close when they are nearly as good as the best.
             let alternatives = scored.dropFirst()
@@ -113,7 +138,7 @@ nonisolated enum KnownPeopleGroupMatcher {
             results[group.id] = Match(
                 groupID: group.id, personID: best.person.id, personName: best.person.name,
                 distance: best.distance, sampledFaceCount: sampled,
-                agreeingFaceCount: best.agreeing, isConfident: confident,
+                agreeingFaceCount: best.agreeing, vetoedFaceCount: best.vetoed, isConfident: confident,
                 alternatives: Array(alternatives)
             )
         }
@@ -192,6 +217,18 @@ nonisolated enum KnownPeopleGroupMatcher {
         }
         guard !closest.isEmpty else { return nil }
         return closest.reduce(0, +) / Float(closest.count)
+    }
+
+    /// Cosine distance from `query` to the closest vector in `vectors`, or nil when none compare.
+    static func nearestDistance(from query: [Float], to vectors: [[Float]]) -> Float? {
+        var best: Float?
+        for vector in vectors where vector.count == query.count {
+            var dot: Float = 0
+            vDSP_dotpr(query, 1, vector, 1, &dot, vDSP_Length(query.count))
+            let distance = max(0, min(2, 1 - dot))
+            if distance < best ?? .infinity { best = distance }
+        }
+        return best
     }
 
     static func median(_ values: [Float]) -> Float {

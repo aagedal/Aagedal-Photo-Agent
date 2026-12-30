@@ -142,7 +142,10 @@ actor KnownPeopleLocalStoreSnapshotBuilder {
             guard let id = localID(name, suffix: ".json"), ids.insert(id).inserted else { throw KnownPeopleLocalStoreSnapshotFailure.invalidPerson }
             try KnownPeoplePackageManifest.validateJSONStructure(bytes)
             guard let object = try JSONSerialization.jsonObject(with: bytes) as? [String: Any] else { throw KnownPeopleLocalStoreSnapshotFailure.invalidPerson }
-            try keys(object, required: ["id", "name", "embeddings", "createdAt", "updatedAt"], optional: ["role", "notes", "representativeThumbnailID"])
+            // personNamesLink and negativeExamples are app-private: the package format has no
+            // place for them yet, so they are accepted here and not carried into the package.
+            try keys(object, required: ["id", "name", "embeddings", "createdAt", "updatedAt"],
+                     optional: ["role", "notes", "representativeThumbnailID", "personNamesLink", "negativeExamples"])
             guard let examples = object["embeddings"] as? [[String: Any]] else { throw KnownPeopleLocalStoreSnapshotFailure.invalidPerson }
             for example in examples {
                 try keys(example, required: ["id", "featurePrintData", "addedAt"], optional: ["sourceDescription", "recognitionMode", "provenance"])
