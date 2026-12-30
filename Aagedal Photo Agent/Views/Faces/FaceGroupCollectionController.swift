@@ -28,6 +28,9 @@ final class FaceGroupCollectionController: NSViewController, NSCollectionViewDel
     private var dataSource: NSCollectionViewDiffableDataSource<Section, FaceGroupItem>!
     private var observationTasks: [Task<Void, Never>] = []
     private var lastSnapshotGroupIDs: [UUID] = []
+    /// The card a review queue asked to see, until the grid can show it.
+    private var pendingRevealGroupID: UUID?
+    private var revealAfterNextDataUpdate = false
     private var lastGroupStates: [UUID: GroupState] = [:]
 
     private let maxVisibleFaces = 12
@@ -186,8 +189,9 @@ final class FaceGroupCollectionController: NSViewController, NSCollectionViewDel
         // 2. Selection loop — lightweight DispatchQueue.main.async
         observeSelection()
 
-        // 3. Scroll-to-group requests from face bar
+        // 3. Scroll-to-group requests from face bar, and the review queues' reveal requests
         observeScrollToGroup()
+        observeRevealRequests()
 
         // 4. Focus restoration requests (e.g. after returning from full-screen preview)
         observeFocusRequests()
@@ -250,6 +254,29 @@ final class FaceGroupCollectionController: NSViewController, NSCollectionViewDel
                     self.scrollToGroup(groupID)
                 }
                 self.observeScrollToGroup()
+            }
+        }
+    }
+
+    private func observeRevealRequests() {
+        withObservationTracking {
+            _ = self.selectionState.revealRequestToken
+        } onChange: { [weak self] in
+            DispatchQueue.main.async {
+                guard let self, !self.isTornDown else { return }
+                self.pendingRevealGroupID = self.selectionState.revealGroupID
+                // A decision often changes the groups too; wait for the cards it brings, but
+                // not for a card that never comes (one the sharpness filter hides).
+                if !self.revealPendingGroup() {
+                    self.revealAfterNextDataUpdate = true
+                    let token = self.selectionState.revealRequestToken
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
+                        guard let self, self.selectionState.revealRequestToken == token else { return }
+                        self.revealAfterNextDataUpdate = false
+                        self.pendingRevealGroupID = nil
+                    }
+                }
+                self.observeRevealRequests()
             }
         }
     }
@@ -347,6 +374,15 @@ final class FaceGroupCollectionController: NSViewController, NSCollectionViewDel
         // Markers arrive after the cards; update them in place so nothing reloads or flickers.
         for item in collectionView.visibleItems() {
             (item as? FaceGroupCardItem)?.cardView.refreshMatchDoubts()
+        }
+
+        if revealAfterNextDataUpdate {
+            revealAfterNextDataUpdate = false
+            DispatchQueue.main.async { [weak self] in
+                guard let self, !self.isTornDown else { return }
+                self.revealPendingGroup()
+                self.pendingRevealGroupID = nil
+            }
         }
     }
 
@@ -580,6 +616,46 @@ final class FaceGroupCollectionController: NSViewController, NSCollectionViewDel
               let index = lastSnapshotGroupIDs.firstIndex(of: groupID) else { return }
         let indexPath = IndexPath(item: index, section: 0)
         collectionView.scrollToItems(at: [indexPath], scrollPosition: .centeredVertically)
+    }
+
+    /// Scrolls the card a review queue asks about into view, unless it already is. Nothing is
+    /// selected and the keyboard stays in the queue. A face left in a group of its own is shown
+    /// in Unmatched. Returns false while the grid doesn't have the card yet.
+    @discardableResult
+    private func revealPendingGroup() -> Bool {
+        guard let groupID = pendingRevealGroupID else { return true }
+        let displayedID: UUID? = {
+            if lastSnapshotGroupIDs.contains(groupID) { return groupID }
+            guard let faceID = viewModel.group(byID: groupID)?.faceIDs.first else { return nil }
+            return viewModel.sortedGroups.first { $0.faceIDs.contains(faceID) }?.id
+        }()
+        guard let displayedID,
+              let indexPath = dataSource.indexPath(for: .group(displayedID)),
+              let scrollView = collectionView.enclosingScrollView else { return false }
+        collectionView.layoutSubtreeIfNeeded()
+        guard let frame = collectionView.collectionViewLayout?.layoutAttributesForItem(at: indexPath)?.frame
+        else { return false }
+        pendingRevealGroupID = nil
+
+        let clipView = scrollView.contentView
+        let visible = clipView.documentVisibleRect
+        // Room for the face and group counts over the bottom of the grid.
+        let margin: CGFloat = 36
+        if frame.minY >= visible.minY, frame.maxY <= visible.maxY - margin { return true }
+        // The top of a card taller than the grid, else the least scrolling that shows all of it.
+        let targetY: CGFloat
+        if frame.height + margin > visible.height || frame.minY < visible.minY {
+            targetY = frame.minY - 8
+        } else {
+            targetY = frame.maxY + margin - visible.height
+        }
+        let maxY = max(0, collectionView.frame.height - visible.height)
+        let origin = NSPoint(x: visible.minX, y: min(max(0, targetY), maxY))
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = 0.2
+            clipView.animator().setBoundsOrigin(origin)
+        }
+        return true
     }
 
     /// Scroll to a group card and select its first face so space-bar works immediately.

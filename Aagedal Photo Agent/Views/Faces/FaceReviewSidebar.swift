@@ -70,9 +70,11 @@ struct FaceReviewSidebar: View {
             }
             .onChange(of: focusedID) { _, id in
                 if namingItemID != id { namingItemID = nil }
+                if keyboardFocused { revealFocusedGroup() }
             }
             .onChange(of: keyboardFocused) { _, focused in
                 selectionState.keyboardAreaDidChange(.queue, isActive: focused)
+                if focused { revealFocusedGroup() }
             }
             .onChange(of: selectionState.queueFocusRequestToken) { _, _ in
                 keyboardFocused = false
@@ -292,6 +294,12 @@ struct FaceReviewSidebar: View {
     private func refocusQueue() {
         keyboardFocused = false
         DispatchQueue.main.async { keyboardFocused = true }
+    }
+
+    /// Scrolls the face groups on the left to the group the question is about.
+    private func revealFocusedGroup() {
+        guard let item = viewModel.faceReviewItems.first(where: { $0.id == focusedID }) else { return }
+        selectionState.revealGroup(item.groupID)
     }
 
     private func openFullScreen(_ item: FaceRecognitionViewModel.FaceReviewItem) {

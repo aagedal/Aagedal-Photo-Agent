@@ -46,6 +46,16 @@ final class FaceSelectionState {
 
     /// Set by the face bar when in expanded mode to scroll to a group.
     var scrollToGroupID: UUID?
+    /// The group a review queue's question is about, which the grid scrolls into view without
+    /// selecting anything or taking the keyboard.
+    private(set) var revealGroupID: UUID?
+    /// Bumped on every request, so asking for the same group again still scrolls back to it.
+    private(set) var revealRequestToken: Int = 0
+
+    func revealGroup(_ groupID: UUID) {
+        revealGroupID = groupID
+        revealRequestToken &+= 1
+    }
     /// Incremented when returning from full-screen preview so the face grid reclaims Spacebar focus.
     private(set) var focusRequestToken: Int = 0
     /// The same for the jersey review queue.
@@ -1061,6 +1071,10 @@ private struct SportsReviewSidebar: View {
             }
             .onChange(of: keyboardFocused) { _, focused in
                 selectionState.keyboardAreaDidChange(.queue, isActive: focused)
+                if focused { revealFocusedGroup() }
+            }
+            .onChange(of: focusedID) { _, _ in
+                if keyboardFocused { revealFocusedGroup() }
             }
             .onChange(of: selectionState.queueFocusRequestToken) { _, _ in
                 // A sheet or full-screen viewer can take the keyboard without this state noticing,
@@ -1245,6 +1259,14 @@ private struct SportsReviewSidebar: View {
             }
             .padding(.horizontal, 10).padding(.vertical, 6)
         }
+    }
+
+    /// Scrolls the face groups on the left to the group of the face the number is read for.
+    private func revealFocusedGroup() {
+        guard let item = viewModel.sportsReviewItems.first(where: { $0.id == focusedID }),
+              let faceID = item.detection.associatedFaceID,
+              let groupID = viewModel.face(byID: faceID)?.groupID else { return }
+        selectionState.revealGroup(groupID)
     }
 
     private func editingNumberBinding(for itemID: UUID) -> Binding<Bool> {

@@ -51,6 +51,7 @@ All notable user-visible changes are documented here. Signed, notarized DMGs are
 - Resting the pointer on a face in a face group shows more of the photo around it, such as the hairline and shirt, without opening the photo.
 - Face management's top bar uses icon buttons, so it no longer wraps when the review queue is wide. The face, group and selection counts are in an overlay at the lower left of the groups, as in the browser. The "Merge split groups" button is gone.
 - The face review queue can name a face or group as you answer: press E or click "Name…" and type the name, with the same suggestions as on a group card. A face in an unnamed group stays there and the group gets the name; a name another group already has moves the face there, or merges the group into it; a new name gives the face a group of its own.
+- Moving through the face or jersey review queue scrolls the face groups on the left to the group the question is about.
 
 ## 3.0.0-rc.2 — 2026-12-28
 
