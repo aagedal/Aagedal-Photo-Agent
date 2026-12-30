@@ -377,6 +377,23 @@ final class FaceRecognitionViewModel {
         return data.faces.contains { $0.jerseyNumber != nil }
     }
 
+    /// Whether a folder's saved face data comes from a scan that looked for jersey numbers: it
+    /// has numbers, or a jersey scan left it in the Sports lens (a scan can find no numbers).
+    static func wasScannedForJerseys(_ data: FolderFaceData) -> Bool {
+        data.numberDetections?.isEmpty == false
+            || data.faces.contains { $0.jerseyNumber != nil }
+            || data.activeLens == .sports
+    }
+
+    /// Opening a folder that was scanned for jersey numbers turns the jersey button back on,
+    /// also after a relaunch, so Scan repeats what was done there. It never turns the button off:
+    /// other folders keep whatever was chosen last.
+    private func restoreJerseyScanChoice(for data: FolderFaceData) {
+        if !scanJerseysEnabled, Self.wasScannedForJerseys(data) {
+            scanJerseysEnabled = true
+        }
+    }
+
     /// One confirmed player, aggregating every confirmed number claim that resolved to them — the
     /// identity-centric "player card" unit. Keyed on the resolved name, not on body geometry.
     struct SportsPlayerCard: Identifiable {
@@ -1525,6 +1542,7 @@ final class FaceRecognitionViewModel {
                 scanComplete = warm.scanComplete
                 restoreWarmThumbnails(warm.thumbnails)
                 hasCompletedLoadForDisplayedFolder = true
+                if let restored = faceData { restoreJerseyScanChoice(for: restored) }
             } else {
                 faceData = nil
                 scanComplete = false
@@ -1586,6 +1604,7 @@ final class FaceRecognitionViewModel {
                 }
 
                 guard let loaded = evidence.faceData else { return }
+                if !isSameFolder { self.restoreJerseyScanChoice(for: loaded) }
                 self.reofferUnansweredPersonShownUpdate(for: loaded)
                 if self.deferredPostprocessingFolders.remove(folderURL.standardizedFileURL) != nil {
                     if self.folderHasJerseyData {
