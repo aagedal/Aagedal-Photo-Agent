@@ -472,6 +472,45 @@ struct DevelopTemplateTests {
         #expect(decoded.includesCrop)
     }
 
+    @Test("A RAW template's Kelvin white balance never lands on a JPEG, and vice versa")
+    func templateWhiteBalanceMatchesTargetForm() {
+        var rawSource = CameraRawSettings()
+        rawSource.whiteBalance = "Custom"
+        rawSource.temperature = 5_200
+        rawSource.tint = 12
+        rawSource.exposure2012 = 0.5
+        let rawTemplate = DevelopTemplate(name: "RAW look", settings: rawSource)
+
+        var jpeg = CameraRawSettings()
+        jpeg.whiteBalance = "Custom"
+        jpeg.incrementalTemperature = 10
+        jpeg.incrementalTint = -4
+        let onJPEG = rawTemplate.applicationResult(preserving: jpeg, targetUsesIncrementalWhiteBalance: true).settings
+        #expect(onJPEG.temperature == nil)
+        #expect(onJPEG.tint == nil)
+        #expect(onJPEG.incrementalTemperature == 10)
+        #expect(onJPEG.incrementalTint == -4)
+        #expect(onJPEG.whiteBalance == "Custom")
+        #expect(onJPEG.exposure2012 == 0.5)
+
+        // On a RAW target the RAW template's Kelvin still applies.
+        let onRAW = rawTemplate.applicationResult(preserving: CameraRawSettings(), targetUsesIncrementalWhiteBalance: false).settings
+        #expect(onRAW.temperature == 5_200)
+        #expect(onRAW.tint == 12)
+
+        var jpegSource = CameraRawSettings()
+        jpegSource.whiteBalance = "Custom"
+        jpegSource.incrementalTemperature = 20
+        jpegSource.incrementalTint = 5
+        let jpegTemplate = DevelopTemplate(name: "JPEG look", settings: jpegSource)
+        var raw = CameraRawSettings()
+        raw.whiteBalance = "As Shot"
+        let jpegOnRAW = jpegTemplate.applicationResult(preserving: raw, targetUsesIncrementalWhiteBalance: false).settings
+        #expect(jpegOnRAW.incrementalTemperature == nil)
+        #expect(jpegOnRAW.incrementalTint == nil)
+        #expect(jpegOnRAW.whiteBalance == "As Shot")
+    }
+
     @Test("A tone-only template keeps the target's layers but resets the groups it stores")
     func toneOnlyTemplateKeepsTargetLayers() {
         var source = CameraRawSettings()

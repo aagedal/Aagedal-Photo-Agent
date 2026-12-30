@@ -6,6 +6,33 @@ import Testing
 @Suite("Develop white-balance session coordinator")
 @MainActor
 struct DevelopWhiteBalanceSessionCoordinatorTests {
+    @Test("editing one white-balance form drops stale values of the other form")
+    func slidersDropForeignWhiteBalance() {
+        let coordinator = DevelopWhiteBalanceSessionCoordinator()
+        var jpeg = CameraRawSettings()
+        jpeg.temperature = 5_200
+        jpeg.tint = 12
+        _ = coordinator.setDisplayedTemperature(15, usesIncrementalWhiteBalance: true, in: &jpeg)
+        #expect(jpeg.temperature == nil)
+        #expect(jpeg.tint == nil)
+        #expect(jpeg.incrementalTemperature == 15)
+
+        var raw = CameraRawSettings()
+        raw.incrementalTemperature = 20
+        raw.incrementalTint = 5
+        _ = coordinator.setDisplayedTint(8, usesIncrementalWhiteBalance: false, in: &raw)
+        #expect(raw.incrementalTemperature == nil)
+        #expect(raw.incrementalTint == nil)
+        #expect(raw.tint == 8)
+
+        var stuck = CameraRawSettings()
+        stuck.whiteBalance = "Custom"
+        stuck.temperature = 5_200
+        coordinator.resetTemperature(usesIncrementalWhiteBalance: true, in: &stuck)
+        #expect(stuck.temperature == nil)
+        #expect(stuck.whiteBalance == nil)
+    }
+
     @Test("image lifecycle clears picker state and rejects stale neutral publication")
     func imageLifecycleRejectsStaleNeutral() {
         let first = URL(fileURLWithPath: "/tmp/develop-wb-first.raw")

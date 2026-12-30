@@ -79,7 +79,9 @@ nonisolated enum MCPDevelopTemplatePreview {
                 destination.asShotNeutralTemperature = decoder.neutralTemperature
                 destination.asShotNeutralTint = decoder.neutralTint
                 destination.sourceHasHDRHeadroom = decoder.sourceHasHDRHeadroom
-                let applied = template.settingsForApplication(preserving: destination)
+                let applied = template.settingsForApplication(
+                    preserving: destination,
+                    targetUsesIncrementalWhiteBalance: !decoder.isRAW)
                 var result = request.revisions
                 result.merge([
                     "schemaVersion": .integer(1), "templateID": .string(request.templateID.uuidString.lowercased()),

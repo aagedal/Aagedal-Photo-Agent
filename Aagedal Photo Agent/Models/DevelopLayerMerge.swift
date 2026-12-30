@@ -143,9 +143,11 @@ extension CameraRawSettings {
         onto existing: CameraRawSettings?,
         includeCrop: Bool,
         maskIdentity: DevelopLayerAppendIdentity,
-        watermarkIdentity: DevelopLayerAppendIdentity
+        watermarkIdentity: DevelopLayerAppendIdentity,
+        targetUsesIncrementalWhiteBalance: Bool? = nil
     ) -> DevelopLayerAppendResult {
-        var result = source
+        var result = source.whiteBalanceAdapted(forIncrementalTarget: targetUsesIncrementalWhiteBalance,
+                                                keeping: existing)
         result.hasSettings = true
         if !includeCrop || source.crop?.isEmpty != false {
             result.crop = existing?.crop
@@ -173,9 +175,11 @@ extension CameraRawSettings {
     nonisolated static func templateResult(
         _ template: CameraRawSettings,
         onto existing: CameraRawSettings?,
-        includeCrop: Bool
+        includeCrop: Bool,
+        targetUsesIncrementalWhiteBalance: Bool? = nil
     ) -> DevelopLayerAppendResult {
-        var result = template
+        var result = template.whiteBalanceAdapted(forIncrementalTarget: targetUsesIncrementalWhiteBalance,
+                                                  keeping: existing)
         result.hasSettings = template.hasSettings ?? existing?.hasSettings
         if !includeCrop || template.crop?.isEmpty != false {
             result.crop = existing?.crop
@@ -185,6 +189,42 @@ extension CameraRawSettings {
         if template.rawDecodeProfile == nil { result.rawDecodeProfile = existing?.rawDecodeProfile }
         result.copyLayersAndDecodeFacts(from: existing)
         return result.appendingLayers(from: template, maskIdentity: .fresh, watermarkIdentity: .fresh)
+    }
+
+    /// White balance comes in two forms that only mean something for one kind of file: RAW files
+    /// use absolute Temperature (Kelvin) / Tint, other files use IncrementalTemperature /
+    /// IncrementalTint. Settings copied from the other kind of file keep only the form the
+    /// target uses (like Adobe presets); when they carry none of it, the target keeps its own
+    /// white balance. Without this, a RAW template's Kelvin value lands on a JPEG, where the
+    /// absolute value wins over the JPEG's sliders and they seem to do nothing.
+    /// - Parameter incremental: whether the target uses incremental white balance (non-RAW);
+    ///   nil when unknown, which leaves the settings unchanged.
+    nonisolated func whiteBalanceAdapted(forIncrementalTarget incremental: Bool?,
+                                         keeping existing: CameraRawSettings?) -> CameraRawSettings {
+        guard let incremental else { return self }
+        var result = self
+        let carriesAbsolute = temperature != nil || tint != nil
+        let carriesIncremental = incrementalTemperature != nil || incrementalTint != nil
+        if incremental {
+            guard carriesAbsolute else { return self }
+            result.temperature = nil
+            result.tint = nil
+            if !carriesIncremental {
+                result.whiteBalance = existing?.whiteBalance
+                result.incrementalTemperature = existing?.incrementalTemperature
+                result.incrementalTint = existing?.incrementalTint
+            }
+        } else {
+            guard carriesIncremental else { return self }
+            result.incrementalTemperature = nil
+            result.incrementalTint = nil
+            if !carriesAbsolute {
+                result.whiteBalance = existing?.whiteBalance
+                result.temperature = existing?.temperature
+                result.tint = existing?.tint
+            }
+        }
+        return result
     }
 
     /// Layers start from the target's own chain; per-image decode facts are never copied.

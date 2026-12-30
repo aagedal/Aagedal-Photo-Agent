@@ -158,7 +158,9 @@ nonisolated struct DevelopTemplateBatchCaptureService: Sendable {
             destination.asShotNeutralTint = decoder.neutralTint
             destination.sourceHasHDRHeadroom = decoder.sourceHasHDRHeadroom
             var edited = previous
-            edited.cameraRaw = template.settingsForApplication(preserving: destination)
+            edited.cameraRaw = template.settingsForApplication(
+                preserving: destination,
+                targetUsesIncrementalWhiteBalance: !SupportedImageFormats.isRaw(url: snapshot.target.url))
             let source = SourceImageRevision(canonicalURL: snapshot.target.url,
                 fileResourceIdentifier: nil, filenameAtCreation: snapshot.target.url.lastPathComponent,
                 byteCount: Int64(snapshot.sourceBytes.count), contentModificationDate: snapshot.sourceModificationDate,

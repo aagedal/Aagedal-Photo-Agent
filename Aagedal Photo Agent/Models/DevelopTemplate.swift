@@ -79,8 +79,10 @@ nonisolated struct DevelopTemplate: Codable, Identifiable, Sendable, Equatable {
     }
 
     /// Returns a copy suitable for a different image (see `applicationResult(preserving:)`).
-    func settingsForApplication(preserving target: CameraRawSettings?) -> CameraRawSettings {
-        applicationResult(preserving: target).settings
+    func settingsForApplication(preserving target: CameraRawSettings?,
+                                targetUsesIncrementalWhiteBalance: Bool? = nil) -> CameraRawSettings {
+        applicationResult(preserving: target,
+                          targetUsesIncrementalWhiteBalance: targetUsesIncrementalWhiteBalance).settings
     }
 
     /// Applies the template to `target` (see `CameraRawSettings.templateResult`): the template
@@ -89,9 +91,13 @@ nonisolated struct DevelopTemplate: Codable, Identifiable, Sendable, Equatable {
     /// Anonymizer face masks, always survive; the template's get fresh identities). The global
     /// Anonymizer is never turned off. Decoder state and unknown ACR corrections stay with the
     /// target.
-    func applicationResult(preserving target: CameraRawSettings?) -> DevelopLayerAppendResult {
+    /// Pass `targetUsesIncrementalWhiteBalance` (true for non-RAW files) so a template made from
+    /// the other kind of file keeps only the white balance the target can use.
+    func applicationResult(preserving target: CameraRawSettings?,
+                           targetUsesIncrementalWhiteBalance: Bool? = nil) -> DevelopLayerAppendResult {
         CameraRawSettings.templateResult(settings.settingsForDevelopTemplate, onto: target,
-                                         includeCrop: includesCrop)
+                                         includeCrop: includesCrop,
+                                         targetUsesIncrementalWhiteBalance: targetUsesIncrementalWhiteBalance)
     }
 }
 
