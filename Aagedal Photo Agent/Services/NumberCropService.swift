@@ -106,6 +106,36 @@ nonisolated enum NumberCropService {
 
     /// A downsampled decode of the whole image (EXIF-oriented), for showing a number in context
     /// with its box drawn on top.
+    /// A square around a face (Vision rect, origin bottom left) with room for the hairline above,
+    /// the ears beside it and the top of the shirt below, drawn at `side` pixels. The square
+    /// slides rather than shrinks at the photo's edges, so the face stays the same size.
+    static func faceFrame(image: CGImage, faceRect: CGRect, side: Int) -> CGImage? {
+        let width = CGFloat(image.width), height = CGFloat(image.height)
+        guard width > 0, height > 0, side > 0 else { return nil }
+        // Top-left origin, in pixels.
+        let face = CGRect(x: faceRect.minX * width, y: (1 - faceRect.maxY) * height,
+                          width: faceRect.width * width, height: faceRect.height * height)
+        let length = max(face.width, face.height) * 2.2
+        var frame = CGRect(x: face.midX - length / 2, y: face.minY - face.height * 0.5,
+                           width: length, height: length)
+        frame.origin.x = min(max(frame.minX, 0), max(width - length, 0))
+        frame.origin.y = min(max(frame.minY, 0), max(height - length, 0))
+        frame = frame.intersection(CGRect(x: 0, y: 0, width: width, height: height)).integral
+        guard !frame.isNull, frame.width >= 1, frame.height >= 1, let cropped = image.cropping(to: frame),
+              let context = CGContext(
+                data: nil, width: side, height: side, bitsPerComponent: 8, bytesPerRow: 0,
+                space: CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+              ) else { return nil }
+        // Drawn into its own bitmap, so the large decode it came from can go.
+        let scale = max(CGFloat(side) / frame.width, CGFloat(side) / frame.height)
+        let size = CGSize(width: frame.width * scale, height: frame.height * scale)
+        context.interpolationQuality = .high
+        context.draw(cropped, in: CGRect(x: (CGFloat(side) - size.width) / 2, y: (CGFloat(side) - size.height) / 2,
+                                         width: size.width, height: size.height))
+        return context.makeImage()
+    }
+
     static func thumbnail(imageURL: URL, maxDimension: CGFloat = 520) -> CGImage? {
         guard let source = CGImageSourceCreateWithURL(imageURL as CFURL, nil) else { return nil }
         let options: [CFString: Any] = [
@@ -137,6 +167,8 @@ actor NumberCropCache {
     private let previews = NSCache<NSString, ImageBox>()
     /// Small standalone bitmaps for face-group cards; unlike `crops` they don't retain the decode.
     private let tiles = NSCache<NSString, ImageBox>()
+    /// Faces with room around them for the review queue's card; standalone like `tiles`.
+    private let faceFrames = NSCache<NSString, ImageBox>()
     private let sources = NSCache<NSString, ImageBox>()
 
     init() {
@@ -150,6 +182,8 @@ actor NumberCropCache {
         previews.totalCostLimit = 32 * 1024 * 1024
         tiles.countLimit = 512
         tiles.totalCostLimit = 48 * 1024 * 1024
+        faceFrames.countLimit = 48
+        faceFrames.totalCostLimit = 48 * 1024 * 1024
         sources.countLimit = 24
         sources.totalCostLimit = 64 * 1024 * 1024
     }
@@ -200,6 +234,31 @@ actor NumberCropCache {
                              y: (box.maxY - faceRect.maxY) / box.height,
                              width: w / box.width, height: h / box.height)
         return FaceContextCrop(image: image, faceBox: faceBox)
+    }
+
+    /// The face with a little room around it (see `NumberCropService.faceFrame`), sharp at `side`
+    /// pixels: the photo is decoded as large as that takes, so a small face in a big photo isn't
+    /// a blur. The decode happens off this actor and isn't kept.
+    func faceFrame(imageURL: URL, faceRect: CGRect, side: Int = 512) async -> CGImage? {
+        guard faceRect.width > 0, faceRect.height > 0, !Task.isCancelled else { return nil }
+        let frameKey = "\(key(url: imageURL, box: faceRect))#frame\(side)" as NSString
+        if let hit = faceFrames.object(forKey: frameKey) { return hit.image }
+        guard let frame = await Self.renderFaceFrame(imageURL: imageURL, faceRect: faceRect, side: side) else {
+            return nil
+        }
+        faceFrames.setObject(ImageBox(frame), forKey: frameKey, cost: cost(of: frame))
+        return frame
+    }
+
+    @concurrent
+    private nonisolated static func renderFaceFrame(imageURL: URL, faceRect: CGRect, side: Int) async -> CGImage? {
+        // The frame is 2.2 face lengths across, and the face's shorter normalised side is about
+        // its share of the photo's longer side.
+        let faceShare = min(faceRect.width, faceRect.height)
+        let maxDimension = min(8000, max(1400, CGFloat(side) / (faceShare * 2.2)))
+        guard !Task.isCancelled,
+              let decoded = NumberCropService.thumbnail(imageURL: imageURL, maxDimension: maxDimension) else { return nil }
+        return NumberCropService.faceFrame(image: decoded, faceRect: faceRect, side: side)
     }
 
     func crop(imageURL: URL, box: CGRect) -> CGImage? {
@@ -262,6 +321,7 @@ actor NumberCropCache {
         contextCrops.removeAllObjects()
         previews.removeAllObjects()
         tiles.removeAllObjects()
+        faceFrames.removeAllObjects()
         sources.removeAllObjects()
     }
 }

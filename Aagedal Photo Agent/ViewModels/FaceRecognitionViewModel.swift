@@ -107,6 +107,8 @@ final class FaceRecognitionViewModel {
     private(set) var reviewPhotoScope: Set<String>?
     @ObservationIgnored private var reviewScopeVersion = 0
     @ObservationIgnored private var reviewScopeFaceCache: (faceRevision: UInt64, scopeVersion: Int, faceIDs: Set<UUID>)?
+    /// The face review queue's jersey numbers by face and photo; see `jerseyClaimIndex()`.
+    @ObservationIgnored private var jerseyClaimIndexCache: (faceRevision: UInt64, rosterRevision: UInt64, index: JerseyClaimIndex)?
     /// Per-view-model durable authority; another window's reload cannot authorize our stale edit.
     @ObservationIgnored private var durableFaceSnapshots: [String: FolderFaceData] = [:]
     @ObservationIgnored private var faceDataRevision: UInt64 = 0
@@ -6594,6 +6596,37 @@ extension FaceRecognitionViewModel {
 
         let kind: Kind
 
+        /// A shirt number in the photo that a team sheet ties to a player, as a hint to who the
+        /// face or group may be.
+        struct JerseyHint: Equatable {
+            enum Source: Int, Comparable {
+                /// Under the face itself (for a group, under one or more of its faces).
+                case subject
+                /// Elsewhere in the photo, under no detected face (a back or a hidden face).
+                case photo
+                /// Elsewhere in the photo, under another face.
+                case otherFace
+
+                static func < (lhs: Source, rhs: Source) -> Bool { lhs.rawValue < rhs.rawValue }
+            }
+
+            let number: Int
+            let playerName: String
+            let source: Source
+            /// How many of the subject's faces have the number under them (0 for the photo's
+            /// other numbers).
+            var faceCount = 0
+            /// Where the number was read, to show it: in the photo the card shows when possible.
+            var imageURL: URL
+            var box: CGRect
+        }
+
+        /// Shirt numbers that point to someone other than the person Yes stands for, best first:
+        /// numbers under the subject's own faces, then the photo's other numbers.
+        var jerseyHints: [JerseyHint] = []
+        /// A shirt number that points to the same person Yes stands for.
+        var jerseyAgreement: JerseyHint?
+
         var id: String {
             switch kind {
             case .uncertainFace(let faceID, _, _): "face:\(faceID.uuidString)"
@@ -6632,15 +6665,43 @@ extension FaceRecognitionViewModel {
                 case group(UUID)
                 /// The group is this known person instead.
                 case knownPerson(KnownPersonSuggestion.Alternative)
+                /// A player whose shirt number is in the photo: the same as typing their name.
+                case player
             }
 
             let name: String
             let target: Target
+            /// The shirt number that points to this person too.
+            var jersey: JerseyHint? = nil
         }
 
-        /// The other answers the queue offers next to Yes, best first: the person a face looks
-        /// more like, an unmatched face's second candidate, or the runner-ups for a group.
+        /// The other answers the queue offers next to Yes, best first. Players whose number is
+        /// under the subject's own face come first. Then the person a face looks more like, an
+        /// unmatched face's second candidate, or the runner-ups for a group. Then the players
+        /// whose numbers are elsewhere in the photo.
         var alternatives: [Alternative] {
+            let lookalikes = lookalikeAlternatives
+            guard !jerseyHints.isEmpty else { return lookalikes }
+            let key = ApprovedListService.normalize
+            let hintsByName = Dictionary(jerseyHints.map { (key($0.playerName), $0) }, uniquingKeysWith: { first, _ in first })
+            let lookalikeNames = Set(lookalikes.map { key($0.name) })
+            // A look-alike whose number is in the photo too keeps its place and shows the number.
+            let marked = lookalikes.map { alternative in
+                var alternative = alternative
+                alternative.jersey = hintsByName[key(alternative.name)]
+                return alternative
+            }
+            let players = jerseyHints.filter { !lookalikeNames.contains(key($0.playerName)) }
+            func answer(_ hint: JerseyHint) -> Alternative {
+                Alternative(name: hint.playerName, target: .player, jersey: hint)
+            }
+            return players.filter { $0.source == .subject }.map(answer)
+                + marked
+                + players.filter { $0.source != .subject }.map(answer)
+        }
+
+        /// The other answers face recognition and Known People found.
+        private var lookalikeAlternatives: [Alternative] {
             switch kind {
             case .uncertainFace(_, _, .closerTo(let name, let groupID)):
                 [Alternative(name: name, target: .group(groupID))]
@@ -6752,7 +6813,196 @@ extension FaceRecognitionViewModel {
                 )))
             }
         }
-        return items
+        return attachingJerseyHints(to: items)
+    }
+
+    // MARK: Jersey hints
+
+    /// The jersey numbers of a folder that a team sheet ties to a player, by the face they are
+    /// under and by photo.
+    struct JerseyClaimIndex {
+        struct Claim {
+            let number: Int
+            /// Usually one player. A number both teams wear, with no side known, names both.
+            let names: [String]
+            let faceID: UUID?
+            let imageURL: URL
+            let box: CGRect
+        }
+
+        private(set) var byFace: [UUID: [Claim]] = [:]
+        private(set) var byPhoto: [String: [Claim]] = [:]
+
+        var isEmpty: Bool { byPhoto.isEmpty }
+
+        /// `names` gives the players a number stands for, from its side and the name it was
+        /// resolved to, if any. Numbers the photographer rejected are left out.
+        init(faces: [DetectedFace], numbers: [NumberDetection],
+             names: (_ number: Int, _ side: TeamSide?, _ resolvedName: String?) -> [String]) {
+            var facesWithClaims = Set<UUID>()
+            for detection in numbers {
+                if let faceID = detection.associatedFaceID { facesWithClaims.insert(faceID) }
+                guard detection.effectiveClaimState != .rejected else { continue }
+                add(Claim(number: detection.number,
+                          names: names(detection.number, detection.teamSide, detection.resolvedPlayerName),
+                          faceID: detection.associatedFaceID, imageURL: detection.imageURL,
+                          box: detection.boundingBox))
+            }
+            // Numbers read under a face that sports resolution hasn't turned into claims yet.
+            for face in faces {
+                guard let number = face.jerseyNumber, !facesWithClaims.contains(face.id) else { continue }
+                add(Claim(number: number, names: names(number, face.teamSide, nil), faceID: face.id,
+                          imageURL: face.imageURL, box: face.jerseyNumberBox ?? face.faceRect))
+            }
+        }
+
+        private mutating func add(_ claim: Claim) {
+            guard !claim.names.isEmpty else { return }
+            if let faceID = claim.faceID { byFace[faceID, default: []].append(claim) }
+            byPhoto[claim.imageURL.standardizedFileURL.path, default: []].append(claim)
+        }
+    }
+
+    /// The players the shirt numbers point to for a face or a group, best first, each once.
+    /// Numbers under the subject's own faces come first, the most often read first. Then the
+    /// other numbers in the photo the card shows, left to right: those under no face before
+    /// those under another face. `excludingPhotoNames` (normalized) are people already on
+    /// another face in that photo, so the photo's numbers don't offer them.
+    static func jerseyHints(subjectFaceIDs: [UUID], focusPhotoKey: String?, index: JerseyClaimIndex,
+                            excludingPhotoNames excluded: Set<String> = [],
+                            limit: Int = 4) -> [FaceReviewItem.JerseyHint] {
+        typealias Hint = FaceReviewItem.JerseyHint
+        let key = ApprovedListService.normalize
+        func isInFocusPhoto(_ url: URL) -> Bool { url.standardizedFileURL.path == focusPhotoKey }
+
+        var subjectHints: [Hint] = []
+        var subjectIndexByName: [String: Int] = [:]
+        for faceID in subjectFaceIDs {
+            var countedForFace = Set<String>()
+            for claim in index.byFace[faceID] ?? [] {
+                for name in claim.names {
+                    let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+                    let nameKey = key(name)
+                    guard !name.isEmpty, countedForFace.insert(nameKey).inserted else { continue }
+                    if let i = subjectIndexByName[nameKey] {
+                        subjectHints[i].faceCount += 1
+                        if !isInFocusPhoto(subjectHints[i].imageURL), isInFocusPhoto(claim.imageURL) {
+                            subjectHints[i].imageURL = claim.imageURL
+                            subjectHints[i].box = claim.box
+                        }
+                    } else {
+                        subjectIndexByName[nameKey] = subjectHints.count
+                        subjectHints.append(Hint(number: claim.number, playerName: name, source: .subject,
+                                                 faceCount: 1, imageURL: claim.imageURL, box: claim.box))
+                    }
+                }
+            }
+        }
+        // Most faces first; the stable sort keeps the subject's own order (focus face first).
+        let rankedSubject = subjectHints.enumerated()
+            .sorted { ($1.element.faceCount, $0.offset) < ($0.element.faceCount, $1.offset) }
+            .map(\.element)
+
+        var photoHints: [Hint] = []
+        if let focusPhotoKey {
+            let subject = Set(subjectFaceIDs)
+            var offered = Set(subjectIndexByName.keys)
+            let claims = (index.byPhoto[focusPhotoKey] ?? [])
+                .filter { claim in claim.faceID.map { !subject.contains($0) } ?? true }
+                .sorted { ($0.faceID == nil ? 0 : 1, $0.box.minX) < ($1.faceID == nil ? 0 : 1, $1.box.minX) }
+            for claim in claims {
+                for name in claim.names {
+                    let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+                    let nameKey = key(name)
+                    guard !name.isEmpty, !excluded.contains(nameKey), offered.insert(nameKey).inserted else { continue }
+                    photoHints.append(Hint(number: claim.number, playerName: name,
+                                           source: claim.faceID == nil ? .photo : .otherFace,
+                                           imageURL: claim.imageURL, box: claim.box))
+                }
+            }
+        }
+        return Array((rankedSubject + photoHints).prefix(limit))
+    }
+
+    /// The name a Yes stands for: the suggested person, or the group a face stays in.
+    func faceReviewAnswerName(for item: FaceReviewItem) -> String? {
+        switch item.kind {
+        case .autoNamed(_, let name): name
+        case .knownPerson(let suggestion): suggestion.personName
+        case .uncertainFace(_, _, .couldBe(let candidates)): candidates.first?.name
+        case .uncertainFace(_, let groupID, _): groupName(groupID)
+        case .possibleMerge: nil
+        }
+    }
+
+    /// Adds to each question the shirt numbers in its photo that name someone: the faces'
+    /// own numbers and the photo's other numbers become answers, and a number that names the
+    /// person Yes stands for is noted as agreeing. Merges are about two groups, not a name, so
+    /// they get none.
+    private func attachingJerseyHints(to items: [FaceReviewItem]) -> [FaceReviewItem] {
+        guard !items.isEmpty, let index = jerseyClaimIndex() else { return items }
+        let key = ApprovedListService.normalize
+        return items.map { item in
+            guard faceReviewNaming(for: item) != nil,
+                  let focusID = item.focusFaceID(in: self), let focus = faceLookup[focusID] else { return item }
+            var subject: [UUID]
+            switch item.kind {
+            case .uncertainFace(let faceID, _, _):
+                subject = [faceID]
+            case .autoNamed, .knownPerson:
+                // The face the card shows first, so its number is the one shown.
+                subject = groupLookup[item.groupID].map { faces(in: $0).map(\.id) } ?? []
+                subject.removeAll { $0 == focusID }
+                subject.insert(focusID, at: 0)
+            case .possibleMerge:
+                return item
+            }
+            let subjectSet = Set(subject)
+            // One person per photo: whoever is already named on another face in the photo is
+            // someone else.
+            let namedInPhoto = Set(facesForImage(focus.imageURL).compactMap { other -> String? in
+                guard !subjectSet.contains(other.id), let groupID = other.groupID, groupID != item.groupID,
+                      let group = groupLookup[groupID], !group.isExcludedFromPersonShown else { return nil }
+                return groupName(groupID).map(key)
+            })
+            let hints = Self.jerseyHints(subjectFaceIDs: subject, focusPhotoKey: focus.photoKey,
+                                         index: index, excludingPhotoNames: namedInPhoto)
+            guard !hints.isEmpty else { return item }
+            var item = item
+            let answer = faceReviewAnswerName(for: item).map(key)
+            item.jerseyAgreement = answer.flatMap { answer in hints.first { key($0.playerName) == answer } }
+            item.jerseyHints = hints.filter { key($0.playerName) != answer }
+            return item
+        }
+    }
+
+    /// The folder's jersey numbers by face and photo, built once per edit and team change rather
+    /// than once per question. Nil when the folder has no numbers that name anyone.
+    private func jerseyClaimIndex() -> JerseyClaimIndex? {
+        guard let data = faceData else { return nil }
+        // Names can come from the team sheets, so the queue follows changes to them.
+        _ = matchRoster
+        if let cache = jerseyClaimIndexCache, cache.faceRevision == faceDataRevision,
+           cache.rosterRevision == matchRosterRevision {
+            return cache.index
+        }
+        let index = folderHasJerseyData
+            ? JerseyClaimIndex(faces: data.faces, numbers: data.numberDetections ?? [], names: jerseyPlayerNames)
+            : JerseyClaimIndex(faces: [], numbers: [], names: { _, _, _ in [] })
+        jerseyClaimIndexCache = (faceDataRevision, matchRosterRevision, index)
+        return index.isEmpty ? nil : index
+    }
+
+    /// The players a shirt number stands for: the name it was resolved to, or else whoever wears
+    /// it on the team sheets (on its side, when the side is known). A number both teams wear
+    /// names both players.
+    private func jerseyPlayerNames(number: Int, side: TeamSide?, resolvedName: String?) -> [String] {
+        if let name = resolvedName?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty {
+            return [name]
+        }
+        return rosterMatches(forNumber: number)
+            .filter { side == nil || $0.side == nil || $0.side == side }
+            .map(\.playerName)
     }
 
     /// "Yes" to an item: the face stays, the name is right, the groups are one person.
@@ -6804,9 +7054,12 @@ extension FaceRecognitionViewModel {
     }
 
     /// One of the item's other answers: the face moves to that person, or the group is that
-    /// known person instead (named, or merged into the group that already has them).
+    /// known person instead (named, or merged into the group that already has them). A player
+    /// from a shirt number answers as if their name were typed.
     func chooseFaceReviewAlternative(_ alternative: FaceReviewItem.Alternative, for item: FaceReviewItem) {
         switch (item.kind, alternative.target) {
+        case (_, .player):
+            nameFaceReviewItem(item, name: alternative.name)
         case (.uncertainFace(let faceID, _, _), .group(let groupID)):
             recordingFaceReviewStep("Moved face to \(alternative.name)") { moveFaces([faceID], toGroup: groupID) }
         case (.knownPerson(let suggestion), .knownPerson(let other)):
@@ -6871,7 +7124,7 @@ extension FaceRecognitionViewModel {
     }
 
     /// A group in this folder that already has the name.
-    private func groupNamed(_ name: String) -> FaceGroup? {
+    func groupNamed(_ name: String) -> FaceGroup? {
         let key = ApprovedListService.normalize(name)
         return faceData?.groups.first { group in
             guard let groupName = group.name?.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -6932,7 +7185,8 @@ extension FaceRecognitionViewModel {
 
         case .knownPerson(let suggestion):
             if isNamed(suggestion.personName) { return acceptFaceReviewItem(item) }
-            if let alternative = item.alternatives.first(where: { isNamed($0.name) }) {
+            // A player from a shirt number is answered by the name itself, below.
+            if let alternative = item.alternatives.first(where: { isNamed($0.name) && $0.target != .player }) {
                 return chooseFaceReviewAlternative(alternative, for: item)
             }
             recordingFaceReviewStep("Named \(name)") {

@@ -279,7 +279,7 @@ struct FaceReviewSidebar: View {
                 legendItem("↑↓", "move")
                 legendItem("⏎", "yes")
                 legendItem("⌫", "no / new person")
-                legendItem("2 3", "others")
+                legendItem("2–4", "others")
                 legendItem("E", "name")
                 legendItem("U", "unmatched")
                 legendItem("L", "later")
@@ -424,7 +424,7 @@ struct FaceReviewSidebar: View {
         case "u":
             if current.isAboutOneFace { decide(current, viewModel.rejectFaceReviewItem) }
             return .handled
-        case "2", "3":
+        case "2", "3", "4":
             let alternatives = current.alternatives
             if let digit = Int(press.characters), alternatives.indices.contains(digit - 2) {
                 let alternative = alternatives[digit - 2]
@@ -469,9 +469,9 @@ private struct FaceReviewRow: View {
 
     private var naming: FaceRecognitionViewModel.FaceReviewNaming? { viewModel.faceReviewNaming(for: item) }
 
-    /// Keys 2 and 3 pick the first two other answers.
+    /// Keys 2 to 4 pick the first three other answers.
     private var alternatives: [FaceRecognitionViewModel.FaceReviewItem.Alternative] {
-        Array(item.alternatives.prefix(2))
+        Array(item.alternatives.prefix(3))
     }
 
     private func groupName(_ groupID: UUID) -> String {
@@ -495,6 +495,10 @@ private struct FaceReviewRow: View {
     }
 
     private var explanation: String {
+        [whyAsked, jerseyNote].compactMap { $0 }.joined(separator: " ")
+    }
+
+    private var whyAsked: String {
         switch item.kind {
         case .autoNamed:
             "Named automatically from Known People. Confirm it, or say no and the name is removed."
@@ -512,6 +516,29 @@ private struct FaceReviewRow: View {
             case .couldBe: "This face was left unmatched, but it looks like a named person."
             }
         }
+    }
+
+    /// What the shirt numbers say: that one agrees with the name asked about, or whose number is
+    /// under the face.
+    private var jerseyNote: String? {
+        if let agreement = item.jerseyAgreement {
+            return agreement.source == .subject
+                ? "\(shirtUnder(agreement).capitalizedFirst) agrees."
+                : "#\(agreement.number) is in the photo too."
+        }
+        guard let hint = item.jerseyHints.first(where: { $0.source == .subject }) else { return nil }
+        return "\(shirtUnder(hint).capitalizedFirst) is \(hint.playerName) on the team sheet."
+    }
+
+    /// "shirt #7 under the face", "shirt #7 under 3 of its 5 faces".
+    private func shirtUnder(_ hint: FaceRecognitionViewModel.FaceReviewItem.JerseyHint) -> String {
+        guard !item.isAboutOneFace, let group = viewModel.group(byID: item.groupID) else {
+            return "shirt #\(hint.number) under the face"
+        }
+        let faceCount = viewModel.faces(in: group).count
+        return faceCount > 1
+            ? "shirt #\(hint.number) under \(hint.faceCount) of its \(faceCount) faces"
+            : "shirt #\(hint.number) under the face"
     }
 
     /// "Kari", "Kari or Per".
@@ -612,6 +639,7 @@ private struct FaceReviewRow: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .top, spacing: 8) {
                 FaceReviewThumbnail(viewModel: viewModel, faceID: subjectFaceIDs.first, size: 48)
+                    .faceContextPreview(subjectFaceIDs.first.flatMap { viewModel.face(byID: $0) })
                 VStack(alignment: .leading, spacing: 2) {
                     Text(title)
                         .font(.callout.weight(.medium))
@@ -642,7 +670,7 @@ private struct FaceReviewRow: View {
                 .frame(width: 300, alignment: .leading)
                 .clipped()
                 if let face = focusFace {
-                    FacePhotoContext(viewModel: viewModel, face: face, maxHeight: 420)
+                    FacePhotoContext(viewModel: viewModel, face: face, maxHeight: 420, jerseyMarks: jerseyMarks)
                         .frame(maxWidth: .infinity)
                         .onTapGesture(count: 2) { onOpenFullScreen?(face.imageURL, face.id) }
                         .help("Double-click to open the photo")
@@ -651,20 +679,16 @@ private struct FaceReviewRow: View {
         } else {
             VStack(alignment: .leading, spacing: 8) {
                 zoomedFaces(size: 96)
-                    .popover(isPresented: $hoveringFace, arrowEdge: .leading) {
-                        if let face = focusFace {
-                            FacePhotoContext(viewModel: viewModel, face: face, maxHeight: 380).padding(8)
-                                .frame(width: 480)
-                        }
-                    }
-                    .onHover { hoveringFace = $0 }
                 text
                 actions
             }
         }
     }
 
-    @State private var hoveringFace = false
+    /// The shirt numbers the card mentions, boxed in the photo with the player they point to.
+    private var jerseyMarks: [FaceRecognitionViewModel.FaceReviewItem.JerseyHint] {
+        item.jerseyHints + (item.jerseyAgreement.map { [$0] } ?? [])
+    }
 
     /// The zoomed face with the faces it is compared with. Next to a large face there is only
     /// room for the narrow Known People pictures, so the strips of faces go underneath it.
@@ -689,31 +713,61 @@ private struct FaceReviewRow: View {
         }
     }
 
+    /// The face in question. The narrow queue has no room for the photo, so resting the pointer
+    /// on the face shows it; the wide queue shows the photo beside the card already.
+    @ViewBuilder
     private func subjectFace(size: CGFloat) -> some View {
-        Button {
+        let button = Button {
             if let face = focusFace { onOpenFullScreen?(face.imageURL, face.id) }
         } label: {
-            FaceReviewThumbnail(viewModel: viewModel, faceID: subjectFaceIDs.first, size: size)
+            FaceFrameThumbnail(viewModel: viewModel, faceID: subjectFaceIDs.first, size: size)
         }
         .buttonStyle(.plain)
         .help("Open the photo (Space)")
+        if isExpanded {
+            button
+        } else {
+            button.hoverPreview {
+                if let face = focusFace {
+                    FacePhotoContext(viewModel: viewModel, face: face, maxHeight: 380, jerseyMarks: jerseyMarks)
+                        .padding(8)
+                        .frame(width: 480)
+                }
+            }
+        }
     }
 
-    /// The suggested known person and the runner-ups.
+    /// The shirt number under the face to show on the card: the one that agrees with the name
+    /// asked about, or else the one most often under the faces.
+    private var shownShirt: FaceRecognitionViewModel.FaceReviewItem.JerseyHint? {
+        if let agreement = item.jerseyAgreement, agreement.source == .subject { return agreement }
+        return item.jerseyHints.first { $0.source == .subject }
+    }
+
+    /// The suggested known person and the runner-ups, and the shirt number under the face.
     @ViewBuilder
     private func knownPeoplePictures(size: CGFloat) -> some View {
-        if knownPersonID != nil || !knownPersonAlternatives.isEmpty {
+        if knownPersonID != nil || !knownPersonAlternatives.isEmpty || shownShirt != nil {
             VStack(alignment: .leading, spacing: 6) {
+                if let shirt = shownShirt {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Shirt #\(shirt.number)").font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                        JerseyNumberReviewThumbnail(hint: shirt, size: size * 0.45)
+                    }
+                    .help("\(shirt.playerName) wears #\(shirt.number) on the team sheet.")
+                }
                 if let knownPersonID {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Known People").font(.caption2).foregroundStyle(.secondary)
                         KnownPersonReviewThumbnail(personID: knownPersonID, size: size * 0.45)
+                            .hoverPreview { KnownPersonReviewThumbnail(personID: knownPersonID, size: 220).padding(6) }
                     }
                 }
                 ForEach(knownPersonAlternatives, id: \.personID) { alternative in
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Or \(alternative.personName)").font(.caption2).foregroundStyle(.secondary).lineLimit(1)
                         KnownPersonReviewThumbnail(personID: alternative.personID, size: size * 0.32)
+                            .hoverPreview { KnownPersonReviewThumbnail(personID: alternative.personID, size: 220).padding(6) }
                     }
                 }
             }
@@ -741,10 +795,13 @@ private struct FaceReviewRow: View {
         }
     }
 
+    /// Small faces; resting the pointer on one shows it larger with its surroundings, as in the
+    /// group grid, so both people can be compared without finding their groups.
     private func faceStrip(_ faceIDs: [UUID], size: CGFloat) -> some View {
         HStack(spacing: 3) {
             ForEach(faceIDs, id: \.self) { id in
                 FaceReviewThumbnail(viewModel: viewModel, faceID: id, size: size)
+                    .faceContextPreview(viewModel.face(byID: id))
             }
         }
     }
@@ -860,8 +917,9 @@ private struct FaceReviewRow: View {
         FlowLayout(spacing: 6) {
             actionButton(acceptLabel, systemImage: "checkmark", key: "⏎", prominent: true, action: onAccept)
             ForEach(Array(alternatives.enumerated()), id: \.offset) { index, alternative in
-                actionButton(alternativeLabel(alternative), systemImage: "arrow.right", key: "\(index + 2)",
-                             prominent: false) { onAlternative(alternative) }
+                actionButton(alternativeLabel(alternative),
+                             systemImage: alternative.jersey == nil ? "arrow.right" : "tshirt",
+                             key: "\(index + 2)", prominent: false) { onAlternative(alternative) }
                     .help(alternativeHelp(alternative))
             }
             if let naming {
@@ -909,18 +967,37 @@ private struct FaceReviewRow: View {
     }
 
     private func alternativeLabel(_ alternative: FaceRecognitionViewModel.FaceReviewItem.Alternative) -> String {
-        if case .uncertainFace(_, _, .closerTo) = item.kind { return "Move to \(alternative.name)" }
-        return alternative.name
+        let name = alternative.jersey.map { "#\($0.number) \(alternative.name)" } ?? alternative.name
+        if case .uncertainFace(_, _, .closerTo) = item.kind { return "Move to \(name)" }
+        return name
     }
 
     private func alternativeHelp(_ alternative: FaceRecognitionViewModel.FaceReviewItem.Alternative) -> String {
-        switch alternative.target {
+        let effect: String = switch alternative.target {
         case .group: "Move the face to \(alternative.name)."
         case .knownPerson(let other):
             other.targetGroupID == nil
                 ? "Name the group \(alternative.name)."
                 : "\(alternative.name) already has a group here. This merges the groups."
+        case .player: playerEffect(alternative.name)
         }
+        guard let jersey = alternative.jersey else { return effect }
+        let place: String = switch jersey.source {
+        case .subject: shirtUnder(jersey).capitalizedFirst
+        case .photo: "#\(jersey.number), in the photo under no face,"
+        case .otherFace: "#\(jersey.number), in the photo under another face,"
+        }
+        return "\(place) is \(alternative.name) on the team sheet. \(effect)"
+    }
+
+    /// What answering with a player's name does, as typing it would.
+    private func playerEffect(_ name: String) -> String {
+        if let existing = viewModel.groupNamed(name), existing.id != item.groupID {
+            return item.isAboutOneFace && naming != .nameGroup
+                ? "Move the face to \(name)."
+                : "\(name) already has a group here. This merges the groups."
+        }
+        return naming == .nameFace ? "Give the face a group of its own named \(name)." : "Name the group \(name)."
     }
 
     private var declineHelp: String {
@@ -1051,6 +1128,61 @@ private struct FaceReviewThumbnail: View {
     }
 }
 
+/// The face in question with some room around it, to judge the hairline, ears and shirt too.
+/// The tight face crop stands in until the wider one is ready.
+private struct FaceFrameThumbnail: View {
+    let viewModel: FaceRecognitionViewModel
+    let faceID: UUID?
+    let size: CGFloat
+    @State private var frame: (faceID: UUID, image: NSImage)?
+
+    var body: some View {
+        Group {
+            if let frame, frame.faceID == faceID {
+                Image(nsImage: frame.image).resizable().scaledToFill()
+                    .frame(width: size, height: size)
+                    .clipShape(RoundedRectangle(cornerRadius: max(3, size * 0.08)))
+            } else {
+                FaceReviewThumbnail(viewModel: viewModel, faceID: faceID, size: size)
+            }
+        }
+        .task(id: faceID) {
+            guard let faceID, let face = viewModel.face(byID: faceID),
+                  let cg = await NumberCropCache.shared.faceFrame(imageURL: face.imageURL, faceRect: face.faceRect),
+                  !Task.isCancelled else { return }
+            frame = (faceID, NSImage(cgImage: cg, size: NSSize(width: cg.width, height: cg.height)))
+        }
+    }
+}
+
+/// The shirt number as read from the photo, so a misread ("6" for "8") is easy to spot.
+private struct JerseyNumberReviewThumbnail: View {
+    let hint: FaceRecognitionViewModel.FaceReviewItem.JerseyHint
+    let size: CGFloat
+    @State private var image: NSImage?
+
+    var body: some View {
+        Group {
+            if let image {
+                Image(nsImage: image).resizable().scaledToFill()
+            } else {
+                Text("#\(hint.number)")
+                    .font(.system(size: max(10, size * 0.3), weight: .semibold).monospacedDigit())
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(Color.primary.opacity(0.06))
+            }
+        }
+        .frame(width: size, height: size)
+        .clipShape(RoundedRectangle(cornerRadius: max(3, size * 0.08)))
+        .task(id: "\(hint.imageURL.path)|\(hint.box.debugDescription)") {
+            image = nil
+            guard let cg = await NumberCropCache.shared.crop(imageURL: hint.imageURL, box: hint.box),
+                  !Task.isCancelled else { return }
+            image = NSImage(cgImage: cg, size: NSSize(width: cg.width, height: cg.height))
+        }
+    }
+}
+
 private struct KnownPersonReviewThumbnail: View {
     let personID: UUID
     let size: CGFloat
@@ -1068,6 +1200,18 @@ private struct KnownPersonReviewThumbnail: View {
         .frame(width: size, height: size)
         .clipShape(RoundedRectangle(cornerRadius: max(3, size * 0.08)))
         .task(id: personID) { image = await KnownPeopleService.shared.loadThumbnail(for: personID) }
+    }
+}
+
+extension View {
+    /// Resting the pointer on the view shows the face with its surroundings.
+    @ViewBuilder
+    func faceContextPreview(_ face: DetectedFace?) -> some View {
+        if let face {
+            hoverPreview { FaceContextHoverPreview(imageURL: face.imageURL, faceRect: face.faceRect) }
+        } else {
+            self
+        }
     }
 }
 
@@ -1122,6 +1266,8 @@ struct FacePhotoContext: View {
     let viewModel: FaceRecognitionViewModel
     let face: DetectedFace
     var maxHeight: CGFloat = 380
+    /// Shirt numbers to box, with the player each points to. Only those read in this photo show.
+    var jerseyMarks: [FaceRecognitionViewModel.FaceReviewItem.JerseyHint] = []
     @State private var image: NSImage?
     @State private var aspect: CGFloat = 1.5
 
@@ -1189,6 +1335,26 @@ struct FacePhotoContext: View {
         }
         .frame(width: max(rect.width * size.width, 10), height: max(rect.height * size.height, 10))
         .position(x: rect.midX * size.width, y: (1 - rect.midY) * size.height)
+        let photoKey = face.photoKey
+        let marks = jerseyMarks.filter { $0.imageURL.standardizedFileURL.path == photoKey }
+        ForEach(Array(marks.enumerated()), id: \.offset) { _, mark in
+            let box = mark.box
+            ZStack {
+                Rectangle().strokeBorder(Color.black.opacity(0.6), lineWidth: 3)
+                Rectangle().strokeBorder(Color.orange, lineWidth: 1.5)
+            }
+            .frame(width: max(box.width * size.width, 8), height: max(box.height * size.height, 8))
+            .overlay(alignment: .bottom) {
+                Text("#\(mark.number) \(mark.playerName)")
+                    .font(.system(size: 9, weight: .semibold))
+                    .foregroundStyle(.black)
+                    .padding(.horizontal, 4).padding(.vertical, 1)
+                    .background(Color.orange.opacity(0.9), in: Capsule())
+                    .fixedSize()
+                    .offset(y: 16)
+            }
+            .position(x: box.midX * size.width, y: (1 - box.midY) * size.height)
+        }
     }
 }
 
