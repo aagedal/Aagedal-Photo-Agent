@@ -41,6 +41,18 @@ nonisolated enum KnownPeopleGroupMatcher {
         let agreeingFaceCount: Int
         /// Clears the auto-match policy: confident, most faces agree, and no close runner-up.
         let isConfident: Bool
+        /// Other people the group is nearly as close to, best first: the review queue offers
+        /// them as quick other answers.
+        var alternatives: [Alternative] = []
+
+        var confidence: Float { max(0, 1 - distance) }
+    }
+
+    /// A runner-up person for a group.
+    struct Alternative: Sendable, Equatable {
+        let personID: UUID
+        let personName: String
+        let distance: Float
 
         var confidence: Float { max(0, 1 - distance) }
     }
@@ -49,13 +61,16 @@ nonisolated enum KnownPeopleGroupMatcher {
     static let maxSampledFaces = 7
     /// How many of a person's closest gallery photos are averaged per face.
     static let galleryNeighbors = 3
+    /// Most runner-ups kept per group.
+    static let maxAlternatives = 2
 
     /// The best person for each group, when that person is at least suggestion-worthy.
     static func bestMatches(
         groups: [Group],
         people: [Person],
         policy: KnownPeopleService.MatchPolicy,
-        suggestionThreshold: Float = FaceRecognitionDefaults.knownPeopleSuggestionThreshold
+        suggestionThreshold: Float = FaceRecognitionDefaults.knownPeopleSuggestionThreshold,
+        alternativeMargin: Float = FaceRecognitionDefaults.knownPeopleAlternativeMargin
     ) -> [UUID: Match] {
         let people = people.filter { !$0.vectors.isEmpty }
         guard !people.isEmpty else { return [:] }
@@ -89,10 +104,17 @@ nonisolated enum KnownPeopleGroupMatcher {
                 && majority
                 && clearOfRunnerUp
 
+            // Runner-ups only count as close when they are nearly as good as the best.
+            let alternatives = scored.dropFirst()
+                .prefix { $0.distance - best.distance <= alternativeMargin }
+                .prefix(maxAlternatives)
+                .map { Alternative(personID: $0.person.id, personName: $0.person.name, distance: $0.distance) }
+
             results[group.id] = Match(
                 groupID: group.id, personID: best.person.id, personName: best.person.name,
                 distance: best.distance, sampledFaceCount: sampled,
-                agreeingFaceCount: best.agreeing, isConfident: confident
+                agreeingFaceCount: best.agreeing, isConfident: confident,
+                alternatives: Array(alternatives)
             )
         }
         return results
@@ -108,27 +130,41 @@ nonisolated enum KnownPeopleGroupMatcher {
 
     /// Names the best confident group of each person, unless the folder already has a group for
     /// that person; every other match becomes a suggestion, pointing at the group that carries
-    /// the person when there is one.
+    /// the person when there is one. A suggestion's runner-up people point at their groups too.
     ///
     /// - Parameter existingGroupByPerson: groups in the folder already identified as a person.
     static func plan(matches: [UUID: Match], existingGroupByPerson: [UUID: UUID]) -> Plan {
         var plan = Plan()
         let byPerson = Dictionary(grouping: matches.values, by: \.personID)
-        for personID in byPerson.keys.sorted(by: { $0.uuidString < $1.uuidString }) {
-            let candidates = (byPerson[personID] ?? []).sorted {
+        let people = byPerson.keys.sorted(by: { $0.uuidString < $1.uuidString })
+        func candidates(_ personID: UUID) -> [Match] {
+            (byPerson[personID] ?? []).sorted {
                 ($0.distance, $0.groupID.uuidString) < ($1.distance, $1.groupID.uuidString)
             }
-            var target = existingGroupByPerson[personID]
-            for match in candidates {
-                if target == nil, match.isConfident {
-                    plan.autoNames.append(match)
-                    target = match.groupID
-                    continue
-                }
+        }
+
+        // First every person's group, so that suggestions and their runner-ups can point at it.
+        var targetByPerson = existingGroupByPerson
+        var autoNamedGroupIDs = Set<UUID>()
+        for personID in people where targetByPerson[personID] == nil {
+            guard let match = candidates(personID).first(where: \.isConfident) else { continue }
+            plan.autoNames.append(match)
+            targetByPerson[personID] = match.groupID
+            autoNamedGroupIDs.insert(match.groupID)
+        }
+
+        for personID in people {
+            for match in candidates(personID) where !autoNamedGroupIDs.contains(match.groupID) {
                 plan.suggestions.append(KnownPersonSuggestion(
                     groupID: match.groupID, personID: match.personID, personName: match.personName,
                     confidence: match.confidence, sampledFaceCount: match.sampledFaceCount,
-                    matchedFaceCount: match.agreeingFaceCount, targetGroupID: target
+                    matchedFaceCount: match.agreeingFaceCount, targetGroupID: targetByPerson[personID],
+                    alternatives: match.alternatives.map {
+                        KnownPersonSuggestion.Alternative(
+                            personID: $0.personID, personName: $0.personName,
+                            confidence: $0.confidence, targetGroupID: targetByPerson[$0.personID]
+                        )
+                    }
                 ))
             }
         }

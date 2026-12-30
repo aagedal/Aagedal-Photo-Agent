@@ -1188,12 +1188,22 @@ final class FaceRecognitionViewModel {
             knownPersonMatchByGroup = knownPersonMatchByGroup.filter { validGroupIDs.contains($0.key) }
             let groupsByID = Dictionary(groups.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
             knownPersonSuggestions = knownPersonSuggestions.compactMap { suggestion in
-                guard unnamedGroupIDs.contains(suggestion.groupID),
-                      !(groupsByID[suggestion.groupID]?.rejectedKnownPersonIDs ?? []).contains(suggestion.personID)
+                let rejected = groupsByID[suggestion.groupID]?.rejectedKnownPersonIDs ?? []
+                guard unnamedGroupIDs.contains(suggestion.groupID), !rejected.contains(suggestion.personID)
                 else { return nil }
-                guard let target = suggestion.targetGroupID, !validGroupIDs.contains(target) else { return suggestion }
                 var updated = suggestion
-                updated.targetGroupID = nil
+                if let target = suggestion.targetGroupID, !validGroupIDs.contains(target) {
+                    updated.targetGroupID = nil
+                }
+                updated.alternatives = suggestion.alternatives.compactMap { alternative in
+                    guard !rejected.contains(alternative.personID) else { return nil }
+                    guard let target = alternative.targetGroupID, !validGroupIDs.contains(target) else {
+                        return alternative
+                    }
+                    var updatedAlternative = alternative
+                    updatedAlternative.targetGroupID = nil
+                    return updatedAlternative
+                }
                 return updated
             }
             mergeSuggestions.removeAll {
@@ -3323,11 +3333,21 @@ final class FaceRecognitionViewModel {
         }
         nameGroup(suggestion.groupID, name: suggestion.personName, knownPersonID: suggestion.personID)
         knownPersonMatchByGroup[suggestion.groupID] = (personID: suggestion.personID, confidence: suggestion.confidence)
-        // Other groups suggested for the same person now have somewhere to merge into.
+        // Other groups suggested for the same person, also as a runner-up, now have somewhere to
+        // merge into.
         knownPersonSuggestions = knownPersonSuggestions.map { other in
-            guard other.personID == suggestion.personID, other.targetGroupID == nil else { return other }
             var updated = other
-            updated.targetGroupID = suggestion.groupID
+            if other.personID == suggestion.personID, other.targetGroupID == nil {
+                updated.targetGroupID = suggestion.groupID
+            }
+            updated.alternatives = other.alternatives.map { alternative in
+                guard alternative.personID == suggestion.personID, alternative.targetGroupID == nil else {
+                    return alternative
+                }
+                var pointed = alternative
+                pointed.targetGroupID = suggestion.groupID
+                return pointed
+            }
             return updated
         }
         selectGroupForThumbnailReplacement(suggestion.groupID)
@@ -6168,10 +6188,47 @@ extension FaceRecognitionViewModel {
             }
         }
 
-        /// The face whose crop and photo the queue shows.
+        /// The face whose crop and photo the queue shows: for a group, its best face that the
+        /// sharpness filter lets through, so the crop and the photo always show the same face.
         func focusFaceID(in model: FaceRecognitionViewModel) -> UUID? {
             if case .uncertainFace(let faceID, _, _) = kind { return faceID }
-            return model.group(byID: groupID)?.representativeFaceID
+            guard let group = model.group(byID: groupID) else { return nil }
+            return model.faces(in: group)
+                .max { ($0.qualityScore ?? 0) < ($1.qualityScore ?? 0) }?
+                .id ?? group.representativeFaceID
+        }
+
+        /// A quick other answer: someone else the face or group may be.
+        struct Alternative: Equatable {
+            enum Target: Equatable {
+                /// Move the face into this named group.
+                case group(UUID)
+                /// The group is this known person instead.
+                case knownPerson(KnownPersonSuggestion.Alternative)
+            }
+
+            let name: String
+            let target: Target
+        }
+
+        /// The other answers the queue offers next to Yes, best first: the person a face looks
+        /// more like, an unmatched face's second candidate, or the runner-ups for a group.
+        var alternatives: [Alternative] {
+            switch kind {
+            case .uncertainFace(_, _, .closerTo(let name, let groupID)):
+                [Alternative(name: name, target: .group(groupID))]
+            case .uncertainFace(_, _, .couldBe(let candidates)):
+                candidates.dropFirst().map { Alternative(name: $0.name, target: .group($0.groupID)) }
+            case .knownPerson(let suggestion):
+                suggestion.alternatives.map { Alternative(name: $0.personName, target: .knownPerson($0)) }
+            case .uncertainFace(_, _, .weakResemblance), .autoNamed, .possibleMerge:
+                []
+            }
+        }
+
+        /// Whether the question is about one face rather than a whole group.
+        var isAboutOneFace: Bool {
+            if case .uncertainFace = kind { true } else { false }
         }
     }
 
@@ -6193,16 +6250,22 @@ extension FaceRecognitionViewModel {
                                     uniquingKeysWith: { first, _ in first })
         func order(_ groupID: UUID) -> Int { groupOrder[groupID] ?? Int.max }
 
+        // Only groups the sharpness filter shows: a group whose faces are all hidden has nothing
+        // to show in the queue either.
+        func isShown(_ group: FaceGroup) -> Bool {
+            !group.isExcludedFromPersonShown
+                && group.faceIDs.contains { faceLookup[$0].map(isVisibleByQuality) ?? false }
+        }
+
         var items: [FaceReviewItem] = []
-        for group in data.groups where group.isAutoNamedFromKnownPeople && !group.isExcludedFromPersonShown {
-            guard let name = group.name, group.faceIDs.contains(where: { faceLookup[$0].map(isVisibleByQuality) ?? false })
-            else { continue }
+        for group in data.groups where group.isAutoNamedFromKnownPeople && isShown(group) {
+            guard let name = group.name else { continue }
             items.append(FaceReviewItem(kind: .autoNamed(groupID: group.id, name: name)))
         }
         items.sort { order($0.groupID) < order($1.groupID) }
 
         items += knownPersonSuggestions
-            .filter { groupLookup[$0.groupID].map { !$0.isExcludedFromPersonShown } ?? false }
+            .filter { groupLookup[$0.groupID].map(isShown) ?? false }
             .map { FaceReviewItem(kind: .knownPerson($0)) }
 
         let faceItems: [(item: FaceReviewItem, rank: (Int, Int, Float))] = matchDoubts.compactMap { faceID, doubt in
@@ -6221,7 +6284,7 @@ extension FaceRecognitionViewModel {
         if activeLens == .face {
             for suggestion in mergeSuggestions {
                 guard let a = groupLookup[suggestion.group1ID], let b = groupLookup[suggestion.group2ID],
-                      !a.isExcludedFromPersonShown, !b.isExcludedFromPersonShown else { continue }
+                      isShown(a), isShown(b) else { continue }
                 // A named group is the one the other would merge into.
                 let (target, source) = (a.name == nil && b.name != nil) ? (b, a) : (a, b)
                 items.append(FaceReviewItem(kind: .possibleMerge(
@@ -6280,11 +6343,36 @@ extension FaceRecognitionViewModel {
         }
     }
 
-    /// Moves the item's face into another named group (the "looks more like" person, or the
-    /// second candidate for an unmatched face).
-    func moveFaceReviewItem(_ item: FaceReviewItem, toGroup groupID: UUID, name: String) {
-        guard case .uncertainFace(let faceID, _, _) = item.kind else { return }
-        recordingFaceReviewStep("Moved face to \(name)") { moveFaces([faceID], toGroup: groupID) }
+    /// One of the item's other answers: the face moves to that person, or the group is that
+    /// known person instead (named, or merged into the group that already has them).
+    func chooseFaceReviewAlternative(_ alternative: FaceReviewItem.Alternative, for item: FaceReviewItem) {
+        switch (item.kind, alternative.target) {
+        case (.uncertainFace(let faceID, _, _), .group(let groupID)):
+            recordingFaceReviewStep("Moved face to \(alternative.name)") { moveFaces([faceID], toGroup: groupID) }
+        case (.knownPerson(let suggestion), .knownPerson(let other)):
+            recordingFaceReviewStep("Confirmed \(other.personName)") {
+                knownPersonSuggestions.removeAll { $0.id == suggestion.id }
+                acceptKnownPersonSuggestion(suggestion.suggestion(for: other))
+            }
+        default:
+            break
+        }
+    }
+
+    /// "Someone else" for a face: it gets a group of its own, to be named later, and is not
+    /// offered to the people it was compared with again.
+    func newPersonForFaceReviewItem(_ item: FaceReviewItem) {
+        guard case .uncertainFace(let faceID, _, let doubt) = item.kind else { return }
+        let ruledOut: [UUID] = switch doubt {
+        case .couldBe(let candidates): candidates.map(\.groupID)
+        case .closerTo(_, let groupID): [groupID]
+        case .weakResemblance: []
+        }
+        recordingFaceReviewStep("Made a new group for the face") {
+            if !ruledOut.isEmpty { rejectCandidates(ruledOut, forFace: faceID) }
+            // Taking the face out of a shared group also rules that group out.
+            createNewGroup(withFaces: [faceID])
+        }
     }
 
     /// The user says these groups show different people.

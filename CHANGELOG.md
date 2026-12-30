@@ -42,6 +42,10 @@ All notable user-visible changes are documented here. Signed, notarized DMGs are
 - After you set up a match, the jersey review queue selects its first item, instead of keeping an earlier one that the new order moved down the list.
 - The expanded jersey review queue shows the number as a large badge above the player's name, with larger buttons and key hints.
 - The face review queue now looks like the jersey review queue: Yes is the highlighted button with a checkmark, every question shows its explanation and buttons, and the expanded queue uses the same large text and buttons.
+- The face review queue offers other people a face or group looks nearly as much like as quick answers next to Yes (keys 2 and 3), with their Known People pictures.
+- In the face review queue, a face that is someone else gets a group of its own with "New person" (Backspace), ready to be named. "Unmatched" (U) still moves it to Unmatched.
+- The face review queue no longer asks about groups whose faces are all hidden by the sharpness filter, and the zoomed face always matches the face outlined in the photo.
+- Labels on the other numbers in a jersey review photo stay on one line.
 
 ## 3.0.0-rc.2 — 2026-12-28
 

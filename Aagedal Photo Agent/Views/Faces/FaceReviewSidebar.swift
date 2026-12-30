@@ -108,9 +108,10 @@ struct FaceReviewSidebar: View {
                                 onOpenFullScreen: onOpenFullScreen,
                                 onActivate: { focusedID = item.id; keyboardFocused = true },
                                 onAccept: { decide(item, viewModel.acceptFaceReviewItem) },
-                                onReject: { decide(item, viewModel.rejectFaceReviewItem) },
-                                onMove: { groupID, name in
-                                    decide(item) { viewModel.moveFaceReviewItem($0, toGroup: groupID, name: name) }
+                                onDecline: { decide(item, decline) },
+                                onUnmatched: { decide(item, viewModel.rejectFaceReviewItem) },
+                                onAlternative: { alternative in
+                                    decide(item) { viewModel.chooseFaceReviewAlternative(alternative, for: $0) }
                                 }
                             )
                             .id(item.id)
@@ -197,14 +198,15 @@ struct FaceReviewSidebar: View {
     private var legend: some View {
         VStack(spacing: 0) {
             Divider()
-            HStack(spacing: 8) {
+            FlowLayout(spacing: 8) {
                 legendItem("↑↓", "move")
                 legendItem("⏎", "yes")
-                legendItem("⌫", "no")
-                legendItem("2", "other")
+                legendItem("⌫", "no / new person")
+                legendItem("2 3", "others")
+                legendItem("U", "unmatched")
                 legendItem("X", "expand")
-                Spacer()
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 10).padding(.vertical, 6)
         }
     }
@@ -217,6 +219,16 @@ struct FaceReviewSidebar: View {
     }
 
     // MARK: Actions (each moves on to the next item)
+
+    /// The ⌫ answer: a face that isn't this person becomes a new person of its own; a group
+    /// simply keeps its own way.
+    private func decline(_ item: FaceRecognitionViewModel.FaceReviewItem) {
+        if item.isAboutOneFace {
+            viewModel.newPersonForFaceReviewItem(item)
+        } else {
+            viewModel.rejectFaceReviewItem(item)
+        }
+    }
 
     private func decide(_ item: FaceRecognitionViewModel.FaceReviewItem,
                         _ action: (FaceRecognitionViewModel.FaceReviewItem) -> Void) {
@@ -253,7 +265,7 @@ struct FaceReviewSidebar: View {
         case .return: decide(current, viewModel.acceptFaceReviewItem); return .handled
         // The Backspace key sends U+007F, while SwiftUI's `.delete` is U+0008.
         case .delete, .deleteForward, KeyEquivalent("\u{7F}"):
-            decide(current, viewModel.rejectFaceReviewItem); return .handled
+            decide(current, decline); return .handled
         case .space: openFullScreen(current); return .handled
         default: break
         }
@@ -261,10 +273,15 @@ struct FaceReviewSidebar: View {
         case "k": focusedID = items[max(0, index - 1)].id; return .handled
         case "j": focusedID = items[min(items.count - 1, index + 1)].id; return .handled
         case "y", "1": decide(current, viewModel.acceptFaceReviewItem); return .handled
-        case "n": decide(current, viewModel.rejectFaceReviewItem); return .handled
-        case "2":
-            if let other = FaceReviewRow.alternative(for: current) {
-                decide(current) { viewModel.moveFaceReviewItem($0, toGroup: other.groupID, name: other.name) }
+        case "n": decide(current, decline); return .handled
+        case "u":
+            if current.isAboutOneFace { decide(current, viewModel.rejectFaceReviewItem) }
+            return .handled
+        case "2", "3":
+            let alternatives = current.alternatives
+            if let digit = Int(press.characters), alternatives.indices.contains(digit - 2) {
+                let alternative = alternatives[digit - 2]
+                decide(current) { viewModel.chooseFaceReviewAlternative(alternative, for: $0) }
             }
             return .handled
         case "o": openFullScreen(current); return .handled
@@ -285,18 +302,15 @@ private struct FaceReviewRow: View {
     var onOpenFullScreen: ((URL, UUID?) -> Void)?
     var onActivate: () -> Void
     var onAccept: () -> Void
-    var onReject: () -> Void
-    var onMove: (UUID, String) -> Void
+    /// ⌫: a face becomes a new person; a group keeps its own way.
+    var onDecline: () -> Void
+    /// U: a face goes to (or stays in) Unmatched.
+    var onUnmatched: () -> Void
+    var onAlternative: (FaceRecognitionViewModel.FaceReviewItem.Alternative) -> Void
 
-    /// The second choice the "2" key picks: the person a face looks more like, or the second
-    /// candidate for an unmatched face.
-    static func alternative(for item: FaceRecognitionViewModel.FaceReviewItem) -> FaceMatchDoubt.Candidate? {
-        guard case .uncertainFace(_, _, let doubt) = item.kind else { return nil }
-        switch doubt {
-        case .closerTo(let name, let groupID): return .init(name: name, groupID: groupID)
-        case .couldBe(let candidates): return candidates.count > 1 ? candidates[1] : nil
-        case .weakResemblance: return nil
-        }
+    /// Keys 2 and 3 pick the first two other answers.
+    private var alternatives: [FaceRecognitionViewModel.FaceReviewItem.Alternative] {
+        Array(item.alternatives.prefix(2))
     }
 
     private func groupName(_ groupID: UUID) -> String {
@@ -324,9 +338,10 @@ private struct FaceReviewRow: View {
         case .autoNamed:
             "Named automatically from Known People. Confirm it, or say no and the name is removed."
         case .knownPerson(let suggestion):
-            suggestion.targetGroupID == nil
+            (suggestion.targetGroupID == nil
                 ? "Looks like this person in Known People (\(suggestion.matchedFaceCount) of \(suggestion.sampledFaceCount) faces agree)."
-                : "Looks like this person in Known People, who already has a group here. Yes merges the groups."
+                : "Looks like this person in Known People, who already has a group here. Yes merges the groups.")
+                + (suggestion.alternatives.isEmpty ? "" : " Could also be \(Self.list(suggestion.alternatives.map(\.personName))).")
         case .possibleMerge:
             "These groups look alike, but not enough to group them automatically."
         case .uncertainFace(_, _, let doubt):
@@ -338,19 +353,32 @@ private struct FaceReviewRow: View {
         }
     }
 
-    /// Faces on the left: the one in question, or a group's best faces.
+    /// "Kari", "Kari or Per".
+    private static func list(_ names: [String]) -> String {
+        names.count > 1 ? names.dropLast().joined(separator: ", ") + " or " + names.last! : names.first ?? ""
+    }
+
+    /// Faces on the left: the one in question, or a group's best faces, starting with the face
+    /// the photo shows.
     private var subjectFaceIDs: [UUID] {
         switch item.kind {
-        case .uncertainFace(let faceID, _, _): [faceID]
-        default: sampleFaceIDs(item.groupID, excluding: nil)
+        case .uncertainFace(let faceID, _, _):
+            return [faceID]
+        default:
+            let focus = item.focusFaceID(in: viewModel)
+            return (focus.map { [$0] } ?? []) + sampleFaceIDs(item.groupID, excluding: focus, limit: 3)
         }
     }
 
     /// Who the subject is compared with: label and faces.
     private var comparisons: [(label: String, faceIDs: [UUID])] {
         switch item.kind {
-        case .autoNamed, .knownPerson:
+        case .autoNamed:
             return []
+        case .knownPerson(let suggestion):
+            // The group a Yes merges into.
+            guard let target = suggestion.targetGroupID else { return [] }
+            return [("\(groupName(target).capitalizedFirst) in this folder", sampleFaceIDs(target, excluding: nil))]
         case .possibleMerge(_, let other, _):
             return [(groupName(other).capitalizedFirst, sampleFaceIDs(other, excluding: nil))]
         case .uncertainFace(let faceID, let groupID, let doubt):
@@ -364,6 +392,12 @@ private struct FaceReviewRow: View {
                 return candidates.map { ($0.name, sampleFaceIDs($0.groupID, excluding: nil)) }
             }
         }
+    }
+
+    /// Runner-up people for a group, shown with their Known People picture.
+    private var knownPersonAlternatives: [KnownPersonSuggestion.Alternative] {
+        if case .knownPerson(let suggestion) = item.kind { return Array(suggestion.alternatives.prefix(2)) }
+        return []
     }
 
     private var knownPersonID: UUID? {
@@ -485,6 +519,12 @@ private struct FaceReviewRow: View {
                         KnownPersonReviewThumbnail(personID: knownPersonID, size: size * 0.45)
                     }
                 }
+                ForEach(knownPersonAlternatives, id: \.personID) { alternative in
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Or \(alternative.personName)").font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                        KnownPersonReviewThumbnail(personID: alternative.personID, size: size * 0.32)
+                    }
+                }
                 if subjectFaceIDs.count > 1 {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("More from this group").font(.caption2).foregroundStyle(.secondary)
@@ -535,29 +575,40 @@ private struct FaceReviewRow: View {
         }
     }
 
-    private var rejectLabel: String {
+    private var declineLabel: String {
         switch item.kind {
         case .possibleMerge: "Different people"
-        case .uncertainFace(_, _, let doubt):
-            if case .couldBe = doubt { "Neither" } else { "Not this person" }
-        default: "No"
+        case .uncertainFace: "New person"
+        case .autoNamed, .knownPerson: "Someone else"
         }
     }
 
-    /// Yes is the prominent choice, with a checkmark, as Confirm is in the jersey queue. The active
-    /// card shows each action's key, dimmed while the keyboard is elsewhere.
+    private var unmatchedLabel: String {
+        if case .uncertainFace(_, _, .couldBe) = item.kind { return "Leave unmatched" }
+        return "Unmatched"
+    }
+
+    /// Yes is the prominent choice, with a checkmark, as Confirm is in the jersey queue; then the
+    /// other people it may be, then the ways to say no. The buttons wrap in a narrow queue. The
+    /// active card shows each action's key, dimmed while the keyboard is elsewhere.
     private var actions: some View {
-        HStack(spacing: 6) {
+        FlowLayout(spacing: 6) {
             actionButton(acceptLabel, systemImage: "checkmark", key: "⏎", prominent: true, action: onAccept)
-            if let other = Self.alternative(for: item) {
-                actionButton(alternativeLabel(other), systemImage: "arrow.right", key: "2", prominent: false) {
-                    onMove(other.groupID, other.name)
-                }
+            ForEach(Array(alternatives.enumerated()), id: \.offset) { index, alternative in
+                actionButton(alternativeLabel(alternative), systemImage: "arrow.right", key: "\(index + 2)",
+                             prominent: false) { onAlternative(alternative) }
+                    .help(alternativeHelp(alternative))
             }
-            actionButton(rejectLabel, systemImage: "xmark", key: "⌫", prominent: false, action: onReject)
-                .help(rejectHelp)
-            Spacer(minLength: 0)
+            actionButton(declineLabel, systemImage: item.isAboutOneFace ? "person.badge.plus" : "xmark",
+                         key: "⌫", prominent: false, action: onDecline)
+                .help(declineHelp)
+            if item.isAboutOneFace {
+                actionButton(unmatchedLabel, systemImage: "person.fill.questionmark", key: "U",
+                             prominent: false, action: onUnmatched)
+                    .help(unmatchedHelp)
+            }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     @ViewBuilder
@@ -582,33 +633,51 @@ private struct FaceReviewRow: View {
         }
     }
 
-    private func alternativeLabel(_ other: FaceMatchDoubt.Candidate) -> String {
-        if case .uncertainFace(_, _, .closerTo) = item.kind { return "Move to \(other.name)" }
-        return other.name
+    private func alternativeLabel(_ alternative: FaceRecognitionViewModel.FaceReviewItem.Alternative) -> String {
+        if case .uncertainFace(_, _, .closerTo) = item.kind { return "Move to \(alternative.name)" }
+        return alternative.name
     }
 
-    private var rejectHelp: String {
+    private func alternativeHelp(_ alternative: FaceRecognitionViewModel.FaceReviewItem.Alternative) -> String {
+        switch alternative.target {
+        case .group: "Move the face to \(alternative.name)."
+        case .knownPerson(let other):
+            other.targetGroupID == nil
+                ? "Name the group \(alternative.name)."
+                : "\(alternative.name) already has a group here. This merges the groups."
+        }
+    }
+
+    private var declineHelp: String {
         switch item.kind {
-        case .uncertainFace(_, _, .couldBe): "Leave the face unmatched. It won't be suggested for these people again."
-        case .uncertainFace: "Move the face to Unmatched. It won't be put back in this group."
+        case .uncertainFace: "Put the face in a new group of its own, to name later. It won't be offered to these people again."
         case .autoNamed: "Remove the name. This person won't be matched to this group again."
-        case .knownPerson: "This person won't be suggested for this group again."
+        case .knownPerson: "Keep the group unnamed. This person won't be suggested for it again."
         case .possibleMerge: "Keep the groups apart. They won't be suggested together again."
         }
+    }
+
+    private var unmatchedHelp: String {
+        if case .uncertainFace(_, _, .couldBe) = item.kind {
+            return "Leave the face unmatched. It won't be suggested for these people again."
+        }
+        return "Move the face to Unmatched. It won't be put back in this group."
     }
 }
 
 // MARK: - Pieces
 
-/// A face crop from the scan's stored thumbnails.
+/// A face crop from the scan's stored thumbnails, or cut from the photo when the stored one
+/// can't be read.
 private struct FaceReviewThumbnail: View {
     let viewModel: FaceRecognitionViewModel
     let faceID: UUID?
     let size: CGFloat
+    @State private var cropFromPhoto: NSImage?
 
     var body: some View {
         Group {
-            if let faceID, let image = viewModel.thumbnailImage(for: faceID) {
+            if let faceID, let image = viewModel.thumbnailImage(for: faceID) ?? cropFromPhoto {
                 Image(nsImage: image).resizable().scaledToFill()
             } else {
                 Color.primary.opacity(0.06)
@@ -617,6 +686,17 @@ private struct FaceReviewThumbnail: View {
         }
         .frame(width: size, height: size)
         .clipShape(RoundedRectangle(cornerRadius: max(3, size * 0.08)))
+        .task(id: faceID) {
+            cropFromPhoto = nil
+            guard let faceID else { return }
+            // Give the stored thumbnail time to load from disk first.
+            try? await Task.sleep(for: .milliseconds(600))
+            guard !Task.isCancelled, viewModel.thumbnailImage(for: faceID) == nil,
+                  let face = viewModel.face(byID: faceID),
+                  let cg = await NumberCropCache.shared.crop(imageURL: face.imageURL, box: face.faceRect),
+                  !Task.isCancelled else { return }
+            cropFromPhoto = NSImage(cgImage: cg, size: NSSize(width: cg.width, height: cg.height))
+        }
     }
 }
 
