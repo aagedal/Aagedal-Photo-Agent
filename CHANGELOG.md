@@ -44,6 +44,24 @@ All notable user-visible changes are documented here. Signed, notarized DMGs are
 - Correcting a number in the jersey review queue always selects the current number, so you can type the new one straight away.
 - Jersey numbers can be added to a folder whose faces are already scanned, keeping face groups, names and earlier number decisions. Turn on the jersey button and press Scan, or choose "Scan Jerseys Only" from the scan menu.
 - Faces: a small "?" marks faces that only loosely fit their group or look more like another named person, and jersey numbers that were hard to read. Right-click a marked face and choose "This Match Is Right" to clear it.
+- The jersey button is on again when you open a folder that was scanned for jersey numbers, also after restarting the app.
+- After you set up a match, the jersey review queue selects its first item, instead of keeping an earlier one that the new order moved down the list.
+- The expanded jersey review queue shows the number as a large badge above the player's name, with larger buttons and key hints.
+- The face review queue now looks like the jersey review queue: Yes is the highlighted button with a checkmark, every question shows its explanation and buttons, and the expanded queue uses the same large text and buttons.
+- The face review queue offers other people a face or group looks nearly as much like as quick answers next to Yes (keys 2 and 3), with their Known People pictures.
+- In the face review queue, a face that is someone else gets a group of its own with "New person" (Backspace), ready to be named. "Unmatched" (U) still moves it to Unmatched.
+- The face review queue no longer asks about groups whose faces are all hidden by the sharpness filter, and the zoomed face always matches the face outlined in the photo.
+- Labels on the other numbers in a jersey review photo stay on one line.
+- Face management shows the star, colour label and filter menu in the toolbar, and the face and jersey review queues only ask about photos that pass these filters. Rate or label your selects, filter to them, and review just those. A filter icon in the queue's header shows when this is on.
+- The active jersey review card shows which team a number was read for, in the team's kit colour. Click it or press T to switch to the other team's player with the same number. When the other team has nobody with that number, the card says so.
+- Resting the pointer on a face in a face group shows more of the photo around it, such as the hairline and shirt, without opening the photo.
+- Face management's top bar uses icon buttons, so it no longer wraps when the review queue is wide. The face, group and selection counts are in an overlay at the lower left of the groups, as in the browser. The "Merge split groups" button is gone.
+- The face review queue can name a face or group as you answer: press E or click "Name…" and type the name, with the same suggestions as on a group card. A face in an unnamed group stays there and the group gets the name; a name another group already has moves the face there, or merges the group into it; a new name gives the face a group of its own.
+- Moving through the face or jersey review queue scrolls the face groups on the left to the group the question is about, and marks that group with a yellow outline: the group a Yes puts the face in, merges it into or names.
+- While you type a name in the face review queue, the arrow keys move through the name suggestions instead of to the next question.
+- The active card in the face review queue now stays fully in view as you move up and down the queue. Before, it could end up partly scrolled out after growing into its large layout. Cards taller than the queue are shown from the top.
+- Confirming a jersey number also places the face in the face groups. It joins the player's group if there is one; otherwise its unnamed group gets the player's name, and a face in Unmatched or in someone else's group starts a new group named after the player. Undo puts the groups back too.
+- The jersey review queue marks in the face grid where a number will go, with the same yellow outline, and notes what confirming does, such as "→ Nora Mørk" on a group it names. A group that confirming would create shows as a dashed placeholder card where it will appear. A player with no face to group shows as a dashed card in Confirmed players.
 
 ## 3.0.0-rc.2 — 2026-12-28
 

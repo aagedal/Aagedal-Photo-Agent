@@ -206,6 +206,42 @@ private func planar(_ degrees: Double) -> [Float] {
         #expect(withExisting.autoNames.isEmpty)
         #expect(withExisting.suggestions.map(\.targetGroupID) == [existing])
     }
+
+    @Test func nearlyAsCloseRunnerUpsAreKeptAsAlternatives() throws {
+        let ola = person("Ola", [0, 2, 4])
+        let kari = person("Kari", [6, 8, 10])  // nearly as close as Ola
+        let per = person("Per", [40, 42, 44])  // suggestion-worthy on its own, but not close
+        let group = KnownPeopleGroupMatcher.Group(id: UUID(), faceVectors: [planar(3), planar(4), planar(5)])
+        let match = try #require(KnownPeopleGroupMatcher.bestMatches(
+            groups: [group], people: [per, kari, ola], policy: policy
+        )[group.id])
+        #expect(match.personID == ola.id)
+        #expect(match.alternatives.map(\.personID) == [kari.id])
+    }
+
+    @Test func runnerUpsPointAtTheGroupThatAlreadyHasThePerson() throws {
+        let olaID = UUID(), kariID = UUID(), perID = UUID()
+        let kariGroup = UUID(), unsure = UUID(), perGroup = UUID()
+        let kariMatch = KnownPeopleGroupMatcher.Match(
+            groupID: kariGroup, personID: kariID, personName: "Kari", distance: 0.3,
+            sampledFaceCount: 3, agreeingFaceCount: 3, isConfident: true
+        )
+        let unsureMatch = KnownPeopleGroupMatcher.Match(
+            groupID: unsure, personID: olaID, personName: "Ola", distance: 0.6,
+            sampledFaceCount: 3, agreeingFaceCount: 1, isConfident: false,
+            alternatives: [.init(personID: kariID, personName: "Kari", distance: 0.62),
+                           .init(personID: perID, personName: "Per", distance: 0.63)]
+        )
+        let plan = KnownPeopleGroupMatcher.plan(
+            matches: [kariGroup: kariMatch, unsure: unsureMatch], existingGroupByPerson: [perID: perGroup]
+        )
+        #expect(plan.autoNames.map(\.groupID) == [kariGroup])
+        let suggestion = try #require(plan.suggestions.first)
+        #expect(suggestion.groupID == unsure)
+        #expect(suggestion.alternatives.map(\.personName) == ["Kari", "Per"])
+        // Kari was named in the same pass, Per already had a group.
+        #expect(suggestion.alternatives.map(\.targetGroupID) == [kariGroup, perGroup])
+    }
 }
 
 @Suite struct FaceClusteringRulesTests {
@@ -346,10 +382,10 @@ private func planar(_ degrees: Double) -> [Float] {
 @Suite struct FaceReviewQueueTests {
     private let folder = URL(fileURLWithPath: "/synthetic-face-review")
 
-    private func face(_ degrees: Double, photo: String, groupID: UUID) -> DetectedFace {
+    private func face(_ degrees: Double, photo: String, groupID: UUID, quality: Float = 0.9) -> DetectedFace {
         DetectedFace(id: UUID(), imageURL: folder.appendingPathComponent("\(photo).jpg"), faceRect: .zero,
                      featurePrintData: EmbeddingCodec.encode(planar(degrees)), groupID: groupID,
-                     detectedAt: .now, qualityScore: 0.9, captureQuality: 0.9)
+                     detectedAt: .now, qualityScore: quality, captureQuality: quality)
     }
 
     private func model(groups: [FaceGroup], faces: [DetectedFace]) -> FaceRecognitionViewModel {
@@ -432,5 +468,230 @@ private func planar(_ degrees: Double) -> [Float] {
         #expect(model.group(byID: otherID) == nil)
         #expect(Set(model.group(byID: olaGroupID)?.faceIDs ?? []) == [a.id, b.id])
         #expect(model.knownPersonSuggestions.isEmpty)
+    }
+
+    @Test func aRunnerUpNamesTheGroupInstead() throws {
+        let groupID = UUID(), olaID = UUID(), kariID = UUID()
+        let f = face(0, photo: "a", groupID: groupID)
+        let group = FaceGroup(id: groupID, name: nil, representativeFaceID: f.id, faceIDs: [f.id], userCreated: true)
+        let model = model(groups: [group], faces: [f])
+        model.knownPersonSuggestions = [KnownPersonSuggestion(
+            groupID: groupID, personID: olaID, personName: "Ola", confidence: 0.4,
+            sampledFaceCount: 1, matchedFaceCount: 1,
+            alternatives: [.init(personID: kariID, personName: "Kari", confidence: 0.38)]
+        )]
+        let item = try #require(model.faceReviewItems.first)
+        let alternative = try #require(item.alternatives.first)
+        #expect(alternative.name == "Kari")
+
+        model.chooseFaceReviewAlternative(alternative, for: item)
+        #expect(model.group(byID: groupID)?.name == "Kari")
+        #expect(model.group(byID: groupID)?.knownPersonID == kariID)
+        #expect(model.faceReviewItems.isEmpty)
+
+        model.undoLastFaceReviewStep()
+        #expect(model.group(byID: groupID)?.name == nil)
+        #expect(model.faceReviewItems.first?.alternatives.map(\.name) == ["Kari"])
+    }
+
+    @Test func aFaceThatIsSomeoneElseGetsAGroupOfItsOwn() throws {
+        let noraID = UUID(), kariID = UUID()
+        let a = face(0, photo: "a", groupID: noraID), b = face(5, photo: "b", groupID: noraID)
+        let stray = face(50, photo: "c", groupID: noraID)
+        let k = face(55, photo: "d", groupID: kariID)
+        let groups = [
+            FaceGroup(id: noraID, name: "Nora", representativeFaceID: a.id, faceIDs: [a.id, b.id, stray.id]),
+            FaceGroup(id: kariID, name: "Kari", representativeFaceID: k.id, faceIDs: [k.id]),
+        ]
+        let model = model(groups: groups, faces: [a, b, stray, k])
+        let item = FaceRecognitionViewModel.FaceReviewItem(kind: .uncertainFace(
+            faceID: stray.id, groupID: noraID, doubt: .closerTo(name: "Kari", groupID: kariID)
+        ))
+
+        model.newPersonForFaceReviewItem(item)
+        let moved = try #require(model.face(byID: stray.id))
+        let newGroup = try #require(moved.groupID.flatMap { model.group(byID: $0) })
+        #expect(newGroup.id != noraID && newGroup.id != kariID)
+        #expect(newGroup.faceIDs == [stray.id])
+        #expect(newGroup.name == nil)
+        #expect(newGroup.userCreated == true)
+        // Neither Nora nor Kari is offered for it again.
+        #expect(moved.hasRejected(noraID))
+        #expect(moved.hasRejected(kariID))
+
+        model.undoLastFaceReviewStep()
+        #expect(model.face(byID: stray.id)?.groupID == noraID)
+    }
+
+    @Test func groupsWhoseFacesAreAllTooBlurryAreNotAsked() throws {
+        let sharpID = UUID(), blurryID = UUID(), personID = UUID()
+        let sharpBest = face(0, photo: "a", groupID: sharpID, quality: 0.6)
+        let sharpOther = face(2, photo: "b", groupID: sharpID, quality: 0.3)
+        let blurry = face(5, photo: "c", groupID: blurryID, quality: 0.01)
+        let groups = [
+            FaceGroup(id: sharpID, name: nil, representativeFaceID: sharpOther.id,
+                      faceIDs: [sharpOther.id, sharpBest.id], userCreated: true),
+            FaceGroup(id: blurryID, name: nil, representativeFaceID: blurry.id, faceIDs: [blurry.id], userCreated: true),
+        ]
+        let model = model(groups: groups, faces: [sharpBest, sharpOther, blurry])
+        model.displayQualityThreshold = 0.15
+        func suggestion(_ groupID: UUID) -> KnownPersonSuggestion {
+            KnownPersonSuggestion(groupID: groupID, personID: personID, personName: "Ola", confidence: 0.4,
+                                  sampledFaceCount: 1, matchedFaceCount: 1)
+        }
+        model.knownPersonSuggestions = [suggestion(sharpID), suggestion(blurryID)]
+
+        let items = model.faceReviewItems
+        #expect(items.map(\.groupID) == [sharpID])
+        // The crop and the photo show the group's best face, not the stored representative.
+        #expect(items.first?.focusFaceID(in: model) == sharpBest.id)
+    }
+
+    @Test func theBrowsersFiltersLimitTheQueueToTheirPhotos() throws {
+        let aID = UUID(), bID = UUID(), personID = UUID()
+        let sharp = face(0, photo: "a1", groupID: aID, quality: 0.8)
+        let select = face(1, photo: "a2", groupID: aID, quality: 0.4)
+        let other = face(40, photo: "b1", groupID: bID)
+        let groups = [
+            FaceGroup(id: aID, name: nil, representativeFaceID: sharp.id, faceIDs: [sharp.id, select.id], userCreated: true),
+            FaceGroup(id: bID, name: nil, representativeFaceID: other.id, faceIDs: [other.id], userCreated: true),
+        ]
+        let model = model(groups: groups, faces: [sharp, select, other])
+        model.displayQualityThreshold = 0.15
+        model.knownPersonSuggestions = [aID, bID].map {
+            KnownPersonSuggestion(groupID: $0, personID: personID, personName: "Ola", confidence: 0.4,
+                                  sampledFaceCount: 1, matchedFaceCount: 1)
+        }
+        #expect(model.faceReviewItems.count == 2)
+
+        // Only a2 passes the browser's filters, such as a star rating given to the selects.
+        model.setReviewPhotoScope([folder.appendingPathComponent("a2.jpg")])
+        let items = model.faceReviewItems
+        #expect(items.map(\.groupID) == [aID])
+        #expect(model.allFaceReviewItems.count == 2)
+        // The queue shows the face in the selected photo, though another face is sharper.
+        #expect(items.first?.focusFaceID(in: model) == select.id)
+
+        model.setReviewPhotoScope(nil)
+        #expect(model.faceReviewItems.count == 2)
+        #expect(model.faceReviewItems.first { $0.groupID == aID }?.focusFaceID(in: model) == sharp.id)
+    }
+
+    @Test func namingAFaceInAnUnnamedGroupKeepsItThereAndNamesTheGroup() throws {
+        let groupID = UUID()
+        let a = face(0, photo: "a", groupID: groupID), b = face(5, photo: "b", groupID: groupID)
+        let loose = face(30, photo: "c", groupID: groupID)
+        let group = FaceGroup(id: groupID, name: nil, representativeFaceID: a.id, faceIDs: [a.id, b.id, loose.id])
+        let model = model(groups: [group], faces: [a, b, loose])
+        let item = FaceRecognitionViewModel.FaceReviewItem(kind: .uncertainFace(
+            faceID: loose.id, groupID: groupID, doubt: .weakResemblance
+        ))
+        #expect(model.faceReviewNaming(for: item) == .nameGroup)
+
+        model.nameFaceReviewItem(item, name: "  Nora ")
+        #expect(model.group(byID: groupID)?.name == "Nora")
+        #expect(model.face(byID: loose.id)?.confirmedGroupID == groupID)
+        #expect(model.lastFaceReviewStep?.summary == "Named Nora")
+
+        // One step: the name and the confirmation go together.
+        model.undoLastFaceReviewStep()
+        #expect(model.group(byID: groupID)?.name == nil)
+        #expect(model.face(byID: loose.id)?.confirmedGroupID == nil)
+    }
+
+    @Test func aNameAnotherGroupHasMovesTheFaceThereAndANewNameGetsAGroup() throws {
+        let noraID = UUID(), loneID = UUID(), otherLoneID = UUID()
+        let n = face(0, photo: "a", groupID: noraID)
+        let lone = face(5, photo: "b", groupID: loneID), otherLone = face(60, photo: "c", groupID: otherLoneID)
+        let groups = [
+            FaceGroup(id: noraID, name: "Nora", representativeFaceID: n.id, faceIDs: [n.id]),
+            FaceGroup(id: loneID, name: nil, representativeFaceID: lone.id, faceIDs: [lone.id]),
+            FaceGroup(id: otherLoneID, name: nil, representativeFaceID: otherLone.id, faceIDs: [otherLone.id]),
+        ]
+        let model = model(groups: groups, faces: [n, lone, otherLone])
+        func unmatched(_ face: DetectedFace, _ groupID: UUID) -> FaceRecognitionViewModel.FaceReviewItem {
+            .init(kind: .uncertainFace(faceID: face.id, groupID: groupID,
+                                       doubt: .couldBe([.init(name: "Nora", groupID: noraID)])))
+        }
+        #expect(model.faceReviewNaming(for: unmatched(lone, loneID)) == .nameFace)
+
+        // Typed in another case, the name still means the group that has it.
+        model.nameFaceReviewItem(unmatched(lone, loneID), name: "nora")
+        #expect(model.face(byID: lone.id)?.groupID == noraID)
+        #expect(model.group(byID: noraID)?.name == "Nora")
+
+        model.nameFaceReviewItem(unmatched(otherLone, otherLoneID), name: "Kari")
+        let kari = try #require(model.face(byID: otherLone.id)?.groupID.flatMap { model.group(byID: $0) })
+        #expect(kari.name == "Kari")
+        #expect(kari.faceIDs == [otherLone.id])
+        #expect(kari.userCreated == true)
+        // Nora isn't offered for it again.
+        #expect(model.face(byID: otherLone.id)?.hasRejected(noraID) == true)
+    }
+
+    @Test func anotherNameForASuggestedPersonRejectsTheSuggestion() throws {
+        let groupID = UUID(), olaID = UUID()
+        let f = face(0, photo: "a", groupID: groupID)
+        let group = FaceGroup(id: groupID, name: nil, representativeFaceID: f.id, faceIDs: [f.id], userCreated: true)
+        let model = model(groups: [group], faces: [f])
+        model.knownPersonSuggestions = [KnownPersonSuggestion(
+            groupID: groupID, personID: olaID, personName: "Ola", confidence: 0.4,
+            sampledFaceCount: 1, matchedFaceCount: 1
+        )]
+        let item = try #require(model.faceReviewItems.first)
+        #expect(model.faceReviewNaming(for: item) == .otherName)
+
+        model.nameFaceReviewItem(item, name: "Per")
+        let named = try #require(model.group(byID: groupID))
+        #expect(named.name == "Per")
+        #expect(named.knownPersonID == nil)
+        #expect(named.rejectedKnownPersonIDs == [olaID])
+        #expect(model.faceReviewItems.isEmpty)
+
+        // Typing the suggested name is the same as Yes.
+        model.undoLastFaceReviewStep()
+        model.nameFaceReviewItem(try #require(model.faceReviewItems.first), name: "ola")
+        #expect(model.group(byID: groupID)?.name == "Ola")
+        #expect(model.group(byID: groupID)?.knownPersonID == olaID)
+    }
+
+    @Test func theGridMarksTheGroupTheAnswerPointsTo() {
+        typealias Item = FaceRecognitionViewModel.FaceReviewItem
+        let faceID = UUID(), ownID = UUID(), noraID = UUID(), kariID = UUID(), personID = UUID()
+        // A face that may not belong stays in its own group with a Yes.
+        #expect(Item(kind: .uncertainFace(faceID: faceID, groupID: ownID, doubt: .weakResemblance)).targetGroupID == ownID)
+        #expect(Item(kind: .uncertainFace(faceID: faceID, groupID: ownID,
+                                          doubt: .closerTo(name: "Kari", groupID: kariID))).targetGroupID == ownID)
+        // An unmatched face goes to its best candidate.
+        #expect(Item(kind: .uncertainFace(faceID: faceID, groupID: ownID, doubt: .couldBe([
+            .init(name: "Nora", groupID: noraID), .init(name: "Kari", groupID: kariID),
+        ]))).targetGroupID == noraID)
+        // A group merges into the group that has the person, or is named itself.
+        let suggestion = KnownPersonSuggestion(groupID: ownID, personID: personID, personName: "Nora", confidence: 0.6,
+                                               sampledFaceCount: 1, matchedFaceCount: 1, targetGroupID: noraID)
+        #expect(Item(kind: .knownPerson(suggestion)).targetGroupID == noraID)
+        #expect(Item(kind: .autoNamed(groupID: ownID, name: "Nora")).targetGroupID == ownID)
+        #expect(Item(kind: .possibleMerge(groupID: ownID, otherGroupID: noraID, similarity: 0.5)).targetGroupID == noraID)
+    }
+
+    @Test func twoUnnamedGroupsCanBeMergedAndNamedAtOnce() throws {
+        let aID = UUID(), bID = UUID(), namedID = UUID()
+        let a = face(0, photo: "a", groupID: aID), b = face(5, photo: "b", groupID: bID)
+        let n = face(40, photo: "c", groupID: namedID)
+        let groups = [
+            FaceGroup(id: aID, name: nil, representativeFaceID: a.id, faceIDs: [a.id], userCreated: true),
+            FaceGroup(id: bID, name: nil, representativeFaceID: b.id, faceIDs: [b.id], userCreated: true),
+            FaceGroup(id: namedID, name: "Nora", representativeFaceID: n.id, faceIDs: [n.id]),
+        ]
+        let model = model(groups: groups, faces: [a, b, n])
+        let unnamedPair = FaceRecognitionViewModel.FaceReviewItem(kind: .possibleMerge(groupID: aID, otherGroupID: bID, similarity: 0.5))
+        let withNamed = FaceRecognitionViewModel.FaceReviewItem(kind: .possibleMerge(groupID: aID, otherGroupID: namedID, similarity: 0.5))
+        #expect(model.faceReviewNaming(for: unnamedPair) == .mergeAndName)
+        #expect(model.faceReviewNaming(for: withNamed) == .otherName)
+
+        model.nameFaceReviewItem(unnamedPair, name: "Kari")
+        #expect(model.group(byID: aID) == nil)
+        #expect(model.group(byID: bID)?.name == "Kari")
+        #expect(Set(model.group(byID: bID)?.faceIDs ?? []) == [a.id, b.id])
     }
 }

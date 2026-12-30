@@ -13,6 +13,9 @@ final class FaceGroupNameTextField: NSTextField, NSTextFieldDelegate {
     var dimmedNormalizedNames: Set<String> = []
     var onCommit: ((String) -> Void)?
     var onCancel: (() -> Void)?
+    /// Whether leaving the field (clicking elsewhere) saves the text, as on a group card, or
+    /// cancels, where a half-typed name would answer a question.
+    var commitsOnEndEditing = true
     private(set) var visibleSuggestions: [ApprovedListSuggestion] = []
     private(set) var highlightedIndex: Int?
     private var suggestionPanel: NameSuggestionPanel?
@@ -161,7 +164,11 @@ final class FaceGroupNameTextField: NSTextField, NSTextFieldDelegate {
     func controlTextDidEndEditing(_ notification: Notification) {
         stopObservingCandidates()
         dismissSuggestions()
-        onCommit?(stringValue)
+        if commitsOnEndEditing {
+            onCommit?(stringValue)
+        } else {
+            onCancel?()
+        }
     }
 
     func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {

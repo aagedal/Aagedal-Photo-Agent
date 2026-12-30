@@ -138,6 +138,9 @@ final class BrowserViewModel {
     /// Monotonically incremented whenever `visibleImages` membership or ordering changes,
     /// allowing `CollectionViewGridController` to detect in-place metadata updates in O(1).
     @ObservationIgnored private(set) var visibleOrderVersion: UInt64 = 0
+    /// The same count, observed: for views that follow which photos the filters show, such as
+    /// the face review queues. Read it only where a change should re-render.
+    private(set) var visibleMembershipVersion: UInt64 = 0
     /// The row the full-screen viewer shows, published only when that row changes so
     /// edits to other rows don't re-evaluate the viewer. Kept current only while
     /// `isFullScreen` (re-synced on entry).
@@ -1111,6 +1114,7 @@ final class BrowserViewModel {
         }()
         if orderChanged {
             visibleOrderVersion &+= 1
+            visibleMembershipVersion &+= 1
         }
         visibleImages = filtered
         if visibleImageCount != filtered.count {

@@ -446,6 +446,25 @@ nonisolated struct KnownPersonSuggestion: Identifiable, Equatable {
     /// The group in this folder that already carries this person, if any. Accepting the
     /// suggestion merges into it; otherwise accepting names the suggested group.
     var targetGroupID: UUID? = nil
+    /// Other people the group is nearly as close to, best first.
+    var alternatives: [Alternative] = []
+
+    /// A runner-up person for the group, with the group that already carries them, if any.
+    struct Alternative: Equatable {
+        let personID: UUID
+        let personName: String
+        let confidence: Float
+        var targetGroupID: UUID? = nil
+    }
+
+    /// The same question about one of the runner-ups.
+    func suggestion(for alternative: Alternative) -> KnownPersonSuggestion {
+        KnownPersonSuggestion(
+            groupID: groupID, personID: alternative.personID, personName: alternative.personName,
+            confidence: alternative.confidence, sampledFaceCount: sampledFaceCount,
+            matchedFaceCount: 0, targetGroupID: alternative.targetGroupID
+        )
+    }
 }
 
 nonisolated struct FolderFaceData: Codable {

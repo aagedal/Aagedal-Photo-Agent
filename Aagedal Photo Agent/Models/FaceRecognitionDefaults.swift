@@ -77,6 +77,10 @@ nonisolated enum FaceRecognitionDefaults {
     /// because the user decides.
     static let knownPeopleSuggestionThreshold: Float = 0.74
 
+    /// A runner-up person within this distance of a group's best match is offered next to it in
+    /// the review queue ("Is this Ola?" with "Kari" as a quick other answer).
+    static let knownPeopleAlternativeMargin: Float = 0.06
+
     /// Most photos one "Add to Known People" adds to a person. The new photos that differ most
     /// from the gallery (and from each other) are kept, so a big group doesn't flood the
     /// gallery with near-duplicates that make chance matches with strangers more likely.

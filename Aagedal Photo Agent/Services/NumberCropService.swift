@@ -179,6 +179,29 @@ actor NumberCropCache {
         return decoded
     }
 
+    /// A face with its surroundings: some hair above, the shoulders and shirt below.
+    struct FaceContextCrop: Sendable {
+        let image: CGImage
+        /// Where the face sits in `image`, normalised with the origin at the top left.
+        let faceBox: CGRect
+    }
+
+    /// The area around a face (Vision rect, origin bottom left), for comparing hairlines and
+    /// clothes when the face crop alone isn't enough.
+    func faceContext(imageURL: URL, faceRect: CGRect) -> FaceContextCrop? {
+        guard faceRect.width > 0, faceRect.height > 0, let source = cachedSource(for: imageURL) else { return nil }
+        let w = faceRect.width, h = faceRect.height
+        // Vision's y grows upward: a little above the face, more below it for the shirt.
+        let wanted = CGRect(x: faceRect.midX - w * 1.6, y: faceRect.minY - h * 2.4, width: w * 3.2, height: h * 4.2)
+        let box = wanted.intersection(CGRect(x: 0, y: 0, width: 1, height: 1))
+        guard !box.isNull, box.width > 0, box.height > 0,
+              let image = NumberCropService.crop(image: source, box: box, paddingFraction: 0) else { return nil }
+        let faceBox = CGRect(x: (faceRect.minX - box.minX) / box.width,
+                             y: (box.maxY - faceRect.maxY) / box.height,
+                             width: w / box.width, height: h / box.height)
+        return FaceContextCrop(image: image, faceBox: faceBox)
+    }
+
     func crop(imageURL: URL, box: CGRect) -> CGImage? {
         let cropKey = key(url: imageURL, box: box) as NSString
         if let hit = crops.object(forKey: cropKey) { return hit.image }

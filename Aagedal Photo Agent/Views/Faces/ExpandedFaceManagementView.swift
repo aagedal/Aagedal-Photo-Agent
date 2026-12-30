@@ -46,6 +46,57 @@ final class FaceSelectionState {
 
     /// Set by the face bar when in expanded mode to scroll to a group.
     var scrollToGroupID: UUID?
+    /// The group a review queue's question is about, which the grid scrolls into view without
+    /// selecting anything or taking the keyboard.
+    private(set) var revealGroupID: UUID?
+    /// Bumped on every request, so asking for the same group again still scrolls back to it.
+    private(set) var revealRequestToken: Int = 0
+
+    func revealGroup(_ groupID: UUID) {
+        revealGroupID = groupID
+        revealRequestToken &+= 1
+    }
+
+    /// Where the open review question points, which the grid marks: the group a Yes puts the face
+    /// in, merges into or names, or a group or player a Yes would create. Nil while no queue is open.
+    enum ReviewTarget: Equatable {
+        /// An existing group, with a short note on what a Yes does to it ("→ Nora Mørk").
+        case group(UUID, note: String? = nil)
+        /// A new group for the face, shown as a placeholder card where it will appear.
+        case newGroup(name: String, faceID: UUID)
+        /// A new confirmed player without a face group, shown in Confirmed players.
+        case newPlayer(name: String)
+    }
+
+    var reviewTarget: ReviewTarget?
+
+    /// The placeholder card's place in the grid's list of groups.
+    static let newGroupCardID = UUID(uuidString: "00000000-0000-0000-0000-000000000002")!
+
+    var reviewTargetGroupID: UUID? {
+        if case .group(let id, _) = reviewTarget { id } else { nil }
+    }
+
+    var reviewTargetNote: String? {
+        if case .group(_, let note) = reviewTarget { note } else { nil }
+    }
+
+    var reviewNewGroup: (name: String, faceID: UUID)? {
+        if case .newGroup(let name, let faceID) = reviewTarget { (name, faceID) } else { nil }
+    }
+
+    var reviewNewPlayerName: String? {
+        if case .newPlayer(let name) = reviewTarget { name } else { nil }
+    }
+
+    /// The card the grid scrolls to for the target.
+    var reviewTargetCardID: UUID? {
+        switch reviewTarget {
+        case .group(let id, _): id
+        case .newGroup: Self.newGroupCardID
+        case .newPlayer, nil: nil
+        }
+    }
     /// Incremented when returning from full-screen preview so the face grid reclaims Spacebar focus.
     private(set) var focusRequestToken: Int = 0
     /// The same for the jersey review queue.
@@ -70,6 +121,7 @@ final class FaceSelectionState {
     func queueDidClose() {
         keyboardAreaDidChange(.queue, isActive: false)
         lastKeyboardArea = .faces
+        reviewTarget = nil
     }
 
     /// Hands the keyboard to `area`, or back to the one that had it last.
@@ -208,6 +260,7 @@ struct ExpandedFaceManagementView: View {
                     } else if viewModel.activeLens == .sports {
                         SportsAssistStrip(
                             viewModel: viewModel, folderURL: folderURL, showMatchSetup: $showMatchSetup,
+                            newPlayerName: selectionState.reviewNewPlayerName,
                             onOpenFullScreen: onOpenFullScreen,
                             onMatchSetupClosed: {
                                 selectionState.requestKeyboardFocus(viewModel.sportsReviewItems.isEmpty ? .faces : .queue)
@@ -239,10 +292,12 @@ struct ExpandedFaceManagementView: View {
                             .font(.caption.monospacedDigit())
                             .foregroundStyle(.secondary)
                             .frame(width: 30, alignment: .trailing)
-                        Spacer()
-                        Text("Double-click or press Space to preview a face")
+                        Spacer(minLength: 8)
+                        Text("Hover a face for more of the photo · double-click or Space to open it")
                             .font(.caption2)
                             .foregroundStyle(.tertiary)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
                     }
                     .padding(.horizontal, 12)
                     .padding(.vertical, 6)
@@ -270,6 +325,7 @@ struct ExpandedFaceManagementView: View {
                         ),
                         isResizing: sidebarResizing
                     )
+                    .overlay(alignment: .bottomLeading) { countOverlay }
                 } else {
                     // Expression: appearance-based collections, separate from the people
                     // grouping. Select faces and label the underlying photos.
@@ -299,6 +355,7 @@ struct ExpandedFaceManagementView: View {
                 // wrong group, and groups that may be one person — one question at a time.
                 FaceReviewSidebar(viewModel: viewModel,
                                   selectionState: selectionState,
+                                  settingsViewModel: settingsViewModel,
                                   onOpenFullScreen: onOpenFullScreen,
                                   acceptsUndoShortcut: !isFullScreenOpen && !editingPausedForScan,
                                   onResizingChanged: { sidebarResizing = $0 })
@@ -644,10 +701,9 @@ struct ExpandedFaceManagementView: View {
                 } label: {
                     Label("New Group", systemImage: "plus")
                 }
+                .labelStyle(.iconOnly)
+                .help("New group from the selected faces")
                 .disabled(selectionState.selectedFaceIDs.isEmpty)
-
-                Divider()
-                    .frame(height: 16)
 
                 Menu {
                     ForEach(FaceGroupSortMode.allCases, id: \.self) { mode in
@@ -665,29 +721,20 @@ struct ExpandedFaceManagementView: View {
                     }
                 } label: {
                     Label("Sort", systemImage: "arrow.up.arrow.down")
+                        .labelStyle(.iconOnly)
                 }
                 .menuStyle(.borderlessButton)
                 .fixedSize()
-
-                Divider()
-                    .frame(height: 16)
+                .help("Sort groups (\(viewModel.sortMode.rawValue))")
             }
 
-            if let faceData = viewModel.faceData {
-                // Sports shows the Face lens's own groups, so it has no stored grouping to count.
-                let groupCount = faceData.groups(for: viewModel.activeLens == .sports ? .face : viewModel.activeLens).count
-                Text("\(faceData.faces.count) faces in \(groupCount) groups")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-
-            Spacer()
-
-            SelectionInfoView(
+            SelectionActionsView(
                 selectionState: selectionState,
                 viewModel: viewModel,
                 onOpenFullScreen: onOpenFullScreen
             )
+
+            Spacer(minLength: 8)
 
             Menu {
                 Button("Rescan Faces (Force Full)") {
@@ -711,9 +758,11 @@ struct ExpandedFaceManagementView: View {
                 .disabled(viewModel.isScanning)
             } label: {
                 Label("More", systemImage: "ellipsis.circle")
+                    .labelStyle(.iconOnly)
             }
             .menuStyle(.borderlessButton)
             .fixedSize()
+            .help("Rescan, scan jerseys, or delete face data")
             .disabled(folderURL == nil)
 
             Button {
@@ -721,10 +770,41 @@ struct ExpandedFaceManagementView: View {
             } label: {
                 Label("Close", systemImage: "xmark")
             }
+            .labelStyle(.iconOnly)
+            .help("Close face management")
         }
         .padding(.horizontal)
         .padding(.vertical, 8)
         .background(.bar)
+    }
+
+    /// Counts over the lower left of the groups, like the image count in the browser.
+    @ViewBuilder
+    private var countOverlay: some View {
+        if let faceData = viewModel.faceData {
+            // Sports shows the Face lens's own groups, so it has no stored grouping to count.
+            let groupCount = faceData.groups(for: viewModel.activeLens == .sports ? .face : viewModel.activeLens).count
+            let selectedFaces = selectionState.selectedFaceIDs.count
+            let selectedNumber = selectionState.selectedNumberID.flatMap { id in
+                faceData.numberDetections?.first { $0.id == id }
+            }
+            HStack(spacing: 8) {
+                Text("\(faceData.faces.count) faces in \(groupCount) groups")
+                if let selectedNumber {
+                    Text("Jersey #\(selectedNumber.number) selected")
+                } else if selectedFaces > 0 {
+                    Text("\(selectedFaces) face\(selectedFaces == 1 ? "" : "s") selected")
+                }
+            }
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .lineLimit(1)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 6))
+            .padding(10)
+            .allowsHitTesting(false)
+        }
     }
 }
 
@@ -781,6 +861,8 @@ struct SportsAssistStrip: View {
     @Bindable var viewModel: FaceRecognitionViewModel
     let folderURL: URL?
     @Binding var showMatchSetup: Bool
+    /// The player confirming the jersey queue's number would add, when they have no face group.
+    var newPlayerName: String? = nil
     var onOpenFullScreen: ((URL, UUID?) -> Void)?
     var onMatchSetupClosed: () -> Void = {}
 
@@ -804,15 +886,9 @@ struct SportsAssistStrip: View {
                 Text(FaceLens.sports.caption)
                     .font(.caption)
                     .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
                 Spacer()
-                let mergeCount = viewModel.jerseyMergeCandidateCount
-                if mergeCount > 0 {
-                    Button("Merge \(mergeCount) split group\(mergeCount == 1 ? "" : "s")") {
-                        viewModel.lastJerseyMergeCount = viewModel.applyJerseyNumberMerges()
-                    }
-                    .controlSize(.small)
-                    .help("The same player was split into separate face groups that share one jersey number and kit colour — merge them into one group.")
-                }
             }
 
             // Match setup → number-to-player-name resolution.
@@ -821,6 +897,8 @@ struct SportsAssistStrip: View {
                     Text(matchLabel(roster))
                         .font(.caption.weight(.medium))
                         .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
                     Button("Resolve Names") {
                         viewModel.runSportsResolution()
                     }
@@ -845,7 +923,7 @@ struct SportsAssistStrip: View {
 
             // Confirmed players — the names that Apply will write.
             let cards = viewModel.confirmedPlayerCards
-            if !cards.isEmpty {
+            if !cards.isEmpty || newPlayerName != nil {
                 Divider()
                 HStack(spacing: 6) {
                     Image(systemName: "checkmark.seal")
@@ -859,6 +937,8 @@ struct SportsAssistStrip: View {
                 }
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
+                        // Where the jersey queue's number goes when its player has no face group.
+                        if let newPlayerName { NewPlayerPlaceholderCard(name: newPlayerName) }
                         ForEach(cards) { card in
                             SportsPlayerCardView(card: card, viewModel: viewModel, onOpenFullScreen: onOpenFullScreen)
                         }
@@ -881,6 +961,29 @@ struct SportsAssistStrip: View {
 }
 
 // MARK: - Sports player card
+
+/// The player confirming the queue's number would add: a dashed card in the queue's yellow.
+private struct NewPlayerPlaceholderCard: View {
+    let name: String
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "plus")
+                .font(.body.weight(.semibold))
+                .foregroundStyle(.yellow)
+                .frame(width: 40, height: 40)
+                .background(Color.yellow.opacity(0.12), in: RoundedRectangle(cornerRadius: 6))
+            VStack(alignment: .leading, spacing: 2) {
+                Text(name).font(.caption.weight(.medium)).lineLimit(1)
+                Text("New player").font(.caption2).foregroundStyle(.secondary)
+            }
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 6)
+        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color.yellow, style: StrokeStyle(lineWidth: 2, dash: [5, 3])))
+        .help("Confirming the number adds \(name) here. There is no face to give a group.")
+    }
+}
 
 /// One confirmed player: face thumbnail (when a face is linked) badged with the jersey number in
 /// the team colour. Right-click to remove the player (rejects their number claims).
@@ -957,10 +1060,31 @@ private struct SportsReviewSidebar: View {
     @State private var editingNumberForID: UUID?
     @State private var editingNumberInitialText: String?
     @State private var cursorPushed = false
+    /// Set when the match's teams change: the queue re-sorts (matched numbers first), and maybe
+    /// again once names resolve, so the top item stays selected until the user clicks or types.
+    @State private var followsTopAfterMatchSetup = false
     @FocusState private var keyboardFocused: Bool
 
     private let minWidth: Double = 280
     private let maxWidth: Double = 540
+
+    /// What the queue's order depends on in the match setup: the teams, their sheets, and sides.
+    private struct MatchSetupKey: Equatable {
+        let homeTeamID: UUID?
+        let awayTeamID: UUID?
+        let homeUpdated: Date?
+        let awayUpdated: Date?
+        let flipped: Bool
+    }
+
+    private var matchSetupKey: MatchSetupKey {
+        let roster = viewModel.matchRoster
+        return MatchSetupKey(
+            homeTeamID: roster?.homeTeamID, awayTeamID: roster?.awayTeamID,
+            homeUpdated: roster?.homeTeamSnapshot?.updatedAt, awayUpdated: roster?.awayTeamSnapshot?.updatedAt,
+            flipped: roster?.clusterFlipped ?? false
+        )
+    }
 
     private var isScanning: Bool { viewModel.isScanningCurrentFolderWithJerseys }
 
@@ -972,9 +1096,14 @@ private struct SportsReviewSidebar: View {
     var body: some View {
         let groups = viewModel.sportsReviewPhotoGroups
         let review = groups.flatMap(\.items)
+        let hiddenByFilter = viewModel.reviewPhotoScope == nil
+            ? 0 : viewModel.allSportsReviewPhotoGroups.reduce(0) { $0 + $1.items.count } - review.count
         let lastStep = viewModel.lastReviewStep
-        // Stays open after the last item, so that decision can still be checked and undone.
-        if !review.isEmpty || lastStep != nil || needsMatch || isScanning {
+        // Where confirming the focused number puts it, marked in the grid.
+        let reviewTarget = reviewTarget(for: review.first { $0.id == focusedID })
+        // Stays open after the last item, so that decision can still be checked and undone, and
+        // while the browser's filters hide numbers, so it says so.
+        if !review.isEmpty || lastStep != nil || needsMatch || isScanning || hiddenByFilter > 0 {
             HStack(spacing: 0) {
                 ReviewQueueResizeHandle(
                     width: isExpanded ? $expandedWidth : $width,
@@ -983,7 +1112,7 @@ private struct SportsReviewSidebar: View {
                     cursorPushed: $cursorPushed,
                     onResizingChanged: onResizingChanged
                 )
-                content(groups: groups, review: review)
+                content(groups: groups, review: review, hiddenByFilter: hiddenByFilter)
                     .frame(width: isExpanded ? expandedWidth : width)
             }
             .background {
@@ -995,9 +1124,17 @@ private struct SportsReviewSidebar: View {
                 )
             }
             .onChange(of: review.map(\.id)) { _, ids in
-                if focusedID == nil || !ids.contains(focusedID!) {
+                if followsTopAfterMatchSetup, let first = ids.first {
+                    focusedID = first
+                } else if focusedID == nil || !ids.contains(focusedID!) {
                     focusedID = ids.first
                 }
+            }
+            .onChange(of: matchSetupKey) { _, _ in
+                // Without this, the item selected before the setup stays selected and the list
+                // scrolls to wherever the re-sort put it, often the middle.
+                followsTopAfterMatchSetup = true
+                focusedID = viewModel.sportsReviewPhotoGroups.first?.items.first?.id
             }
             .onAppear {
                 if focusedID == nil { focusedID = review.first?.id }
@@ -1006,6 +1143,14 @@ private struct SportsReviewSidebar: View {
             }
             .onChange(of: keyboardFocused) { _, focused in
                 selectionState.keyboardAreaDidChange(.queue, isActive: focused)
+                if focused { revealFocusedGroup() }
+            }
+            .onChange(of: focusedID) { _, _ in
+                // Not while someone works in the grid (see FaceReviewSidebar).
+                if selectionState.keyboardArea != .faces { revealFocusedGroup() }
+            }
+            .onChange(of: reviewTarget, initial: true) { _, target in
+                selectionState.reviewTarget = target
             }
             .onChange(of: selectionState.queueFocusRequestToken) { _, _ in
                 // A sheet or full-screen viewer can take the keyboard without this state noticing,
@@ -1019,7 +1164,8 @@ private struct SportsReviewSidebar: View {
 
     @ViewBuilder
     private func content(groups: [FaceRecognitionViewModel.SportsReviewPhotoGroup],
-                         review: [FaceRecognitionViewModel.SportsReviewItem]) -> some View {
+                         review: [FaceRecognitionViewModel.SportsReviewItem],
+                         hiddenByFilter: Int) -> some View {
         let unlistedCounts = viewModel.unlistedNumberCounts
         VStack(spacing: 0) {
             if let step = viewModel.lastReviewStep {
@@ -1027,9 +1173,9 @@ private struct SportsReviewSidebar: View {
                     .id(step.id)
                 Divider()
             }
-            header(reviewCount: review.count)
+            header(reviewCount: review.count, hiddenByFilter: hiddenByFilter)
             Divider()
-            if review.isEmpty { emptyState }
+            if review.isEmpty { emptyState(hiddenByFilter: hiddenByFilter) }
             ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 6) {
@@ -1093,15 +1239,21 @@ private struct SportsReviewSidebar: View {
         .background(.background)
         // A click anywhere in the queue hands it the keyboard, not only one on a card.
         .contentShape(Rectangle())
-        .simultaneousGesture(TapGesture().onEnded { keyboardFocused = true })
+        .simultaneousGesture(TapGesture().onEnded {
+            followsTopAfterMatchSetup = false
+            keyboardFocused = true
+        })
         .focusable()
         .focusEffectDisabled()
         .focused($keyboardFocused)
-        .onKeyPress { handleKey($0, items: viewModel.sportsReviewItems) }
+        .onKeyPress { press in
+            followsTopAfterMatchSetup = false
+            return handleKey(press, items: viewModel.sportsReviewItems)
+        }
     }
 
     @ViewBuilder
-    private var emptyState: some View {
+    private func emptyState(hiddenByFilter: Int) -> some View {
         if needsMatch {
             let count = viewModel.jerseyNumberCount
             VStack(spacing: 10) {
@@ -1119,6 +1271,15 @@ private struct SportsReviewSidebar: View {
             .fixedSize(horizontal: false, vertical: true)
             .padding(20)
             .frame(maxWidth: .infinity)
+        } else if hiddenByFilter > 0 {
+            Text("Nothing to review in the photos the browser's filters show. "
+                 + (hiddenByFilter == 1 ? "1 number is" : "\(hiddenByFilter) numbers are") + " in other photos.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(20)
+                .frame(maxWidth: .infinity)
         } else if isScanning {
             Text("Numbers appear here while the photos are scanned.")
                 .font(.caption)
@@ -1129,13 +1290,18 @@ private struct SportsReviewSidebar: View {
         }
     }
 
-    private func header(reviewCount: Int) -> some View {
+    private func header(reviewCount: Int, hiddenByFilter: Int) -> some View {
         HStack(spacing: 6) {
             Image(systemName: "tray.full").font(.caption2).foregroundStyle(.secondary)
             Text("Review queue").font(.caption.weight(.semibold))
             Text("nothing written until confirmed")
                 .font(.caption2).foregroundStyle(.tertiary).lineLimit(1)
             Spacer()
+            if viewModel.reviewPhotoScope != nil {
+                ReviewQueueFilterBadge(hiddenDescription: hiddenByFilter > 0
+                                       ? (hiddenByFilter == 1 ? "1 number is" : "\(hiddenByFilter) numbers are") + " in other photos."
+                                       : nil)
+            }
             if isScanning {
                 ProgressView().controlSize(.mini)
                 Text(viewModel.scanProgress)
@@ -1168,6 +1334,35 @@ private struct SportsReviewSidebar: View {
                 Spacer()
             }
             .padding(.horizontal, 10).padding(.vertical, 6)
+        }
+    }
+
+    /// Where confirming the number puts it: the player's group, the face's group that gets the
+    /// player's name, or a new group or player. A number that can't be confirmed yet (no side or
+    /// player) marks the group of the face it was read on.
+    private func reviewTarget(for item: FaceRecognitionViewModel.SportsReviewItem?) -> FaceSelectionState.ReviewTarget? {
+        guard let item else { return nil }
+        let plan = item.canConfirm ? viewModel.jerseyGroupPlan(for: item.detection) : nil
+        switch plan {
+        case .existing(let groupID): return .group(groupID)
+        case .moveFace(_, let groupID): return .group(groupID, note: "+ this face")
+        case .nameGroup(let groupID, let name): return .group(groupID, note: "→ \(name)")
+        case .newGroup(let faceID, let name): return .newGroup(name: name, faceID: faceID)
+        case .newPlayer(let name): return .newPlayer(name: name)
+        case nil:
+            return item.detection.associatedFaceID
+                .flatMap { viewModel.face(byID: $0)?.groupID }
+                .map { .group($0) }
+        }
+    }
+
+    /// Scrolls the face groups on the left to where confirming the focused number puts it.
+    private func revealFocusedGroup() {
+        let item = viewModel.sportsReviewItems.first { $0.id == focusedID }
+        switch reviewTarget(for: item) {
+        case .group(let groupID, _): selectionState.revealGroup(groupID)
+        case .newGroup: selectionState.revealGroup(FaceSelectionState.newGroupCardID)
+        case .newPlayer, nil: break
         }
     }
 
@@ -1385,14 +1580,19 @@ private struct LastReviewStepBar: View {
 /// is discoverable in place rather than hidden in a help string.
 struct KeyCap: View {
     let label: String
-    init(_ label: String) { self.label = label }
+    let size: CGFloat
+    init(_ label: String, size: CGFloat = 9) {
+        self.label = label
+        self.size = size
+    }
 
     var body: some View {
+        let corner = max(3, size / 3)
         Text(label)
-            .font(.system(size: 9, weight: .bold, design: .rounded))
-            .padding(.horizontal, 4).padding(.vertical, 1)
-            .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 3))
-            .overlay(RoundedRectangle(cornerRadius: 3).strokeBorder(.secondary.opacity(0.4), lineWidth: 0.5))
+            .font(.system(size: size, weight: .bold, design: .rounded))
+            .padding(.horizontal, max(4, size * 0.45)).padding(.vertical, max(1, size * 0.12))
+            .background(.thinMaterial, in: RoundedRectangle(cornerRadius: corner))
+            .overlay(RoundedRectangle(cornerRadius: corner).strokeBorder(.secondary.opacity(0.4), lineWidth: 0.5))
     }
 }
 
@@ -1535,6 +1735,11 @@ private struct SportsReviewSidebarRow: View {
         item.detection.isUncertainReading && item.reason != .notOnTeamSheet ? "Hard to read — check the number. " + claimText : claimText
     }
 
+    /// The active card of the expanded queue is read from further away: a big number badge and
+    /// large buttons with large key hints.
+    private var isLarge: Bool { isActive && isExpanded }
+    private var keyCapSize: CGFloat { isLarge ? 13 : 9 }
+
     private var titleText: String {
         item.reason == .notOnTeamSheet
             ? "#\(item.detection.number)"
@@ -1589,6 +1794,32 @@ private struct SportsReviewSidebarRow: View {
     /// In the expanded queue the whole frame sits beside the card, so hovering adds nothing.
     private var hoverPreview: Binding<Bool> { isExpanded ? .constant(false) : $hovering }
 
+    /// Expanded queue: the number as a big badge, with the player it would name below it.
+    private var largeTitle: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("#\(item.detection.number)")
+                .font(.system(size: 34, weight: .bold, design: .rounded).monospacedDigit())
+                .padding(.horizontal, 12)
+                .padding(.vertical, 2)
+                .background(Color.accentColor.opacity(0.18), in: RoundedRectangle(cornerRadius: 10))
+                .overlay {
+                    RoundedRectangle(cornerRadius: 10).strokeBorder(Color.accentColor.opacity(0.55), lineWidth: 1)
+                }
+                .accessibilityLabel("Number \(item.detection.number)")
+            if item.reason != .notOnTeamSheet {
+                Text(item.detection.resolvedPlayerName ?? "?")
+                    .font(.title2.weight(.semibold))
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Text(reasonText)
+                .font(.callout)
+                .foregroundStyle(item.reason == .numberOnly ? .orange : .secondary)
+                .lineLimit(3)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
     private var cardContent: some View {
         VStack(alignment: .leading, spacing: 8) {
             if isActive {
@@ -1612,15 +1843,19 @@ private struct SportsReviewSidebarRow: View {
                 }
                 .help("Detected number with surrounding context — hover for full frame, click to open the photo")
 
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(titleText)
-                        .font(.callout.weight(.semibold))
-                        .lineLimit(1)
-                    Text(reasonText)
-                        .font(.caption2)
-                        .foregroundStyle(item.reason == .numberOnly ? .orange : .secondary)
-                        .lineLimit(2)
-                        .fixedSize(horizontal: false, vertical: true)
+                if isLarge {
+                    largeTitle
+                } else {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(titleText)
+                            .font(.callout.weight(.semibold))
+                            .lineLimit(1)
+                        Text(reasonText)
+                            .font(.caption2)
+                            .foregroundStyle(item.reason == .numberOnly ? .orange : .secondary)
+                            .lineLimit(2)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                 }
             } else {
                 HStack(alignment: .top, spacing: 8) {
@@ -1659,21 +1894,8 @@ private struct SportsReviewSidebarRow: View {
             }
 
             let otherTeam = item.reason == .ambiguousSide ? nil : viewModel.otherTeamMatch(for: item.detection)
-            if isActive, let otherTeam {
-                Button(action: onSwitchTeam) {
-                    HStack(spacing: 4) {
-                        Image(systemName: "arrow.left.arrow.right")
-                        Text("\(otherTeam.teamName): \(otherTeam.playerName)")
-                            .font(.caption)
-                            .lineLimit(1)
-                            .truncationMode(.tail)
-                        KeyCap("T")
-                    }
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-                .help("Right number, wrong team? Switch to #\(item.detection.number) \(otherTeam.playerName) (\(otherTeam.teamName))")
-                .accessibilityLabel("Switch team to \(otherTeam.teamName), \(otherTeam.playerName)")
+            if isActive, item.reason != .ambiguousSide, let teams = viewModel.claimTeams(for: item.detection) {
+                teamRow(current: teams.current, otherTeam: teams.other, otherPlayer: otherTeam)
             }
 
             HStack(spacing: 6) {
@@ -1708,6 +1930,7 @@ private struct SportsReviewSidebarRow: View {
                 NumberCorrectionButton(
                     current: item.detection.number,
                     keyHint: isActive ? (item.reason == .notOnTeamSheet ? "⏎" : "E") : nil,
+                    isLarge: isLarge,
                     externalPresented: $isEditingNumber,
                     initialText: initialNumberEditText,
                     onDismiss: onEndNumberEdit
@@ -1718,17 +1941,67 @@ private struct SportsReviewSidebarRow: View {
         }
     }
 
+    /// The team the number is read for, in its kit colour, and the switch to the other team's
+    /// player with the same number (T). Without such a player there is nobody to switch to, and
+    /// the row says so.
+    @ViewBuilder
+    private func teamRow(current: Team, otherTeam: Team?,
+                         otherPlayer: FaceRecognitionViewModel.RosterNumberMatch?) -> some View {
+        let font: Font = isLarge ? .body : .caption
+        let currentLabel = HStack(spacing: isLarge ? 6 : 4) {
+            Circle()
+                .fill(Color(red: current.primaryColor.r, green: current.primaryColor.g, blue: current.primaryColor.b))
+                .overlay { Circle().strokeBorder(Color.primary.opacity(0.3), lineWidth: 0.5) }
+                .frame(width: isLarge ? 12 : 9, height: isLarge ? 12 : 9)
+            Text(current.name).font(font.weight(.medium)).lineLimit(1)
+        }
+        if let otherPlayer {
+            Button(action: onSwitchTeam) {
+                HStack(spacing: isLarge ? 6 : 4) {
+                    currentLabel
+                    Image(systemName: "arrow.left.arrow.right").font(font).foregroundStyle(.secondary)
+                    Text("\(otherPlayer.teamName): \(otherPlayer.playerName)")
+                        .font(font)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                    KeyCap("T", size: keyCapSize).opacity(hasKeyboard ? 1 : 0.4)
+                }
+            }
+            .buttonStyle(.bordered)
+            .controlSize(isLarge ? .large : .small)
+            .help("Right number, wrong team? Switch to #\(item.detection.number) \(otherPlayer.playerName) (\(otherPlayer.teamName)) (T)")
+            .accessibilityLabel("Team \(current.name). Switch to \(otherPlayer.teamName), \(otherPlayer.playerName)")
+        } else {
+            HStack(spacing: isLarge ? 8 : 6) {
+                currentLabel
+                if let otherTeam {
+                    Text("\(otherTeam.name) has no #\(item.detection.number)")
+                        .font(isLarge ? .callout : .caption2)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+            }
+            .help(otherTeam.map {
+                "Read as \(current.name)'s #\(item.detection.number). Nobody on \($0.name)'s team sheet wears that number, so there is no one to switch to."
+            } ?? "Read as \(current.name)'s #\(item.detection.number).")
+            .accessibilityElement(children: .combine)
+        }
+    }
+
     @ViewBuilder
     private func actionButton(title: String?, systemImage: String?, key: String,
                               prominent: Bool, action: @escaping () -> Void) -> some View {
         let button = Button(action: action) {
-            HStack(spacing: 4) {
-                if let systemImage { Image(systemName: systemImage) }
-                if let title { Text(title).font(.caption) }
-                if isActive { KeyCap(key).opacity(hasKeyboard ? 1 : 0.4) }
+            HStack(spacing: isLarge ? 6 : 4) {
+                if let systemImage {
+                    Image(systemName: systemImage)
+                        .font(isLarge ? .body.weight(.semibold) : nil)
+                }
+                if let title { Text(title).font(isLarge ? .body : .caption) }
+                if isActive { KeyCap(key, size: keyCapSize).opacity(hasKeyboard ? 1 : 0.4) }
             }
         }
-        .controlSize(.small)
+        .controlSize(isLarge ? .large : .small)
 
         if prominent {
             button.buttonStyle(.borderedProminent)
@@ -1957,12 +2230,15 @@ private struct NumberContextPreview: View {
                             .frame(size: numberMarkerSize(width: sBox.width * size.width,
                                                           height: sBox.height * size.height))
                             .overlay(alignment: .topLeading) {
+                                // Sized to its text, not to the box, so a small box can't wrap "#31".
                                 Text("#\(sibling.number)")
                                     .font(.system(size: 9, weight: .semibold, design: .rounded))
                                     .foregroundStyle(.white)
+                                    .lineLimit(1)
                                     .padding(.horizontal, 4)
                                     .padding(.vertical, 1)
                                     .background(.black.opacity(0.65), in: Capsule())
+                                    .fixedSize()
                                     .offset(y: -16)
                             }
                             .position(x: sBox.midX * size.width,
@@ -2002,6 +2278,7 @@ private struct NumberContextPreview: View {
 private struct NumberCorrectionButton: View {
     let current: Int
     var keyHint: String? = nil
+    var isLarge = false
     var externalPresented: Binding<Bool>? = nil
     var initialText: String? = nil
     var onDismiss: (() -> Void)? = nil
@@ -2033,14 +2310,15 @@ private struct NumberCorrectionButton: View {
             text = "\(current)"
             isPresentedBinding.wrappedValue = true
         } label: {
-            HStack(spacing: 4) {
+            HStack(spacing: isLarge ? 6 : 4) {
                 Image(systemName: "pencil")
+                    .font(isLarge ? .body.weight(.semibold) : nil)
                 if let keyHint {
-                    KeyCap(keyHint)
+                    KeyCap(keyHint, size: isLarge ? 13 : 9)
                 }
             }
         }
-        .controlSize(.small)
+        .controlSize(isLarge ? .large : .small)
         .help(keyHint != nil ? "Correct the number (E, C, or type a digit)" : "Correct the number")
         .accessibilityLabel("Correct the number")
         .popover(isPresented: isPresentedBinding, arrowEdge: .bottom) {
@@ -2479,7 +2757,9 @@ struct ExpressionLensView: View {
 
 // MARK: - Selection Info View (isolated to prevent toolbar re-renders)
 
-struct SelectionInfoView: View {
+/// Preview and delete for the selected faces or jersey number, as icon buttons. The counts are
+/// in the overlay over the groups.
+struct SelectionActionsView: View {
     @Bindable var selectionState: FaceSelectionState
     let viewModel: FaceRecognitionViewModel
     var onOpenFullScreen: ((URL, UUID?) -> Void)?
@@ -2502,13 +2782,9 @@ struct SelectionInfoView: View {
                 } label: {
                     Label("Preview", systemImage: "eye")
                 }
+                .labelStyle(.iconOnly)
                 .help("Preview full photo with the number highlighted (Space or double-click)")
             }
-            Text("Jersey #\(number.number) selected")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-
-            Spacer()
         } else if !selectionState.selectedFaceIDs.isEmpty {
             if let face = previewFace, let onOpenFullScreen {
                 Button {
@@ -2516,6 +2792,7 @@ struct SelectionInfoView: View {
                 } label: {
                     Label("Preview", systemImage: "eye")
                 }
+                .labelStyle(.iconOnly)
                 .help("Preview full photo with face highlighted (Space or double-click)")
                 .accessibilityIdentifier("faces.previewSelectedFace")
             }
@@ -2525,6 +2802,8 @@ struct SelectionInfoView: View {
             } label: {
                 Label("Delete \(selectionState.selectedFaceIDs.count)", systemImage: "trash")
             }
+            .labelStyle(.iconOnly)
+            .help("Delete the \(selectionState.selectedFaceIDs.count) selected face\(selectionState.selectedFaceIDs.count == 1 ? "" : "s") from the face data")
             .alert(
                 "Delete \(selectionState.selectedFaceIDs.count) Face\(selectionState.selectedFaceIDs.count == 1 ? "" : "s")?",
                 isPresented: $selectionState.isConfirmingFaceDeletion
@@ -2538,12 +2817,6 @@ struct SelectionInfoView: View {
             } message: {
                 Text("This permanently removes the selected face detections from this folder's face data. Photos are not deleted.")
             }
-
-            Text("\(selectionState.selectedFaceIDs.count) face\(selectionState.selectedFaceIDs.count == 1 ? "" : "s") selected")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-
-            Spacer()
         }
     }
 }

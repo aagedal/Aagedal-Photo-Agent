@@ -2015,6 +2015,16 @@ struct ContentView: View {
                         browserViewModel.isFullScreen = true
                     }
                 )
+                // The review queues ask only about the photos the browser's filters show.
+                .onChange(of: FaceReviewScopeKey(
+                    browser: ObjectIdentifier(browserViewModel),
+                    visibleVersion: browserViewModel.visibleMembershipVersion,
+                    isFiltering: browserViewModel.isFilteringActive
+                ), initial: true) { _, _ in
+                    faceRecognitionViewModel.setReviewPhotoScope(
+                        browserViewModel.isFilteringActive ? browserViewModel.visibleImages.map(\.url) : nil
+                    )
+                }
             }
         }
     }
@@ -3208,6 +3218,20 @@ struct ContentView: View {
                     viewModel: browserViewModel,
                     returnsFocusToGrid: mainViewMode == .browser
                 )
+            }
+        }
+
+        // Face management: the filters choose which photos the review queues ask about, so a
+        // photographer can rate or label their selects and review only those.
+        if mainViewMode == .faceManagement {
+            ToolbarSpacer(.flexible, placement: .automatic)
+
+            ToolbarItemGroup(placement: .automatic) {
+                compactFilterControls
+            }
+
+            ToolbarItemGroup(placement: .automatic) {
+                editFilterMenu
             }
         }
 
@@ -6857,4 +6881,12 @@ private struct MainWindowTitleSynchronizer: NSViewRepresentable {
             titleObservation?.invalidate()
         }
     }
+}
+
+/// What the face review queues' photo scope depends on: which browser, which photos its
+/// filters show, and whether it filters at all.
+private struct FaceReviewScopeKey: Equatable {
+    let browser: ObjectIdentifier
+    let visibleVersion: UInt64
+    let isFiltering: Bool
 }

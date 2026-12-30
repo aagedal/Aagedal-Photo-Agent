@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 import os
 
 // MARK: - Flipped View Helper
@@ -467,6 +468,14 @@ final class FaceGroupCardView: NSView {
     private var isHighlighted = false
     private(set) var isActiveGroup = false
     private var isActiveGroupDimmed = false
+    /// The group a review queue's answer would put the face in (or merge or name).
+    private var isReviewTarget = false
+    private var reviewNote: String?
+    /// What the answer does to this group ("→ Nora Mørk"), in the marking's yellow.
+    private let reviewNoteBadge = NSView()
+    private let reviewNoteLabel = NSTextField(labelWithString: "")
+    /// Keeps the name and count clear of the note while it shows.
+    private var countBeforeReviewNote: NSLayoutConstraint?
 
     // MARK: - Mouse state
 
@@ -597,6 +606,30 @@ final class FaceGroupCardView: NSView {
 
             countBadge.trailingAnchor.constraint(lessThanOrEqualTo: menuButton.leadingAnchor, constant: -4),
         ])
+
+        reviewNoteBadge.wantsLayer = true
+        reviewNoteBadge.layer?.backgroundColor = NSColor.systemYellow.cgColor
+        reviewNoteBadge.layer?.cornerRadius = 8
+        reviewNoteBadge.isHidden = true
+        reviewNoteBadge.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(reviewNoteBadge)
+        reviewNoteLabel.font = .systemFont(ofSize: 11, weight: .semibold)
+        reviewNoteLabel.textColor = .black
+        reviewNoteLabel.lineBreakMode = .byTruncatingTail
+        reviewNoteLabel.setContentCompressionResistancePriority(.defaultLow - 1, for: .horizontal)
+        reviewNoteLabel.translatesAutoresizingMaskIntoConstraints = false
+        reviewNoteBadge.addSubview(reviewNoteLabel)
+        NSLayoutConstraint.activate([
+            reviewNoteBadge.trailingAnchor.constraint(equalTo: menuButton.leadingAnchor, constant: -4),
+            reviewNoteBadge.centerYAnchor.constraint(equalTo: nameLabel.centerYAnchor),
+            reviewNoteBadge.heightAnchor.constraint(equalToConstant: 16),
+            reviewNoteBadge.leadingAnchor.constraint(greaterThanOrEqualTo: leadingAnchor, constant: 60),
+            reviewNoteLabel.leadingAnchor.constraint(equalTo: reviewNoteBadge.leadingAnchor, constant: 6),
+            reviewNoteLabel.trailingAnchor.constraint(equalTo: reviewNoteBadge.trailingAnchor, constant: -6),
+            reviewNoteLabel.centerYAnchor.constraint(equalTo: reviewNoteBadge.centerYAnchor),
+        ])
+        countBeforeReviewNote = countBadge.trailingAnchor.constraint(
+            lessThanOrEqualTo: reviewNoteBadge.leadingAnchor, constant: -4)
     }
 
     private func setupFaceContainer() {
@@ -830,6 +863,7 @@ final class FaceGroupCardView: NSView {
         // Dimmed only while the review queue has the keyboard, so the two never look active at once.
         let isDimmed = state.keyboardArea == .queue
         updateActiveGroup(state, isDimmed: isDimmed)
+        updateReviewTarget(state)
         for sub in faceSubviews {
             if let number = sub.number {
                 sub.updateVisuals(isSelected: number.id == state.selectedNumberID, isFocused: false,
@@ -883,12 +917,41 @@ final class FaceGroupCardView: NSView {
         updateHighlightBorder()
     }
 
+    /// Marks the group the review queue's question points to, in the yellow that outlines the
+    /// face in the queue's photo. A face in a group of its own is shown in Unmatched, so that
+    /// card is marked for it.
+    private func updateReviewTarget(_ state: FaceSelectionState) {
+        let isTarget: Bool = {
+            guard let target = state.reviewTargetGroupID, let groupID else { return false }
+            if groupID == target { return true }
+            guard groupID == FaceRecognitionViewModel.unmatchedGroupID,
+                  let faceID = viewModel?.group(byID: target)?.faceIDs.first else { return false }
+            return currentGroup?.faceIDs.contains(faceID) ?? false
+        }()
+        let note = isTarget ? state.reviewTargetNote : nil
+        if note != reviewNote {
+            reviewNote = note
+            reviewNoteLabel.stringValue = note ?? ""
+            reviewNoteBadge.isHidden = note == nil
+            countBeforeReviewNote?.isActive = note != nil
+            reviewNoteBadge.toolTip = note.map { _ in "What confirming the review queue's number does to this group" }
+        }
+        guard isTarget != isReviewTarget else { return }
+        isReviewTarget = isTarget
+        updateHighlightBorder()
+    }
+
     private func updateHighlightBorder() {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
+        dashedBorder.strokeColor = (isReviewTarget ? NSColor.systemYellow : NSColor.tertiaryLabelColor).cgColor
+        dashedBorder.lineWidth = isReviewTarget ? 3 : 1.5
         if isHighlighted {
             highlightBorder.borderColor = NSColor.controlAccentColor.cgColor
             highlightBorder.borderWidth = 2
+        } else if isReviewTarget {
+            highlightBorder.borderColor = NSColor.systemYellow.cgColor
+            highlightBorder.borderWidth = 3
         } else if isActiveGroup {
             highlightBorder.borderColor = NSColor.controlAccentColor
                 .withAlphaComponent(isActiveGroupDimmed ? 0.35 : 0.8).cgColor
@@ -934,6 +997,12 @@ final class FaceGroupCardView: NSView {
         isHighlighted = false
         isActiveGroup = false
         isActiveGroupDimmed = false
+        isReviewTarget = false
+        reviewNote = nil
+        reviewNoteLabel.stringValue = ""
+        reviewNoteBadge.isHidden = true
+        countBeforeReviewNote?.isActive = false
+        updateHighlightBorder()
         mouseDownPoint = nil
         mouseDownFaceID = nil
         mouseDownClickCount = 0
@@ -951,13 +1020,90 @@ final class FaceGroupCardView: NSView {
         keyArtButton.isHidden = true
         expandButton.isHidden = true
         endEditing(restoreCollectionFocus: false)
+        endHoverPreview()
 
         updateHighlightBorder()
+    }
+
+    // MARK: - Hover preview
+
+    /// Resting the pointer on a face shows it with its surroundings (hairline, shirt), for
+    /// checking whether it belongs with the others without opening the photo.
+    private var hoverTrackingArea: NSTrackingArea?
+    private var hoverCandidate: FaceThumbnailSubview?
+    private var hoverPreviewTask: Task<Void, Never>?
+    private var hoverPopover: NSPopover?
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let hoverTrackingArea { removeTrackingArea(hoverTrackingArea) }
+        let area = NSTrackingArea(
+            rect: .zero,
+            options: [.mouseEnteredAndExited, .mouseMoved, .activeInKeyWindow, .inVisibleRect],
+            owner: self,
+            userInfo: nil
+        )
+        addTrackingArea(area)
+        hoverTrackingArea = area
+    }
+
+    override func mouseMoved(with event: NSEvent) {
+        super.mouseMoved(with: event)
+        let containerPoint = faceContainer.convert(event.locationInWindow, from: nil)
+        let hovered = faceSubviews.first { !$0.isHidden && $0.faceID != nil && $0.frame.contains(containerPoint) }
+        guard hovered !== hoverCandidate else { return }
+        // Once a preview is open, moving to the next face shows its preview straight away.
+        let wasShowing = hoverPopover != nil
+        endHoverPreview()
+        guard let hovered, NSEvent.pressedMouseButtons == 0 else { return }
+        hoverCandidate = hovered
+        hoverPreviewTask = Task { @MainActor [weak self, weak hovered] in
+            if !wasShowing { try? await Task.sleep(for: .milliseconds(450)) }
+            guard !Task.isCancelled, let self, let hovered, self.hoverCandidate === hovered else { return }
+            self.showHoverPreview(for: hovered)
+        }
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        super.mouseExited(with: event)
+        endHoverPreview()
+    }
+
+    override func scrollWheel(with event: NSEvent) {
+        endHoverPreview()
+        super.scrollWheel(with: event)
+    }
+
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        if newWindow == nil { endHoverPreview() }
+        super.viewWillMove(toWindow: newWindow)
+    }
+
+    private func showHoverPreview(for thumbnail: FaceThumbnailSubview) {
+        guard let faceID = thumbnail.faceID, let face = viewModel?.face(byID: faceID),
+              window?.isKeyWindow == true, NSEvent.pressedMouseButtons == 0, !isEditingName else { return }
+        let host = NSHostingController(rootView: FaceContextHoverPreview(imageURL: face.imageURL, faceRect: face.faceRect))
+        host.sizingOptions = [.preferredContentSize]
+        let popover = NSPopover()
+        popover.behavior = .applicationDefined
+        popover.animates = false
+        popover.contentViewController = host
+        popover.show(relativeTo: thumbnail.bounds, of: thumbnail, preferredEdge: .maxX)
+        hoverPopover = popover
+    }
+
+    private func endHoverPreview() {
+        hoverPreviewTask?.cancel()
+        hoverPreviewTask = nil
+        hoverCandidate = nil
+        hoverPopover?.close()
+        hoverPopover = nil
     }
 
     // MARK: - Mouse Handling
 
     override func mouseDown(with event: NSEvent) {
+        endHoverPreview()
         let point = convert(event.locationInWindow, from: nil)
         mouseDownPoint = point
         mouseDownFaceID = nil

@@ -101,6 +101,12 @@ final class FaceRecognitionViewModel {
         }
     }
     @ObservationIgnored private var previousFaceDataSnapshot: FolderFaceData?
+    /// Photos the browser's filters let through (standardized paths), or nil when nothing is
+    /// filtered. The review queues only ask about these photos, so a photographer can rate or
+    /// label their selects and review just those.
+    private(set) var reviewPhotoScope: Set<String>?
+    @ObservationIgnored private var reviewScopeVersion = 0
+    @ObservationIgnored private var reviewScopeFaceCache: (faceRevision: UInt64, scopeVersion: Int, faceIDs: Set<UUID>)?
     /// Per-view-model durable authority; another window's reload cannot authorize our stale edit.
     @ObservationIgnored private var durableFaceSnapshots: [String: FolderFaceData] = [:]
     @ObservationIgnored private var faceDataRevision: UInt64 = 0
@@ -377,6 +383,23 @@ final class FaceRecognitionViewModel {
         return data.faces.contains { $0.jerseyNumber != nil }
     }
 
+    /// Whether a folder's saved face data comes from a scan that looked for jersey numbers: it
+    /// has numbers, or a jersey scan left it in the Sports lens (a scan can find no numbers).
+    static func wasScannedForJerseys(_ data: FolderFaceData) -> Bool {
+        data.numberDetections?.isEmpty == false
+            || data.faces.contains { $0.jerseyNumber != nil }
+            || data.activeLens == .sports
+    }
+
+    /// Opening a folder that was scanned for jersey numbers turns the jersey button back on,
+    /// also after a relaunch, so Scan repeats what was done there. It never turns the button off:
+    /// other folders keep whatever was chosen last.
+    private func restoreJerseyScanChoice(for data: FolderFaceData) {
+        if !scanJerseysEnabled, Self.wasScannedForJerseys(data) {
+            scanJerseysEnabled = true
+        }
+    }
+
     /// One confirmed player, aggregating every confirmed number claim that resolved to them — the
     /// identity-centric "player card" unit. Keyed on the resolved name, not on body geometry.
     struct SportsPlayerCard: Identifiable {
@@ -463,6 +486,9 @@ final class FaceRecognitionViewModel {
         let id = UUID()
         let action: Action
         let changes: [Change]
+        /// The face groups before the step, when it changed them (a confirmed number moving its
+        /// face to the player).
+        var groupsBefore: (groups: [FaceGroup], faces: [DetectedFace])? = nil
         let revisionBefore: UInt64
         var revisionAfter: UInt64
     }
@@ -472,11 +498,14 @@ final class FaceRecognitionViewModel {
     var lastReviewStep: SportsReviewStep? {
         guard !reviewSteps.isEmpty, let detections = faceData?.numberDetections else { return nil }
         let byID = Dictionary(detections.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        return reviewSteps.last { step in
+        let step = reviewSteps.last { step in
             step.changes.allSatisfy { change in
                 byID[change.after.id].map { Self.isSameClaim($0, change.after) } ?? false
             }
         }
+        // Putting groups back after another edit would undo that edit too.
+        if let step, step.groupsBefore != nil, step.revisionAfter != userEditRevision { return nil }
+        return step
     }
 
     /// Whether ⌘Z may undo the latest decision: only while it is the latest edit of any kind, so
@@ -497,6 +526,7 @@ final class FaceRecognitionViewModel {
         let ambiguousIDs = Set(ambiguousNumberDetections.map(\.id))
         let revisionBefore = userEditRevision
         isRecordingReviewStep = true
+        reviewStepChangedGroups = false
         edits()
         isRecordingReviewStep = false
 
@@ -509,6 +539,7 @@ final class FaceRecognitionViewModel {
         }
         guard !changes.isEmpty else { return }
         reviewSteps.append(SportsReviewStep(action: action, changes: changes,
+                                            groupsBefore: reviewStepChangedGroups ? (before.groups, before.faces) : nil,
                                             revisionBefore: revisionBefore, revisionAfter: userEditRevision))
         if reviewSteps.count > 100 { reviewSteps.removeFirst() }
     }
@@ -517,6 +548,10 @@ final class FaceRecognitionViewModel {
     @discardableResult
     func undoLastReviewStep() -> UUID? {
         guard let step = lastReviewStep, var data = faceData, var detections = data.numberDetections else { return nil }
+        if let groupsBefore = step.groupsBefore {
+            data.groups = groupsBefore.groups
+            data.faces = groupsBefore.faces
+        }
         for change in step.changes {
             guard let index = detections.firstIndex(where: { $0.id == change.before.id }) else { continue }
             let old = change.before
@@ -546,8 +581,16 @@ final class FaceRecognitionViewModel {
         return step.changes.first?.before.id
     }
 
-    /// Everything to review: numbers that match a player first, then the ones nobody wears.
+    /// Everything to review in the photos the browser's filters let through: numbers that match a
+    /// player first, then the ones nobody wears.
     var sportsReviewPhotoGroups: [SportsReviewPhotoGroup] {
+        let all = allSportsReviewPhotoGroups
+        guard let reviewPhotoScope else { return all }
+        return all.filter { reviewPhotoScope.contains($0.imageURL.standardizedFileURL.path) }
+    }
+
+    /// The jersey numbers to review in every photo, whatever the browser's filters.
+    var allSportsReviewPhotoGroups: [SportsReviewPhotoGroup] {
         matchedReviewPhotoGroups + unlistedReviewPhotoGroups
     }
 
@@ -936,6 +979,8 @@ final class FaceRecognitionViewModel {
     /// Recent jersey-number decisions, oldest first, so an accidental one can be undone.
     private var reviewSteps: [SportsReviewStep] = []
     @ObservationIgnored private var isRecordingReviewStep = false
+    /// Set while a review step's edits change face groups, so the step keeps them for undo.
+    @ObservationIgnored private var reviewStepChangedGroups = false
 
     @ObservationIgnored private let matchRosterService = MatchRosterService.shared
     @ObservationIgnored private var matchRosterLoadTask: Task<Void, Never>?
@@ -1171,12 +1216,22 @@ final class FaceRecognitionViewModel {
             knownPersonMatchByGroup = knownPersonMatchByGroup.filter { validGroupIDs.contains($0.key) }
             let groupsByID = Dictionary(groups.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
             knownPersonSuggestions = knownPersonSuggestions.compactMap { suggestion in
-                guard unnamedGroupIDs.contains(suggestion.groupID),
-                      !(groupsByID[suggestion.groupID]?.rejectedKnownPersonIDs ?? []).contains(suggestion.personID)
+                let rejected = groupsByID[suggestion.groupID]?.rejectedKnownPersonIDs ?? []
+                guard unnamedGroupIDs.contains(suggestion.groupID), !rejected.contains(suggestion.personID)
                 else { return nil }
-                guard let target = suggestion.targetGroupID, !validGroupIDs.contains(target) else { return suggestion }
                 var updated = suggestion
-                updated.targetGroupID = nil
+                if let target = suggestion.targetGroupID, !validGroupIDs.contains(target) {
+                    updated.targetGroupID = nil
+                }
+                updated.alternatives = suggestion.alternatives.compactMap { alternative in
+                    guard !rejected.contains(alternative.personID) else { return nil }
+                    guard let target = alternative.targetGroupID, !validGroupIDs.contains(target) else {
+                        return alternative
+                    }
+                    var updatedAlternative = alternative
+                    updatedAlternative.targetGroupID = nil
+                    return updatedAlternative
+                }
                 return updated
             }
             mergeSuggestions.removeAll {
@@ -1525,6 +1580,7 @@ final class FaceRecognitionViewModel {
                 scanComplete = warm.scanComplete
                 restoreWarmThumbnails(warm.thumbnails)
                 hasCompletedLoadForDisplayedFolder = true
+                if let restored = faceData { restoreJerseyScanChoice(for: restored) }
             } else {
                 faceData = nil
                 scanComplete = false
@@ -1586,6 +1642,7 @@ final class FaceRecognitionViewModel {
                 }
 
                 guard let loaded = evidence.faceData else { return }
+                if !isSameFolder { self.restoreJerseyScanChoice(for: loaded) }
                 self.reofferUnansweredPersonShownUpdate(for: loaded)
                 if self.deferredPostprocessingFolders.remove(folderURL.standardizedFileURL) != nil {
                     if self.folderHasJerseyData {
@@ -3304,11 +3361,21 @@ final class FaceRecognitionViewModel {
         }
         nameGroup(suggestion.groupID, name: suggestion.personName, knownPersonID: suggestion.personID)
         knownPersonMatchByGroup[suggestion.groupID] = (personID: suggestion.personID, confidence: suggestion.confidence)
-        // Other groups suggested for the same person now have somewhere to merge into.
+        // Other groups suggested for the same person, also as a runner-up, now have somewhere to
+        // merge into.
         knownPersonSuggestions = knownPersonSuggestions.map { other in
-            guard other.personID == suggestion.personID, other.targetGroupID == nil else { return other }
             var updated = other
-            updated.targetGroupID = suggestion.groupID
+            if other.personID == suggestion.personID, other.targetGroupID == nil {
+                updated.targetGroupID = suggestion.groupID
+            }
+            updated.alternatives = other.alternatives.map { alternative in
+                guard alternative.personID == suggestion.personID, alternative.targetGroupID == nil else {
+                    return alternative
+                }
+                var pointed = alternative
+                pointed.targetGroupID = suggestion.groupID
+                return pointed
+            }
             return updated
         }
         selectGroupForThumbnailReplacement(suggestion.groupID)
@@ -4084,8 +4151,10 @@ final class FaceRecognitionViewModel {
     }
 
     /// Per-image set of lower-cased player names that come from an *independently* identified
-    /// face — a face group named by face recognition or the user. Numbers never write group
-    /// names, so any group name here is a genuine second signal for auto-confirmation.
+    /// face — a face group named by face recognition or the user. Automatic number resolution
+    /// never writes group names; a number only names a group when the user confirms it in the
+    /// review queue or drags it onto a card, which is the user's own identification. So any group
+    /// name here is a genuine second signal for auto-confirmation.
     nonisolated static func independentFaceNamesByURL(faces: [DetectedFace], groups: [FaceGroup]) -> [URL: Set<String>] {
         let groupNameByID: [UUID: String] = Dictionary(
             groups.compactMap { group in
@@ -4227,16 +4296,26 @@ final class FaceRecognitionViewModel {
     /// read correctly but colour matching picked the wrong side. `nil` in event mode, when the
     /// claim's side is still undecided, or when the other team has nobody with that number.
     func otherTeamMatch(for detection: NumberDetection) -> RosterNumberMatch? {
-        guard let match = matchRoster, match.effectiveMode == .team else { return nil }
-        let currentSide: TeamSide
-        if let side = detection.teamSide {
-            currentSide = side
-        } else if case .resolved(_, let side) = playerResolver.resolve(number: detection.number, side: nil, match: match) {
-            currentSide = side
-        } else {
-            return nil
-        }
+        guard let currentSide = claimSide(for: detection) else { return nil }
         return rosterMatches(forNumber: detection.number).first { $0.side != nil && $0.side != currentSide }
+    }
+
+    /// The team a number claim is for, and the other team: shown on the review card so a wrong
+    /// team is easy to spot. `nil` in event mode or while the claim's side is undecided.
+    func claimTeams(for detection: NumberDetection) -> (current: Team, other: Team?)? {
+        guard let side = claimSide(for: detection), let match = matchRoster,
+              let current = match.team(for: side) else { return nil }
+        return (current, match.team(for: side == .home ? .away : .home))
+    }
+
+    /// The claim's side, or the side its number resolves to. `nil` in event mode.
+    private func claimSide(for detection: NumberDetection) -> TeamSide? {
+        guard let match = matchRoster, match.effectiveMode == .team else { return nil }
+        if let side = detection.teamSide { return side }
+        if case .resolved(_, let side) = playerResolver.resolve(number: detection.number, side: nil, match: match) {
+            return side
+        }
+        return nil
     }
 
     /// Keep the number but move the claim to the other team's player. The claim stays suggested,
@@ -4277,12 +4356,101 @@ final class FaceRecognitionViewModel {
         commitFaceEdit(data)
     }
 
-    /// Accept a number → player claim: its name will be written on Apply.
+    /// Accept a number → player claim: its name will be written on Apply. The face it was read on
+    /// goes with the player in the face groups too (see `jerseyGroupPlan(for:)`), in the same
+    /// undoable step.
     func confirmNumberClaim(_ detectionID: UUID) {
+        let detection = faceData?.numberDetections?.first { $0.id == detectionID }
+        let plan = detection.flatMap(jerseyGroupPlan(for:))
+        let player = detection.flatMap(rosterPlayer(for:))
         recordingReviewStep(.confirmed, [detectionID]) {
             setClaimState(.confirmed, forNumberDetection: detectionID)
             ambiguousNumberDetections.removeAll { $0.id == detectionID }
+            if let plan { applyJerseyGroupPlan(plan, player: player) }
         }
+    }
+
+    /// What confirming a jersey number does to the face groups.
+    enum JerseyGroupPlan: Equatable {
+        /// Nothing changes: the face is already in the player's group, or the number has no face
+        /// and shows with the player's group.
+        case existing(groupID: UUID)
+        /// The face joins the player's group.
+        case moveFace(faceID: UUID, groupID: UUID)
+        /// The face's unnamed group is named after the player.
+        case nameGroup(groupID: UUID, name: String)
+        /// The face starts a group of its own named after the player: it was unmatched, or in
+        /// someone else's group.
+        case newGroup(faceID: UUID, name: String)
+        /// A number without a face for a player with no group: a new confirmed player only.
+        case newPlayer(name: String)
+
+        /// The group the grid marks, when it exists already.
+        var targetGroupID: UUID? {
+            switch self {
+            case .existing(let groupID), .moveFace(_, let groupID), .nameGroup(let groupID, _): groupID
+            case .newGroup, .newPlayer: nil
+            }
+        }
+    }
+
+    /// How confirming this number would place it in the face groups, or nil while it has no
+    /// player. The player's group is the largest one named after them, as for the number tiles.
+    func jerseyGroupPlan(for detection: NumberDetection) -> JerseyGroupPlan? {
+        func key(_ name: String?) -> String { (name ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+        guard let name = detection.resolvedPlayerName?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !name.isEmpty, let data = faceData else { return nil }
+        let playerKey = key(name)
+        let playerGroup = data.groups
+            .filter { !$0.isExcludedFromPersonShown && key($0.name) == playerKey }
+            .max { $0.faceIDs.count < $1.faceIDs.count }
+
+        guard let faceID = detection.associatedFaceID, let groupID = faceLookup[faceID]?.groupID,
+              let group = data.groups.first(where: { $0.id == groupID }) else {
+            return playerGroup.map { .existing(groupID: $0.id) } ?? .newPlayer(name: name)
+        }
+        if key(group.name) == playerKey { return .existing(groupID: groupID) }
+        if let playerGroup { return .moveFace(faceID: faceID, groupID: playerGroup.id) }
+        if key(group.name).isEmpty {
+            // A face on its own is shown in Unmatched: naming it makes a new group there.
+            let isUnmatched = group.faceIDs.count == 1 && group.userCreated != true
+            return isUnmatched ? .newGroup(faceID: faceID, name: name) : .nameGroup(groupID: groupID, name: name)
+        }
+        return .newGroup(faceID: faceID, name: name)
+    }
+
+    /// The team-sheet player a claim names, for the Known People link when naming a group.
+    private func rosterPlayer(for detection: NumberDetection) -> RosterPlayer? {
+        guard let match = matchRoster else { return nil }
+        let side = match.effectiveMode == .event ? .home : (detection.manualTeamSide ?? detection.teamSide)
+        guard case .resolved(let player, _) = playerResolver.resolve(number: detection.number, side: side, match: match),
+              resolvedDisplayName(for: player) == detection.resolvedPlayerName else { return nil }
+        return player
+    }
+
+    private func applyJerseyGroupPlan(_ plan: JerseyGroupPlan, player: RosterPlayer?) {
+        func name(_ groupID: UUID, _ name: String) {
+            if let player { nameGroup(groupID, from: player) } else { nameGroup(groupID, name: name) }
+        }
+        switch plan {
+        case .existing, .newPlayer:
+            return
+        case .moveFace(let faceID, let groupID):
+            moveFaces([faceID], toGroup: groupID)
+        case .nameGroup(let groupID, let playerName):
+            name(groupID, playerName)
+        case .newGroup(let faceID, let playerName):
+            guard let groupID = faceLookup[faceID]?.groupID, let group = groupLookup[groupID] else { return }
+            if group.faceIDs.count == 1, isUnnamedGroup(groupID) {
+                name(groupID, playerName)
+            } else {
+                createNewGroup(withFaces: [faceID])
+                if let newGroupID = faceData?.faces.first(where: { $0.id == faceID })?.groupID {
+                    name(newGroupID, playerName)
+                }
+            }
+        }
+        reviewStepChangedGroups = true
     }
 
     /// Reject a number → player claim (wrong number, opposing team, a supporter, an OCR misread).
@@ -6149,10 +6317,62 @@ extension FaceRecognitionViewModel {
             }
         }
 
-        /// The face whose crop and photo the queue shows.
+        /// The face whose crop and photo the queue shows: for a group, its best face that the
+        /// sharpness filter lets through, so the crop and the photo always show the same face.
         func focusFaceID(in model: FaceRecognitionViewModel) -> UUID? {
             if case .uncertainFace(let faceID, _, _) = kind { return faceID }
-            return model.group(byID: groupID)?.representativeFaceID
+            guard let group = model.group(byID: groupID) else { return nil }
+            let visible = model.faces(in: group)
+            // A face in one of the photos the browser's filters let through, when there is one.
+            let inScope = visible.filter { model.isFaceInReviewScope($0.id) }
+            return (inScope.isEmpty ? visible : inScope)
+                .max { ($0.qualityScore ?? 0) < ($1.qualityScore ?? 0) }?
+                .id ?? group.representativeFaceID
+        }
+
+        /// A quick other answer: someone else the face or group may be.
+        struct Alternative: Equatable {
+            enum Target: Equatable {
+                /// Move the face into this named group.
+                case group(UUID)
+                /// The group is this known person instead.
+                case knownPerson(KnownPersonSuggestion.Alternative)
+            }
+
+            let name: String
+            let target: Target
+        }
+
+        /// The other answers the queue offers next to Yes, best first: the person a face looks
+        /// more like, an unmatched face's second candidate, or the runner-ups for a group.
+        var alternatives: [Alternative] {
+            switch kind {
+            case .uncertainFace(_, _, .closerTo(let name, let groupID)):
+                [Alternative(name: name, target: .group(groupID))]
+            case .uncertainFace(_, _, .couldBe(let candidates)):
+                candidates.dropFirst().map { Alternative(name: $0.name, target: .group($0.groupID)) }
+            case .knownPerson(let suggestion):
+                suggestion.alternatives.map { Alternative(name: $0.personName, target: .knownPerson($0)) }
+            case .uncertainFace(_, _, .weakResemblance), .autoNamed, .possibleMerge:
+                []
+            }
+        }
+
+        /// The group the question points to: where a Yes puts the face (an unmatched face's best
+        /// candidate, else the group it is in), the group a Yes merges into, or the group named.
+        var targetGroupID: UUID {
+            switch kind {
+            case .uncertainFace(_, let groupID, let doubt):
+                if case .couldBe(let candidates) = doubt, let first = candidates.first { first.groupID } else { groupID }
+            case .autoNamed(let groupID, _): groupID
+            case .knownPerson(let suggestion): suggestion.targetGroupID ?? suggestion.groupID
+            case .possibleMerge(_, let otherGroupID, _): otherGroupID
+            }
+        }
+
+        /// Whether the question is about one face rather than a whole group.
+        var isAboutOneFace: Bool {
+            if case .uncertainFace = kind { true } else { false }
         }
     }
 
@@ -6166,24 +6386,39 @@ extension FaceRecognitionViewModel {
         var revisionAfter: UInt64
     }
 
-    /// Everything waiting for a decision, most consequential first: automatic names, then
-    /// Known People suggestions, then single faces, then possible merges.
+    /// Everything waiting for a decision in the photos the browser's filters let through. A
+    /// question about a group counts when one of the group's faces is in such a photo.
     var faceReviewItems: [FaceReviewItem] {
+        let all = allFaceReviewItems
+        guard reviewPhotoScope != nil else { return all }
+        return all.filter(isInReviewScope)
+    }
+
+    /// Everything waiting for a decision, whatever the browser's filters, most consequential
+    /// first: automatic names, then Known People suggestions, then single faces, then possible
+    /// merges.
+    var allFaceReviewItems: [FaceReviewItem] {
         guard let data = faceData, activeLens.isPeopleLens else { return [] }
         let groupOrder = Dictionary(sortedGroups.enumerated().map { ($1.id, $0) },
                                     uniquingKeysWith: { first, _ in first })
         func order(_ groupID: UUID) -> Int { groupOrder[groupID] ?? Int.max }
 
+        // Only groups the sharpness filter shows: a group whose faces are all hidden has nothing
+        // to show in the queue either.
+        func isShown(_ group: FaceGroup) -> Bool {
+            !group.isExcludedFromPersonShown
+                && group.faceIDs.contains { faceLookup[$0].map(isVisibleByQuality) ?? false }
+        }
+
         var items: [FaceReviewItem] = []
-        for group in data.groups where group.isAutoNamedFromKnownPeople && !group.isExcludedFromPersonShown {
-            guard let name = group.name, group.faceIDs.contains(where: { faceLookup[$0].map(isVisibleByQuality) ?? false })
-            else { continue }
+        for group in data.groups where group.isAutoNamedFromKnownPeople && isShown(group) {
+            guard let name = group.name else { continue }
             items.append(FaceReviewItem(kind: .autoNamed(groupID: group.id, name: name)))
         }
         items.sort { order($0.groupID) < order($1.groupID) }
 
         items += knownPersonSuggestions
-            .filter { groupLookup[$0.groupID].map { !$0.isExcludedFromPersonShown } ?? false }
+            .filter { groupLookup[$0.groupID].map(isShown) ?? false }
             .map { FaceReviewItem(kind: .knownPerson($0)) }
 
         let faceItems: [(item: FaceReviewItem, rank: (Int, Int, Float))] = matchDoubts.compactMap { faceID, doubt in
@@ -6202,7 +6437,7 @@ extension FaceRecognitionViewModel {
         if activeLens == .face {
             for suggestion in mergeSuggestions {
                 guard let a = groupLookup[suggestion.group1ID], let b = groupLookup[suggestion.group2ID],
-                      !a.isExcludedFromPersonShown, !b.isExcludedFromPersonShown else { continue }
+                      isShown(a), isShown(b) else { continue }
                 // A named group is the one the other would merge into.
                 let (target, source) = (a.name == nil && b.name != nil) ? (b, a) : (a, b)
                 items.append(FaceReviewItem(kind: .possibleMerge(
@@ -6261,11 +6496,162 @@ extension FaceRecognitionViewModel {
         }
     }
 
-    /// Moves the item's face into another named group (the "looks more like" person, or the
-    /// second candidate for an unmatched face).
-    func moveFaceReviewItem(_ item: FaceReviewItem, toGroup groupID: UUID, name: String) {
-        guard case .uncertainFace(let faceID, _, _) = item.kind else { return }
-        recordingFaceReviewStep("Moved face to \(name)") { moveFaces([faceID], toGroup: groupID) }
+    /// One of the item's other answers: the face moves to that person, or the group is that
+    /// known person instead (named, or merged into the group that already has them).
+    func chooseFaceReviewAlternative(_ alternative: FaceReviewItem.Alternative, for item: FaceReviewItem) {
+        switch (item.kind, alternative.target) {
+        case (.uncertainFace(let faceID, _, _), .group(let groupID)):
+            recordingFaceReviewStep("Moved face to \(alternative.name)") { moveFaces([faceID], toGroup: groupID) }
+        case (.knownPerson(let suggestion), .knownPerson(let other)):
+            recordingFaceReviewStep("Confirmed \(other.personName)") {
+                knownPersonSuggestions.removeAll { $0.id == suggestion.id }
+                acceptKnownPersonSuggestion(suggestion.suggestion(for: other))
+            }
+        default:
+            break
+        }
+    }
+
+    /// "Someone else" for a face: it gets a group of its own, to be named later, and is not
+    /// offered to the people it was compared with again.
+    func newPersonForFaceReviewItem(_ item: FaceReviewItem) {
+        guard case .uncertainFace(let faceID, _, let doubt) = item.kind else { return }
+        let ruledOut: [UUID] = switch doubt {
+        case .couldBe(let candidates): candidates.map(\.groupID)
+        case .closerTo(_, let groupID): [groupID]
+        case .weakResemblance: []
+        }
+        recordingFaceReviewStep("Made a new group for the face") {
+            if !ruledOut.isEmpty { rejectCandidates(ruledOut, forFace: faceID) }
+            // Taking the face out of a shared group also rules that group out.
+            createNewGroup(withFaces: [faceID])
+        }
+    }
+
+    /// What the queue's Name… answer means for an item: "this is <name>".
+    enum FaceReviewNaming: Equatable {
+        /// The face stays in its unnamed group, and the group gets the name.
+        case nameGroup
+        /// The two unnamed groups are one person with this name.
+        case mergeAndName
+        /// The face is this person: it joins the group with the name, or gets one of its own.
+        case nameFace
+        /// The group is someone other than the name Known People gave or suggested, or the
+        /// named group it may belong with.
+        case otherName
+    }
+
+    /// Whether an item can be answered with a typed name, and what that does.
+    func faceReviewNaming(for item: FaceReviewItem) -> FaceReviewNaming? {
+        switch item.kind {
+        case .uncertainFace(_, let groupID, .weakResemblance):
+            isUnnamedGroup(groupID) ? .nameGroup : .nameFace
+        case .uncertainFace:
+            .nameFace
+        case .autoNamed, .knownPerson:
+            .otherName
+        case .possibleMerge(let groupID, let otherGroupID, _):
+            switch (isUnnamedGroup(groupID), isUnnamedGroup(otherGroupID)) {
+            case (true, true): .mergeAndName
+            case (true, false): .otherName
+            case (false, _): nil
+            }
+        }
+    }
+
+    private func isUnnamedGroup(_ groupID: UUID) -> Bool {
+        groupLookup[groupID]?.name?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true
+    }
+
+    /// A group in this folder that already has the name.
+    private func groupNamed(_ name: String) -> FaceGroup? {
+        let key = ApprovedListService.normalize(name)
+        return faceData?.groups.first { group in
+            guard let groupName = group.name?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !groupName.isEmpty else { return false }
+            return ApprovedListService.normalize(groupName) == key
+        }
+    }
+
+    /// Answers an item with a name, in one undoable step. A name another group already has
+    /// means that person: the face moves there, or the group merges into it. The name the item
+    /// asked about counts as Yes.
+    func nameFaceReviewItem(_ item: FaceReviewItem, name rawName: String) {
+        let name = rawName.replacingOccurrences(of: "\n", with: "").replacingOccurrences(of: "\r", with: "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty, let naming = faceReviewNaming(for: item) else { return }
+        let key = ApprovedListService.normalize(name)
+        func isNamed(_ other: String) -> Bool { ApprovedListService.normalize(other) == key }
+        let existing = groupNamed(name)
+
+        switch item.kind {
+        case .uncertainFace(let faceID, let groupID, let doubt):
+            if let existing, existing.id == groupID {
+                recordingFaceReviewStep("Kept face in \(name)") { confirmMatches([faceID]) }
+            } else if let existing {
+                recordingFaceReviewStep("Moved face to \(name)") { moveFaces([faceID], toGroup: existing.id) }
+            } else if naming == .nameGroup {
+                recordingFaceReviewStep("Named \(name)") {
+                    confirmMatches([faceID])
+                    nameGroup(groupID, name: name)
+                }
+            } else {
+                let ruledOut: [UUID] = switch doubt {
+                case .couldBe(let candidates): candidates.map(\.groupID)
+                case .closerTo(_, let other): [other]
+                case .weakResemblance: []
+                }
+                recordingFaceReviewStep("Named \(name)") {
+                    if !ruledOut.isEmpty { rejectCandidates(ruledOut, forFace: faceID) }
+                    createNewGroup(withFaces: [faceID])
+                    if let newGroupID = faceData?.faces.first(where: { $0.id == faceID })?.groupID {
+                        nameGroup(newGroupID, name: name)
+                    }
+                }
+            }
+
+        case .autoNamed(let groupID, let autoName):
+            if isNamed(autoName) { return acceptFaceReviewItem(item) }
+            recordingFaceReviewStep("Named \(name)") {
+                rejectAutoName(groupID)
+                nameOrMerge(groupID, name: name, into: existing)
+            }
+
+        case .knownPerson(let suggestion):
+            if isNamed(suggestion.personName) { return acceptFaceReviewItem(item) }
+            if let alternative = item.alternatives.first(where: { isNamed($0.name) }) {
+                return chooseFaceReviewAlternative(alternative, for: item)
+            }
+            recordingFaceReviewStep("Named \(name)") {
+                dismissKnownPersonSuggestion(suggestion)
+                nameOrMerge(suggestion.groupID, name: name, into: existing)
+            }
+
+        case .possibleMerge(let groupID, let otherGroupID, _):
+            if naming == .mergeAndName {
+                recordingFaceReviewStep("Merged groups as \(name)") {
+                    mergeGroups(sourceID: groupID, into: otherGroupID)
+                    mergeSuggestions.removeAll { Set([$0.group1ID, $0.group2ID]) == Set([groupID, otherGroupID]) }
+                    nameOrMerge(otherGroupID, name: name, into: existing)
+                }
+            } else if let otherName = groupLookup[otherGroupID]?.name, isNamed(otherName) {
+                acceptFaceReviewItem(item)
+            } else {
+                recordingFaceReviewStep("Named \(name)") {
+                    markNotSamePerson(groupID, otherGroupID)
+                    nameOrMerge(groupID, name: name, into: existing)
+                }
+            }
+        }
+    }
+
+    /// Names the group, or merges it into the group that already has the name.
+    private func nameOrMerge(_ groupID: UUID, name: String, into existing: FaceGroup?) {
+        if let existing, existing.id != groupID {
+            mergeGroups(sourceID: groupID, into: existing.id)
+        } else {
+            nameGroup(groupID, name: name)
+        }
     }
 
     /// The user says these groups show different people.
@@ -6282,6 +6668,44 @@ extension FaceRecognitionViewModel {
         add(groupID, to: b)
         mergeSuggestions.removeAll { Set([$0.group1ID, $0.group2ID]) == Set([groupID, otherGroupID]) }
         commitFaceEdit(data)
+    }
+
+    // MARK: Review scope
+
+    /// Follows the browser's filters: `urls` are the photos it shows, or nil when it shows them
+    /// all.
+    func setReviewPhotoScope(_ urls: [URL]?) {
+        let scope = urls.map { Set($0.map { $0.standardizedFileURL.path }) }
+        guard scope != reviewPhotoScope else { return }
+        reviewPhotoScope = scope
+        reviewScopeVersion &+= 1
+    }
+
+    /// Whether the face is in a photo the browser's filters let through (always, without filters).
+    func isFaceInReviewScope(_ faceID: UUID) -> Bool {
+        faceIDsInReviewScope()?.contains(faceID) ?? true
+    }
+
+    private func isInReviewScope(_ item: FaceReviewItem) -> Bool {
+        guard let inScope = faceIDsInReviewScope() else { return true }
+        if case .uncertainFace(let faceID, _, _) = item.kind { return inScope.contains(faceID) }
+        guard let group = groupLookup[item.groupID] else { return false }
+        return group.faceIDs.contains { id in
+            inScope.contains(id) && (faceLookup[id].map(isVisibleByQuality) ?? false)
+        }
+    }
+
+    /// The faces in photos the browser's filters let through, worked out once per edit and
+    /// filter change rather than once per question.
+    private func faceIDsInReviewScope() -> Set<UUID>? {
+        guard let reviewPhotoScope else { return nil }
+        if let cache = reviewScopeFaceCache, cache.faceRevision == faceDataRevision,
+           cache.scopeVersion == reviewScopeVersion {
+            return cache.faceIDs
+        }
+        let ids = Set((faceData?.faces ?? []).lazy.filter { reviewPhotoScope.contains($0.photoKey) }.map(\.id))
+        reviewScopeFaceCache = (faceDataRevision, reviewScopeVersion, ids)
+        return ids
     }
 
     /// An unmatched face is none of these people.
