@@ -28,11 +28,12 @@ nonisolated enum MetadataPhysicalFieldMutation: Sendable, Equatable {
         }
     }
 
-    /// The Person Shown list this mutation produces from `existing`.
+    /// The Person Shown list this mutation produces from `existing`, without exact repeats some
+    /// photos arrive with.
     func persons(applyingTo existing: [String]) -> [String] {
         switch self {
-        case .addPersons(let names): Self.add(names, to: existing)
-        case .replacePersons(let replacements): Self.replace(replacements, in: existing)
+        case .addPersons(let names): Self.add(names, to: existing).uniqued()
+        case .replacePersons(let replacements): Self.replace(replacements, in: existing).uniqued()
         case .rating, .label, .orientation: existing
         }
     }
