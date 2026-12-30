@@ -149,10 +149,10 @@ the support table and validation records.
 
 ### Face Recognition
 
-Rebuilt for 2.0 around a bundled on-device AuraFace (ArcFace) model, with eye-aligned crops and **improved, fully editable face grouping** — review groups, merge or split people, and drag faces between groups.
+Rebuilt for 2.0 around an on-device AuraFace (ArcFace) model, with eye-aligned crops and **improved, fully editable face grouping** — review groups, merge or split people, and drag faces between groups.
 
 - Automatic face detection using the Apple Vision framework
-- Face embeddings from a bundled AuraFace (ArcFace) CoreML model — 512-dimension vectors compared by cosine distance
+- Face embeddings from an on-device AuraFace (ArcFace) CoreML model, downloaded once on first use — 512-dimension vectors compared by cosine distance
 - Quality-gated hierarchical clustering with eye-aligned face crops
 - Quality scoring: confidence, face size, and blur detection
 - Known People database with per-person embeddings and sample management
@@ -322,7 +322,7 @@ MVVM with a services layer, built primarily on Apple frameworks plus a small set
 - **Image I/O** for native 8-bit and 10-bit AVIF encoding
 - **FFmpeg** (bundled, arm64) for alternative AVIF and JPEG XL encoding
 - **c2patool** (bundled) for C2PA signing
-- **Apple Vision** for face detection; bundled **AuraFace (ArcFace) CoreML** model for face embeddings and recognition
+- **Apple Vision** for face detection; on-device **AuraFace (ArcFace) CoreML** model (downloaded on first use) for face embeddings and recognition
 
 ### Storage
 
@@ -387,8 +387,9 @@ The app uses [Sparkle](https://sparkle-project.org) for in-app auto-updates. Rel
    Appcast items carry `sparkle:minimumAutoupdateVersion` 740 (the first 3.0 build), so 2.x
    installs see the update alert and its notes instead of a silent background install. Override
    with `AAGEDAL_MINIMUM_AUTOUPDATE_BUILD`, or set it empty to omit the tag.
-   AuraFace is bundled for this release. The release assistant verifies the exported app contains
-   `Contents/Resources/AuraFaceR100.mlmodelc` with the reviewed model weights before notarization.
+   AuraFace is not bundled: the app downloads the pinned, reviewed Core ML model from Hugging Face on
+   first use. The release assistant verifies the exported app carries no AuraFace model payload
+   before notarization.
 3. Commit and push the exact release source, then wait for the **macOS CI / Clean build and unfiltered tests** check to pass for that commit. The workflow performs a clean `build-for-testing`, an unfiltered `test-without-building`, generated-metadata drift checking, JSON/plist validation, conflict-marker scanning, and whitespace checks. Configure this check as required on the protected release branch in GitHub; repository files cannot enforce that remote setting.
 4. From a clean checkout of that same commit, run the release assistant with an authenticated GitHub CLI:
    ```bash
