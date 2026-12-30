@@ -459,15 +459,16 @@ struct FaceBarView: View {
 
     private func triggerConfiguredScan() {
         guard let folderURL else { return }
+        let forceFullScan = NSEvent.modifierFlags.contains(.option)
         if scanJerseysEnabled, !scanFacesEnabled, viewModel.canAddJerseyNumbers(to: folderURL) {
             viewModel.addJerseyNumbers(
                 imageURLs: imageURLs.filter { SupportedImageFormats.isSupported(url: $0) },
                 folderURL: folderURL
             )
         } else if scanJerseysEnabled {
-            confirmFaceAndJerseyScan(viewModel: viewModel, imageURLs: imageURLs, folderURL: folderURL)
+            startFaceAndJerseyScan(viewModel: viewModel, imageURLs: imageURLs, folderURL: folderURL,
+                                   forceFullScan: forceFullScan)
         } else if scanFacesEnabled {
-            let forceFullScan = NSEvent.modifierFlags.contains(.option)
             viewModel.scanFolder(
                 imageURLs: imageURLs.filter { SupportedImageFormats.isSupported(url: $0) },
                 folderURL: folderURL,
@@ -797,11 +798,11 @@ struct FaceBarView: View {
         }
         if scanJerseysEnabled, viewModel.canAddJerseyNumbers(to: folderURL) {
             return scanFacesEnabled
-                ? "Add jersey numbers to the scanned faces, or rescan everything (asks first)."
+                ? "Scan new photos for faces and add jersey numbers, keeping your face groups and names. Option+click to rescan everything."
                 : "Scan for jersey numbers only. Your face groups and names are kept."
         }
         if scanJerseysEnabled {
-            return "Scan this folder for faces and jersey numbers (jersey OCR takes longer)."
+            return "Scan this folder for faces and jersey numbers (jersey OCR takes longer). Option+click to force a full rescan."
         }
         return "Scan faces in new images. Option+click to force a full face rescan."
     }
@@ -901,6 +902,11 @@ struct FaceBarView: View {
             viewModel.addJerseyNumbers(imageURLs: imageURLs.filter { SupportedImageFormats.isSupported(url: $0) }, folderURL: folderURL)
         }
         .disabled(viewModel.isScanning || !viewModel.canAddJerseyNumbers(to: folderURL))
+        Button("Rescan Faces + Jerseys (Force Full)") {
+            guard let folderURL else { return }
+            startFaceAndJerseyScan(viewModel: viewModel, imageURLs: imageURLs, folderURL: folderURL, forceFullScan: true)
+        }
+        .disabled(!hasImages || viewModel.isScanning)
         Divider()
         Button("Delete Jersey Data…", role: .destructive) {
             showDeleteJerseyDataAlert = true

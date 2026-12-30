@@ -776,7 +776,13 @@ struct ExpandedFaceManagementView: View {
                 .disabled(viewModel.isScanning || !viewModel.canAddJerseyNumbers(to: folderURL))
                 Button("Scan Faces + Jerseys") {
                     guard let folderURL else { return }
-                    confirmFaceAndJerseyScan(viewModel: viewModel, imageURLs: images.map(\.url), folderURL: folderURL)
+                    startFaceAndJerseyScan(viewModel: viewModel, imageURLs: images.map(\.url), folderURL: folderURL)
+                }
+                .disabled(viewModel.isScanning)
+                Button("Rescan Faces + Jerseys (Force Full)") {
+                    guard let folderURL else { return }
+                    startFaceAndJerseyScan(viewModel: viewModel, imageURLs: images.map(\.url), folderURL: folderURL,
+                                           forceFullScan: true)
                 }
                 .disabled(viewModel.isScanning)
                 Divider()
