@@ -13,6 +13,8 @@ let reviewQueueExpandedKey = "reviewQueueExpanded"
 struct FaceReviewSidebar: View {
     @Bindable var viewModel: FaceRecognitionViewModel
     let selectionState: FaceSelectionState
+    /// For the Person Shown list in the name field's suggestions.
+    var settingsViewModel: SettingsViewModel?
     var onOpenFullScreen: ((URL, UUID?) -> Void)?
     /// False while something else owns ⌘Z, such as the full-screen viewer.
     var acceptsUndoShortcut = true
@@ -24,6 +26,8 @@ struct FaceReviewSidebar: View {
     @AppStorage("faceReviewSidebarCollapsed") private var isCollapsed = false
     @State private var dragStartWidth: Double?
     @State private var focusedID: String?
+    /// The item whose name field is open.
+    @State private var namingItemID: String?
     @State private var cursorPushed = false
     @FocusState private var keyboardFocused: Bool
 
@@ -51,7 +55,8 @@ struct FaceReviewSidebar: View {
             }
             .background {
                 UndoShortcutView(
-                    canUndo: acceptsUndoShortcut && viewModel.lastFaceReviewStep != nil,
+                    // While a name is typed, ⌘Z belongs to the text.
+                    canUndo: acceptsUndoShortcut && viewModel.lastFaceReviewStep != nil && namingItemID == nil,
                     canRedo: false,
                     onUndo: undoLast,
                     onRedo: {}
@@ -62,6 +67,9 @@ struct FaceReviewSidebar: View {
             }
             .onAppear {
                 if focusedID == nil { focusedID = items.first?.id }
+            }
+            .onChange(of: focusedID) { _, id in
+                if namingItemID != id { namingItemID = nil }
             }
             .onChange(of: keyboardFocused) { _, focused in
                 selectionState.keyboardAreaDidChange(.queue, isActive: focused)
@@ -109,9 +117,11 @@ struct FaceReviewSidebar: View {
                             FaceReviewRow(
                                 item: item,
                                 viewModel: viewModel,
+                                settingsViewModel: settingsViewModel,
                                 isActive: item.id == focusedID,
                                 hasKeyboard: keyboardFocused,
                                 isExpanded: isExpanded,
+                                isNaming: namingItemID == item.id,
                                 onOpenFullScreen: onOpenFullScreen,
                                 onActivate: { focusedID = item.id; keyboardFocused = true },
                                 onAccept: { decide(item, viewModel.acceptFaceReviewItem) },
@@ -119,6 +129,17 @@ struct FaceReviewSidebar: View {
                                 onUnmatched: { decide(item, viewModel.rejectFaceReviewItem) },
                                 onAlternative: { alternative in
                                     decide(item) { viewModel.chooseFaceReviewAlternative(alternative, for: $0) }
+                                },
+                                onStartNaming: { startNaming(item) },
+                                onName: { name in
+                                    namingItemID = nil
+                                    decide(item) { viewModel.nameFaceReviewItem($0, name: name) }
+                                    refocusQueue()
+                                },
+                                onCancelNaming: { byKeyboard in
+                                    namingItemID = nil
+                                    // Clicking elsewhere leaves the keyboard where it went.
+                                    if byKeyboard { refocusQueue() }
                                 }
                             )
                             .id(item.id)
@@ -214,6 +235,7 @@ struct FaceReviewSidebar: View {
                 legendItem("⏎", "yes")
                 legendItem("⌫", "no / new person")
                 legendItem("2 3", "others")
+                legendItem("E", "name")
                 legendItem("U", "unmatched")
                 legendItem("X", "expand")
             }
@@ -260,6 +282,18 @@ struct FaceReviewSidebar: View {
         keyboardFocused = true
     }
 
+    private func startNaming(_ item: FaceRecognitionViewModel.FaceReviewItem) {
+        guard viewModel.faceReviewNaming(for: item) != nil else { return }
+        focusedID = item.id
+        namingItemID = item.id
+    }
+
+    /// The name field had the keyboard; give it back once the field is gone.
+    private func refocusQueue() {
+        keyboardFocused = false
+        DispatchQueue.main.async { keyboardFocused = true }
+    }
+
     private func openFullScreen(_ item: FaceRecognitionViewModel.FaceReviewItem) {
         guard let faceID = item.focusFaceID(in: viewModel),
               let face = viewModel.faceData?.faces.first(where: { $0.id == faceID }) else { return }
@@ -295,6 +329,7 @@ struct FaceReviewSidebar: View {
                 decide(current) { viewModel.chooseFaceReviewAlternative(alternative, for: $0) }
             }
             return .handled
+        case "e": startNaming(current); return .handled
         case "o": openFullScreen(current); return .handled
         case "x": isExpanded.toggle(); return .handled
         default: return .ignored
@@ -307,9 +342,12 @@ struct FaceReviewSidebar: View {
 private struct FaceReviewRow: View {
     let item: FaceRecognitionViewModel.FaceReviewItem
     @Bindable var viewModel: FaceRecognitionViewModel
+    let settingsViewModel: SettingsViewModel?
     let isActive: Bool
     let hasKeyboard: Bool
     let isExpanded: Bool
+    /// The name field is open in this card.
+    let isNaming: Bool
     var onOpenFullScreen: ((URL, UUID?) -> Void)?
     var onActivate: () -> Void
     var onAccept: () -> Void
@@ -318,6 +356,13 @@ private struct FaceReviewRow: View {
     /// U: a face goes to (or stays in) Unmatched.
     var onUnmatched: () -> Void
     var onAlternative: (FaceRecognitionViewModel.FaceReviewItem.Alternative) -> Void
+    /// E: answer with a typed name.
+    var onStartNaming: () -> Void
+    var onName: (String) -> Void
+    /// True for Escape, false for clicking elsewhere.
+    var onCancelNaming: (_ byKeyboard: Bool) -> Void
+
+    private var naming: FaceRecognitionViewModel.FaceReviewNaming? { viewModel.faceReviewNaming(for: item) }
 
     /// Keys 2 and 3 pick the first two other answers.
     private var alternatives: [FaceRecognitionViewModel.FaceReviewItem.Alternative] {
@@ -641,13 +686,83 @@ private struct FaceReviewRow: View {
     /// Yes is the prominent choice, with a checkmark, as Confirm is in the jersey queue; then the
     /// other people it may be, then the ways to say no. The buttons wrap in a narrow queue. The
     /// active card shows each action's key, dimmed while the keyboard is elsewhere.
+    @ViewBuilder
     private var actions: some View {
+        if isNaming, let naming {
+            nameField(naming)
+        } else {
+            actionButtons
+        }
+    }
+
+    /// Typing the name in place of the buttons. Return answers; Escape or clicking elsewhere
+    /// goes back to the buttons.
+    private func nameField(_ naming: FaceRecognitionViewModel.FaceReviewNaming) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(namingPrompt(naming))
+                .font(isLarge ? .callout.weight(.medium) : .caption.weight(.medium))
+            FaceReviewNameField(
+                viewModel: viewModel,
+                settingsViewModel: settingsViewModel,
+                excludingGroupID: naming == .nameGroup ? item.groupID : nil,
+                isLarge: isLarge,
+                onCommit: onName,
+                onCancel: onCancelNaming
+            )
+            .frame(height: isLarge ? 28 : 22)
+            HStack(spacing: 6) {
+                KeyCap("⏎", size: keyCapSize)
+                Text(naming == .mergeAndName ? "merge and name" : "name").font(.system(size: 10)).foregroundStyle(.secondary)
+                KeyCap("esc", size: keyCapSize)
+                Text("cancel").font(.system(size: 10)).foregroundStyle(.secondary)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func namingPrompt(_ naming: FaceRecognitionViewModel.FaceReviewNaming) -> String {
+        switch naming {
+        case .nameGroup: "Keep the face here and name the group:"
+        case .mergeAndName: "Merge the groups and name the person:"
+        case .nameFace: "Who is this?"
+        case .otherName: "Who is this instead?"
+        }
+    }
+
+    private func namingLabel(_ naming: FaceRecognitionViewModel.FaceReviewNaming) -> String {
+        switch naming {
+        case .nameGroup: "Name it…"
+        case .mergeAndName: "Merge and name…"
+        case .nameFace: "Name…"
+        case .otherName: "Other name…"
+        }
+    }
+
+    private func namingHelp(_ naming: FaceRecognitionViewModel.FaceReviewNaming) -> String {
+        switch naming {
+        case .nameGroup:
+            "Keep the face in this group and type the group's name."
+        case .mergeAndName:
+            "Merge the groups and type the person's name."
+        case .nameFace:
+            "Type who this is. A name another group has moves the face there; a new name gets a group of its own."
+        case .otherName:
+            "Type who this is instead. A name another group has merges this group into it."
+        }
+    }
+
+    private var actionButtons: some View {
         FlowLayout(spacing: 6) {
             actionButton(acceptLabel, systemImage: "checkmark", key: "⏎", prominent: true, action: onAccept)
             ForEach(Array(alternatives.enumerated()), id: \.offset) { index, alternative in
                 actionButton(alternativeLabel(alternative), systemImage: "arrow.right", key: "\(index + 2)",
                              prominent: false) { onAlternative(alternative) }
                     .help(alternativeHelp(alternative))
+            }
+            if let naming {
+                actionButton(namingLabel(naming), systemImage: "character.cursor.ibeam", key: "E",
+                             prominent: false, action: onStartNaming)
+                    .help(namingHelp(naming))
             }
             actionButton(declineLabel, systemImage: item.isAboutOneFace ? "person.badge.plus" : "xmark",
                          key: "⌫", prominent: false, action: onDecline)
@@ -716,6 +831,82 @@ private struct FaceReviewRow: View {
 }
 
 // MARK: - Pieces
+
+/// The queue's name field: the group card's text field, with the same suggestions. Return or a
+/// picked suggestion answers; Escape or clicking elsewhere cancels, so a half-typed name never
+/// answers a question.
+private struct FaceReviewNameField: NSViewRepresentable {
+    let viewModel: FaceRecognitionViewModel
+    let settingsViewModel: SettingsViewModel?
+    /// The group being named, whose own name isn't shown as taken.
+    let excludingGroupID: UUID?
+    let isLarge: Bool
+    var onCommit: (String) -> Void
+    /// True for Escape, false for clicking elsewhere.
+    var onCancel: (_ byKeyboard: Bool) -> Void
+
+    final class Coordinator {
+        /// The field reports once: removing it after Return ends its editing a second time.
+        var finished = false
+        var onCommit: (String) -> Void = { _ in }
+        var onCancel: (Bool) -> Void = { _ in }
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeNSView(context: Context) -> FaceGroupNameTextField {
+        let field = FaceGroupNameTextField(frame: .zero)
+        field.commitsOnEndEditing = false
+        field.placeholderString = "Name"
+        field.controlSize = isLarge ? .regular : .small
+        field.font = .systemFont(ofSize: isLarge ? NSFont.systemFontSize + 1 : NSFont.smallSystemFontSize)
+        let coordinator = context.coordinator
+        coordinator.onCommit = onCommit
+        coordinator.onCancel = onCancel
+        field.onCommit = { [weak coordinator] name in
+            guard let coordinator, !coordinator.finished else { return }
+            let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+            coordinator.finished = true
+            if trimmed.isEmpty { coordinator.onCancel(true) } else { coordinator.onCommit(trimmed) }
+        }
+        field.onCancel = { [weak coordinator] in
+            guard let coordinator, !coordinator.finished else { return }
+            coordinator.finished = true
+            coordinator.onCancel(NSApp.currentEvent?.type == .keyDown)
+        }
+        let model = viewModel
+        let settings = settingsViewModel
+        let excluding = excludingGroupID
+        field.observeSuggestionsWithCodes(
+            prioritized: {
+                model.prioritizedPeopleSlots.map { ($0.person.name, $0.slotBadge, $0.shortcutCodes) }
+            },
+            dimmed: { model.assignedGroupNamesNormalized(excluding: excluding) },
+            other: {
+                (settings?.loadPersonShownList() ?? [])
+                    + StructuredKeywordService.personShown.allSearchableNames()
+                    + KnownPeopleService.shared.getAllPeople().map(\.name)
+                    + model.sortedGroups.compactMap(\.name)
+            }
+        )
+        DispatchQueue.main.async { [weak field] in
+            guard let field, let window = field.window else { return }
+            window.makeFirstResponder(field)
+        }
+        return field
+    }
+
+    func updateNSView(_ field: FaceGroupNameTextField, context: Context) {
+        context.coordinator.onCommit = onCommit
+        context.coordinator.onCancel = onCancel
+    }
+
+    static func dismantleNSView(_ field: FaceGroupNameTextField, coordinator: Coordinator) {
+        coordinator.finished = true
+        field.stopObservingCandidates()
+        field.dismissSuggestions()
+    }
+}
 
 /// A face crop from the scan's stored thumbnails, or cut from the photo when the stored one
 /// can't be read.

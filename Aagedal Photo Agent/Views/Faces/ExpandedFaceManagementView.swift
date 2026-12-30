@@ -302,6 +302,7 @@ struct ExpandedFaceManagementView: View {
                 // wrong group, and groups that may be one person — one question at a time.
                 FaceReviewSidebar(viewModel: viewModel,
                                   selectionState: selectionState,
+                                  settingsViewModel: settingsViewModel,
                                   onOpenFullScreen: onOpenFullScreen,
                                   acceptsUndoShortcut: !isFullScreenOpen && !editingPausedForScan,
                                   onResizingChanged: { sidebarResizing = $0 })

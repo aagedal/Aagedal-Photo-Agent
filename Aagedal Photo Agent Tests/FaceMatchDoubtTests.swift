@@ -576,4 +576,103 @@ private func planar(_ degrees: Double) -> [Float] {
         #expect(model.faceReviewItems.count == 2)
         #expect(model.faceReviewItems.first { $0.groupID == aID }?.focusFaceID(in: model) == sharp.id)
     }
+
+    @Test func namingAFaceInAnUnnamedGroupKeepsItThereAndNamesTheGroup() throws {
+        let groupID = UUID()
+        let a = face(0, photo: "a", groupID: groupID), b = face(5, photo: "b", groupID: groupID)
+        let loose = face(30, photo: "c", groupID: groupID)
+        let group = FaceGroup(id: groupID, name: nil, representativeFaceID: a.id, faceIDs: [a.id, b.id, loose.id])
+        let model = model(groups: [group], faces: [a, b, loose])
+        let item = FaceRecognitionViewModel.FaceReviewItem(kind: .uncertainFace(
+            faceID: loose.id, groupID: groupID, doubt: .weakResemblance
+        ))
+        #expect(model.faceReviewNaming(for: item) == .nameGroup)
+
+        model.nameFaceReviewItem(item, name: "  Nora ")
+        #expect(model.group(byID: groupID)?.name == "Nora")
+        #expect(model.face(byID: loose.id)?.confirmedGroupID == groupID)
+        #expect(model.lastFaceReviewStep?.summary == "Named Nora")
+
+        // One step: the name and the confirmation go together.
+        model.undoLastFaceReviewStep()
+        #expect(model.group(byID: groupID)?.name == nil)
+        #expect(model.face(byID: loose.id)?.confirmedGroupID == nil)
+    }
+
+    @Test func aNameAnotherGroupHasMovesTheFaceThereAndANewNameGetsAGroup() throws {
+        let noraID = UUID(), loneID = UUID(), otherLoneID = UUID()
+        let n = face(0, photo: "a", groupID: noraID)
+        let lone = face(5, photo: "b", groupID: loneID), otherLone = face(60, photo: "c", groupID: otherLoneID)
+        let groups = [
+            FaceGroup(id: noraID, name: "Nora", representativeFaceID: n.id, faceIDs: [n.id]),
+            FaceGroup(id: loneID, name: nil, representativeFaceID: lone.id, faceIDs: [lone.id]),
+            FaceGroup(id: otherLoneID, name: nil, representativeFaceID: otherLone.id, faceIDs: [otherLone.id]),
+        ]
+        let model = model(groups: groups, faces: [n, lone, otherLone])
+        func unmatched(_ face: DetectedFace, _ groupID: UUID) -> FaceRecognitionViewModel.FaceReviewItem {
+            .init(kind: .uncertainFace(faceID: face.id, groupID: groupID,
+                                       doubt: .couldBe([.init(name: "Nora", groupID: noraID)])))
+        }
+        #expect(model.faceReviewNaming(for: unmatched(lone, loneID)) == .nameFace)
+
+        // Typed in another case, the name still means the group that has it.
+        model.nameFaceReviewItem(unmatched(lone, loneID), name: "nora")
+        #expect(model.face(byID: lone.id)?.groupID == noraID)
+        #expect(model.group(byID: noraID)?.name == "Nora")
+
+        model.nameFaceReviewItem(unmatched(otherLone, otherLoneID), name: "Kari")
+        let kari = try #require(model.face(byID: otherLone.id)?.groupID.flatMap { model.group(byID: $0) })
+        #expect(kari.name == "Kari")
+        #expect(kari.faceIDs == [otherLone.id])
+        #expect(kari.userCreated == true)
+        // Nora isn't offered for it again.
+        #expect(model.face(byID: otherLone.id)?.hasRejected(noraID) == true)
+    }
+
+    @Test func anotherNameForASuggestedPersonRejectsTheSuggestion() throws {
+        let groupID = UUID(), olaID = UUID()
+        let f = face(0, photo: "a", groupID: groupID)
+        let group = FaceGroup(id: groupID, name: nil, representativeFaceID: f.id, faceIDs: [f.id], userCreated: true)
+        let model = model(groups: [group], faces: [f])
+        model.knownPersonSuggestions = [KnownPersonSuggestion(
+            groupID: groupID, personID: olaID, personName: "Ola", confidence: 0.4,
+            sampledFaceCount: 1, matchedFaceCount: 1
+        )]
+        let item = try #require(model.faceReviewItems.first)
+        #expect(model.faceReviewNaming(for: item) == .otherName)
+
+        model.nameFaceReviewItem(item, name: "Per")
+        let named = try #require(model.group(byID: groupID))
+        #expect(named.name == "Per")
+        #expect(named.knownPersonID == nil)
+        #expect(named.rejectedKnownPersonIDs == [olaID])
+        #expect(model.faceReviewItems.isEmpty)
+
+        // Typing the suggested name is the same as Yes.
+        model.undoLastFaceReviewStep()
+        model.nameFaceReviewItem(try #require(model.faceReviewItems.first), name: "ola")
+        #expect(model.group(byID: groupID)?.name == "Ola")
+        #expect(model.group(byID: groupID)?.knownPersonID == olaID)
+    }
+
+    @Test func twoUnnamedGroupsCanBeMergedAndNamedAtOnce() throws {
+        let aID = UUID(), bID = UUID(), namedID = UUID()
+        let a = face(0, photo: "a", groupID: aID), b = face(5, photo: "b", groupID: bID)
+        let n = face(40, photo: "c", groupID: namedID)
+        let groups = [
+            FaceGroup(id: aID, name: nil, representativeFaceID: a.id, faceIDs: [a.id], userCreated: true),
+            FaceGroup(id: bID, name: nil, representativeFaceID: b.id, faceIDs: [b.id], userCreated: true),
+            FaceGroup(id: namedID, name: "Nora", representativeFaceID: n.id, faceIDs: [n.id]),
+        ]
+        let model = model(groups: groups, faces: [a, b, n])
+        let unnamedPair = FaceRecognitionViewModel.FaceReviewItem(kind: .possibleMerge(groupID: aID, otherGroupID: bID, similarity: 0.5))
+        let withNamed = FaceRecognitionViewModel.FaceReviewItem(kind: .possibleMerge(groupID: aID, otherGroupID: namedID, similarity: 0.5))
+        #expect(model.faceReviewNaming(for: unnamedPair) == .mergeAndName)
+        #expect(model.faceReviewNaming(for: withNamed) == .otherName)
+
+        model.nameFaceReviewItem(unnamedPair, name: "Kari")
+        #expect(model.group(byID: aID) == nil)
+        #expect(model.group(byID: bID)?.name == "Kari")
+        #expect(Set(model.group(byID: bID)?.faceIDs ?? []) == [a.id, b.id])
+    }
 }

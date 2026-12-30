@@ -6411,6 +6411,132 @@ extension FaceRecognitionViewModel {
         }
     }
 
+    /// What the queue's Name… answer means for an item: "this is <name>".
+    enum FaceReviewNaming: Equatable {
+        /// The face stays in its unnamed group, and the group gets the name.
+        case nameGroup
+        /// The two unnamed groups are one person with this name.
+        case mergeAndName
+        /// The face is this person: it joins the group with the name, or gets one of its own.
+        case nameFace
+        /// The group is someone other than the name Known People gave or suggested, or the
+        /// named group it may belong with.
+        case otherName
+    }
+
+    /// Whether an item can be answered with a typed name, and what that does.
+    func faceReviewNaming(for item: FaceReviewItem) -> FaceReviewNaming? {
+        switch item.kind {
+        case .uncertainFace(_, let groupID, .weakResemblance):
+            isUnnamedGroup(groupID) ? .nameGroup : .nameFace
+        case .uncertainFace:
+            .nameFace
+        case .autoNamed, .knownPerson:
+            .otherName
+        case .possibleMerge(let groupID, let otherGroupID, _):
+            switch (isUnnamedGroup(groupID), isUnnamedGroup(otherGroupID)) {
+            case (true, true): .mergeAndName
+            case (true, false): .otherName
+            case (false, _): nil
+            }
+        }
+    }
+
+    private func isUnnamedGroup(_ groupID: UUID) -> Bool {
+        groupLookup[groupID]?.name?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true
+    }
+
+    /// A group in this folder that already has the name.
+    private func groupNamed(_ name: String) -> FaceGroup? {
+        let key = ApprovedListService.normalize(name)
+        return faceData?.groups.first { group in
+            guard let groupName = group.name?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !groupName.isEmpty else { return false }
+            return ApprovedListService.normalize(groupName) == key
+        }
+    }
+
+    /// Answers an item with a name, in one undoable step. A name another group already has
+    /// means that person: the face moves there, or the group merges into it. The name the item
+    /// asked about counts as Yes.
+    func nameFaceReviewItem(_ item: FaceReviewItem, name rawName: String) {
+        let name = rawName.replacingOccurrences(of: "\n", with: "").replacingOccurrences(of: "\r", with: "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty, let naming = faceReviewNaming(for: item) else { return }
+        let key = ApprovedListService.normalize(name)
+        func isNamed(_ other: String) -> Bool { ApprovedListService.normalize(other) == key }
+        let existing = groupNamed(name)
+
+        switch item.kind {
+        case .uncertainFace(let faceID, let groupID, let doubt):
+            if let existing, existing.id == groupID {
+                recordingFaceReviewStep("Kept face in \(name)") { confirmMatches([faceID]) }
+            } else if let existing {
+                recordingFaceReviewStep("Moved face to \(name)") { moveFaces([faceID], toGroup: existing.id) }
+            } else if naming == .nameGroup {
+                recordingFaceReviewStep("Named \(name)") {
+                    confirmMatches([faceID])
+                    nameGroup(groupID, name: name)
+                }
+            } else {
+                let ruledOut: [UUID] = switch doubt {
+                case .couldBe(let candidates): candidates.map(\.groupID)
+                case .closerTo(_, let other): [other]
+                case .weakResemblance: []
+                }
+                recordingFaceReviewStep("Named \(name)") {
+                    if !ruledOut.isEmpty { rejectCandidates(ruledOut, forFace: faceID) }
+                    createNewGroup(withFaces: [faceID])
+                    if let newGroupID = faceData?.faces.first(where: { $0.id == faceID })?.groupID {
+                        nameGroup(newGroupID, name: name)
+                    }
+                }
+            }
+
+        case .autoNamed(let groupID, let autoName):
+            if isNamed(autoName) { return acceptFaceReviewItem(item) }
+            recordingFaceReviewStep("Named \(name)") {
+                rejectAutoName(groupID)
+                nameOrMerge(groupID, name: name, into: existing)
+            }
+
+        case .knownPerson(let suggestion):
+            if isNamed(suggestion.personName) { return acceptFaceReviewItem(item) }
+            if let alternative = item.alternatives.first(where: { isNamed($0.name) }) {
+                return chooseFaceReviewAlternative(alternative, for: item)
+            }
+            recordingFaceReviewStep("Named \(name)") {
+                dismissKnownPersonSuggestion(suggestion)
+                nameOrMerge(suggestion.groupID, name: name, into: existing)
+            }
+
+        case .possibleMerge(let groupID, let otherGroupID, _):
+            if naming == .mergeAndName {
+                recordingFaceReviewStep("Merged groups as \(name)") {
+                    mergeGroups(sourceID: groupID, into: otherGroupID)
+                    mergeSuggestions.removeAll { Set([$0.group1ID, $0.group2ID]) == Set([groupID, otherGroupID]) }
+                    nameOrMerge(otherGroupID, name: name, into: existing)
+                }
+            } else if let otherName = groupLookup[otherGroupID]?.name, isNamed(otherName) {
+                acceptFaceReviewItem(item)
+            } else {
+                recordingFaceReviewStep("Named \(name)") {
+                    markNotSamePerson(groupID, otherGroupID)
+                    nameOrMerge(groupID, name: name, into: existing)
+                }
+            }
+        }
+    }
+
+    /// Names the group, or merges it into the group that already has the name.
+    private func nameOrMerge(_ groupID: UUID, name: String, into existing: FaceGroup?) {
+        if let existing, existing.id != groupID {
+            mergeGroups(sourceID: groupID, into: existing.id)
+        } else {
+            nameGroup(groupID, name: name)
+        }
+    }
+
     /// The user says these groups show different people.
     func markNotSamePerson(_ groupID: UUID, _ otherGroupID: UUID) {
         guard var data = faceData else { return }
