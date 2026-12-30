@@ -2213,6 +2213,32 @@ struct FaceGroupNameSuggestionFilterTests {
         #expect(!harness.field.suggestionsAreVisible)
     }
 
+    @Test("Backspace asks before deleting the selected faces")
+    func backspaceAsksBeforeDeletingFaces() throws {
+        let faceID = UUID()
+        let viewModel = FaceRecognitionViewModel(
+            readService: SwiftExifReadService(), writeEngine: SwiftExifWriteEngine(),
+            folderLoadService: FaceDataFolderLoadService(saveFaceData: { _ in }))
+        viewModel.faceData = makeFaceFolderData(folder: URL(fileURLWithPath: "/faces/backspace"), faceIDs: [faceID])
+        let selection = FaceSelectionState()
+        let controller = FaceGroupCollectionController(
+            viewModel: viewModel, selectionState: selection, settingsViewModel: SettingsViewModel())
+        let collection = FaceGroupCollectionView(frame: NSRect(x: 0, y: 0, width: 340, height: 260))
+        collection.controller = controller
+        let backspace = try #require(NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil,
+            characters: "\u{7F}", charactersIgnoringModifiers: "\u{7F}", isARepeat: false, keyCode: 51))
+
+        collection.keyDown(with: backspace)
+        #expect(!selection.isConfirmingFaceDeletion, "nothing is selected")
+
+        selection.selectFace(faceID)
+        collection.keyDown(with: backspace)
+        #expect(selection.isConfirmingFaceDeletion)
+        #expect(viewModel.face(byID: faceID) != nil)
+        #expect(selection.selectedFaceIDs == [faceID])
+    }
+
     @Test("The card of the selected face is marked as the active group")
     func selectedFaceMarksItsGroup() throws {
         let data = makeFaceFolderData(folder: URL(fileURLWithPath: "/faces/active-group"), faceIDs: [UUID()])

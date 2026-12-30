@@ -488,9 +488,7 @@ final class FaceGroupCollectionController: NSViewController, NSCollectionViewDel
             return
         }
         guard !selectionState.selectedFaceIDs.isEmpty else { return }
-        viewModel.deleteFaces(selectionState.selectedFaceIDs)
-        selectionState.selectedFaceIDs.removeAll()
-        selectionState.focusedFaceID = nil
+        selectionState.isConfirmingFaceDeletion = true
     }
 
     func createGroupFromSelection() {

@@ -1106,6 +1106,58 @@ struct SportsReviewQueueGroupingTests {
         #expect(model.lastReviewStep == nil)
     }
 
+    @Test("Numbers nobody wears are reviewed last, and a corrected one joins the matched numbers")
+    func unlistedNumbersComeLast() {
+        let folder = URL(fileURLWithPath: "/synthetic-unlisted")
+        func detection(_ file: String, _ number: Int, name: String? = nil, face: UUID? = nil,
+                       _ state: NumberClaimState = .suggested) -> NumberDetection {
+            NumberDetection(imageURL: folder.appendingPathComponent(file), number: number, numberConfidence: 1,
+                            boundingBox: CGRect(x: 0.4, y: 0.2, width: 0.1, height: 0.1),
+                            associatedFaceID: face, resolvedPlayerName: name, claimState: state)
+        }
+        func face(_ group: UUID) -> DetectedFace {
+            DetectedFace(id: UUID(), imageURL: folder.appendingPathComponent("A.JPG"), faceRect: .zero,
+                         featurePrintData: Data(), groupID: group, detectedAt: Date())
+        }
+        let namedID = UUID(), unnamedID = UUID()
+        let namedFace = face(namedID), unnamedFace = face(unnamedID)
+        let misread = detection("A.JPG", 1), matched = detection("B.JPG", 7, name: "Home Seven")
+        let logos = [detection("B.JPG", 0), detection("C.JPG", 0)]
+        let onUnnamed = detection("D.JPG", 55, face: unnamedFace.id)
+        let model = FaceRecognitionViewModel(readService: SwiftExifReadService(), writeEngine: SwiftExifWriteEngine())
+        model.faceData = FolderFaceData(
+            folderURL: folder, faces: [namedFace, unnamedFace],
+            groups: [FaceGroup(id: namedID, name: "Known", representativeFaceID: namedFace.id, faceIDs: [namedFace.id]),
+                     FaceGroup(id: unnamedID, name: nil, representativeFaceID: unnamedFace.id, faceIDs: [unnamedFace.id])],
+            lastScanDate: Date(), scanComplete: true,
+            numberDetections: [misread, matched, onUnnamed, detection("D.JPG", 56, face: namedFace.id),
+                               detection("D.JPG", 57, .rejected)] + logos)
+        #expect(model.sportsReviewItems.map(\.id) == [matched.id], "without teams no number could match")
+
+        model.matchRoster = MatchRoster(
+            folderURL: folder,
+            homeTeamSnapshot: Team(name: "Home", primaryColor: TeamKitColor(r: 1, g: 0, b: 0), sport: .handball,
+                                   roster: [RosterPlayer(number: 7, playerName: "Home Seven"),
+                                            RosterPlayer(number: 11, playerName: "Home Eleven")]),
+            awayTeamSnapshot: nil, mode: .team)
+        #expect(model.sportsReviewItems.map(\.id) == [matched.id, misread.id, logos[0].id, logos[1].id, onUnnamed.id])
+        #expect(model.sportsReviewItems.dropFirst().allSatisfy { $0.reason == .notOnTeamSheet && !$0.canConfirm })
+        #expect(Set(model.sportsReviewPhotoGroups.map(\.id)).count == model.sportsReviewPhotoGroups.count)
+        #expect(model.unlistedNumberCounts == [1: 1, 0: 2, 55: 1])
+
+        model.rejectUnlistedNumbers(0)
+        #expect(model.sportsReviewItems.map(\.id) == [matched.id, misread.id, onUnnamed.id])
+        #expect(model.lastReviewStep?.changes.count == 2)
+        #expect(model.undoLastReviewStep() == logos[0].id)
+        #expect(model.unlistedNumberCounts[0] == 2)
+
+        model.correctNumber(misread.id, to: 11)
+        let corrected = model.sportsReviewItems.first { $0.id == misread.id }
+        #expect(corrected?.detection.resolvedPlayerName == "Home Eleven")
+        #expect(corrected?.canConfirm == true)
+        #expect(model.sportsReviewItems.prefix(2).map(\.id) == [misread.id, matched.id])
+    }
+
     @Test("rosterMatches resolves 0, 1, or 2 players by jersey number and quick-assigns face groups")
     func rosterMatchesAndQuickAssign() {
         let folder = URL(fileURLWithPath: "/synthetic-quick-assign")

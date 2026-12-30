@@ -89,6 +89,9 @@ final class FaceSelectionState {
         return selectedFaceIDs.first
     }
 
+    /// Shows the question before the selected faces are deleted; there is no undo for that.
+    var isConfirmingFaceDeletion = false
+
     func selectNumber(_ detectionID: UUID?) {
         if detectionID != nil {
             selectedFaceIDs.removeAll()
@@ -920,7 +923,8 @@ private struct SportsPlayerCardView: View {
 /// The active card is highlighted and shows its key hints inline — ↑↓ (or J/K) move, ⏎/Y confirm,
 /// ⌫/N reject, H/A pick a side for ambiguous numbers, T switch to the other team's player, O/Space open the photo. Each decision
 /// auto-advances to the next card. Confirmed players stay in the bottom strip; this bar only holds
-/// what still needs a decision, plus numbers with no roster match ("not on a team sheet").
+/// what still needs a decision. Numbers nobody on the team sheets wears come last: ⏎ corrects
+/// them, ⇧⌫ rejects every reading of the same number.
 private struct SportsReviewSidebar: View {
     @Bindable var viewModel: FaceRecognitionViewModel
     let selectionState: FaceSelectionState
@@ -941,25 +945,15 @@ private struct SportsReviewSidebar: View {
     private let minWidth: Double = 280
     private let maxWidth: Double = 540
 
-    /// Standalone detections with no roster match (numbers not on either team sheet), grouped by
-    /// number. Resolved-but-unconfirmed claims live in the review list above instead.
-    private var unmatchedByNumber: [(number: Int, detections: [NumberDetection])] {
-        let unresolved = viewModel.standaloneNumberDetections.filter { $0.resolvedPlayerName == nil }
-        return Dictionary(grouping: unresolved, by: \.number)
-            .map { (number: $0.key, detections: $0.value) }
-            .sorted { ($0.detections.count, $1.number) > ($1.detections.count, $0.number) }
-    }
-
     var body: some View {
         let groups = viewModel.sportsReviewPhotoGroups
         let review = groups.flatMap(\.items)
-        let unmatched = unmatchedByNumber
         let lastStep = viewModel.lastReviewStep
         // Stays open after the last item, so that decision can still be checked and undone.
-        if !review.isEmpty || !unmatched.isEmpty || lastStep != nil {
+        if !review.isEmpty || lastStep != nil {
             HStack(spacing: 0) {
                 resizeHandle
-                content(groups: groups, review: review, unmatched: unmatched)
+                content(groups: groups, review: review)
                     .frame(width: width)
             }
             .background {
@@ -994,8 +988,8 @@ private struct SportsReviewSidebar: View {
 
     @ViewBuilder
     private func content(groups: [FaceRecognitionViewModel.SportsReviewPhotoGroup],
-                         review: [FaceRecognitionViewModel.SportsReviewItem],
-                         unmatched: [(number: Int, detections: [NumberDetection])]) -> some View {
+                         review: [FaceRecognitionViewModel.SportsReviewItem]) -> some View {
+        let unlistedCounts = viewModel.unlistedNumberCounts
         VStack(spacing: 0) {
             if let step = viewModel.lastReviewStep {
                 LastReviewStepBar(step: step, onOpenFullScreen: onOpenFullScreen, onUndo: undoLast)
@@ -1021,6 +1015,8 @@ private struct SportsReviewSidebar: View {
                                     onActivate: { focusedID = item.id; keyboardFocused = true },
                                     onConfirm: { confirm(item) },
                                     onReject: { reject(item) },
+                                    sameNumberCount: unlistedCounts[item.detection.number] ?? 0,
+                                    onRejectSameNumber: { rejectSameNumber(item) },
                                     onAssign: { side in assign(side, to: item) },
                                     onSwitchTeam: { switchTeam(item) },
                                     onEndNumberEdit: restoreSidebarKeyboardFocus
@@ -1038,31 +1034,20 @@ private struct SportsReviewSidebar: View {
                                     onActivate: { id in focusedID = id; keyboardFocused = true },
                                     onConfirm: { confirm($0) },
                                     onReject: { reject($0) },
+                                    unlistedCounts: unlistedCounts,
+                                    onRejectSameNumber: { rejectSameNumber($0) },
                                     onAssign: { side, item in assign(side, to: item) },
                                     onSwitchTeam: { switchTeam($0) },
                                     onEndNumberEdit: restoreSidebarKeyboardFocus
                                 )
                             }
                         }
-
-                        if !unmatched.isEmpty {
-                            HStack(spacing: 6) {
-                                Image(systemName: "nosign").font(.caption2).foregroundStyle(.secondary)
-                                Text("Not on a team sheet").font(.caption.weight(.medium))
-                                Spacer()
-                            }
-                            .padding(.top, 4)
-                            ForEach(unmatched, id: \.number) { entry in
-                                SportsUnmatchedCard(number: entry.number, detections: entry.detections,
-                                                    viewModel: viewModel, onOpenFullScreen: onOpenFullScreen)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                            }
-                        }
                     }
                     .padding(8)
                 }
-                .onChange(of: focusedID) { _, id in
-                    guard let id else { return }
+                // A corrected number moves up among the matched ones; follow it there.
+                .onChange(of: FocusedPosition(id: focusedID, index: review.firstIndex { $0.id == focusedID })) { _, position in
+                    guard let id = position.id else { return }
                     // Wait for the decided card to leave and the next one to grow into its large
                     // layout; scrolling against the old row heights overshoots.
                     DispatchQueue.main.async {
@@ -1108,7 +1093,7 @@ private struct SportsReviewSidebar: View {
             HStack(spacing: 8) {
                 legendItem("↑↓", "move")
                 legendItem("⏎", "confirm")
-                legendItem("N", "reject")
+                legendItem("⌫", "reject")
                 legendItem("E", "edit #")
                 legendItem("H/A", "side")
                 Spacer()
@@ -1194,6 +1179,11 @@ private struct SportsReviewSidebar: View {
 
     // MARK: Actions (each advances focus to the next still-pending card)
 
+    private struct FocusedPosition: Equatable {
+        let id: UUID?
+        let index: Int?
+    }
+
     private func nextFocus(after item: FaceRecognitionViewModel.SportsReviewItem,
                            in items: [FaceRecognitionViewModel.SportsReviewItem]) -> UUID? {
         guard let idx = items.firstIndex(where: { $0.id == item.id }) else { return items.first?.id }
@@ -1212,6 +1202,19 @@ private struct SportsReviewSidebar: View {
     private func reject(_ item: FaceRecognitionViewModel.SportsReviewItem) {
         let next = nextFocus(after: item, in: viewModel.sportsReviewItems)
         viewModel.rejectNumberClaim(item.detection.id)
+        focusedID = next
+        keyboardFocused = true
+    }
+
+    /// Rejects this and every other unlisted reading of the same number.
+    private func rejectSameNumber(_ item: FaceRecognitionViewModel.SportsReviewItem) {
+        guard item.reason == .notOnTeamSheet else { return }
+        let items = viewModel.sportsReviewItems
+        let others = items.filter {
+            $0.id == item.id || $0.reason != .notOnTeamSheet || $0.detection.number != item.detection.number
+        }
+        let next = nextFocus(after: item, in: others)
+        viewModel.rejectUnlistedNumbers(item.detection.number)
         focusedID = next
         keyboardFocused = true
     }
@@ -1237,6 +1240,14 @@ private struct SportsReviewSidebar: View {
         keyboardFocused = true
     }
 
+    private func rejectWithKeyboard(_ item: FaceRecognitionViewModel.SportsReviewItem, _ press: KeyPress) {
+        if press.modifiers.contains(.shift), item.reason == .notOnTeamSheet {
+            rejectSameNumber(item)
+        } else {
+            reject(item)
+        }
+    }
+
     private func handleKey(_ press: KeyPress,
                            items: [FaceRecognitionViewModel.SportsReviewItem]) -> KeyPress.Result {
         guard editingNumberForID == nil else { return .ignored }
@@ -1250,10 +1261,16 @@ private struct SportsReviewSidebar: View {
         case .downArrow:
             focusedID = items[min(items.count - 1, idx + 1)].id; return .handled
         case .return:
-            if current.reason != .ambiguousSide { confirm(current) }
+            if current.canConfirm {
+                confirm(current)
+            } else if current.reason == .notOnTeamSheet {
+                editingNumberInitialText = nil
+                editingNumberForID = current.id
+            }
             return .handled
-        case .delete, .deleteForward:
-            reject(current); return .handled
+        // The Backspace key sends U+007F, while SwiftUI's `.delete` is U+0008.
+        case .delete, .deleteForward, KeyEquivalent("\u{7F}"):
+            rejectWithKeyboard(current, press); return .handled
         case .space:
             onOpenFullScreen?(current.detection.imageURL, current.detection.id); return .handled
         default:
@@ -1264,8 +1281,9 @@ private struct SportsReviewSidebar: View {
         switch lower {
         case "k": focusedID = items[max(0, idx - 1)].id; return .handled
         case "j": focusedID = items[min(items.count - 1, idx + 1)].id; return .handled
-        case "y": if current.reason != .ambiguousSide { confirm(current) }; return .handled
-        case "n": reject(current); return .handled
+        case "y": if current.canConfirm { confirm(current) }; return .handled
+        case "n":
+            rejectWithKeyboard(current, press); return .handled
         case "h": if current.reason == .ambiguousSide { assign(.home, to: current) }; return .handled
         case "a": if current.reason == .ambiguousSide { assign(.away, to: current) }; return .handled
         case "t": switchTeam(current); return .handled
@@ -1368,6 +1386,8 @@ private struct SportsReviewPhotoGroupCard: View {
     var onActivate: (UUID) -> Void
     var onConfirm: (FaceRecognitionViewModel.SportsReviewItem) -> Void
     var onReject: (FaceRecognitionViewModel.SportsReviewItem) -> Void
+    let unlistedCounts: [Int: Int]
+    var onRejectSameNumber: (FaceRecognitionViewModel.SportsReviewItem) -> Void
     var onAssign: (TeamSide, FaceRecognitionViewModel.SportsReviewItem) -> Void
     var onSwitchTeam: (FaceRecognitionViewModel.SportsReviewItem) -> Void
     var onEndNumberEdit: () -> Void
@@ -1428,6 +1448,8 @@ private struct SportsReviewPhotoGroupCard: View {
                     onActivate: { onActivate(item.id) },
                     onConfirm: { onConfirm(item) },
                     onReject: { onReject(item) },
+                    sameNumberCount: unlistedCounts[item.detection.number] ?? 0,
+                    onRejectSameNumber: { onRejectSameNumber(item) },
                     onAssign: { side in onAssign(side, item) },
                     onSwitchTeam: { onSwitchTeam(item) },
                     onEndNumberEdit: onEndNumberEdit
@@ -1474,13 +1496,22 @@ private struct SportsReviewSidebarRow: View {
     var onActivate: () -> Void
     var onConfirm: () -> Void
     var onReject: () -> Void
+    /// Unlisted readings of this same number, including this one.
+    var sameNumberCount = 0
+    var onRejectSameNumber: () -> Void = {}
     var onAssign: (TeamSide) -> Void
     var onSwitchTeam: () -> Void
     var onEndNumberEdit: () -> Void = {}
     @State private var hovering = false
 
     private var reasonText: String {
-        item.detection.isUncertainReading ? "Hard to read — check the number. " + claimText : claimText
+        item.detection.isUncertainReading && item.reason != .notOnTeamSheet ? "Hard to read — check the number. " + claimText : claimText
+    }
+
+    private var titleText: String {
+        item.reason == .notOnTeamSheet
+            ? "#\(item.detection.number)"
+            : "#\(item.detection.number) → \(item.detection.resolvedPlayerName ?? "?")"
     }
 
     private var claimText: String {
@@ -1488,6 +1519,7 @@ private struct SportsReviewSidebarRow: View {
         case .numberOnly: "number only — no face. Could be a supporter."
         case .unconfirmedFace: "face not yet identified — verify the number."
         case .ambiguousSide: "on both teams — pick a side."
+        case .notOnTeamSheet: "nobody on the team sheet has this number. Correct it if it was misread."
         }
     }
 
@@ -1515,7 +1547,7 @@ private struct SportsReviewSidebarRow: View {
                 .help("Detected number with surrounding context — hover for full frame, click to open the photo")
 
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("#\(item.detection.number) → \(item.detection.resolvedPlayerName ?? "?")")
+                    Text(titleText)
                         .font(.callout.weight(.semibold))
                         .lineLimit(1)
                     Text(reasonText)
@@ -1547,7 +1579,7 @@ private struct SportsReviewSidebarRow: View {
                     .help("Detected number in context — hover to preview, click to open the photo")
 
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("#\(item.detection.number) → \(item.detection.resolvedPlayerName ?? "?")")
+                        Text(titleText)
                             .font(.callout.weight(.medium))
                             .lineLimit(1)
                         Text(reasonText)
@@ -1582,11 +1614,20 @@ private struct SportsReviewSidebarRow: View {
                 if item.reason == .ambiguousSide {
                     actionButton(title: "Home", systemImage: nil, key: "H", prominent: false) { onAssign(.home) }
                     actionButton(title: "Away", systemImage: nil, key: "A", prominent: false) { onAssign(.away) }
+                } else if item.reason == .notOnTeamSheet {
+                    actionButton(title: "Reject", systemImage: "xmark", key: "⌫", prominent: false, action: onReject)
+                        .help("Not a player's number. It won't come back. (Backspace or N)")
+                    if isActive, sameNumberCount > 1 {
+                        actionButton(title: "All \(sameNumberCount) × #\(item.detection.number)", systemImage: nil,
+                                     key: "⇧⌫", prominent: false, action: onRejectSameNumber)
+                            .help("Reject every #\(item.detection.number) that nobody on the team sheet wears (Shift-Backspace or Shift-N)")
+                            .accessibilityLabel("Reject all \(sameNumberCount) readings of number \(item.detection.number)")
+                    }
                 } else {
                     actionButton(title: "Confirm", systemImage: "checkmark", key: "⏎", prominent: true, action: onConfirm)
-                    actionButton(title: nil, systemImage: "xmark", key: "N", prominent: false, action: onReject)
+                    actionButton(title: nil, systemImage: "xmark", key: "⌫", prominent: false, action: onReject)
                         .accessibilityLabel("Reject jersey match")
-                        .help("Reject this jersey number match")
+                        .help("Reject this jersey number match (Backspace or N)")
                     if !isActive, let otherTeam {
                         Button(action: onSwitchTeam) {
                             Image(systemName: "arrow.left.arrow.right")
@@ -1600,7 +1641,7 @@ private struct SportsReviewSidebarRow: View {
                 Spacer(minLength: 0)
                 NumberCorrectionButton(
                     current: item.detection.number,
-                    keyHint: isActive ? "E" : nil,
+                    keyHint: isActive ? (item.reason == .notOnTeamSheet ? "⏎" : "E") : nil,
                     externalPresented: $isEditingNumber,
                     initialText: initialNumberEditText,
                     onDismiss: onEndNumberEdit
@@ -2057,79 +2098,6 @@ private struct NumberEntryField: NSViewRepresentable {
     }
 }
 
-// MARK: - Unmatched number card
-
-/// A detected number with no roster match, shown as a card alongside the review queue (after the
-/// divider). Hover previews it in context; the pencil corrects a misread; drag binds it to a
-/// person; click opens the photo.
-private struct SportsUnmatchedCard: View {
-    let number: Int
-    let detections: [NumberDetection]
-    @Bindable var viewModel: FaceRecognitionViewModel
-    var onOpenFullScreen: ((URL, UUID?) -> Void)?
-    @State private var hovering = false
-
-    var body: some View {
-        HStack(spacing: 8) {
-            if let first = detections.first {
-                Button { onOpenFullScreen?(first.imageURL, first.id) } label: {
-                    NumberCropThumbnail(detection: first, size: 40)
-                }
-                .buttonStyle(.plain)
-                .onHover { hovering = $0 }
-                .popover(isPresented: $hovering, arrowEdge: .top) {
-                    NumberContextPreview(detection: first).padding(8)
-                }
-            }
-            VStack(alignment: .leading, spacing: 2) {
-                Text(detections.count > 1 ? "#\(number) ×\(detections.count)" : "#\(number)")
-                    .font(.caption.weight(.medium))
-                Text("not on a team sheet")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-            }
-            .frame(maxWidth: 120, alignment: .leading)
-            Spacer(minLength: 0)
-            // The number can be on the other team's sheet when kit colours were misread.
-            let switchable = detections.compactMap { det in
-                viewModel.otherTeamMatch(for: det).map { (id: det.id, match: $0) }
-            }
-            if let other = switchable.first?.match {
-                Button {
-                    viewModel.recordingReviewStep(.switchedTeam, switchable.map(\.id)) {
-                        for entry in switchable { viewModel.switchTeam(forNumberDetection: entry.id) }
-                    }
-                } label: {
-                    Image(systemName: "arrow.left.arrow.right")
-                }
-                .controlSize(.small)
-                .help("Switch to #\(number) \(other.playerName) (\(other.teamName)) and review")
-                .accessibilityLabel("Switch team to \(other.teamName), \(other.playerName)")
-            }
-            NumberCorrectionButton(current: number) { newNumber in
-                viewModel.recordingReviewStep(.corrected, detections.map(\.id)) {
-                    for det in detections { viewModel.correctNumber(det.id, to: newNumber) }
-                }
-            }
-            Button {
-                viewModel.recordingReviewStep(.rejected, detections.map(\.id)) {
-                    for det in detections { viewModel.rejectNumberClaim(det.id) }
-                }
-            } label: {
-                Image(systemName: "xmark")
-            }
-            .controlSize(.small)
-            .help("Not a real number — dismiss this detection (won't reappear)")
-            .accessibilityLabel("Dismiss detection")
-        }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 6)
-        .background(.quaternary.opacity(0.4), in: RoundedRectangle(cornerRadius: 8))
-        .onDrag { NSItemProvider(object: NSString(string: "number:\(detections.first?.id.uuidString ?? "")")) }
-        .help("No roster match — correct the number, dismiss it, or drag onto a person")
-    }
-}
-
 // MARK: - Number crop thumbnail
 
 /// A small crop of the detected number from the source image, so the read can be eyeballed
@@ -2463,7 +2431,6 @@ struct SelectionInfoView: View {
     @Bindable var selectionState: FaceSelectionState
     let viewModel: FaceRecognitionViewModel
     var onOpenFullScreen: ((URL, UUID?) -> Void)?
-    @State private var showDeleteSelectedFacesAlert = false
 
     private var previewFace: DetectedFace? {
         guard let faceID = selectionState.previewTargetFaceID else { return nil }
@@ -2502,18 +2469,19 @@ struct SelectionInfoView: View {
             }
 
             Button(role: .destructive) {
-                showDeleteSelectedFacesAlert = true
+                selectionState.isConfirmingFaceDeletion = true
             } label: {
                 Label("Delete \(selectionState.selectedFaceIDs.count)", systemImage: "trash")
             }
             .alert(
                 "Delete \(selectionState.selectedFaceIDs.count) Face\(selectionState.selectedFaceIDs.count == 1 ? "" : "s")?",
-                isPresented: $showDeleteSelectedFacesAlert
+                isPresented: $selectionState.isConfirmingFaceDeletion
             ) {
                 Button("Cancel", role: .cancel) {}
                 Button("Delete", role: .destructive) {
                     viewModel.deleteFaces(selectionState.selectedFaceIDs)
                     selectionState.selectedFaceIDs.removeAll()
+                    selectionState.focusedFaceID = nil
                 }
             } message: {
                 Text("This permanently removes the selected face detections from this folder's face data. Photos are not deleted.")

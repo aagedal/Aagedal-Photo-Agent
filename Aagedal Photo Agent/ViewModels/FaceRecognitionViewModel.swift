@@ -331,15 +331,6 @@ final class FaceRecognitionViewModel {
         return data.faces.contains { $0.jerseyNumber != nil }
     }
 
-    /// Stored number detections with no associated face (back-turned players), excluding ones the
-    /// photographer has rejected — the "unmatched numbers" shown in the Sports lens. The stored
-    /// array also holds face-attached claims after resolution, so this filters to standalone.
-    var standaloneNumberDetections: [NumberDetection] {
-        (faceData?.numberDetections ?? []).filter {
-            $0.associatedFaceID == nil && $0.effectiveClaimState != .rejected
-        }
-    }
-
     /// One confirmed player, aggregating every confirmed number claim that resolved to them — the
     /// identity-centric "player card" unit. Keyed on the resolved name, not on body geometry.
     struct SportsPlayerCard: Identifiable {
@@ -387,6 +378,8 @@ final class FaceRecognitionViewModel {
         case unconfirmedFace
         /// The number exists on both teams and needs a side.
         case ambiguousSide
+        /// Nobody on the team sheets wears this number, so it was probably misread.
+        case notOnTeamSheet
     }
 
     /// One claim awaiting the photographer's decision.
@@ -394,14 +387,19 @@ final class FaceRecognitionViewModel {
         var id: UUID { detection.id }
         let detection: NumberDetection
         let reason: SportsReviewReason
+
+        /// Whether there is one name to accept as it stands.
+        var canConfirm: Bool { reason == .numberOnly || reason == .unconfirmedFace }
     }
 
     /// Pending jersey review items grouped by source photo so multiple detections in the same
     /// frame always appear together in the review queue.
     struct SportsReviewPhotoGroup: Identifiable {
-        var id: String { imageURL.standardizedFileURL.path }
+        /// A photo can be listed twice: with its matched numbers, and later with the others.
+        var id: String { (isOnTeamSheet ? "" : "unlisted:") + imageURL.standardizedFileURL.path }
         let imageURL: URL
         let items: [SportsReviewItem]
+        var isOnTeamSheet = true
     }
 
     /// One undoable decision about jersey numbers. Dismissing a whole card is a single step.
@@ -502,13 +500,69 @@ final class FaceRecognitionViewModel {
         return step.changes.first?.before.id
     }
 
+    /// Everything to review: numbers that match a player first, then the ones nobody wears.
+    var sportsReviewPhotoGroups: [SportsReviewPhotoGroup] {
+        matchedReviewPhotoGroups + unlistedReviewPhotoGroups
+    }
+
+    /// Numbers with no player on the team sheets, by photo. Often a misread number of someone who
+    /// is on them, so they are reviewed too. Skipped when the face already has a name, and before
+    /// any team is set up, when no number could match.
+    private var unlistedReviewPhotoGroups: [SportsReviewPhotoGroup] {
+        guard matchRoster?.isReady == true else { return [] }
+        let ambiguousIDs = Set(ambiguousNumberDetections.map(\.id))
+        let items = (faceData?.numberDetections ?? []).compactMap { det -> SportsReviewItem? in
+            guard det.effectiveClaimState == .suggested, det.resolvedPlayerName?.isEmpty != false,
+                  !ambiguousIDs.contains(det.id) else { return nil }
+            if let groupID = det.associatedFaceID.flatMap({ faceLookup[$0]?.groupID }),
+               groupLookup[groupID]?.name?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false {
+                return nil
+            }
+            return SportsReviewItem(detection: det, reason: .notOnTeamSheet)
+        }
+        return Dictionary(grouping: items) { $0.detection.imageURL.standardizedFileURL.path }.values
+            .map { photoItems in
+                SportsReviewPhotoGroup(
+                    imageURL: photoItems[0].detection.imageURL,
+                    items: photoItems.sorted {
+                        ($0.detection.boundingBox.minX, $0.detection.id.uuidString)
+                            < ($1.detection.boundingBox.minX, $1.detection.id.uuidString)
+                    },
+                    isOnTeamSheet: false
+                )
+            }
+            .sorted { lhs, rhs in
+                let order = lhs.imageURL.lastPathComponent.localizedStandardCompare(rhs.imageURL.lastPathComponent)
+                return order == .orderedSame ? lhs.id < rhs.id : order == .orderedAscending
+            }
+    }
+
+    /// How often each number nobody wears was found, for rejecting a repeated misread at once.
+    var unlistedNumberCounts: [Int: Int] {
+        Dictionary(unlistedReviewPhotoGroups.flatMap(\.items).map { ($0.detection.number, 1) }, uniquingKeysWith: +)
+    }
+
+    /// Rejects every unlisted reading of `number`, such as a digit in a sponsor logo, as one step.
+    func rejectUnlistedNumbers(_ number: Int) {
+        let ids = unlistedReviewPhotoGroups.flatMap(\.items).filter { $0.detection.number == number }.map(\.id)
+        recordingReviewStep(.rejected, ids) {
+            guard var data = faceData, var detections = data.numberDetections else { return }
+            let rejected = Set(ids)
+            for index in detections.indices where rejected.contains(detections[index].id) {
+                detections[index].claimState = .rejected
+            }
+            data.numberDetections = detections
+            commitFaceEdit(data)
+        }
+    }
+
     /// Suggested (and ambiguous) claims grouped by source photo. Photos containing a
     /// number-only claim surface first (highest risk of a wrong name), with ties broken by filename.
     ///
     /// The order must not depend on decisions already made: ranking by what is still pending
     /// demoted a photo as soon as its number-only claim was confirmed, carrying the next focused
     /// claim in that photo far down the queue.
-    var sportsReviewPhotoGroups: [SportsReviewPhotoGroup] {
+    private var matchedReviewPhotoGroups: [SportsReviewPhotoGroup] {
         let ambiguousIDs = Set(ambiguousNumberDetections.map(\.id))
         let items: [SportsReviewItem] = (faceData?.numberDetections ?? []).compactMap { det in
             guard det.effectiveClaimState == .suggested else { return nil }
