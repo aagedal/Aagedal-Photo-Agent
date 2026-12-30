@@ -4,6 +4,7 @@ All notable user-visible changes are documented here. Signed, notarized DMGs are
 
 ## Unreleased
 
+- Typing @ in a caption offers everyone in the photo as one "All" row, even without recognized faces. Typing @all does the same.
 - Teams: a newly added coach, staff or player row no longer disappears before you have typed a name.
 - The jersey review queue shows your latest decision at the top, and Command-Z or Undo takes it back. Press it again to go further back.
 - Match Setup shows each team's kit colour across the top of its card, with a note on whether it matches the shirts in the photos, and lets you correct it there. This replaces the separate "Confirm team colours" step.

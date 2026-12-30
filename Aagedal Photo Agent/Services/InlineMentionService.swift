@@ -42,6 +42,9 @@ nonisolated struct InlineMentionCandidate: Hashable, Sendable {
     /// When true, this candidate only surfaces when a non-empty query matches one of its `shortcutCodes`
     /// (used by `@lr` / `@all` so empty `@` stays focused on individual people).
     let isCodeTriggeredOnly: Bool
+    /// Also listed for an empty query, although typed text only matches its codes (the "everyone
+    /// in the photo" row).
+    let isListedWithoutQuery: Bool
     /// Lower values rank higher when match quality and memory scores tie.
     let sourcePriority: Int
     let sourceLabel: String
@@ -60,6 +63,7 @@ nonisolated struct InlineMentionCandidate: Hashable, Sendable {
         slotBadge: String? = nil,
         metadataPersonNames: [String]? = nil,
         isCodeTriggeredOnly: Bool = false,
+        isListedWithoutQuery: Bool = false,
         sourcePriority: Int,
         sourceLabel: String,
         originalOrder: Int = 0
@@ -82,6 +86,7 @@ nonisolated struct InlineMentionCandidate: Hashable, Sendable {
         self.slotBadge = (trimmedBadge?.isEmpty == false) ? trimmedBadge : nil
         self.metadataPersonNames = metadataPersonNames
         self.isCodeTriggeredOnly = isCodeTriggeredOnly
+        self.isListedWithoutQuery = isListedWithoutQuery
         self.sourcePriority = sourcePriority
         self.sourceLabel = sourceLabel
         self.originalOrder = originalOrder
@@ -345,6 +350,35 @@ nonisolated enum InlineMentionService {
         return ranked.isEmpty ? .noMatches : .matches(ranked)
     }
 
+    /// The `@all` row: everyone in the photo as one text, and all of them tagged on Enter.
+    /// Confirmed faces come first, left to right, then others in Person Shown.
+    static func everyoneInPhotoCandidate(
+        faceNames: [String],
+        personShown: [String],
+        language: DescriptionAssistantLanguage = .systemDefault(),
+        originalOrder: Int
+    ) -> InlineMentionCandidate? {
+        var seen = Set<String>()
+        let names = (faceNames + personShown)
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty && seen.insert(canonicalKey($0)).inserted }
+        // A single name is already its own row; `@all` still finds it when it is a face.
+        guard names.count > 1 || !faceNames.isEmpty,
+              let text = CaptionConfirmedPersonFormatter.joined(names, language: language) else { return nil }
+        return InlineMentionCandidate(
+            kind: .person,
+            canonicalValue: text,
+            shortcutCodes: ["all"],
+            slotBadge: "All",
+            metadataPersonNames: names,
+            isCodeTriggeredOnly: true,
+            isListedWithoutQuery: names.count > 1,
+            sourcePriority: 1,
+            sourceLabel: "\(names.count) in photo",
+            originalOrder: originalOrder
+        )
+    }
+
     /// Merges candidates across sources, filters by `query` (names/keywords always ahead of
     /// person title-only matches), boosts previously selected choices from `memoryScores`,
     /// and returns up to `limit` matches.
@@ -379,6 +413,7 @@ nonisolated enum InlineMentionService {
             var slotBadge: String?
             var metadataPersonNames: [String]?
             var isCodeTriggeredOnly: Bool
+            var isListedWithoutQuery: Bool
             var sourcePriority: Int
             var sourceLabel: String
             var originalOrder: Int
@@ -475,6 +510,7 @@ nonisolated enum InlineMentionService {
                 slotBadge: candidate.slotBadge,
                 metadataPersonNames: candidate.metadataPersonNames,
                 isCodeTriggeredOnly: candidate.isCodeTriggeredOnly,
+                isListedWithoutQuery: candidate.isListedWithoutQuery,
                 sourcePriority: candidate.sourcePriority,
                 sourceLabel: candidate.sourceLabel,
                 originalOrder: candidate.originalOrder == 0 ? index : candidate.originalOrder
@@ -612,7 +648,7 @@ nonisolated enum InlineMentionService {
             }()
 
             if needle.isEmpty {
-                guard !item.isCodeTriggeredOnly else { continue }
+                guard !item.isCodeTriggeredOnly || item.isListedWithoutQuery else { continue }
                 scored.append(Scored(
                     key: key,
                     merged: item,
@@ -753,7 +789,7 @@ nonisolated enum InlineMentionService {
             }
             // 4. Tighter textual match (full prefix → word prefix → substring/synonym).
             if lhs.matchTier != rhs.matchTier { return lhs.matchTier < rhs.matchTier }
-            // 5. Source priority (Face / On photo → Mission → Structured → Quick list → Known People / Folder).
+            // 5. Source priority (Face / In photo → Mission → Structured → Quick list → Known People / Folder).
             if lhs.merged.sourcePriority != rhs.merged.sourcePriority {
                 return lhs.merged.sourcePriority < rhs.merged.sourcePriority
             }
@@ -762,6 +798,12 @@ nonisolated enum InlineMentionService {
                 return lhs.merged.originalOrder < rhs.merged.originalOrder
             }
             return lhs.key < rhs.key
+        }
+
+        // Many people in the photo must not push the row that inserts them all out of the list.
+        if needle.isEmpty,
+           let index = scored.firstIndex(where: { $0.merged.isListedWithoutQuery }), index >= limit {
+            scored.insert(scored.remove(at: index), at: limit - 1)
         }
 
         return scored.prefix(limit).map { entry in

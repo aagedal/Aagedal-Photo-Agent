@@ -82,6 +82,13 @@ nonisolated enum CaptionConfirmedPersonFormatter {
         return names
     }
 
+    /// `"A, B og C"` / `"A, B and C"`, or `nil` without names.
+    static func joined(_ names: [String], language: DescriptionAssistantLanguage) -> String? {
+        guard let last = names.last else { return nil }
+        guard names.count > 1 else { return last }
+        return names.dropLast().joined(separator: ", ") + (language == .english ? " and " : " og ") + last
+    }
+
     /// Formats confirmed people as natural prose (`"A, B og C"` / `"A, B and C"`), optionally
     /// prefixed with `"Fra venstre: "` / `"Frå venstre: "` / `"From left: "` when two or more
     /// distinct people are listed. Returns `nil` when `people` has no usable names.
@@ -91,14 +98,7 @@ nonisolated enum CaptionConfirmedPersonFormatter {
         includeDirectionPrefix: Bool
     ) -> String? {
         let names = uniqueLeftToRightNames(from: people)
-        guard !names.isEmpty else { return nil }
-        let conjunction = language == .english ? "and" : "og"
-        let joined: String
-        if names.count == 1 {
-            joined = names[0]
-        } else {
-            joined = names.dropLast().joined(separator: ", ") + " \(conjunction) " + names.last!
-        }
+        guard let joined = joined(names, language: language) else { return nil }
         guard includeDirectionPrefix, names.count >= 2 else {
             return joined
         }

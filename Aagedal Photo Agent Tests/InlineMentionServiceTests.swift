@@ -36,7 +36,7 @@ struct InlineMentionServiceTests {
     func rankingNamesBeforeTitlesAndMerging() {
         let candidates = [
             // Already on photo (no title attached on this source)
-            InlineMentionCandidate(kind: .person, canonicalValue: "Jonas Gahr Støre", sourcePriority: 0, sourceLabel: "On photo", originalOrder: 0),
+            InlineMentionCandidate(kind: .person, canonicalValue: "Jonas Gahr Støre", sourcePriority: 0, sourceLabel: "In photo", originalOrder: 0),
             // Structured people carries title & synonym for Jonas, plus another person whose title starts with "st"
             InlineMentionCandidate(kind: .person, canonicalValue: "Jonas Gahr Støre", title: "statsminister", synonyms: ["Store"], sourcePriority: 2, sourceLabel: "Structured", originalOrder: 1),
             InlineMentionCandidate(kind: .person, canonicalValue: "Ola Nordmann", title: "statssekretær", sourcePriority: 2, sourceLabel: "Structured", originalOrder: 2),
@@ -46,7 +46,7 @@ struct InlineMentionServiceTests {
         // Query "st": full-name prefix ("Stian Hansen") and word-prefix ("Jonas Gahr Støre") MUST come before title-only ("Ola Nordmann").
         let stResults = InlineMentionService.rank(kind: .person, query: "st", candidates: candidates)
         #expect(stResults.map(\.canonicalValue) == ["Stian Hansen", "Jonas Gahr Støre", "Ola Nordmann"])
-        #expect(stResults[1].sourceLabel == "On photo")
+        #expect(stResults[1].sourceLabel == "In photo")
         #expect(stResults[1].title == "statsminister")
         #expect(!stResults[1].matchedByTitle)
         #expect(stResults[2].matchedByTitle)
@@ -65,11 +65,11 @@ struct InlineMentionServiceTests {
 
         let memory = InlineMentionMemoryStore(store: defaults)
         let candidates = [
-            InlineMentionCandidate(kind: .person, canonicalValue: "Jonas Gahr Støre", title: "statsminister", sourcePriority: 0, sourceLabel: "On photo", originalOrder: 0),
+            InlineMentionCandidate(kind: .person, canonicalValue: "Jonas Gahr Støre", title: "statsminister", sourcePriority: 0, sourceLabel: "In photo", originalOrder: 0),
             InlineMentionCandidate(kind: .person, canonicalValue: "Jørgen Oksvold", title: "innsatsleder", sourcePriority: 2, sourceLabel: "Structured", originalOrder: 1),
         ]
 
-        // Before memory: Jonas wins via sourcePriority ("On photo" < "Structured")
+        // Before memory: Jonas wins via sourcePriority ("In photo" < "Structured")
         let before = InlineMentionService.rank(kind: .person, query: "j", candidates: candidates, memoryScores: memory.scores(for: .person, query: "j"))
         #expect(before.map(\.canonicalValue) == ["Jonas Gahr Støre", "Jørgen Oksvold"])
 
@@ -241,7 +241,7 @@ struct InlineMentionServiceTests {
                 kind: .person,
                 canonicalValue: "Jonas Gahr Støre",
                 sourcePriority: 0,
-                sourceLabel: "On photo",
+                sourceLabel: "In photo",
                 originalOrder: 0
             ),
             InlineMentionCandidate(
@@ -553,6 +553,40 @@ struct InlineMentionServiceTests {
         #expect(lrMatch?.canonicalValue == "Fra venstre: Anders Bakke, Kari Hansen og Per Olsen")
         #expect(lrMatch?.metadataPersonNames == uniqueNames)
         #expect(lrMatch?.insertionText(for: .enter) == "Fra venstre: Anders Bakke, Kari Hansen og Per Olsen")
+    }
+
+    @Test("Everyone in the photo is offered as one row, with or without confirmed faces")
+    func everyoneInPhoto() throws {
+        func row(_ faces: [String], _ shown: [String]) -> InlineMentionCandidate? {
+            InlineMentionService.everyoneInPhotoCandidate(
+                faceNames: faces, personShown: shown, language: .bokmal, originalOrder: 50)
+        }
+        #expect(row([], []) == nil)
+        #expect(row([], ["Kari Dale"]) == nil)
+        // Without faces, Person Shown is enough.
+        let shown = try #require(row([], ["Ingvild Bakkerud", "Kari Dale", "Stine Skogrand"]))
+        #expect(shown.canonicalValue == "Ingvild Bakkerud, Kari Dale og Stine Skogrand")
+        #expect(shown.sourceLabel == "3 in photo")
+        // Faces first in their left-to-right order, then the rest, each once.
+        #expect(row(["Kari Dale", "Nora Mørk"], ["Ingvild Bakkerud", "kari dale"])?.metadataPersonNames
+            == ["Kari Dale", "Nora Mørk", "Ingvild Bakkerud"])
+
+        func people(_ count: Int) -> [InlineMentionCandidate] {
+            (0..<count).map { InlineMentionCandidate(kind: .person, canonicalValue: "Person \($0)", sourcePriority: 1,
+                                                     sourceLabel: "In photo", originalOrder: $0) }
+        }
+        let mission = InlineMentionCandidate(kind: .person, canonicalValue: "Mission", sourcePriority: 2,
+                                             sourceLabel: "Mission", originalOrder: 60)
+        // Listed after the individual people, and never pushed out by many of them.
+        #expect(InlineMentionService.rank(kind: .person, query: "", candidates: people(2) + [shown, mission])
+            .map(\.canonicalValue) == ["Person 0", "Person 1", shown.canonicalValue, "Mission"])
+        let crowded = InlineMentionService.rank(kind: .person, query: "", candidates: people(12) + [shown])
+        #expect(crowded.count == 8)
+        #expect(crowded.last?.canonicalValue == shown.canonicalValue)
+        // Typing a name finds that person, not the whole group.
+        #expect(InlineMentionService.rank(kind: .person, query: "ingvild", candidates: [shown]).isEmpty)
+        #expect(InlineMentionService.rank(kind: .person, query: "all", candidates: people(2) + [shown])
+            .first?.canonicalValue == shown.canonicalValue)
     }
 
     @Test("Team custom tagging key sanitization, MatchRoster tags, and FolderPrioritizedPeopleMerger slots")

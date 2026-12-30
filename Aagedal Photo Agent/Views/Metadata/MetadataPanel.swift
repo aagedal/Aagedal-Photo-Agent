@@ -1323,32 +1323,23 @@ struct MetadataPanel: View {
                     ))
                     order += 1
                 }
-                if let allNamesText = CaptionConfirmedPersonFormatter.format(
-                    people: confirmedPeople,
-                    includeDirectionPrefix: false
-                ) {
-                    candidates.append(InlineMentionCandidate(
-                        kind: .person,
-                        canonicalValue: allNamesText,
-                        shortcutCodes: ["all"],
-                        slotBadge: "All",
-                        metadataPersonNames: uniqueFaceNames,
-                        isCodeTriggeredOnly: true,
-                        sourcePriority: 0,
-                        sourceLabel: "\(uniqueFaceNames.count) \(uniqueFaceNames.count == 1 ? "face" : "faces")",
-                        originalOrder: order
-                    ))
-                    order += 1
-                }
             }
             for name in viewModel.editingMetadata.personShown {
                 candidates.append(InlineMentionCandidate(
                     kind: .person,
                     canonicalValue: name,
                     sourcePriority: 1,
-                    sourceLabel: "On photo",
+                    sourceLabel: "In photo",
                     originalOrder: order
                 ))
+                order += 1
+            }
+            if let everyone = InlineMentionService.everyoneInPhotoCandidate(
+                faceNames: uniqueFaceNames,
+                personShown: viewModel.editingMetadata.personShown,
+                originalOrder: order
+            ) {
+                candidates.append(everyone)
                 order += 1
             }
             for slot in browserViewModel.prioritizedFolderSlots {
@@ -1455,7 +1446,7 @@ struct MetadataPanel: View {
                             kind: .keyword,
                             canonicalValue: keyword,
                             sourcePriority: 4,
-                            sourceLabel: "On photo",
+                            sourceLabel: "In photo",
                             originalOrder: order
                         ))
                         order += 1

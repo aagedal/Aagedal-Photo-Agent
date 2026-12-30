@@ -68,7 +68,7 @@ struct InlineMentionPopoverView: View {
                     Text(match.canonicalValue)
                         .font(.callout)
                         .foregroundStyle(.primary)
-                        .lineLimit(1)
+                        .lineLimit(match.metadataPersonNames == nil ? 1 : 2)
                         .truncationMode(.tail)
 
                     if let title = match.title, !title.isEmpty {
