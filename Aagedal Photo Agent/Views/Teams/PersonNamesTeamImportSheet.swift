@@ -353,6 +353,12 @@ struct PersonNamesTeamImportSheet: View {
     private func save() async {
         let target = destination
         guard !target.isEmpty else { return }
+        // Without a readable list to compare against, a save would replace the whole file with
+        // just this team.
+        guard baselineText != nil, !service.hasReadFailure else {
+            errorMessage = "Person Names couldn't be read, so nothing was added. Check the list in Settings and try again."
+            return
+        }
         let result = PersonNamesTeamImport.apply(rows: rows, decisions: decisions, to: roots, destination: target)
         guard result.changesSomething else {
             onClose()
