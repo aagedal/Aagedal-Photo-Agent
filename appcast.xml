@@ -11,6 +11,32 @@
         <!-- New release items are inserted here by scripts/release.sh. -->
 
         <item>
+            <title>Version 3.0.0-rc.3</title>
+            <sparkle:channel>beta</sparkle:channel>
+            <pubDate>Wed, 30 Dec 2026 18:25:46 +0100</pubDate>
+            <sparkle:version>755</sparkle:version>
+            <sparkle:shortVersionString>3.0.0-rc.3</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
+            <sparkle:minimumAutoupdateVersion>740</sparkle:minimumAutoupdateVersion>
+            <description><![CDATA[
+                <ul>
+                    <li>New face review queue next to the face groups: confirm or correct names Known People gave, possible matches, doubtful faces, and groups that may be the same person, with keyboard answers, naming as you go, and undo.</li>
+                    <li>Known People no longer merges face groups. Only the best match is named, the rest are offered for review, and faces from the same photo are never grouped together.</li>
+                    <li>Person Names now works with Known People and team sheets: see where each person is, add missing players and staff from a team under its sport category, and move names between categories.</li>
+                    <li>Jersey review: confirmed numbers place the face in the face groups, numbers can be reviewed while scanning, and the queues follow the browser's star, label and filter settings.</li>
+                    <li>The AuraFace face recognition model is now downloaded from Hugging Face on first use instead of being bundled, making the download over 100 MB smaller.</li>
+                </ul>
+            ]]></description>
+            <enclosure
+                url="https://github.com/aagedal/Aagedal-Photo-Agent/releases/download/3.0.0-rc.3/Aagedal-Photo-Agent-3.0.0-rc.3.dmg"
+                sparkle:version="755"
+                sparkle:shortVersionString="3.0.0-rc.3"
+                sparkle:edSignature="zgobIVE7DQCMe+j1g66kvduQZp9T4xWDgBapBS+qI3Br35SWvz6kiLp8FhhHEjSokJB8GeC2ao0k/u5LZzT/AQ=="
+                length="156332829"
+                type="application/octet-stream" />
+        </item>
+
+        <item>
             <title>Version 3.0.0-rc.2</title>
             <sparkle:channel>beta</sparkle:channel>
             <pubDate>Mon, 28 Dec 2026 19:05:02 +0100</pubDate>
