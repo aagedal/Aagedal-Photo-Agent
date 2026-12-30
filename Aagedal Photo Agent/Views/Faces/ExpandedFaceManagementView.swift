@@ -47,7 +47,38 @@ final class FaceSelectionState {
     /// Set by the face bar when in expanded mode to scroll to a group.
     var scrollToGroupID: UUID?
     /// Incremented when returning from full-screen preview so the face grid reclaims Spacebar focus.
-    var focusRequestToken: Int = 0
+    private(set) var focusRequestToken: Int = 0
+    /// The same for the jersey review queue.
+    private(set) var queueFocusRequestToken: Int = 0
+
+    /// The two places whose keyboard shortcuts overlap.
+    enum KeyboardArea { case faces, queue }
+    /// Which of them receives key presses now; nil while neither does, such as when typing a name.
+    private(set) var keyboardArea: KeyboardArea?
+    @ObservationIgnored private var lastKeyboardArea = KeyboardArea.faces
+
+    func keyboardAreaDidChange(_ area: KeyboardArea, isActive: Bool) {
+        if isActive {
+            lastKeyboardArea = area
+            if keyboardArea != area { keyboardArea = area }
+        } else if keyboardArea == area {
+            keyboardArea = nil
+        }
+    }
+
+    /// The queue went away, so nothing should be sent back to it.
+    func queueDidClose() {
+        keyboardAreaDidChange(.queue, isActive: false)
+        lastKeyboardArea = .faces
+    }
+
+    /// Hands the keyboard to `area`, or back to the one that had it last.
+    func requestKeyboardFocus(_ area: KeyboardArea? = nil) {
+        switch area ?? lastKeyboardArea {
+        case .faces: focusRequestToken &+= 1
+        case .queue: queueFocusRequestToken &+= 1
+        }
+    }
 
     /// The face to open when previewing the current selection (Spacebar or Preview button).
     /// Prefers the focused face if it is still selected, otherwise falls back to a selected face.
@@ -169,7 +200,12 @@ struct ExpandedFaceManagementView: View {
                         RedCarpetAssistStrip(viewModel: viewModel)
                         Divider()
                     } else if viewModel.activeLens == .sports {
-                        SportsAssistStrip(viewModel: viewModel, folderURL: folderURL, onOpenFullScreen: onOpenFullScreen)
+                        SportsAssistStrip(
+                            viewModel: viewModel, folderURL: folderURL, onOpenFullScreen: onOpenFullScreen,
+                            onMatchSetupClosed: {
+                                selectionState.requestKeyboardFocus(viewModel.sportsReviewItems.isEmpty ? .faces : .queue)
+                            }
+                        )
                         Divider()
                     }
                     // Live sharpness filter — hides too-blurry faces from the set without re-scanning.
@@ -245,6 +281,7 @@ struct ExpandedFaceManagementView: View {
             // list is vertical, roomier, and keyboard-drivable. Confirmed players stay in the strip.
             if viewModel.activeLens == .sports {
                 SportsReviewSidebar(viewModel: viewModel,
+                                    selectionState: selectionState,
                                     onOpenFullScreen: onOpenFullScreen,
                                     acceptsUndoShortcut: !isFullScreenOpen && !editingPausedForScan,
                                     onResizingChanged: { sidebarResizing = $0 })
@@ -254,7 +291,7 @@ struct ExpandedFaceManagementView: View {
         .onChange(of: selectionState.focusedFaceID) { _, newValue in
             updateThumbnailReplacementSelection(for: newValue)
         }
-        .sheet(item: $nameFromTeamSheetGroup) { target in
+        .sheet(item: $nameFromTeamSheetGroup, onDismiss: { selectionState.requestKeyboardFocus(.faces) }) { target in
             NameFromTeamSheetView(viewModel: viewModel, groupID: target.id)
         }
         .alert(
@@ -727,6 +764,7 @@ struct SportsAssistStrip: View {
     @Bindable var viewModel: FaceRecognitionViewModel
     let folderURL: URL?
     var onOpenFullScreen: ((URL, UUID?) -> Void)?
+    var onMatchSetupClosed: () -> Void = {}
 
     @State private var store = RosterStore.shared
     @State private var showMatchSetup = false
@@ -819,7 +857,7 @@ struct SportsAssistStrip: View {
                 await viewModel.loadMatchRoster(for: folderURL)
             }
         }
-        .sheet(isPresented: $showMatchSetup) {
+        .sheet(isPresented: $showMatchSetup, onDismiss: onMatchSetupClosed) {
             MatchSetupView(viewModel: viewModel, folderURL: folderURL)
         }
     }
@@ -885,6 +923,7 @@ private struct SportsPlayerCardView: View {
 /// what still needs a decision, plus numbers with no roster match ("not on a team sheet").
 private struct SportsReviewSidebar: View {
     @Bindable var viewModel: FaceRecognitionViewModel
+    let selectionState: FaceSelectionState
     var onOpenFullScreen: ((URL, UUID?) -> Void)?
     /// False while something else owns ⌘Z, such as the full-screen viewer.
     var acceptsUndoShortcut = true
@@ -940,6 +979,16 @@ private struct SportsReviewSidebar: View {
                 if focusedID == nil { focusedID = review.first?.id }
                 keyboardFocused = true
             }
+            .onChange(of: keyboardFocused) { _, focused in
+                selectionState.keyboardAreaDidChange(.queue, isActive: focused)
+            }
+            .onChange(of: selectionState.queueFocusRequestToken) { _, _ in
+                // A sheet or full-screen viewer can take the keyboard without this state noticing,
+                // and setting it to the value it already has does nothing.
+                keyboardFocused = false
+                DispatchQueue.main.async { keyboardFocused = true }
+            }
+            .onDisappear { selectionState.queueDidClose() }
         }
     }
 
@@ -964,6 +1013,7 @@ private struct SportsReviewSidebar: View {
                                     item: item,
                                     siblingDetections: [],
                                     isActive: item.id == focusedID,
+                                    hasKeyboard: keyboardFocused,
                                     isEditingNumber: editingNumberBinding(for: item.id),
                                     initialNumberEditText: editingNumberForID == item.id ? editingNumberInitialText : nil,
                                     viewModel: viewModel,
@@ -980,6 +1030,7 @@ private struct SportsReviewSidebar: View {
                                 SportsReviewPhotoGroupCard(
                                     group: group,
                                     focusedID: focusedID,
+                                    hasKeyboard: keyboardFocused,
                                     editingNumberForID: $editingNumberForID,
                                     editingNumberInitialText: editingNumberInitialText,
                                     viewModel: viewModel,
@@ -1020,9 +1071,12 @@ private struct SportsReviewSidebar: View {
                     }
                 }
             }
-            if !review.isEmpty { legend }
+            if !review.isEmpty { legend.opacity(keyboardFocused ? 1 : 0.45) }
         }
         .background(.background)
+        // A click anywhere in the queue hands it the keyboard, not only one on a card.
+        .contentShape(Rectangle())
+        .simultaneousGesture(TapGesture().onEnded { keyboardFocused = true })
         .focusable()
         .focusEffectDisabled()
         .focused($keyboardFocused)
@@ -1152,18 +1206,21 @@ private struct SportsReviewSidebar: View {
         let next = nextFocus(after: item, in: viewModel.sportsReviewItems)
         viewModel.confirmNumberClaim(item.detection.id)
         focusedID = next
+        keyboardFocused = true
     }
 
     private func reject(_ item: FaceRecognitionViewModel.SportsReviewItem) {
         let next = nextFocus(after: item, in: viewModel.sportsReviewItems)
         viewModel.rejectNumberClaim(item.detection.id)
         focusedID = next
+        keyboardFocused = true
     }
 
     private func assign(_ side: TeamSide, to item: FaceRecognitionViewModel.SportsReviewItem) {
         let next = nextFocus(after: item, in: viewModel.sportsReviewItems)
         viewModel.assignSide(side, toNumberDetection: item.detection.id)
         focusedID = next
+        keyboardFocused = true
     }
 
     /// Returns to the number that was put back, so it can be decided again.
@@ -1303,6 +1360,7 @@ private struct KeyCap: View {
 private struct SportsReviewPhotoGroupCard: View {
     let group: FaceRecognitionViewModel.SportsReviewPhotoGroup
     let focusedID: UUID?
+    let hasKeyboard: Bool
     @Binding var editingNumberForID: UUID?
     let editingNumberInitialText: String?
     @Bindable var viewModel: FaceRecognitionViewModel
@@ -1352,6 +1410,7 @@ private struct SportsReviewPhotoGroupCard: View {
                     item: item,
                     siblingDetections: siblings,
                     isActive: item.id == focusedID,
+                    hasKeyboard: hasKeyboard,
                     isEditingNumber: Binding(
                         get: { editingNumberForID == item.id },
                         set: { isPresented in
@@ -1406,6 +1465,8 @@ private struct SportsReviewSidebarRow: View {
     let item: FaceRecognitionViewModel.SportsReviewItem
     var siblingDetections: [NumberDetection] = []
     let isActive: Bool
+    /// Whether key presses reach the queue. The active card is dimmed while they go to the faces.
+    let hasKeyboard: Bool
     @Binding var isEditingNumber: Bool
     var initialNumberEditText: String? = nil
     @Bindable var viewModel: FaceRecognitionViewModel
@@ -1550,12 +1611,12 @@ private struct SportsReviewSidebarRow: View {
         }
         .padding(8)
         .background(
-            isActive ? AnyShapeStyle(Color.accentColor.opacity(0.15)) : AnyShapeStyle(.quaternary.opacity(0.4)),
+            isActive ? AnyShapeStyle(Color.accentColor.opacity(hasKeyboard || isEditingNumber ? 0.15 : 0.05)) : AnyShapeStyle(.quaternary.opacity(0.4)),
             in: RoundedRectangle(cornerRadius: 8)
         )
         .overlay {
             if isActive {
-                RoundedRectangle(cornerRadius: 8).strokeBorder(Color.accentColor, lineWidth: 1.5)
+                RoundedRectangle(cornerRadius: 8).strokeBorder(Color.accentColor.opacity(hasKeyboard || isEditingNumber ? 1 : 0.35), lineWidth: 1.5)
             }
         }
         .contentShape(Rectangle())
@@ -1571,7 +1632,7 @@ private struct SportsReviewSidebarRow: View {
             HStack(spacing: 4) {
                 if let systemImage { Image(systemName: systemImage) }
                 if let title { Text(title).font(.caption) }
-                if isActive { KeyCap(key) }
+                if isActive { KeyCap(key).opacity(hasKeyboard ? 1 : 0.4) }
             }
         }
         .controlSize(.small)

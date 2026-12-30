@@ -4,6 +4,11 @@ All notable user-visible changes are documented here. Signed, notarized DMGs are
 
 ## Unreleased
 
+- Match Setup has a searchable team list showing each team's kit colour and sport.
+- Face Management outlines the group a prioritized name goes to, and dims the selection in whichever of the faces and the jersey review queue isn't receiving keyboard shortcuts.
+- The jersey review queue's shortcuts work again right after closing Match Setup or full screen, and a click anywhere in the queue activates them.
+- The jersey scan button stays on when the face manager is expanded or collapsed.
+- Naming a face in full screen opens the name field next to that face and outlines it, instead of in the middle of the photo.
 - Jersey numbers opened in full screen are outlined like faces, and the arrow keys step through all of the group's photos, both faces and numbers.
 - Left-to-right names (@lr) now include players recognized only by a confirmed jersey number, placed by where the number is in the photo.
 - The "From left:" phrase follows the caption language you chose in the Description Assistant, and you can write your own under Settings > Metadata > Variables.

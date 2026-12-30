@@ -2213,6 +2213,27 @@ struct FaceGroupNameSuggestionFilterTests {
         #expect(!harness.field.suggestionsAreVisible)
     }
 
+    @Test("The card of the selected face is marked as the active group")
+    func selectedFaceMarksItsGroup() throws {
+        let data = makeFaceFolderData(folder: URL(fileURLWithPath: "/faces/active-group"), faceIDs: [UUID()])
+        let group = try #require(data.groups.first)
+        let viewModel = FaceRecognitionViewModel(
+            readService: SwiftExifReadService(), writeEngine: SwiftExifWriteEngine(),
+            folderLoadService: FaceDataFolderLoadService(saveFaceData: { _ in }))
+        viewModel.faceData = data
+        let selection = FaceSelectionState()
+        let card = FaceGroupCardView(frame: NSRect(x: 0, y: 0, width: 320, height: 180))
+        card.configure(group: group, viewModel: viewModel, selectionState: selection,
+                       settingsViewModel: SettingsViewModel(), isExpanded: true, callbacks: .init())
+        #expect(!card.isActiveGroup)
+        selection.selectFace(try #require(group.faceIDs.first))
+        card.updateFaceVisuals(selection)
+        #expect(card.isActiveGroup)
+        selection.selectedFaceIDs = []
+        card.updateFaceVisuals(selection)
+        #expect(!card.isActiveGroup)
+    }
+
     @Test("Double-click rename saves the field value to the face group")
     func doubleClickRenameCommitsTypedName() throws {
         let data = makeFaceFolderData(folder: URL(fileURLWithPath: "/faces/rename"), faceIDs: [UUID()])

@@ -237,14 +237,14 @@ final class FaceThumbnailSubview: NSView {
         CATransaction.commit()
     }
 
-    func updateVisuals(isSelected: Bool, isFocused: Bool, isDragged: Bool) {
+    func updateVisuals(isSelected: Bool, isFocused: Bool, isDragged: Bool, isDimmed: Bool) {
         setAccessibilityValue(isSelected ? "Selected" : "Not selected")
         CATransaction.begin()
         CATransaction.setDisableActions(true)
 
         if isSelected {
             selectionBorder.borderWidth = 2
-            selectionBorder.borderColor = NSColor.controlAccentColor.cgColor
+            selectionBorder.borderColor = NSColor.controlAccentColor.withAlphaComponent(isDimmed ? 0.35 : 1).cgColor
         } else if isFocused {
             selectionBorder.borderWidth = 1
             selectionBorder.borderColor = NSColor.secondaryLabelColor.cgColor
@@ -253,6 +253,7 @@ final class FaceThumbnailSubview: NSView {
         }
 
         checkmarkLayer.isHidden = !isSelected
+        checkmarkLayer.opacity = isDimmed ? 0.5 : 1
         layer?.opacity = isDragged ? 0.4 : 1.0
 
         CATransaction.commit()
@@ -464,6 +465,8 @@ final class FaceGroupCardView: NSView {
     private let highlightBorder = CALayer()
     private let dashedBorder = CAShapeLayer()
     private var isHighlighted = false
+    private(set) var isActiveGroup = false
+    private var isActiveGroupDimmed = false
 
     // MARK: - Mouse state
 
@@ -764,12 +767,7 @@ final class FaceGroupCardView: NSView {
         // Update selection visuals
         let ss: FaceSelectionState? = selectionState
         if let state = ss {
-            updateFaceVisuals(
-                selectedIDs: state.selectedFaceIDs,
-                focusedID: state.focusedFaceID,
-                selectedNumberID: state.selectedNumberID,
-                draggedIDs: state.draggedFaceIDs
-            )
+            updateFaceVisuals(state)
         }
 
         // Only cancel inline editing when this view is recycled for a different group.
@@ -827,17 +825,23 @@ final class FaceGroupCardView: NSView {
 
     // MARK: - Selection Visuals
 
-    func updateFaceVisuals(selectedIDs: Set<UUID>, focusedID: UUID?, selectedNumberID: UUID?, draggedIDs: Set<UUID>) {
+    func updateFaceVisuals(_ state: FaceSelectionState) {
+        let selectedIDs = state.selectedFaceIDs
+        // Dimmed only while the review queue has the keyboard, so the two never look active at once.
+        let isDimmed = state.keyboardArea == .queue
+        updateActiveGroup(state, isDimmed: isDimmed)
         for sub in faceSubviews {
             if let number = sub.number {
-                sub.updateVisuals(isSelected: number.id == selectedNumberID, isFocused: false, isDragged: false)
+                sub.updateVisuals(isSelected: number.id == state.selectedNumberID, isFocused: false,
+                                  isDragged: false, isDimmed: isDimmed)
                 continue
             }
             guard let fid = sub.faceID else { continue }
             sub.updateVisuals(
                 isSelected: selectedIDs.contains(fid),
-                isFocused: fid == focusedID,
-                isDragged: draggedIDs.contains(fid)
+                isFocused: fid == state.focusedFaceID,
+                isDragged: state.draggedFaceIDs.contains(fid),
+                isDimmed: isDimmed
             )
         }
 
@@ -856,15 +860,38 @@ final class FaceGroupCardView: NSView {
         }
     }
 
-    // MARK: - Highlight (drop target)
+    // MARK: - Card border (drop target, active group)
 
     func setHighlighted(_ highlighted: Bool) {
         guard highlighted != isHighlighted else { return }
         isHighlighted = highlighted
+        updateHighlightBorder()
+    }
+
+    /// Marks the group holding the selected face or number: the one a prioritized name goes to.
+    private func updateActiveGroup(_ state: FaceSelectionState, isDimmed: Bool) {
+        let isActive: Bool = if let faceID = state.previewTargetFaceID {
+            viewModel?.face(byID: faceID)?.groupID == groupID && groupID != nil
+        } else if let numberID = state.selectedNumberID, let group = currentGroup {
+            viewModel?.confirmedNumbers(in: group).contains { $0.id == numberID } ?? false
+        } else {
+            false
+        }
+        guard isActive != isActiveGroup || isDimmed != isActiveGroupDimmed else { return }
+        isActiveGroup = isActive
+        isActiveGroupDimmed = isDimmed
+        updateHighlightBorder()
+    }
+
+    private func updateHighlightBorder() {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        if highlighted {
+        if isHighlighted {
             highlightBorder.borderColor = NSColor.controlAccentColor.cgColor
+            highlightBorder.borderWidth = 2
+        } else if isActiveGroup {
+            highlightBorder.borderColor = NSColor.controlAccentColor
+                .withAlphaComponent(isActiveGroupDimmed ? 0.35 : 0.8).cgColor
             highlightBorder.borderWidth = 2
         } else {
             highlightBorder.borderColor = NSColor.secondaryLabelColor.withAlphaComponent(0.2).cgColor
@@ -905,6 +932,8 @@ final class FaceGroupCardView: NSView {
         viewModel = nil
         selectionState = nil
         isHighlighted = false
+        isActiveGroup = false
+        isActiveGroupDimmed = false
         mouseDownPoint = nil
         mouseDownFaceID = nil
         mouseDownClickCount = 0
@@ -923,11 +952,7 @@ final class FaceGroupCardView: NSView {
         expandButton.isHidden = true
         endEditing(restoreCollectionFocus: false)
 
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        highlightBorder.borderColor = NSColor.secondaryLabelColor.withAlphaComponent(0.2).cgColor
-        highlightBorder.borderWidth = 1
-        CATransaction.commit()
+        updateHighlightBorder()
     }
 
     // MARK: - Mouse Handling

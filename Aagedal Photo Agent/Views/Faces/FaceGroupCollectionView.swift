@@ -36,29 +36,24 @@ final class FaceGroupCollectionView: NSCollectionView {
     override var acceptsFirstResponder: Bool { true }
 
     override func becomeFirstResponder() -> Bool {
-        super.becomeFirstResponder()
+        let accepted = super.becomeFirstResponder()
+        if accepted { controller?.selectionState.keyboardAreaDidChange(.faces, isActive: true) }
+        return accepted
     }
 
     override func resignFirstResponder() -> Bool {
-        super.resignFirstResponder()
+        let accepted = super.resignFirstResponder()
+        if accepted { controller?.selectionState.keyboardAreaDidChange(.faces, isActive: false) }
+        return accepted
     }
 
     // MARK: - Immediate Selection Refresh
 
     func refreshVisibleSelections() {
         guard let controller else { return }
-        let selectedIDs = controller.selectionState.selectedFaceIDs
-        let focusedID = controller.selectionState.focusedFaceID
-        let draggedIDs = controller.selectionState.draggedFaceIDs
-
         for item in visibleItems() {
             if let cardItem = item as? FaceGroupCardItem {
-                cardItem.cardView.updateFaceVisuals(
-                    selectedIDs: selectedIDs,
-                    focusedID: focusedID,
-                    selectedNumberID: controller.selectionState.selectedNumberID,
-                    draggedIDs: draggedIDs
-                )
+                cardItem.cardView.updateFaceVisuals(controller.selectionState)
             }
         }
     }

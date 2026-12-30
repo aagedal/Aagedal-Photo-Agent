@@ -35,8 +35,10 @@ struct FaceBarView: View {
     @State private var isHoveringCollapsedBar = false
     @State private var isHoveringExpandBar = false
     @State private var isHoveringHideBar = false
-    @State private var scanFacesEnabled = true
-    @State private var scanJerseysEnabled = false
+
+    // Kept on the view model: this bar is rebuilt when the face manager expands or collapses.
+    private var scanFacesEnabled: Bool { viewModel.scanFacesEnabled }
+    private var scanJerseysEnabled: Bool { viewModel.scanJerseysEnabled }
 
     /// Compact height of the face bar strip
     private var barHeight: CGFloat { isExpanded ? 96 : 80 }
@@ -411,7 +413,7 @@ struct FaceBarView: View {
     private var scanTargetToggles: some View {
         VStack(spacing: 4) {
             Button {
-                scanFacesEnabled.toggle()
+                viewModel.scanFacesEnabled.toggle()
             } label: {
                 Image(systemName: "person.crop.circle")
                     .font(.system(size: 12, weight: .medium))
@@ -429,7 +431,7 @@ struct FaceBarView: View {
             .accessibilityValue(scanFacesEnabled ? "On" : "Off")
 
             Button {
-                scanJerseysEnabled.toggle()
+                viewModel.scanJerseysEnabled.toggle()
             } label: {
                 Image(systemName: "tshirt")
                     .font(.system(size: 11, weight: .medium))

@@ -90,6 +90,9 @@ nonisolated struct FaceGroupDeletionResult: Sendable, Equatable {
 final class FaceRecognitionViewModel {
     /// Stable ID for the synthetic "Unmatched Faces" group (singletons with no match)
     static let unmatchedGroupID = UUID(uuidString: "00000000-0000-0000-0000-000000000001")!
+    /// What the Scan button looks for.
+    var scanFacesEnabled = true
+    var scanJerseysEnabled = false
     var faceData: FolderFaceData? {
         didSet {
             previousFaceDataSnapshot = oldValue

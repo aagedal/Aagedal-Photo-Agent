@@ -121,6 +121,22 @@ nonisolated enum MatchTeamFilter {
         }
     }
 
+    /// Teams whose name or sport contains every word typed, ignoring case and accents. Names that
+    /// start with the text come first.
+    static func search(_ teams: [Team], query: String) -> [Team] {
+        func folded(_ text: String) -> String {
+            text.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
+        }
+        let query = folded(query.trimmingCharacters(in: .whitespacesAndNewlines))
+        guard !query.isEmpty else { return teams }
+        let words = query.split(whereSeparator: \.isWhitespace)
+        let matches = teams.filter { team in
+            let text = folded("\(team.name) \(team.effectiveSport.displayName)")
+            return words.allSatisfy { text.contains($0) }
+        }
+        return matches.filter { folded($0.name).hasPrefix(query) } + matches.filter { !folded($0.name).hasPrefix(query) }
+    }
+
     /// The sports worth offering as a filter: only those with a team in the library.
     static func sports(in teams: [Team]) -> [TeamSport] {
         let present = Set(teams.map(\.effectiveSport))
@@ -646,14 +662,7 @@ struct MatchSetupView: View {
             // Team selector + New button
             if !teams.isEmpty {
                 HStack(spacing: 8) {
-                    Picker(title, selection: selection) {
-                        Text("None").tag(UUID?.none)
-                        ForEach(options) { team in
-                            Text(teamPickerLabel(team)).tag(UUID?.some(team.id))
-                        }
-                    }
-                    .labelsHidden()
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    TeamPickerField(title: title, teams: options, selection: selection)
                     .disabled(isSavingInlineTeam || isSavingMatch)
 
                     Button(isCreatingHere ? "Creating…" : "New…") {
@@ -860,12 +869,6 @@ struct MatchSetupView: View {
                 }
             }
         }
-    }
-
-    private func teamPickerLabel(_ team: Team) -> String {
-        let displayName = team.name.isEmpty ? "Untitled Team" : team.name
-        let count = team.roster.count
-        return count > 0 ? "\(displayName) (\(count))" : displayName
     }
 
     @ViewBuilder

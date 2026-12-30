@@ -1618,7 +1618,7 @@ struct ContentView: View {
                     if mainViewMode == .browser {
                         browserViewModel.shouldRestoreGridFocus = true
                     } else if mainViewMode == .faceManagement {
-                        faceSelectionState.focusRequestToken &+= 1
+                        faceSelectionState.requestKeyboardFocus()
                     }
                 }
             )

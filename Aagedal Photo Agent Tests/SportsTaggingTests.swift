@@ -1323,6 +1323,22 @@ struct SportsReviewQueueGroupingTests {
             == ["France"])
     }
 
+    @Test("Team search matches words in the name or sport, ignoring accents")
+    func teamSearch() {
+        let color = TeamKitColor(r: 1, g: 0, b: 0)
+        let teams = [
+            Team(name: "Bodø/Glimt", primaryColor: color, sport: .football),
+            Team(name: "Håndball Norge", primaryColor: color, sport: .handball),
+            Team(name: "Norge", primaryColor: color, sport: .football),
+            Team(name: "Norge", primaryColor: color, sport: .handball),
+        ]
+        #expect(MatchTeamFilter.search(teams, query: "  ") == teams)
+        #expect(MatchTeamFilter.search(teams, query: "norge") == [teams[2], teams[3], teams[1]])
+        #expect(MatchTeamFilter.search(teams, query: "norge handball") == [teams[1], teams[3]])
+        #expect(MatchTeamFilter.search(teams, query: "GLIMT foot") == [teams[0]])
+        #expect(MatchTeamFilter.search(teams, query: "sverige").isEmpty)
+    }
+
     @Test("Confirmed numbers join the player's face group once per photo, only where no face is shown")
     func confirmedNumbersJoinFaceGroup() {
         let folder = URL(fileURLWithPath: "/synthetic-number-groups")
@@ -1417,6 +1433,32 @@ struct SportsReviewQueueGroupingTests {
 
 @MainActor
 @Suite struct FaceSelectionNumberTests {
+    @Test("Keyboard focus returns to whichever of the faces and the review queue had it last")
+    func keyboardFocusReturns() {
+        let state = FaceSelectionState()
+        state.keyboardAreaDidChange(.faces, isActive: true)
+        state.requestKeyboardFocus()
+        #expect(state.focusRequestToken == 1)
+        #expect(state.queueFocusRequestToken == 0)
+
+        // SwiftUI may report the queue's gain before or after the grid's loss.
+        state.keyboardAreaDidChange(.queue, isActive: true)
+        state.keyboardAreaDidChange(.faces, isActive: false)
+        #expect(state.keyboardArea == .queue)
+
+        // A full-screen viewer takes the keyboard, then closes.
+        state.keyboardAreaDidChange(.queue, isActive: false)
+        #expect(state.keyboardArea == nil)
+        state.requestKeyboardFocus()
+        #expect(state.focusRequestToken == 1)
+        #expect(state.queueFocusRequestToken == 1)
+
+        state.queueDidClose()
+        state.requestKeyboardFocus()
+        #expect(state.focusRequestToken == 2)
+        #expect(state.queueFocusRequestToken == 1)
+    }
+
     @Test func numberAndFaceSelectionsAreExclusive() {
         let state = FaceSelectionState()
         let face = UUID(), number = UUID()
