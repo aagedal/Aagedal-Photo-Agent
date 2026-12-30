@@ -6,6 +6,7 @@ struct TeamPickerField: View {
     let title: String
     let teams: [Team]
     @Binding var selection: UUID?
+    var placeholder = "Choose…"
     @State private var isPresented = false
 
     private var selectedTeam: Team? { teams.first { $0.id == selection } }
@@ -16,7 +17,7 @@ struct TeamPickerField: View {
                 if let selectedTeam {
                     TeamPickerLabel(team: selectedTeam)
                 } else {
-                    Text("Choose…").foregroundStyle(.secondary)
+                    Text(placeholder).foregroundStyle(.secondary).lineLimit(1)
                 }
                 Spacer(minLength: 4)
                 Image(systemName: "chevron.up.chevron.down")
