@@ -3374,3 +3374,28 @@ struct DictationInsertionTests {
         #expect(insert("jubel", into: "Mål 🎉", at: 6) == "Mål 🎉 jubel")
     }
 }
+
+@Suite("Dictation workspace path")
+struct DictationWorkspacePathTests {
+    @Test func workspaceUnderASymlinkedTemporaryFolderHasNoSymlinksInItsPath() async throws {
+        // The default temporary folder is under /var, a symlink to /private/var, and the Whisper
+        // job runner refuses inputs whose path goes through a symlink.
+        let real = URL(fileURLWithPath: realpath(NSTemporaryDirectory(), nil).map { pointer in
+            defer { free(pointer) }
+            return String(cString: pointer)
+        } ?? NSTemporaryDirectory()).appendingPathComponent("dictation-real-\(UUID().uuidString)")
+        let link = real.deletingLastPathComponent().appendingPathComponent("dictation-link-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: real, withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: real)
+        defer {
+            try? FileManager.default.removeItem(at: link)
+            try? FileManager.default.removeItem(at: real)
+        }
+
+        let storage = DescriptionDictationStorage(temporaryRoot: link)
+        let workspace = try await storage.createWorkspace()
+        #expect(workspace.deletingLastPathComponent().path == real.path)
+        #expect(!workspace.path.hasPrefix("/var/"))
+        await storage.removeWorkspace(workspace)
+    }
+}

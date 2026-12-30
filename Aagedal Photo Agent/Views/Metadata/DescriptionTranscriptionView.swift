@@ -1,5 +1,6 @@
 import SwiftUI
 import AppKit
+import Observation
 
 /// Captures the editor before recording so a transcript cannot land in another photo's text.
 struct DescriptionTranscriptionSource: Identifiable {
@@ -12,26 +13,109 @@ struct DescriptionTranscriptionSource: Identifiable {
     var insertionRange: NSRange? = nil
 }
 
-/// Quick dictation for the description: recording starts as soon as the popover opens (when the
-/// selected provider is ready), and Stop transcribes and inserts the text at the cursor. The
-/// popover stays small and shows which language and model are in use, with the settings one
-/// click away.
+/// One quick dictation into the description. It outlives the popover: the mic icon stops it,
+/// closing the popover stops it, and the text is inserted when transcription finishes even if
+/// the popover is gone by then. Only Cancel (Esc) throws the recording away.
+@MainActor @Observable
+final class DescriptionQuickDictation {
+    let dictation = DescriptionDictationModel()
+    var isPopoverShown = false
+    private(set) var source: DescriptionTranscriptionSource?
+    /// Stop was pressed and the transcript should be inserted when it arrives.
+    private(set) var stopRequested = false
+    /// Recording has started once for this source, so a reopened popover does not start again.
+    private(set) var autoStartConsumed = false
+    var errorMessage: String?
+    private(set) var heardNothing = false
+    @ObservationIgnored private var insert: ((String, DescriptionTranscriptionSource) -> Bool)?
+
+    init() {
+        dictation.onTranscriptionFinished = { [weak self] in self?.finish() }
+    }
+
+    var isRecording: Bool { dictation.isRecording }
+    var isTranscribing: Bool { stopRequested && dictation.isWorking }
+
+    /// Opens the popover for a new dictation; it starts recording once the provider is ready.
+    func begin(_ source: DescriptionTranscriptionSource,
+               insert: @escaping (String, DescriptionTranscriptionSource) -> Bool) {
+        if dictation.isRecording || dictation.isWorking { dictation.cancel() }
+        self.source = source
+        self.insert = insert
+        stopRequested = false
+        autoStartConsumed = false
+        errorMessage = nil
+        heardNothing = false
+        isPopoverShown = true
+    }
+
+    func startRecording() {
+        guard source != nil, !dictation.isRecording, !dictation.isWorking else { return }
+        autoStartConsumed = true
+        stopRequested = false
+        errorMessage = nil
+        heardNothing = false
+        dictation.start()
+    }
+
+    /// Stops recording; the text is inserted when transcription finishes.
+    func stop() {
+        guard dictation.isRecording else { return }
+        stopRequested = true
+        dictation.stopAndTranscribe()
+    }
+
+    /// Throws the recording (or transcription) away.
+    func cancel() {
+        stopRequested = false
+        dictation.cancel()
+        isPopoverShown = false
+    }
+
+    /// The popover closed some other way than Cancel: a recording counts as done.
+    func popoverClosed() {
+        if dictation.isRecording {
+            stop()
+        } else if dictation.isWorking && !stopRequested {
+            // Still starting the microphone: nothing was said yet.
+            dictation.cancel()
+        }
+    }
+
+    private func finish() {
+        guard stopRequested else { return }
+        stopRequested = false
+        if dictation.errorMessage != nil {
+            isPopoverShown = true
+            return
+        }
+        let text = dictation.transcript.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty, let source else {
+            heardNothing = true
+            isPopoverShown = true
+            return
+        }
+        if insert?(text, source) == true {
+            isPopoverShown = false
+        } else {
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(text, forType: .string)
+            errorMessage = "The selected photo changed while recording, so the text was copied to the clipboard instead of inserted."
+            isPopoverShown = true
+        }
+    }
+}
+
+/// The small popover over the description's mic icon: recording state, the language and model
+/// in use, and the transcription settings one click away.
 struct DescriptionTranscriptionView: View {
-    let source: DescriptionTranscriptionSource
-    /// Inserts the transcript into the description. False when the photo or editor changed.
-    let insert: (String) -> Bool
-    @Environment(\.dismiss) private var dismiss
-    @State private var dictation = DescriptionDictationModel()
+    let session: DescriptionQuickDictation
     @State private var whisperSetup = FFmpegWhisperSetupModel.shared
     @State private var managedWhisper = ManagedWhisperSetupModel.shared
     @State private var showsSettings = false
     @State private var hasCheckedReadiness = false
-    @State private var hasAutoStarted = false
-    @State private var errorMessage: String?
-    @State private var heardNothing = false
-    /// Set when Stop was pressed, so "Transcribing…" is not shown while the microphone starts,
-    /// and so only a finished transcription is inserted.
-    @State private var recordingHasStopped = false
+
+    private var dictation: DescriptionDictationModel { session.dictation }
 
     private var isReady: Bool {
         switch whisperSetup.choice {
@@ -51,10 +135,10 @@ struct DescriptionTranscriptionView: View {
             if showsSettings || (hasCheckedReadiness && !isReady && !isChecking) {
                 settingsPanel
             }
-            if let message = errorMessage ?? dictation.errorMessage ?? managedWhisper.errorMessage {
+            if let message = session.errorMessage ?? dictation.errorMessage ?? managedWhisper.errorMessage {
                 Text(message).font(.caption).foregroundStyle(.red)
                     .fixedSize(horizontal: false, vertical: true)
-            } else if heardNothing {
+            } else if session.heardNothing {
                 Text("Nothing was heard. Try again a little closer to the microphone.")
                     .font(.caption).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -69,11 +153,7 @@ struct DescriptionTranscriptionView: View {
         .onChange(of: whisperSetup.appleSpeechLocaleIdentifier) { _, newValue in
             if dictation.localeIdentifier != newValue { dictation.localeIdentifier = newValue }
         }
-        .onChange(of: dictation.isWorking) { _, working in
-            guard !working, !dictation.isRecording else { return }
-            finishIfTranscribed()
-        }
-        .onDisappear { dictation.cancel() }
+        .onDisappear { session.popoverClosed() }
     }
 
     // MARK: - Status
@@ -105,20 +185,20 @@ struct DescriptionTranscriptionView: View {
     @ViewBuilder
     private var stateIndicator: some View {
         if dictation.isRecording {
-            Image(systemName: "mic.fill")
+            Image(systemName: "waveform")
                 .foregroundStyle(.red)
-                .symbolEffect(.pulse, options: .repeating)
-                .frame(width: 18)
+                .symbolEffect(.variableColor.iterative, options: .repeating)
+                .frame(width: 20)
         } else if dictation.isWorking || isChecking || managedWhisper.isDownloading {
-            ProgressView().controlSize(.small).frame(width: 18)
+            ProgressView().controlSize(.small).frame(width: 20)
         } else {
-            Image(systemName: "mic").foregroundStyle(.secondary).frame(width: 18)
+            Image(systemName: "mic").foregroundStyle(.secondary).frame(width: 20)
         }
     }
 
     private var stateTitle: String {
         if dictation.isRecording { return "Listening…" }
-        if dictation.isWorking { return recordingHasStopped ? "Transcribing…" : "Starting…" }
+        if dictation.isWorking { return session.isTranscribing ? "Transcribing…" : "Starting…" }
         if managedWhisper.isDownloading { return "Downloading model…" }
         if isChecking { return "Getting ready…" }
         if !isReady { return "Set up transcription" }
@@ -141,28 +221,57 @@ struct DescriptionTranscriptionView: View {
     @ViewBuilder
     private var actionButtons: some View {
         if dictation.isRecording {
-            Button("Stop") { stop() }
-                .keyboardShortcut(.defaultAction)
-                .help("Stop and insert the text (Return)")
-            Button("Cancel") { cancel() }
-                .keyboardShortcut(.cancelAction)
+            Button { session.stop() } label: {
+                Image(systemName: "stop.circle.fill")
+                    .font(.title2)
+                    .foregroundStyle(.red)
+            }
+            .buttonStyle(.borderless)
+            .keyboardShortcut(.defaultAction)
+            .help("Stop and insert the text (Return, or click the mic again)")
+            .accessibilityLabel("Stop and insert")
+            cancelButton
         } else if dictation.isWorking {
-            Button("Cancel") { cancel() }
-                .keyboardShortcut(.cancelAction)
+            cancelButton
         } else {
-            Button("Record") { startRecording() }
-                .keyboardShortcut(.defaultAction)
-                .disabled(!isReady || isChecking || managedWhisper.isDownloading)
-            Button("Close") { dismiss() }
-                .keyboardShortcut(.cancelAction)
+            Button { session.startRecording() } label: {
+                Image(systemName: "record.circle")
+                    .font(.title2)
+            }
+            .buttonStyle(.borderless)
+            .keyboardShortcut(.defaultAction)
+            .disabled(!isReady || isChecking || managedWhisper.isDownloading)
+            .help("Record (Return)")
+            .accessibilityLabel("Record")
+            Button { session.isPopoverShown = false } label: {
+                Image(systemName: "xmark.circle")
+                    .font(.title3)
+                    .foregroundStyle(.secondary)
+            }
+            .buttonStyle(.borderless)
+            .keyboardShortcut(.cancelAction)
+            .help("Close (Esc)")
+            .accessibilityLabel("Close")
         }
+    }
+
+    private var cancelButton: some View {
+        Button { session.cancel() } label: {
+            Image(systemName: "xmark.circle")
+                .font(.title3)
+                .foregroundStyle(.secondary)
+        }
+        .buttonStyle(.borderless)
+        .keyboardShortcut(.cancelAction)
+        .help("Cancel without inserting (Esc)")
+        .accessibilityLabel("Cancel")
     }
 
     // MARK: - Settings
 
     private var settingsPanel: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Picker("Provider", selection: $whisperSetup.choice) {
+            Picker("Provider", selection: Bindable(whisperSetup).choice) {
                 ForEach(VoiceMemoTranscriptionProviderChoice.allCases, id: \.rawValue) { choice in
                     Text(choice.title).tag(choice)
                 }
@@ -182,14 +291,15 @@ struct DescriptionTranscriptionView: View {
 
     @ViewBuilder
     private var appleSpeechSettings: some View {
-        Picker("Language", selection: $dictation.localeIdentifier) {
+        Picker("Language", selection: Bindable(dictation).localeIdentifier) {
             ForEach(dictation.availability?.supportedLocales ?? [], id: \.identifier) { locale in
                 Text(Locale.current.localizedString(forIdentifier: locale.identifier) ?? locale.identifier)
                     .tag(locale.identifier)
             }
         }
         .disabled(dictation.isRecording || dictation.isWorking)
-        .onChange(of: dictation.localeIdentifier) { _, _ in
+        .onChange(of: dictation.localeIdentifier) { _, newValue in
+            whisperSetup.appleSpeechLocaleIdentifier = newValue
             Task { await dictation.refresh() }
         }
         if let availability = dictation.availability, availability.status != .installed {
@@ -231,7 +341,7 @@ struct DescriptionTranscriptionView: View {
         }
         .disabled(dictation.isWorking || managedWhisper.isDownloading || managedWhisper.isRefreshing)
 
-        WhisperLanguagePicker(selection: $whisperSetup.language)
+        WhisperLanguagePicker(selection: Bindable(whisperSetup).language)
             .disabled(dictation.isWorking)
 
         if managedWhisper.isDownloading {
@@ -252,7 +362,7 @@ struct DescriptionTranscriptionView: View {
 
     @ViewBuilder
     private var customWhisperSettings: some View {
-        WhisperLanguagePicker(selection: $whisperSetup.language)
+        WhisperLanguagePicker(selection: Bindable(whisperSetup).language)
             .disabled(dictation.isWorking)
         if !isReady {
             Text("Set up the custom FFmpeg Whisper files and consent in Transcription Settings, or pick another provider.")
@@ -261,14 +371,14 @@ struct DescriptionTranscriptionView: View {
         }
     }
 
-    // MARK: - Flow
+    // MARK: - Readiness
 
     /// Restores the saved provider, checks whether it can record, and starts recording the
-    /// first time it can.
+    /// first time it can for this dictation.
     private func checkReadiness() async {
         if !hasCheckedReadiness { await whisperSetup.restoreSelections() }
-        if dictation.localeIdentifier != whisperSetup.appleSpeechLocaleIdentifier,
-           !whisperSetup.appleSpeechLocaleIdentifier.isEmpty {
+        if !whisperSetup.appleSpeechLocaleIdentifier.isEmpty,
+           dictation.localeIdentifier != whisperSetup.appleSpeechLocaleIdentifier {
             dictation.localeIdentifier = whisperSetup.appleSpeechLocaleIdentifier
         }
         switch whisperSetup.choice {
@@ -278,44 +388,6 @@ struct DescriptionTranscriptionView: View {
         }
         guard !Task.isCancelled else { return }
         hasCheckedReadiness = true
-        if !hasAutoStarted, isReady { startRecording() }
-    }
-
-    private func startRecording() {
-        guard !dictation.isRecording, !dictation.isWorking else { return }
-        hasAutoStarted = true
-        recordingHasStopped = false
-        errorMessage = nil
-        heardNothing = false
-        dictation.start()
-    }
-
-    private func stop() {
-        recordingHasStopped = true
-        dictation.stopAndTranscribe()
-    }
-
-    private func cancel() {
-        recordingHasStopped = false
-        dictation.cancel()
-    }
-
-    /// Runs when transcription work ends: inserts the text and closes, or explains why not.
-    private func finishIfTranscribed() {
-        guard recordingHasStopped else { return }
-        recordingHasStopped = false
-        guard dictation.errorMessage == nil else { return }
-        let text = dictation.transcript.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else {
-            heardNothing = true
-            return
-        }
-        if insert(text) {
-            dismiss()
-        } else {
-            NSPasteboard.general.clearContents()
-            NSPasteboard.general.setString(text, forType: .string)
-            errorMessage = "The selected photo changed while recording, so the text was copied to the clipboard instead of inserted."
-        }
+        if !session.autoStartConsumed, isReady { session.startRecording() }
     }
 }

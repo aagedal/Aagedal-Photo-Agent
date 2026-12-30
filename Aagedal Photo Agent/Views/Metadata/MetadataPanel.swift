@@ -211,7 +211,7 @@ struct MetadataPanel: View {
     @State private var historyRestoreTask: Task<Void, Never>?
     @State private var showingRawMetadata = false
     @State private var descriptionAssistantSource: DescriptionAssistantRequest?
-    @State private var descriptionTranscriptionSource: DescriptionTranscriptionSource?
+    @State private var quickDictation = DescriptionQuickDictation()
     @State private var showingStructuredKeywords = false
     @State private var showingStructuredPersonShown = false
     @State private var showingQuickMissionPeoplePopover = false
@@ -1828,6 +1828,32 @@ struct MetadataPanel: View {
         viewModel.markChanged()
     }
 
+    /// The description's mic: the first click opens the popover and starts recording, the
+    /// next one stops and inserts the text.
+    private func toggleDescriptionDictation() {
+        if quickDictation.isRecording {
+            quickDictation.stop()
+            quickDictation.isPopoverShown = false
+            return
+        }
+        guard !quickDictation.isTranscribing, flushBufferedFields(),
+              let imageURL = viewModel.selectedURLs.first else { return }
+        let current = viewModel.editingMetadata.description ?? ""
+        // The cursor, when the description is being edited; otherwise append.
+        var insertionRange: NSRange?
+        if focusedField == VariableInsertTarget.description.focusKey,
+           let editor = NSApp.keyWindow?.firstResponder as? NSTextView,
+           editor.string == current {
+            insertionRange = editor.selectedRange()
+        }
+        let source = DescriptionTranscriptionSource(
+            imageURL: imageURL, editorLoadID: viewModel.editorBufferLoadID,
+            originalDescription: current, insertionRange: insertionRange)
+        quickDictation.begin(source) { text, source in
+            insertDictatedDescription(text, source: source)
+        }
+    }
+
     /// Puts dictated text into the description: at the cursor the description had when the mic
     /// was clicked (if the text has not changed since), else at the end, with a space between it
     /// and the neighbouring words.
@@ -2724,31 +2750,28 @@ struct MetadataPanel: View {
                     }
 
                     Button {
-                        guard flushBufferedFields(), let imageURL = viewModel.selectedURLs.first else { return }
-                        let current = viewModel.editingMetadata.description ?? ""
-                        // The cursor, when the description is being edited; otherwise append.
-                        var insertionRange: NSRange?
-                        if focusedField == VariableInsertTarget.description.focusKey,
-                           let editor = NSApp.keyWindow?.firstResponder as? NSTextView,
-                           editor.string == current {
-                            insertionRange = editor.selectedRange()
-                        }
-                        descriptionTranscriptionSource = DescriptionTranscriptionSource(
-                            imageURL: imageURL, editorLoadID: viewModel.editorBufferLoadID,
-                            originalDescription: current, insertionRange: insertionRange)
+                        toggleDescriptionDictation()
                     } label: {
-                        Image(systemName: "mic")
-                            .font(.caption)
+                        Group {
+                            if quickDictation.isRecording {
+                                Image(systemName: "mic.fill").foregroundStyle(.red)
+                            } else if quickDictation.isTranscribing {
+                                ProgressView().controlSize(.mini)
+                            } else {
+                                Image(systemName: "mic")
+                            }
+                        }
+                        .font(.caption)
                     }
                     .buttonStyle(.plain)
-                    .disabled(viewModel.isBatchEdit || viewModel.isLoading || viewModel.selectedURLs.count != 1)
-                    .help("Record and transcribe a description")
-                    .accessibilityLabel("Transcribe description")
+                    .disabled(quickDictation.isTranscribing
+                        || (!quickDictation.isRecording
+                            && (viewModel.isBatchEdit || viewModel.isLoading || viewModel.selectedURLs.count != 1)))
+                    .help(quickDictation.isRecording ? "Stop and insert the text" : "Dictate into the description")
+                    .accessibilityLabel(quickDictation.isRecording ? "Stop dictation" : "Dictate description")
                     .accessibilityIdentifier("metadata.description.transcribe")
-                    .popover(item: $descriptionTranscriptionSource, arrowEdge: .top) { source in
-                        DescriptionTranscriptionView(source: source) { text in
-                            insertDictatedDescription(text, source: source)
-                        }
+                    .popover(isPresented: $quickDictation.isPopoverShown, arrowEdge: .top) {
+                        DescriptionTranscriptionView(session: quickDictation)
                     }
 
                     Button {

@@ -127,6 +127,10 @@ final class DescriptionDictationModel {
         }
     }
 
+    /// Called on the main actor when a transcription started by `stopAndTranscribe()` has ended
+    /// (finished, failed or cancelled), after `isWorking` is false again.
+    @ObservationIgnored var onTranscriptionFinished: (() -> Void)?
+
     func stopAndTranscribe() {
         guard isRecording, let recorder else { return }
         recorder.stop()
@@ -142,7 +146,7 @@ final class DescriptionDictationModel {
             : setup.provider()
         let locale = Locale(identifier: localeIdentifier)
         task = Task {
-            defer { isWorking = false; task = nil }
+            defer { isWorking = false; task = nil; onTranscriptionFinished?() }
             do {
                 if choice == .appleSpeech {
                     let runtime = VoiceMemoTranscriptionRuntime.appleOnDevice
@@ -219,13 +223,23 @@ actor DescriptionDictationStorage {
         try Task.checkCancellation()
         beforeOperation(.create)
         try Task.checkCancellation()
-        let directory = temporaryRoot.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        // The Whisper job runner opens its inputs without following symlinks, and the default
+        // temporary folder is under /var, a symlink to /private/var. Record into the real path.
+        let directory = Self.realPath(temporaryRoot).appendingPathComponent(UUID().uuidString, isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false,
             attributes: [.posixPermissions: 0o700])
         beforeOperation(.created)
         // Return ownership even if cancelled during creation. The model installs
         // it before checking cancellation and drains cleanup before releasing busy.
         return directory
+    }
+
+    /// `url` with every symlink resolved, or `url` when it cannot be resolved. Unlike
+    /// `resolvingSymlinksInPath()`, this keeps the `/private` prefix of `/var` and `/tmp`.
+    nonisolated static func realPath(_ url: URL) -> URL {
+        guard let resolved = realpath(url.path, nil) else { return url }
+        defer { free(resolved) }
+        return URL(fileURLWithPath: String(cString: resolved), isDirectory: true)
     }
 
     func makeInput(_ audioURL: URL) throws -> FFmpegWhisperJobInput {
