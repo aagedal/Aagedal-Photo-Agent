@@ -4151,8 +4151,10 @@ final class FaceRecognitionViewModel {
     }
 
     /// Per-image set of lower-cased player names that come from an *independently* identified
-    /// face — a face group named by face recognition or the user. Numbers never write group
-    /// names, so any group name here is a genuine second signal for auto-confirmation.
+    /// face — a face group named by face recognition or the user. Automatic number resolution
+    /// never writes group names; a number only names a group when the user confirms it in the
+    /// review queue or drags it onto a card, which is the user's own identification. So any group
+    /// name here is a genuine second signal for auto-confirmation.
     nonisolated static func independentFaceNamesByURL(faces: [DetectedFace], groups: [FaceGroup]) -> [URL: Set<String>] {
         let groupNameByID: [UUID: String] = Dictionary(
             groups.compactMap { group in
