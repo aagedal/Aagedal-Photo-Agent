@@ -2036,12 +2036,15 @@ private struct NumberContextPreview: View {
                             .frame(size: numberMarkerSize(width: sBox.width * size.width,
                                                           height: sBox.height * size.height))
                             .overlay(alignment: .topLeading) {
+                                // Sized to its text, not to the box, so a small box can't wrap "#31".
                                 Text("#\(sibling.number)")
                                     .font(.system(size: 9, weight: .semibold, design: .rounded))
                                     .foregroundStyle(.white)
+                                    .lineLimit(1)
                                     .padding(.horizontal, 4)
                                     .padding(.vertical, 1)
                                     .background(.black.opacity(0.65), in: Capsule())
+                                    .fixedSize()
                                     .offset(y: -16)
                             }
                             .position(x: sBox.midX * size.width,
