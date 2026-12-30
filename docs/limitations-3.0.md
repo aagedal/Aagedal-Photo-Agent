@@ -98,5 +98,6 @@ features work, see the [3.0 feature guide](feature-help-3.0.md).
 
 - macOS 26 or later on Apple Silicon. Apple Foundation Models in the Description Assistant needs
   macOS 27 with Apple Intelligence; otherwise the Description Assistant uses a downloaded local model.
-- Face recognition needs the bundled AuraFace model. A build without it shows face recognition as
-  unavailable.
+- Face recognition needs the AuraFace model, which the app downloads from Hugging Face (about
+  130 MB) on first use. Until the download has finished, or without an internet connection on first
+  use, face recognition is unavailable.

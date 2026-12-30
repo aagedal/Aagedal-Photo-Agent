@@ -4,6 +4,27 @@ All notable user-visible changes are documented here. Signed, notarized DMGs are
 
 ## Unreleased
 
+## 3.0.0-rc.3 — 2026-12-30
+
+This third release candidate for 3.0.0 reworks face review around a new review queue, links Person Names with Known People and team sheets, and makes the app smaller by downloading the face model on first use. See [known limitations](docs/limitations-3.0.md). Back up application data and test with copies of photos: this release candidate replaces the stable app and shares its data locations, and older versions may not understand data written by 3.0.
+
+### Highlights
+
+- New face review queue next to the face groups: confirm or correct names Known People gave, possible matches, doubtful faces, and groups that may be the same person, with keyboard answers, naming as you go, and undo.
+- Known People no longer merges face groups. Only the best match is named, the rest are offered for review, and faces from the same photo are never grouped together.
+- Person Names now works with Known People and team sheets: see where each person is, add missing players and staff from a team under its sport category, and move names between categories.
+- Jersey review: confirmed numbers place the face in the face groups, numbers can be reviewed while scanning, and the queues follow the browser's star, label and filter settings.
+- The AuraFace face recognition model is now downloaded from Hugging Face on first use instead of being bundled, making the app about 130 MB smaller.
+
+### Changes since 3.0.0-rc.2
+
+- The AuraFace face recognition model is no longer bundled. It is downloaded once, pinned to a reviewed version and checked before use, with progress shown in the sidebar and in Face Management (#170).
+- Typing @ or # in a description with no Person Names or keyword list set up shows a subtle hint with a link to Settings (#169).
+- Face review undo (Command-Z) is no longer offered once a scan has added faces or numbers since the answer, so undoing can't remove them.
+- Yes to a Known People suggestion only merges into a group that is still that person. If you have taken the name off that group, the suggested group is named instead.
+- Merging face groups keeps the "not this person" and "not the same person" answers you gave for either group.
+- Naming an unnamed group in the face review queue after someone another group already has merges the whole group into that person, as the prompt says, instead of moving only one face.
+- Adding team members to Person Names no longer risks overwriting the list when it couldn't be read; it shows an error instead.
 - Opening Person Names from a tagged name no longer shows an empty, greyed-out list.
 - Person Names: Move to Category… (Shift-Command-T, or right-click a row) moves a name or a whole category, with everything under it, into another category or a new one.
 - Known People shows where each person is in Person Names, and marks people who aren't there, seem to have moved, are listed under another name, or share their name with someone else. The person's sidebar can show them in Person Names, pick the right entry, or add them.

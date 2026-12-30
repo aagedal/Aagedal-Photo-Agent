@@ -1220,7 +1220,8 @@ final class FaceRecognitionViewModel {
                 guard unnamedGroupIDs.contains(suggestion.groupID), !rejected.contains(suggestion.personID)
                 else { return nil }
                 var updated = suggestion
-                if let target = suggestion.targetGroupID, !validGroupIDs.contains(target) {
+                if let target = suggestion.targetGroupID,
+                   !(groupsByID[target].map { Self.group($0, carries: suggestion.personID, named: suggestion.personName) } ?? false) {
                     updated.targetGroupID = nil
                 }
                 updated.alternatives = suggestion.alternatives.compactMap { alternative in
@@ -3354,7 +3355,10 @@ final class FaceRecognitionViewModel {
     /// or names the group when there is none.
     func acceptKnownPersonSuggestion(_ suggestion: KnownPersonSuggestion) {
         knownPersonSuggestions.removeAll { $0.id == suggestion.id }
-        if let target = suggestion.targetGroupID, groupLookup[target] != nil, target != suggestion.groupID {
+        // Merge only into a group that still is this person: the user may have taken the name off
+        // it since the suggestion was made.
+        if let target = suggestion.targetGroupID, let targetGroup = groupLookup[target],
+           target != suggestion.groupID, Self.group(targetGroup, carries: suggestion.personID, named: suggestion.personName) {
             mergeGroups(sourceID: suggestion.groupID, into: target)
             knownPersonSuggestions.removeAll { $0.groupID == suggestion.groupID }
             return
@@ -5301,6 +5305,15 @@ final class FaceRecognitionViewModel {
     // MARK: - Merge & Ungroup
 
     /// Merge sourceGroup into targetGroup. All faces move to target; source is deleted.
+    /// Whether a group is named for a known person, by link or by name.
+    nonisolated static func group(_ group: FaceGroup, carries personID: UUID, named name: String) -> Bool {
+        if group.knownPersonID == personID { return true }
+        guard let groupName = group.name?.trimmingCharacters(in: .whitespacesAndNewlines), !groupName.isEmpty
+        else { return false }
+        return groupName.compare(name.trimmingCharacters(in: .whitespacesAndNewlines),
+                                 options: [.caseInsensitive]) == .orderedSame
+    }
+
     func mergeGroups(sourceID: UUID, into targetID: UUID) {
         guard var data = faceData else { return }
         let faceIdx = faceIndexMap(from: data)
@@ -5312,6 +5325,20 @@ final class FaceRecognitionViewModel {
         let sourceFaceIDs = data.groups[sourceIndex].faceIDs
         data.groups[targetIndex].faceIDs.append(contentsOf: sourceFaceIDs)
         data.groups[targetIndex].inheritAppliedName(from: data.groups[sourceIndex])
+        // The user's earlier "no" answers about the source group still hold for the merged group.
+        let source = data.groups[sourceIndex]
+        if let rejected = source.rejectedKnownPersonIDs, !rejected.isEmpty {
+            var merged = data.groups[targetIndex].rejectedKnownPersonIDs ?? []
+            for id in rejected where id != data.groups[targetIndex].knownPersonID && !merged.contains(id) {
+                merged.append(id)
+            }
+            data.groups[targetIndex].rejectedKnownPersonIDs = merged
+        }
+        if let distinct = source.notSamePersonAsGroupIDs, !distinct.isEmpty {
+            var merged = data.groups[targetIndex].notSamePersonAsGroupIDs ?? []
+            for id in distinct where id != targetID && !merged.contains(id) { merged.append(id) }
+            data.groups[targetIndex].notSamePersonAsGroupIDs = merged
+        }
 
         // Update face groupIDs
         for faceID in sourceFaceIDs {
@@ -6383,7 +6410,11 @@ extension FaceRecognitionViewModel {
         let before: FolderFaceData
         let suggestionsBefore: [KnownPersonSuggestion]
         let mergeSuggestionsBefore: [MergeSuggestion]
+        let knownPersonMatchesBefore: [UUID: (personID: UUID, confidence: Float)]
         var revisionAfter: UInt64
+        /// `faceDataRevision` right after the step. Scan results change the face data without
+        /// counting as a user edit, and undoing past them would drop them.
+        var faceDataRevisionAfter: UInt64
     }
 
     /// Everything waiting for a decision in the photos the browser's filters let through. A
@@ -6588,6 +6619,12 @@ extension FaceRecognitionViewModel {
         case .uncertainFace(let faceID, let groupID, let doubt):
             if let existing, existing.id == groupID {
                 recordingFaceReviewStep("Kept face in \(name)") { confirmMatches([faceID]) }
+            } else if let existing, naming == .nameGroup {
+                // The card offered to name this face's group: the whole group joins the person.
+                recordingFaceReviewStep("Merged into \(name)") {
+                    confirmMatches([faceID])
+                    nameOrMerge(groupID, name: name, into: existing)
+                }
             } else if let existing {
                 recordingFaceReviewStep("Moved face to \(name)") { moveFaces([faceID], toGroup: existing.id) }
             } else if naming == .nameGroup {
@@ -6720,6 +6757,8 @@ extension FaceRecognitionViewModel {
     /// The latest queue decision that ⌘Z may still undo: only while it is the latest edit.
     var lastFaceReviewStep: FaceReviewStep? {
         guard let last = faceReviewSteps.last, last.revisionAfter == userEditRevision,
+              last.faceDataRevisionAfter == faceDataRevision,
+              !isScanning(folderURL: last.before.folderURL),
               faceData?.folderURL.standardizedFileURL == last.before.folderURL.standardizedFileURL
         else { return nil }
         return last
@@ -6731,18 +6770,21 @@ extension FaceRecognitionViewModel {
         guard commitFaceEdit(step.before) else { return }
         knownPersonSuggestions = step.suggestionsBefore
         mergeSuggestions = step.mergeSuggestionsBefore
+        knownPersonMatchByGroup = step.knownPersonMatchesBefore
     }
 
     private func recordingFaceReviewStep(_ summary: String, _ edits: () -> Void) {
         guard let before = faceData else { return edits() }
         let suggestions = knownPersonSuggestions
         let merges = mergeSuggestions
+        let matches = knownPersonMatchByGroup
         let revisionBefore = userEditRevision
         edits()
         guard userEditRevision != revisionBefore else { return }
         faceReviewSteps.append(FaceReviewStep(
             summary: summary, before: before, suggestionsBefore: suggestions,
-            mergeSuggestionsBefore: merges, revisionAfter: userEditRevision
+            mergeSuggestionsBefore: merges, knownPersonMatchesBefore: matches,
+            revisionAfter: userEditRevision, faceDataRevisionAfter: faceDataRevision
         ))
         if faceReviewSteps.count > 50 { faceReviewSteps.removeFirst() }
     }

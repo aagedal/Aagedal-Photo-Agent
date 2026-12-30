@@ -694,4 +694,78 @@ private func planar(_ degrees: Double) -> [Float] {
         #expect(model.group(byID: bID)?.name == "Kari")
         #expect(Set(model.group(byID: bID)?.faceIDs ?? []) == [a.id, b.id])
     }
+
+    @Test func namingAnUnnamedGroupAfterAnotherGroupMergesTheWholeGroup() throws {
+        let groupID = UUID(), kariID = UUID()
+        let a = face(0, photo: "a", groupID: groupID), b = face(5, photo: "b", groupID: groupID)
+        let loose = face(30, photo: "c", groupID: groupID), k = face(60, photo: "d", groupID: kariID)
+        let groups = [
+            FaceGroup(id: groupID, name: nil, representativeFaceID: a.id, faceIDs: [a.id, b.id, loose.id]),
+            FaceGroup(id: kariID, name: "Kari", representativeFaceID: k.id, faceIDs: [k.id]),
+        ]
+        let model = model(groups: groups, faces: [a, b, loose, k])
+        let item = FaceRecognitionViewModel.FaceReviewItem(kind: .uncertainFace(
+            faceID: loose.id, groupID: groupID, doubt: .weakResemblance
+        ))
+        #expect(model.faceReviewNaming(for: item) == .nameGroup)
+
+        model.nameFaceReviewItem(item, name: "kari")
+        #expect(model.group(byID: groupID) == nil)
+        #expect(Set(model.group(byID: kariID)?.faceIDs ?? []) == [a.id, b.id, loose.id, k.id])
+    }
+
+    @Test func yesToASuggestionNamesTheGroupWhenItsTargetLostThePerson() throws {
+        let groupID = UUID(), targetID = UUID(), olaID = UUID()
+        let f = face(0, photo: "a", groupID: groupID), t = face(5, photo: "b", groupID: targetID)
+        let groups = [
+            FaceGroup(id: groupID, name: nil, representativeFaceID: f.id, faceIDs: [f.id], userCreated: true),
+            FaceGroup(id: targetID, name: nil, representativeFaceID: t.id, faceIDs: [t.id], userCreated: true),
+        ]
+        let model = model(groups: groups, faces: [f, t])
+        // The suggestion still points at a group that was Ola, but the user took the name off it.
+        let suggestion = KnownPersonSuggestion(groupID: groupID, personID: olaID, personName: "Ola", confidence: 0.6,
+                                               sampledFaceCount: 1, matchedFaceCount: 1, targetGroupID: targetID)
+        model.acceptKnownPersonSuggestion(suggestion)
+        #expect(model.group(byID: targetID)?.faceIDs == [t.id])
+        #expect(model.group(byID: groupID)?.name == "Ola")
+        #expect(model.group(byID: groupID)?.knownPersonID == olaID)
+    }
+
+    @Test func mergingKeepsTheSourceGroupsNoAnswers() throws {
+        let aID = UUID(), bID = UUID(), cID = UUID(), perID = UUID()
+        let a = face(0, photo: "a", groupID: aID), b = face(5, photo: "b", groupID: bID)
+        let c = face(60, photo: "c", groupID: cID)
+        var source = FaceGroup(id: aID, name: nil, representativeFaceID: a.id, faceIDs: [a.id], userCreated: true)
+        source.rejectedKnownPersonIDs = [perID]
+        source.notSamePersonAsGroupIDs = [cID]
+        let groups = [
+            source,
+            FaceGroup(id: bID, name: nil, representativeFaceID: b.id, faceIDs: [b.id], userCreated: true),
+            FaceGroup(id: cID, name: nil, representativeFaceID: c.id, faceIDs: [c.id], userCreated: true),
+        ]
+        let model = model(groups: groups, faces: [a, b, c])
+        model.mergeGroups(sourceID: aID, into: bID)
+        let merged = try #require(model.group(byID: bID))
+        #expect(merged.rejectedKnownPersonIDs == [perID])
+        #expect(merged.notSamePersonAsGroupIDs == [cID])
+    }
+
+    @Test func undoIsNotOfferedOnceTheFaceDataChangedWithoutTheUser() throws {
+        let groupID = UUID(), personID = UUID()
+        let f = face(0, photo: "a", groupID: groupID)
+        var group = FaceGroup(id: groupID, name: "Ola", representativeFaceID: f.id, faceIDs: [f.id])
+        group.knownPersonID = personID
+        group.autoNamedFromKnownPeople = true
+        let model = model(groups: [group], faces: [f])
+        model.rejectFaceReviewItem(try #require(model.faceReviewItems.first))
+        #expect(model.lastFaceReviewStep != nil)
+
+        // A scan result lands: undoing the old snapshot would drop it.
+        var data = try #require(model.faceData)
+        data.faces.append(face(90, photo: "new", groupID: groupID))
+        model.faceData = data
+        #expect(model.lastFaceReviewStep == nil)
+        model.undoLastFaceReviewStep()
+        #expect(model.faceData?.faces.count == 2)
+    }
 }
