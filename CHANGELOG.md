@@ -38,6 +38,10 @@ All notable user-visible changes are documented here. Signed, notarized DMGs are
 - Correcting a number in the jersey review queue always selects the current number, so you can type the new one straight away.
 - Jersey numbers can be added to a folder whose faces are already scanned, keeping face groups, names and earlier number decisions. Turn on the jersey button and press Scan, or choose "Scan Jerseys Only" from the scan menu.
 - Faces: a small "?" marks faces that only loosely fit their group or look more like another named person, and jersey numbers that were hard to read. Right-click a marked face and choose "This Match Is Right" to clear it.
+- The jersey button is on again when you open a folder that was scanned for jersey numbers, also after restarting the app.
+- After you set up a match, the jersey review queue selects its first item, instead of keeping an earlier one that the new order moved down the list.
+- The expanded jersey review queue shows the number as a large badge above the player's name, with larger buttons and key hints.
+- The face review queue now looks like the jersey review queue: Yes is the highlighted button with a checkmark, every question shows its explanation and buttons, and the expanded queue uses the same large text and buttons.
 
 ## 3.0.0-rc.2 — 2026-12-28
 
