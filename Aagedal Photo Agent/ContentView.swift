@@ -6490,6 +6490,12 @@ private struct BrowserMetadataPanelHost: View {
         let previousURL: URL?
         let faceDataGroupsNames: [String?]
         let faceDataFacesCount: Int
+        let confirmedNumbers: [ConfirmedNumber]
+    }
+
+    private struct ConfirmedNumber: Equatable {
+        let id: UUID
+        let name: String?
     }
 
     private var loadKey: SelectionLoadKey {
@@ -6497,7 +6503,10 @@ private struct BrowserMetadataPanelHost: View {
             currentURL: singleSelectedURL?.standardizedFileURL,
             previousURL: previousVisibleImageURL?.standardizedFileURL,
             faceDataGroupsNames: faceRecognitionViewModel.faceData?.groups.map(\.name) ?? [],
-            faceDataFacesCount: faceRecognitionViewModel.faceData?.faces.count ?? 0
+            faceDataFacesCount: faceRecognitionViewModel.faceData?.faces.count ?? 0,
+            confirmedNumbers: (faceRecognitionViewModel.faceData?.numberDetections ?? [])
+                .filter { $0.effectiveClaimState == .confirmed }
+                .map { ConfirmedNumber(id: $0.id, name: $0.resolvedPlayerName) }
         )
     }
 

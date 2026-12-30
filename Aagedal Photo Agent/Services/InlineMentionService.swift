@@ -351,11 +351,11 @@ nonisolated enum InlineMentionService {
     }
 
     /// The `@all` row: everyone in the photo as one text, and all of them tagged on Enter.
-    /// Confirmed faces come first, left to right, then others in Person Shown.
+    /// Confirmed people with a known position come first, left to right, then others in Person Shown.
     static func everyoneInPhotoCandidate(
         faceNames: [String],
         personShown: [String],
-        language: DescriptionAssistantLanguage = .systemDefault(),
+        style: CaptionNameListStyle = .current(),
         originalOrder: Int
     ) -> InlineMentionCandidate? {
         var seen = Set<String>()
@@ -364,7 +364,7 @@ nonisolated enum InlineMentionService {
             .filter { !$0.isEmpty && seen.insert(canonicalKey($0)).inserted }
         // A single name is already its own row; `@all` still finds it when it is a face.
         guard names.count > 1 || !faceNames.isEmpty,
-              let text = CaptionConfirmedPersonFormatter.joined(names, language: language) else { return nil }
+              let text = CaptionConfirmedPersonFormatter.joined(names, style: style) else { return nil }
         return InlineMentionCandidate(
             kind: .person,
             canonicalValue: text,

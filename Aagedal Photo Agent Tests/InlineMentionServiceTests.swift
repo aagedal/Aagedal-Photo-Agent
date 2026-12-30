@@ -484,25 +484,34 @@ struct InlineMentionServiceTests {
         ]
 
         #expect(
-            CaptionConfirmedPersonFormatter.format(people: people, language: .bokmal, includeDirectionPrefix: true)
+            CaptionConfirmedPersonFormatter.format(people: people, style: .init(language: .bokmal), includeDirectionPrefix: true)
             == "Fra venstre: Anders Bakke, Kari Hansen og Per Olsen"
         )
         #expect(
-            CaptionConfirmedPersonFormatter.format(people: people, language: .nynorsk, includeDirectionPrefix: true)
+            CaptionConfirmedPersonFormatter.format(people: people, style: .init(language: .nynorsk), includeDirectionPrefix: true)
             == "Frå venstre: Anders Bakke, Kari Hansen og Per Olsen"
         )
         #expect(
-            CaptionConfirmedPersonFormatter.format(people: people, language: .english, includeDirectionPrefix: true)
+            CaptionConfirmedPersonFormatter.format(people: people, style: .init(language: .english), includeDirectionPrefix: true)
             == "From left: Anders Bakke, Kari Hansen and Per Olsen"
         )
         #expect(
-            CaptionConfirmedPersonFormatter.format(people: people, language: .bokmal, includeDirectionPrefix: false)
+            CaptionConfirmedPersonFormatter.format(people: people, style: .init(language: .bokmal), includeDirectionPrefix: false)
             == "Anders Bakke, Kari Hansen og Per Olsen"
         )
         #expect(
-            CaptionConfirmedPersonFormatter.format(people: [people[0]], language: .bokmal, includeDirectionPrefix: true)
+            CaptionConfirmedPersonFormatter.format(people: [people[0]], style: .init(language: .bokmal), includeDirectionPrefix: true)
             == "Anders Bakke"
         )
+
+        let swedish = CaptionNameListStyle(
+            language: .english, customDirectionPhrase: " Från vänster: ", customConjunction: "och")
+        #expect(
+            CaptionConfirmedPersonFormatter.format(people: people, style: swedish, includeDirectionPrefix: true)
+                == "Från vänster: Anders Bakke, Kari Hansen och Per Olsen"
+        )
+        #expect(CaptionNameListStyle(language: .bokmal, customDirectionPhrase: "  ", customConjunction: "")
+            == CaptionNameListStyle(language: .bokmal), "empty fields follow the language")
 
         let uniqueNames = CaptionConfirmedPersonFormatter.uniqueLeftToRightNames(from: people)
         let candidates: [InlineMentionCandidate] = [
@@ -559,7 +568,7 @@ struct InlineMentionServiceTests {
     func everyoneInPhoto() throws {
         func row(_ faces: [String], _ shown: [String]) -> InlineMentionCandidate? {
             InlineMentionService.everyoneInPhotoCandidate(
-                faceNames: faces, personShown: shown, language: .bokmal, originalOrder: 50)
+                faceNames: faces, personShown: shown, style: .init(language: .bokmal), originalOrder: 50)
         }
         #expect(row([], []) == nil)
         #expect(row([], ["Kari Dale"]) == nil)

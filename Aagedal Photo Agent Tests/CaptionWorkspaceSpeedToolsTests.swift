@@ -1644,6 +1644,47 @@ nonisolated private final class CaptionVoiceMemoTestPlayer: CaptionVoiceMemoAudi
 @Suite("Caption Workspace speed tools")
 @MainActor
 struct CaptionWorkspaceSpeedToolsTests {
+    @Test("confirmed jersey numbers place people whose face has no name")
+    func confirmedNumbersJoinTheOrder() {
+        let imageURL = URL(fileURLWithPath: "/caption/a.jpg")
+        let named = FaceGroup(id: UUID(), name: "Middle Person", representativeFaceID: UUID(), faceIDs: [])
+        let unnamed = FaceGroup(id: UUID(), name: nil, representativeFaceID: UUID(), faceIDs: [])
+        let middle = face(imageURL, CGRect(x: 0.45, y: 0.5, width: 0.1, height: 0.2), named.id)
+        let unknown = face(imageURL, CGRect(x: 0.05, y: 0.5, width: 0.1, height: 0.2), unnamed.id)
+        func number(_ name: String?, x: CGFloat, _ state: NumberClaimState = .confirmed,
+                    face: UUID? = nil, url: URL? = nil, confidence: Float = 1) -> NumberDetection {
+            NumberDetection(imageURL: url ?? imageURL, number: 7, numberConfidence: confidence,
+                            boundingBox: CGRect(x: x, y: 0.2, width: 0.1, height: 0.1),
+                            associatedFaceID: face, resolvedPlayerName: name, claimState: state)
+        }
+        var data = FolderFaceData(
+            folderURL: imageURL.deletingLastPathComponent(), faces: [middle, unknown],
+            groups: [named, unnamed], lastScanDate: .distantPast, scanComplete: true)
+        data.numberDetections = [
+            number("Right Player", x: 0.95),
+            number("Right Player", x: 0.0, confidence: 0.5),
+            number("Middle Person", x: 0.7),
+            number("Attached Player", x: 0.3, face: unknown.id),
+            number("Suggested Player", x: 0.2, .suggested),
+            number("Rejected Player", x: 0.2, .rejected),
+            number(nil, x: 0.2),
+            number("Other Photo", x: 0.2, url: URL(fileURLWithPath: "/caption/b.jpg")),
+        ]
+
+        let people = CaptionConfirmedPersonOrdering.people(for: imageURL, in: data, orientation: .identity)
+        #expect(people.map(\.name) == ["Attached Player", "Middle Person", "Right Player"])
+        #expect(people.map(\.isLocatedByNumber) == [false, false, true])
+        #expect(people[0].normalizedFaceRect == unknown.faceRect, "an attached number uses its face")
+
+        let turned = CaptionConfirmedPersonOrdering.people(
+            for: imageURL, in: data, orientation: FaceDisplayOrientation(fileOrientation: 1, displayOrientation: 3))
+        #expect(turned.map(\.name) == ["Right Player", "Middle Person", "Attached Player"])
+
+        data.groups[1].excludedFromPersonShown = true
+        #expect(CaptionConfirmedPersonOrdering.people(for: imageURL, in: data, orientation: .identity)
+            .map(\.name) == ["Middle Person", "Right Player"])
+    }
+
     @Test("confirmed people require named groups and valid geometry, then sort left to right")
     func confirmedPersonOrdering() {
         let imageURL = URL(fileURLWithPath: "/caption/a.jpg")
@@ -2487,6 +2528,17 @@ struct DescriptionAssistantFaceContextTests {
             orientation: .identity, redactionSettings: [overLeft], sensorAspect: 1.5)
         #expect(context.people.map(\.name) == ["Right"])
         #expect(context.notice == "Blurred faces are left out.")
+
+        // A player placed only by a jersey number may be the blurred one, so any mask leaves them out.
+        var numbered = data
+        numbered.numberDetections = [NumberDetection(
+            imageURL: photo, number: 9, numberConfidence: 1,
+            boundingBox: CGRect(x: 0.45, y: 0.1, width: 0.05, height: 0.05),
+            resolvedPlayerName: "Numbered", claimState: .confirmed)]
+        #expect(DescriptionAssistantFaceContext.make(for: photo, data: numbered, currentSignature: signature,
+            orientation: .identity).people.map(\.name) == ["Left", "Numbered", "Right"])
+        #expect(DescriptionAssistantFaceContext.make(for: photo, data: numbered, currentSignature: signature,
+            orientation: .identity, redactionSettings: [overLeft], sensorAspect: 1.5).people.map(\.name) == ["Right"])
 
         // A disabled mask redacts nothing.
         var disabled = overLeft

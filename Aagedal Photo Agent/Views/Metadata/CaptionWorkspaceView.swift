@@ -783,7 +783,7 @@ struct CaptionWorkspaceView: View {
                     ))
                     .toggleStyle(.button)
                     .disabled(confirmedPeople.isEmpty)
-                    .help("Show only confirmed, named faces with valid geometry")
+                    .help("Show named faces and confirmed jersey numbers")
 
                     Spacer()
 
@@ -827,7 +827,7 @@ struct CaptionWorkspaceView: View {
                                     .foregroundStyle(Color.accentColor)
                             }
                             .buttonStyle(.plain)
-                            .help("Insert all visible confirmed faces left to right (or type @lr / @all)")
+                            .help("Insert everyone recognized by face or jersey number, left to right (or type @lr)")
                             .accessibilityLabel("Insert confirmed people left to right")
                             .accessibilityValue(visibleFaces.map(\.name).joined(separator: ", "))
                         }
@@ -1915,7 +1915,8 @@ struct CaptionWorkspaceView: View {
                 guard let rect = CaptionPreviewGeometry.croppedVisionRect(
                     person.normalizedFaceRect, crop: crop, displayOrientation: orientation,
                     renderedSize: loaded?.size ?? .zero) else { return nil }
-                return CaptionConfirmedPerson(id: person.id, name: person.name, normalizedFaceRect: rect)
+                return CaptionConfirmedPerson(id: person.id, name: person.name, normalizedFaceRect: rect,
+                                              isLocatedByNumber: person.isLocatedByNumber)
             }
         }
         guard !Task.isCancelled, session.acceptsPreview(load: token) else { return }

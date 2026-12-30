@@ -180,7 +180,7 @@ struct MetadataPanel: View {
     var onFocusedFieldChanged: ((MetadataFieldID?) -> Void)?
     var onAutocompletePresentationChanged: ((Bool) -> Void)?
     var onTabTraversalRequested: ((MetadataFieldID, Bool) -> Void)?
-    /// Confirmed named faces on the current photo (ordered left-to-right, crop-aware in Caption Workspace).
+    /// Confirmed people on the current photo, placed by face or jersey number (ordered left-to-right, crop-aware in Caption Workspace).
     var confirmedPeople: [CaptionConfirmedPerson] = []
     /// Person Shown names from the previous photo in the current sequence, shown subtly for quick reuse.
     var previousPhotoPeople: [String] = []
@@ -1293,6 +1293,7 @@ struct MetadataPanel: View {
         case .person:
             let uniqueFaceNames = CaptionConfirmedPersonFormatter.uniqueLeftToRightNames(from: confirmedPeople)
             if !uniqueFaceNames.isEmpty {
+                let numberedNames = Set(confirmedPeople.filter(\.isLocatedByNumber).map(\.name))
                 for (index, name) in uniqueFaceNames.enumerated() {
                     let faceIndex = index + 1
                     candidates.append(InlineMentionCandidate(
@@ -1301,7 +1302,7 @@ struct MetadataPanel: View {
                         shortcutCodes: ["f\(faceIndex)"],
                         slotBadge: "F\(faceIndex)",
                         sourcePriority: 0,
-                        sourceLabel: "Face · L→R",
+                        sourceLabel: numberedNames.contains(name) ? "Number · L→R" : "Face · L→R",
                         originalOrder: order
                     ))
                     order += 1
@@ -1318,7 +1319,7 @@ struct MetadataPanel: View {
                         metadataPersonNames: uniqueFaceNames,
                         isCodeTriggeredOnly: true,
                         sourcePriority: 0,
-                        sourceLabel: "\(uniqueFaceNames.count) \(uniqueFaceNames.count == 1 ? "face" : "faces")",
+                        sourceLabel: "\(uniqueFaceNames.count) \(uniqueFaceNames.count == 1 ? "person" : "people")",
                         originalOrder: order
                     ))
                     order += 1
