@@ -122,10 +122,20 @@ nonisolated struct FaceDataStorageService: Sendable {
         }
     }
 
+    /// Removes everything in `.face_data` except the folder's match setup (`match_roster.json`)
+    /// and legacy mission plan: deleting face data to rescan must not take the teams with it.
+    /// The directory goes when neither is there.
     func deleteFaceData(for folderURL: URL) throws {
+        let fm = FileManager.default
         let dir = faceDataDirectory(for: folderURL)
-        if FileManager.default.fileExists(atPath: dir.path) {
-            try FileManager.default.removeItem(at: dir)
+        guard fm.fileExists(atPath: dir.path) else { return }
+        let entries = (try? fm.contentsOfDirectory(atPath: dir.path)) ?? []
+        for name in entries where !FaceDataWriteCapability.keptOnReset.contains(name) {
+            try fm.removeItem(at: dir.appendingPathComponent(name))
+        }
+        let remaining = (try? fm.contentsOfDirectory(atPath: dir.path)) ?? []
+        if remaining.allSatisfy({ !FaceDataWriteCapability.keptOnReset.contains($0) }) {
+            try fm.removeItem(at: dir)
         }
     }
 

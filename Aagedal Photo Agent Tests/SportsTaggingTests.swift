@@ -1106,6 +1106,29 @@ struct SportsReviewQueueGroupingTests {
         #expect(model.lastReviewStep == nil)
     }
 
+    @Test("A number is corrected even when the folder has no match setup")
+    func correctionWithoutMatchRoster() throws {
+        let folder = URL(fileURLWithPath: "/synthetic-no-roster")
+        let misread = NumberDetection(imageURL: folder.appendingPathComponent("A.JPG"), number: 8, numberConfidence: 1,
+                                      boundingBox: CGRect(x: 0.4, y: 0.2, width: 0.1, height: 0.1),
+                                      associatedFaceID: nil, resolvedPlayerName: "Old Eight", claimState: .suggested)
+        let model = FaceRecognitionViewModel(readService: SwiftExifReadService(), writeEngine: SwiftExifWriteEngine())
+        model.faceData = FolderFaceData(folderURL: folder, faces: [], groups: [], lastScanDate: Date(),
+                                        scanComplete: true, numberDetections: [misread])
+        #expect(model.matchRoster == nil)
+        #expect(model.sportsReviewItems.map(\.id) == [misread.id])
+
+        model.correctNumber(misread.id, to: 28)
+
+        let corrected = try #require(model.faceData?.numberDetections?.first { $0.id == misread.id })
+        #expect(corrected.number == 28)
+        #expect(corrected.resolvedPlayerName == nil)
+        #expect(model.lastReviewStep?.action == .corrected)
+        #expect(model.undoLastReviewStep() == misread.id)
+        #expect(model.faceData?.numberDetections?.first?.number == 8)
+        #expect(model.faceData?.numberDetections?.first?.resolvedPlayerName == "Old Eight")
+    }
+
     @Test("Numbers nobody wears are reviewed last, and a corrected one joins the matched numbers")
     func unlistedNumbersComeLast() {
         let folder = URL(fileURLWithPath: "/synthetic-unlisted")

@@ -278,6 +278,37 @@ struct FaceDataWriteCapabilityTests {
         #expect(FaceDataStorageService().loadFaceData(for: root)?.scanComplete == true)
     }
 
+    @Test("Deleting face data keeps the folder's match setup")
+    func resetKeepsMatchSetup() async throws {
+        let root = try fixture()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let roster = root.appendingPathComponent(".face_data/match_roster.json")
+        let writer = try FaceDataWriteCapability(folderURL: root, effectAuthority: { _ in })
+        let id = UUID()
+        try writer.saveThumbnail(Data("crop".utf8), for: id)
+        try writer.saveFaceData(document(root))
+        try Data("teams".utf8).write(to: roster)
+
+        let evidence = writer.reset()
+        #expect(evidence.completed)
+        #expect(evidence.removedRelativePaths == [".face_data/face_data.json", ".face_data/thumbnails/\(id.uuidString).jpg", ".face_data/thumbnails"])
+        #expect(try Data(contentsOf: roster) == Data("teams".utf8))
+        try writer.saveFaceData(document(root))
+        #expect(FaceDataStorageService().loadFaceData(for: root)?.scanComplete == true)
+
+        // The legacy path keeps it too, and removes the directory only once it's empty.
+        let legacy = try fixture()
+        defer { try? FileManager.default.removeItem(at: legacy) }
+        try Data("teams".utf8).write(to: legacy.appendingPathComponent(".face_data/match_roster.json"))
+        try Data("{}".utf8).write(to: legacy.appendingPathComponent(".face_data/face_data.json"))
+        try FaceDataStorageService().deleteFaceData(for: legacy)
+        let left = try FileManager.default.contentsOfDirectory(atPath: legacy.appendingPathComponent(".face_data").path)
+        #expect(left == ["match_roster.json"])
+        try FileManager.default.removeItem(at: legacy.appendingPathComponent(".face_data/match_roster.json"))
+        try FaceDataStorageService().deleteFaceData(for: legacy)
+        #expect(!FileManager.default.fileExists(atPath: legacy.appendingPathComponent(".face_data").path))
+    }
+
     @Test("Reset preflight refuses symbolic links without any physical deletion")
     func resetRefusesLink() throws {
         let root = try fixture(), outside = try fixture()
