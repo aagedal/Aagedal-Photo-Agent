@@ -720,14 +720,19 @@ struct MatchSetupView: View {
             .frame(height: 28)
 
             HStack(alignment: .top, spacing: 6) {
-                kitCheckNote(check)
+                VStack(alignment: .leading, spacing: 6) {
+                    kitCheckNote(check)
+                    if case .doesNotMatch(let seen) = check {
+                        Button("Use Colour from Photos") { setKitColor(Color(seen), for: team.id) }
+                            .controlSize(.small)
+                            .disabled(isSavingInlineTeam || isSavingMatch)
+                            .help("Set \(team.name)'s kit colour to the shirt colour found in your photos")
+                    }
+                }
                 Spacer(minLength: 4)
                 ColorPicker("Kit colour", selection: Binding(
                     get: { Color(team.primaryColor) },
-                    set: { color in
-                        guard let stored = selectedTeam(team.id) else { return }
-                        kitEdits[team.id] = KitEdit(original: stored.primaryColor, color: color)
-                    }
+                    set: { setKitColor($0, for: team.id) }
                 ), supportsOpacity: false)
                 .labelsHidden()
                 .disabled(isSavingInlineTeam || isSavingMatch)
@@ -735,6 +740,11 @@ struct MatchSetupView: View {
             }
             .frame(minHeight: 34, alignment: .top)
         }
+    }
+
+    private func setKitColor(_ color: Color, for teamID: UUID) {
+        guard let stored = selectedTeam(teamID) else { return }
+        kitEdits[teamID] = KitEdit(original: stored.primaryColor, color: color)
     }
 
     private func kitBand(_ color: Color, label: String) -> some View {
@@ -758,12 +768,12 @@ struct MatchSetupView: View {
             kitNote("Both teams have nearly the same kit colour, so shared numbers can't be told apart.",
                     symbol: "exclamationmark.triangle.fill", tint: .orange)
         case .matches(let seen):
-            kitNote("Matches the shirts in your photos.", symbol: "checkmark.circle.fill", tint: .green, seen: seen)
+            kitNote("Shirt colour found in your photos. It fits the kit colour above.", symbol: "checkmark.circle.fill", tint: .green, seen: seen)
         case .doesNotMatch(let seen):
-            kitNote("The shirts in your photos look different. Correct the kit colour, or swap the shirt colours.",
+            kitNote("Shirt colour found in your photos. It doesn't fit the kit colour above.",
                     symbol: "exclamationmark.triangle.fill", tint: .orange, seen: seen)
         case .photosLookAlike(let seen):
-            kitNote("The two shirt colours in your photos look alike. Check that each is under the right team.",
+            kitNote("Shirt colour found in your photos. Both teams' shirts look alike, so check this is the right team.",
                     symbol: "exclamationmark.triangle.fill", tint: .orange, seen: seen)
         }
     }

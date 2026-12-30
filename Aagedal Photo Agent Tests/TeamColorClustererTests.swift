@@ -91,8 +91,13 @@ struct TeamColorClustererTests {
                                                     confidence: 0.8, homeCount: 68, awayCount: 19)
         #expect(check(.home, home, away, seen) == .matches(navy))
         #expect(check(.away, away, home, seen) == .matches(brick))
-        #expect(check(.home, home, away, seen, swapped: true) == .matches(brick))
-        #expect(check(.away, away, home, seen, swapped: true) == .matches(navy))
+        // Swapped: red shirts can't be the blue team's until its kit colour is corrected.
+        #expect(check(.home, home, away, seen, swapped: true) == .doesNotMatch(brick))
+        #expect(check(.home, team(brick), team(navy), seen, swapped: true) == .matches(brick))
+
+        // Both teams saved as red, but one plays in navy.
+        #expect(check(.home, team(ColorRGB(r: 0.72, g: 0.17, b: 0.2), alternate: ColorRGB(r: 1, g: 1, b: 1)),
+                      away, seen) == .doesNotMatch(navy))
 
         // Away's kit is set wrongly: its shirts are closer to home's colour.
         let bothBluish = TeamColorClusterer.ClusterResult(homeCentroid: navy, awayCentroid: blue,
@@ -101,6 +106,21 @@ struct TeamColorClustererTests {
         var unclear = seen
         unclear.confidence = 0.3
         #expect(check(.home, home, away, unclear) == .photosLookAlike(navy))
+    }
+
+    @Test("Shirts are compared by hue, or by lightness when they have none")
+    func shirtComparison() {
+        func same(_ a: (Double, Double, Double), _ b: (Double, Double, Double)) -> Bool {
+            TeamColorClusterer.couldBeSameShirt(ColorRGB(r: a.0, g: a.1, b: a.2), ColorRGB(r: b.0, g: b.1, b: b.2))
+        }
+        let white = (1.0, 1.0, 1.0), black = (0.08, 0.08, 0.09), blue = (0.2, 0.4, 0.9), red = (0.8, 0.1, 0.1)
+        #expect(same((0.1, 0.12, 0.2), blue))
+        #expect(same((0.8, 0.74, 0.65), white))
+        #expect(same((0.16, 0.16, 0.18), black))
+        #expect(!same((0.16, 0.22, 0.37), red))
+        #expect(!same((0.16, 0.22, 0.37), white))
+        #expect(!same((0.1, 0.1, 0.1), white))
+        #expect(!same((0.9, 0.9, 0.9), red))
     }
 
     @Test("A swap counts only when the photographer made it for the current teams")

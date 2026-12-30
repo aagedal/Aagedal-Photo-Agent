@@ -11,7 +11,7 @@ nonisolated enum KitColorCheck: Equatable, Sendable {
     case kitsLookAlike
     /// The shirts matched to this team fit its kit colour.
     case matches(ColorRGB)
-    /// The shirts matched to this team are closer to the opponent's kit colour.
+    /// The shirts matched to this team are another colour than its kit, or closer to the opponent's.
     case doesNotMatch(ColorRGB)
     /// The scan could not clearly separate two shirt colours.
     case photosLookAlike(ColorRGB)
@@ -30,10 +30,11 @@ nonisolated enum KitColorCheck: Equatable, Sendable {
             return alike ? .kitsLookAlike : .notCompared
         }
         let seen = (side == .home) != swapped ? cluster.homeCentroid : cluster.awayCentroid
-        // Swapping is the photographer's own decision, so it isn't second-guessed.
-        if swapped { return .matches(seen) }
+        let looksRight = outfieldKits(team).contains { TeamColorClusterer.couldBeSameShirt(seen, $0) }
+        // Which team wears it is the photographer's own decision after a swap.
+        if swapped { return looksRight ? .matches(seen) : .doesNotMatch(seen) }
         if cluster.confidence < minimumConfidence { return .photosLookAlike(seen) }
-        return nearest(seen, team.kitColors) <= nearest(seen, opponent.kitColors)
+        return looksRight && nearest(seen, team.kitColors) <= nearest(seen, opponent.kitColors)
             ? .matches(seen) : .doesNotMatch(seen)
     }
 

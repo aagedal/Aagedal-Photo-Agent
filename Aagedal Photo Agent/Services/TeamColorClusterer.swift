@@ -99,6 +99,19 @@ nonisolated struct TeamColorClusterer: Sendable {
         Lab(srgb: lhs).deltaE(Lab(srgb: rhs))
     }
 
+    /// Whether a shirt seen in a photo could be this kit. Light changes how bright and strong a
+    /// colour looks far more than its hue, so blue may look navy, but never red.
+    static func couldBeSameShirt(_ seen: ColorRGB, _ kit: ColorRGB) -> Bool {
+        let a = Lab(srgb: seen), b = Lab(srgb: kit)
+        let weaker = min(a.chroma, b.chroma), stronger = max(a.chroma, b.chroma)
+        if weaker > 8 {
+            let difference = abs(a.hue - b.hue)
+            if min(difference, 360 - difference) <= 45 { return true }
+        }
+        // White, grey and black have no reliable hue; compare how light they are.
+        return weaker <= 18 && stronger <= 35 && abs(a.l - b.l) <= 40
+    }
+
     /// Assign a single colour to a side using the clustered centroids. `flipped`
     /// swaps the mapping (the photographer's Swap Shirt Colours control).
     func side(for color: ColorRGB, in result: ClusterResult, flipped: Bool) -> TeamSide {
@@ -161,6 +174,10 @@ nonisolated private struct Lab {
         }
         return ColorRGB(r: gamma(r), g: gamma(g), b: gamma(bl))
     }
+
+    var chroma: Double { (a * a + b * b).squareRoot() }
+    /// Hue angle in degrees.
+    var hue: Double { atan2(b, a) * 180 / .pi }
 
     func deltaE(_ other: Lab) -> Double {
         let dl = l - other.l, da = a - other.a, db = b - other.b
