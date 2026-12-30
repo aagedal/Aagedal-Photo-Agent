@@ -373,13 +373,17 @@ nonisolated struct VoiceMemoTranscriptionRuntime: Sendable {
         )
     }
 
+    /// Apple's on-device speech models, read from the system each time (no stored language list).
+    /// `SpeechTranscriber` is used where it supports the language; the languages only system
+    /// dictation knows (Norwegian Bokmål, Swedish, Danish, Finnish, Dutch, Polish, … on macOS 26)
+    /// use `DictationTranscriber`, the model behind macOS dictation.
     static let appleOnDevice = VoiceMemoTranscriptionRuntime(
-        isAvailable: { SpeechTranscriber.isAvailable },
-        supportedLocales: { await SpeechTranscriber.supportedLocales },
-        resolveLocale: { await SpeechTranscriber.supportedLocale(equivalentTo: $0) },
+        isAvailable: { await AppleSpeechModels.isAvailable() },
+        supportedLocales: { await AppleSpeechModels.supportedLocales() },
+        resolveLocale: { await AppleSpeechModels.resolve($0) },
         assetStatus: { locale in
-            let transcriber = SpeechTranscriber(locale: locale, preset: .transcription)
-            switch await AssetInventory.status(forModules: [transcriber]) {
+            let module = await AppleSpeechModels.module(for: locale)
+            switch await AssetInventory.status(forModules: [module]) {
             case .unsupported: return .unsupported
             case .supported: return .needsDownload
             case .downloading: return .downloading
@@ -392,21 +396,21 @@ nonisolated struct VoiceMemoTranscriptionRuntime: Sendable {
         reserveLocale: { locale in _ = try await AssetInventory.reserve(locale: locale) },
         releaseLocale: { locale in await AssetInventory.release(reservedLocale: locale) },
         installAssets: { locale in
-            let transcriber = SpeechTranscriber(locale: locale, preset: .transcription)
-            if await AssetInventory.status(forModules: [transcriber]) == .installed { return }
+            let module = await AppleSpeechModels.module(for: locale)
+            if await AssetInventory.status(forModules: [module]) == .installed { return }
             guard let request = try await AssetInventory.assetInstallationRequest(
-                supporting: [transcriber]
+                supporting: [module]
             ) else {
                 throw VoiceMemoTranscriptionError.languageDownloadIncomplete
             }
             try await request.downloadAndInstall()
-            guard await AssetInventory.status(forModules: [transcriber]) == .installed else {
+            guard await AssetInventory.status(forModules: [module]) == .installed else {
                 throw VoiceMemoTranscriptionError.languageDownloadIncomplete
             }
         },
         makeRecognitionSession: { url, locale in
             do {
-                return try AppleVoiceMemoRecognitionSession(url: url, locale: locale).session
+                return try await AppleVoiceMemoRecognitionSession(url: url, locale: locale).session
             } catch {
                 throw VoiceMemoTranscriptionError.audioUnreadable
             }
@@ -414,29 +418,90 @@ nonisolated struct VoiceMemoTranscriptionRuntime: Sendable {
     )
 }
 
+/// Chooses between Apple's two on-device transcription models per language.
+nonisolated enum AppleSpeechModels {
+    static func isAvailable() async -> Bool {
+        if SpeechTranscriber.isAvailable { return true }
+        return !(await DictationTranscriber.supportedLocales).isEmpty
+    }
+
+    /// Every language either model supports, without duplicates.
+    static func supportedLocales() async -> [Locale] {
+        var seen = Set<String>()
+        var result: [Locale] = []
+        let speech = SpeechTranscriber.isAvailable ? await SpeechTranscriber.supportedLocales : []
+        for locale in speech + (await DictationTranscriber.supportedLocales)
+        where seen.insert(locale.identifier).inserted {
+            result.append(locale)
+        }
+        return result
+    }
+
+    static func resolve(_ locale: Locale) async -> Locale? {
+        if SpeechTranscriber.isAvailable, let resolved = await SpeechTranscriber.supportedLocale(equivalentTo: locale) {
+            return resolved
+        }
+        return await DictationTranscriber.supportedLocale(equivalentTo: locale)
+    }
+
+    /// Whether `SpeechTranscriber` handles this language (otherwise system dictation does).
+    static func usesSpeechTranscriber(_ locale: Locale) async -> Bool {
+        guard SpeechTranscriber.isAvailable else { return false }
+        return await SpeechTranscriber.supportedLocale(equivalentTo: locale) != nil
+    }
+
+    static func module(for locale: Locale) async -> any SpeechModule {
+        if await usesSpeechTranscriber(locale) {
+            return SpeechTranscriber(locale: locale, preset: .transcription)
+        }
+        return dictationTranscriber(locale: locale)
+    }
+
+    /// Long-form dictation with punctuation, like `SpeechTranscriber`'s transcription preset.
+    static func dictationTranscriber(locale: Locale) -> DictationTranscriber {
+        DictationTranscriber(locale: locale, contentHints: [], transcriptionOptions: [.punctuation],
+                             reportingOptions: [], attributeOptions: [])
+    }
+}
+
 private nonisolated final class AppleVoiceMemoRecognitionSession: @unchecked Sendable {
-    private let transcriber: SpeechTranscriber
     private let analyzer: SpeechAnalyzer
     private let audioFile: AVAudioFile
+    private let finalSegments: @Sendable () async throws -> [String]
 
-    init(url: URL, locale: Locale) throws {
-        transcriber = SpeechTranscriber(locale: locale, preset: .transcription)
-        analyzer = SpeechAnalyzer(modules: [transcriber])
+    init(url: URL, locale: Locale) async throws {
+        if await AppleSpeechModels.usesSpeechTranscriber(locale) {
+            let transcriber = SpeechTranscriber(locale: locale, preset: .transcription)
+            analyzer = SpeechAnalyzer(modules: [transcriber])
+            finalSegments = {
+                var segments: [String] = []
+                for try await result in transcriber.results where result.isFinal {
+                    try Task.checkCancellation()
+                    segments.append(String(result.text.characters))
+                }
+                return segments
+            }
+        } else {
+            let transcriber = AppleSpeechModels.dictationTranscriber(locale: locale)
+            analyzer = SpeechAnalyzer(modules: [transcriber])
+            finalSegments = {
+                var segments: [String] = []
+                for try await result in transcriber.results where result.isFinal {
+                    try Task.checkCancellation()
+                    segments.append(String(result.text.characters))
+                }
+                return segments
+            }
+        }
         audioFile = try AVAudioFile(forReading: url)
     }
 
     var session: VoiceMemoRecognitionSession {
         VoiceMemoRecognitionSession(
             consumeFinalSegments: { [self] in
-                var finalSegments: [String] = []
-                for try await result in transcriber.results {
-                    try Task.checkCancellation()
-                    guard result.isFinal else { continue }
-                    let text = String(result.text.characters)
-                        .trimmingCharacters(in: .whitespacesAndNewlines)
-                    if !text.isEmpty { finalSegments.append(text) }
-                }
-                return finalSegments
+                try await finalSegments()
+                    .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                    .filter { !$0.isEmpty }
             },
             analyze: { [self] in
                 guard let lastSample = try await analyzer.analyzeSequence(from: audioFile) else {

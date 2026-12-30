@@ -3343,3 +3343,59 @@ private nonisolated final class DictationStorageGate: @unchecked Sendable {
 
     func release() { semaphore.signal() }
 }
+
+@Suite("Dictation insertion spacing")
+struct DictationInsertionTests {
+    private func insert(_ dictated: String, into text: String, at location: Int, length: Int = 0) -> String {
+        let selection = NSRange(location: location, length: length)
+        let insertion = DictationInsertion.spaced(dictated, into: text, at: selection)
+        return (text as NSString).replacingCharacters(in: selection, with: insertion)
+    }
+
+    @Test func appendsWithASpaceAfterTheExistingText() {
+        #expect(insert(" Mål i siste minutt. ", into: "Norge slo Danmark.", at: 18)
+                == "Norge slo Danmark. Mål i siste minutt.")
+        #expect(insert("Mål.", into: "", at: 0) == "Mål.")
+        #expect(insert("Mål.", into: "Linje\n", at: 6) == "Linje\nMål.")
+    }
+
+    @Test func insertsBetweenWordsWithSpacesOnBothSides() {
+        #expect(insert("knepent", into: "Norge slo Danmark", at: 9) == "Norge slo knepent Danmark")
+        #expect(insert("knepent", into: "Norge slo Danmark", at: 10) == "Norge slo knepent Danmark")
+    }
+
+    @Test func noSpaceBeforePunctuationAndSelectionsAreReplaced() {
+        #expect(insert("i Bergen", into: "Norge vant.", at: 10) == "Norge vant i Bergen.")
+        #expect(insert("Sverige", into: "Norge slo Danmark i dag", at: 10, length: 7)
+                == "Norge slo Sverige i dag")
+    }
+
+    @Test func handlesTextBeyondTheBasicPlane() {
+        #expect(insert("jubel", into: "Mål 🎉", at: 6) == "Mål 🎉 jubel")
+    }
+}
+
+@Suite("Dictation workspace path")
+struct DictationWorkspacePathTests {
+    @Test func workspaceUnderASymlinkedTemporaryFolderHasNoSymlinksInItsPath() async throws {
+        // The default temporary folder is under /var, a symlink to /private/var, and the Whisper
+        // job runner refuses inputs whose path goes through a symlink.
+        let real = URL(fileURLWithPath: realpath(NSTemporaryDirectory(), nil).map { pointer in
+            defer { free(pointer) }
+            return String(cString: pointer)
+        } ?? NSTemporaryDirectory()).appendingPathComponent("dictation-real-\(UUID().uuidString)")
+        let link = real.deletingLastPathComponent().appendingPathComponent("dictation-link-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: real, withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: real)
+        defer {
+            try? FileManager.default.removeItem(at: link)
+            try? FileManager.default.removeItem(at: real)
+        }
+
+        let storage = DescriptionDictationStorage(temporaryRoot: link)
+        let workspace = try await storage.createWorkspace()
+        #expect(workspace.deletingLastPathComponent().path == real.path)
+        #expect(!workspace.path.hasPrefix("/var/"))
+        await storage.removeWorkspace(workspace)
+    }
+}
