@@ -1,6 +1,19 @@
 # Linking Person Names, Known People and Teams
 
-Status: proposal, 2026-12-30. Nothing here is built yet.
+Status: proposal, 2026-12-30.
+
+## Progress
+
+- [x] Phase 0 — Move to Category… in the editor (2026-12-30). Model logic and tests in
+  `EditableStructuredKeyword` (`canMove(into:)`, `move(into:)`, `moveDestinations(for:)`,
+  `EditableStructuredKeywordMoveTests`); picker sheet `MoveToCategorySheet` in
+  `StructuredKeywordEditor.swift`. Drag-and-drop now uses the same model logic. Not yet
+  tried in the running app.
+- [ ] Phase 1 — Resolver, link notes, statuses, file watcher
+- [ ] Phase 2 — Full-entry apply for faces and jersey numbers
+- [ ] Phase 3 — Team import and category language
+- [ ] Phase 4 — Renames
+- [ ] Phase 5 — Role move and removal
 
 ## In one paragraph
 
@@ -333,13 +346,17 @@ file changed in the meantime, the preview is rebuilt and shown again instead of 
 
 Today the editor can move a row up or down, indent or outdent it, and drag it. In a list with
 thousands of names, dragging a category to a far-away place is awkward. Add **Move to
-Category…** to the row's context menu, with a keyboard shortcut:
+Category…** to the row's context menu, and a **Move To…** toolbar button with the shortcut
+⇧⌘T (⇧⌘M is already Caption Workspace, and ⌥⌘M / ⌃⌘M clash with macOS's Minimize All and
+with Return):
 
-- It opens a searchable list of every category (shown with its path, e.g. *Fotball — Sport*),
-  plus "Top level" and "New category…".
+- It opens a searchable list of every category, shown with its path (e.g. *Fotball* with
+  *Sport* in grey), plus keywords that already have children, "Top Level", and "New top-level
+  category “…”" when the search names a category that doesn't exist.
 - It moves the selected row together with everything under it: names, synonyms, titles,
   keywords and subcategories.
-- It's one undoable step, like the other editor actions.
+- Like every other editor change, it only reaches the file when you press Save, and Revert
+  throws it away. The editor has no step-by-step undo.
 
 The structured keyword editor uses the same component, so My Keywords gets this too.
 

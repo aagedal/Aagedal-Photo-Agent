@@ -47,6 +47,10 @@ struct StructuredKeywordEditor: View {
 
     private var leafNounLower: String { leafNoun.lowercased() }
 
+    private struct MoveSheetRequest: Identifiable {
+        let id: UUID
+    }
+
     private struct EditorVisibleRow: Identifiable {
         let id: UUID
         let node: EditableStructuredKeyword
@@ -105,6 +109,8 @@ struct StructuredKeywordEditor: View {
     /// The managed file's text when this editor loaded; the save is refused if it changed since.
     @State private var baselineText: String?
     @State private var showingSaveConflict = false
+    /// The row being moved with Move to Category…, while its picker sheet is open.
+    @State private var moveRequest: MoveSheetRequest?
     @FocusState private var renameFieldFocused: Bool
     @FocusState private var searchFieldFocused: Bool
 
@@ -178,6 +184,18 @@ struct StructuredKeywordEditor: View {
         .onChange(of: hasUnsavedChanges) { _, dirty in
             onUnsavedChangesChanged?(dirty)
         }
+        .sheet(item: $moveRequest) { request in
+            if let node = findNode(id: request.id, in: root) {
+                MoveToCategorySheet(
+                    rowName: node.name.isEmpty ? "(empty)" : node.name,
+                    movesChildren: node.hasChildren,
+                    destinations: root.moveDestinations(for: node),
+                    onMove: { performMove(node, to: $0) },
+                    onCreateCategory: { performMove(node, intoNewCategoryNamed: $0) },
+                    onCancel: { moveRequest = nil }
+                )
+            }
+        }
         .onDisappear {
             // Do not cancel an already-initiated saveTask: switching Settings tabs or closing
             // the Settings window right after clicking Save must allow the disk write to finish.
@@ -240,6 +258,16 @@ struct StructuredKeywordEditor: View {
                 Label("Add Category", systemImage: "folder")
             }
             .help("Add a top-level [bracketed] category that groups keywords without itself being one")
+            Button {
+                if let id = focusedID, let node = findNode(id: id, in: root) {
+                    presentMoveSheet(for: node)
+                }
+            } label: {
+                Label("Move To…", systemImage: "arrow.turn.up.right")
+            }
+            .help("Move the selected row and everything under it to another category (⇧⌘T)")
+            .keyboardShortcut("t", modifiers: [.command, .shift])
+            .disabled(focusedID == nil)
             Spacer()
             Button("Import from File…") { importFromFile() }
             Button("Export to File…") { exportToFile() }
@@ -697,6 +725,7 @@ struct StructuredKeywordEditor: View {
             .disabled(!canMoveUp(node))
         Button("Move Down") { moveDown(node) }
             .disabled(!canMoveDown(node))
+        Button("Move to Category…") { presentMoveSheet(for: node) }
         Divider()
         Button(node.isContainer ? "Convert to \(leafNoun)" : "Convert to Category") {
             let becomingContainer = node.isKeyword
@@ -797,7 +826,7 @@ struct StructuredKeywordEditor: View {
         return false
     }
 
-    private static func normalizedSearch(_ raw: String) -> String {
+    fileprivate static func normalizedSearch(_ raw: String) -> String {
         raw.trimmingCharacters(in: .whitespacesAndNewlines)
             .precomposedStringWithCanonicalMapping
             .folding(options: [.caseInsensitive, .diacriticInsensitive], locale: Locale(identifier: "en_US_POSIX"))
@@ -942,31 +971,15 @@ struct StructuredKeywordEditor: View {
         return true
     }
 
-    private func canMove(_ node: EditableStructuredKeyword, into targetParent: EditableStructuredKeyword) -> Bool {
-        guard node !== targetParent, node.parent !== targetParent else { return false }
-        // Prevent cycles: targetParent cannot be a descendant of node.
-        var cursor: EditableStructuredKeyword? = targetParent
-        while let current = cursor {
-            if current === node { return false }
-            cursor = current.parent
-        }
-        return true
-    }
-
     private func handleDrop(_ items: [String], into targetParent: EditableStructuredKeyword) -> Bool {
         dropTargetNodeID = nil
         isDropTargetRoot = false
         guard let idString = items.first,
               let draggedID = UUID(uuidString: idString),
               let dragged = findNode(id: draggedID, in: root),
-              canMove(dragged, into: targetParent),
-              let oldParent = dragged.parent,
-              let oldIdx = oldParent.children.firstIndex(where: { $0 === dragged }) else {
+              dragged.move(into: targetParent) else {
             return false
         }
-        oldParent.children.remove(at: oldIdx)
-        dragged.parent = targetParent
-        targetParent.children.append(dragged)
         if targetParent !== root {
             expandedIDs.insert(targetParent.id)
         }
@@ -976,6 +989,44 @@ struct StructuredKeywordEditor: View {
         let destinationName = targetParent === root ? "top level" : "“\(targetParent.name)”"
         feedback = "Moved “\(dragged.name)” into \(destinationName)."
         return true
+    }
+
+    private func presentMoveSheet(for node: EditableStructuredKeyword) {
+        if let activeRenameID = renamingID {
+            if activeRenameID != node.id, let renamedNode = findNode(id: activeRenameID, in: root) {
+                cancelRename(renamedNode)
+            } else {
+                renamingID = nil
+            }
+            renameFieldFocused = false
+        }
+        // An unnamed leftover row may have been removed by ending its rename.
+        guard findNode(id: node.id, in: root) != nil else { return }
+        activePopover = nil
+        focusedID = node.id
+        moveRequest = MoveSheetRequest(id: node.id)
+    }
+
+    private func performMove(_ node: EditableStructuredKeyword, to destination: EditableStructuredKeywordMoveDestination) {
+        moveRequest = nil
+        guard node.move(into: destination.node) else { return }
+        expandAncestors(of: node)
+        focusedID = node.id
+        scrollRequestID &+= 1
+        markMutated()
+        let place = destination.isTopLevel
+            ? "the top level"
+            : "“\(destination.fullPath.joined(separator: " › "))”"
+        feedback = "Moved “\(node.name)” to \(place)."
+    }
+
+    /// Creates a new top-level category and moves the row into it.
+    private func performMove(_ node: EditableStructuredKeyword, intoNewCategoryNamed rawName: String) {
+        let name = Self.sanitizedSingleLine(rawName)
+        guard !name.isEmpty else { return }
+        let category = EditableStructuredKeyword(name: name, kind: .container, parent: root)
+        root.children.append(category)
+        performMove(node, to: EditableStructuredKeywordMoveDestination(node: category, isTopLevel: false, path: []))
     }
 
     private func outdent(_ node: EditableStructuredKeyword) {
@@ -1260,6 +1311,8 @@ struct StructuredKeywordEditor: View {
         renamingID = nil
         renameFieldFocused = false
         activePopover = nil
+        // The picker holds rows of the tree being replaced.
+        moveRequest = nil
         let parsed = initialTree ?? service.roots
         root = EditableStructuredKeyword.root(from: parsed)
         // Expand the first level by default so the user immediately sees structure.
@@ -1368,6 +1421,7 @@ struct StructuredKeywordEditor: View {
                     renamingID = nil
                     renameFieldFocused = false
                     activePopover = nil
+                    moveRequest = nil
                     root = EditableStructuredKeyword.root(from: parsed)
                     expandedIDs = Set(root.children.filter(\.hasChildren).map(\.id))
                     focusedID = root.children.first?.id
@@ -1442,6 +1496,203 @@ struct StructuredKeywordEditor: View {
                     RelatedKeywordsEditorPopover(node: node, onMutated: onMutated)
                 }
             }
+        }
+    }
+}
+
+// MARK: - Move to Category sheet
+
+/// Searchable list of categories a row can move to, with everything under it.
+private struct MoveToCategorySheet: View {
+    let rowName: String
+    let movesChildren: Bool
+    let destinations: [EditableStructuredKeywordMoveDestination]
+    let onMove: (EditableStructuredKeywordMoveDestination) -> Void
+    let onCreateCategory: (String) -> Void
+    let onCancel: () -> Void
+
+    private enum Choice: Hashable {
+        case destination(UUID)
+        case newCategory
+    }
+
+    @State private var query = ""
+    @State private var selection: Choice?
+    @State private var didCommit = false
+    @FocusState private var searchFocused: Bool
+
+    private var trimmedQuery: String {
+        query.components(separatedBy: .newlines).joined(separator: " ")
+            .trimmingCharacters(in: .whitespaces)
+    }
+
+    /// Destinations matching the search. Name matches come before matches on the path only;
+    /// within each group the tree order is kept.
+    private var filteredDestinations: [EditableStructuredKeywordMoveDestination] {
+        let needle = StructuredKeywordEditor.normalizedSearch(trimmedQuery)
+        guard !needle.isEmpty else { return destinations }
+        var exact: [EditableStructuredKeywordMoveDestination] = []
+        var prefix: [EditableStructuredKeywordMoveDestination] = []
+        var contains: [EditableStructuredKeywordMoveDestination] = []
+        var pathOnly: [EditableStructuredKeywordMoveDestination] = []
+        for destination in destinations {
+            let name = StructuredKeywordEditor.normalizedSearch(destination.isTopLevel ? "Top Level" : destination.name)
+            if name == needle {
+                exact.append(destination)
+            } else if name.hasPrefix(needle) {
+                prefix.append(destination)
+            } else if name.contains(needle) {
+                contains.append(destination)
+            } else if destination.path.contains(where: { StructuredKeywordEditor.normalizedSearch($0).contains(needle) }) {
+                pathOnly.append(destination)
+            }
+        }
+        return exact + prefix + contains + pathOnly
+    }
+
+    /// Offered when the search names a category that doesn't exist yet.
+    private var newCategoryName: String? {
+        let name = trimmedQuery
+        guard !name.isEmpty else { return nil }
+        let needle = StructuredKeywordEditor.normalizedSearch(name)
+        let exists = destinations.contains {
+            !$0.isTopLevel && $0.node.isContainer && StructuredKeywordEditor.normalizedSearch($0.name) == needle
+        }
+        return exists ? nil : name
+    }
+
+    private var choices: [Choice] {
+        filteredDestinations.map { .destination($0.id) } + (newCategoryName == nil ? [] : [.newCategory])
+    }
+
+    var body: some View {
+        let filtered = filteredDestinations
+        VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Move “\(rowName)”")
+                    .font(.headline)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                Text(movesChildren ? "Everything under it moves too." : "Choose where it should go.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
+            HStack(spacing: 6) {
+                Image(systemName: "magnifyingglass")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                TextField("Search categories", text: $query)
+                    .textFieldStyle(.plain)
+                    .focused($searchFocused)
+                    .onSubmit { commit() }
+                    .onKeyPress(.downArrow) { moveSelection(by: 1) }
+                    .onKeyPress(.upArrow) { moveSelection(by: -1) }
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 5)
+            .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 6))
+
+            ScrollViewReader { proxy in
+                List(selection: $selection) {
+                    ForEach(filtered) { destination in
+                        destinationRow(destination)
+                            .tag(Choice.destination(destination.id))
+                            .id(Choice.destination(destination.id))
+                    }
+                    if let newCategoryName {
+                        Label("New top-level category “\(newCategoryName)”", systemImage: "folder.badge.plus")
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                            .tag(Choice.newCategory)
+                            .id(Choice.newCategory)
+                    }
+                }
+                .contextMenu(forSelectionType: Choice.self, menu: { _ in }, primaryAction: { picked in
+                    if let choice = picked.first {
+                        selection = choice
+                        commit()
+                    }
+                })
+                .overlay {
+                    if choices.isEmpty {
+                        Text(destinations.isEmpty ? "There are no other categories yet." : "No matching categories")
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .onChange(of: selection) { _, newValue in
+                    if let newValue { proxy.scrollTo(newValue) }
+                }
+            }
+
+            HStack {
+                Spacer()
+                Button("Cancel") { onCancel() }
+                    .keyboardShortcut(.cancelAction)
+                Button("Move") { commit() }
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(selection == nil)
+            }
+        }
+        .padding(16)
+        .frame(width: 440, height: 440)
+        .onAppear {
+            searchFocused = true
+            selectFirstIfNeeded()
+        }
+        .onChange(of: query) { _, _ in selectFirstIfNeeded() }
+    }
+
+    @ViewBuilder
+    private func destinationRow(_ destination: EditableStructuredKeywordMoveDestination) -> some View {
+        if destination.isTopLevel {
+            Label("Top Level", systemImage: "arrow.up.to.line")
+        } else {
+            HStack(spacing: 6) {
+                Image(systemName: destination.node.isContainer ? "folder" : "tag")
+                    .foregroundStyle(.secondary)
+                    .frame(width: 16)
+                Text(destination.name.isEmpty ? "(empty)" : destination.name)
+                    .lineLimit(1)
+                if !destination.path.isEmpty {
+                    Text(destination.path.joined(separator: " › "))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.head)
+                }
+                Spacer(minLength: 0)
+            }
+        }
+    }
+
+    /// Keeps a valid selection as the search narrows, so Return always has a target.
+    private func selectFirstIfNeeded() {
+        let current = choices
+        if let selection, current.contains(selection) { return }
+        selection = current.first
+    }
+
+    private func moveSelection(by delta: Int) -> KeyPress.Result {
+        let current = choices
+        guard !current.isEmpty else { return .ignored }
+        let index = selection.flatMap { current.firstIndex(of: $0) } ?? (delta > 0 ? -1 : current.count)
+        selection = current[min(max(index + delta, 0), current.count - 1)]
+        return .handled
+    }
+
+    private func commit() {
+        guard !didCommit, let selection else { return }
+        switch selection {
+        case .destination(let id):
+            guard let destination = destinations.first(where: { $0.id == id }) else { return }
+            didCommit = true
+            onMove(destination)
+        case .newCategory:
+            guard let newCategoryName else { return }
+            didCommit = true
+            onCreateCategory(newCategoryName)
         }
     }
 }
