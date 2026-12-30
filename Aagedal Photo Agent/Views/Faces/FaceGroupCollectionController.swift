@@ -402,6 +402,8 @@ final class FaceGroupCollectionController: NSViewController, NSCollectionViewDel
             (item as? FaceGroupCardItem)?.cardView.refreshMatchDoubts()
         }
 
+        beginPendingNameEditIfReady()
+
         if let request = lastRevealRequest, Date().timeIntervalSince(request.time) < 1.5 {
             DispatchQueue.main.async { [weak self] in
                 guard let self, !self.isTornDown else { return }
@@ -556,11 +558,15 @@ final class FaceGroupCollectionController: NSViewController, NSCollectionViewDel
         selectionState.isConfirmingFaceDeletion = true
     }
 
-    func createGroupFromSelection() {
+    /// ⌘G moves the selection to a new group; ⇧⌘G also opens the new group's name field.
+    func createGroupFromSelection(andName: Bool = false) {
         guard !selectionState.selectedFaceIDs.isEmpty else { return }
-        viewModel.createNewGroup(withFaces: selectionState.selectedFaceIDs)
+        let newGroupID = viewModel.createNewGroup(withFaces: selectionState.selectedFaceIDs)
         selectionState.selectedFaceIDs.removeAll()
         selectionState.focusedFaceID = nil
+        if andName, let newGroupID {
+            selectionState.pendingNameEditGroupID = newGroupID
+        }
     }
 
     /// Starts inline name editing on the group owning the currently focused face.
@@ -568,16 +574,35 @@ final class FaceGroupCollectionController: NSViewController, NSCollectionViewDel
     func beginEditingFocusedGroupName() -> Bool {
         let focusedGroupID = selectedNumber?.groupID
             ?? selectionState.previewTargetFaceID.flatMap { viewModel.face(byID: $0)?.groupID }
-        guard let groupID = focusedGroupID,
-              groupID != FaceRecognitionViewModel.unmatchedGroupID,
+        guard let groupID = focusedGroupID else { return false }
+        return beginEditingName(ofGroup: groupID)
+    }
+
+    /// Scrolls a group's card into view and opens its name field.
+    @discardableResult
+    private func beginEditingName(ofGroup groupID: UUID) -> Bool {
+        guard groupID != FaceRecognitionViewModel.unmatchedGroupID,
               let index = lastSnapshotGroupIDs.firstIndex(of: groupID) else { return false }
         let indexPath = IndexPath(item: index, section: 0)
         collectionView.scrollToItems(at: [indexPath], scrollPosition: .centeredVertically)
+        // A card scrolled in from off screen only exists after layout.
+        collectionView.layoutSubtreeIfNeeded()
         if let cardItem = collectionView.item(at: indexPath) as? FaceGroupCardItem {
             cardItem.cardView.beginNameEditing()
             return true
         }
         return false
+    }
+
+    /// Opens the name field of a just-created group once its card is in the grid.
+    private func beginPendingNameEditIfReady() {
+        guard let groupID = selectionState.pendingNameEditGroupID,
+              lastSnapshotGroupIDs.contains(groupID) else { return }
+        selectionState.pendingNameEditGroupID = nil
+        DispatchQueue.main.async { [weak self] in
+            guard let self, !self.isTornDown else { return }
+            self.beginEditingName(ofGroup: groupID)
+        }
     }
 
     /// Assigns the 1-based Folder Priority slot (`1`–`9`) to the currently focused *unnamed* group,

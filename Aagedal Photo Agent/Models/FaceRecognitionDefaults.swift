@@ -38,11 +38,13 @@ nonisolated enum FaceRecognitionDefaults {
     //
     // Calibrated against AuraFace on labeled faces: same-person pairs cluster around cosine
     // distance ≈ 0.45 (similarity ≈ 0.55), different-person pairs around ≈ 0.92 (similarity ≈ 0.08),
-    // with clean separation at distance ≈ 0.70. The default sits at that boundary so normal
-    // pose/lighting variation of one person still groups together without merging different people.
+    // with clean separation at distance ≈ 0.70. The default sits a little inside that boundary:
+    // at 0.70 look-alike teammates (same hair, kit and lighting) were pulled into one group in
+    // real sports shoots. Splitting a person across two groups is cheap to fix in the face review
+    // queue; untangling a mixed group is not, so this favors precision over recall.
 
     /// Maximum cosine distance for two faces to be grouped as the same person.
-    static let clusteringThreshold: Float = 0.70
+    static let clusteringThreshold: Float = 0.65
 
     /// Average cosine distance to the rest of its group from which a face is marked "uncertain" in
     /// the face view. Midway between the typical same-person distance and the grouping limit is

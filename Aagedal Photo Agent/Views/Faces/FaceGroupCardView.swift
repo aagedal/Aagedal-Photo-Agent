@@ -1300,6 +1300,12 @@ final class FaceGroupCardView: NSView {
             moveItem.representedObject = faceID
             moveItem.target = self
             menu.addItem(moveItem)
+
+            let nameTitle = targetCount > 1 ? "Move \(targetCount) to New Group and Name…" : "Move to New Group and Name…"
+            let moveAndNameItem = NSMenuItem(title: nameTitle, action: #selector(faceMenuMoveToNewGroupAndName(_:)), keyEquivalent: "")
+            moveAndNameItem.representedObject = faceID
+            moveAndNameItem.target = self
+            menu.addItem(moveAndNameItem)
         }
 
         // Add each selected face to its own separate new group
@@ -1424,6 +1430,15 @@ final class FaceGroupCardView: NSView {
     @objc private func faceMenuMoveToNewGroup(_ sender: NSMenuItem) {
         guard let faceID = sender.representedObject as? UUID else { return }
         viewModel?.createNewGroup(withFaces: menuTargetFaceIDs(clicked: faceID))
+    }
+
+    @objc private func faceMenuMoveToNewGroupAndName(_ sender: NSMenuItem) {
+        guard let faceID = sender.representedObject as? UUID else { return }
+        let faceIDs = menuTargetFaceIDs(clicked: faceID)
+        guard let newGroupID = viewModel?.createNewGroup(withFaces: faceIDs) else { return }
+        selectionState?.selectedFaceIDs.subtract(faceIDs)
+        // The grid opens the new card's name field once the card exists.
+        selectionState?.pendingNameEditGroupID = newGroupID
     }
 
     @objc private func faceMenuSeparateGroups(_ sender: NSMenuItem) {
