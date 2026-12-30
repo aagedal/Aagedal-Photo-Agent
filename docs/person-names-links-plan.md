@@ -9,7 +9,17 @@ Status: proposal, 2026-12-30.
   `EditableStructuredKeywordMoveTests`); picker sheet `MoveToCategorySheet` in
   `StructuredKeywordEditor.swift`. Drag-and-drop now uses the same model logic. Not yet
   tried in the running app.
-- [ ] Phase 1 — Resolver, link notes, statuses, file watcher
+- [x] Phase 1 — Resolver, link notes, statuses, file watcher (2026-12-30).
+  `PersonNamesLinkResolver` + `PersonNamesLinkResolverTests` (rules 1–5, suggestions,
+  team-category preference, Unicode/case); `KnownPerson.personNamesLink` note, saved quietly
+  (without touching `updatedAt`) when a link is confirmed by name, saved as a real edit when
+  the user picks an entry; `PersonNamesLinks` (shared, cached per list version). UI: status
+  line under each name in Known People, a "Person Names" section in the person sidebar
+  (Show in Person Names, Change…/Choose Entry…, Did you mean…, Add to Person Names…), and
+  name badges plus a "not in Person Names" count in the team editor. Local-mode watcher:
+  `KeywordListsLocalFileWatcher` (FSEvents on the Lists folder, ignores the app's own
+  writes, turned on and off by `KeywordListsCloudCoordinator.refresh()`). Not yet tried in
+  the running app.
 - [ ] Phase 2 — Full-entry apply for faces and jersey numbers
 - [ ] Phase 3 — Team import and category language
 - [ ] Phase 4 — Renames
@@ -79,9 +89,9 @@ Findings from reading the code. These are the starting point.
 - **Every save rewrites the whole file** (`saveTree` → `StructuredKeywordSerializer`). Blank
   lines and space indentation from hand edits are normalised on the first save in the app.
   That's already true today, and it's fine as long as it's documented.
-- **Outside edits show up live only with iCloud on.** iCloud mode uses `NSMetadataQuery`. In
-  local mode I found no file watcher, so an edit made by an AI or a text editor isn't seen
-  until something reloads the list.
+- **Outside edits showed up live only with iCloud on.** iCloud mode uses `NSMetadataQuery`. In
+  local mode there was no file watcher, so an edit made by an AI or a text editor wasn't seen
+  until something reloaded the list. *(Fixed in Phase 1, see File handling.)*
 
 ## How a link is worked out
 
@@ -362,9 +372,13 @@ The structured keyword editor uses the same component, so My Keywords gets this 
 
 ## File handling
 
-- **Watch the file in local mode** too (`NSFilePresenter` on `structured/personShown.txt`,
-  or a `DispatchSource` on its folder), so AI and text-editor edits show up live, as they
-  already do with iCloud on.
+- **Watch the file in local mode** too, so AI and text-editor edits show up live, as they
+  already do with iCloud on. *Done in Phase 1:* `KeywordListsLocalFileWatcher` watches the
+  whole local Lists folder with FSEvents (the same `FolderChangeMonitor` the browser uses),
+  so every list gets this, not just Person Names. It ignores the app's own writes (those
+  already announce themselves), and a reload with unchanged text is a no-op. Saving in the
+  editor still checks the file against what it loaded, so an outside edit made while you
+  have unsaved changes is caught rather than overwritten.
 - **Make the file easy to find**: "Reveal in Finder" and "Open in Text Editor" in the Person
   Names settings pane, if they aren't there already.
 - **Format notes**: a short, plain description of the syntax, shown from the pane's info

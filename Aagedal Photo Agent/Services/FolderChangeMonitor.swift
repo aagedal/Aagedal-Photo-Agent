@@ -167,7 +167,13 @@ nonisolated final class FolderChangeMonitor: @unchecked Sendable {
     /// made by other machines, so the coordinator keeps its slow fallback scan for those.
     let watchesLocalVolume: Bool
 
-    init?(url: URL, onChange: @escaping @Sendable (FolderChangeBatch) -> Void) {
+    /// - Parameter ignoresOwnProcessChanges: Drop events caused by this process's own writes
+    ///   (`kFSEventStreamCreateFlagIgnoreSelf`), for callers that already announce their writes.
+    init?(
+        url: URL,
+        ignoresOwnProcessChanges: Bool = false,
+        onChange: @escaping @Sendable (FolderChangeBatch) -> Void
+    ) {
         var isDirectory: ObjCBool = false
         guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory),
               isDirectory.boolValue else { return nil }
@@ -208,9 +214,12 @@ nonisolated final class FolderChangeMonitor: @unchecked Sendable {
                 flags: eventFlags
             )
         }
-        let createFlags = FSEventStreamCreateFlags(
+        var createFlags = FSEventStreamCreateFlags(
             kFSEventStreamCreateFlagFileEvents | kFSEventStreamCreateFlagWatchRoot
         )
+        if ignoresOwnProcessChanges {
+            createFlags |= FSEventStreamCreateFlags(kFSEventStreamCreateFlagIgnoreSelf)
+        }
 
         guard let stream = FSEventStreamCreate(
             kCFAllocatorDefault,

@@ -25,25 +25,33 @@ final class KeywordListsCloudCoordinator {
     private let isEnabled: () -> Bool
     private let startMetadataQuery: (NSMetadataQuery) -> Void
     private let stopMetadataQuery: (NSMetadataQuery) -> Void
+    /// With sync off, a local FSEvents watcher takes over delivering outside edits.
+    private let setLocalWatchingActive: (Bool) -> Void
 
     init(
         isEnabled: @escaping () -> Bool = { KeywordListsStore.shared.iCloudEnabled },
         makeMetadataQuery: @escaping () -> NSMetadataQuery = { NSMetadataQuery() },
         startMetadataQuery: @escaping (NSMetadataQuery) -> Void = { $0.start() },
-        stopMetadataQuery: @escaping (NSMetadataQuery) -> Void = { $0.stop() }
+        stopMetadataQuery: @escaping (NSMetadataQuery) -> Void = { $0.stop() },
+        setLocalWatchingActive: @escaping (Bool) -> Void = {
+            KeywordListsLocalFileWatcher.shared.setActive($0)
+        }
     ) {
         self.makeMetadataQuery = makeMetadataQuery
         self.isEnabled = isEnabled
         self.startMetadataQuery = startMetadataQuery
         self.stopMetadataQuery = stopMetadataQuery
+        self.setLocalWatchingActive = setLocalWatchingActive
     }
 
     /// Idempotent. Call after app launch and whenever the iCloud toggle changes.
     func refresh() {
         guard isEnabled() else {
             stopQuery()
+            setLocalWatchingActive(true)
             return
         }
+        setLocalWatchingActive(false)
         scheduleContainerResolution()
     }
 
@@ -51,8 +59,10 @@ final class KeywordListsCloudCoordinator {
     func refresh(resolvedRoot root: URL) {
         guard isEnabled() else {
             stopQuery()
+            setLocalWatchingActive(true)
             return
         }
+        setLocalWatchingActive(false)
         pendingStart?.cancel()
         pendingStart = nil
         if resolvedRoot != root { stopQuery() }
