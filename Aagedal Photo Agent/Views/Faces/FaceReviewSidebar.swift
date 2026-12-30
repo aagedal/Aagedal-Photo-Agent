@@ -476,7 +476,10 @@ private struct FaceReviewRow: View {
                     text
                     actions
                 }
-                .frame(width: 280, alignment: .leading)
+                // As wide as the jersey queue's column; anything wider is cut off rather than
+                // drawn over the photo.
+                .frame(width: 300, alignment: .leading)
+                .clipped()
                 if let face = focusFace {
                     FacePhotoContext(viewModel: viewModel, face: face, maxHeight: 420)
                         .frame(maxWidth: .infinity)
@@ -502,16 +505,43 @@ private struct FaceReviewRow: View {
 
     @State private var hoveringFace = false
 
+    /// The zoomed face with the faces it is compared with. Next to a large face there is only
+    /// room for the narrow Known People pictures, so the strips of faces go underneath it.
+    @ViewBuilder
     private func zoomedFaces(size: CGFloat) -> some View {
-        HStack(alignment: .top, spacing: 10) {
-            Button {
-                if let face = focusFace { onOpenFullScreen?(face.imageURL, face.id) }
-            } label: {
-                FaceReviewThumbnail(viewModel: viewModel, faceID: subjectFaceIDs.first, size: size)
+        if isExpanded {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(alignment: .top, spacing: 10) {
+                    subjectFace(size: size)
+                    knownPeoplePictures(size: size)
+                }
+                faceStrips(size: size)
             }
-            .buttonStyle(.plain)
-            .help("Open the photo (Space)")
+        } else {
+            HStack(alignment: .top, spacing: 10) {
+                subjectFace(size: size)
+                VStack(alignment: .leading, spacing: 6) {
+                    knownPeoplePictures(size: size)
+                    faceStrips(size: size)
+                }
+            }
+        }
+    }
 
+    private func subjectFace(size: CGFloat) -> some View {
+        Button {
+            if let face = focusFace { onOpenFullScreen?(face.imageURL, face.id) }
+        } label: {
+            FaceReviewThumbnail(viewModel: viewModel, faceID: subjectFaceIDs.first, size: size)
+        }
+        .buttonStyle(.plain)
+        .help("Open the photo (Space)")
+    }
+
+    /// The suggested known person and the runner-ups.
+    @ViewBuilder
+    private func knownPeoplePictures(size: CGFloat) -> some View {
+        if knownPersonID != nil || !knownPersonAlternatives.isEmpty {
             VStack(alignment: .leading, spacing: 6) {
                 if let knownPersonID {
                     VStack(alignment: .leading, spacing: 2) {
@@ -525,6 +555,15 @@ private struct FaceReviewRow: View {
                         KnownPersonReviewThumbnail(personID: alternative.personID, size: size * 0.32)
                     }
                 }
+            }
+        }
+    }
+
+    /// More faces from the group, and the faces of the people it is compared with.
+    @ViewBuilder
+    private func faceStrips(size: CGFloat) -> some View {
+        if subjectFaceIDs.count > 1 || !comparisons.isEmpty {
+            VStack(alignment: .leading, spacing: 6) {
                 if subjectFaceIDs.count > 1 {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("More from this group").font(.caption2).foregroundStyle(.secondary)
