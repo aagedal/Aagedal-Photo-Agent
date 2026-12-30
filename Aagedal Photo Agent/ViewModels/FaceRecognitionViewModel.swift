@@ -6241,6 +6241,41 @@ final class FaceRecognitionViewModel {
         scheduleFaceDataDeletion(for: folderURL)
     }
 
+    /// Removes every jersey number and number decision from the folder, keeping faces, groups,
+    /// names, hand-typed group numbers and the match setup, so jerseys can be scanned afresh.
+    /// Person Shown already written to photos is left alone.
+    func deleteJerseyData(for folderURL: URL) {
+        guard let data = faceData,
+              data.folderURL.standardizedFileURL.path == folderURL.standardizedFileURL.path else { return }
+        if isScanning(folderURL: folderURL) {
+            errorMessage = Self.scanInProgressEditRefusal
+            return
+        }
+        let wasSports = activeLens == .sports
+        guard commitFaceEdit(Self.removingJerseyData(from: data),
+                             failurePrefix: "Failed to delete jersey data") else { return }
+        ambiguousNumberDetections = []
+        reviewSteps = []
+        if wasSports { lensDidChange(to: .face) }
+    }
+
+    /// `data` without jersey numbers: standalone and face-attached numbers, their claims and
+    /// team sides, and the Sports lens choice (which marks a folder as jersey-scanned).
+    nonisolated static func removingJerseyData(from data: FolderFaceData) -> FolderFaceData {
+        var data = data
+        data.numberDetections = nil
+        for index in data.faces.indices {
+            data.faces[index].jerseyNumber = nil
+            data.faces[index].numberConfidence = nil
+            data.faces[index].jerseyNumberBox = nil
+            data.faces[index].jerseyColorRGB = nil
+            data.faces[index].teamSide = nil
+        }
+        if data.activeLens == .sports { data.activeLens = nil }
+        data.lensStates?.removeValue(forKey: FaceLens.sports.rawValue)
+        return data
+    }
+
     // MARK: - Index Helpers
 
     private func faceIndexMap(from data: FolderFaceData) -> [UUID: Int] {

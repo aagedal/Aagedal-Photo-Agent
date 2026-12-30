@@ -53,6 +53,44 @@ struct SportsTaggingTests {
         #expect(legacyDecoded.faces.count == 1)
     }
 
+    @Test("Deleting jersey data keeps faces, groups and names")
+    func removingJerseyDataKeepsFaces() {
+        let url = URL(fileURLWithPath: "/tmp/match/a.jpg")
+        let faceID = UUID(), groupID = UUID()
+        let face = DetectedFace(
+            id: faceID, imageURL: url,
+            faceRect: CGRect(x: 0.2, y: 0.2, width: 0.2, height: 0.2),
+            featurePrintData: Data([1]), groupID: groupID, detectedAt: Date(),
+            jerseyNumber: 9, numberConfidence: 1, jerseyNumberBox: CGRect(x: 0.2, y: 0.5, width: 0.1, height: 0.1),
+            jerseyColorRGB: ColorRGB(r: 1, g: 0, b: 0)
+        )
+        var group = FaceGroup(id: groupID, name: "Ada Hegerberg", representativeFaceID: faceID, faceIDs: [faceID])
+        group.manualNumber = 14
+        var number = NumberDetection(imageURL: url, number: 7, numberConfidence: 1,
+                                     boundingBox: CGRect(x: 0.6, y: 0.5, width: 0.1, height: 0.1))
+        number.claimState = .confirmed
+        var data = FolderFaceData(
+            folderURL: URL(fileURLWithPath: "/tmp/match"), faces: [face], groups: [group],
+            lastScanDate: Date(), scanComplete: true, numberDetections: [number], activeLens: .sports
+        )
+        data.faces[0].teamSide = .home
+
+        #expect(FaceRecognitionViewModel.wasScannedForJerseys(data))
+        let cleaned = FaceRecognitionViewModel.removingJerseyData(from: data)
+        #expect(cleaned.numberDetections == nil)
+        #expect(cleaned.faces.count == 1)
+        #expect(cleaned.faces[0].id == faceID)
+        #expect(cleaned.faces[0].featurePrintData == Data([1]))
+        #expect(cleaned.faces[0].jerseyNumber == nil)
+        #expect(cleaned.faces[0].jerseyNumberBox == nil)
+        #expect(cleaned.faces[0].jerseyColorRGB == nil)
+        #expect(cleaned.faces[0].teamSide == nil)
+        #expect(cleaned.groups.map(\.name) == ["Ada Hegerberg"])
+        #expect(cleaned.groups[0].manualNumber == 14)
+        #expect(cleaned.currentLens == .face)
+        #expect(!FaceRecognitionViewModel.wasScannedForJerseys(cleaned))
+    }
+
     // MARK: - Jersey merge plan (Sports lens assist)
 
     private func numberedFace(number: Int?, color: ColorRGB?) -> DetectedFace {

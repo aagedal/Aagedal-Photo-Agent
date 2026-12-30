@@ -197,6 +197,7 @@ struct ExpandedFaceManagementView: View {
     @State private var groupToDelete: FaceGroup?
     @State private var showDeleteGroupAlert = false
     @State private var showDeleteAllFaceDataAlert = false
+    @State private var showDeleteJerseyDataAlert = false
     @State private var showingNameListFilePicker = false
     @State private var nameFromTeamSheetGroup: NamedGroupTarget?
     @State private var showMatchSetup = false
@@ -384,17 +385,18 @@ struct ExpandedFaceManagementView: View {
             }
         }
         .alert(
-            "Delete All Face Data?",
+            viewModel.folderHasJerseyData ? "Delete All Face & Jersey Data?" : "Delete All Face Data?",
             isPresented: $showDeleteAllFaceDataAlert
         ) {
             Button("Cancel", role: .cancel) {}
-            Button("Delete Face Data", role: .destructive) {
+            Button(viewModel.folderHasJerseyData ? "Delete Face & Jersey Data" : "Delete Face Data", role: .destructive) {
                 guard let folderURL else { return }
                 viewModel.deleteFaceData(for: folderURL)
             }
         } message: {
-            Text("This permanently removes all detected faces, group names, and jersey scans for this folder. Photos are not deleted.")
+            Text("This permanently removes all detected faces, group names, and jersey scans for this folder. The match setup is kept. Photos are not deleted.")
         }
+        .deleteJerseyDataAlert(isPresented: $showDeleteJerseyDataAlert, viewModel: viewModel, folderURL: folderURL)
         .alert(
             "Delete Group & Photos",
             isPresented: $showDeleteGroupAlert,
@@ -777,7 +779,12 @@ struct ExpandedFaceManagementView: View {
                     confirmFaceAndJerseyScan(viewModel: viewModel, imageURLs: images.map(\.url), folderURL: folderURL)
                 }
                 .disabled(viewModel.isScanning)
-                Button("Delete Face Data", role: .destructive) {
+                Divider()
+                Button("Delete Jersey Data…", role: .destructive) {
+                    showDeleteJerseyDataAlert = true
+                }
+                .disabled(viewModel.isScanning || !viewModel.folderHasJerseyData)
+                Button(viewModel.folderHasJerseyData ? "Delete Face & Jersey Data…" : "Delete Face Data…", role: .destructive) {
                     showDeleteAllFaceDataAlert = true
                 }
                 .disabled(viewModel.isScanning)
@@ -787,7 +794,7 @@ struct ExpandedFaceManagementView: View {
             }
             .menuStyle(.borderlessButton)
             .fixedSize()
-            .help("Rescan, scan jerseys, or delete face data")
+            .help("Rescan, scan jerseys, or delete face or jersey data")
             .disabled(folderURL == nil)
 
             Button {
@@ -860,6 +867,23 @@ struct ExpandedFaceManagementView: View {
 
 /// Clothing-assisted merge suggestions over the shared people grouping: pairs whose combined
 /// face+clothing distance clears the Red Carpet threshold, surfaced for one-click merging.
+extension View {
+    /// Confirms "Delete Jersey Data", shared by the face bar's scan menu and the expanded view.
+    func deleteJerseyDataAlert(
+        isPresented: Binding<Bool>, viewModel: FaceRecognitionViewModel, folderURL: URL?
+    ) -> some View {
+        alert("Delete Jersey Data?", isPresented: isPresented) {
+            Button("Cancel", role: .cancel) {}
+            Button("Delete Jersey Data", role: .destructive) {
+                guard let folderURL else { return }
+                viewModel.deleteJerseyData(for: folderURL)
+            }
+        } message: {
+            Text("This removes every jersey number found in this folder and your confirm, reject and correct decisions for them. Faces, groups, names and the match setup are kept, and names already written to photos stay. Scan Jerseys Only reads the numbers again.")
+        }
+    }
+}
+
 struct RedCarpetAssistStrip: View {
     @Bindable var viewModel: FaceRecognitionViewModel
 

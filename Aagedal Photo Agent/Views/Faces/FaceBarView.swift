@@ -21,6 +21,7 @@ struct FaceBarView: View {
     @State private var selectedGroup: FaceGroup?
     @State private var nativeFaceReview: MCPNativeFaceScanReviewModel?
     @State private var showsNativeFaceReview = false
+    @State private var showDeleteJerseyDataAlert = false
     @State private var nativeFaceReviewFolder: URL?
     @State private var multiSelectedGroupIDs: Set<UUID> = []
     @State private var isApplyingAllNames = false
@@ -92,6 +93,7 @@ struct FaceBarView: View {
                 }.padding(20).frame(width: 640, height: 600)
             }
         }
+        .deleteJerseyDataAlert(isPresented: $showDeleteJerseyDataAlert, viewModel: viewModel, folderURL: folderURL)
         // Keep operation notices active even when the browse bar is hidden.
         .onChange(of: viewModel.errorMessage) { _, message in
             guard let message, !message.isEmpty else { return }
@@ -899,7 +901,12 @@ struct FaceBarView: View {
             viewModel.addJerseyNumbers(imageURLs: imageURLs.filter { SupportedImageFormats.isSupported(url: $0) }, folderURL: folderURL)
         }
         .disabled(viewModel.isScanning || !viewModel.canAddJerseyNumbers(to: folderURL))
-        Button("Delete Face Data", role: .destructive) {
+        Divider()
+        Button("Delete Jersey Data…", role: .destructive) {
+            showDeleteJerseyDataAlert = true
+        }
+        .disabled(viewModel.isScanning || !viewModel.folderHasJerseyData)
+        Button(viewModel.folderHasJerseyData ? "Delete Face & Jersey Data" : "Delete Face Data", role: .destructive) {
             guard let folderURL else { return }
             viewModel.deleteFaceData(for: folderURL)
         }
