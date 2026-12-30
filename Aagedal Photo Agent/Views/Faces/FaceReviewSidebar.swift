@@ -31,11 +31,13 @@ struct FaceReviewSidebar: View {
 
     var body: some View {
         let items = viewModel.faceReviewItems
+        let hiddenByFilter = viewModel.reviewPhotoScope == nil ? 0 : viewModel.allFaceReviewItems.count - items.count
         let lastStep = viewModel.lastFaceReviewStep
-        // Stays open after the last item, so that decision can still be undone.
+        // Stays open after the last item, so that decision can still be undone, and while the
+        // browser's filters hide questions, so it says so.
         if isCollapsed, !items.isEmpty {
             collapsedStrip(count: items.count)
-        } else if !items.isEmpty || lastStep != nil {
+        } else if !items.isEmpty || lastStep != nil || hiddenByFilter > 0 {
             HStack(spacing: 0) {
                 ReviewQueueResizeHandle(
                     width: isExpanded ? $expandedWidth : $width,
@@ -44,7 +46,7 @@ struct FaceReviewSidebar: View {
                     cursorPushed: $cursorPushed,
                     onResizingChanged: onResizingChanged
                 )
-                content(items: items, lastStep: lastStep)
+                content(items: items, lastStep: lastStep, hiddenByFilter: hiddenByFilter)
                     .frame(width: isExpanded ? expandedWidth : width)
             }
             .background {
@@ -73,7 +75,8 @@ struct FaceReviewSidebar: View {
     }
 
     private func content(items: [FaceRecognitionViewModel.FaceReviewItem],
-                         lastStep: FaceRecognitionViewModel.FaceReviewStep?) -> some View {
+                         lastStep: FaceRecognitionViewModel.FaceReviewStep?,
+                         hiddenByFilter: Int) -> some View {
         VStack(spacing: 0) {
             if let lastStep {
                 HStack(spacing: 8) {
@@ -88,11 +91,15 @@ struct FaceReviewSidebar: View {
                 .id(lastStep.id)
                 Divider()
             }
-            header(count: items.count)
+            header(count: items.count, hiddenByFilter: hiddenByFilter)
             Divider()
             if items.isEmpty {
-                Text("Nothing left to review.")
+                Text(hiddenByFilter > 0
+                     ? "Nothing to review in the photos the browser's filters show. \(ReviewQueueFilterBadge.questions(hiddenByFilter)) about other photos."
+                     : "Nothing left to review.")
                     .font(.caption).foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
                     .padding(20).frame(maxWidth: .infinity)
             }
             ScrollViewReader { proxy in
@@ -166,13 +173,17 @@ struct FaceReviewSidebar: View {
         .background(.bar)
     }
 
-    private func header(count: Int) -> some View {
+    private func header(count: Int, hiddenByFilter: Int) -> some View {
         HStack(spacing: 6) {
             Image(systemName: "person.crop.square.badge.camera").font(.caption2).foregroundStyle(.secondary)
             Text("Face review").font(.caption.weight(.semibold))
             Text("names and groups to check")
                 .font(.caption2).foregroundStyle(.tertiary).lineLimit(1)
             Spacer()
+            if viewModel.reviewPhotoScope != nil {
+                ReviewQueueFilterBadge(hiddenDescription: hiddenByFilter > 0
+                                       ? "\(ReviewQueueFilterBadge.questions(hiddenByFilter)) about other photos." : nil)
+            }
             if count > 0 {
                 Text("\(count)")
                     .font(.caption2.monospacedDigit().weight(.semibold))
@@ -831,6 +842,26 @@ struct FacePhotoContext: View {
         }
         .frame(width: max(rect.width * size.width, 10), height: max(rect.height * size.height, 10))
         .position(x: rect.midX * size.width, y: (1 - rect.midY) * size.height)
+    }
+}
+
+/// Shown in a review queue's header while the browser's filters (stars, colour labels, edited,
+/// and the rest of the filter menu) limit it to some photos.
+struct ReviewQueueFilterBadge: View {
+    /// What the filters hide, e.g. "3 questions are about other photos."
+    var hiddenDescription: String?
+
+    /// "1 question is", "3 questions are".
+    static func questions(_ count: Int) -> String {
+        count == 1 ? "1 question is" : "\(count) questions are"
+    }
+
+    var body: some View {
+        Image(systemName: "line.3.horizontal.decrease.circle.fill")
+            .font(.caption)
+            .foregroundStyle(.tint)
+            .help("Only photos the browser's filters show are reviewed." + (hiddenDescription.map { " " + $0 } ?? ""))
+            .accessibilityLabel("Filtered by the browser's filters")
     }
 }
 

@@ -101,6 +101,12 @@ final class FaceRecognitionViewModel {
         }
     }
     @ObservationIgnored private var previousFaceDataSnapshot: FolderFaceData?
+    /// Photos the browser's filters let through (standardized paths), or nil when nothing is
+    /// filtered. The review queues only ask about these photos, so a photographer can rate or
+    /// label their selects and review just those.
+    private(set) var reviewPhotoScope: Set<String>?
+    @ObservationIgnored private var reviewScopeVersion = 0
+    @ObservationIgnored private var reviewScopeFaceCache: (faceRevision: UInt64, scopeVersion: Int, faceIDs: Set<UUID>)?
     /// Per-view-model durable authority; another window's reload cannot authorize our stale edit.
     @ObservationIgnored private var durableFaceSnapshots: [String: FolderFaceData] = [:]
     @ObservationIgnored private var faceDataRevision: UInt64 = 0
@@ -563,8 +569,16 @@ final class FaceRecognitionViewModel {
         return step.changes.first?.before.id
     }
 
-    /// Everything to review: numbers that match a player first, then the ones nobody wears.
+    /// Everything to review in the photos the browser's filters let through: numbers that match a
+    /// player first, then the ones nobody wears.
     var sportsReviewPhotoGroups: [SportsReviewPhotoGroup] {
+        let all = allSportsReviewPhotoGroups
+        guard let reviewPhotoScope else { return all }
+        return all.filter { reviewPhotoScope.contains($0.imageURL.standardizedFileURL.path) }
+    }
+
+    /// The jersey numbers to review in every photo, whatever the browser's filters.
+    var allSportsReviewPhotoGroups: [SportsReviewPhotoGroup] {
         matchedReviewPhotoGroups + unlistedReviewPhotoGroups
     }
 
@@ -6193,7 +6207,10 @@ extension FaceRecognitionViewModel {
         func focusFaceID(in model: FaceRecognitionViewModel) -> UUID? {
             if case .uncertainFace(let faceID, _, _) = kind { return faceID }
             guard let group = model.group(byID: groupID) else { return nil }
-            return model.faces(in: group)
+            let visible = model.faces(in: group)
+            // A face in one of the photos the browser's filters let through, when there is one.
+            let inScope = visible.filter { model.isFaceInReviewScope($0.id) }
+            return (inScope.isEmpty ? visible : inScope)
                 .max { ($0.qualityScore ?? 0) < ($1.qualityScore ?? 0) }?
                 .id ?? group.representativeFaceID
         }
@@ -6242,9 +6259,18 @@ extension FaceRecognitionViewModel {
         var revisionAfter: UInt64
     }
 
-    /// Everything waiting for a decision, most consequential first: automatic names, then
-    /// Known People suggestions, then single faces, then possible merges.
+    /// Everything waiting for a decision in the photos the browser's filters let through. A
+    /// question about a group counts when one of the group's faces is in such a photo.
     var faceReviewItems: [FaceReviewItem] {
+        let all = allFaceReviewItems
+        guard reviewPhotoScope != nil else { return all }
+        return all.filter(isInReviewScope)
+    }
+
+    /// Everything waiting for a decision, whatever the browser's filters, most consequential
+    /// first: automatic names, then Known People suggestions, then single faces, then possible
+    /// merges.
+    var allFaceReviewItems: [FaceReviewItem] {
         guard let data = faceData, activeLens.isPeopleLens else { return [] }
         let groupOrder = Dictionary(sortedGroups.enumerated().map { ($1.id, $0) },
                                     uniquingKeysWith: { first, _ in first })
@@ -6389,6 +6415,44 @@ extension FaceRecognitionViewModel {
         add(groupID, to: b)
         mergeSuggestions.removeAll { Set([$0.group1ID, $0.group2ID]) == Set([groupID, otherGroupID]) }
         commitFaceEdit(data)
+    }
+
+    // MARK: Review scope
+
+    /// Follows the browser's filters: `urls` are the photos it shows, or nil when it shows them
+    /// all.
+    func setReviewPhotoScope(_ urls: [URL]?) {
+        let scope = urls.map { Set($0.map { $0.standardizedFileURL.path }) }
+        guard scope != reviewPhotoScope else { return }
+        reviewPhotoScope = scope
+        reviewScopeVersion &+= 1
+    }
+
+    /// Whether the face is in a photo the browser's filters let through (always, without filters).
+    func isFaceInReviewScope(_ faceID: UUID) -> Bool {
+        faceIDsInReviewScope()?.contains(faceID) ?? true
+    }
+
+    private func isInReviewScope(_ item: FaceReviewItem) -> Bool {
+        guard let inScope = faceIDsInReviewScope() else { return true }
+        if case .uncertainFace(let faceID, _, _) = item.kind { return inScope.contains(faceID) }
+        guard let group = groupLookup[item.groupID] else { return false }
+        return group.faceIDs.contains { id in
+            inScope.contains(id) && (faceLookup[id].map(isVisibleByQuality) ?? false)
+        }
+    }
+
+    /// The faces in photos the browser's filters let through, worked out once per edit and
+    /// filter change rather than once per question.
+    private func faceIDsInReviewScope() -> Set<UUID>? {
+        guard let reviewPhotoScope else { return nil }
+        if let cache = reviewScopeFaceCache, cache.faceRevision == faceDataRevision,
+           cache.scopeVersion == reviewScopeVersion {
+            return cache.faceIDs
+        }
+        let ids = Set((faceData?.faces ?? []).lazy.filter { reviewPhotoScope.contains($0.photoKey) }.map(\.id))
+        reviewScopeFaceCache = (faceDataRevision, reviewScopeVersion, ids)
+        return ids
     }
 
     /// An unmatched face is none of these people.

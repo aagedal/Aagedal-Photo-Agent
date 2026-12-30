@@ -546,4 +546,34 @@ private func planar(_ degrees: Double) -> [Float] {
         // The crop and the photo show the group's best face, not the stored representative.
         #expect(items.first?.focusFaceID(in: model) == sharpBest.id)
     }
+
+    @Test func theBrowsersFiltersLimitTheQueueToTheirPhotos() throws {
+        let aID = UUID(), bID = UUID(), personID = UUID()
+        let sharp = face(0, photo: "a1", groupID: aID, quality: 0.8)
+        let select = face(1, photo: "a2", groupID: aID, quality: 0.4)
+        let other = face(40, photo: "b1", groupID: bID)
+        let groups = [
+            FaceGroup(id: aID, name: nil, representativeFaceID: sharp.id, faceIDs: [sharp.id, select.id], userCreated: true),
+            FaceGroup(id: bID, name: nil, representativeFaceID: other.id, faceIDs: [other.id], userCreated: true),
+        ]
+        let model = model(groups: groups, faces: [sharp, select, other])
+        model.displayQualityThreshold = 0.15
+        model.knownPersonSuggestions = [aID, bID].map {
+            KnownPersonSuggestion(groupID: $0, personID: personID, personName: "Ola", confidence: 0.4,
+                                  sampledFaceCount: 1, matchedFaceCount: 1)
+        }
+        #expect(model.faceReviewItems.count == 2)
+
+        // Only a2 passes the browser's filters, such as a star rating given to the selects.
+        model.setReviewPhotoScope([folder.appendingPathComponent("a2.jpg")])
+        let items = model.faceReviewItems
+        #expect(items.map(\.groupID) == [aID])
+        #expect(model.allFaceReviewItems.count == 2)
+        // The queue shows the face in the selected photo, though another face is sharper.
+        #expect(items.first?.focusFaceID(in: model) == select.id)
+
+        model.setReviewPhotoScope(nil)
+        #expect(model.faceReviewItems.count == 2)
+        #expect(model.faceReviewItems.first { $0.groupID == aID }?.focusFaceID(in: model) == sharp.id)
+    }
 }

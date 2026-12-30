@@ -993,9 +993,12 @@ private struct SportsReviewSidebar: View {
     var body: some View {
         let groups = viewModel.sportsReviewPhotoGroups
         let review = groups.flatMap(\.items)
+        let hiddenByFilter = viewModel.reviewPhotoScope == nil
+            ? 0 : viewModel.allSportsReviewPhotoGroups.reduce(0) { $0 + $1.items.count } - review.count
         let lastStep = viewModel.lastReviewStep
-        // Stays open after the last item, so that decision can still be checked and undone.
-        if !review.isEmpty || lastStep != nil || needsMatch || isScanning {
+        // Stays open after the last item, so that decision can still be checked and undone, and
+        // while the browser's filters hide numbers, so it says so.
+        if !review.isEmpty || lastStep != nil || needsMatch || isScanning || hiddenByFilter > 0 {
             HStack(spacing: 0) {
                 ReviewQueueResizeHandle(
                     width: isExpanded ? $expandedWidth : $width,
@@ -1004,7 +1007,7 @@ private struct SportsReviewSidebar: View {
                     cursorPushed: $cursorPushed,
                     onResizingChanged: onResizingChanged
                 )
-                content(groups: groups, review: review)
+                content(groups: groups, review: review, hiddenByFilter: hiddenByFilter)
                     .frame(width: isExpanded ? expandedWidth : width)
             }
             .background {
@@ -1048,7 +1051,8 @@ private struct SportsReviewSidebar: View {
 
     @ViewBuilder
     private func content(groups: [FaceRecognitionViewModel.SportsReviewPhotoGroup],
-                         review: [FaceRecognitionViewModel.SportsReviewItem]) -> some View {
+                         review: [FaceRecognitionViewModel.SportsReviewItem],
+                         hiddenByFilter: Int) -> some View {
         let unlistedCounts = viewModel.unlistedNumberCounts
         VStack(spacing: 0) {
             if let step = viewModel.lastReviewStep {
@@ -1056,9 +1060,9 @@ private struct SportsReviewSidebar: View {
                     .id(step.id)
                 Divider()
             }
-            header(reviewCount: review.count)
+            header(reviewCount: review.count, hiddenByFilter: hiddenByFilter)
             Divider()
-            if review.isEmpty { emptyState }
+            if review.isEmpty { emptyState(hiddenByFilter: hiddenByFilter) }
             ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 6) {
@@ -1136,7 +1140,7 @@ private struct SportsReviewSidebar: View {
     }
 
     @ViewBuilder
-    private var emptyState: some View {
+    private func emptyState(hiddenByFilter: Int) -> some View {
         if needsMatch {
             let count = viewModel.jerseyNumberCount
             VStack(spacing: 10) {
@@ -1154,6 +1158,15 @@ private struct SportsReviewSidebar: View {
             .fixedSize(horizontal: false, vertical: true)
             .padding(20)
             .frame(maxWidth: .infinity)
+        } else if hiddenByFilter > 0 {
+            Text("Nothing to review in the photos the browser's filters show. "
+                 + (hiddenByFilter == 1 ? "1 number is" : "\(hiddenByFilter) numbers are") + " in other photos.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(20)
+                .frame(maxWidth: .infinity)
         } else if isScanning {
             Text("Numbers appear here while the photos are scanned.")
                 .font(.caption)
@@ -1164,13 +1177,18 @@ private struct SportsReviewSidebar: View {
         }
     }
 
-    private func header(reviewCount: Int) -> some View {
+    private func header(reviewCount: Int, hiddenByFilter: Int) -> some View {
         HStack(spacing: 6) {
             Image(systemName: "tray.full").font(.caption2).foregroundStyle(.secondary)
             Text("Review queue").font(.caption.weight(.semibold))
             Text("nothing written until confirmed")
                 .font(.caption2).foregroundStyle(.tertiary).lineLimit(1)
             Spacer()
+            if viewModel.reviewPhotoScope != nil {
+                ReviewQueueFilterBadge(hiddenDescription: hiddenByFilter > 0
+                                       ? (hiddenByFilter == 1 ? "1 number is" : "\(hiddenByFilter) numbers are") + " in other photos."
+                                       : nil)
+            }
             if isScanning {
                 ProgressView().controlSize(.mini)
                 Text(viewModel.scanProgress)

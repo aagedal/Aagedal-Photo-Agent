@@ -46,6 +46,7 @@ All notable user-visible changes are documented here. Signed, notarized DMGs are
 - In the face review queue, a face that is someone else gets a group of its own with "New person" (Backspace), ready to be named. "Unmatched" (U) still moves it to Unmatched.
 - The face review queue no longer asks about groups whose faces are all hidden by the sharpness filter, and the zoomed face always matches the face outlined in the photo.
 - Labels on the other numbers in a jersey review photo stay on one line.
+- Face management shows the star, colour label and filter menu in the toolbar, and the face and jersey review queues only ask about photos that pass these filters. Rate or label your selects, filter to them, and review just those. A filter icon in the queue's header shows when this is on.
 
 ## 3.0.0-rc.2 — 2026-12-28
 
