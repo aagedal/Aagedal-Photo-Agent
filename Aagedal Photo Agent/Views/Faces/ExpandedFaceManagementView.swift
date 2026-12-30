@@ -1124,7 +1124,8 @@ private struct SportsReviewSidebar: View {
                 )
             }
             .onChange(of: review.map(\.id)) { _, ids in
-                if followsTopAfterMatchSetup, let first = ids.first {
+                // A list refresh mustn't move the card whose number is being typed.
+                if followsTopAfterMatchSetup, editingNumberForID == nil, let first = ids.first {
                     focusedID = first
                 } else if focusedID == nil || !ids.contains(focusedID!) {
                     focusedID = ids.first
@@ -2285,15 +2286,20 @@ private struct NumberCorrectionButton: View {
     let onSet: (Int) -> Void
     @State private var localEditing = false
     @State private var text = ""
+    /// The field itself. Return and Set read what it shows: `text` is only a mirror, and SwiftUI
+    /// can re-run the popover's `onAppear` (resetting the mirror to the old number) while it's open.
+    @State private var field = NumberEntryField.Reference()
 
     private var isPresentedBinding: Binding<Bool> {
         externalPresented ?? $localEditing
     }
 
-    private var parsed: Int? {
-        guard let n = Int(text.trimmingCharacters(in: .whitespaces)), (0...99).contains(n) else { return nil }
+    private static func parse(_ string: String) -> Int? {
+        guard let n = Int(string.trimmingCharacters(in: .whitespaces)), (0...99).contains(n) else { return nil }
         return n
     }
+
+    private var parsed: Int? { Self.parse(field.view?.stringValue ?? text) }
 
     private func commit() {
         if let n = parsed { onSet(n) }
@@ -2322,25 +2328,38 @@ private struct NumberCorrectionButton: View {
         .help(keyHint != nil ? "Correct the number (E, C, or type a digit)" : "Correct the number")
         .accessibilityLabel("Correct the number")
         .popover(isPresented: isPresentedBinding, arrowEdge: .bottom) {
-            VStack(alignment: .leading, spacing: 8) {
-                Text("Correct number").font(.caption.weight(.medium))
-                HStack(spacing: 6) {
+            VStack(alignment: .leading, spacing: isLarge ? 12 : 8) {
+                Text("Correct number")
+                    .font(isLarge ? .title3.weight(.semibold) : .caption.weight(.medium))
+                HStack(spacing: isLarge ? 10 : 6) {
                     NumberEntryField(
                         initialText: initialText ?? "\(current)",
                         selectsAll: initialText == nil,
+                        fontSize: isLarge ? 28 : nil,
+                        reference: field,
                         text: $text,
                         onSubmit: commit,
                         onCancel: closePopover
                     )
-                    .frame(width: 56)
+                    .frame(width: isLarge ? 96 : 56)
                     Button("Set", action: commit)
                         .keyboardShortcut(.defaultAction)
-                        .disabled(parsed == nil)
+                        .controlSize(isLarge ? .large : .regular)
+                        .disabled(Self.parse(text) == nil)
+                }
+                if isLarge {
+                    HStack(spacing: 6) {
+                        KeyCap("⏎", size: 11)
+                        Text("set").font(.caption).foregroundStyle(.secondary)
+                        KeyCap("esc", size: 11)
+                        Text("cancel").font(.caption).foregroundStyle(.secondary)
+                    }
                 }
             }
-            .padding(12)
+            .padding(isLarge ? 18 : 12)
             .onAppear {
-                text = initialText ?? "\(current)"
+                // Only seeds the mirror; once the field exists its own text wins.
+                if field.view == nil { text = initialText ?? "\(current)" }
             }
             .onDisappear {
                 onDismiss?()
@@ -2356,16 +2375,29 @@ private struct NumberEntryField: NSViewRepresentable {
     let initialText: String
     let selectsAll: Bool
     var placeholder = "0–99"
+    /// Larger digits for the expanded review queue; nil keeps the system size.
+    var fontSize: CGFloat? = nil
+    var reference: Reference? = nil
     @Binding var text: String
     let onSubmit: () -> Void
     let onCancel: () -> Void
     /// ↑ (-1) and ↓ (+1), when the caller has something to step through.
     var onMove: ((Int) -> Void)? = nil
 
+    /// Lets the owner read the field's live text.
+    final class Reference {
+        weak var view: NSTextField?
+    }
+
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
     func makeNSView(context: Context) -> Field {
         let field = Field()
+        reference?.view = field
+        if let fontSize {
+            field.font = .monospacedDigitSystemFont(ofSize: fontSize, weight: .semibold)
+            field.alignment = .center
+        }
         field.stringValue = initialText
         field.initialText = initialText
         field.selectsAll = selectsAll
