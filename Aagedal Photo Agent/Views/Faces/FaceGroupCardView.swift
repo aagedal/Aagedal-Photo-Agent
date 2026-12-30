@@ -470,6 +470,12 @@ final class FaceGroupCardView: NSView {
     private var isActiveGroupDimmed = false
     /// The group a review queue's answer would put the face in (or merge or name).
     private var isReviewTarget = false
+    private var reviewNote: String?
+    /// What the answer does to this group ("→ Nora Mørk"), in the marking's yellow.
+    private let reviewNoteBadge = NSView()
+    private let reviewNoteLabel = NSTextField(labelWithString: "")
+    /// Keeps the name and count clear of the note while it shows.
+    private var countBeforeReviewNote: NSLayoutConstraint?
 
     // MARK: - Mouse state
 
@@ -600,6 +606,30 @@ final class FaceGroupCardView: NSView {
 
             countBadge.trailingAnchor.constraint(lessThanOrEqualTo: menuButton.leadingAnchor, constant: -4),
         ])
+
+        reviewNoteBadge.wantsLayer = true
+        reviewNoteBadge.layer?.backgroundColor = NSColor.systemYellow.cgColor
+        reviewNoteBadge.layer?.cornerRadius = 8
+        reviewNoteBadge.isHidden = true
+        reviewNoteBadge.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(reviewNoteBadge)
+        reviewNoteLabel.font = .systemFont(ofSize: 11, weight: .semibold)
+        reviewNoteLabel.textColor = .black
+        reviewNoteLabel.lineBreakMode = .byTruncatingTail
+        reviewNoteLabel.setContentCompressionResistancePriority(.defaultLow - 1, for: .horizontal)
+        reviewNoteLabel.translatesAutoresizingMaskIntoConstraints = false
+        reviewNoteBadge.addSubview(reviewNoteLabel)
+        NSLayoutConstraint.activate([
+            reviewNoteBadge.trailingAnchor.constraint(equalTo: menuButton.leadingAnchor, constant: -4),
+            reviewNoteBadge.centerYAnchor.constraint(equalTo: nameLabel.centerYAnchor),
+            reviewNoteBadge.heightAnchor.constraint(equalToConstant: 16),
+            reviewNoteBadge.leadingAnchor.constraint(greaterThanOrEqualTo: leadingAnchor, constant: 60),
+            reviewNoteLabel.leadingAnchor.constraint(equalTo: reviewNoteBadge.leadingAnchor, constant: 6),
+            reviewNoteLabel.trailingAnchor.constraint(equalTo: reviewNoteBadge.trailingAnchor, constant: -6),
+            reviewNoteLabel.centerYAnchor.constraint(equalTo: reviewNoteBadge.centerYAnchor),
+        ])
+        countBeforeReviewNote = countBadge.trailingAnchor.constraint(
+            lessThanOrEqualTo: reviewNoteBadge.leadingAnchor, constant: -4)
     }
 
     private func setupFaceContainer() {
@@ -898,6 +928,14 @@ final class FaceGroupCardView: NSView {
                   let faceID = viewModel?.group(byID: target)?.faceIDs.first else { return false }
             return currentGroup?.faceIDs.contains(faceID) ?? false
         }()
+        let note = isTarget ? state.reviewTargetNote : nil
+        if note != reviewNote {
+            reviewNote = note
+            reviewNoteLabel.stringValue = note ?? ""
+            reviewNoteBadge.isHidden = note == nil
+            countBeforeReviewNote?.isActive = note != nil
+            reviewNoteBadge.toolTip = note.map { _ in "What confirming the review queue's number does to this group" }
+        }
         guard isTarget != isReviewTarget else { return }
         isReviewTarget = isTarget
         updateHighlightBorder()
@@ -960,6 +998,10 @@ final class FaceGroupCardView: NSView {
         isActiveGroup = false
         isActiveGroupDimmed = false
         isReviewTarget = false
+        reviewNote = nil
+        reviewNoteLabel.stringValue = ""
+        reviewNoteBadge.isHidden = true
+        countBeforeReviewNote?.isActive = false
         updateHighlightBorder()
         mouseDownPoint = nil
         mouseDownFaceID = nil

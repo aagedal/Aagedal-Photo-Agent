@@ -84,7 +84,7 @@ struct FaceReviewSidebar: View {
                 if selectionState.keyboardArea != .faces { revealFocusedGroup() }
             }
             .onChange(of: targetGroupID, initial: true) { _, groupID in
-                selectionState.reviewTargetGroupID = groupID
+                selectionState.reviewTarget = groupID.map { .group($0) }
             }
             .onChange(of: keyboardFocused) { _, focused in
                 selectionState.keyboardAreaDidChange(.queue, isActive: focused)

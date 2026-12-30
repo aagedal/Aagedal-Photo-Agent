@@ -32,6 +32,9 @@ final class FaceGroupCollectionController: NSViewController, NSCollectionViewDel
     /// groups a moment later, which can move the card again, so it is revealed once more after
     /// data updates that soon after the request.
     private var lastRevealRequest: (groupID: UUID, time: Date)?
+    /// The new-group card the grid shows now, to notice when the review queue changes it.
+    private struct NewGroupKey: Equatable { let name: String; let faceID: UUID }
+    private var lastNewGroup: NewGroupKey?
     private var lastGroupStates: [UUID: GroupState] = [:]
 
     private let maxVisibleFaces = 12
@@ -110,6 +113,7 @@ final class FaceGroupCollectionController: NSViewController, NSCollectionViewDel
         collectionView.collectionViewLayout = layout
 
         collectionView.register(FaceGroupCardItem.self, forItemWithIdentifier: FaceGroupCardItem.identifier)
+        collectionView.register(NewGroupCardItem.self, forItemWithIdentifier: NewGroupCardItem.identifier)
 
         // Register as drop target
         collectionView.registerForDraggedTypes([.string])
@@ -140,6 +144,15 @@ final class FaceGroupCollectionController: NSViewController, NSCollectionViewDel
             guard let self else { return nil }
 
             guard case .group(let groupID) = item else { return nil }
+
+            if groupID == FaceSelectionState.newGroupCardID {
+                let cell = collectionView.makeItem(withIdentifier: NewGroupCardItem.identifier, for: indexPath)
+                    as? NewGroupCardItem
+                if let cell, let newGroup = self.selectionState.reviewNewGroup {
+                    cell.configure(name: newGroup.name, faceID: newGroup.faceID, viewModel: self.viewModel)
+                }
+                return cell
+            }
 
             let cell = collectionView.makeItem(
                 withIdentifier: FaceGroupCardItem.identifier,
@@ -234,10 +247,12 @@ final class FaceGroupCollectionController: NSViewController, NSCollectionViewDel
             _ = self.selectionState.selectedNumberID
             _ = self.selectionState.draggedFaceIDs
             _ = self.selectionState.keyboardArea
-            _ = self.selectionState.reviewTargetGroupID
+            _ = self.selectionState.reviewTarget
         } onChange: { [weak self] in
             DispatchQueue.main.async {
                 guard let self, !self.isTornDown else { return }
+                let newGroup = self.selectionState.reviewNewGroup.map { NewGroupKey(name: $0.name, faceID: $0.faceID) }
+                if newGroup != self.lastNewGroup { self.applyDataUpdate() }
                 self.collectionView.refreshVisibleSelections()
                 self.observeSelection()
             }
@@ -298,12 +313,25 @@ final class FaceGroupCollectionController: NSViewController, NSCollectionViewDel
 
     private func applyDataUpdate() {
         let groups = viewModel.sortedGroups
-        let newGroupIDs = groups.map(\.id)
-        let newStates = Dictionary(uniqueKeysWithValues: groups.map { g in
+        var newGroupIDs = groups.map(\.id)
+        var newStates = Dictionary(uniqueKeysWithValues: groups.map { g in
             // Use the VISIBLE face count (after the live sharpness filter) so cards reconfigure
             // when the slider hides/shows faces, not just when the underlying group changes.
             (g.id, GroupState(name: g.name, faceCount: viewModel.faces(in: g).count, numberIDs: viewModel.confirmedNumbers(in: g).map(\.id), representativeFaceID: g.representativeFaceID))
         })
+        // The group a jersey review answer would create, among the named groups where it will
+        // be once it has its name.
+        let newGroup = selectionState.reviewNewGroup
+        lastNewGroup = newGroup.map { NewGroupKey(name: $0.name, faceID: $0.faceID) }
+        if let newGroup {
+            let namedCount = groups.prefix { $0.name != nil }.count
+            let index = groups.prefix(namedCount).firstIndex {
+                ($0.name ?? "").localizedCaseInsensitiveCompare(newGroup.name) == .orderedDescending
+            } ?? namedCount
+            newGroupIDs.insert(FaceSelectionState.newGroupCardID, at: index)
+            newStates[FaceSelectionState.newGroupCardID] = GroupState(
+                name: newGroup.name, faceCount: 1, numberIDs: [], representativeFaceID: newGroup.faceID)
+        }
 
         // Find changed groups (property changes requiring reconfigure).
         // If a card is currently mid-rename (e.g., new faces streaming in during a live scan),
@@ -319,6 +347,10 @@ final class FaceGroupCollectionController: NSViewController, NSCollectionViewDel
 
         var changedIDs: [FaceGroupItem] = []
         var inPlaceHeightChanged = false
+        if newGroup != nil, let old = lastGroupStates[FaceSelectionState.newGroupCardID],
+           old != newStates[FaceSelectionState.newGroupCardID] {
+            changedIDs.append(.group(FaceSelectionState.newGroupCardID))
+        }
         for group in groups {
             if let old = lastGroupStates[group.id],
                old != newStates[group.id] {
@@ -384,6 +416,11 @@ final class FaceGroupCollectionController: NSViewController, NSCollectionViewDel
     private func cardHeight(at indexPath: IndexPath, width: CGFloat) -> CGFloat {
         guard case .group(let groupID) = dataSource.itemIdentifier(for: indexPath) else {
             return 120
+        }
+        if groupID == FaceSelectionState.newGroupCardID {
+            // As tall as a group with one face.
+            return FaceGroupCardView.computeHeight(faceCount: 1, cardWidth: width, isExpanded: false,
+                                                   maxVisibleFaces: maxVisibleFaces)
         }
         let isUnmatched = groupID == FaceRecognitionViewModel.unmatchedGroupID
         let faceCount = viewModel.group(byID: groupID).map {
@@ -650,11 +687,11 @@ final class FaceGroupCollectionController: NSViewController, NSCollectionViewDel
 
     /// Scroll to a group card and select its first face so space-bar works immediately.
     func scrollToGroup(_ groupID: UUID) {
-        // Use sortedGroups as the source of truth since lastSnapshotGroupIDs
-        // may lag behind after the popover dismisses.
-        let groupIDs = viewModel.sortedGroups.map(\.id)
-        guard let index = groupIDs.firstIndex(of: groupID) else { return }
-        let indexPath = IndexPath(item: index, section: 0)
+        // The data source knows the new-group card that can sit among the groups. A group just
+        // created from a popover may not be in it yet; then sortedGroups is the source of truth.
+        guard let indexPath = dataSource.indexPath(for: .group(groupID))
+                ?? viewModel.sortedGroups.firstIndex(where: { $0.id == groupID }).map({ IndexPath(item: $0, section: 0) })
+        else { return }
 
         // Ensure layout is current before scrolling
         collectionView.collectionViewLayout?.invalidateLayout()

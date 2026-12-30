@@ -54,6 +54,8 @@ All notable user-visible changes are documented here. Signed, notarized DMGs are
 - Moving through the face or jersey review queue scrolls the face groups on the left to the group the question is about, and marks that group with a yellow outline: the group a Yes puts the face in, merges it into or names.
 - While you type a name in the face review queue, the arrow keys move through the name suggestions instead of to the next question.
 - The active card in the face review queue now stays fully in view as you move up and down the queue. Before, it could end up partly scrolled out after growing into its large layout. Cards taller than the queue are shown from the top.
+- Confirming a jersey number also places the face in the face groups. It joins the player's group if there is one; otherwise its unnamed group gets the player's name, and a face in Unmatched or in someone else's group starts a new group named after the player. Undo puts the groups back too.
+- The jersey review queue marks in the face grid where a number will go, with the same yellow outline, and notes what confirming does, such as "→ Nora Mørk" on a group it names. A group that confirming would create shows as a dashed placeholder card where it will appear. A player with no face to group shows as a dashed card in Confirmed players.
 
 ## 3.0.0-rc.2 — 2026-12-28
 

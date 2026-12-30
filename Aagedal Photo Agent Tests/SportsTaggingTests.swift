@@ -1536,3 +1536,111 @@ struct SportsReviewQueueGroupingTests {
         #expect(!saved.isSameColor(as: TeamKitColor(r: 0.21, g: 0.4, b: 0.9)))
     }
 }
+
+@Suite("Confirming a jersey number places its face in the groups")
+@MainActor
+struct JerseyConfirmGroupingTests {
+    private let folder = URL(fileURLWithPath: "/synthetic-jersey-groups")
+
+    private func face(_ photo: String, groupID: UUID) -> DetectedFace {
+        DetectedFace(id: UUID(), imageURL: folder.appendingPathComponent("\(photo).jpg"), faceRect: .zero,
+                     featurePrintData: Data(), groupID: groupID, detectedAt: .now, qualityScore: 0.9, captureQuality: 0.9)
+    }
+
+    private func claim(on face: DetectedFace?, photo: String, name: String = "Nora Mørk") -> NumberDetection {
+        NumberDetection(imageURL: face?.imageURL ?? folder.appendingPathComponent("\(photo).jpg"), number: 7,
+                        numberConfidence: 0.9, boundingBox: CGRect(x: 0.4, y: 0.5, width: 0.1, height: 0.1),
+                        associatedFaceID: face?.id, resolvedPlayerName: name, claimState: .suggested)
+    }
+
+    private func model(groups: [FaceGroup], faces: [DetectedFace], claims: [NumberDetection]) -> FaceRecognitionViewModel {
+        let model = FaceRecognitionViewModel(readService: SwiftExifReadService(), writeEngine: SwiftExifWriteEngine())
+        model.faceData = FolderFaceData(folderURL: folder, faces: faces, groups: groups, lastScanDate: Date(),
+                                        scanComplete: true, numberDetections: claims)
+        return model
+    }
+
+    @Test func theFacesUnnamedGroupIsNamedAfterThePlayer() throws {
+        let groupID = UUID()
+        let a = face("a", groupID: groupID), b = face("b", groupID: groupID)
+        let group = FaceGroup(id: groupID, name: nil, representativeFaceID: a.id, faceIDs: [a.id, b.id])
+        let number = claim(on: a, photo: "a")
+        let model = model(groups: [group], faces: [a, b], claims: [number])
+        #expect(model.jerseyGroupPlan(for: number) == .nameGroup(groupID: groupID, name: "Nora Mørk"))
+
+        model.confirmNumberClaim(number.id)
+        #expect(model.group(byID: groupID)?.name == "Nora Mørk")
+        #expect(model.faceData?.numberDetections?.first?.effectiveClaimState == .confirmed)
+
+        // One step puts both back.
+        #expect(model.undoLastReviewStep() == number.id)
+        #expect(model.group(byID: groupID)?.name == nil)
+        #expect(model.faceData?.numberDetections?.first?.effectiveClaimState == .suggested)
+
+        // Once something else is edited, putting the groups back would undo that too.
+        model.confirmNumberClaim(number.id)
+        model.nameGroup(groupID, name: "Someone Else")
+        #expect(model.lastReviewStep == nil)
+    }
+
+    @Test func theFaceJoinsThePlayersGroup() throws {
+        let noraID = UUID(), otherID = UUID()
+        let n = face("a", groupID: noraID), x = face("b", groupID: otherID), y = face("c", groupID: otherID)
+        let groups = [
+            FaceGroup(id: noraID, name: "Nora Mørk", representativeFaceID: n.id, faceIDs: [n.id]),
+            FaceGroup(id: otherID, name: nil, representativeFaceID: x.id, faceIDs: [x.id, y.id]),
+        ]
+        let number = claim(on: x, photo: "b")
+        let model = model(groups: groups, faces: [n, x, y], claims: [number])
+        #expect(model.jerseyGroupPlan(for: number) == .moveFace(faceID: x.id, groupID: noraID))
+
+        model.confirmNumberClaim(number.id)
+        #expect(model.face(byID: x.id)?.groupID == noraID)
+        #expect(model.group(byID: otherID)?.faceIDs == [y.id])
+        // The rest of the unnamed group isn't renamed.
+        #expect(model.group(byID: otherID)?.name == nil)
+
+        model.undoLastReviewStep()
+        #expect(model.face(byID: x.id)?.groupID == otherID)
+        #expect(Set(model.group(byID: otherID)?.faceIDs ?? []) == [x.id, y.id])
+    }
+
+    @Test func anUnmatchedFaceOrSomeoneElsesFaceStartsANewGroup() throws {
+        let loneID = UUID(), kariID = UUID()
+        let lone = face("a", groupID: loneID)
+        let k1 = face("b", groupID: kariID), k2 = face("c", groupID: kariID)
+        let groups = [
+            FaceGroup(id: loneID, name: nil, representativeFaceID: lone.id, faceIDs: [lone.id]),
+            FaceGroup(id: kariID, name: "Kari", representativeFaceID: k1.id, faceIDs: [k1.id, k2.id]),
+        ]
+        let onLone = claim(on: lone, photo: "a"), onKari = claim(on: k2, photo: "c", name: "Ida")
+        let model = model(groups: groups, faces: [lone, k1, k2], claims: [onLone, onKari])
+        #expect(model.jerseyGroupPlan(for: onLone) == .newGroup(faceID: lone.id, name: "Nora Mørk"))
+        #expect(model.jerseyGroupPlan(for: onKari) == .newGroup(faceID: k2.id, name: "Ida"))
+
+        // The unmatched face's own group leaves Unmatched with the player's name.
+        model.confirmNumberClaim(onLone.id)
+        #expect(model.group(byID: loneID)?.name == "Nora Mørk")
+
+        model.confirmNumberClaim(onKari.id)
+        let ida = try #require(model.face(byID: k2.id)?.groupID.flatMap { model.group(byID: $0) })
+        #expect(ida.name == "Ida")
+        #expect(ida.faceIDs == [k2.id])
+        #expect(model.group(byID: kariID)?.faceIDs == [k1.id])
+    }
+
+    @Test func aNumberWithoutAFaceOnlyAddsAPlayer() {
+        let noraID = UUID()
+        let n = face("a", groupID: noraID)
+        let groups = [FaceGroup(id: noraID, name: "Nora Mørk", representativeFaceID: n.id, faceIDs: [n.id])]
+        let known = claim(on: nil, photo: "b"), unknown = claim(on: nil, photo: "c", name: "Ida")
+        let model = model(groups: groups, faces: [n], claims: [known, unknown])
+        #expect(model.jerseyGroupPlan(for: known) == .existing(groupID: noraID))
+        #expect(model.jerseyGroupPlan(for: unknown) == .newPlayer(name: "Ida"))
+
+        model.confirmNumberClaim(unknown.id)
+        #expect(model.faceData?.groups.map(\.id) == [noraID])
+        #expect(model.faceData?.groups.first?.name == "Nora Mørk")
+        #expect(model.confirmedPlayerCards.map(\.name) == ["Ida"])
+    }
+}

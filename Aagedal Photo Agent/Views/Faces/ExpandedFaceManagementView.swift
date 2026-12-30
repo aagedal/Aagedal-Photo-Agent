@@ -57,9 +57,46 @@ final class FaceSelectionState {
         revealRequestToken &+= 1
     }
 
-    /// The group the open review question points to, which the grid marks: where a Yes puts the
-    /// face, or the group it merges into or names. Nil while no queue is open.
-    var reviewTargetGroupID: UUID?
+    /// Where the open review question points, which the grid marks: the group a Yes puts the face
+    /// in, merges into or names, or a group or player a Yes would create. Nil while no queue is open.
+    enum ReviewTarget: Equatable {
+        /// An existing group, with a short note on what a Yes does to it ("→ Nora Mørk").
+        case group(UUID, note: String? = nil)
+        /// A new group for the face, shown as a placeholder card where it will appear.
+        case newGroup(name: String, faceID: UUID)
+        /// A new confirmed player without a face group, shown in Confirmed players.
+        case newPlayer(name: String)
+    }
+
+    var reviewTarget: ReviewTarget?
+
+    /// The placeholder card's place in the grid's list of groups.
+    static let newGroupCardID = UUID(uuidString: "00000000-0000-0000-0000-000000000002")!
+
+    var reviewTargetGroupID: UUID? {
+        if case .group(let id, _) = reviewTarget { id } else { nil }
+    }
+
+    var reviewTargetNote: String? {
+        if case .group(_, let note) = reviewTarget { note } else { nil }
+    }
+
+    var reviewNewGroup: (name: String, faceID: UUID)? {
+        if case .newGroup(let name, let faceID) = reviewTarget { (name, faceID) } else { nil }
+    }
+
+    var reviewNewPlayerName: String? {
+        if case .newPlayer(let name) = reviewTarget { name } else { nil }
+    }
+
+    /// The card the grid scrolls to for the target.
+    var reviewTargetCardID: UUID? {
+        switch reviewTarget {
+        case .group(let id, _): id
+        case .newGroup: Self.newGroupCardID
+        case .newPlayer, nil: nil
+        }
+    }
     /// Incremented when returning from full-screen preview so the face grid reclaims Spacebar focus.
     private(set) var focusRequestToken: Int = 0
     /// The same for the jersey review queue.
@@ -84,7 +121,7 @@ final class FaceSelectionState {
     func queueDidClose() {
         keyboardAreaDidChange(.queue, isActive: false)
         lastKeyboardArea = .faces
-        reviewTargetGroupID = nil
+        reviewTarget = nil
     }
 
     /// Hands the keyboard to `area`, or back to the one that had it last.
@@ -223,6 +260,7 @@ struct ExpandedFaceManagementView: View {
                     } else if viewModel.activeLens == .sports {
                         SportsAssistStrip(
                             viewModel: viewModel, folderURL: folderURL, showMatchSetup: $showMatchSetup,
+                            newPlayerName: selectionState.reviewNewPlayerName,
                             onOpenFullScreen: onOpenFullScreen,
                             onMatchSetupClosed: {
                                 selectionState.requestKeyboardFocus(viewModel.sportsReviewItems.isEmpty ? .faces : .queue)
@@ -823,6 +861,8 @@ struct SportsAssistStrip: View {
     @Bindable var viewModel: FaceRecognitionViewModel
     let folderURL: URL?
     @Binding var showMatchSetup: Bool
+    /// The player confirming the jersey queue's number would add, when they have no face group.
+    var newPlayerName: String? = nil
     var onOpenFullScreen: ((URL, UUID?) -> Void)?
     var onMatchSetupClosed: () -> Void = {}
 
@@ -883,7 +923,7 @@ struct SportsAssistStrip: View {
 
             // Confirmed players — the names that Apply will write.
             let cards = viewModel.confirmedPlayerCards
-            if !cards.isEmpty {
+            if !cards.isEmpty || newPlayerName != nil {
                 Divider()
                 HStack(spacing: 6) {
                     Image(systemName: "checkmark.seal")
@@ -897,6 +937,8 @@ struct SportsAssistStrip: View {
                 }
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
+                        // Where the jersey queue's number goes when its player has no face group.
+                        if let newPlayerName { NewPlayerPlaceholderCard(name: newPlayerName) }
                         ForEach(cards) { card in
                             SportsPlayerCardView(card: card, viewModel: viewModel, onOpenFullScreen: onOpenFullScreen)
                         }
@@ -919,6 +961,29 @@ struct SportsAssistStrip: View {
 }
 
 // MARK: - Sports player card
+
+/// The player confirming the queue's number would add: a dashed card in the queue's yellow.
+private struct NewPlayerPlaceholderCard: View {
+    let name: String
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "plus")
+                .font(.body.weight(.semibold))
+                .foregroundStyle(.yellow)
+                .frame(width: 40, height: 40)
+                .background(Color.yellow.opacity(0.12), in: RoundedRectangle(cornerRadius: 6))
+            VStack(alignment: .leading, spacing: 2) {
+                Text(name).font(.caption.weight(.medium)).lineLimit(1)
+                Text("New player").font(.caption2).foregroundStyle(.secondary)
+            }
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 6)
+        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color.yellow, style: StrokeStyle(lineWidth: 2, dash: [5, 3])))
+        .help("Confirming the number adds \(name) here. There is no face to give a group.")
+    }
+}
 
 /// One confirmed player: face thumbnail (when a face is linked) badged with the jersey number in
 /// the team colour. Right-click to remove the player (rejects their number claims).
@@ -1034,9 +1099,8 @@ private struct SportsReviewSidebar: View {
         let hiddenByFilter = viewModel.reviewPhotoScope == nil
             ? 0 : viewModel.allSportsReviewPhotoGroups.reduce(0) { $0 + $1.items.count } - review.count
         let lastStep = viewModel.lastReviewStep
-        // The group of the face the focused number is read for, marked in the grid.
-        let focusedGroupID = review.first { $0.id == focusedID }?.detection.associatedFaceID
-            .flatMap { viewModel.face(byID: $0)?.groupID }
+        // Where confirming the focused number puts it, marked in the grid.
+        let reviewTarget = reviewTarget(for: review.first { $0.id == focusedID })
         // Stays open after the last item, so that decision can still be checked and undone, and
         // while the browser's filters hide numbers, so it says so.
         if !review.isEmpty || lastStep != nil || needsMatch || isScanning || hiddenByFilter > 0 {
@@ -1085,8 +1149,8 @@ private struct SportsReviewSidebar: View {
                 // Not while someone works in the grid (see FaceReviewSidebar).
                 if selectionState.keyboardArea != .faces { revealFocusedGroup() }
             }
-            .onChange(of: focusedGroupID, initial: true) { _, groupID in
-                selectionState.reviewTargetGroupID = groupID
+            .onChange(of: reviewTarget, initial: true) { _, target in
+                selectionState.reviewTarget = target
             }
             .onChange(of: selectionState.queueFocusRequestToken) { _, _ in
                 // A sheet or full-screen viewer can take the keyboard without this state noticing,
@@ -1273,12 +1337,33 @@ private struct SportsReviewSidebar: View {
         }
     }
 
-    /// Scrolls the face groups on the left to the group of the face the number is read for.
+    /// Where confirming the number puts it: the player's group, the face's group that gets the
+    /// player's name, or a new group or player. A number that can't be confirmed yet (no side or
+    /// player) marks the group of the face it was read on.
+    private func reviewTarget(for item: FaceRecognitionViewModel.SportsReviewItem?) -> FaceSelectionState.ReviewTarget? {
+        guard let item else { return nil }
+        let plan = item.canConfirm ? viewModel.jerseyGroupPlan(for: item.detection) : nil
+        switch plan {
+        case .existing(let groupID): return .group(groupID)
+        case .moveFace(_, let groupID): return .group(groupID, note: "+ this face")
+        case .nameGroup(let groupID, let name): return .group(groupID, note: "→ \(name)")
+        case .newGroup(let faceID, let name): return .newGroup(name: name, faceID: faceID)
+        case .newPlayer(let name): return .newPlayer(name: name)
+        case nil:
+            return item.detection.associatedFaceID
+                .flatMap { viewModel.face(byID: $0)?.groupID }
+                .map { .group($0) }
+        }
+    }
+
+    /// Scrolls the face groups on the left to where confirming the focused number puts it.
     private func revealFocusedGroup() {
-        guard let item = viewModel.sportsReviewItems.first(where: { $0.id == focusedID }),
-              let faceID = item.detection.associatedFaceID,
-              let groupID = viewModel.face(byID: faceID)?.groupID else { return }
-        selectionState.revealGroup(groupID)
+        let item = viewModel.sportsReviewItems.first { $0.id == focusedID }
+        switch reviewTarget(for: item) {
+        case .group(let groupID, _): selectionState.revealGroup(groupID)
+        case .newGroup: selectionState.revealGroup(FaceSelectionState.newGroupCardID)
+        case .newPlayer, nil: break
+        }
     }
 
     private func editingNumberBinding(for itemID: UUID) -> Binding<Bool> {

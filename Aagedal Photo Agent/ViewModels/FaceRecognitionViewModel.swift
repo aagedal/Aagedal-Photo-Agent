@@ -486,6 +486,9 @@ final class FaceRecognitionViewModel {
         let id = UUID()
         let action: Action
         let changes: [Change]
+        /// The face groups before the step, when it changed them (a confirmed number moving its
+        /// face to the player).
+        var groupsBefore: (groups: [FaceGroup], faces: [DetectedFace])? = nil
         let revisionBefore: UInt64
         var revisionAfter: UInt64
     }
@@ -495,11 +498,14 @@ final class FaceRecognitionViewModel {
     var lastReviewStep: SportsReviewStep? {
         guard !reviewSteps.isEmpty, let detections = faceData?.numberDetections else { return nil }
         let byID = Dictionary(detections.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        return reviewSteps.last { step in
+        let step = reviewSteps.last { step in
             step.changes.allSatisfy { change in
                 byID[change.after.id].map { Self.isSameClaim($0, change.after) } ?? false
             }
         }
+        // Putting groups back after another edit would undo that edit too.
+        if let step, step.groupsBefore != nil, step.revisionAfter != userEditRevision { return nil }
+        return step
     }
 
     /// Whether ⌘Z may undo the latest decision: only while it is the latest edit of any kind, so
@@ -520,6 +526,7 @@ final class FaceRecognitionViewModel {
         let ambiguousIDs = Set(ambiguousNumberDetections.map(\.id))
         let revisionBefore = userEditRevision
         isRecordingReviewStep = true
+        reviewStepChangedGroups = false
         edits()
         isRecordingReviewStep = false
 
@@ -532,6 +539,7 @@ final class FaceRecognitionViewModel {
         }
         guard !changes.isEmpty else { return }
         reviewSteps.append(SportsReviewStep(action: action, changes: changes,
+                                            groupsBefore: reviewStepChangedGroups ? (before.groups, before.faces) : nil,
                                             revisionBefore: revisionBefore, revisionAfter: userEditRevision))
         if reviewSteps.count > 100 { reviewSteps.removeFirst() }
     }
@@ -540,6 +548,10 @@ final class FaceRecognitionViewModel {
     @discardableResult
     func undoLastReviewStep() -> UUID? {
         guard let step = lastReviewStep, var data = faceData, var detections = data.numberDetections else { return nil }
+        if let groupsBefore = step.groupsBefore {
+            data.groups = groupsBefore.groups
+            data.faces = groupsBefore.faces
+        }
         for change in step.changes {
             guard let index = detections.firstIndex(where: { $0.id == change.before.id }) else { continue }
             let old = change.before
@@ -967,6 +979,8 @@ final class FaceRecognitionViewModel {
     /// Recent jersey-number decisions, oldest first, so an accidental one can be undone.
     private var reviewSteps: [SportsReviewStep] = []
     @ObservationIgnored private var isRecordingReviewStep = false
+    /// Set while a review step's edits change face groups, so the step keeps them for undo.
+    @ObservationIgnored private var reviewStepChangedGroups = false
 
     @ObservationIgnored private let matchRosterService = MatchRosterService.shared
     @ObservationIgnored private var matchRosterLoadTask: Task<Void, Never>?
@@ -4340,12 +4354,101 @@ final class FaceRecognitionViewModel {
         commitFaceEdit(data)
     }
 
-    /// Accept a number → player claim: its name will be written on Apply.
+    /// Accept a number → player claim: its name will be written on Apply. The face it was read on
+    /// goes with the player in the face groups too (see `jerseyGroupPlan(for:)`), in the same
+    /// undoable step.
     func confirmNumberClaim(_ detectionID: UUID) {
+        let detection = faceData?.numberDetections?.first { $0.id == detectionID }
+        let plan = detection.flatMap(jerseyGroupPlan(for:))
+        let player = detection.flatMap(rosterPlayer(for:))
         recordingReviewStep(.confirmed, [detectionID]) {
             setClaimState(.confirmed, forNumberDetection: detectionID)
             ambiguousNumberDetections.removeAll { $0.id == detectionID }
+            if let plan { applyJerseyGroupPlan(plan, player: player) }
         }
+    }
+
+    /// What confirming a jersey number does to the face groups.
+    enum JerseyGroupPlan: Equatable {
+        /// Nothing changes: the face is already in the player's group, or the number has no face
+        /// and shows with the player's group.
+        case existing(groupID: UUID)
+        /// The face joins the player's group.
+        case moveFace(faceID: UUID, groupID: UUID)
+        /// The face's unnamed group is named after the player.
+        case nameGroup(groupID: UUID, name: String)
+        /// The face starts a group of its own named after the player: it was unmatched, or in
+        /// someone else's group.
+        case newGroup(faceID: UUID, name: String)
+        /// A number without a face for a player with no group: a new confirmed player only.
+        case newPlayer(name: String)
+
+        /// The group the grid marks, when it exists already.
+        var targetGroupID: UUID? {
+            switch self {
+            case .existing(let groupID), .moveFace(_, let groupID), .nameGroup(let groupID, _): groupID
+            case .newGroup, .newPlayer: nil
+            }
+        }
+    }
+
+    /// How confirming this number would place it in the face groups, or nil while it has no
+    /// player. The player's group is the largest one named after them, as for the number tiles.
+    func jerseyGroupPlan(for detection: NumberDetection) -> JerseyGroupPlan? {
+        func key(_ name: String?) -> String { (name ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+        guard let name = detection.resolvedPlayerName?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !name.isEmpty, let data = faceData else { return nil }
+        let playerKey = key(name)
+        let playerGroup = data.groups
+            .filter { !$0.isExcludedFromPersonShown && key($0.name) == playerKey }
+            .max { $0.faceIDs.count < $1.faceIDs.count }
+
+        guard let faceID = detection.associatedFaceID, let groupID = faceLookup[faceID]?.groupID,
+              let group = data.groups.first(where: { $0.id == groupID }) else {
+            return playerGroup.map { .existing(groupID: $0.id) } ?? .newPlayer(name: name)
+        }
+        if key(group.name) == playerKey { return .existing(groupID: groupID) }
+        if let playerGroup { return .moveFace(faceID: faceID, groupID: playerGroup.id) }
+        if key(group.name).isEmpty {
+            // A face on its own is shown in Unmatched: naming it makes a new group there.
+            let isUnmatched = group.faceIDs.count == 1 && group.userCreated != true
+            return isUnmatched ? .newGroup(faceID: faceID, name: name) : .nameGroup(groupID: groupID, name: name)
+        }
+        return .newGroup(faceID: faceID, name: name)
+    }
+
+    /// The team-sheet player a claim names, for the Known People link when naming a group.
+    private func rosterPlayer(for detection: NumberDetection) -> RosterPlayer? {
+        guard let match = matchRoster else { return nil }
+        let side = match.effectiveMode == .event ? .home : (detection.manualTeamSide ?? detection.teamSide)
+        guard case .resolved(let player, _) = playerResolver.resolve(number: detection.number, side: side, match: match),
+              resolvedDisplayName(for: player) == detection.resolvedPlayerName else { return nil }
+        return player
+    }
+
+    private func applyJerseyGroupPlan(_ plan: JerseyGroupPlan, player: RosterPlayer?) {
+        func name(_ groupID: UUID, _ name: String) {
+            if let player { nameGroup(groupID, from: player) } else { nameGroup(groupID, name: name) }
+        }
+        switch plan {
+        case .existing, .newPlayer:
+            return
+        case .moveFace(let faceID, let groupID):
+            moveFaces([faceID], toGroup: groupID)
+        case .nameGroup(let groupID, let playerName):
+            name(groupID, playerName)
+        case .newGroup(let faceID, let playerName):
+            guard let groupID = faceLookup[faceID]?.groupID, let group = groupLookup[groupID] else { return }
+            if group.faceIDs.count == 1, isUnnamedGroup(groupID) {
+                name(groupID, playerName)
+            } else {
+                createNewGroup(withFaces: [faceID])
+                if let newGroupID = faceData?.faces.first(where: { $0.id == faceID })?.groupID {
+                    name(newGroupID, playerName)
+                }
+            }
+        }
+        reviewStepChangedGroups = true
     }
 
     /// Reject a number → player claim (wrong number, opposing team, a supporter, an OCR misread).
