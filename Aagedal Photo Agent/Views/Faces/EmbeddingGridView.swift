@@ -13,7 +13,11 @@ struct EmbeddingGridView: View {
 
     private let columns = [GridItem(.adaptive(minimum: 56), spacing: 6)]
 
+    /// Samples that don't look like the rest of this person's samples.
+    private var outliers: Set<UUID> { KnownPeopleGalleryCurator.outlierEmbeddingIDs(of: person) }
+
     var body: some View {
+        let outliers = outliers
         VStack(alignment: .leading, spacing: 8) {
             HStack {
                 Text("Face Samples")
@@ -24,15 +28,25 @@ struct EmbeddingGridView: View {
                     .foregroundStyle(.secondary)
             }
 
+            if !outliers.isEmpty {
+                Label(outliers.count == 1
+                      ? "1 sample may be someone else. Check the marked face."
+                      : "\(outliers.count) samples may be someone else. Check the marked faces.",
+                      systemImage: "exclamationmark.triangle.fill")
+                    .font(.caption)
+                    .foregroundStyle(.orange)
+                    .help("These samples don't look like the rest of this person's samples. A wrong sample makes strangers more likely to be matched to this person, so delete it if it's someone else.")
+            }
+
             LazyVGrid(columns: columns, spacing: 6) {
                 ForEach(person.embeddings) { embedding in
-                    embeddingCell(embedding)
+                    embeddingCell(embedding, isOutlier: outliers.contains(embedding.id))
                 }
             }
 
             if let selectedID = selectedEmbeddingID,
                let embedding = person.embeddings.first(where: { $0.id == selectedID }) {
-                selectedEmbeddingDetail(embedding)
+                selectedEmbeddingDetail(embedding, isOutlier: outliers.contains(selectedID))
             }
         }
     }
@@ -40,7 +54,7 @@ struct EmbeddingGridView: View {
     // MARK: - Cell
 
     @ViewBuilder
-    private func embeddingCell(_ embedding: PersonEmbedding) -> some View {
+    private func embeddingCell(_ embedding: PersonEmbedding, isOutlier: Bool) -> some View {
         let isSelected = selectedEmbeddingID == embedding.id
         let isRepresentative = person.representativeThumbnailID == embedding.id
 
@@ -67,9 +81,18 @@ struct EmbeddingGridView: View {
                         .offset(x: 2, y: -2)
                 }
             }
+            .overlay(alignment: .bottomLeading) {
+                if isOutlier {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .font(.system(size: 10))
+                        .foregroundStyle(.white, .orange)
+                        .padding(2)
+                }
+            }
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(isRepresentative ? "Representative face sample" : "Face sample")
+        .accessibilityLabel(isOutlier ? "Face sample that may be someone else"
+                            : isRepresentative ? "Representative face sample" : "Face sample")
         .accessibilityAddTraits(isSelected ? .isSelected : [])
         .help("Show details for this face sample")
     }
@@ -77,9 +100,16 @@ struct EmbeddingGridView: View {
     // MARK: - Selected Detail
 
     @ViewBuilder
-    private func selectedEmbeddingDetail(_ embedding: PersonEmbedding) -> some View {
+    private func selectedEmbeddingDetail(_ embedding: PersonEmbedding, isOutlier: Bool) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             Divider()
+
+            if isOutlier {
+                Text("This sample doesn't look like the rest. If it's someone else, delete it, so strangers aren't matched to \(person.name).")
+                    .font(.caption)
+                    .foregroundStyle(.orange)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
 
             if let source = embedding.sourceDescription {
                 detailRow("Source", value: source)

@@ -294,6 +294,15 @@ struct ExpandedFaceManagementView: View {
                                     acceptsUndoShortcut: !isFullScreenOpen && !editingPausedForScan,
                                     onResizingChanged: { sidebarResizing = $0 })
                     .disabled(editingPausedForScan)
+            } else if viewModel.activeLens.isPeopleLens {
+                // Names Known People gave, possible known people, faces that may be in the
+                // wrong group, and groups that may be one person — one question at a time.
+                FaceReviewSidebar(viewModel: viewModel,
+                                  selectionState: selectionState,
+                                  onOpenFullScreen: onOpenFullScreen,
+                                  acceptsUndoShortcut: !isFullScreenOpen && !editingPausedForScan,
+                                  onResizingChanged: { sidebarResizing = $0 })
+                    .disabled(editingPausedForScan)
             }
         }
         .onChange(of: selectionState.focusedFaceID) { _, newValue in
@@ -941,6 +950,8 @@ private struct SportsReviewSidebar: View {
     var onResizingChanged: (Bool) -> Void = { _ in }
 
     @AppStorage("sportsReviewSidebarWidth") private var width: Double = 340
+    @AppStorage("reviewQueueExpandedWidth") private var expandedWidth: Double = 760
+    @AppStorage(reviewQueueExpandedKey) private var isExpanded = false
     @State private var dragStartWidth: Double?
     @State private var focusedID: UUID?
     @State private var editingNumberForID: UUID?
@@ -965,9 +976,15 @@ private struct SportsReviewSidebar: View {
         // Stays open after the last item, so that decision can still be checked and undone.
         if !review.isEmpty || lastStep != nil || needsMatch || isScanning {
             HStack(spacing: 0) {
-                resizeHandle
+                ReviewQueueResizeHandle(
+                    width: isExpanded ? $expandedWidth : $width,
+                    range: isExpanded ? 560...1400 : minWidth...maxWidth,
+                    dragStartWidth: $dragStartWidth,
+                    cursorPushed: $cursorPushed,
+                    onResizingChanged: onResizingChanged
+                )
                 content(groups: groups, review: review)
-                    .frame(width: width)
+                    .frame(width: isExpanded ? expandedWidth : width)
             }
             .background {
                 UndoShortcutView(
@@ -1132,6 +1149,7 @@ private struct SportsReviewSidebar: View {
                     .background(.tint, in: Capsule())
                     .foregroundStyle(.white)
             }
+            ReviewQueueExpandButton(isExpanded: $isExpanded)
         }
         .padding(.horizontal, 10).padding(.vertical, 8)
         .background(.bar)
@@ -1146,6 +1164,7 @@ private struct SportsReviewSidebar: View {
                 legendItem("⌫", "reject")
                 legendItem("E", "edit #")
                 legendItem("H/A", "side")
+                legendItem("X", "expand")
                 Spacer()
             }
             .padding(.horizontal, 10).padding(.vertical, 6)
@@ -1180,51 +1199,6 @@ private struct SportsReviewSidebar: View {
             KeyCap(key)
             Text(label).font(.system(size: 10)).foregroundStyle(.secondary)
         }
-    }
-
-    private var resizeHandle: some View {
-        // A visible separator down the left edge that also serves as the drag target. The hit area
-        // is wider than the 1px line so it's easy to grab; the line brightens while dragging.
-        let dragging = dragStartWidth != nil
-        return Rectangle()
-            .fill(dragging ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(Color(nsColor: .separatorColor)))
-            .frame(width: dragging ? 2 : 1)
-            .frame(maxWidth: 10, maxHeight: .infinity)
-            .contentShape(Rectangle())
-            .onHover { inside in
-                if inside && !cursorPushed {
-                    NSCursor.resizeLeftRight.push()
-                    cursorPushed = true
-                } else if !inside && cursorPushed {
-                    NSCursor.pop()
-                    cursorPushed = false
-                }
-            }
-            .onDisappear {
-                if cursorPushed {
-                    NSCursor.pop()
-                    cursorPushed = false
-                }
-                if dragStartWidth != nil {
-                    dragStartWidth = nil
-                    onResizingChanged(false)
-                }
-            }
-            .gesture(
-                DragGesture(minimumDistance: 1, coordinateSpace: .global)
-                    .onChanged { value in
-                        if dragStartWidth == nil {
-                            dragStartWidth = width
-                            onResizingChanged(true)
-                        }
-                        let start = dragStartWidth ?? width
-                        width = min(maxWidth, max(minWidth, start - Double(value.translation.width)))
-                    }
-                    .onEnded { _ in
-                        dragStartWidth = nil
-                        onResizingChanged(false)
-                    }
-            )
     }
 
     // MARK: Actions (each advances focus to the next still-pending card)
@@ -1342,6 +1316,7 @@ private struct SportsReviewSidebar: View {
             editingNumberForID = current.id
             return .handled
         case "o": onOpenFullScreen?(current.detection.imageURL, current.detection.id); return .handled
+        case "x": isExpanded.toggle(); return .handled
         default:
             if press.modifiers.isEmpty,
                lower.count == 1,
@@ -1408,7 +1383,7 @@ private struct LastReviewStepBar: View {
 
 /// A tiny keyboard-key glyph, shown next to an action on the active review card so the shortcut
 /// is discoverable in place rather than hidden in a help string.
-private struct KeyCap: View {
+struct KeyCap: View {
     let label: String
     init(_ label: String) { self.label = label }
 
@@ -1553,6 +1528,8 @@ private struct SportsReviewSidebarRow: View {
     var onSwitchTeam: () -> Void
     var onEndNumberEdit: () -> Void = {}
     @State private var hovering = false
+    @AppStorage(reviewQueueExpandedKey) private var isExpanded = false
+    @AppStorage("reviewQueueExpandedWidth") private var expandedWidth: Double = 760
 
     private var reasonText: String {
         item.detection.isUncertainReading && item.reason != .notOnTeamSheet ? "Hard to read — check the number. " + claimText : claimText
@@ -1574,6 +1551,45 @@ private struct SportsReviewSidebarRow: View {
     }
 
     var body: some View {
+        Group {
+            if isActive && isExpanded {
+                // Expanded queue: the zoomed number and the whole frame side by side.
+                HStack(alignment: .top, spacing: 12) {
+                    cardContent.frame(width: 300)
+                    NumberContextPreview(
+                        detection: item.detection,
+                        otherDetections: siblingDetections,
+                        maxWidth: max(240, expandedWidth - 380),
+                        maxHeight: 440
+                    )
+                    .frame(maxWidth: .infinity)
+                    .onTapGesture(count: 2) { onOpenFullScreen?(item.detection.imageURL, item.detection.id) }
+                    .help("Double-click to open the photo")
+                }
+            } else {
+                cardContent
+            }
+        }
+        .padding(8)
+        .background(
+            isActive ? AnyShapeStyle(Color.accentColor.opacity(hasKeyboard || isEditingNumber ? 0.15 : 0.05)) : AnyShapeStyle(.quaternary.opacity(0.4)),
+            in: RoundedRectangle(cornerRadius: 8)
+        )
+        .overlay {
+            if isActive {
+                RoundedRectangle(cornerRadius: 8).strokeBorder(Color.accentColor.opacity(hasKeyboard || isEditingNumber ? 1 : 0.35), lineWidth: 1.5)
+            }
+        }
+        .contentShape(Rectangle())
+        .onTapGesture { onActivate() }
+        .onDrag { NSItemProvider(object: NSString(string: "number:\(item.detection.id.uuidString)")) }
+        .help("Click to make active, then use the keyboard — or drag onto a person to assign this number")
+    }
+
+    /// In the expanded queue the whole frame sits beside the card, so hovering adds nothing.
+    private var hoverPreview: Binding<Bool> { isExpanded ? .constant(false) : $hovering }
+
+    private var cardContent: some View {
         VStack(alignment: .leading, spacing: 8) {
             if isActive {
                 Button {
@@ -1588,7 +1604,7 @@ private struct SportsReviewSidebarRow: View {
                 }
                 .buttonStyle(.plain)
                 .onHover { hovering = $0 }
-                .popover(isPresented: $hovering, arrowEdge: .leading) {
+                .popover(isPresented: hoverPreview, arrowEdge: .leading) {
                     NumberContextPreview(
                         detection: item.detection,
                         otherDetections: siblingDetections
@@ -1620,7 +1636,7 @@ private struct SportsReviewSidebarRow: View {
                     }
                     .buttonStyle(.plain)
                     .onHover { hovering = $0 }
-                    .popover(isPresented: $hovering, arrowEdge: .leading) {
+                    .popover(isPresented: hoverPreview, arrowEdge: .leading) {
                         NumberContextPreview(
                             detection: item.detection,
                             otherDetections: siblingDetections
@@ -1700,20 +1716,6 @@ private struct SportsReviewSidebarRow: View {
                 }
             }
         }
-        .padding(8)
-        .background(
-            isActive ? AnyShapeStyle(Color.accentColor.opacity(hasKeyboard || isEditingNumber ? 0.15 : 0.05)) : AnyShapeStyle(.quaternary.opacity(0.4)),
-            in: RoundedRectangle(cornerRadius: 8)
-        )
-        .overlay {
-            if isActive {
-                RoundedRectangle(cornerRadius: 8).strokeBorder(Color.accentColor.opacity(hasKeyboard || isEditingNumber ? 1 : 0.35), lineWidth: 1.5)
-            }
-        }
-        .contentShape(Rectangle())
-        .onTapGesture { onActivate() }
-        .onDrag { NSItemProvider(object: NSString(string: "number:\(item.detection.id.uuidString)")) }
-        .help("Click to make active, then use the keyboard — or drag onto a person to assign this number")
     }
 
     @ViewBuilder
