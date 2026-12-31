@@ -160,6 +160,7 @@ nonisolated struct TeamLibraryBundle: Codable, Sendable {
             secondaryColor: team.secondaryColor,
             goalkeeperColor: team.goalkeeperColor,
             sport: team.effectiveSport,
+            category: team.category,
             taggingKey: team.effectiveTaggingKey,
             roster: portableRoster,
             staff: team.staff,
@@ -226,6 +227,8 @@ nonisolated struct TeamLibraryBundle: Codable, Sendable {
         guard !normalizedName.isEmpty else { return nil }
         return existing.first {
             $0.effectiveSport == incoming.effectiveSport
+                // "Norge" women and "Norge" men are different teams; unset matches either.
+                && ($0.category == nil || incoming.category == nil || $0.category == incoming.category)
                 && $0.name.trimmingCharacters(in: .whitespacesAndNewlines)
                     .caseInsensitiveCompare(normalizedName) == .orderedSame
         }
@@ -254,6 +257,7 @@ nonisolated struct TeamLibraryBundle: Codable, Sendable {
                     secondaryColor: clean.secondaryColor,
                     goalkeeperColor: clean.goalkeeperColor,
                     sport: clean.effectiveSport,
+                    category: clean.category,
                     taggingKey: clean.effectiveTaggingKey,
                     roster: clean.roster,
                     staff: clean.staff,
@@ -274,6 +278,7 @@ nonisolated struct TeamLibraryBundle: Codable, Sendable {
                         secondaryColor: clean.secondaryColor,
                         goalkeeperColor: clean.goalkeeperColor,
                         sport: clean.effectiveSport,
+                        category: clean.category ?? match.category,
                         taggingKey: clean.effectiveTaggingKey ?? match.effectiveTaggingKey,
                         roster: mergedRoster,
                         staff: clean.staff ?? match.staff,
@@ -297,6 +302,7 @@ nonisolated struct TeamLibraryBundle: Codable, Sendable {
                         secondaryColor: clean.secondaryColor,
                         goalkeeperColor: clean.goalkeeperColor,
                         sport: clean.effectiveSport,
+                        category: clean.category,
                         taggingKey: clean.effectiveTaggingKey,
                         roster: clean.roster,
                         staff: clean.staff,
@@ -320,6 +326,7 @@ nonisolated struct TeamLibraryBundle: Codable, Sendable {
                     secondaryColor: clean.secondaryColor,
                     goalkeeperColor: clean.goalkeeperColor,
                     sport: clean.effectiveSport,
+                    category: clean.category,
                     taggingKey: clean.effectiveTaggingKey,
                     roster: copyRoster,
                     staff: clean.staff,

@@ -111,6 +111,7 @@ struct TeamImportReviewView: View {
                             Image(systemName: team.effectiveSport.symbolName)
                                 .foregroundStyle(.secondary)
                             Text(team.name).font(.headline)
+                            TeamCategoryBadge(category: team.category)
                             if proposal.kind == .update {
                                 Text("Update to existing team")
                                     .font(.caption)
@@ -200,6 +201,7 @@ struct TeamImportReviewView: View {
         let summaryParts = [
             existing.name != proposed.name ? String(localized: "Name: \(existing.name) → \(proposed.name)") : nil,
             existing.effectiveSport != proposed.effectiveSport ? String(localized: "Sport: \(existing.effectiveSport.displayName) → \(proposed.effectiveSport.displayName)") : nil,
+            existing.category != proposed.category ? String(localized: "Category: \(existing.category?.displayName ?? String(localized: "Unspecified", comment: "Team category: not set")) → \(proposed.category?.displayName ?? String(localized: "Unspecified", comment: "Team category: not set"))") : nil,
             added > 0 ? String(localized: "+\(added) added") : nil,
             renamed > 0 ? String(localized: "\(renamed) updated") : nil,
             removed > 0 ? String(localized: "−\(removed) removed") : nil,

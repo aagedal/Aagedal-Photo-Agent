@@ -288,6 +288,7 @@ actor RosterLibraryPersistenceService {
                 secondaryColor: team.secondaryColor,
                 goalkeeperColor: team.goalkeeperColor,
                 sport: team.sport,
+                category: team.category,
                 taggingKey: team.effectiveTaggingKey,
                 roster: team.roster,
                 staff: team.staff,
@@ -369,6 +370,7 @@ actor RosterLibraryPersistenceService {
             secondaryColor: updatedTeam.secondaryColor,
             goalkeeperColor: updatedTeam.goalkeeperColor,
             sport: updatedTeam.sport ?? existing.sport,
+            category: updatedTeam.category,
             taggingKey: updatedTeam.effectiveTaggingKey ?? existing.effectiveTaggingKey,
             roster: mergedRoster,
             // Unless the proposal changes staff, keep anyone added while it was waiting.

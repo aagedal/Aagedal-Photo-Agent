@@ -1774,3 +1774,75 @@ struct JerseyConfirmGroupingTests {
         #expect(model.confirmedPlayerCards.map(\.name) == ["Ida"])
     }
 }
+
+// MARK: - Team category, match row quick pick and match variables
+
+@Suite struct TeamCategoryTests {
+    @Test("Team files written before categories decode with no category")
+    func legacyTeamDecodesWithoutCategory() throws {
+        let legacy = """
+        {"id":"\(UUID().uuidString)","name":"Norge (Kvinner)","primaryColor":{"r":0.8,"g":0.1,"b":0.1},
+         "sport":"handball","roster":[{"id":"\(UUID().uuidString)","number":7,"playerName":"Ada"}],
+         "createdAt":0,"updatedAt":0}
+        """
+        let team = try JSONDecoder().decode(Team.self, from: Data(legacy.utf8))
+        #expect(team.category == nil)
+        // Names are never migrated automatically.
+        #expect(team.name == "Norge (Kvinner)")
+        #expect(team.effectiveSport == .handball)
+    }
+
+    @Test("The category round-trips through JSON and the sharing bundle")
+    func categoryRoundTrips() throws {
+        for category in TeamCategory.allCases {
+            let team = Team(name: "Norge", primaryColor: TeamKitColor(r: 1, g: 0, b: 0), sport: .handball, category: category)
+            let decoded = try JSONDecoder().decode(Team.self, from: JSONEncoder().encode(team))
+            #expect(decoded.category == category)
+            #expect(TeamLibraryBundle.sanitizedForSharing(team).category == category)
+            let bundle = try TeamLibraryBundle.exportData(for: [team])
+            #expect(try TeamLibraryBundle.decodeTeams(from: bundle).first?.category == category)
+        }
+        let unset = Team(name: "Norge", primaryColor: TeamKitColor(r: 1, g: 0, b: 0))
+        let json = String(decoding: try JSONEncoder().encode(unset), as: UTF8.self)
+        #expect(!json.contains("category"))
+    }
+
+    @Test("Importing an older bundle keeps a local category, and women's and men's teams stay apart")
+    func importKeepsCategory() {
+        let local = Team(name: "Norge", primaryColor: TeamKitColor(r: 1, g: 0, b: 0), sport: .handball, category: .women)
+        let incoming = Team(name: "Norge", primaryColor: TeamKitColor(r: 1, g: 0, b: 0), sport: .handball)
+        let merged = TeamLibraryBundle.prepareImport(
+            [incoming], existing: [local], strategy: .updateExistingPreservingFaces
+        )
+        #expect(merged.first?.id == local.id)
+        #expect(merged.first?.category == .women)
+
+        let men = Team(name: "Norge", primaryColor: TeamKitColor(r: 1, g: 0, b: 0), sport: .handball, category: .men)
+        #expect(TeamLibraryBundle.matchingExistingTeam(for: men, in: [local]) == nil)
+    }
+
+    @Test("A trailing category in a team name is recognised, other names are left alone")
+    func splitsTrailingCategory() {
+        #expect(TeamCategory.splitTrailingCategory(from: "Norge (Kvinner)")?.name == "Norge")
+        #expect(TeamCategory.splitTrailingCategory(from: "Norge (Kvinner)")?.category == .women)
+        #expect(TeamCategory.splitTrailingCategory(from: "Montenegro (Women) ")?.category == .women)
+        #expect(TeamCategory.splitTrailingCategory(from: "Brann Herrer")?.name == "Brann")
+        #expect(TeamCategory.splitTrailingCategory(from: "Brann Herrer")?.category == .men)
+        #expect(TeamCategory.splitTrailingCategory(from: "Norway Men")?.category == .men)
+        #expect(TeamCategory.splitTrailingCategory(from: "Norway Women")?.category == .women)
+        #expect(TeamCategory.splitTrailingCategory(from: "Manchester United") == nil)
+        #expect(TeamCategory.splitTrailingCategory(from: "Yemen") == nil)
+        #expect(TeamCategory.splitTrailingCategory(from: "(Women)") == nil)
+    }
+
+    @Test("Category words follow the language chosen in the template, falling back to English")
+    func categoryMetadataWords() {
+        #expect(TeamCategory.women.metadataWord(languageCode: nil) == "women")
+        #expect(TeamCategory.women.metadataWord(languageCode: "nb") == "kvinner")
+        #expect(TeamCategory.men.metadataWord(languageCode: "no") == "menn")
+        #expect(TeamCategory.men.metadataWord(languageCode: "nb-NO") == "menn")
+        #expect(TeamCategory.women.metadataWord(languageCode: "de") == "Frauen")
+        #expect(TeamCategory.mixed.metadataWord(languageCode: "fr") == "mixte")
+        #expect(TeamCategory.women.metadataWord(languageCode: "xx") == "women")
+    }
+}
